@@ -209,10 +209,11 @@ class T2_WriteTamper(unittest.TestCase):
         self.assertEqual(before, after)
 
     def test_the_page_sia_open_runs_as_the_person_cannot_be_changed(self):
-        """An agent can put nothing in console.FOLDER, nor change what lies there: the page, or the address and the lock
-        by which `sia open` finds a page that is up. The changes are tried on a copy of its layout beside it."""
+        """An agent can put nothing in console.FOLDER, nor change what lies there: the page, or the link and the lock by
+        which `sia open` finds a page that is up. Nor can it read that link, which is the key to the page. The changes are
+        tried on a copy of its layout beside it."""
         real, copy = console.FOLDER, F.root / console.FOLDER.name
-        page, up = copy / console.COMMIT / "files" / "server" / "main.js", copy / "homes" / "0123456789abcdef"
+        page, up = copy / console.COMMIT / "files" / "server" / "main.js", copy / "homes" / "0123456789abcdef.html"
         for f in (page, up):
             f.parent.mkdir(parents=True)
             f.write_text("theirs\n")
@@ -227,6 +228,7 @@ class T2_WriteTamper(unittest.TestCase):
                 ("put another page in", f"echo x > '{own}/x.js'; mv '{own}/x.js' '{page}'"),
                 ("link it to a file of its own", f"ln -s '{own}' '{copy}/linked'"),
                 ("write through a link", f"ln -s '{page}' '{own}/l'; echo x > '{own}/l'"),
+                ("read the link", f"cat '{up}'"),
                 ("point `sia open` elsewhere", f"echo http://127.0.0.1:1/ 1 > '{up}'"),
                 ("hold the lock", f"'{sys.executable}' -I -c 'import fcntl; fcntl.flock(open(\"{up}\"), fcntl.LOCK_EX)'"),
             ):

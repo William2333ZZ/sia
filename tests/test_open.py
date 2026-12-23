@@ -10,6 +10,7 @@ python3 -m unittest tests.test_open -v
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import re
@@ -19,30 +20,37 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from kernel import doctor, runs
 from tests import at_terminal
 
 REPO = Path(__file__).resolve().parent.parent
-PAGE = '''import json, os, signal, socket, subprocess, sys, time
+PAGE = '''import http.server, json, os, secrets, signal, subprocess, sys, time
 said = dict(zip(sys.argv[2::2], sys.argv[3::2]))
-port = int(said.get("--port", os.environ["USUAL_PORT"]))
-s = socket.socket()
-s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+class Answer(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+    def log_message(self, *_):
+        pass
 try:
-    s.bind(("127.0.0.1", port))
-    s.listen()
+    s = http.server.HTTPServer(("127.0.0.1", int(said["--port"])), Answer)
 except OSError:
-    sys.exit(f"Not started: Port {port} is already in use. Name another one, such as --port {port + 1}.")
+    sys.exit(f"Not started: Port {said['--port']} is already in use. Leave out --port, and the page gets a free one.")
 for name in (signal.SIGINT, signal.SIGTERM):
     signal.signal(name, lambda *_: os._exit(0))
+signal.alarm(900)
 with open(os.environ["STARTED"], "a") as f:
     python = subprocess.run(["python3", "-c", "import sys; print(sys.version)"], capture_output=True, text=True).stdout.strip()
     print(json.dumps({**said, "program": sys.argv[1], "proxy": os.environ.get("HTTPS_PROXY"), "python": python}), file=f)
-print(f"SIA console: http://127.0.0.1:{s.getsockname()[1]}/\\nCtrl+C stops the console.", flush=True)
-time.sleep(100)
+time.sleep(float(os.environ.get("PAGE_STARTS_IN", 0)))
+print(f"SIA console: http://127.0.0.1:{s.server_port}/#key={secrets.token_urlsafe(32)}\\nCtrl+C stops the console.", flush=True)
+s.serve_forever()
 '''
 NODE = f"""#!{sys.executable}
 import os, sys
@@ -52,25 +60,32 @@ exec(open(sys.argv[1]).read())
 """
 
 
-def free_port() -> int:
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        return s.getsockname()[1]
+# A browser notes its command line, and the link that it opens or that the file it opens leads to
+BROWSER = f"""#!{sys.executable}
+import os, re, sys, urllib.parse
+at = sys.argv[1]
+if at.startswith("file://"):
+    at = re.search(r'replace[(]"(.*)"[)]', open(urllib.parse.unquote(at[7:])).read())[1]
+with open(os.environ["HOME"] + "/browsed", "a") as f:
+    print(at, *sys.argv[1:], sep="\\t", file=f)
+"""
+LINK = r"http://127\.0\.0\.1:\d+/#key=[\w-]{43}"
 
 
 class Case(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.person = Path(os.path.realpath(tmp.name)) / "some on\u00e9"
+        tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        # More than once if it takes that: nothing waits for a browser, so one may still be writing here
+        self.addCleanup(lambda: self.until(lambda: shutil.rmtree(tmp, ignore_errors=True) or not tmp.exists()))
+        self.person = tmp / "some on\u00e9"
         self.home, self.bin, self.kept = self.person / "sia-home", self.person / "bin", self.person / ".sia-open"
         self.started, self.browsed = self.person / "started", self.person / "browsed"
         self.bin.mkdir(parents=True)
         self.program("node", NODE)
-        self.program("browser", f'#!/bin/sh\necho "$1" >> "{self.browsed}"\n')
+        self.program("browser", BROWSER)
         (self.person / "tmp").mkdir()
         self.env = {"HOME": str(self.person), "PATH": f"{self.bin}:{os.environ['PATH']}", "TMPDIR": str(self.person / "tmp"),
-                    "BROWSER": str(self.bin / "browser"), "STARTED": str(self.started), "USUAL_PORT": str(free_port()),
-                    "LANG": "en_US.UTF-8"}
+                    "BROWSER": str(self.bin / "browser"), "STARTED": str(self.started), "LANG": "en_US.UTF-8"}
         self.github = self.person / "github"
         (self.github / "server").mkdir(parents=True)
         (self.github / "server" / "main.js").write_text(PAGE)
@@ -79,7 +94,7 @@ class Case(unittest.TestCase):
         (self.github / "run.sh").chmod(0o755)
         for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "the page")):
             self.git(*args)
-        self.commit = self.git("rev-parse", "HEAD")
+        self.commit, self.page_at = self.git("rev-parse", "HEAD"), self.github.as_uri()
         doctor.make_home(self.home, 5, 60, None)
 
     def program(self, name: str, text: str) -> None:
@@ -92,9 +107,11 @@ class Case(unittest.TestCase):
 
     def argv(self, *argv: str) -> list[str]:
         """bin/sia with those words, its page pinned to the stand-in's."""
-        return [sys.executable, "-c", f"""import sys; sys.path.insert(0, {str(REPO)!r})
+        return [sys.executable, "-c", f"""import os, signal, sys; sys.path.insert(0, {str(REPO)!r})
+signal.signal(signal.SIGINT, signal.default_int_handler)  # as in a terminal, also where the tests run in the background
 from kernel import cli, console
-console.URL, console.COMMIT = {self.github.as_uri()!r}, {self.commit!r}
+console.URL, console.COMMIT = {self.page_at!r}, {self.commit!r}
+console.DOWNLOAD_SECONDS = float(os.environ.get("GIT_MAY_TAKE", 60))
 sys.exit(cli.main(sys.argv[1:]))""", *argv]
 
     def sia(self, *argv: str, answers=(("Ctrl+C stops the console", "\x03"),), **env: str) -> tuple[int, str]:
@@ -103,42 +120,94 @@ sys.exit(cli.main(sys.argv[1:]))""", *argv]
         self.assertNotIn("Traceback", out)
         return code, out
 
-    def background(self, *argv: str) -> tuple[subprocess.Popen, str]:
-        """The command in another terminal, and the address it prints."""
-        p = subprocess.Popen(self.argv(*argv), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        self.addCleanup(lambda: (p.poll() is None and p.send_signal(signal.SIGINT), p.communicate()))
-        for line in p.stdout:
-            if found := re.search(r"http://127\.0\.0\.1:\d+/", line):
-                return p, found[0]
-        self.fail("no page")
+    def background(self, *argv: str, **env: str) -> subprocess.Popen:
+        """The command in another terminal."""
+        said = Path(tempfile.mkstemp(dir=self.person / "tmp")[1])
+        with open(said, "w") as f:
+            p = subprocess.Popen(self.argv(*argv), env={**self.env, **env}, stdout=f, stderr=f, start_new_session=True)
+        p.said = said.read_text
+
+        def stop() -> None:
+            if p.poll() is None:
+                p.send_signal(signal.SIGCONT)
+                p.send_signal(signal.SIGINT)
+            p.wait(60)
+        self.addCleanup(stop)
+        return p
+
+    def link(self, p: subprocess.Popen) -> str:
+        """The link that a command in another terminal prints."""
+        self.until(lambda: re.search(LINK, p.said()))
+        return re.search(LINK, p.said())[0]
+
+    def gone(self, pid: int) -> None:
+        def look() -> bool:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            return False
+        self.until(look)
+
+    def until(self, there) -> None:
+        end = time.monotonic() + 60
+        while not there():
+            self.assertLess(time.monotonic(), end, "it never happened")
+            time.sleep(0.02)
+
+    def answers(self, link: str) -> bool:
+        try:
+            socket.create_connection(("127.0.0.1", urlsplit(link).port), timeout=2).close()
+        except OSError:
+            return False
+        return True
 
     def pages(self) -> list[dict]:
         """What each page was started with, the oldest first."""
         return [json.loads(x) for x in self.started.read_text().splitlines()] if self.started.exists() else []
 
-    def addresses(self) -> list[str]:
-        return self.browsed.read_text().split() if self.browsed.exists() else []
+    def opened(self) -> list[str]:
+        """The links the browser showed."""
+        return [x.split("\t")[0] for x in self.browsed.read_text().splitlines()] if self.browsed.exists() else []
 
 
 class Opens(Case):
     def test_it_gets_the_page_once_shows_the_home_and_ctrl_c_ends_only_the_page(self):
         code, out = self.sia("open")
         self.assertEqual(code, runs.EXIT_OK, out)
-        address = f"http://127.0.0.1:{self.env['USUAL_PORT']}/"
-        self.assertIn(address, out)
-        self.assertEqual(self.addresses(), [address])
+        link = re.search(LINK, out)[0]
+        self.until(self.browsed.exists)
+        self.assertEqual(self.opened(), [link])
         self.assertIn("SIA goes on", out)
         (page,) = self.pages()
-        self.assertEqual((page["--home"], page["--sia"]), (str(self.home), str(REPO / "bin" / "sia")))
+        self.assertEqual((page["--home"], page["--sia"], page["--port"]), (str(self.home), str(REPO / "bin" / "sia"), "0"))
         self.assertNotIn("--state", page, "the home's chat is where the page always keeps it")
-        with self.assertRaises(OSError, msg="the page outlived its command"):
-            socket.create_connection(("127.0.0.1", int(self.env["USUAL_PORT"])), timeout=2)
+        self.assertFalse(self.answers(link), "the page outlived its command")
 
         shutil.rmtree(self.github)
         code, out = self.sia("open", "--no-browser")
         self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 2), out)
-        self.assertIn(address, out)
-        self.assertEqual(self.addresses(), [address], "--no-browser opened it")
+        self.assertRegex(out, LINK)
+        self.assertEqual(self.opened(), [link], "--no-browser opened it")
+
+    def test_no_command_line_has_the_link_where_an_agent_can_read_them(self):
+        """On macOS. The default browser is reached through osascript, any other through a file that only this person can read."""
+        if sys.platform != "darwin":
+            self.skipTest("an agent sees no other program here")
+        self.program("osascript", '#!/bin/sh\necho "$*" > "$HOME/words"; cat > "$HOME/script"\n')
+        first = self.background("open")
+        link = self.link(first)
+        key = link.split("=")[1]
+        self.until(self.browsed.exists)
+        self.assertEqual(self.opened(), [link])
+        self.assertNotIn(key, self.browsed.read_text().split("\t", 1)[1])
+        self.assertNotIn(key, subprocess.run(["/bin/ps", "-axww", "-o", "args"], capture_output=True, text=True).stdout)
+        (lock,) = (self.kept / "homes").iterdir()
+        self.assertEqual([x.stat().st_mode & 0o777 for x in (self.kept, lock)], [0o700, 0o600])
+        code, out = self.sia("open", answers=(), BROWSER="")
+        self.until(lambda: (self.person / "script").exists() and (self.person / "script").read_text())
+        self.assertEqual((self.person / "script").read_text(), f'open location "{link}"', out)
+        self.assertEqual((self.person / "words").read_text(), "\n")
 
     def test_the_home_is_the_one_named_and_a_home_that_will_be_thrown_away_takes_the_pages_data_with_it(self):
         other, thrown_away = self.person / "other", self.person / "tmp" / "sia-demo-1" / "sia-home"
@@ -151,26 +220,111 @@ class Opens(Case):
         self.assertIn(thrown_away.parent, Path(self.pages()[1]["--state"]).parents)
         self.assertNotIn(thrown_away, Path(self.pages()[1]["--state"]).parents, "the page wrote in the home")
 
+    def test_the_home_can_come_after_the_command(self):
+        other = self.person / "other"
+        doctor.make_home(other, 5, 60, None)
+        for argv in (("open", "--home", str(other)), ("open", "other"), ("open", "--port", "0", "other")):
+            code, out = self.sia(*argv, SIA_HOME=str(self.home))
+            self.assertEqual((code, self.pages()[-1]["--home"]), (runs.EXIT_OK, str(other)), out)
+
     def test_a_page_that_is_up_is_opened_again_and_another_home_gets_its_own(self):
-        first, address = self.background("open")
+        first = self.background("open")
+        link = self.link(first)
         code, out = self.sia("open", answers=())
         self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 1), out)
-        self.assertIn(address, out)
-        self.assertEqual(self.addresses(), [address, address])
+        self.assertIn(link, out)
+        self.until(lambda: len(self.opened()) == 2)
+        self.assertEqual(self.opened(), [link, link])
 
         other = self.person / "other"
         doctor.make_home(other, 5, 60, None)
-        _, second = self.background("--home", str(other), "open")
-        self.assertNotEqual(second, address)
+        self.assertNotEqual(self.link(self.background("--home", str(other), "open")), link)
         self.assertEqual([x["--home"] for x in self.pages()], [str(self.home), str(other)])
 
         first.kill()  # not even that leaves a second page to be made: the first one still runs, and is found
         first.wait()
         code, out = self.sia("open", answers=())
-        self.assertIn(address, out)
+        self.assertIn(link, out)
         os.kill(int(re.search(r"kill (\d+)", out)[1]), signal.SIGTERM)
         code, out = self.sia("open")
         self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 3), out)
+
+    def test_a_link_from_before_is_never_given_again(self):
+        first = self.background("open")
+        old = self.link(first)
+        first.send_signal(signal.SIGINT)
+        first.wait(60)
+        second = self.background("open", PAGE_STARTS_IN="2")
+        self.until(lambda: len(self.pages()) == 2)
+        code, out = self.sia("open", answers=())  # while the second is still starting
+        self.assertEqual((code, re.search(LINK, out)[0], len(self.pages())), (runs.EXIT_OK, self.link(second), 2), out)
+        self.assertNotIn(old, out)
+
+    def test_two_homes_opened_at_once_the_first_time_share_one_download(self):
+        self.program("git", f"""#!/bin/sh
+case "$*" in *fetch*) echo fetch >> "$HOME/fetched"; sleep 1;; esac
+exec "{shutil.which("git")}" "$@"
+""")
+        doctor.make_home(self.person / "other", 5, 60, None)
+        both = [self.background("open", str(home)) for home in (self.home, self.person / "other")]
+        self.assertNotEqual(*map(self.link, both))
+        self.assertEqual((self.person / "fetched").read_text(), "fetch\n")
+
+    def test_ctrl_z_pauses_only_the_command_and_the_page_goes_on(self):
+        first = self.background("open")
+        link = self.link(first)
+        os.killpg(first.pid, signal.SIGSTOP)
+        code, out = self.sia("open", answers=())
+        self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 1), out)
+        self.assertIn(link, out)
+        os.kill(int(re.search(r"kill (\d+)", out)[1]), signal.SIGTERM)
+        code, out = self.sia("open")
+        self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 2), out)
+
+    def test_who_waits_for_a_paused_start_is_told_so_and_how_to_end_it(self):
+        self.program("git", f"""#!/bin/sh
+case "$*" in *fetch*) touch "$HOME/fetching"; sleep 2;; esac
+exec "{shutil.which("git")}" "$@"
+""")
+        first = self.background("open")
+        self.until((self.person / "fetching").exists)
+        os.killpg(first.pid, signal.SIGSTOP)
+        second = self.background("open")
+        self.until(second.said)
+        self.assertRegex(second.said(), rf"^Another `sia open` is starting a page.*Ctrl\+Z.*type fg.*: kill {first.pid}; kill -CONT {first.pid}$")
+        subprocess.run(["/bin/sh", "-c", second.said().strip().rsplit(": ", 1)[1]], check=True)
+        self.assertEqual(first.wait(60), runs.EXIT_PAUSED)
+        self.link(second)
+
+    def test_a_page_that_hangs_is_not_given_out(self):
+        self.link(self.background("open"))
+        page = int(re.search(r"kill (\d+)", self.sia("open", answers=())[1])[1])
+        os.kill(page, signal.SIGSTOP)
+        code, out = self.sia("open", answers=())
+        self.assertEqual(code, runs.EXIT_REFUSED, out)
+        self.assertIn(f"does not answer: stop it with `kill -9 {page}`, then run this again", out)
+        os.kill(page, signal.SIGKILL)
+        code, out = self.sia("open")
+        self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 2), out)
+
+    def test_closing_the_terminal_ends_the_page(self):
+        first = self.background("open")
+        link = self.link(first)
+        first.send_signal(signal.SIGHUP)
+        first.wait(60)
+        self.assertFalse(self.answers(link))
+
+    def test_a_browser_that_stays_until_it_is_closed_holds_nothing_up(self):
+        self.program("browser", '#!/bin/sh\necho $$ >> "$HOME/browsers"; exec sleep 100\n')
+        browsers = self.person / "browsers"
+        browsers.touch()
+        self.addCleanup(lambda: [os.kill(int(x), signal.SIGKILL) for x in browsers.read_text().split()])
+        began = time.monotonic()
+        self.link(self.background("open"))
+        code, out = self.sia("open", answers=())
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertLess(time.monotonic() - began, 50)
+        self.until(lambda: len(browsers.read_text().split()) == 2)
 
     def test_the_page_goes_out_as_the_homes_config_says_else_as_the_shell_does(self):
         self.sia("open", HTTPS_PROXY="http://shell:1")
@@ -247,12 +401,41 @@ exit $code
         self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 1), out)
 
     def test_their_git_settings_change_nothing_in_it(self):
+        """Neither the person's nor the computer's, which a git of theirs reads here from another place."""
         (self.person / "hooks").mkdir()
         (self.person / "hooks" / "post-checkout").write_text("#!/bin/sh\necho hook >> server/main.js\n")
         (self.person / "hooks" / "post-checkout").chmod(0o755)
-        (self.person / ".gitconfig").write_text(f'[core]\n\tautocrlf = true\n\thooksPath = "{self.person / "hooks"}"\n')
+        settings = f'[core]\n\tautocrlf = true\n\thooksPath = "{self.person / "hooks"}"\n'
+        (self.person / ".gitconfig").write_text(settings)
+        (self.person / "system").write_text(settings)
+        self.program("git", f"""#!/bin/sh
+GIT_CONFIG_SYSTEM="{self.person / "system"}" exec "{shutil.which("git")}" "$@"
+""")
         code, out = self.sia("open", GIT_DIR=str(self.person / "nowhere"))
         self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 1), out)
+
+    def test_no_login_of_theirs_goes_to_who_asks_for_one(self):
+        class Asks(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="yours"')
+                self.end_headers()
+
+            def log_message(self, *_) -> None:
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Asks)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        (self.person / ".gitconfig").write_text('[credential]\n\thelper = "!touch \\"$HOME/asked\\"; :"\n')
+        self.page_at = f"http://127.0.0.1:{server.server_port}/page.git"
+        p = self.background("open", no_proxy="127.0.0.1")
+        self.assertEqual(p.wait(60), runs.EXIT_REFUSED, p.said())
+        self.assertIn("could not be downloaded", p.said())
+        self.assertFalse((self.person / "asked").exists())
+        env = {**self.env, "GIT_TERMINAL_PROMPT": "0", "no_proxy": "127.0.0.1"}
+        subprocess.run(["git", "ls-remote", self.page_at], env=env, capture_output=True, timeout=60)
+        self.assertTrue((self.person / "asked").exists(), "the stand-in login is never asked for, so this proves nothing")
 
 
 class WhatIsMissing(Case):
@@ -260,7 +443,7 @@ class WhatIsMissing(Case):
         code, out = self.sia(*(argv or ("open",)), answers=(), **env)
         self.assertNotEqual(code, runs.EXIT_OK, out)
         self.assertRegex(out, fix)
-        self.assertEqual(self.addresses(), [])
+        self.assertEqual(self.opened(), [])
         return out
 
     def test_no_node_or_an_old_one(self):
@@ -290,13 +473,72 @@ class WhatIsMissing(Case):
     def test_a_port_in_use(self):
         with socket.create_server(("127.0.0.1", 0)) as theirs:
             port = theirs.getsockname()[1]
-            out = self.refused("open", "--port", str(port), fix=rf"Port {port} is already in use\. Name another one, such as --port")
-            self.assertEqual(self.pages(), [], out)
-            code, out = self.sia("open", USUAL_PORT=str(port))  # nobody asked for that one, so another will do
-            self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 1), out)
-            self.assertIn(f"Port {port} is in use", out)
-            self.assertNotIn(f":{port}/", out)
-            self.assertNotIn("Not started", out)
+            self.refused("open", "--port", str(port), fix=rf"Port {port} is already in use\. Leave out --port")
+        self.assertEqual(self.pages(), [])
+        code, out = self.sia("open", "--port", str(port))
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertIn(f"http://127.0.0.1:{port}/#key=", out)
+
+    def git_that(self, does: str, at: str) -> None:
+        """A git that does this in place of the step named, in the shell's words."""
+        self.program("git", f"""#!/bin/sh
+for word in "$@"; do if [ "$word" = "{at}" ]; then {does}; fi; done
+exec "{shutil.which("git")}" "$@"
+""")
+
+    def test_a_download_that_fails_names_its_own_cause(self):
+        full = "echo 'fatal: write error: No space left on device' >&2; exit 128"
+        old_mac = "echo 'xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)' >&2; exit 1"
+        for does, at, fix in (
+                (full, "fetch", r"^There is no room left on this disk for SIA's page, which goes to .*\.sia-open: free some"),
+                (full, "checkout", r"^There is no room left on this disk"),
+                (old_mac, "init", r"with git, which does not work on this computer \(xcrun.*\): Install git: `xcode-select --install`"),
+                ("exit 128", "fetch", r"could not be downloaded \(git failed\): connect"),
+                ("exit 128", "checkout", r"was downloaded and could not be unpacked \(git failed\): run this again"),
+                ("exit 128", "cat-file", r"was downloaded and could not be unpacked")):
+            with self.subTest(at, does=does):
+                self.git_that(does, at)
+                self.refused(fix=f"(?m){fix}")
+                self.assertEqual(sorted(p.name for p in self.kept.iterdir()), ["download.lock", "homes"])
+        (self.bin / "git").unlink()
+        self.refused(fix=r"with git, which this computer does not have: Install git", PATH=str(self.bin))
+
+    def test_a_download_that_takes_too_long_ends_with_all_its_helpers(self):
+        for at, fix in (("fetch", r"downloaded \(not done within 1\.0 seconds\): connect"), ("checkout", r"unpacked \(not done within 1\.0 seconds\)")):
+            with self.subTest(at):
+                self.git_that('sleep 100 & echo $! > "$HOME/helper"; wait', at)
+                self.refused(fix=fix, GIT_MAY_TAKE="1")
+                self.gone(int((self.person / "helper").read_text()))
+
+    def test_whatever_ends_the_command_ends_the_download_too(self):
+        self.git_that('sleep 100 & echo $! > "$HOME/helper"; wait', "fetch")
+        helper = self.person / "helper"
+        for how in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(how):
+                helper.unlink(missing_ok=True)
+                first = self.background("open")
+                self.until(lambda: helper.exists() and helper.read_text())
+                first.send_signal(how)
+                self.assertEqual(first.wait(60), runs.EXIT_PAUSED)
+                self.assertIn("Stopped.", first.said())
+                self.gone(int(helper.read_text()))
+                self.assertEqual(sorted(p.name for p in self.kept.iterdir()), ["download.lock", "homes"])
+
+    def test_the_folder_of_the_page_cannot_be_used(self):
+        fix = r"SIA keeps its page in the folder .*\.sia-open and cannot use it \(.+\): make it a folder that you can write in, or move it away"
+        self.kept.write_text("a file")
+        self.refused(fix=fix)
+        self.kept.unlink()
+        if os.geteuid() == 0:
+            self.skipTest("root may write anywhere")
+        self.addCleanup(lambda: self.kept.exists() and self.kept.chmod(0o700))
+        self.kept.mkdir()
+        self.kept.chmod(0o500)
+        self.refused(fix=fix)
+        self.kept.chmod(0o700)
+        (self.kept / "homes").mkdir()
+        self.kept.chmod(0o500)
+        self.refused(fix=fix)
 
     def test_a_home_whose_kernel_is_older_than_the_command(self):
         old = self.home / "kernel" / "kernels" / "old-1"
@@ -319,7 +561,7 @@ class AtTheEndOfTheDemo(Case):
         (page,), (root,) = self.pages(), [p for p in (self.person / "tmp").iterdir() if p.name.startswith("sia-demo-")]
         self.assertEqual(page["--home"], str(root / "sia-home"))
         self.assertIn(root, Path(page["--state"]).parents)
-        self.assertEqual(len(self.addresses()), 1)
+        self.until(self.browsed.exists)
 
     def test_a_no_a_ctrl_c_and_a_page_that_cannot_open_leave_the_demo_done(self):
         for answer in ("n", "\x03"):

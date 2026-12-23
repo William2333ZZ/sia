@@ -106,6 +106,10 @@ every file each time, and gets a damaged copy again. A home has one page at a ti
 that is up. `--console` runs a copy of your own instead, as it is, with no check. The page keeps your chat in
 `~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home.
 
+The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
+Each start makes a new link, on a new address, and the old one opens nothing. `--port` keeps the same port, for a tunnel
+perhaps, and is less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+
 A yes covers what the item shows. An item that approves Orders holds each one's title and whole text, and an Order that
 changed since is not locked: you are asked again, with the text it has now. Characters you could not see are written
 out, such as `\u202e`, in the inbox only: the record keeps the text as it was asked.

@@ -17,7 +17,8 @@ import time
 def run(argv, answers, env=None, cwd=None, seconds: float = 120, show=lambda text: None) -> tuple[int, str]:
     """Run argv in a pseudo-terminal of its own; return its exit code and everything the terminal showed. answers are
     (part of a question, what to type), in the order the questions come; an answer that is a control character, such
-    as Ctrl-C, is typed without Enter. A question nobody answers ends the run after seconds, as a TimeoutError."""
+    as Ctrl-C, is typed without Enter. A program
+    that is not done after seconds is stopped, as a TimeoutError: it may wait for an answer, or never end."""
     pid, terminal = pty.fork()
     if pid == 0:
         try:
@@ -28,11 +29,11 @@ def run(argv, answers, env=None, cwd=None, seconds: float = 120, show=lambda tex
             os._exit(127)
     shown, seen, left, end = "", 0, list(answers), time.monotonic() + seconds
     raw = b""
+    status = None
     try:
         while True:
-            if not select.select([terminal], [], [], max(0, end - time.monotonic()))[0]:
-                os.kill(pid, signal.SIGKILL)
-                raise TimeoutError(f"it waits, after showing:\n{shown}")
+            if time.monotonic() > end or not select.select([terminal], [], [], max(0, end - time.monotonic()))[0]:
+                raise TimeoutError(f"not done after {seconds} seconds. It showed:\n{shown}")
             try:
                 data = os.read(terminal, 65536)
             except OSError:  # how Linux ends a pseudo-terminal
@@ -47,10 +48,16 @@ def run(argv, answers, env=None, cwd=None, seconds: float = 120, show=lambda tex
                 seen = at + len(left[0][0])
                 answer = left.pop(0)[1]
                 os.write(terminal, (answer if answer < " " and answer else answer + "\n").encode())
+        while not (status := os.waitpid(pid, os.WNOHANG))[0]:
+            if time.monotonic() > end:
+                raise TimeoutError(f"it closed its terminal and did not end within {seconds} seconds. It showed:\n{shown}")
+            time.sleep(0.01)
+        return os.waitstatus_to_exitcode(status[1]), shown
     finally:
         os.close(terminal)
-        code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-    return code, shown
+        if not status or not status[0]:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
 
 
 if __name__ == "__main__":

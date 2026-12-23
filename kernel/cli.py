@@ -110,8 +110,8 @@ def main(argv: list[str]) -> int:
         return demo.main(argv[1:])
     if argv[:1] == ["start"]:  # it finds or makes the home, and hands over to that home's Kernel itself
         return start.main(argv[1:])
-    if argv[:1] == ["open"] and not os.environ.get("SIA_HOME"):
-        argv = ["--home", os.path.expanduser(start.SUGGESTED), *argv]
+    if argv[:1] == ["open"]:
+        argv = ["--home", console.home_of(argv[1:]), *argv]
     kernels.hand_over(argv)  # when this entry is not the current Kernel, the current Kernel runs the whole command (no return)
     if any(_cut_in_half(arg) for arg in argv):
         print(HALF_CHARACTER, flush=True)
@@ -233,7 +233,7 @@ def main(argv: list[str]) -> int:
     if args.cmd == "start":
         return start.run(args.home, args.project)
     if args.cmd == "open":
-        return console.run(Path(os.path.realpath(args.home)), args.port, args.console, not args.no_browser)
+        return console.run(Path(os.path.realpath(args.folder or args.home)), args.port, args.console, not args.no_browser)
     kernels.ARGV[:] = argv  # on a Kernel switch the dispatcher restarts from the new Kernel with the same command line (#88)
     kernel = Kernel(args.home)
     kernel.config.read_machine()  # the Kernel's own gh and git: found and sent out as the config says
