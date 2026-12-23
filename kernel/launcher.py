@@ -1827,11 +1827,11 @@ READ_CHECK = ("import os, sys\n"
 READ_CHECK_SECONDS = 10
 
 
-def unreadable(inst: Instance, launch: Launch, file: Path, protected: tuple[Path, ...] = ()) -> str:
+def unreadable(inst: Instance, launch: Launch, file: Path, protected: tuple[Path, ...], program: str) -> str:
     """Why the program of this launch cannot read file in its sandbox, or "" when it can: one short command under the
     same rules (about 30 ms) opens the file, and resolves its path first unless the program is known to open paths as
     they are (supply.Program.opens_paths). It cannot tell what limits the program sets on itself."""
-    first = () if supply.program(inst.program).opens_paths else ("resolve",)
+    first = () if supply.program(program).opens_paths else ("resolve",)
     try:
         p = run_sandboxed(inst, [sys.executable, "-I", "-S", "-c", READ_CHECK, str(file), *first], protected,
                           timeout=READ_CHECK_SECONDS, launch=replace(launch, stdin=None, egress=False))

@@ -128,13 +128,14 @@ def with_paths(prompt: str, inst: launcher.Instance) -> str:
     return prompt.replace(PSTACK, str(agents.pstack_dir(inst)))
 
 
-def closed_guide(k, inst: launcher.Instance, launch: launcher.Launch) -> str:
+def closed_guide(k, inst: launcher.Instance, launch: launcher.Launch, program: str) -> str:
     """Why the pstack guide this agent is told to read could not be read in its sandbox, or "" when it was, or it is
-    told none. Checked before every call: agents carried on without the guide and only their own words said so."""
+    told none. program: the one that really runs (Adapter.name), which may be a fake of inst.program. Checked before
+    every call: agents carried on without the guide and only their own words said so."""
     guides = agents.pstack_dir(inst) / "skills/poteto-mode"
     if not any(str(guides) in text for text in (*launch.argv, launch.stdin or "")):
         return ""
-    return launcher.unreadable(inst, launch, guides / "worker.md", (k.kernel_dir,))
+    return launcher.unreadable(inst, launch, guides / "worker.md", (k.kernel_dir,), program)
 
 
 def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: str, budget: Decimal,
@@ -162,7 +163,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
         raise NotStarted(str(e)) from e
     launch = dataclasses.replace(launch, agent=True, stdin=launch.stdin and with_paths(launch.stdin, inst))
     launcher.prepare_state(inst, (k.kernel_dir,), launch)
-    if closed := closed_guide(k, inst, launch):  # said, not stopped: the agent still has its Order
+    if closed := closed_guide(k, inst, launch, adapter.name):  # said, not stopped: the agent still has its Order
         k.record.event("pstack_unreadable", a["id"], role=inst.role, program=inst.program, why=closed)
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name, inst.role,

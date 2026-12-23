@@ -67,7 +67,7 @@ PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE, _MCODE, _CURSOR,
     replace(_CLAUDE, name="fake", plain="fake Claude", linux=YES, fake=True, egress=()),
     replace(_CODEX, name="fake-codex", plain="fake Codex", linux=YES, fake=True),
-    replace(_OPENCODE, name="fake-opencode", plain="fake OpenCode", settings="", fake=True),
+    replace(_OPENCODE, name="fake-opencode", plain="fake OpenCode", settings="", fake=True, opens_paths=True),
 )}
 SETTINGS = tuple(sorted({p.settings for p in PROGRAMS.values() if p.settings}))
 FIRST = _CLAUDE.name  # the program `sia init` puts in a new home's one slot
