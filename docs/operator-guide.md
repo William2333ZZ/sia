@@ -73,19 +73,22 @@ in those words are shown as '. In a terminal every row of a long line starts wit
 goes on a line of the Kernel's. When the output goes into a pipe or a file, the lines are whole.
 
 A yes covers what the item shows. An item that approves Orders holds each one's title and whole text, and an Order that
-changed since is not locked: you are asked again, with the text it has now. A yes to an Order that changes the Kernel
-only starts the work: the finished change needs another approval. What you could not see is written out, in the inbox
-only: a character such as `\u202e`, a long run of blanks as `[60 blank characters]`, a pile of accents on one letter as
-`[300 accents]`. The record keeps the text as it was asked. A damaged record shows as "Item 12 could not be read", with
-the record as it is.
+changed since is not locked: you are asked again, with the text it has now. What the item says of a yes, of a no and of
+who may answer goes by your settings as they are now. A yes to an Order that changes the Kernel, for example, only starts
+the work, and the item says whether the finished change needs another approval (`kernel_line`).
+
+What you could not see is written out, in the inbox only: a character such as `\u202e`, a long run of blanks as
+`[60 blank characters]`, a pile of accents on one letter as `[300 accents]`. The record keeps the text as it was asked. A
+damaged record shows as "Item 12 could not be read", with the record as it is; the other items can still be answered.
 
 A program reads `sia inbox --json`, never the printed inbox, where an agent's question can look like another item.
 It is one object with four lists, each made from the Kernel's records. In a field of one line, an agent's words stand in
 quote marks (“ ”); only `triage` holds nothing else and has none.
 
-- `items` wait for you: `number`, `kind` (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`,
-  `text`, and `triage`, the triage agent's suggestion. For an approval, `about` is the title and `text` is all below it.
-  For a question, `text` starts with the title, and `about` is the Order or the request its Run works on, or empty.
+- `items` wait for you: `number` (0 for a damaged record without one that can be used, which cannot be answered), `kind`
+  (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`, `text`, and `triage`, the triage agent's
+  suggestion. For an approval, `about` is the title and `text` is all below it. For a question, `text` starts with the
+  title, and `about` is the Order or the request its Run works on, or empty.
   - `approval` says what a yes approves: `order`, `follow_up`, `split`, `spec`, `change`, `already_done` or `other`; null
     for a question.
   - `marked` is true: each line of an agent's in `text` starts with "│ ". Without it, as from an older Kernel, "│ " in

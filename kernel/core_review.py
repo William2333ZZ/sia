@@ -629,7 +629,7 @@ CHECKLIST = {
                     "none passes for the Kernel's or for another item, and what a yes and a no really do.",
         "asks": ("Is any part of a request left out, or cut without a word of it and the whole of it below?",
                  "Can an agent's words stand on a line of their own without the mark, on a row of a terminal without it, or "
-                 "in a line of the Kernel's outside its quote marks?",
+                 "in a line of the Kernel's outside its quote marks? Is a line cleaned, cut or read again after it was made?",
                  "Is what it says of a yes, of a no and of who may answer true in every home?",
                  "Does it still only read the records, and answer nothing? Can one damaged record hide the others?"),
         "tests": ("tests.test_inbox",),
