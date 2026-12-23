@@ -66,6 +66,10 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 
 Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
 
+Each item starts with what is asked and about which thing, such as "Approve this Order? #12 Add a --name flag". Below
+it: why a person is asked, what a yes and a no do, and then the whole of what was asked. Every line that an agent wrote
+starts with "│ ". Only a title ends in an agent's words without that mark.
+
 A yes covers what the item shows. An item that approves Orders holds each one's title and whole text, and an Order that
 changed since is not locked: you are asked again, with the text it has now. Characters you could not see are written
 out, such as `\u202e`, in the inbox only: the record keeps the text as it was asked.
@@ -74,7 +78,8 @@ A program reads `sia inbox --json`, never the printed inbox, where an agent's qu
 It is one object with four lists, each made from the Kernel's records:
 
 - `items` wait for you: `number`, `kind` (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`,
-  `text` as it was asked, and `triage`, the triage agent's suggestion.
+  `text`, and `triage`, the triage agent's suggestion. For an approval, `about` is the title and `text` is all below it.
+  For a question, `text` starts with the title, and `about` is the Order or the request its Run works on, or empty.
 - `decided`: what the triage agent decided itself, the latest 10.
 - `handed_up`: what the keeper, or the Kernel, wants you to look at.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
