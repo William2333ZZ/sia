@@ -556,7 +556,7 @@ class AtTheEndOfTheDemo(Case):
         self.assertRegex(out, r"see it in your browser.*\n  .*bin/sia'? --home \S.* open\n")
         return code, out
 
-    def test_a_person_who_says_yes_sees_it_and_one_command_removes_it_all(self):
+    def test_a_person_who_says_yes_sees_it_and_its_chat_goes_with_the_demo(self):
         _, out = self.demo(answers=[("Approve Order #1?", "y"), ("Open it now?", "y"), ("Ctrl+C stops the console", "\x03")])
         (page,), (root,) = self.pages(), [p for p in (self.person / "tmp").iterdir() if p.name.startswith("sia-demo-")]
         self.assertEqual(page["--home"], str(root / "sia-home"))
