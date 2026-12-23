@@ -142,7 +142,7 @@ class On(Case):
         comments = "\n".join(self.home.gh.get_issue(2)["comments"])
         self.assertIn("Triage agent's decision (for the decision maker) on \"label #2 ready-for-agent\": 批准", comments)
         self.assertIn("Rules: 规则 A", comments)
-        self.assertIn("[triage 1] 批准", self.inbox())
+        self.assertIn("[triage 1] #2 批准: ", self.inbox())
 
     def test_overrule(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})},

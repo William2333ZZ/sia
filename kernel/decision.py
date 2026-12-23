@@ -38,6 +38,7 @@ DEFAULT_ANSWER = "Use your judgement: take the simplest option, the easiest to u
 # What an inbox item asks to approve when a yes locks whole Orders. The item holds their text ("shows_orders"); one
 # recorded before it did says that it does not.
 ORDERS, LABEL_APPROVAL = "Orders", "label the Order ready-for-agent"
+SPEC, CHANGE = "spec", "change to a locked Order"  # the other two approvals a Run may ask for (kernel/order_ops.py)
 TEXT_NOT_SHOWN = ("(The text of the Orders is not shown here: this was asked before the inbox held it. Read each Order where it "
                   "is kept before you approve: a yes locks it with the text it has then.)")
 REPLY_KINDS = {"answer": "question", "accept": "approval", "reject": "approval"}
@@ -61,6 +62,12 @@ class _Channel:
         with open(self.channel / "reports.md", "a") as f:
             f.write(f"\n## {now()}\n\n{text}\n")
         self._log(kind="report", text=text)
+
+    no_inbox = ""  # why there is no inbox to show (kernel/inbox.py); "" when there is one
+
+    def decided(self) -> list[dict]:
+        """What an agent decided in the decision maker's place; nothing without a triage agent."""
+        return []
 
 
 class FakeDecisionMaker(_Channel):
@@ -103,11 +110,8 @@ class FakeDecisionMaker(_Channel):
     def withdraw(self, attempt: str, number: int | None = None) -> None:
         pass  # the fake decision maker answers on the spot: no inbox item to withdraw
 
-    def inbox_text(self) -> str:
-        return "The fake decision maker is in use (Kernel config \"decision_maker\": {\"kind\": \"fake\"}). It answers on the spot: there are no inbox items."
-
-    def inbox_records(self, order_of) -> dict:
-        return {"items": [], "decided": []}
+    no_inbox = ("The fake decision maker is in use (Kernel config \"decision_maker\": {\"kind\": \"fake\"}). "
+                "It answers on the spot: there are no inbox items.")
 
     def item(self, key: str) -> dict | None:
         return None  # it has no inbox
@@ -149,7 +153,8 @@ class CommandLineDecisionMaker(_Channel):
             self._write(data)
             self._log(kind=f"{kind}_waiting", number=item["number"], **fields)
         verb = "an answer" if kind == "question" else "an approval"
-        raise Waiting(f"SIA is waiting for {verb} from the decision maker on item {item['number']}: {brief(_headline(item), 120)}")
+        headline = item.get("question") or f"{item.get('what')}: {item.get('content', '')}"
+        raise Waiting(f"SIA is waiting for {verb} from the decision maker on item {item['number']}: {brief(headline, 120)}")
 
     def ask(self, question: str, context: str, key: str, **_) -> str:
         item = self._settled(key, "question", {"question": question, "context": context,
@@ -157,11 +162,13 @@ class CommandLineDecisionMaker(_Channel):
         return item["answer"]
 
     def approve(self, what: str, content: str, key: str, issue: int | None = None, ref: str = "",
-                shows_orders: bool = False, **_) -> tuple[bool, str]:
-        """shows_orders: the content holds the title and text of every Order a yes locks."""
+                shows_orders: bool = False, title: str = "", **_) -> tuple[bool, str]:
+        """shows_orders: the content holds the title and text of every Order a yes locks. title: the Order's, when the
+        content does not say it."""
         item = self._settled(key, "approval", {"what": what, "content": content, "attempt": key.split(":")[0],
                                                "issue": issue, **({"ref": ref} if ref else {}),
-                                               **({"shows_orders": True} if shows_orders else {})})
+                                               **({"shows_orders": True} if shows_orders else {}),
+                                               **({"title": title} if title else {})})
         return bool(item["approved"]), item.get("note", "")
 
     def decided_by(self, key: str) -> str | None:
@@ -197,29 +204,6 @@ class CommandLineDecisionMaker(_Channel):
             i.update(status="withdrawn", withdrawn_at=now())
         self._write(data)
         self._log(kind="withdrawn", attempt=attempt, numbers=[i["number"] for i in gone])
-
-    def inbox_text(self) -> str:
-        items = self.open_items()
-        if not items:
-            return "Nothing is waiting for your answer or approval."
-        lines = [f"{len(items)} items wait for you:", ""]
-        for i in items:
-            if i["kind"] == "question":
-                lines += [f"[Item {i['number']}] Question ({i.get('context', '')}; Run {i.get('attempt')})",
-                          i["question"], f"Answer: sia answer {i['number']} \"your answer\"", ""]
-            else:
-                lines += [f"[Item {i['number']}] Please approve: {i['what']} (Run {i.get('attempt')})",
-                          content_shown(i),
-                          f"Approve: sia accept {i['number']} [\"note\"]; reject: sia reject {i['number']} \"reason\"", ""]
-        return "\n".join(lines).rstrip()
-
-    def inbox_records(self, order_of) -> dict:
-        """What inbox_text prints, for a program: each part of an item on its own, so that nothing an agent wrote in one
-        can pass for another item. order_of(item) names the Order it is about, or None."""
-        return {"items": [{"number": i["number"], "kind": i["kind"], "run": i.get("attempt"), "order": order_of(i),
-                           "about": i.get("what") or i.get("context", ""), "text": i.get("question") or content_shown(i),
-                           "triage": i.get("triage_note", "")} for i in self.open_items()],
-                "decided": []}
 
     def reply(self, number: int, kind: str, text: str, labels: list[str] | None = None) -> str:
         """The decision maker's reply. kind: answer (answer a question), accept / reject (approve / do not approve).
@@ -260,16 +244,6 @@ def _copies(data: dict, item: dict) -> list[dict]:
     Run may ask the same again after a no, and that is a new request."""
     same = ("attempt", "kind", "what", "content", "question")
     return [i for i in data["items"] if i["status"] == "open" and all(i.get(f) == item.get(f) for f in same)]
-
-
-def content_shown(item: dict) -> str:
-    """What an approval's item shows."""
-    old = item.get("what") in (ORDERS, LABEL_APPROVAL) and not item.get("shows_orders")
-    return item.get("content", "") + (f"\n\n{TEXT_NOT_SHOWN}" if old else "")
-
-
-def _headline(item: dict) -> str:
-    return item.get("question") or f"{item.get('what')}: {item.get('content', '')}"
 
 
 DecisionMaker = FakeDecisionMaker | CommandLineDecisionMaker

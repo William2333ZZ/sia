@@ -57,7 +57,7 @@ import re
 import unicodedata
 
 from kernel import calls, desks, filelock, workflow_host
-from kernel.decision import LABEL_APPROVAL, CommandLineDecisionMaker, content_shown
+from kernel.decision import LABEL_APPROVAL, CommandLineDecisionMaker
 from kernel.limits import ConfigError
 from kernel.records import brief, now, sentence_around
 
@@ -523,9 +523,10 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
 
     def approve(self, what: str, content: str, key: str, attempt: dict | None = None,
                 issue: int | None = None, escalate: str = "", screen: str = "",
-                matter: str = "", open_items: dict | None = None, ref: str = "", shows_orders: bool = False) -> tuple[bool, str]:
+                matter: str = "", open_items: dict | None = None, ref: str = "", shows_orders: bool = False,
+                title: str = "") -> tuple[bool, str]:
         fields = {"what": what, "content": content, "attempt": key.split(":")[0], "issue": issue, **({"ref": ref} if ref else {}),
-                  **({"shows_orders": True} if shows_orders else {})}
+                  **({"shows_orders": True} if shows_orders else {}), **({"title": title} if title else {})}
         # Only the reviewer's ready-for-agent suggestion. Picking drafts (picking.APPROVAL_WHAT), specs and locked
         # Orders go to the inbox only, as before.
         if what == LABEL_APPROVAL and attempt is not None and self.modes["labels"] in ("shadow", "on") \
@@ -560,38 +561,9 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
 
     # ------------------------------------------------------------ For people
 
-    def inbox_text(self) -> str:
-        items = self.open_items()
-        lines = [f"{len(items)} waiting for you:", ""] if items else ["Nothing waits for your answer or approval."]
-        for i in items:
-            if i["kind"] == "question":
-                lines += [f"[item {i['number']}] Question ({i.get('context', '')}; Run {i.get('attempt')})",
-                          i["question"]]
-            else:
-                lines += [f"[item {i['number']}] Please approve: {i['what']} (Run {i.get('attempt')})", content_shown(i)]
-            if i.get("triage_note"):
-                lines.append(f"  -> {i['triage_note']}")
-            lines += ([f"Answer: sia answer {i['number']} \"your answer\""] if i["kind"] == "question" else
-                      [f"Approve: sia accept {i['number']} [\"note\"]; reject: sia reject {i['number']} \"reason\""]) + [""]
-        auto = self._decided()
-        if auto:
-            lines += ["", f"Decided directly by the triage agent (the latest {min(len(auto), 10)}; if you disagree, "
-                          "change it: sia overrule <number> \"reason\"):"]
-            for r in auto[-10:]:
-                lines.append(f"[triage {r['number']}] {r['ref'] + ' ' if r.get('ref') else ''}{r['proposal']['decision_text']}: "
-                             f"{brief(r['matter'].splitlines()[0] if r['matter'] else '', 80)}"
-                             f" (Run {r['attempt']}; {r['proposal']['rule']})")
-        return "\n".join(lines).rstrip()
-
-    def _decided(self) -> list[dict]:
+    def decided(self) -> list[dict]:
         """The matters the triage agent decided itself and nobody overruled."""
         return [r for r in self.records() if (r.get("final") or {}).get("by") == "triage" and not r.get("overruled")]
-
-    def inbox_records(self, order_of) -> dict:
-        return {**super().inbox_records(order_of), "decided": [
-            {"number": r["number"], "order": issue_text(r) or None, "run": r["attempt"], "decision": r["proposal"]["decision_text"],
-             "about": brief(r["matter"].splitlines()[0] if r["matter"] else "", 80), "rule": r["proposal"]["rule"]}
-            for r in self._decided()[-10:]]}
 
     def stats_text(self) -> str:
         recs = self.records()

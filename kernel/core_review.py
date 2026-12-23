@@ -624,6 +624,14 @@ CHECKLIST = {
                  "records still written truly?",),
         "tests": ("tests.test_approval_notes",),
     },
+    "kernel/inbox.py": {
+        "prevents": "A person decides on what the inbox shows: all of what is asked, with every line an agent wrote "
+                    "marked, so that none passes for the Kernel's words or for another item.",
+        "asks": ("Is any part of a request left out, or cut without the whole of it below?",
+                 "Can an agent's words stand on a line without the mark, other than at the end of a title?",
+                 "Does it still only read the records, and answer nothing?"),
+        "tests": ("tests.test_inbox",),
+    },
     "kernel/records.py": {
         "prevents": "The delivery record and events are append-only and recorded truly; the Line gate and dispatch gates read from them.",
         "asks": ("Could events be changed, deleted or recorded too few?",

@@ -20,8 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass as _dataclass
 from pathlib import Path as _Path
 
-from kernel import (agents as _agents, decision as _decision, limits as _limits, plan_usage as _plan, runs as _runs,
-                    supply as _supply, versions as _versions)
+from kernel import (agents as _agents, decision as _decision, inbox as _inbox, limits as _limits, plan_usage as _plan,
+                    runs as _runs, supply as _supply, versions as _versions)
 from kernel.records import ROLE_PLAIN as _ROLE, STATUS_PLAIN as _STATUS, brief as _brief, phase_plain as _phase
 
 
@@ -82,7 +82,7 @@ class QuestionInfo:
     number: int     # the decision maker's inbox item number (`sia answer <number>` uses it)
     run: str        # the Run that asked
     kind: str       # question (answer it) or approval (approve it)
-    text: str       # the question or what to approve (at most 300 characters)
+    text: str       # the item's title in `sia inbox`: what is asked, about which thing (at most 300 characters)
     asked_at: str
 
 
@@ -184,7 +184,7 @@ def progress(home) -> Progress:
     except Exception:  # no decision maker channel configured: no inbox items
         open_items = []
     questions = tuple(QuestionInfo(int(i["number"]), str(i.get("attempt", "")), str(i.get("kind", "")),
-                                   _brief(str(i.get("question") or f"{i.get('what', '')}: {i.get('content', '')}"), 300),
+                                   _brief(_inbox.shown(i).title, 300),
                                    str(i.get("asked_at", "")))
                       for i in open_items)
 

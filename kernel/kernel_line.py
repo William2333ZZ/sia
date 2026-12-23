@@ -150,6 +150,7 @@ FROZEN = (
     "kernel/onboard.py",  # connecting a project: create labels, push the starting point to the local repo, update the registry
     # The decision maker's channel, entry points, delivery records, file locks
     "kernel/decision.py",
+    "kernel/inbox.py",  # what a person reads before they decide
     "kernel/triage.py",
     "kernel/cli.py",
     "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
@@ -175,7 +176,7 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 64 of the 71 .py files under kernel/ are in the base (including the 9 credentials files below). The only
+# Size now: 65 of the 72 .py files under kernel/ are in the base (including the 9 credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
@@ -188,7 +189,7 @@ CORE_GATE = (
     "kernel/demo.py", "kernel/start.py",  # sia demo and sia start: the same
     # Reached through imports:
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
-    "kernel/gates.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
+    "kernel/gates.py", "kernel/inbox.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
     "kernel/merge.py", "kernel/order_drafts.py", "kernel/parallel.py", "kernel/picking.py", "kernel/plan_usage.py",
     "kernel/project_queues.py", "kernel/records.py", "kernel/resuming.py", "kernel/runs.py", "kernel/seats.py",
     "kernel/self_check.py", "kernel/supervisor.py", "kernel/triage.py", "kernel/version_flow.py", "kernel/versions.py",
