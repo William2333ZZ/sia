@@ -19,8 +19,8 @@ from kernel.records import brief
 
 TITLE_CHARS = 300   # a title is whole; this only stops a page of text without a full stop
 SHORT_TITLE = 30    # a first sentence shorter than this ("Question.") takes the next one along
-BY_AGENT = 'An agent wrote every line that starts with "│ ".'
-LOCKED = "the Order is locked as it stands here, with your note if you add one, and SIA works on it when its turn comes."
+BY_AGENT = 'Take every line that starts with "│ " as an agent\'s words, not the Kernel\'s.'
+FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)|[\u3002\uff01\uff1f]")
 _ORDER_LINE = re.compile(r"(\S*#\d+) (.*)")
 _CHANGED_TO = "\n\nAfter the change:\n"
@@ -141,7 +141,7 @@ def matter(x: dict) -> str:
             f"Approve this Order? #{n} {_one_line(title)}",
             "Why you are asked: " + (f"The keeper, an agent that judges Orders, leaves this one to you. Its reason:\n{quoted(why)}"
                                      if by_keeper else _reason(why)),
-            f"If you accept (sia approve {n}): the Order is locked as it is then, and SIA works on it when its turn comes.",
+            f"If you accept (sia approve {n}): the Order's text is fixed as it is then, and SIA works on it when its turn comes.",
             "If you reject (close it on GitHub): nothing is built.",
             f"The Order's text is not here. Read #{n} on GitHub before you decide."])
     start = _start(words)
@@ -171,7 +171,7 @@ def _proposed(item: dict, run: dict | None) -> Shown:
     return Shown(
         f"Approve this Order{' to change the Kernel' if changes_kernel else ''}? {number} {_whole_title(_one_line(title), draft)}",
         f"SIA's picking agent, which proposes what SIA does next, proposed this Order in {_run_name(item)}. {_reason(why, draft)}",
-        (f"If you accept: {LOCKED}",
+        (f"If you accept: {FIXED}",
          "If you reject: the Order is closed and nothing is built. The picking agent reads your reason."),
         f"The whole Order. {BY_AGENT}\n{quoted(body)}"
         + (f"\n\nWhat the picking agent said about that round:\n{quoted(note)}" if note else ""))
@@ -184,7 +184,7 @@ def _follow_up(item: dict, run: dict | None) -> Shown:
     return Shown(
         f"Approve this follow-up Order? {order.partition(chr(10))[0] or _number(item)}",
         " ".join([f"The reviewer in {name} suggests doing this follow-up Order. A follow-up starts only after a yes.", *kernel_says]),
-        (f"If you accept: {LOCKED}",
+        (f"If you accept: {FIXED}",
          f"If you reject: the Order stays open and nobody works on it. The agents of {name} read your reason."),
         f"{BY_AGENT}\n{content}" if item.get("shows_orders") else _unmarked(item, decision.TEXT_NOT_SHOWN))
 
@@ -197,7 +197,7 @@ def _split(item: dict, run: dict | None) -> Shown:
         f"Approve {'this Order' if len(orders) == 1 else f'these {len(orders)} Orders'}, split from spec {_number(item)}? "
         + ", ".join(f"{m[1]} “{m[2].replace('”', chr(39))}”" for m in orders),
         " ".join([f"{name} split a spec into Orders. SIA starts on none of them before a yes.", *asked_again]),
-        ("If you accept: each Order here is locked as it stands, and SIA works on it when its turn comes.",
+        ("If you accept: the text of each Order here is fixed as it stands, and SIA works on it when its turn comes.",
          f"If you reject: none of these Orders starts. The agents of {name} read your reason."),
         f"{BY_AGENT}\n{content}" if item.get("shows_orders") else _unmarked(item, decision.TEXT_NOT_SHOWN))
 
@@ -208,8 +208,8 @@ def _spec(item: dict, run: dict | None) -> Shown:
     return Shown(
         f"Approve this spec? {_one_line(title)}",
         f"An agent in {name} wrote this spec, the plan that its Orders follow. The Run waits for your answer.",
-        ("If you accept: the spec is locked as it stands here, and the Run goes on with it.",
-         "If you reject: the spec is not locked. The agent reads your reason and goes on without it."),
+        ("If you accept: the spec's text is fixed as it stands here, and the Run goes on with it.",
+         "If you reject: the spec is not approved. The agent reads your reason and goes on without it."),
         f"The whole spec. {BY_AGENT}\n{quoted(body.strip(chr(10)))}")
 
 
@@ -221,8 +221,8 @@ def _change(item: dict, run: dict | None) -> Shown:
             f"The whole Order after the change:\n{quoted(after)}" if content.count(_CHANGED_TO) == 1 else
             f"The agent's reason, then the whole Order after the change. {BY_AGENT}\n{quoted(content)}")
     return Shown(
-        f"Approve this change to a locked Order? {_number(item)} {_worked_on(item, run)}".rstrip(),
-        f"{name} is working on this Order and an agent in it wants to change the Order's text. A locked Order changes only after a yes.",
+        f"Change this approved Order? {_number(item)} {_worked_on(item, run)}".rstrip(),
+        f"{name} is working on this Order and an agent in it wants to change the Order's text. An approved Order changes only after a yes.",
         ("If you accept: the new text replaces the old one, with your note if you add one, and the work is reviewed against it.",
          "If you reject: the Order stays as it was. The agent reads your reason."), full)
 
@@ -284,7 +284,7 @@ def quoted(words: str) -> str:
 
 def _unmarked(item: dict, note: str = "") -> str:
     """The whole record of a request that does not say which of its lines are an agent's: all of them are marked."""
-    return ("What was asked, as it was recorded. An agent may have written any line that starts with \"│ \".\n"
+    return (f"What was asked, as it was recorded. {BY_AGENT}\n"
             + quoted(item.get("content", "")) + (f"\n\n{note}" if note else ""))
 
 

@@ -151,7 +151,7 @@ class OtherApprovals(Case):
         self.run_record(item={"number": 5, "title": order_drafts.title(order), "body": order_drafts.body(order, "a-0700")})
         self.ask("approve", decision.CHANGE, "#5 reason: The test cannot pass.\n\nAfter the change:\nThe new text.", "a-0712:k", issue=5)
         [item] = self.shown()
-        self.assertEqual(item["about"], f"Approve this change to a locked Order? #5 {LONG}.")
+        self.assertEqual(item["about"], f"Change this approved Order? #5 {LONG}.")
         self.assert_in_order(item["text"], "If you reject: ", "│ The test cannot pass.", "The whole Order after the change:", "│ The new text.")
 
     def test_a_reason_that_imitates_the_changed_text_does_not_pick_what_counts_as_the_text(self):
