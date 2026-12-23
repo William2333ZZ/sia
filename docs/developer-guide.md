@@ -53,9 +53,9 @@ Checks that will stop you, so you do not have to remember them:
 - **Small changes.** A Kernel Line change is refused above its line caps, and the person approving it reads every
   line.
 - **Two READMEs.** `README.md` and `README.zh-CN.md` have the same commands, names in code marks and numbers in digits,
-  and the same links, pictures, headings, list items and table rows in the same order. Nothing checks that their
-  sentences say the same, so change both. Every link from one page of the docs to another leads somewhere; the
-  addresses outside are not checked (`tests/test_docs.py`).
+  and the same links, pictures, headings, list items and table rows in the same order, each row with as many cells.
+  Nothing checks that their sentences say the same, so change both. Every link in the pages that the test lists leads
+  somewhere, but addresses outside the repository are not checked (`tests/test_docs.py`).
 - **Releases.** `VERSION` in `kernel/kernels.py`, the newest heading of `CHANGELOG.md` and the newest release the README
   names agree (`tests/test_release.py`).
 

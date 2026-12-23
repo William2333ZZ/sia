@@ -2,8 +2,8 @@
 
 A translation goes stale without anybody seeing it, because few people read both. No test can compare the prose, so a
 sentence that says something else passes. This one compares what the two must share: the commands, the names in code
-marks, the links and pictures in their order, the headings, list items and table rows in theirs, and the numbers in
-digits.
+marks, the links and pictures in their order, the headings, list items and table rows in theirs, the cells of each row,
+and the numbers in digits.
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ FENCE = re.compile(r"^[ ]*```(\w*)\n(.*?)^[ ]*```$", re.M | re.S)
 CODE = re.compile(r"`([^`\n]+)`")
 LINK = re.compile(r"\]\(([^)\s]+)\)|^\[[^\]]+\]: (\S+)$|(?:src|srcset|href)=\"([^\"]+)\"", re.M)
 REFERENCE = re.compile(r"\[[^\]\n]+\]\[([^\]\n]+)\]")
-PART = re.compile(r"^ *(#+ |[-|]|\d+\. )", re.M)  # a heading, a list item or a table row
+PART = re.compile(r"^ *(#+ |- |\d+\. |\|.*)", re.M)  # a heading, a list item or a table row
+CELL_END = re.compile(r"(?<!\\)\|")  # \| is a sign in the text
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
           "December")
 PICTURE = re.compile(r"<picture>\s*<source media=\"\(prefers-color-scheme: dark\)\" srcset=\"([^\"]+)\">\s*"
@@ -43,6 +44,11 @@ def anchors(text: str) -> set[str]:
     """The anchors GitHub gives a page's headings: lower case, no punctuation, a hyphen for each space."""
     titles = re.findall(r"^#+ (.+)$", prose(text), re.M)
     return {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
+
+
+def parts(text: str) -> list[str]:
+    """The headings, list items and table rows in order: a row is its number of cells, the others their mark."""
+    return [f"{len(CELL_END.findall(x)) - 1} cells" if x[0] == "|" else x for x in PART.findall(prose(text))]
 
 
 def numbers(text: str) -> list[str]:
@@ -74,8 +80,8 @@ class TwoReadmes(unittest.TestCase):
         self.assertEqual(REFERENCE.findall(self.en), REFERENCE.findall(self.zh))
 
     def test_they_have_the_same_parts_in_the_same_order(self):
-        self.assertTrue(PART.findall(self.en))
-        self.assertEqual(PART.findall(prose(self.en)), PART.findall(prose(self.zh)))
+        self.assertIn("3 cells", parts(self.en))
+        self.assertEqual(parts(self.en), parts(self.zh))
 
     def test_they_give_the_same_numbers(self):
         self.assertIn("264", numbers(self.en))
