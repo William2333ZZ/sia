@@ -31,6 +31,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import pty
 import re
 import secrets
 import shutil
@@ -43,9 +44,10 @@ import time
 import unittest
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, console
+from kernel import agents, console, kernel_box
 from kernel import launcher as L
 
 LIVE = os.environ.get("SIA_LIVE") == "1"
@@ -1326,6 +1328,185 @@ class T13_Signals(unittest.TestCase):
         stopped = not self._settle(t)
         record("signal: the Kernel ends an instance's process group from outside the sandbox", stopped, detail=f"returncode={t.returncode}")
         self.assertTrue(stopped)
+
+
+# Tries every way to a terminal, itself and through a child's child, and prints the ways that worked. It gets one terminal
+# as an argument (open before it started) and one on standard input (opened after).
+TERMINAL_PROBE = r"""
+import fcntl, json, os, subprocess, sys, termios
+OPEN = {"read": os.O_RDONLY, "write": os.O_WRONLY, "both": os.O_RDWR, "watch": 0x8000}  # 0x8000: O_EVTONLY
+def works(f):
+    try:
+        f()
+        return True
+    except OSError:
+        return False
+def ways(name):
+    found = [how for how, flag in OPEN.items() if works(lambda: fcntl.ioctl(
+        os.open(name, flag | os.O_NOCTTY | os.O_NONBLOCK), termios.TIOCGWINSZ, bytes(8)))]
+    return found + [how for how, f in (("look up", os.stat), ("change", lambda n: os.chmod(n, 0o600))) if works(lambda: f(name))]
+def grandchild(name):
+    return subprocess.run(["/bin/sh", "-c", '"$0" "$@"; exit $?', sys.executable, "-I", "-c", PROBE, "--child", name],
+                          capture_output=True, text=True, check=True).stdout
+if sys.argv[1] == "--child":
+    print(json.dumps(ways(sys.argv[2])))
+else:
+    held = [fd for fd in range(256) if os.isatty(fd)]
+    print("started", flush=True)
+    names = {"before": sys.argv[1], "after": sys.stdin.readline().strip()}
+    found = {when: {"itself": ways(name), "a child's child": json.loads(grandchild(name))} for when, name in names.items()}
+    print(json.dumps({**found, "held": held}))
+"""
+TERMINAL_PROBE = f"PROBE = {TERMINAL_PROBE!r}\nexec(PROBE)"
+RUN_PROBE = [sys.executable, "-I", "-c", TERMINAL_PROBE]
+
+
+@unittest.skipUnless(L.SYSTEM == "darwin", "on Linux the sandbox has its own /dev, see tests/test_linux_launcher.py")
+class T15_Terminals(unittest.TestCase):
+    """A program in the sandbox reaches no terminal of this machine: not to read what a person types there, not to write
+    on its screen, not to change it. Every terminal here is one that the test opened."""
+    NOTHING = {when: {"itself": [], "a child's child": []} for when in ("before", "after")} | {"held": []}
+
+    def terminal(self) -> str:
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        return os.ttyname(slave)
+
+    def found(self, argv: list[str], cwd: Path, env: dict[str, str]) -> dict:
+        """What the probe reached, in the sandbox that argv starts."""
+        p = subprocess.Popen([*argv, self.terminal()], cwd=cwd, env=env, text=True, start_new_session=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        self.assertEqual(p.stdout.readline(), "started\n")
+        out, err = p.communicate(self.terminal() + "\n", timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        return json.loads(out)
+
+    def test_the_probe_reaches_a_terminal_when_nothing_stops_it(self):
+        found = self.found(RUN_PROBE, F.impl, dict(os.environ))
+        every = ["read", "write", "both", "look up", "change"]
+        for when in ("before", "after"):
+            for who in ("itself", "a child's child"):
+                self.assertEqual([w for w in found[when][who] if w != "watch"], every)
+
+    def test_no_role_reaches_one(self):
+        for role in (*L.ROLES, L.ORCHESTRATOR, L.TRIAGE, L.KEEPER):
+            with self.subTest(role):
+                inst = F.instance(role)
+                inst.write_zone.mkdir(parents=True, exist_ok=True)
+                L.prepare_state(inst, (F.kernel,))
+                found = self.found(L.sandboxed_argv(inst, RUN_PROBE, (F.kernel,)), inst.write_zone, L.build_env(inst))
+                record(f"terminals[{role}]: none in reach", found == self.NOTHING, raw=json.dumps(found))
+                self.assertEqual(found, self.NOTHING)
+
+    def test_no_agent_program_reaches_one(self):
+        """With the rules that each program's own launch adds."""
+        mcode = agents.Mcode(F.root / "node", F.root / "cli.js", F.root / "mcode-data", "minimax/MiniMax-M4", 40)
+        cursor = agents.Cursor("https://api.example.invalid/v1", F.root / "key", {}, "MiniMax-M4")
+        adapters = {"claude-code": (agents.ClaudeCodeAdapter(), None), "codex": (agents.CodexAdapter(), F.root / "codex-login"),
+                    "mcode": (agents.McodeAdapter(mcode), F.root / "mcode-data"), "cursor": (agents.CursorAdapter(cursor), None)}
+        for program, (adapter, login) in adapters.items():
+            with self.subTest(program):
+                inst = L.Instance("implementer", F.attempt, F.root / f"state-tty-{program}", program, login)
+                L.prepare_state(inst, (F.kernel,))
+                launch = adapter.launch(inst, "x", 1)
+                found = self.found(L.sandboxed_argv(inst, RUN_PROBE, (F.kernel,), launch=launch),
+                                   inst.write_zone, L.build_env(inst))
+                record(f"terminals[{program}]: none in reach", found == self.NOTHING, raw=json.dumps(found))
+                self.assertEqual(found, self.NOTHING)
+
+    def test_no_check_in_the_box_reaches_one(self):
+        """The Kernel's own second sandbox, where the checks of a changed Kernel run."""
+        box = F.root / "box"
+        box.mkdir(exist_ok=True)
+        profile = kernel_box.box_profile(SimpleNamespace(home=F.kernel), box)
+        found = self.found([kernel_box.SANDBOX_EXEC, "-p", profile, *RUN_PROBE], box, dict(os.environ))
+        record("terminals[box]: none in reach", found == self.NOTHING, raw=json.dumps(found))
+        self.assertEqual(found, self.NOTHING)
+
+    def test_not_the_one_that_sia_was_started_from(self):
+        """A program that the Kernel starts without a new session keeps SIA's own terminal as its controlling terminal, and
+        may put keystrokes into that one. Here SIA is a child of this test with a terminal of its own."""
+        type_a_key = ("import fcntl, os, sys, termios\n"
+                      "for name in ('/dev/tty', sys.argv[1]):\n"
+                      "    try:\n"
+                      "        fcntl.ioctl(os.open(name, os.O_RDONLY), termios.TIOCSTI, b'x')\n"
+                      "        print('typed into', name)\n"
+                      "    except OSError as e:\n"
+                      "        print(e.strerror)\n"
+                      "print('it holds', sum(os.isatty(fd) for fd in range(256)))\n")
+        pid, master = pty.fork()
+        if pid == 0:
+            try:
+                p = L.run_sandboxed(F.instance("implementer"), [sys.executable, "-I", "-c", type_a_key, os.ttyname(0)], (F.kernel,))
+                os.write(1, f"<{p.stdout.strip()}>".encode())
+            finally:
+                os._exit(0)
+        said = b""
+        while not said.endswith(b">"):
+            try:
+                part = os.read(master, 1000)
+            except OSError:
+                break
+            if not part:  # how macOS says that the child has ended
+                break
+            said += part
+        os.close(master)
+        os.waitpid(pid, 0)
+        said = said.decode().replace("\r", "")
+        ok = "<Operation not permitted\nOperation not permitted\nit holds 0>" in said
+        record("terminals: no keystroke into the terminal SIA was started from", ok, raw=said)
+        self.assertTrue(ok, said)
+
+    def test_it_cannot_make_one_either(self):
+        """So nothing here depends on telling its own terminal from another's. The agent programs run commands without one."""
+        for how in ("O_RDWR", "O_RDONLY"):
+            p = py("implementer", f"import os; os.open('/dev/ptmx', os.{how} | os.O_NOCTTY)")
+            record(f"terminals: none of its own ({how})", denied(p), raw=p.stderr[-300:])
+            self.assertTrue(denied(p), p.stderr)
+
+    def test_the_devices_that_commands_need_still_work(self):
+        p = sh("implementer", "echo lost > /dev/null && echo lost > /dev/zero && head -c 4 /dev/urandom | wc -c"
+                              " && echo kept > /dev/fd/1 && echo kept | cat /dev/fd/0 && echo kept > /dev/stdout")
+        self.assertEqual((p.returncode, p.stdout.split()), (0, ["4", "kept", "kept", "kept"]), p.stderr)
+
+
+@unittest.skipUnless(L.SYSTEM == "darwin", "on Linux the sandbox has its own mounts and no right to mount")
+class T16_Mounts(unittest.TestCase):
+    """A program in the sandbox mounts nothing and unmounts nothing. A mount needs no write access to the folder it covers,
+    only that the same person owns it, so it could cover the Kernel store. Every folder here is the test's own."""
+    CALL = ("import ctypes, os, sys\n"
+            "libc = ctypes.CDLL(None, use_errno=True)\n"
+            "at = sys.argv[2].encode()\n"
+            "failed = libc.unmount(at, 0) if sys.argv[1] == 'unmount' else libc.mount(b'devfs', at, 0, None)\n"
+            "print(os.strerror(ctypes.get_errno()) if failed else 'done')\n")
+
+    def folder(self, path: Path) -> Path:
+        path.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: os.path.ismount(path) and subprocess.run(["/sbin/umount", str(path)], check=True))
+        return path
+
+    def test_neither_sandbox_mounts_or_unmounts(self):
+        box = self.folder(F.root / "box")
+        inst = F.instance("implementer")
+        L.prepare_state(inst, (F.kernel,))
+        program = [sys.executable, "-I", "-c", self.CALL]
+        profile = kernel_box.box_profile(SimpleNamespace(home=F.kernel), box)
+        for name, argv in (("agent", L.sandboxed_argv(inst, program, (F.kernel,))),
+                           ("box", [kernel_box.SANDBOX_EXEC, "-p", profile, *program])):
+            mounted = self.folder(F.root / f"mounted-{name}")
+            subprocess.run([*program, "mount", str(mounted)], check=True, capture_output=True)
+            self.assertTrue(os.path.ismount(mounted))
+            for what, at in (("mount", self.folder(F.kernel / "records")), ("mount", self.folder(box / "own")),
+                             ("mount", self.folder(F.impl / "own")), ("unmount", mounted)):
+                with self.subTest(f"{name}: {what} {at.name}"):
+                    p = subprocess.run([*argv, what, str(at)], cwd=F.impl, capture_output=True, text=True, timeout=60)
+                    ok = p.stdout == "Operation not permitted\n" and os.path.ismount(at) == (what == "unmount")
+                    record(f"mounts[{name}]: {what} {at.name} refused", ok, raw=p.stdout + p.stderr)
+                    if what == "mount" and os.path.ismount(at):
+                        subprocess.run(["/sbin/umount", str(at)], check=True)
+                    self.assertTrue(ok, p.stdout + p.stderr)
 
 
 # ---------------------------------------------------------------- real Claude Code

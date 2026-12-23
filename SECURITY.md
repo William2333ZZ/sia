@@ -31,6 +31,11 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
   seats do not include Claude Code they never hold it: instances there read no keychain.
 - Driving other programs: Apple events, opening apps, most system services and signals to processes outside
   the agent's own sandbox are denied on macOS.
+- Your terminals. No agent, project check or new test of a changed Kernel can open a terminal of yours to read what you
+  type, write on its screen or change it. The other checks of a changed Kernel run outside the sandbox, after you
+  approved the change. Up to release 0.2.0 this was open on macOS. On Linux the sandbox has its own devices.
+- Mounting. Nothing in the sandbox can lay a disk or file system over a folder of yours, or take one away. Up to
+  release 0.2.0 this was open on macOS too, and such a mount could hide the Kernel store.
 - Reaching this machine's own services. On macOS every local address is closed except the proxy's port and any
   proxy port you name in `program_env`, and so are IPv6 and unix sockets other than DNS. On Linux the sandbox
   has no network at all, and the Kernel relays only the model requests.
