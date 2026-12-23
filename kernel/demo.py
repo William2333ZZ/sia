@@ -213,7 +213,7 @@ def _offer_page(home: Path) -> None:
         return
     say("")
     try:
-        yes = _yes("Open it now? The page comes from GitHub the first time. [y/n] ")
+        yes = _yes("Open it now? The page comes from GitHub the first time, and is kept in ~/.sia-open. [y/n] ")
     except (EOFError, KeyboardInterrupt):
         return say("")
     if yes:

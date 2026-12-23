@@ -78,7 +78,7 @@ git -C ~/code/my-app pull --no-rebase --no-edit "$SIA_HOME/kernel/state/projects
 - The first two lines make `sia` a command in this terminal.
 - Nothing runs before `sia approve`. `sia serve` then does the work, and `sia status` says how it went.
 - To watch it in your browser, type `bin/sia open` in a second terminal, in the clone. It shows `~/sia-home`, or the home
-  you name with `--home`, until you press Ctrl+C. SIA goes on without the page. It needs Node.js 22 or newer.
+  you name after it, until you press Ctrl+C. SIA goes on without the page. It needs Node.js 22 or newer.
 - SIA merges the change into its own copy, and only when your test command exits 0. The last line brings the result
   into your folder.
 - To deliver to a GitHub repository instead, log in to `gh` and see

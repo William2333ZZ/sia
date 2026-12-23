@@ -207,7 +207,8 @@ def _forwards_here(p: launcher.Proxy) -> Check:
             return Check(None, f"the proxy {p.url} forwards to this machine's own addresses: agents reach services "
                                "on this machine through it, though the sandbox closes them",
                          "Make the proxy refuse loopback and private destinations (127.0.0.0/8, ::1 and this "
-                         "machine's own addresses), or accept that agents can reach local services.")
+                         "machine's own addresses), or accept that agents can use local services that ask for no "
+                         "password. The page of `sia open` asks for its link.")
     return Check(True, f"the proxy {p.url} does not forward to this machine")
 
 

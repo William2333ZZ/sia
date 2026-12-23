@@ -471,18 +471,34 @@ Code there can do all that the person can, so who chooses it matters:
 - These ids are SHA-1. Nobody is known to be able to make a second content for a hash that already exists, which is what
   replacing a pinned commit takes. Two contents with one hash can be made by whoever writes both, and the console's
   author could already put anything in the commit itself. Reading it before it is pinned is what covers that.
-- The copy is in `~/.sia-open`, outside every home. The sandbox denies an agent every write outside its own two folders,
-  and on macOS every read of the person's home folder too. No setting, Order, Line or command of SIA's own can
-  name another commit, address or folder. `kernel/console.py` is in `kernel_line.WAY_BACK`, so no Run can
-  change it, whatever the scope. It is no way back, but a rollback would not undo what a bad page did.
-- A home's page holds a lock on a file in that folder, which has its address, for as long as it lives. A second
-  `sia open` goes by that, never by who answers on a port: an agent on macOS may listen on one, and its page would get
-  the person's clicks. A page somebody started by hand has no such lock, so another starts beside it, on another port.
-- The page listens on 127.0.0.1 only and prints its own address. It keeps the chat for each home apart. For a home in the
-  temporary folder, such as the demo's, `sia open` has it kept beside that home: removing the demo removes it all.
+- The copy is in `~/.sia-open`, outside every home. The sandbox denies an agent every write outside its own two
+  folders, and on macOS every read of the person's home folder too. No setting, Order, Line or command of SIA's own
+  can name another commit, address or folder. `kernel/console.py` is in `kernel_line.WAY_BACK`, so no Run can change
+  that file. It is no way back, but a rollback would not undo what a bad page did. With `kernel_line.scope` `all`,
+  which is off by default, a Run can still propose changes to other files that `sia open` goes through, such as
+  `kernel/cli.py`. The approver of that Kernel change is what stands there.
+- A request from this computer is not yet the person's. On macOS an agent reaches the page through a proxy that
+  forwards to this machine, and `Origin` is only a header. So the page answers without a key only with its empty
+  shell, and the key is in the link, after `#`, which a browser sends to nobody. The link goes to the terminal, to the
+  browser and to a file in `~/.sia-open` that only the person can read. On macOS it is in no command line, because an
+  agent there can read those of every program: the default browser gets it through `osascript`, one named in `BROWSER`
+  through that file. On Linux it is in the browser's command line, which agents cannot see there, but other accounts
+  of the computer can.
+- An agent on macOS may also listen on a port. A page that it leaves on an address stays in the browser as a service
+  worker, and would get the next link opened there. So every start takes a random free port. `--port` keeps one, and
+  says what that costs. A cookie would not do for the key: a browser sends it to every port of the machine.
+- A home's page holds a lock on a file in that folder, which has its link, for as long as it lives. A second `sia open`
+  goes by that, never by who answers on a port. A page somebody started by hand has no such lock, so another starts
+  beside it, on another port.
+- The page listens on 127.0.0.1 only. It keeps the chat for each home apart. For a home in the temporary folder, such
+  as the demo's, `sia open` has it kept beside that home, so removing the demo removes that too. The copy of the page
+  and the small lock file stay in `~/.sia-open`.
 
 `--console <folder>` runs a copy the person names, unchecked: their own program, their own choice, for that one time.
 What the pin does not hold: a mistake in the pinned commit, a Node.js or git on the person's `PATH` that is not what it
 says, or another program of theirs that changes a file between the check and the start.
-Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`), `kernel/kernel_line.py` (`WAY_BACK`),
-`tests/test_open.py`, `tests/test_isolation.py`, `tests/test_kernel_scope_all.py` and `tests/test_release.py`.
+What the key does not hold: whoever is given the link, and an agent's page left open in the browser that prepares many
+addresses ahead and has the luck that the next start takes one of them.
+Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_show`), the console's own tests of its key,
+`kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_isolation.py`,
+`tests/test_kernel_scope_all.py` and `tests/test_release.py`.
