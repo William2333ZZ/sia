@@ -731,30 +731,97 @@ class ADamagedRecordStopsEveryDecision(Case):
                         do()
                 self.assertEqual(self.file.read_text(), before)
 
-    def test_a_person_is_told_in_one_sentence_which_record_it_is(self):
-        def sia(*words: str) -> tuple[int, str]:
-            r = subprocess.run([sys.executable, "-B", str(REPO / "bin" / "sia"), "--home", str(home), *words], capture_output=True, text=True)
-            return r.returncode, r.stdout + r.stderr
+    def sia_home(self):
+        """A home as `sia init` makes it, and what a command prints there."""
         home = self.home / "home"
         doctor.make_home(home, 5, 60, None)
         self.dm, self.file = decision.CommandLineDecisionMaker(home / "kernel"), Path(os.path.realpath(home)) / "kernel" / "channel" / "inbox.json"
+
+        def sia(*words: str) -> tuple[int, str]:
+            r = subprocess.run([sys.executable, "-B", str(REPO / "bin" / "sia"), "--home", str(home), *words], capture_output=True, text=True)
+            return r.returncode, r.stdout + r.stderr
+        return Kernel(home), sia
+
+    def said(self, item: str, what: str) -> str:
+        return (f"{item} in {self.file} is damaged ({what}): no answer is taken or used until that record is repaired. Do not take it out of the "
+                "file; docs/operator-guide.md, Repair a damaged record, says how to repair it.\n")
+
+    def test_a_person_is_told_which_record_it_is_and_what_to_do(self):
+        _, sia = self.sia_home()
         self.ask("approve", decision.SPEC, "#3 A greeting", "a-0001:k1")
         self.ask("approve", decision.SPEC, "#4 Another", "a-0002:k1")
-        run = Kernel(home).runs.create("R")
-        Kernel(home).runs.save({**run, "status": "waiting"})
         self.damage(lambda i: i.pop("key"))
-        said = f"Item 1 in {self.file} is damaged: no answer is taken or used until that record is repaired.\n"
-        for words in ("accept", "2"), ("reject", "2", "no"), ("abandon", "1"):
+        said = self.said("Item 1", "missing or wrong: key")
+        for words in ("accept", "2"), ("reject", "2", "no"):
             self.assertEqual(sia(*words), (2, said), words)
         code, printed = sia("inbox")
         self.assertEqual(code, 0)
         self.assertTrue(printed.startswith(f"2 items wait for you:\n{said}\n[Item 1] Item 1 could not be read\n"), printed)
         self.assertIn("[Item 2] Approve this spec? #4 “Another”", printed)
         self.assertNotIn("sia accept", printed)
-        [lost, _] = json.loads(sia("inbox", "--json")[1])["items"]
-        self.assertIn(said, lost["text"])
-        self.damage(lambda i: i.pop("number"))
-        self.assertIn(f"An item without a number in {self.file} is damaged: ", sia("accept", "2")[1])
+        self.assertIn(said, json.loads(sia("inbox", "--json")[1])["items"][0]["text"])
+        self.damage(lambda i: (i.pop("number"), i.update(kind="x")))
+        self.assertEqual(sia("accept", "2"), (2, self.said("An item without a number", "missing or wrong: number, key, kind")))
+        self.file.write_text(json.dumps({"next": 2, "items": ["junk"]}))
+        self.assertEqual(sia("accept", "2"), (2, self.said("An item without a number", "it is no record")))
+        for change, field in ((lambda i: i.pop("approved"), "approved"), (lambda i: i.pop("status"), "status")):
+            self.ask_again_and_reject()
+            self.damage(change)
+            self.assertEqual(sia("accept", "2"), (2, self.said("Item 1", f"missing or wrong: {field}")))
+        self.file.unlink()
+        self.ask("ask", "Which one?", "", "a-0001:q1")
+        self.dm.reply(1, "answer", "The first.")
+        self.damage(lambda i: i.pop("answer"))
+        self.assertEqual(sia("accept", "2"), (2, self.said("Item 1", "missing or wrong: answer")))
+
+    def ask_again_and_reject(self) -> None:
+        shutil.rmtree(self.file.parent, ignore_errors=True)
+        self.ask("approve", decision.SPEC, "#3 A greeting", "a-0001:k1")
+        self.dm.reply(1, "reject", "no, too risky")
+
+    def test_what_was_done_is_said_before_the_damage(self):
+        k, sia = self.sia_home()
+        desks.sia(k).gh.create_issue("Add a flag", order_drafts.body(draft(), "a-0001"))
+        k.runs.save({**k.runs.create("R"), "status": "waiting"})
+        self.ask_again_and_reject()
+        self.damage(lambda i: i.pop("status"))
+        said = self.said("Item 1", "missing or wrong: status")
+        for words, done in ((("approve", "1"), "#1 approved and locked."), (("abandon", "1"), "- Result: abandoned")):
+            code, out = sia(*words)
+            self.assertEqual(code, 0, out)
+            self.assertIn(done, out)
+            self.assertTrue(out.endswith("\n" + said), out)
+        self.assertTrue(desks.sia(k).items.get(1).get("approved"))
+        self.assertEqual(k.runs.all()[0]["status"], "abandoned")
+
+    def test_the_status_is_shown_with_the_damage_in_it(self):
+        k, sia = self.sia_home()
+        k.runs.save({**k.runs.create("R"), "status": "stopped", "stop_kind": "crash", "reason": "It was cut off."})
+        self.ask_again_and_reject()
+        self.assertNotIn("damaged", sia("status")[1])
+        self.damage(lambda i: i.pop("status"))
+        code, out = sia("status")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"Self-resume: Run 1 cannot carry on by itself now. {self.said('Item 1', 'missing or wrong: status')}", out)
+        self.assertIn("## Run 1 (a-0001)", out)
+
+    def test_the_guide_says_how_to_repair_each_field(self):
+        """A record with one field lost gets it back from where the guide says, and the person's no holds again."""
+        guide = (REPO / "docs" / "operator-guide.md").read_text().split("### Repair a damaged record\n", 1)[1].split("\n## ", 1)[0]
+        for field in decision._FIELDS:
+            self.assertIn(f"| `{field}` | ", guide)
+        for field in ("number", "kind", "status", "approved", "key"):
+            with self.subTest(field):
+                self.ask_and_answer("reject")
+                self.damage(lambda i: i.pop(field))
+                log = [json.loads(x) for x in (self.file.parent / "decision-log.jsonl").read_text().splitlines()]
+                asked, answered = next(x for x in log if x.get("kind") == "approval_waiting"), next(x for x in log if x.get("kind") == "approval_answered")
+                [suggested] = json.loads((self.file.parent / "triage.json").read_text())["items"]
+                self.assertEqual(asked["number"], answered["number"])
+                found = {"number": asked["number"], "kind": "approval", "status": "answered", "approved": answered["reply"] == "accept",
+                         "key": suggested["key"]}
+                self.damage(lambda i: i.update({field: found[field]}))
+                self.assertEqual(self.label("on"), (False, "no, too risky"))
 
 
 class DamagedRecords(Case):
@@ -781,6 +848,7 @@ class DamagedRecords(Case):
                 self.put(self.GOOD, broken, self.GOOD)
                 one, two, three = self.shown()
                 self.assertEqual((one["about"], three["about"]), ("Approve this spec? #3 “A greeting”",) * 2)
+                self.assertEqual([one["damaged"], two["damaged"], three["damaged"], two["number"]], [False, True, False, 2])
                 asked = broken.get("kind") == "question"
                 self.assertEqual((two["kind"], two["order"]), ("question" if asked else "approval", None))
                 self.assertEqual(two["text"].split("\n")[0] if asked else two["about"], "Item 2 could not be read")
@@ -803,6 +871,7 @@ class DamagedRecords(Case):
                 lost, one, two = self.shown()
                 name = "Item 1 could not be read" if isinstance(broken, dict) and broken.get("number") == 1 else "Item without a number could not be read"
                 self.assertIn(name, (lost["about"], lost["text"].split("\n")[0]))
+                self.assertEqual([x["damaged"] for x in (lost, one, two)], [True, False, False])
                 self.assertIn(f"] {name}\n", self.printed())
                 self.assertEqual(self.board(), [name, "Approve this spec? #3 “A greeting”", "Approve this spec? #4 “Another”"])
 

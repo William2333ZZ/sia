@@ -211,7 +211,7 @@ def _record(item: dict, run: dict | None, here: Home) -> dict:
     return {"number": item["number"], "kind": item["kind"], "approval": None if asked else _approval(item)[0],
             "run": _words(item["attempt"]) if item.get("attempt") else None, "order": _words(order) if order else None,
             "about": _asked_about(item, run) if asked else title.words, "triage": _words(item.get("triage_note") or ""),
-            "title": title, "below": it.below}
+            "damaged": False, "title": title, "below": it.below}
 
 
 def _decided(r: dict) -> dict:
@@ -259,7 +259,7 @@ def _lost_item(item, damage: str) -> dict:
                [Line(f"The record. {BY_AGENT}"), *whole])
     return {"number": _number_of(item), "kind": "question" if asked else "approval", "approval": None if asked else "other",
             "run": _words(run) if isinstance(run, str) else None, "order": None, "about": "" if asked else name, "triage": "",
-            "title": Line(name), "below": it.below}
+            "damaged": True, "title": Line(name), "below": it.below}
 
 
 def _lost_decision(r) -> dict:

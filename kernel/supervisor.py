@@ -39,7 +39,7 @@ import signal
 import time
 from pathlib import Path
 
-from kernel import (agents, config, dispatch, inbox, login_check, desks, gates, landing, launcher, limits,
+from kernel import (agents, config, decision, dispatch, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking, projects, resuming,
                     runs, sandbox_run, survivors, triage)
@@ -170,6 +170,8 @@ class Kernel:
                 gone = [i for name, n in map(desks.parse, numbers) if name == desks.SIA for i in picking.settle_items(dm, n)]
             except limits.ConfigError:
                 gone = []  # approved even with a broken decision-maker channel; no channel means no inbox items
+            except decision.Damaged as e:  # the approval stands: say so first
+                return runs.EXIT_OK, f"{text}\n{e}"
             if gone:
                 text += (f"\nInbox item{'s' if len(gone) > 1 else ''} {', '.join(map(str, gone))} asked about it and "
                          f"{'are' if len(gone) > 1 else 'is'} settled.")
@@ -458,6 +460,8 @@ class Kernel:
             workflow_host.decision_maker(self).withdraw(a["id"])
         except limits.ConfigError:
             pass  # abandon even with a broken decision-maker channel; no channel means no inbox items
+        except decision.Damaged as e:  # the Run is abandoned: say so first
+            return runs.EXIT_OK, f"{attempt_text(a)}\n\n{e}"
         return runs.EXIT_OK, attempt_text(a)
 
     def stop(self) -> tuple[int, str]:

@@ -41,6 +41,7 @@ ORDERS, LABEL_APPROVAL = "Orders", "label the Order ready-for-agent"
 SPEC, CHANGE = "spec", "change to a locked Order"  # the other two approvals a Run may ask for (kernel/order_ops.py)
 TEXT_NOT_SHOWN = ("(The text of the Orders is not shown here: this was asked before the inbox held it. Read each Order where it "
                   "is kept before you approve: a yes locks it with the text it has then.)")
+REPAIR = "docs/operator-guide.md, Repair a damaged record,"
 REPLY_KINDS = {"answer": "question", "accept": "approval", "reject": "approval"}
 
 
@@ -153,12 +154,13 @@ class CommandLineDecisionMaker(_Channel):
         filelock.replace_text(self.file, json.dumps(data, ensure_ascii=False, indent=1))
 
     def damage(self, record) -> str:
-        """What a damaged record holds up, in plain words; "" when it is whole."""
+        """What a damaged record holds up and what to do, in plain words; "" when it is whole."""
         if readable(record):
             return ""
         n = record.get("number") if isinstance(record, dict) else None
-        return (f"{f'Item {n}' if type(n) is int else 'An item without a number'} in {self.file} is damaged: no answer is taken or "
-                "used until that record is repaired.")
+        what = f"missing or wrong: {', '.join(wrong_fields(record))}" if isinstance(record, dict) else "it is no record"
+        return (f"{f'Item {n}' if type(n) is int else 'An item without a number'} in {self.file} is damaged ({what}): no answer is taken or "
+                f"used until that record is repaired. Do not take it out of the file; {REPAIR} says how to repair it.")
 
     def waiting(self) -> list:
         """What the inbox shows, and nothing else goes by: the open items, and every damaged record as it is."""
@@ -273,13 +275,24 @@ def is_number(n) -> bool:
     return type(n) is int and 0 <= n < 2 ** 53
 
 
+# The fields that finding, answering and obeying an item go by, and when each one is whole.
+_FIELDS = {
+    "number": lambda i: is_number(i.get("number")),
+    "key": lambda i: isinstance(i.get("key"), str),
+    "kind": lambda i: i.get("kind") in ("question", "approval"),
+    "status": lambda i: i.get("status") in ("open", "answered", "withdrawn"),
+    "answer": lambda i: (i.get("kind"), i.get("status")) != ("question", "answered") or isinstance(i.get("answer"), str),
+    "approved": lambda i: (i.get("kind"), i.get("status")) != ("approval", "answered") or isinstance(i.get("approved"), bool),
+}
+
+
+def wrong_fields(record: dict) -> list[str]:
+    return [name for name, whole in _FIELDS.items() if not whole(record)]
+
+
 def readable(record) -> bool:
-    """A whole record: it has all that finding, answering and obeying an item goes by."""
-    if not isinstance(record, dict) or not is_number(record.get("number")) or not isinstance(record.get("key"), str):
-        return False
-    kind, status = record.get("kind"), record.get("status")
-    answered = isinstance(record.get("answer"), str) if kind == "question" else isinstance(record.get("approved"), bool)
-    return kind in ("question", "approval") and (status in ("open", "withdrawn") or status == "answered" and answered)
+    """A whole record: nothing in it is damaged."""
+    return isinstance(record, dict) and not wrong_fields(record)
 
 
 def _copies(data: dict, item: dict) -> list[dict]:
