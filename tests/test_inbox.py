@@ -129,7 +129,7 @@ class ProposedOrder(Case):
         [item] = self.shown()
         self.assertTrue(item["about"].startswith("Approve this Order to change the Kernel? #1080 "))
         self.assertIn("Only a person can approve this one.", item["text"].split("\n")[0])
-        self.assertIn(" That yes only starts the work", item["text"].split("\n")[1])
+        self.assertIn(f" {inbox.LINE_IS_OFF}", item["text"].split("\n")[1])
 
     def test_what_becomes_of_a_finished_kernel_change_is_what_this_home_does(self):
         order = draft(labels=["kernel-line"])
@@ -146,7 +146,9 @@ class ProposedOrder(Case):
                 self.assertTrue(got["items"][0]["text"].split("\n")[1].endswith(f" {says}"))
                 self.assertTrue(got["handed_up"][0]["text"].split("\n")[2].endswith(f" {says}"))
                 # and that is what the Kernel does
-                self.assertEqual(kernel_flow.claims(self.k, run), says != inbox.LINE_IS_OFF)
+                self.assertTrue(kernel_flow.claims(self.k, run))
+                kernel_flow.prepare(self.k, run, None)  # with the Line on it is refused too, for want of a stored Kernel here
+                self.assertEqual("The Kernel Line is off" in run["kernel_refused"], says == inbox.LINE_IS_OFF)
                 if says != inbox.LINE_IS_OFF:
                     mode = spec.get("approver", "coordinator")
                     decided = [kernel_approval.decide(self.home / mode / str(n), "a-0001", "f" * 64, mode, evidence, core=core).approved
@@ -606,9 +608,9 @@ class HandedUp(Case):
             self.assertEqual(whole, f"│ {' '.join(words.split())}")
             keeper._update(self.k, lambda st: st.update(escalations=[], next_escalation=1))
 
-    def test_an_order_that_changes_the_kernel_says_that_a_yes_only_starts_the_work(self):
+    def test_an_order_that_changes_the_kernel_says_what_a_yes_leads_to(self):
         text = self.handed('#5 "A" is yours to decide: Only a person may decide: #5 is an Order that changes the Kernel', "order:5", "kernel")
-        self.assertIn(" That yes only starts the work", text.split("\n")[2])
+        self.assertIn(f" {inbox.LINE_IS_OFF}", text.split("\n")[2])
 
     def test_words_of_the_keeper_cannot_pass_for_an_order_the_kernel_hands_up(self):
         words = '#5 "A" is yours to decide: It is an Order that changes the Kernel.'

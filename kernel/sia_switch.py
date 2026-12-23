@@ -1,9 +1,8 @@
 """Replace "the part SIA can change" in the running home with the version in a given commit (Order #675).
 
-`sia switch-sia <commit or tag>`: take the files in the seed's scope from the given commit (the list is
-ownership.SEED_PATHS, the same one used when the seed was first stored) as a candidate, and run the same checks as a
-normal swap (structure checks, the candidate's own checks, the self-change check). Only a pass stores it as a new
-version and swaps it in; a fail swaps nothing. It refuses while a Run is going on (or paused halfway).
+`sia switch-sia <commit or tag>`: take every file the Kernel does not own from the given commit as a candidate, and run
+the same checks as a normal swap (structure checks, the candidate's own checks, the self-change check). Only a pass
+stores it as a new version and swaps it in; a fail swaps nothing. It refuses while a Run is going on (or paused halfway).
 `sia switch-sia --back`: go back to the version before the switch (only current changes; no version is deleted).
 """
 
@@ -15,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from kernel import filelock, kernels, landing, ownership, publish, runs, version_flow, workflow_host
+from kernel import filelock, kernels, landing, ownership, publish, runs, version_flow
 from kernel.records import COST_BASIS, now
 
 REFUSED = "SIA was not switched: "
@@ -33,13 +32,11 @@ def _state_file(k) -> Path:
 
 
 def _fetch(repo: Path, ref: str, dest: Path) -> str:
-    """Take the files in the seed's scope from repo's commit ref into dest. Return the commit id."""
+    """Take SIA's own part from repo's commit ref into dest. Return the commit id."""
     sha = _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     top = set(_git(repo, "ls-tree", "--name-only", sha).split("\n"))
     if "sia" not in top or _git(repo, "cat-file", "-t", f"{sha}:sia") != "tree":
         raise runs.Refused(f"{REFUSED}commit {sha[:8]} has no sia/ directory, so there is no SIA to switch to.")
-    # The part SIA can change = every file in the commit the Kernel does not own. SEED_PATHS alone is not enough: after
-    # a swap SIA added files itself (docs/goal.md and others), and its own checks read them.
     listed = _git(repo, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", sha).split("\n")
     paths = [rel for rel in listed if rel and not ownership.is_kernel(rel)
              and not any(ownership.is_noise(part) for part in rel.split("/"))]
@@ -110,8 +107,7 @@ def _back(k) -> tuple[int, str]:
 def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
     st = version_flow.store(k)
     if st.current() is None:
-        code_dir = cfg.sia_code_dir or workflow_host.DEFAULT_SIA_CODE_DIR
-        st.bootstrap(lambda dest: ownership.build_seed(dest, code_dir))
+        st.bootstrap(lambda dest: ownership.build_seed(dest, cfg.sia_code_dir))
     base = st.current()
     number = len(k.runs.all()) + 1
     attempt_id = f"a-{number:04d}"

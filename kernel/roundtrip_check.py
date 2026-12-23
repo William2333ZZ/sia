@@ -35,15 +35,17 @@ STEP_TIMEOUT_SECONDS = 300
 LIMITS = {"per_attempt_usd": 5.0, "per_attempt_minutes": 10, "total_usd": 50.0}
 STEPS = (("old", "the old Kernel does a Run first"), ("new", "the new Kernel does a Run next"), ("old", "back to the old Kernel for one more Run"))
 
-_NOTE = {"change-note.md": "What changed: added a file. Why: the there-and-back-again check. Evidence: the check passes."}
-_REVIEWER = {"turns": [{"result": {"verdict": "pass", "report": "found no reason it should not pass"}, "write_files": _NOTE},
+_NOTE = ("## What changed\nAdded a file, for the there-and-back-again check.\n\n## What ran\nThe checks.\n\n"
+         "## What did not run\nNothing.\n\n## Returns\n0\n")
+_REVIEWER = {"turns": [{"result": {"verdict": "pass", "report": "found no reason it should not pass", "change_note": _NOTE},
+                        "write_files": {"change-note.md": _NOTE}},
                        {"result": {"done": True}}]}
 # The self-change check part: the script the fake agent uses (the prompt has no Order number).
 _SELF_CHECK = {
     "implementer": {"turns": [{"result": {"skill": "implement"}},
                               {"follow_self_check": True, "commit": "do the self-change task", "result": {"handoff": "review"}},
                               {"result": {"done": "done"}}]},
-    "reviewer": {"turns": [{"result": {"verdict": "pass", "report": "good"}}, {"result": {"done": True}}]},
+    "reviewer": _REVIEWER,
 }
 
 

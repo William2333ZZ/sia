@@ -1,0 +1,246 @@
+"""Order 字段与可派判据（#191）：每种“不能派”各有测试；真实案例来自 docs/research/order-intake.md 第 2、4 节。"""
+
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from sia import order, role, station
+from sia.tests.test_commands import run_entry
+
+CASES = Path(__file__).parent / "order_cases"
+LINES = {"default", "intake-order"}
+SIA = Path(__file__).resolve().parents[1]
+
+GOOD = {
+    "raw_request": "把 sia lines 的输出加上颜色",
+    "qa": [{"question": "只在终端里加，还是也要用在网页上？", "answer": "只在终端", "status": "answered"}],
+    "deliverable": "sia lines 的终端输出带颜色。",
+    "out_of_scope": ["网页界面"],
+    "acceptance": ["终端里运行 sia lines 能看到彩色输出"],
+    "line": {"name": "default", "reason": "小改动，走默认 Line"},
+    "depends_on": [{"ref": "#10", "landed": True, "evidence": "已换上"}],
+    "references": [{"ref": "#10", "content": "#10 加了 sia lines 命令。"}],
+    "status": "ready",
+}
+
+
+def judge(o):
+    return order.judge(o, LINES)
+
+
+def case(name):
+    return order.load(str(CASES / name))
+
+
+class Format(unittest.TestCase):
+    def test_good_order_is_dispatchable(self):
+        j = judge(GOOD)
+        self.assertTrue(j.ok, j.explain())
+        self.assertEqual(j.explain(), "可以派。")
+
+    def test_missing_fields_are_reported_from_file(self):
+        bad = {k: v for k, v in GOOD.items() if k not in ("acceptance", "line")}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "o.json"
+            p.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaises(order.OrderError) as cm:
+                order.load(str(p))
+        self.assertIn("缺字段 acceptance", str(cm.exception))
+        self.assertIn("缺字段 line", str(cm.exception))
+        self.assertIn(order.BAD_FORMAT, judge(bad).codes())
+
+    def test_unreadable_and_wrong_types(self):
+        with self.assertRaises(order.OrderError):
+            order.load("/不存在/o.json")
+        self.assertTrue(order.check_format([]))
+        for k, v in (("status", "done"), ("acceptance", "x"), ("raw_request", ""), ("line", "default"),
+                     ("qa", [{"question": "q", "status": "answered", "answer": ""}]),
+                     ("depends_on", [{"ref": "#1", "landed": "yes"}])):
+            self.assertTrue(order.check_format({**GOOD, k: v}), k)
+        self.assertEqual(order.check_format({**GOOD, "extra": 1}), ["不支持的字段 extra"])
+        self.assertEqual(order.check_format(GOOD), [])
+
+
+class NotDispatchable(unittest.TestCase):
+    def only(self, o, code):
+        j = judge(o)
+        self.assertFalse(j.ok)
+        self.assertEqual(j.codes(), [code], j.explain())
+        return j
+
+    def test_missing_acceptance(self):
+        for acc in ([], [" "]):
+            j = self.only({**GOOD, "acceptance": acc}, order.NO_ACCEPTANCE)
+            self.assertIn("验收条件缺失", j.explain())
+
+    def test_missing_deliverable(self):
+        self.only({**GOOD, "deliverable": ""}, order.NO_DELIVERABLE)
+
+    def test_pending_question(self):
+        qa = GOOD["qa"] + [{"question": "要交建议还是能力？", "answer": "", "status": "pending"}]
+        j = self.only({**GOOD, "qa": qa}, order.PENDING_QUESTION)
+        self.assertIn("要交建议还是能力？", j.explain())
+
+    def test_inferred_answer_does_not_block(self):
+        qa = [{"question": "q", "answer": "推断：只在终端", "status": "inferred"}]
+        self.assertTrue(judge({**GOOD, "qa": qa}).ok)
+
+    def test_reference_without_copied_content(self):
+        for refs in ([], [{"ref": "#10", "content": ""}], [{"ref": "#99", "content": "别的"}]):
+            o = {**GOOD, "references": refs, "depends_on": []}
+            o["acceptance"] = ["行为与 #10 一致"]
+            j = judge(o)
+            self.assertIn(order.UNCOPIED_REFERENCE, j.codes(), refs)
+            self.assertIn("#10", j.explain())
+
+    def test_malformed_references_report_bad_format_not_crash(self):
+        for bad in (None, 5, "x", {"ref": "#10"}):
+            j = judge({**GOOD, "references": bad})
+            self.assertIn(order.BAD_FORMAT, j.codes(), bad)
+
+    def test_reference_number_matches_with_or_without_hash(self):
+        o = {**GOOD, "references": [{"ref": "10", "content": "#10 的内容已经抄进来了。"}], "depends_on": []}
+        o["acceptance"] = ["行为与 #10 一致"]
+        self.assertTrue(judge(o).ok)
+
+    def test_refs_in_raw_request_and_qa_are_checked(self):
+        for o in ({**GOOD, "raw_request": "照 #77 做", "references": []},
+                  {**GOOD, "qa": [{"question": "q", "answer": "按 #78", "status": "answered"}], "references": []}):
+            o["depends_on"] = []
+            self.assertEqual(judge(o).codes(), [order.UNCOPIED_REFERENCE])
+
+    def test_reference_listed_but_unused_text_without_content(self):
+        o = {**GOOD, "references": [{"ref": "#7", "content": ""}]}
+        self.assertEqual(judge(o).codes(), [order.UNCOPIED_REFERENCE])
+
+    def test_dependency_not_stated_whether_landed(self):
+        for dep in ({"ref": "#10"}, {"ref": "#10", "landed": None}):
+            j = self.only({**GOOD, "depends_on": [dep]}, order.DEPENDENCY_UNCONFIRMED)
+            self.assertIn("没写明", j.explain())
+
+    def test_dependency_not_landed(self):
+        self.only({**GOOD, "depends_on": [{"ref": "#10", "landed": False}]}, order.DEPENDENCY_NOT_LANDED)
+
+    def test_no_suitable_line(self):
+        for ln in (None, {"name": "", "reason": "x"}, {"name": "不存在的线", "reason": "x"}):
+            j = self.only({**GOOD, "line": ln}, order.NO_LINE)
+            self.assertIn("没有合适的 Line", j.explain())
+        self.only({**GOOD, "line": {"name": "default", "reason": ""}}, order.NO_LINE)
+
+    def test_all_reasons_are_listed_together(self):
+        o = copy.deepcopy(GOOD)
+        o.update(acceptance=[], line=None, depends_on=[{"ref": "#10"}], references=[])
+        o["deliverable"] = "做 #10 里说的事"
+        self.assertEqual(set(judge(o).codes()), {order.NO_ACCEPTANCE, order.NO_LINE, order.DEPENDENCY_UNCONFIRMED,
+                                                  order.UNCOPIED_REFERENCE})
+
+    def test_known_lines_default_reads_the_definitions(self):
+        self.assertTrue({"default", "intake-order"} <= order.known_lines())
+        self.assertTrue(order.judge(GOOD).ok)
+
+
+class IntakeStation(unittest.TestCase):
+    def test_station_and_role(self):
+        st = station.default_library()["intake"]
+        self.assertEqual(st.role, "intake")
+        self.assertEqual(st.runner, "agent")
+        self.assertFalse(st.reviews)
+        self.assertEqual(set(st.skills), {"grill-with-docs", "to-spec", "to-tickets"})
+        self.assertTrue(st.criteria and st.reads and st.writes)
+        roles = role.load(str(SIA / "definitions" / "intake-order.roles.json"))
+        self.assertEqual(set(roles["intake"].skills), set(st.skills))
+
+    def test_questioning_rules_are_in_the_role_prompt(self):
+        prompt = role.load(str(SIA / "definitions" / "intake-order.roles.json"))["intake"].prompt
+        for frag in ("一次只问会改变交付结果的事", "能查的自己查", "不问怎么做", "@@DATA@@"):
+            self.assertIn(frag, prompt)
+
+    def test_role_brief_renders(self):
+        from sia import workflow
+        r = role.load(str(SIA / "definitions" / "intake-order.roles.json"))["intake"]
+        self.assertIn("grill-with-docs", workflow.brief(r))
+
+
+class IntakeLine(unittest.TestCase):
+    def test_sia_lines_explains_the_new_line(self):
+        r = run_entry("lines", "intake-order")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout
+        self.assertLess(out.index("站：intake"), out.index("站：implement"))
+        self.assertLess(out.index("站：implement"), out.index("站：review"))
+        self.assertIn("角色 收件方，可请求的技能：grill-with-docs、to-spec、to-tickets", out)
+        self.assertIn("交出什么：可派的 Order、需求", out)
+        self.assertIn("一共 5 站", out)
+        self.assertNotIn("⚠", out)
+
+    def test_list_shows_it_and_default_is_unchanged(self):
+        r = run_entry("lines")
+        self.assertIn("intake-order", r.stdout)
+        self.assertIn("被这些 Line 用到：intake-order", r.stdout)  # intake 站只被它用
+        d = run_entry("lines", "default").stdout
+        self.assertNotIn("intake", d)
+
+
+class CliTest(unittest.TestCase):
+    def _run(self, content):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "draft.json"
+            p.write_text(content, encoding="utf-8")
+            return subprocess.run([sys.executable, "-m", "sia.order", str(p)], capture_output=True, text=True,
+                                  cwd=SIA.parent)
+
+    def test_not_dispatchable_lists_reasons(self):
+        bad = copy.deepcopy(GOOD)
+        bad["acceptance"] = []
+        bad["line"] = {"name": "no-such-line", "reason": "x"}
+        r = self._run(json.dumps(bad))
+        self.assertEqual(r.returncode, order.EXIT_NOT_DISPATCHABLE)
+        self.assertEqual(order.EXIT_NOT_DISPATCHABLE, 3)
+        self.assertTrue(r.stdout.startswith(order.NOT_DISPATCHABLE_HEADER))
+        self.assertIn(order.NO_ACCEPTANCE, r.stdout)
+        self.assertIn(order.NO_LINE, r.stdout)
+
+    def test_doc_says_root_and_python3(self):
+        text = (SIA.parent / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
+        self.assertIn("python3 -m sia.order", text)
+        self.assertNotIn("`python -m sia.order", text)
+        self.assertIn("仓库根目录", text)
+        self.assertNotIn(order.NOT_DISPATCHABLE_HEADER, text)  # 不再靠认输出头区分
+        self.assertIn(f"{order.EXIT_NOT_DISPATCHABLE} 表示不能派", text)
+
+    def test_outside_root_has_no_not_dispatchable_marker(self):
+        import os
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "draft.json"
+            p.write_text("{}", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            probe = subprocess.run([sys.executable, "-I", "-c", "import sia"], capture_output=True, cwd=d, env=env)
+            if probe.returncode == 0:  # 解释器自己的 site-packages/.pth 装过 sia（如 pip install -e）：-I 挡不住，前提不成立
+                self.skipTest("这个环境在目录外也能 import sia，无法构造“找不到模块”")
+            # -I：隔离模式，忽略 PYTHONPATH、用户 site-packages；当前目录也不入 sys.path
+            r = subprocess.run([sys.executable, "-I", "-m", "sia.order", str(p)], capture_output=True, text=True,
+                               cwd=d, env=env)
+        self.assertEqual(r.returncode, 1)
+        self.assertNotEqual(r.returncode, order.EXIT_NOT_DISPATCHABLE)
+        self.assertNotIn(order.NOT_DISPATCHABLE_HEADER, r.stdout)
+        self.assertIn("No module named", r.stderr)
+
+    def test_unreadable_file(self):
+        self.assertEqual(self._run("{not json").returncode, 2)
+
+    def test_dispatchable_exit_zero(self):
+        from sia import lines
+        good = copy.deepcopy(GOOD)
+        good["line"]["name"] = sorted(lines._load_lines())[0]
+        r = self._run(json.dumps(good))
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

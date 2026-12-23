@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import json
 import re
 import shutil
 from pathlib import Path
@@ -55,9 +56,13 @@ ADR_DIR = "docs/adr/"
 SIA_ADR_FIRST = 1001
 _ADR_NUMBER = re.compile(r"^(\d+)-")
 
-# Which paths the seed version (version 1) takes from the builder's repo. Used once, only when the version store is empty; after that the version store
-# is the truth for SIA's own part. This list plus the Kernel list covers every file under version control in the repo (tests/test_seed_project checks).
-SEED_PATHS = ("sia", "GLOSSARY.md", "CODING_STANDARDS.md", "docs/agents")
+# The seed: SIA's own part as a new home starts with it (version 1). Used once, only when the version store is empty; after
+# that the version store is the truth. It is a copy of a version SIA made and ran, taken with bin/seed, which leaves out
+# what is about that home's owner and writes this list: {"version", "commit", "files": {path: sha256}}. The seed plus the
+# Kernel list covers every file under version control in the repo (tests/test_seed_project checks).
+SEED = Path(__file__).resolve().parent / "seed.json"
+# The seed files written for a new home, not taken from that version: its copies say what that home's owner wants and decided.
+NEW_HOME_FILES = ("docs/goal.md", "docs/bootstrap-acceptance.md", "sia/tests/decision_cases.json")
 
 # Nobody's things: caches, git metadata, instances' work notes, the fake agent's records.
 NOISE = ("__pycache__", "*.pyc", ".git", ".sia", "fake-calls.jsonl", ".DS_Store")
@@ -83,18 +88,22 @@ def is_kernel(rel: str) -> bool:
             or (n is not None and n < SIA_ADR_FIRST))
 
 
+def seed() -> dict:
+    return json.loads(SEED.read_text(encoding="utf-8"))
+
+
+def seed_files() -> list[str]:
+    return sorted({*seed()["files"], *NEW_HOME_FILES})
+
+
 def build_seed(dest: Path, code_dir: Path | None = None) -> None:
     """Build the seed version's file tree in dest. code_dir: another folder to use as sia/ (for test fixtures)."""
-    ignore = shutil.ignore_patterns(*NOISE)
-    for rel in SEED_PATHS:
-        src = KERNEL_SOURCE / rel
-        if rel == "sia" and code_dir is not None:
-            src = Path(code_dir)
-        if src.is_dir():
-            shutil.copytree(src, dest / rel, ignore=ignore)
-        elif src.is_file():
+    for rel in seed_files():
+        if code_dir is None or not rel.startswith("sia/"):
             (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest / rel)
+            shutil.copy2(KERNEL_SOURCE / rel, dest / rel)
+    if code_dir is not None:
+        shutil.copytree(code_dir, dest / "sia", ignore=shutil.ignore_patterns(*NOISE))
 
 
 def _sha(path: Path) -> str:

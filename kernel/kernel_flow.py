@@ -1,7 +1,7 @@
 """The Kernel Line's flow (the protected Kernel, ADR-0023): the way SIA changes its own Kernel.
 
-Off by default: without `"kernel_line": {"enabled": true}` in the Kernel config, nothing differs from before (a
-candidate that touches Kernel files is still refused).
+Off by default: without `"kernel_line": {"enabled": true}` in the Kernel config, an Order labelled `kernel-line` is
+refused before any agent works on it, and a candidate that touches Kernel files is refused as everywhere.
 
 When on, an Order labelled `kernel-line` takes this way. A Run has four phases (kept in the Run state's phase):
 
@@ -54,15 +54,20 @@ DAY_SECONDS = 86400
 # ====================================================================== Starting work: the work copy becomes a full copy of the Kernel
 
 def claims(k, a: dict) -> bool:
-    """Is this new Run the Kernel Line's (landing.start asks)? Its work item is labelled kernel-line and the Line is on."""
-    item = a.get("item") or {}
-    return LABEL in (item.get("labels") or ()) and kernel_gate.settings(k.config.raw())[0].enabled
+    """Is this new Run the Kernel Line's (landing.start asks)? Its work item is labelled kernel-line. With the Line off,
+    prepare refuses it: an ordinary Run cannot change the Kernel, so it would only use up the plan."""
+    return LABEL in ((a.get("item") or {}).get("labels") or ())
 
 
 def prepare(k, a: dict, cfg) -> None:
     """A new Run the Kernel Line takes on (claims), after SIA's fresh copy: the work copy becomes a full copy of the running Kernel."""
-    st, _ = kernel_gate.settings(k.config.raw())
+    st, off = kernel_gate.settings(k.config.raw())
     a.update(kind=KIND, kernel_line={"approver": st.approver})
+    if not st.enabled:
+        a["kernel_refused"] = (f"This Order is labelled {LABEL}, and only the Kernel Line may change the Kernel. "
+                               + (off.rstrip(".") or "The Kernel Line is off in this home. To turn it on, set kernel_line.enabled in the "
+                                                     "Kernel config; else close this Order"))
+        return
     closed = kernel_gate.gate_state(k)["closed"]
     if closed:
         a["kernel_refused"] = kernel_gate.closed_text(closed)

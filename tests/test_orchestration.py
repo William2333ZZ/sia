@@ -29,6 +29,7 @@ from kernel import agents, launcher  # noqa: E402
 from kernel.github_channel import FakeGitHub  # noqa: E402
 
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
+SMALL_WORKFLOW = REPO / "tests" / "fixtures" / "small_workflow"  # the sia/ these homes run
 LIMITS = {"per_attempt_usd": 5.0, "per_attempt_minutes": 10, "total_usd": 50.0}
 
 # The ADR-0008 division of labour, written out again in the test (not taken from the code under test).
@@ -86,7 +87,7 @@ class Home:
         shutil.rmtree(self.path, ignore_errors=True)
 
     def config(self, implementer: dict, reviewer: dict | None = None, decision: dict | None = None) -> None:
-        cfg = {"limits": LIMITS, "sia_code_dir": str(REPO / "sia"),
+        cfg = {"limits": LIMITS, "sia_code_dir": str(SMALL_WORKFLOW),
                "agent": {"adapter": "fake", "behaviors": {
                    "implementer": for_work_items("implementer", implementer),
                    "reviewer": for_work_items("reviewer", reviewer or REVIEWER_PASS)}},
@@ -156,7 +157,7 @@ class SlashCommandsFollowTheDivisionOfLabour(Case):
         self.serve()
         first = self.home.calls()[0]
         self.assertEqual(first["skill"], "")
-        for must in ("动手方", "由你判断", "grill-with-docs", "决定方", "交给把关方", "子智能体", "验收条件"):
+        for must in ("implementer", "how is up to you", "grill-with-docs", "ready for the reviewer", "验收条件"):
             self.assertIn(must, first["prompt"])
 
     def test_every_skill_is_started_by_slash_command_for_the_role_in_adr_0008(self):
@@ -180,7 +181,7 @@ class SlashCommandsFollowTheDivisionOfLabour(Case):
                 self.assertTrue(prompt.startswith(PREFIX + c["skill"]), prompt[:80])
                 self.assertEqual(ADR_0008[c["skill"]], c["role"])
         # The implementer asks for code-review: SIA does not start it and tells it the skill belongs to the reviewer.
-        refused = [c for c in calls if c["role"] == "implementer" and "归把关方" in c["session_prompts"][-1]]
+        refused = [c for c in calls if c["role"] == "implementer" and "belongs to the reviewer" in c["session_prompts"][-1]]
         self.assertEqual(len(refused), 1)
 
     def test_skill_turns_continue_the_same_session(self):
@@ -378,7 +379,7 @@ class ReturnForFixes(Case):
         self.home.file_and_approve()
         self.serve()
         calls = self.home.calls()
-        fix = [c for c in calls if c["role"] == "implementer" and "审查没有通过" in c["session_prompts"][-1]]
+        fix = [c for c in calls if c["role"] == "implementer" and "The reviewer did not pass it" in c["session_prompts"][-1]]
         self.assertEqual(len(fix), 1)
         self.assertIn("f() 在空输入时崩溃（原文）", fix[0]["session_prompts"][-1])
         reviews = [c for c in calls if c["skill"] == "code-review"]

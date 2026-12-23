@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Take the seed: the copy of SIA's own part that every new home starts from.
+
+    bin/seed take                  copy it from the newest version, and write kernel/seed.json
+    bin/seed check [COMMIT]        refuse a commit (HEAD by default) whose seed is not the newest version, or not whole
+    --version N                    with either: version N, on purpose, instead of the newest
+
+SIA improves its own part in a running home, and the Kernel mirrors each version to the branch `sia-live`. The copy here
+changes only through `take`, never by hand: tests/test_seed_project.py compares it with kernel/seed.json. Both commands
+fetch `sia-live` from `origin` first, so they need the network.
+
+A version also speaks of its owner: research, triage trials, the goal and how far it is, the owner's own words and
+Orders. LEFT_OUT keeps whole files and single tests out of a new home, and REWORDED changes the pages that agents read.
+Each line of the two must still find its file or text, else both commands stop and name it. tests/test_seed_project.py
+finds only some of what a version newly says about its owner, so a person reads the diff of each take. What is found gets
+a line here, and an Order to change it in SIA's own part.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import io
+import json
+import re
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+from kernel import ownership  # noqa: E402
+
+# Files, and after "::" one test or class of tests in a file.
+LEFT_OUT = {
+    "the owner's research, triage trials, Orders and rehearsals": (
+        "docs/research/*", "sia/tests/triage_bench/*", "sia/tests/test_research_*", "sia/tests/test_triage_bench_*",
+        "sia/tests/test_triage_rehearsal*", "sia/tests/test_workflow_backlog_doc.py", "sia/tests/order_cases/*",
+        "sia/tests/test_order.py::RealCases", "sia/tests/test_order_picking.py::Rehearsal",
+        "sia/tests/test_order_picking.py::Rehearsal2", "sia/tests/test_order_picking.py::test_rehearsal_2_record_corrections"),
+    "how the owner decided, and the tests that quote it": (
+        "sia/tests/decision_cases_full.json", "sia/tests/test_decision_cases_full.py", "sia/tests/test_triage_gaps.py::Cases",
+        "sia/tests/test_decision_policy.py::test_case_1_crash_split_out_and_marked_historical",
+        "sia/tests/test_decision_policy.py::test_example_236_and_case_18_use_agent_doc_wording",
+        "sia/tests/test_glossary.py"),
+    # A new home has pages of its own there (ownership.NEW_HOME_FILES).
+    "the owner's goal, how far it is, and the tests that quote them": (
+        *ownership.NEW_HOME_FILES, "sia/tests/test_goal_doc.py", "sia/tests/test_bootstrap_acceptance.py",
+        "sia/tests/test_bootstrap_check.py", "sia/tests/test_order_picking.py::test_real_acceptance_file",
+        "sia/tests/test_order_picking.py::test_real_goal_items",
+        "sia/tests/test_order_picking.py::test_picking_can_cite_new_item_4_and_serve_b7",
+        "sia/tests/test_order_picking.py::test_confidence_lists_exactly_the_satisfied_conditions",
+        "sia/tests/test_order_picking.py::test_real_only_read_from_checklist",
+        "sia/tests/test_order_picking.py::test_docs_describe_second_class",
+        "sia/tests/test_picking_evidence_rule.py::test_rule_12_untouched",
+        "sia/tests/test_picking_evidence_rule.py::ChecklistAndGoalHonest"),
+    "a test that wants more than 150 files, which only the whole version has": ("sia/tests/test_kernel_doc_citations.py",),
+}
+# The tests of the picking rules judge drafts against the owner's goal and list. Here they get a goal and a list of their
+# own, so a new home's owner may change those pages.
+PICKING_TESTS_PAGES = '''\
+GOAL = "## 三、当前阶段\\\\n\\\\n1. 第一条的原文。\\\\n2. 第二条的原文。\\\\n"
+REAL_ONLY = {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7", "B5.5", "B6.4", "B7.4", "B8.4", "B9.4"}
+CONDITIONS = dict.fromkeys({"B2.3", "B2.9", "B4.1", *REAL_ONLY}, False)
+
+
+def judge(o):
+    return order.judge(o, LINES, goal=GOAL, conditions=CONDITIONS, real_only=REAL_ONLY)
+'''
+# {files: ((what the version says, what a new home gets), ...)}, applied in order.
+REWORDED = {
+    "sia/workflow.py": ((r"；用户本人的方向：\n\"[^\"]*\"）", "）"),),
+    "sia/role.py": ((r"（决定方在 #\d+ 选了\"[^\"]*\"）", ""),),
+    "docs/agents/issue-tracker.md": (
+        (r"The repo is `William2333ZZ/sia`\. Pass `-R William2333ZZ/sia` to every",
+         "The repository is the one this home's Orders live in, and your task names it. If it names none, run no `gh` command. "
+         "Otherwise pass `-R <owner>/<repo>` to every"),),
+    "GLOSSARY.md": (
+        (r"现在由用户本人和代理共同担任，[^。\n]*。", "由用户或他指定的代理担任。"),
+        (r"来源：用户当初确认[^\n]*", ""),
+        (r"\d{4}-\d\d-\d\d 的配置里共 \d+ 个席位[^\n]*?以内核配置为准。", "共有几个席位、各归谁，以内核配置为准。"),
+        (r"席位这 \d+ 条位置（[^（）]*）叫", "席位叫"),
+        (r"来源：用户 \d{4}-\d\d-\d\d 原话：“[^”]*”。", ""),
+        (r"这个区分是\*\*决定方的理解\*\*，等用户确认。", ""),
+        (r"同一个 Workflow 配置了两组 Agent[^\n]*", "每个席位用哪种 Agent，以内核配置为准。")),
+    "docs/product.md": ((r"；这是决定方的扩展，[^。\n]*表态", ""),),
+    "docs/agents/domain.md": ((r"real cases in", "cases in"),),
+    "docs/agents/decision-policy.md": (
+        (r"用户指示（原话：“[^”]*”），", ""),
+        (r"(?m)^- \*\*例子\*\*：.*#\d.*$", "- **例子**：暂无案例，等有了再补。"),
+        (r"无。原 \d+ 处[^\n]*", "无。")),
+    "docs/agents/triage-role.md": (
+        (r"前四例取自 `sia/tests/decision_cases\.json`[^\n]*", "以下示例和编号都是虚构的。"),
+        (r"（借演练 #\d+ 的情形：", "（虚构："),
+        (r"（工作项 #\d+）", ""),
+        (r"#(\d{3})\b", r"#9\1")),
+    "docs/agents/picking-work.md": (
+        (r"依据：\[选活演练\]\([^)]*\) 和工作项 #\d+。", ""),
+        (r"\*\*Kernel 侧的活也可以提成单（#\d+）。\*\* `kernel_line\.scope` 已是 `all`，",
+         "**Kernel 侧的活，只有 Kernel Line 开着才提成单。** 目标页写着它关着时，本条不用，只写 `needs_kernel`：内核会直接退回这样的单。"),
+        (r"选活缺的只是“谁来提”。所以自举清单里内核一侧的未满足条件（如 [^（）]*）不再只写",
+         "所以验收清单里内核一侧的未满足条件不只写")),
+    "docs/order-format.md": (
+        (r"工作项 #\d+（#\d+ 的第 1 步）。", ""),
+        (r"，案例见 [^\n]*?，研究依据见 \[order-intake\.md\]\([^)]*\)", ""),
+        (r"是 #\d+ 的后续步骤", "是后续步骤")),
+    "docs/adr/1001-*.md": ((r"，#\d+ 的原始场景待决定方确认", ""),),
+    "docs/adr/1003-*.md": ((r"记在\s*\[docs/research/second-line\.md\]\([^)]*\)，由内核变更申请承接", "由内核变更申请承接"),),
+    "docs/adr/1005-*.md": ((r"工作项 #\d+。Kernel 从 seed-launch-\d+ 起给", "Kernel 给"),),
+    # Then, on every page: a note in brackets that names an Order goes; a number left in an example becomes a made-up one,
+    # which starts with 9 and has four digits or more.
+    "*.md": (
+        (r"（[^（）\n]*(?<!`)#(?!9\d{3})\d{2,}[^（）\n]*）", ""),
+        (r"(?<!`)#(?!9\d{3})(\d{3,})\b", r"#9\1")),
+    "sia/tests/test_triage_role.py": ((r"#(162|520)\b", r"#9\1"),),
+    "sia/tests/test_decision_policy.py": (
+        (r'(?m)^ +self\.assertIn\("#214", rules\["L"\]\)\n +case1 = .*\n +self\.assertIn\("#190".*\n', ""),
+        (r', "docs/research"\)', ")")),
+    "sia/tests/test_lessons_premise.py": ((r'"#\d+", ', ""),),
+    "sia/tests/test_lessons_squash.py": ((r'"#\d+", ', ""),),
+    "sia/tests/test_picking_owner_goal.py": ((r'"#\d+",', ""),),
+    "sia/tests/test_picking_evidence_rule.py": (
+        (r"(?m)^# #\d+: the keeper half .*\n", ""),
+        (r"from sia\.tests import test_bootstrap_acceptance as acceptance\nfrom sia\.tests\.test_goal_doc import RULE_12_SHA256\n", "")),
+    "sia/tests/test_order_picking.py": (
+        (r"第三节第 2 条 “An Agent approves[^”]*”", "第三节第 2 条 第二条的原文。"),
+        (r"def judge\(o\):\n    return order\.judge\(o, LINES\)\n", PICKING_TESTS_PAGES),
+        (r"goal=goal, conditions=COND\)", "goal=goal or GOAL, conditions=COND, real_only=REAL_ONLY)"),
+        (r"（p1）#452", "（p1）#9452")),
+}
+VERSION = re.compile(r"^(?:Version|Roll back to version|Start publishing: SIA's current version) (\d+)\b")
+
+
+def git(*args: str) -> bytes:
+    r = subprocess.run(["git", "-C", str(REPO), *args], capture_output=True)
+    return r.stdout if r.returncode == 0 else sys.exit(f"seed: git {args[0]} failed: {r.stderr.decode(errors='replace').strip()}")
+
+
+def tree(commit: str) -> dict[str, tuple[bytes, int]]:
+    """{path: (content, mode)} of a commit, the Kernel's files left out."""
+    with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", commit))) as tar:
+        return {m.name: (tar.extractfile(m).read(), m.mode) for m in tar if m.isfile() and not ownership.is_kernel(m.name)}
+
+
+def for_a_new_home(files: dict[str, tuple[bytes, int]]) -> dict[str, tuple[bytes, int]]:
+    """A version's files without what LEFT_OUT names, and with REWORDED."""
+    names = [p for patterns in LEFT_OUT.values() for p in patterns]
+    lost = [f"\n- {p}: no such file" for p in names if "::" not in p and not fnmatch.filter(files, p)]
+    files = {rel: held for rel, held in files.items() if not any(fnmatch.fnmatch(rel, p) for p in names)}
+    changes = [(p.split("::")[0], rf"(?m)^( *)(?:class|def) {p.split('::')[1]}\b.*\n(?:(?:\1 +.*)?\n)*", "") for p in names if "::" in p]
+    changes += [(pattern, old, new) for pattern, pairs in REWORDED.items() for old, new in pairs]
+    for pattern, old, new in changes:
+        found = 0
+        for rel in fnmatch.filter(files, pattern):
+            text, n = re.subn(old, new, files[rel][0].decode())
+            files[rel], found = (text.encode(), files[rel][1]), found + n
+        if not found:
+            lost.append(f"\n- {pattern}: {old}")
+    if lost:
+        sys.exit("seed: this version no longer says what LEFT_OUT or REWORDED (in bin/seed) changes for a new home. Read the "
+                 f"page, then change or delete the line:{''.join(lost)}")
+    return files
+
+
+def versions() -> list[tuple[int, str]]:
+    """(version number, commit) of each version on sia-live, the one in use now first."""
+    git("fetch", "--quiet", "origin", "sia-live")
+    log = (line.split(" ", 1) for line in git("log", "--first-parent", "--format=%H %s", "FETCH_HEAD").decode().splitlines())
+    return [(int(m.group(1)), commit) for commit, subject in log if (m := VERSION.match(subject))]
+
+
+def digests(files: dict[str, tuple[bytes, int]]) -> dict[str, str]:
+    return {rel: hashlib.sha256(files[rel][0]).hexdigest() for rel in sorted(files)}
+
+
+def differ(a: dict[str, str], b: dict[str, str]) -> list[str]:
+    return [rel for rel in sorted({*a, *b}) if a.get(rel) != b.get(rel)]
+
+
+def take(version: int, commit: str) -> int:
+    files = for_a_new_home(tree(commit))
+    for rel in set(ownership.seed()["files"]) - set(ownership.NEW_HOME_FILES):
+        (REPO / rel).unlink(missing_ok=True)
+    for rel, (content, mode) in files.items():
+        f = REPO / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(content)
+        f.chmod(0o755 if mode & 0o100 else 0o644)
+    ownership.SEED.write_text(json.dumps({"version": version, "commit": commit, "files": digests(files)}, indent=1) + "\n")
+    print(f"The seed is now version {version}: {len(files)} files. Next: git add -A,\n"
+          "read the diff for anything about this SIA's owner, and run\n"
+          "bin/test tests.test_seed_project tests.test_fresh_home tests.test_release tests.test_boundaries sia")
+    return 0
+
+
+def check(version: int, commit: str, newest: int, release: str) -> int:
+    ours = json.loads(git("show", f"{release}:kernel/seed.json"))
+    held = {rel: sha for rel, sha in digests(tree(release)).items() if rel not in ownership.NEW_HOME_FILES}
+    if broken := differ(held, ours["files"]):
+        print(f"{release} does not hold the seed its kernel/seed.json lists. Files that differ: {len(broken)}, the first is "
+              f"{broken[0]}. Run bin/seed take, and commit all of it.")
+        return 1
+    changed = differ(digests(for_a_new_home(tree(commit))), ours["files"])
+    print(f"The seed in {release} is version {ours['version']}. "
+          + (f"You asked for version {version}; the newest is {newest}." if version != newest else f"SIA now runs version {newest}.")
+          + (f" Files that differ: {len(changed)}. Run bin/seed take." if changed else " The files are the same."))
+    return 1 if changed else 0
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("what", choices=("take", "check"))
+    p.add_argument("release", nargs="?", default="HEAD", help="check: the commit to be released")
+    p.add_argument("--version", type=int, help="a version of SIA's own part, on purpose, instead of the newest")
+    a = p.parse_args()
+    known = versions()
+    if not known or a.version not in (None, *dict(known)):
+        sys.exit(f"seed: sia-live names no version{'' if a.version is None else f' {a.version}'} of SIA's own part")
+    version, commit = next(v for v in known if a.version in (None, v[0]))
+    return take(version, commit) if a.what == "take" else check(version, commit, known[0][0], a.release)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

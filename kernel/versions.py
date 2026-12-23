@@ -34,7 +34,7 @@ from kernel.records import now
 _IGNORE = shutil.ignore_patterns(*ownership.NOISE)
 _VDIR = re.compile(r"^v-(\d{4,})$")
 
-SEED_NOTE = "Seed: SIA's first version, built by a session outside SIA."
+SEED_NOTE = "Seed: the version of SIA's own part that came with this Kernel."
 
 
 class NotPlain(Exception):

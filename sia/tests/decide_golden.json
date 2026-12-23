@@ -1,0 +1,5258 @@
+{
+ "asked": {
+  "continue": false,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/at_limit/item/amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/at_limit/item/amend+done": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/at_limit/item/amend+give_up": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/at_limit/item/amend+open_pr": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/at_limit/item/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/at_limit/item/done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/at_limit/item/done+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/at_limit/item/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/at_limit/item/give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/at_limit/item/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/at_limit/item/handoff+amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/at_limit/item/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/at_limit/item/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/at_limit/item/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/at_limit/item/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/item/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/item/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/at_limit/item/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/at_limit/item/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/at_limit/item/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/item/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/item/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/item/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/item/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/item/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/item/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/item/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/item/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/item/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/item/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/item/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/item/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/item/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/item/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/item/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/item/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/item/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/item/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/item/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/at_limit/noitem/amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/at_limit/noitem/amend+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/at_limit/noitem/amend+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/at_limit/noitem/amend+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/at_limit/noitem/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/at_limit/noitem/done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/at_limit/noitem/done+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/at_limit/noitem/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/at_limit/noitem/give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/at_limit/noitem/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/at_limit/noitem/handoff+amend": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/at_limit/noitem/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/at_limit/noitem/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/at_limit/noitem/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/at_limit/noitem/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/noitem/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/noitem/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/at_limit/noitem/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/at_limit/noitem/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/at_limit/noitem/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/noitem/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/noitem/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/noitem/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/noitem/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/noitem/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/noitem/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/noitem/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/at_limit/noitem/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/noitem/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/noitem/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/noitem/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/noitem/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/noitem/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/at_limit/noitem/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/noitem/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/noitem/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/noitem/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/noitem/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/at_limit/noitem/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/failed": {
+  "kind": "done",
+  "ok": false,
+  "summary": "\"work\"这一步没有完成：报错"
+ },
+ "impl/fresh/item/amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/fresh/item/amend+done": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/fresh/item/amend+give_up": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/fresh/item/amend+open_pr": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/fresh/item/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/fresh/item/done": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/fresh/item/done+give_up": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/fresh/item/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/fresh/item/give_up": {
+  "kind": "done",
+  "ok": false,
+  "summary": "做不了"
+ },
+ "impl/fresh/item/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/fresh/item/handoff+amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/fresh/item/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/fresh/item/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/fresh/item/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/fresh/item/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/item/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/item/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/fresh/item/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/fresh/item/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/fresh/item/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/item/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/item/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/item/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/item/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/item/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/item/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/item/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/item/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/item/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/item/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/item/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/item/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/item/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/item/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/item/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/item/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/item/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/item/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/item/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/fresh/noitem/amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/fresh/noitem/amend+done": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/fresh/noitem/amend+give_up": {
+  "kind": "done",
+  "ok": false,
+  "summary": "做不了"
+ },
+ "impl/fresh/noitem/amend+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/fresh/noitem/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/fresh/noitem/done": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/fresh/noitem/done+give_up": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/fresh/noitem/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/fresh/noitem/give_up": {
+  "kind": "done",
+  "ok": false,
+  "summary": "做不了"
+ },
+ "impl/fresh/noitem/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/fresh/noitem/handoff+amend": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/fresh/noitem/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/fresh/noitem/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/fresh/noitem/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/fresh/noitem/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/noitem/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/noitem/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/fresh/noitem/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/fresh/noitem/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/fresh/noitem/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/noitem/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/noitem/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/noitem/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/noitem/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/noitem/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/noitem/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/noitem/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/fresh/noitem/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/noitem/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/noitem/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/noitem/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/noitem/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/noitem/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/fresh/noitem/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/noitem/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/noitem/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/noitem/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/noitem/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/fresh/noitem/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/idle2": {
+  "kind": "done",
+  "ok": false,
+  "summary": "动手方连续 2 轮没有说明下一步，这一项按失败收尾。"
+ },
+ "impl/review_copy_refused/done": {
+  "kind": "done",
+  "ok": false,
+  "summary": "不通过：review_copy 被内核拒绝后没有办成，也没经过审查，动手方就报了 done：做完了"
+ },
+ "impl/review_failed/idle2": {
+  "kind": "done",
+  "ok": false,
+  "summary": "动手方连续 2 轮没有说明下一步，这一项按失败收尾。"
+ },
+ "impl/review_failed/item/amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/review_failed/item/amend+done": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/review_failed/item/amend+give_up": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/review_failed/item/amend+open_pr": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/review_failed/item/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/review_failed/item/done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/review_failed/item/done+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/review_failed/item/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/review_failed/item/give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/review_failed/item/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/review_failed/item/handoff+amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/review_failed/item/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/review_failed/item/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/review_failed/item/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/review_failed/item/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/item/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/item/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/review_failed/item/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/review_failed/item/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/review_failed/item/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/item/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/item/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/item/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/item/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/item/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/item/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/item/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/item/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/item/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/item/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/item/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/item/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/item/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/item/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/item/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/item/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/item/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/item/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/item/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/review_failed/noitem/amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/review_failed/noitem/amend+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/review_failed/noitem/amend+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/review_failed/noitem/amend+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/review_failed/noitem/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/review_failed/noitem/done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/review_failed/noitem/done+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/review_failed/noitem/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/review_failed/noitem/give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/review_failed/noitem/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/review_failed/noitem/handoff+amend": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/review_failed/noitem/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/review_failed/noitem/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/review_failed/noitem/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/review_failed/noitem/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/noitem/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/noitem/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/review_failed/noitem/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/review_failed/noitem/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/review_failed/noitem/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/noitem/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/noitem/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/noitem/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/noitem/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/noitem/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/noitem/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/noitem/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/review_failed/noitem/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/noitem/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/noitem/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/noitem/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/noitem/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/noitem/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/review_failed/noitem/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/noitem/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/noitem/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/noitem/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/noitem/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/review_failed/noitem/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/reviewed/idle2": {
+  "kind": "done",
+  "ok": false,
+  "summary": "动手方连续 2 轮没有说明下一步，这一项按失败收尾。"
+ },
+ "impl/reviewed/item/amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/reviewed/item/amend+done": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/reviewed/item/amend+give_up": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/reviewed/item/amend+open_pr": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/reviewed/item/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/reviewed/item/done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "impl/reviewed/item/done+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "impl/reviewed/item/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/reviewed/item/give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/reviewed/item/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/reviewed/item/handoff+amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/reviewed/item/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/reviewed/item/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/reviewed/item/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/reviewed/item/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/item/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/item/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/reviewed/item/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/reviewed/item/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/reviewed/item/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/item/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/item/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/item/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/item/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/item/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/item/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/item/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/item/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/item/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/item/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/item/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/item/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/item/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/item/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/item/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/item/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/item/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/item/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/item/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/reviewed/noitem/amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/reviewed/noitem/amend+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "impl/reviewed/noitem/amend+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/reviewed/noitem/amend+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/reviewed/noitem/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/reviewed/noitem/done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "impl/reviewed/noitem/done+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "impl/reviewed/noitem/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/reviewed/noitem/give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "impl/reviewed/noitem/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/reviewed/noitem/handoff+amend": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/reviewed/noitem/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/reviewed/noitem/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/reviewed/noitem/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/reviewed/noitem/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/noitem/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/noitem/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/reviewed/noitem/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/reviewed/noitem/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/reviewed/noitem/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/noitem/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/noitem/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/noitem/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/noitem/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/noitem/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/noitem/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/noitem/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/reviewed/noitem/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/noitem/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/noitem/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/noitem/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/noitem/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/noitem/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/reviewed/noitem/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/noitem/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/noitem/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/noitem/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/noitem/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/reviewed/noitem/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/started/item/amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/started/item/amend+done": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/started/item/amend+give_up": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/started/item/amend+open_pr": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/started/item/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/started/item/done": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/started/item/done+give_up": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/started/item/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/started/item/give_up": {
+  "kind": "done",
+  "ok": false,
+  "summary": "做不了"
+ },
+ "impl/started/item/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/started/item/handoff+amend": {
+  "body": "新正文",
+  "issue": 80,
+  "kind": "kernel",
+  "op": "amend",
+  "reason": "理由",
+  "step": "amend"
+ },
+ "impl/started/item/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/started/item/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/started/item/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/started/item/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/item/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/item/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/started/item/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/started/item/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/started/item/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/item/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/item/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/item/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/item/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/item/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/item/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/item/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/item/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/item/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/item/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/item/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/item/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/item/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/item/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/item/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/item/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/item/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/item/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/item/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/started/noitem/amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/started/noitem/amend+done": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/started/noitem/amend+give_up": {
+  "kind": "done",
+  "ok": false,
+  "summary": "做不了"
+ },
+ "impl/started/noitem/amend+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/started/noitem/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/started/noitem/done": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/started/noitem/done+give_up": {
+  "kind": "done",
+  "ok": true,
+  "summary": "做完了"
+ },
+ "impl/started/noitem/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "impl/started/noitem/give_up": {
+  "kind": "done",
+  "ok": false,
+  "summary": "做不了"
+ },
+ "impl/started/noitem/handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/started/noitem/handoff+amend": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/started/noitem/handoff+done": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/started/noitem/handoff+give_up": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "impl/started/noitem/handoff+open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/started/noitem/handoff+submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/noitem/handoff+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/noitem/open_pr": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/started/noitem/open_pr+done": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/started/noitem/open_pr+give_up": {
+  "body": "描述",
+  "kind": "kernel",
+  "op": "open_pr",
+  "step": "open-pr",
+  "title": "标题"
+ },
+ "impl/started/noitem/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/noitem/skill+amend": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/noitem/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/noitem/skill+give_up": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/noitem/skill+handoff": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/noitem/skill+open_pr": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/noitem/skill+submit_spec": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/noitem/skill+submit_tickets": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "skill:tdd"
+ },
+ "impl/started/noitem/submit_spec": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/noitem/submit_spec+amend": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/noitem/submit_spec+done": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/noitem/submit_spec+give_up": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/noitem/submit_spec+open_pr": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/noitem/submit_spec+submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_spec",
+  "spec": {
+   "body": "正文",
+   "title": "规格"
+  },
+  "step": "submit-spec"
+ },
+ "impl/started/noitem/submit_tickets": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/noitem/submit_tickets+amend": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/noitem/submit_tickets+done": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/noitem/submit_tickets+give_up": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/noitem/submit_tickets+open_pr": {
+  "kind": "kernel",
+  "op": "submit_tickets",
+  "parent": 1,
+  "step": "submit-tickets",
+  "tickets": [
+   {
+    "blocked_by": [],
+    "body": "b",
+    "key": "a",
+    "title": "t"
+   }
+  ]
+ },
+ "impl/started/noitem/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/at_limit/amend/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/at_limit/amend/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/at_limit/handoff/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/at_limit/handoff/ok=False/retry": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "kernel/at_limit/handoff/ok=True": {
+  "continue": false,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "kernel/at_limit/open_pr/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/at_limit/open_pr/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/at_limit/submit_spec/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/at_limit/submit_spec/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/at_limit/submit_tickets/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/at_limit/submit_tickets/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/fresh/amend/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/fresh/amend/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/fresh/handoff/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/fresh/handoff/ok=False/retry": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "kernel/fresh/handoff/ok=True": {
+  "continue": false,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "kernel/fresh/open_pr/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/fresh/open_pr/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/fresh/submit_spec/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/fresh/submit_spec/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/fresh/submit_tickets/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/fresh/submit_tickets/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/handoff/ok=False/x1": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/handoff/ok=False/x2": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/handoff/ok=False/x3": {
+  "kind": "done",
+  "ok": false,
+  "summary": "闸门 review-copy 连续 3 次被内核拒绝，审查副本一直生成不了：内核拒绝"
+ },
+ "kernel/handoff/refused_count_resets_after_ok": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/handoff/refused_x3_after_fail_caps": {
+  "kind": "done",
+  "ok": false,
+  "summary": "闸门 review-copy 连续 3 次被内核拒绝，审查副本一直生成不了：内核拒绝"
+ },
+ "kernel/review_failed/amend/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/review_failed/amend/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/review_failed/handoff/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/review_failed/handoff/ok=False/retry": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "kernel/review_failed/handoff/ok=True": {
+  "continue": false,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "kernel/review_failed/open_pr/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/review_failed/open_pr/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/review_failed/submit_spec/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/review_failed/submit_spec/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/review_failed/submit_tickets/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/review_failed/submit_tickets/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/reviewed/amend/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/reviewed/amend/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/reviewed/handoff/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/reviewed/handoff/ok=False/retry": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "kernel/reviewed/handoff/ok=True": {
+  "continue": false,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "kernel/reviewed/open_pr/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/reviewed/open_pr/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/reviewed/submit_spec/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/reviewed/submit_spec/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/reviewed/submit_tickets/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/reviewed/submit_tickets/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/started/amend/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/started/amend/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/started/handoff/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/started/handoff/ok=False/retry": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "kernel/started/handoff/ok=True": {
+  "continue": false,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "kernel/started/open_pr/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/started/open_pr/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/started/submit_spec/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/started/submit_spec/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/started/submit_tickets/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "kernel/started/submit_tickets/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/after1/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/after1/bad_skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/bad_skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/bad_skill/work/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/bad_skill/work/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/bad_skill/work/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/bad_skill/work/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/bad_skill/work/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/bad_skill/work/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/bad_skill/work/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/after1/bad_skill/work/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/after1/bad_skill/work/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/bad_skill/work/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/after1/bad_skill/work/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/bad_skill/work/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/after1/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/after1/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/prefixed_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/after1/prefixed_skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/prefixed_skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/prefixed_skill/work/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/prefixed_skill/work/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/prefixed_skill/work/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/prefixed_skill/work/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/prefixed_skill/work/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/prefixed_skill/work/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/prefixed_skill/work/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/after1/prefixed_skill/work/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/after1/prefixed_skill/work/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/prefixed_skill/work/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/after1/prefixed_skill/work/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/prefixed_skill/work/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/report_only": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/report_only/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/report_only/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/after1/skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/skill/skill:code-review/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/skill/skill:code-review/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/skill/skill:code-review/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/skill/skill:code-review/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/skill/skill:code-review/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/skill/skill:code-review/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/skill/skill:code-review/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/after1/skill/skill:code-review/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/after1/skill/skill:code-review/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/skill/skill:code-review/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/after1/skill/skill:code-review/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/skill/skill:code-review/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/after1/wrong_role_skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/wrong_role_skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/wrong_role_skill/work/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/wrong_role_skill/work/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/wrong_role_skill/work/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/wrong_role_skill/work/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/after1/wrong_role_skill/work/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/wrong_role_skill/work/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/wrong_role_skill/work/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/after1/wrong_role_skill/work/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/after1/wrong_role_skill/work/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/after1/wrong_role_skill/work/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/after1/wrong_role_skill/work/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/after1/wrong_role_skill/work/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/at_cap/bad_skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/bad_skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/bad_skill/work/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/bad_skill/work/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/bad_skill/work/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/bad_skill/work/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/bad_skill/work/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/bad_skill/work/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/bad_skill/work/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/at_cap/bad_skill/work/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/at_cap/bad_skill/work/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/bad_skill/work/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/at_cap/bad_skill/work/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/bad_skill/work/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/at_cap/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/at_cap/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/prefixed_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/at_cap/prefixed_skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/prefixed_skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/prefixed_skill/work/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/prefixed_skill/work/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/prefixed_skill/work/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/prefixed_skill/work/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/prefixed_skill/work/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/prefixed_skill/work/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/prefixed_skill/work/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/at_cap/prefixed_skill/work/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/at_cap/prefixed_skill/work/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/prefixed_skill/work/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/at_cap/prefixed_skill/work/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/prefixed_skill/work/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/report_only": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/report_only/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/report_only/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/at_cap/skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/skill/skill:code-review/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/skill/skill:code-review/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/skill/skill:code-review/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/skill/skill:code-review/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/skill/skill:code-review/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/skill/skill:code-review/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/skill/skill:code-review/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/at_cap/skill/skill:code-review/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/at_cap/skill/skill:code-review/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/skill/skill:code-review/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/at_cap/skill/skill:code-review/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/skill/skill:code-review/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/at_cap/wrong_role_skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/wrong_role_skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/wrong_role_skill/work/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/wrong_role_skill/work/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/wrong_role_skill/work/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/wrong_role_skill/work/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/wrong_role_skill/work/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/wrong_role_skill/work/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/wrong_role_skill/work/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/at_cap/wrong_role_skill/work/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/at_cap/wrong_role_skill/work/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/at_cap/wrong_role_skill/work/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/at_cap/wrong_role_skill/work/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/at_cap/wrong_role_skill/work/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/first/bad_skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/bad_skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/bad_skill/work/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/bad_skill/work/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/bad_skill/work/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/bad_skill/work/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/bad_skill/work/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/bad_skill/work/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/bad_skill/work/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/first/bad_skill/work/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/first/bad_skill/work/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/bad_skill/work/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/first/bad_skill/work/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/bad_skill/work/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/first/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/first/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/prefixed_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/first/prefixed_skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/prefixed_skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/prefixed_skill/work/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/prefixed_skill/work/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/prefixed_skill/work/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/prefixed_skill/work/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/prefixed_skill/work/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/prefixed_skill/work/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/prefixed_skill/work/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/first/prefixed_skill/work/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/first/prefixed_skill/work/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/prefixed_skill/work/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/first/prefixed_skill/work/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/prefixed_skill/work/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/report_only": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/report_only/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/report_only/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/first/skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/skill/skill:code-review/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/skill/skill:code-review/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/skill/skill:code-review/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/skill/skill:code-review/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/skill/skill:code-review/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/skill/skill:code-review/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/skill/skill:code-review/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/first/skill/skill:code-review/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/first/skill/skill:code-review/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/skill/skill:code-review/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/first/skill/skill:code-review/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/skill/skill:code-review/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/first/wrong_role_skill/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/wrong_role_skill/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/wrong_role_skill/work/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/wrong_role_skill/work/empty/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/wrong_role_skill/work/empty/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/wrong_role_skill/work/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/wrong_role_skill/work/fail/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/wrong_role_skill/work/fail/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/wrong_role_skill/work/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/first/wrong_role_skill/work/pass/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "review/first/wrong_role_skill/work/pass/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "review/first/wrong_role_skill/work/skill_again": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:code-review"
+ },
+ "review/first/wrong_role_skill/work/skill_again/impl=done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "review/first/wrong_role_skill/work/skill_again/impl=handoff": {
+  "kind": "kernel",
+  "op": "review_copy",
+  "step": "review-copy"
+ },
+ "start/item": {
+  "continue": false,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "start/noitem": {
+  "continue": false,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "verdict/fail1": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "verdict/fail2": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "verdict/fail3": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "verdict/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "verdict/pass+fu": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "verdict/pass_after_fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "wrapup/gave_up/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/gave_up/done": {
+  "kind": "done",
+  "ok": false,
+  "summary": "把关方审查没有通过（或动手方放弃），这一项按失败收尾。"
+ },
+ "wrapup/gave_up/empty": {
+  "kind": "done",
+  "ok": false,
+  "summary": "把关方审查没有通过（或动手方放弃），这一项按失败收尾。"
+ },
+ "wrapup/gave_up/enter": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "wrapup/gave_up/file_issue": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/gave_up/file_issue+done": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/gave_up/file_issue+suggest_label": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/gave_up/kernel/file_issue:wrapup-followup/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/gave_up/kernel/file_issue:wrapup-followup/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/gave_up/kernel/file_issue:wrapup-op/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/gave_up/kernel/file_issue:wrapup-op/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/gave_up/kernel/suggest_label:wrapup-op/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/gave_up/kernel/suggest_label:wrapup-op/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/gave_up/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/gave_up/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/gave_up/skill+file_issue": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/gave_up/skill+suggest_label": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/gave_up/suggest_label": {
+  "issue": 7,
+  "kind": "kernel",
+  "label": "ready-for-agent",
+  "note": "建议",
+  "op": "suggest_label",
+  "step": "wrapup-op"
+ },
+ "wrapup/gave_up/suggest_label+done": {
+  "issue": 7,
+  "kind": "kernel",
+  "label": "ready-for-agent",
+  "note": "建议",
+  "op": "suggest_label",
+  "step": "wrapup-op"
+ },
+ "wrapup/gave_up/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/limit/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/limit/done": {
+  "kind": "done",
+  "ok": false,
+  "summary": "把关方审查没有通过（或动手方放弃），这一项按失败收尾。"
+ },
+ "wrapup/limit/empty": {
+  "kind": "done",
+  "ok": false,
+  "summary": "把关方审查没有通过（或动手方放弃），这一项按失败收尾。"
+ },
+ "wrapup/limit/enter": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "wrapup/limit/file_issue": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/limit/file_issue+done": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/limit/file_issue+suggest_label": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/limit/kernel/file_issue:wrapup-followup/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/limit/kernel/file_issue:wrapup-followup/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/limit/kernel/file_issue:wrapup-op/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/limit/kernel/file_issue:wrapup-op/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/limit/kernel/suggest_label:wrapup-op/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/limit/kernel/suggest_label:wrapup-op/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/limit/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/limit/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/limit/skill+file_issue": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/limit/skill+suggest_label": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/limit/suggest_label": {
+  "issue": 7,
+  "kind": "kernel",
+  "label": "ready-for-agent",
+  "note": "建议",
+  "op": "suggest_label",
+  "step": "wrapup-op"
+ },
+ "wrapup/limit/suggest_label+done": {
+  "issue": 7,
+  "kind": "kernel",
+  "label": "ready-for-agent",
+  "note": "建议",
+  "op": "suggest_label",
+  "step": "wrapup-op"
+ },
+ "wrapup/limit/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok+fu/after_followup/ok=False/done": {
+  "kind": "done",
+  "ok": true,
+  "summary": "把关方审查通过，动手方已收尾。"
+ },
+ "wrapup/ok+fu/after_followup/ok=False/file_issue": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/ok+fu/after_followup/ok=True/done": {
+  "kind": "done",
+  "ok": true,
+  "summary": "把关方审查通过，动手方已收尾。"
+ },
+ "wrapup/ok+fu/after_followup/ok=True/file_issue": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/ok+fu/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok+fu/done": {
+  "body": "1. 后续问题\n详情",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-followup",
+  "title": "后续问题"
+ },
+ "wrapup/ok+fu/empty": {
+  "body": "1. 后续问题\n详情",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-followup",
+  "title": "后续问题"
+ },
+ "wrapup/ok+fu/enter": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "wrapup/ok+fu/file_issue": {
+  "body": "1. 后续问题\n详情",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-followup",
+  "title": "后续问题"
+ },
+ "wrapup/ok+fu/file_issue+done": {
+  "body": "1. 后续问题\n详情",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-followup",
+  "title": "后续问题"
+ },
+ "wrapup/ok+fu/file_issue+suggest_label": {
+  "body": "1. 后续问题\n详情",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-followup",
+  "title": "后续问题"
+ },
+ "wrapup/ok+fu/kernel/file_issue:wrapup-followup/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok+fu/kernel/file_issue:wrapup-followup/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok+fu/kernel/file_issue:wrapup-op/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok+fu/kernel/file_issue:wrapup-op/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok+fu/kernel/suggest_label:wrapup-op/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok+fu/kernel/suggest_label:wrapup-op/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok+fu/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/ok+fu/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/ok+fu/skill+file_issue": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/ok+fu/skill+suggest_label": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/ok+fu/suggest_label": {
+  "body": "1. 后续问题\n详情",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-followup",
+  "title": "后续问题"
+ },
+ "wrapup/ok+fu/suggest_label+done": {
+  "body": "1. 后续问题\n详情",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-followup",
+  "title": "后续问题"
+ },
+ "wrapup/ok+fu/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok/bad_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok/done": {
+  "kind": "done",
+  "ok": true,
+  "summary": "把关方审查通过，动手方已收尾。"
+ },
+ "wrapup/ok/empty": {
+  "kind": "done",
+  "ok": true,
+  "summary": "把关方审查通过，动手方已收尾。"
+ },
+ "wrapup/ok/enter": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:ok"
+ },
+ "wrapup/ok/file_issue": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/ok/file_issue+done": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/ok/file_issue+suggest_label": {
+  "body": "正文",
+  "kind": "kernel",
+  "op": "file_issue",
+  "step": "wrapup-op",
+  "title": "问题"
+ },
+ "wrapup/ok/kernel/file_issue:wrapup-followup/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok/kernel/file_issue:wrapup-followup/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok/kernel/file_issue:wrapup-op/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok/kernel/file_issue:wrapup-op/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok/kernel/suggest_label:wrapup-op/ok=False": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok/kernel/suggest_label:wrapup-op/ok=True": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "wrapup/ok/skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/ok/skill+done": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/ok/skill+file_issue": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/ok/skill+suggest_label": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "wrapup/ok/suggest_label": {
+  "issue": 7,
+  "kind": "kernel",
+  "label": "ready-for-agent",
+  "note": "建议",
+  "op": "suggest_label",
+  "step": "wrapup-op"
+ },
+ "wrapup/ok/suggest_label+done": {
+  "issue": 7,
+  "kind": "kernel",
+  "label": "ready-for-agent",
+  "note": "建议",
+  "op": "suggest_label",
+  "step": "wrapup-op"
+ },
+ "wrapup/ok/wrong_role_skill": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ }
+}

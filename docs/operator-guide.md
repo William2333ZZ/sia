@@ -192,8 +192,20 @@ the modules it names.
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
-| `picking`, `keeper`, `kernel_line` | off | SIA picking its own work, the keeper agent, SIA changing its own Kernel |
+| `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper agent, SIA changing its own Kernel |
 | `decision_maker.triage` | off | The triage agent |
+
+## Let SIA pick its own work
+
+It is off in a new home. To turn it on, set `"picking": {"enabled": true}` and `"parallel_attempts": 2` in the Kernel
+config, then restart `sia serve`. With one seat SIA never picks.
+
+- When the queue is empty, one agent writes at most 3 drafts of Orders for SIA's own part. SIA's own checks and the
+  Kernel judge each one. A draft that passes waits in `sia inbox`, and nothing runs until you accept it.
+- A new home works toward its own page, `docs/goal.md` in SIA's own part. In short: fix what this home's records
+  show went wrong. To give SIA a goal of yours, open an Order that says what that page should say.
+- Or keep the goal in a private GitHub repository: put a `GOAL.md` there and set `"goal_repo": "<owner>/<repo>"` under
+  `picking`. SIA reads it each round, and asks its questions there.
 
 ## MiniMax Code as the worker
 
@@ -319,7 +331,7 @@ there as a pull request into a `sia-live` branch.
 | To change | Run | Note |
 |---|---|---|
 | The Kernel | `sia switch-kernel <tag or commit> --repo <checkout>` | Refused if it would not start with your config. Running Runs finish on the old Kernel. `--back` returns |
-| SIA's own part | `sia switch-sia <commit> --repo <checkout>` | Refused while a Run is open; stop or finish it first |
+| SIA's own part | `sia switch-sia <commit> --repo <checkout>` | Refused while a Run is open; stop or finish it first. A release tag gives the version that release's new homes start from, and drops your home's own changes to that part. `--back` returns |
 | A Line package | `sia line install <dir>` | New Runs use it; `sia line back <name>` returns |
 
 Switch the Kernel first, then add config keys only the new Kernel knows. Before switching back, remove them.
@@ -332,14 +344,19 @@ A release is a tag `v<version>` on `master`. `VERSION` in `kernel/kernels.py`, t
 checks it.
 To cut one:
 
-1. Move the page that `sia open` runs, `COMMIT` in `kernel/console.py`, when SIA console's `main` has something people
+1. Run `bin/seed take`, then the tests it names, and commit. A new home now starts from the newest version of SIA's own
+   part. When it is the newest already, nothing changes. When the newest is too young to trust, name an older one:
+   `bin/seed take --version N`.
+2. Move the page that `sia open` runs, `COMMIT` in `kernel/console.py`, when SIA console's `main` has something people
    should get. It runs as them, so read everything that changed since the commit named there, and run that repository's
    tests. Write the full hash, then try `sia open` on a `sia demo` home. Do the same between releases, at once, when the
    console fixes a security hole, or when a change to SIA breaks what the page reads.
-2. Bump the three, with a CHANGELOG entry of a few lines.
-3. Run `python3 tests/clean_home.py`. It follows the README and [Set up by hand](#set-up-by-hand) in a throwaway home
-   and fails at the first step that does not work as written. It needs a C compiler (`cc`).
-4. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
+3. Bump the three, with a CHANGELOG entry of a few lines.
+4. Commit, then run `python3 tests/clean_home.py`. It looks at the commit, not at your folder, and stops at once when the
+   seed there is not the newest version or not whole. For an older one, add `--seed-version N`. Then it follows the
+   README and [Set up by hand](#set-up-by-hand) in a throwaway home and fails at the first step that does not work as
+   written. It needs the network and a C compiler (`cc`).
+5. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
 
 Not set up, and each needs the maintainer's own account or decision: a package on PyPI (an account and a
 `pyproject.toml`), GitHub Releases pages, CI that runs the clean-home check on macOS and Linux runners, and a

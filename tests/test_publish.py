@@ -283,7 +283,7 @@ class Settings(unittest.TestCase):
              "base_version": 4, "change_note": "the change note"}
         ok, data, output = order_ops.op_open_pr(None, a, {"title": "Add a goodbye command", "body": "the implementer's note"})
         self.assertTrue(ok)
-        self.assertIn("PR 由内核开", output)
+        self.assertIn("The Kernel opens the PR", output)
         self.assertEqual(publish._title(a), "Run 3: Add a goodbye command")
 
         class K:

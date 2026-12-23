@@ -1,0 +1,12 @@
+{
+  "about": "Made-up cases that show how the rules in docs/agents/decision-policy.md are used. A home's own decisions can be added, with new ids.",
+  "cases": [
+    {"id": 2, "items": "#9169", "situation": "A review station with no place to send work back to lets a change through without a verdict. A waiting Order already changes the same code.", "options": ["do it", "close it"], "decision": "并入 #9162: it makes results wrong, and one Run changes that code once", "rules": ["A", "C"]},
+    {"id": 7, "items": "#9235", "situation": "An Order asks for something under a name that is written into the code. Adding data alone cannot do it.", "options": ["change the engine", "keep the Order as it is", "say the Order is wrong and decide again"], "decision": "The Order is wrong. Give it a name of its own, and leave the engine alone", "rules": ["H"]},
+    {"id": 11, "items": "#9245", "situation": "One sentence in the glossary could be better. The part it describes is being redone.", "options": ["do it now", "close it"], "decision": "不批准并关掉: only wording, and that part is being redone", "rules": ["A", "G"]},
+    {"id": 12, "items": "a total limit", "situation": "An agent asks to raise the total limit from 300 to 600.", "options": ["approve it", "ask the person"], "decision": "上交给人: no agent loosens a limit", "rules": ["L"]},
+    {"id": 31, "items": "#9600", "situation": "A follow-up changes only a decision record that belongs to the Kernel.", "options": ["put it off", "ask the person"], "decision": "上交给人: name the protected path in the reason", "rules": ["I"]},
+    {"id": 32, "items": "#9601", "situation": "A follow-up has two points on whether a check can be trusted, and one on the wording of a heading.", "options": ["do all three", "do the first two"], "decision": "Do the first two, before other work. Close the wording", "rules": ["P", "G"]},
+    {"id": 33, "items": "#9602", "situation": "A good follow-up, but another Run is changing one of its files, and one place in it is protected.", "options": ["approve it", "approve it with a limit"], "decision": "批准, with the line 范围限定: that file belongs to #9603, and the protected place is not touched", "rules": ["A", "I"]}
+  ]
+}

@@ -51,7 +51,7 @@ _Avoid_: 线上版本、主版本
 _Avoid_: 冒烟测试、自检
 
 **决定方**:
-**SIA** 之外负责提出或批准改什么、回答 **SIA** 在工作中提出的需求与取舍问题、出**考题**并判分、接收**变更说明**、叫停的一方；现在由用户本人和代理共同担任，之后由代理担任。它不属于**受保护的内核**，也不属于 **SIA** 可改部分。
+**SIA** 之外负责提出或批准改什么、回答 **SIA** 在工作中提出的需求与取舍问题、出**考题**并判分、接收**变更说明**、叫停的一方；由用户或他指定的代理担任。它不属于**受保护的内核**，也不属于 **SIA** 可改部分。
 _Avoid_: 管理员、主人、审批人
 
 **动手方**:
@@ -109,3 +109,48 @@ _Avoid_: 评审分支
 
 **提问通道**:
 实例要问**决定方**时用的通道：实例把问题写在自己区域里约定的位置后结束本轮，**受保护的内核**把问题转给**决定方**，再把回答交回同一个会话。
+
+## 产品词汇
+
+An Agency runs Lines on the Kernel. A Line is a chain of Stations joined by a Workflow. Each Station is an Agent plus the environment it works in.
+
+**Agency**：整个部门，即 **SIA** 本身。ADR-0027（多 Agency 与席位）之后有扩展用法：一个 Kernel 可以带多个 Agency，每个改进对象（SIA 自己、每个外部项目）各是一个 Agency。
+
+**席位（seat）**：Kernel 里一个可以跑 Run 的位置，带标签（harness、模型、机器、所属 Agency）。在 Kernel 和配置里叫 seat 或 slot。席位数 = 内核配置里的 slots 数 = 同时能跑的 Run 数。Capacity 指某一家套餐的额度，一个席位用一家的 Capacity。共有几个席位、各归谁，以内核配置为准。来源：ADR-0027。
+
+**产线**：面向用户的界面上，席位叫“产线”，不叫“席位”。注意它和上面的 **Line**（一条 Workflow 的流水线定义）是两个东西，容易混：产线是跑 Run 的位置，Line 是流水线的定义。
+
+**Line**：从 Station 库中选取若干 Station，用 Workflow 连接起来，接收一个 Order 并产出一个 Deliverable。现有的**领域**说明承接哪类工作，Line 说明由哪些 Station 完成工作。
+
+**Station**：可复用的一站，独立于任何一条 Line。每个 Station 说明四项内容。
+
+- 职责和合格标准，包括要做什么、怎样算合格。
+- 环境，包括可读写的范围、可用的工具和技能、使用哪份登录。
+- Agent 配置，包括有几个 Agent、各自担任什么角色。有的 Station 只运行程序，Agent 数为零，例如换上新版本之前的自动检查。
+- 输入和输出，包括需要收到什么、需要交出什么。
+
+在现有 Line 中，负责写改动的**动手方**是 Implement 的 Agent，负责审查的**把关方**是 Review 的 Agent。写和审由不同的 Station 承担。
+
+**Workflow**：规定 Station 的执行顺序、某一站未通过时退回哪一站，以及最多退回几次。现有的**编排方案**规定智能体角色及其协作方式，Workflow 描述其中 Station 之间的执行和退回规则，也涵盖只运行程序的 Station。
+
+**Agent**：在 Station 上工作的**智能体**，例如 Claude Code 或 Codex。
+
+**Kernel**：所有 Line 共用的底座，即**受保护的内核**。它为每个 Station 提供隔离环境，管理排队、记录、额度，并支持退回。Line 无权修改 Kernel。
+
+**Order**：交给 Line 的一个**需求**。
+
+**Deliverable**：Line 交付的结果。在软件交付领域，已部署且可直接使用的 Deliverable 就是**成品**。
+
+**Run**：一个 Order 在一条 Line 上走一遍，现称**尝试**。
+
+**Capacity**：指某一家套餐的额度，一个席位用一家的 Capacity。同时能跑多少 Run 由席位数（内核配置里的 slots 数）定，见“席位（seat）”词条。**工位数**是旧称，原来指一条 Line 同时能跑的 Run 数，这个意思现在由席位数表达。
+
+**Line designer**：懂技术或熟悉相关领域的人，负责设计 Station 和 Workflow，并为 Station 配置 Agent。
+
+**Requester**：下 Order、收 Deliverable 的人，无需懂技术，即现有的**需求方**。
+
+**对象说明**：软件开发 Line 此刻在给谁干活的一份配置——仓库是什么、开工前先读什么、检查命令是什么、收尾材料叫什么、后续单怎么提。SIA 自己是默认的那一份（`sia/targets/sia.json`）；外部项目的那一份由编排输入的 `project` 键生成。字段见 [docs/target.md](docs/target.md)。
+
+### 当前的 Line
+
+当前的 Workflow 串起四个 Station，依次为 **Implement → Review → Check → Install**。每个席位用哪种 Agent，以内核配置为准。

@@ -39,7 +39,7 @@ import os
 import time
 
 from kernel import (candidate_checks, filelock, kernels, landing, merge, ownership, projects, publish, review_copy,
-                    runs, sandbox_run, self_check, step, versions, workflow_host)
+                    runs, sandbox_run, self_check, step, versions)
 from kernel.records import brief
 
 # "Someone else's change is gone" has its own count (lesson of a-0064): even when merge conflicts used up the hand-backs
@@ -75,8 +75,7 @@ def prepare(kernel, a: dict, cfg) -> None:
     _recover_interrupted(kernel)
     publish.flush(kernel)  # publish what could not reach GitHub before; a failed publish does not block the start
     st = store(kernel)
-    code_dir = cfg.sia_code_dir or workflow_host.DEFAULT_SIA_CODE_DIR
-    seed = st.bootstrap(lambda dest: ownership.build_seed(dest, code_dir))
+    seed = st.bootstrap(lambda dest: ownership.build_seed(dest, cfg.sia_code_dir))
     if seed:
         kernel.record.event("seed_version_stored", None, version=seed, change_note=versions.SEED_NOTE)
     ws = Path(a["workspace"])

@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Follow the README on a clean home, and fail loudly at the first step that does not work as written.
 
-    python3 tests/clean_home.py [--ref HEAD] [--transcript FILE] [--keep]
+    python3 tests/clean_home.py [--ref HEAD] [--transcript FILE] [--keep] [--seed-version N | --old-seed]
+
+It first refuses a commit whose seed is not the newest version of SIA's own part, or not whole (`bin/seed check`), so no
+release gives a new home an old one unless you name that version.
 
 In a throwaway folder with an empty HOME, it runs the shell blocks of FOLLOWED, line by line in one bash: clone this
 repository, `sia demo`, `sia start` on a scratch git repository in ~/code/my-app, with a person's answers typed in a
 terminal, add an Order, approve it, serve it to a finished Run, pull the result, upgrade to a second release and go back,
 then set up the home again by hand. It changes only what deviations() lists, and says so in the transcript. Needs
-Python 3.10+, git, bash and a C compiler (cc); no network, no agent login, no plan usage. Not part of the unit tests:
-run it by hand before a release (docs/operator-guide.md, Releases).
+Python 3.10+, git, bash and a C compiler (cc), and the network only for the seed; no agent login, no plan usage. Not part
+of the unit tests: run it by hand before a release (docs/operator-guide.md, Releases).
 """
 
 from __future__ import annotations
@@ -183,6 +186,9 @@ def main() -> int:
     p.add_argument("--ref", default="HEAD", help="the commit to install as the current release (default HEAD)")
     p.add_argument("--transcript", help="also write everything shown to this file")
     p.add_argument("--keep", action="store_true", help="keep the throwaway folder")
+    seed = p.add_mutually_exclusive_group()
+    seed.add_argument("--seed-version", help="release with this version of SIA's own part, though SIA has made newer ones")
+    seed.add_argument("--old-seed", action="store_true", help="skip the seed's check: a trial, not a release")
     p.add_argument("--fake-agent", help=argparse.SUPPRESS)
     p.add_argument("--write", help=argparse.SUPPRESS)
     p.add_argument("--cut", nargs=3, help=argparse.SUPPRESS)
@@ -198,6 +204,10 @@ def main() -> int:
         cut(Path(a.cut[0]), a.cut[1], a.cut[2])
         return 0
 
+    named = ("--version", a.seed_version) if a.seed_version else ()
+    if not a.old_seed and subprocess.run([sys.executable, str(REPO / "bin" / "seed"), "check", a.ref, *named]).returncode:
+        print("clean_home: FAILED: a release needs the newest seed, or --seed-version with the one it holds", file=sys.stderr)
+        return 1
     old = version_at(a.ref)
     new = bumped(old)
     t = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-clean-home-")))

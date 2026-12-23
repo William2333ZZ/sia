@@ -132,6 +132,11 @@ CHECKLIST = {
                  "Is the stored copy byte for byte the one the reviewer reviewed?"),
         "tests": ("tests.test_version_store",),
     },
+    "kernel/seed.json": {
+        "prevents": "A new home starts from a version SIA made and ran, and from no other file.",
+        "asks": ("Did `bin/seed take` write it, with the files it lists, from a commit of sia-live?",),
+        "tests": ("tests.test_seed_project", "tests.test_seed_tool"),
+    },
     "kernel/version_flow.py": {
         "prevents": "A candidate must pass the fixed checks and the self-change check before the swap; a candidate "
                     "that touches Kernel paths is refused; the swap is done in one step and can be rolled back.",

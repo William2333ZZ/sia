@@ -7,6 +7,7 @@ A fake agent and a fake GitHub, in throwaway homes. Rerun with one command:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -88,8 +89,9 @@ class TheKernelCheckReallyDoesTheOrdinaryOne(unittest.TestCase):
 
     def test_own_tests_are_run_by_a_test_that_always_runs(self):
         self.assertEqual(self.result_of("own_tests"), "ok")
-        (self.cand / "sia" / "tests" / "test_extra.py").write_text(
-            "import unittest\n\n\nclass Extra(unittest.TestCase):\n    def test_extra(self):\n        self.fail()\n")
+        # A file the seed lists. A stray one never reaches a home: it has no owner, and OneOwnerPerPath fails.
+        f = self.cand / "sia" / "tests" / "test_commands.py"
+        f.write_text(f.read_text() + "\n\nclass Extra(unittest.TestCase):\n    def test_extra(self):\n        self.fail()\n")
         self.assertEqual(self.result_of("own_tests"), "FAIL")
 
     def test_self_change_is_done_in_the_candidates_run_of_the_round_trip(self):
@@ -510,6 +512,10 @@ class CannotRunHere(Shown):
                 "import os\nimport unittest\n\n\nclass Needs(unittest.TestCase):\n"
                 "    def test_node(self):\n"
                 "        self.assertFalse('SIA_KCHECK' in os.environ, 'this machine has no node')\n")
+        listed = cls.repo / "kernel" / "seed.json"  # as `bin/seed take` does for a test a new version brings
+        seed = json.loads(listed.read_text())
+        seed["files"]["sia/tests/test_needs_node.py"] = hashlib.sha256((cls.repo / rel).read_bytes()).hexdigest()
+        listed.write_text(json.dumps(seed))
         subprocess.run([*GIT, "-C", str(cls.repo), "add", "-A"], check=True)
         subprocess.run([*GIT, "-C", str(cls.repo), "commit", "-q", "-m", "needs node"], check=True)
         subprocess.run([*GIT, "-C", str(cls.repo), "tag", "-f", "k1"], check=True, capture_output=True)

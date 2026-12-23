@@ -1,0 +1,10 @@
+{
+  "name": "实验设计→分析",
+  "purpose": "把需求写成实验设计，再按设计给出分析方案和结论。",
+  "nodes": [
+    {"id": "design", "kind": "agent", "role": "设计员", "produces": ["design"],
+     "brief": "你是实验设计员：把需求写成可执行的实验设计（假设、变量、样本量、判定标准）。"},
+    {"id": "analyze", "kind": "agent", "role": "分析员", "needs": ["design"], "produces": ["analysis"],
+     "brief": "你是数据分析员：按上一步的实验设计给出分析方案和结论。"}
+  ]
+}

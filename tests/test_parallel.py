@@ -24,7 +24,7 @@ from io import BytesIO
 from pathlib import Path
 
 from kernel import limits, query, versions
-from tests.test_orchestration import LIMITS, REPO, SELF_CHECK, SIA, Home as OrchHome
+from tests.test_orchestration import LIMITS, REPO, SELF_CHECK, SIA, SMALL_WORKFLOW, Home as OrchHome
 
 # One implementer script per Order: implement (it may be slowed, so Runs overlap in time) -> hand to review -> wrap up.
 
@@ -49,7 +49,7 @@ class Home(OrchHome):
               limits_: dict | None = None, decision: dict | None = None, code_dir: Path | None = None) -> None:
         """implementers / reviewers: {Order number: script}."""
         reviewers = reviewers or {n: reviewer_note(n) for n in implementers}
-        cfg = {"limits": limits_ or LIMITS, "sia_code_dir": str(code_dir or REPO / "sia"),
+        cfg = {"limits": limits_ or LIMITS, "sia_code_dir": str(code_dir or SMALL_WORKFLOW),
                "agent": {"adapter": "fake", "behaviors": {
                    "implementer": {**SELF_CHECK["implementer"], "items": {str(n): b for n, b in implementers.items()}},
                    "reviewer": {**SELF_CHECK["reviewer"], "items": {str(n): b for n, b in reviewers.items()}}}},

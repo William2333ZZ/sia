@@ -257,7 +257,7 @@ class HandedBack(Case):
 
     def test_after_the_hand_back_the_fixed_candidate_lands(self):
         wrong = impl_writes({"app.txt": "x\n", ".github/workflows/ci.yml": "on: push\n"})
-        wrong["when_prompt"] = {"候选里有不许有的东西": {"turns": [
+        wrong["when_prompt"] = {"not allowed in a delivery": {"turns": [
             {"delete_files": [".github/workflows/ci.yml"], "commit": "take it out", "result": {"handoff": "review"}},
             {"result": {"done": "done"}}]}}
         self.home.setup({1: wrong}, parallel=2)
@@ -1073,7 +1073,7 @@ class SameProjectInParallel(Case):
 
     def test_a_conflict_is_handed_back_and_then_lands(self):
         two = impl_writes({"app.txt": "two\n"}, sleep=5)
-        two["when_prompt"] = {"合并冲突": {"turns": [
+        two["when_prompt"] = {"Kernel note: merge conflict": {"turns": [
             {"write_files": {"app.txt": "one and two\n"}, "commit": "resolve the conflict", "result": {"handoff": "review"}},
             {"result": {"done": "done"}}]}}
         self.home.setup({1: impl_writes({"app.txt": "one\n"}, sleep=0.5), 2: two}, parallel=2)

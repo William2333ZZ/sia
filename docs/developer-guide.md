@@ -9,11 +9,26 @@ For anyone, person or coding agent, who changes SIA's code. Read the [README](..
 | Part | Paths | Where its truth is | How a change lands |
 |---|---|---|---|
 | Kernel | `kernel/`, `bin/`, `tests/`, `guard/`, `.github/`, and the files in `KERNEL_VISIBLE` | `master` | A pull request to `master`, or an Order labelled `kernel-line` that SIA builds and a person approves |
-| SIA's own part | `sia/`, `GLOSSARY.md`, `CODING_STANDARDS.md`, `docs/agents/` | The version store in a running home; mirrored to the `sia-live` branch | An Order: SIA builds, reviews and installs it as a new version |
+| SIA's own part | Everything else: `sia/`, `GLOSSARY.md`, `CODING_STANDARDS.md`, `docs/agents/`, `docs/goal.md` and more | The version store in a running home; mirrored to the `sia-live` branch | An Order: SIA builds, reviews and installs it as a new version |
 
-`kernel/ownership.py` is the list, and the Kernel refuses a change that writes the other side. `master`'s copy of
-`sia/` is only the seed for a new home and is far behind `sia-live`: never fix SIA's own part there. Open an Order
-instead.
+`kernel/ownership.py` is the list, and the Kernel refuses a change that writes the other side.
+
+### The seed
+
+A new home needs a first version of SIA's own part. `master` carries one, the seed: a copy of a version that SIA made
+and ran. `kernel/seed.json` names that version and lists its files.
+
+- Never edit those files on `master`. A test compares them with the list. Change SIA's own part with an Order, then take
+  the new version.
+- `bin/seed take` copies the newest version from the `sia-live` branch. `bin/seed check` compares a commit's copy with it.
+- A home that already has versions keeps them. The seed is read once, when a home has none.
+- `bin/seed` takes out what is about the owner of the home that made the version. `LEFT_OUT` names files and tests, and
+  `REWORDED` changes sentences. When a version no longer says one of these, the command stops and names it. When a
+  version says something new about its owner, `tests/test_seed_project.py` finds only some of it, so read the diff of
+  each take. The lasting repair is an Order that changes the text in SIA's own part.
+- Three files are written for a new home, not copied: `docs/goal.md`, `docs/bootstrap-acceptance.md` and
+  `sia/tests/decision_cases.json`. The first two say what SIA works toward when it picks its own work, before the home's
+  owner says more. Edit these three on `master`.
 
 The Kernel never imports SIA's own part, and SIA's own part never imports the Kernel. Both use the Python
 standard library only. `tests/test_boundaries.py` checks this.
@@ -39,7 +54,7 @@ The last line points the home at the fake agent (`kernel/fake_agent.py`): no log
 | Check a Kernel change | `bin/test -j 6 tests.test_x tests.test_y` | Name the modules your change touches and their neighbours |
 | Run everything | `bin/test -j 6` | About 1,600 tests, over 20 minutes. Before a release, or when a change is broad |
 | Run tests SIA added through the Kernel Line | `bin/test --added` | They run in a sandbox with no network |
-| Check SIA's own part | `python3 -m unittest discover -s sia -t .` | On a checkout of `sia-live` |
+| Check SIA's own part | `python3 -m unittest discover -s sia -t .` | On `master` it checks the seed; on a checkout of `sia-live`, the newest version |
 
 Inside an agent's sandbox `bin/test` refuses the whole suite: name modules, and run a test in `tests/added/` as
 `python3 -m unittest tests.added.<module>`.
@@ -52,6 +67,8 @@ Checks that will stop you, so you do not have to remember them:
   is gone, newly skipped, emptied or weakened stops the change.
 - **Small changes.** A Kernel Line change is refused above its line caps, and the person approving it reads every
   line.
+- **The seed.** It is a true copy, its own checks pass, and it names nobody (`tests/test_seed_project.py`,
+  `tests/test_release.py`). A new home made from it does what the README offers (`tests/test_fresh_home.py`).
 - **Releases.** `VERSION` in `kernel/kernels.py`, the newest heading of `CHANGELOG.md` and the newest release the README
   names agree (`tests/test_release.py`).
 
