@@ -854,6 +854,13 @@ class DamagedRecords(Case):
                     self.assertEqual(len(self.shown()), 2)
                     self.assertIn("[Item 2] Approve this spec?", self.printed())
 
+    def test_a_home_without_an_inbox_still_shows_what_was_handed_up(self):
+        self.config(decision_maker={"kind": "fake"})
+        keeper.escalate(self.k, "Look at this.", "agent:x", "k-0001")
+        self.assertTrue(self.printed().startswith("The fake decision maker is in use"))
+        self.assertIn("[keeper 1] Please look at this: “Look at this.”", self.printed())
+        self.assertEqual(self.shown(), [])
+
     def test_what_was_decided_handed_up_or_approved(self):
         self.config(decision_maker={"kind": "cli", "triage": {"labels": "on", "questions": "on"}})
         self.put(self.GOOD)

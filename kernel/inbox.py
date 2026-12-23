@@ -168,7 +168,7 @@ def _gather(k, dm) -> dict:
     """All that the inbox shows. An item or a matter has a title, a Line, and what stands below it, Lines too."""
     past, here, waiting = keeper.approved_past_screen(k), _home(k, dm), dm.waiting()
     return {"items": _each(waiting, lambda i: _item(k, i, here), lambda i: _lost_item(i, dm.damage(i))),
-            "held_up": next(filter(None, map(dm.damage, waiting)), ""),
+            "held_up": next((why for i in waiting if (why := dm.damage(i))), ""),
             "decided": _each(dm.decided()[-10:], _decided, _lost_decision),
             "handed_up": _each(keeper.open_escalations(k), lambda x: _handed_up(x, here), _lost_matter),
             "approved_past_screen": _each(past[-10:], _past_screen, _lost_approval), "past_screen_total": len(past)}
