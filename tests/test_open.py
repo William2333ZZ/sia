@@ -26,7 +26,7 @@ from kernel import doctor, runs
 from tests import at_terminal
 
 REPO = Path(__file__).resolve().parent.parent
-PAGE = '''import json, os, signal, socket, sys, time
+PAGE = '''import json, os, signal, socket, subprocess, sys, time
 said = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 port = int(said.get("--port", os.environ["USUAL_PORT"]))
 s = socket.socket()
@@ -39,7 +39,8 @@ except OSError:
 for name in (signal.SIGINT, signal.SIGTERM):
     signal.signal(name, lambda *_: os._exit(0))
 with open(os.environ["STARTED"], "a") as f:
-    print(json.dumps({**said, "program": sys.argv[1], "proxy": os.environ.get("HTTPS_PROXY")}), file=f)
+    python = subprocess.run(["python3", "-c", "import sys; print(sys.version)"], capture_output=True, text=True).stdout.strip()
+    print(json.dumps({**said, "program": sys.argv[1], "proxy": os.environ.get("HTTPS_PROXY"), "python": python}), file=f)
 print(f"SIA console: http://127.0.0.1:{s.getsockname()[1]}/\\nCtrl+C stops the console.", flush=True)
 time.sleep(100)
 '''
@@ -177,6 +178,12 @@ class Opens(Case):
         config.write_text(json.dumps({**json.loads(config.read_text()), "network": {"proxy": "http://127.0.0.1:2"}}))
         self.sia("open", HTTPS_PROXY="http://shell:1")
         self.assertEqual([x["proxy"] for x in self.pages()], ["http://shell:1", "http://127.0.0.1:2"])
+
+    def test_the_page_runs_sia_with_the_python_that_runs_it_now(self):
+        self.program("python3", "#!/bin/sh\necho 3.9.6, too old for SIA\n")
+        for _ in range(2):
+            self.sia("open")
+        self.assertEqual([x["python"] for x in self.pages()], [sys.version] * 2)
 
     def test_their_own_copy_runs_as_it_is_and_nothing_is_downloaded(self):
         own = self.person / "my console"
