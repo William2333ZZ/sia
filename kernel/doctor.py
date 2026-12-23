@@ -27,6 +27,7 @@ from kernel import project_tree, sandbox_run, supply
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
 ENTRY = launcher.KERNEL_CODE_DIR.parent / "bin" / "sia"
+INSTALL_GIT = "Install git: `xcode-select --install` on macOS, or your package manager's git."
 INIT_FORM = "Write it as: sia init <home> --usd N --minutes N [--proxy http://HOST:PORT], the home first."
 SHELL_PROXY = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
 
@@ -41,9 +42,13 @@ class Check:
 def sia(home: Path | None = None, *words: str) -> str:
     """The command line that runs this SIA (on that home, with those words), quoted to paste into a shell. It says
     `python3` when that is the Python running now, else that Python's own path."""
-    same = os.path.realpath(shutil.which("python3") or "") == os.path.realpath(sys.executable)
-    return shlex.join(["python3" if same else sys.executable, str(kernels.entry()), *(["--home", str(home)] if home else []),
+    return shlex.join(["python3" if is_python3() else sys.executable, str(kernels.entry()), *(["--home", str(home)] if home else []),
                        *words])
+
+
+def is_python3() -> bool:
+    """Whether the Python running now is the one that `python3` starts."""
+    return os.path.realpath(shutil.which("python3") or "") == os.path.realpath(sys.executable)
 
 
 def check(k, login: bool = True) -> tuple[int, str]:
@@ -75,8 +80,7 @@ def checks(k, login: bool = True) -> list[Check]:
 
 def machine() -> list[Check]:
     """What any Run needs of this machine, whatever the home: Python, the sandbox, git. `sia demo` asks the same."""
-    return [_python(), *_sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
-                                                       "package manager's git.")]
+    return [_python(), *_sandbox(), _tool("git", True, INSTALL_GIT)]
 
 
 def installed(name: str, fix: str = "") -> Check:
@@ -203,7 +207,8 @@ def _forwards_here(p: launcher.Proxy) -> Check:
             return Check(None, f"the proxy {p.url} forwards to this machine's own addresses: agents reach services "
                                "on this machine through it, though the sandbox closes them",
                          "Make the proxy refuse loopback and private destinations (127.0.0.0/8, ::1 and this "
-                         "machine's own addresses), or accept that agents can reach local services.")
+                         "machine's own addresses), or accept that agents can use local services that ask for no "
+                         "password. The page of `sia open` asks for its link.")
     return Check(True, f"the proxy {p.url} does not forward to this machine")
 
 

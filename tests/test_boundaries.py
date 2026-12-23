@@ -49,6 +49,8 @@ PROCESS_STARTERS = {
                         "and launcher's sandbox; it takes no slot",
     "kernel/demo.py": "when a person runs `sia demo`: git on the sample project it just wrote, and bin/sia on the home it just "
                       "made, both in its own new folder",
+    "kernel/console.py": "when a person runs `sia open`: git for the one pinned commit of SIA console, and node on that commit "
+                         "or on the copy the person names (ADR-0044)",
     "kernel/merge.py": "runs git merge-file only on files the Kernel wrote, in a temporary directory the Kernel made (ADR-0016)",
     "kernel/fake_agent.py": "the fake agent for tests, which itself runs in the sandbox",
     "kernel/github_channel.py": "runs the logged-in gh of this machine outside the sandbox, only on the one repo the Kernel config "
@@ -291,10 +293,11 @@ LAYERS = {
     "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console")),
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
-    "demo": (6, ("doctor",)),  # not in the table: `sia demo`
+    "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`
     "start": (6, ("doctor", "supervisor")),  # not in the table: `sia start`
+    "console": (6, ("doctor", "start")),  # not in the table: `sia open`
     "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel
     "roundtrip_check": (6, ()),  # not in the table: a program of its own (python3 -m kernel.roundtrip_check)
 }

@@ -294,7 +294,9 @@ class Guide:
             "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at your",
             f"  caps, {caps['per_attempt_minutes']} minutes or ${caps['per_attempt_usd']}. `sia status` says how it went. "
             "Then bring the result into your folder:",
-            f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}")
+            f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "",
+            "  To watch all this in your browser, type this in a second terminal and leave it running. It needs Node.js:",
+            f"    {doctor.sia(self.home, 'open')}")
 
 
 # ---------------------------------------------------------------- questions
