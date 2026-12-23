@@ -52,8 +52,10 @@ Checks that will stop you, so you do not have to remember them:
   is gone, newly skipped, emptied or weakened stops the change.
 - **Small changes.** A Kernel Line change is refused above its line caps, and the person approving it reads every
   line.
-- **Two READMEs.** `README.md` and `README.zh-CN.md` name the same commands, links and pictures, and every link in the docs
-  leads somewhere (`tests/test_docs.py`).
+- **Two READMEs.** `README.md` and `README.zh-CN.md` have the same commands, names in code marks and numbers in digits,
+  and the same links, pictures, headings, list items and table rows in the same order. Nothing checks that their
+  sentences say the same, so change both. Every link from one page of the docs to another leads somewhere; the
+  addresses outside are not checked (`tests/test_docs.py`).
 - **Releases.** `VERSION` in `kernel/kernels.py`, the newest heading of `CHANGELOG.md` and the newest release the README
   names agree (`tests/test_release.py`).
 

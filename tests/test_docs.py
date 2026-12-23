@@ -1,7 +1,9 @@
 """The docs lead where they say, and README.zh-CN.md says what README.md says.
 
-A translation goes stale without anybody seeing it, because few people read both. No test can compare the prose. It can
-compare what the two must share word for word: the commands, the names in code marks, the links and the pictures.
+A translation goes stale without anybody seeing it, because few people read both. No test can compare the prose, so a
+sentence that says something else passes. This one compares what the two must share: the commands, the names in code
+marks, the links and pictures in their order, the headings, list items and table rows in theirs, and the numbers in
+digits.
 """
 
 from __future__ import annotations
@@ -17,6 +19,10 @@ DOCS = (ENGLISH, CHINESE, "SECURITY.md", "CHANGELOG.md", "docs/operator-guide.md
 FENCE = re.compile(r"^[ ]*```(\w*)\n(.*?)^[ ]*```$", re.M | re.S)
 CODE = re.compile(r"`([^`\n]+)`")
 LINK = re.compile(r"\]\(([^)\s]+)\)|^\[[^\]]+\]: (\S+)$|(?:src|srcset|href)=\"([^\"]+)\"", re.M)
+REFERENCE = re.compile(r"\[[^\]\n]+\]\[([^\]\n]+)\]")
+PART = re.compile(r"^ *(#+ |[-|]|\d+\. )", re.M)  # a heading, a list item or a table row
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+          "December")
 PICTURE = re.compile(r"<picture>\s*<source media=\"\(prefers-color-scheme: dark\)\" srcset=\"([^\"]+)\">\s*"
                      r"<img src=\"([^\"]+)\" width=\"\d+\" alt=\"([^\"]+)\">\s*</picture>")
 
@@ -39,6 +45,14 @@ def anchors(text: str) -> set[str]:
     return {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
 
 
+def numbers(text: str) -> list[str]:
+    """The numbers a reader sees, in order of size: a month's name counts as its number, an address does not count."""
+    shown = re.sub(r"\]\([^)\s]+\)|^\[[^\]]+\]: \S+$|(?:src|srcset|href)=\"[^\"]+\"", "", prose(text), flags=re.M)
+    for n, month in enumerate(MONTHS, 1):
+        shown = re.sub(rf"\b{month}\b", str(n), shown)
+    return sorted(re.findall(r"\d+(?:\.\d+)*", shown))
+
+
 class TwoReadmes(unittest.TestCase):
     def setUp(self):
         self.en, self.zh = read(ENGLISH), read(CHINESE)
@@ -50,12 +64,22 @@ class TwoReadmes(unittest.TestCase):
     def test_they_name_the_same_things_in_code_marks(self):
         self.assertEqual(sorted(set(CODE.findall(prose(self.en)))), sorted(set(CODE.findall(prose(self.zh)))))
 
-    def test_they_have_the_same_links_and_pictures(self):
+    def test_they_have_the_same_links_and_pictures_in_the_same_order(self):
         def shared(text):  # a page's own headings are in its own language, and each page links to the other
-            return sorted(x for x in links(text) if not x.startswith("#") and x not in (ENGLISH, CHINESE))
+            return [x for x in links(text) if not x.startswith("#") and x not in (ENGLISH, CHINESE)]
         self.assertEqual(shared(self.en), shared(self.zh))
         self.assertIn(CHINESE, links(self.en))
         self.assertIn(ENGLISH, links(self.zh))
+
+        self.assertEqual(REFERENCE.findall(self.en), REFERENCE.findall(self.zh))
+
+    def test_they_have_the_same_parts_in_the_same_order(self):
+        self.assertTrue(PART.findall(self.en))
+        self.assertEqual(PART.findall(prose(self.en)), PART.findall(prose(self.zh)))
+
+    def test_they_give_the_same_numbers(self):
+        self.assertIn("264", numbers(self.en))
+        self.assertEqual(numbers(self.en), numbers(self.zh))
 
     def test_every_picture_is_light_and_dark_and_says_what_it_shows(self):
         for name, text in ((ENGLISH, self.en), (CHINESE, self.zh)):
@@ -79,6 +103,12 @@ class Links(unittest.TestCase):
                 if not target.exists() or (anchor and anchor not in anchors(target.read_text(encoding="utf-8"))):
                     broken.append(f"{doc}: {link}")
         self.assertEqual(broken, [])
+
+    def test_every_named_link_has_its_address_and_every_address_is_used(self):
+        for doc in DOCS:
+            text = CODE.sub("", prose(read(doc)))
+            self.assertEqual(sorted(set(REFERENCE.findall(text))),
+                             sorted(re.findall(r"^\[([^\]]+)\]: \S+$", text, re.M)), doc)
 
 
 if __name__ == "__main__":
