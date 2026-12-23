@@ -65,6 +65,9 @@ class Arguments(Linux):
         self.assertNotIn("--tmpfs", own)
         self.assertEqual(argv[argv.index("--") + 1:], launcher.no_core(["echo", "--bind", "/", "/"]))
         self.assertFalse([x for x in own if x.startswith("--share")])
+        # devices, the machine's terminals among them: only the few in a /dev that bubblewrap makes for this sandbox
+        self.assertEqual([own[i + 1] for i, x in enumerate(own) if x == "--dev"], ["/dev"])
+        self.assertFalse([x for x in own if x.startswith("--dev-bind") or x.startswith("/dev/")])
 
     def test_every_command_starts_with_no_core_dump_it_could_raise_again(self):
         # Run outside any sandbox: the boot sets the core limit to 0 soft and hard, hands the command its stdin, the
