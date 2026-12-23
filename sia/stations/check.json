@@ -1,0 +1,9 @@
+{
+  "name": "check",
+  "purpose": "在隔离环境里对候选版本运行全部检查。",
+  "criteria": ["全部检查通过", "至少有一项检查，没有超时"],
+  "runner": "kernel",
+  "inputs": ["work_product"],
+  "outputs": ["work_product", "check_report"],
+  "environment": {"reads": ["候选版本"], "writes": [], "tools": ["python3 -m unittest discover -s sia -t ."]}
+}

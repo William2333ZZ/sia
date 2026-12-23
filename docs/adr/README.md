@@ -85,7 +85,7 @@ Enforced by `kernel/candidate_checks.py`, `kernel/boundaries.py` and `tests/test
 ## ADR-0014. Each path has one owner; the version store is the truth
 
 Every tracked path is either the Kernel's (`kernel/ownership.py`) or seed of SIA's own part
-(`ownership.SEED_PATHS`). For SIA's own part the version store in the home is the truth, and GitHub is a mirror.
+(`ownership.seed_files`, ADR-0045). For SIA's own part the version store in the home is the truth, and GitHub is a mirror.
 Before a swap the Kernel runs `python3 -m unittest discover -s sia -t .` on the candidate, timed by
 `checks_timeout_seconds` (default 600 seconds).
 Two owners of one path would let a Run rewrite the Kernel's text.
@@ -502,3 +502,19 @@ addresses ahead and has the luck that the next start takes one of them.
 Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_show`), the console's own tests of its key,
 `kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_isolation.py`,
 `tests/test_kernel_scope_all.py` and `tests/test_release.py`.
+
+## ADR-0045. A new home starts from a version SIA made
+
+`master` carries a copy of one version of SIA's own part, the seed, and `kernel/seed.json` names the version and each
+file's sha256. `bin/seed take` writes both from the mirror branch, without what is about that home's owner: papers, goal,
+decisions, quoted words, and the numbers and place of the owner's Orders. It holds the list of what it takes out, and it
+stops when a version no longer says one of them. `ownership.NEW_HOME_FILES` are written for a new home instead.
+Before this the seed was a first version kept by hand, and it stayed 288 versions behind: a project's own Line was
+ignored and picking could not run. The first copy was exact, and it told a stranger's agents to look for their Orders in
+the maintainer's repository. A copy in the repository works offline and from any checkout, and a reviewer can
+read what changed; fetching the version during setup would do neither.
+A change may not edit the seed by hand, let a release go out with an old or partly copied one unless a person names that
+version, let text about one owner into it, or let the seed reach a home that has versions. The Kernel Line may not change
+the list (`WAY_BACK`).
+Enforced by `bin/seed`, `tests/clean_home.py`, `tests/test_seed_project.py`, `tests/test_seed_tool.py` and
+`tests/test_fresh_home.py`.

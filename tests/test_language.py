@@ -18,7 +18,8 @@ from kernel import kernel_checks, ownership
 REPO = Path(__file__).resolve().parent.parent
 # CJK punctuation, CJK ideographs (with extension A), compatibility ideographs, full-width forms.
 CJK = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
-SCANNED = ("kernel/**/*.py", "kernel/*.md", "guard/*.py", "bin/*", "tests/**/*.py", "tests/**/*.json", "tests/added/*.md")
+SCANNED = ("kernel/**/*.py", "kernel/*.md", "guard/*.py", "bin/*", "tests/**/*.py", "tests/**/*.json", "tests/added/*.md",
+           *ownership.NEW_HOME_FILES)  # the rest of the seed is SIA's own part, which translates itself through Orders
 # Vendored skills; dated evidence of past live Runs that ADRs cite; the README in Chinese (tests/test_docs.py holds it to
 # the English one).
 EXEMPT = ("kernel/vendor/", "tests/results/", "README.zh-CN.md")
@@ -47,6 +48,11 @@ STAYS_CHINESE = {
     "kernel/review_copy.py": "the baseline commit message SIA's own part looks for",
     "kernel/own_commands.py": "the Kernel prefix SIA's own part points the user at",
     "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md": "the gate's character list a SIA test pins",
+    "docs/goal.md": "the heading SIA's own part sends its agents to (docs/agents/picking-work.md, decision-policy.md)",
+    "docs/bootstrap-acceptance.md": "the heading and the word for void that sia/order.py looks for",
+    "bin/seed": "the sentences of SIA's own part that a new home does not get, and what it gets instead, while those pages are Chinese",
+    "sia/tests/decision_cases.json": "the answer words SIA's own part teaches (docs/agents/triage-role.md)",
+    "tests/test_seed_project.py": "the words that mark a person's quoted words in the seed",
     "tests/nested_sandbox.py": "exit code 71's words, which SIA's own part names",
     "tests/fixtures/order_screen_probes.json": "Chinese probes for the Order screen",
     "tests/test_screen_english.py": "Chinese twins of the English screen probes",
@@ -57,7 +63,10 @@ STAYS_CHINESE = {
 # THE RULE: a cap only goes down. Lower it when a slice translates a file; never raise it to let a line in. A test
 # cannot see the table's history, so the review of every change to this table is what holds the rule.
 CHINESE_LINES = {
+    "bin/seed": 31,
     "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md": 1,
+    "docs/bootstrap-acceptance.md": 2,
+    "docs/goal.md": 1,
     "docs/research/lauren-tan-engineering-philosophy.md": 102,
     "kernel/agents.py": 1,
     "kernel/calls.py": 1,
@@ -73,10 +82,10 @@ CHINESE_LINES = {
     "kernel/merge.py": 4,
     "kernel/onboard.py": 3,
     "kernel/order_drafts.py": 184,
-    "kernel/order_ops.py": 30,
+    "kernel/order_ops.py": 2,
     "kernel/own_commands.py": 6,
-    "kernel/picking.py": 11,
-    "kernel/project_flow.py": 20,
+    "kernel/picking.py": 10,
+    "kernel/project_flow.py": 4,
     "kernel/records.py": 2,
     "kernel/resuming.py": 1,
     "kernel/review_copy.py": 1,
@@ -85,6 +94,7 @@ CHINESE_LINES = {
     "kernel/triage.py": 28,
     "kernel/version_flow.py": 28,
     "kernel/workflow_host.py": 2,
+    "sia/tests/decision_cases.json": 5,
     "tests/added/test_agent_sandbox_messages.py": 2,
     "tests/added/test_alert_guard_races.py": 5,
     "tests/fixtures/one_pass_orchestrator/domain.py": 3,
@@ -92,8 +102,7 @@ CHINESE_LINES = {
     "tests/fixtures/order_screen_probes.json": 418,
     "tests/fixtures/replay_golden.json": 1,
     "tests/nested_sandbox.py": 3,
-    "tests/test_approval_notes.py": 17,
-    "tests/test_check_hand_back.py": 3,
+    "tests/test_approval_notes.py": 16,
     "tests/test_codex.py": 16,
     "tests/test_core_review.py": 12,
     "tests/test_doctor.py": 1,
@@ -109,25 +118,23 @@ CHINESE_LINES = {
     "tests/test_kernel_skeleton.py": 29,
     "tests/test_kernel_switch.py": 1,
     "tests/test_landing_rules.py": 4,
-    "tests/test_line_package.py": 1,
     "tests/test_linux_launcher.py": 1,
     "tests/test_linux_leftovers.py": 1,
     "tests/test_old_git_merge.py": 2,
     "tests/test_opencode.py": 18,
-    "tests/test_orchestration.py": 58,
+    "tests/test_orchestration.py": 56,
     "tests/test_own_commands.py": 1,
     "tests/test_parallel.py": 7,
     "tests/test_picking.py": 350,
     "tests/test_picking_bodies.py": 36,
     "tests/test_picking_done_by.py": 13,
     "tests/test_picking_labels.py": 25,
-    "tests/test_projects.py": 2,
-    "tests/test_publish.py": 1,
     "tests/test_queues.py": 61,
     "tests/test_real_channels.py": 51,
-    "tests/test_remote_check_required.py": 4,
+    "tests/test_remote_check_required.py": 2,
     "tests/test_reviewed_is_installed.py": 1,
     "tests/test_screen_english.py": 23,
+    "tests/test_seed_project.py": 2,
     "tests/test_self_resume.py": 3,
     "tests/test_sia_switch.py": 1,
     "tests/test_survivors.py": 2,

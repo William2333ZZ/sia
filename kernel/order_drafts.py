@@ -696,6 +696,9 @@ _SECRET = re.compile(r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat
 # The kinds in English, for agents and people who read the hits (ADR-0038).
 KIND_EN = dict(zip((kind for kind, _ in _SENSITIVE), ("limits or permissions", "credentials", "publishing outside SIA",
                                                        "deleting data", "money or accounts", "repository visibility")))
+# Every reason the screen gives for a person, those above and the ones no single word gives.
+REASON_EN = {**KIND_EN, KERNEL: "the Kernel", DISGUISE: "text that looks disguised",
+             INFERRED: "an answer that an agent guessed and nobody confirmed"}
 
 
 def _texts(v) -> list[str]:

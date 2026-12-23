@@ -80,12 +80,25 @@ class Version(unittest.TestCase):
         out = subprocess.run([sys.executable, "app.py", "--version"], capture_output=True, text=True)
         self.assertEqual(out.stdout.strip(), "1.0")
 '''}
-NOTE = "What changed: app.py takes --version. Why: the Order asked. Evidence: test_version.py passes.\n"
+# The change note as SIA's own part asks every reviewer for it (sia/kickoff.py): four sections, in a file and in the result.
+NOTE = """## What changed
+app.py takes --version and prints the version.
+
+## What ran
+python3 -m unittest, on the reviewed copy. It passed.
+
+## What did not run
+Nothing else: test_version.py is the project's only test.
+
+## Returns
+0
+"""
 AGENT = {"adapter": "fake-opencode", "behaviors": {
     "implementer": {"turns": [{"result": {"skill": "implement", "args": "do the Order"}},
                               {"write_files": CHANGED, "commit": TITLE, "result": {"handoff": "review"}},
                               {"result": {"done": "done"}}]},
-    "reviewer": {"turns": [{"result": {"verdict": "pass", "report": "good"}, "write_files": {"change-note.md": NOTE}},
+    "reviewer": {"turns": [{"result": {"verdict": "pass", "report": "good", "change_note": NOTE},
+                            "write_files": {"change-note.md": NOTE}},
                            {"result": {"done": True}}]}}}
 CONFIG = {"limits": {"per_attempt_usd": 1, "per_attempt_minutes": 5}, "agent": AGENT, "network": {"proxy": None},
           "github": {"kind": "local"}, "decision_maker": {"kind": "cli"}}

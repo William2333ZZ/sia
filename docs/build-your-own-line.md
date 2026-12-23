@@ -5,7 +5,7 @@ Line of its own, a project uses SIA's default one: implement, review, run the pr
 This guide shows how to write a Line package, check it, install it and point a project at it.
 
 The package format belongs to SIA's own part, so the version of SIA you run is the authority. The rules below
-match the version on the `sia-live` branch; section 7 shows how to let that version judge your package.
+match the version a new home starts from; section 7 shows how to let that version judge your package.
 
 ## 1. When you need one
 

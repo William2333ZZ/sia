@@ -46,9 +46,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from pathlib import Path
 
-from kernel import desks, keeper, kernel_flow, kernels, own_commands, publish, version_flow
+from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, publish, version_flow
 from kernel import console, demo, doctor, login_check, runs, service, sia_switch, start
 from kernel.supervisor import Kernel
 
@@ -98,6 +99,14 @@ class _Version(argparse.Action):
 
 
 def main(argv: list[str]) -> int:
+    try:
+        return _main(argv)
+    except decision.Damaged as e:  # it stops whatever was asked, `serve` too
+        print(e, flush=True)
+        return runs.EXIT_REFUSED
+
+
+def _main(argv: list[str]) -> int:
     # A serve started by the service manager after a deliberate stop exits 0 here, before the hand-over below,
     # so whichever Kernel is current cannot skip the stop rule (ADR-0031).
     held = service.held_back(argv)
@@ -282,7 +291,7 @@ def main(argv: list[str]) -> int:
     elif args.cmd in ("answer", "accept", "reject"):
         code, report = kernel.reply(args.number, args.cmd, args.text)
     elif args.cmd == "inbox":
-        code, report = kernel.inbox(args.json)
+        code, report = kernel.inbox(args.json, (os.get_terminal_size(sys.stdout.fileno()).columns or 80) if sys.stdout.isatty() else 0)
     else:
         # `sia stop`: with the guard installed, leave the "stopped" mark first and then stop, so the guard does not take
         # the stop for a crash and roll back or restart. This order is cautious: if stop fails, the mark stays. Say so then.

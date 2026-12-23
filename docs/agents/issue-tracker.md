@@ -14,7 +14,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 
-Pass `-R <owner>/<repo>`, the repository this SIA's Orders live in, to every `gh issue` / `gh pr` command: SIA's working copy is a git repo the kernel created without a remote, so `gh` cannot infer the repo from `git remote -v` (ADR-0014).
+The repository is the one this home's Orders live in, and your task names it. If it names none, run no `gh` command. Otherwise pass `-R <owner>/<repo>` to every `gh issue` / `gh pr` command: SIA's working copy is a git repo the kernel created without a remote, so `gh` cannot infer the repo from `git remote -v` (ADR-0014).
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 

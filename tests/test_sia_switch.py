@@ -21,7 +21,7 @@ from unittest import mock
 
 from kernel import landing, sia_switch, version_flow
 from kernel.supervisor import Kernel
-from tests.test_orchestration import REPO, Home, implementer_ok
+from tests.test_orchestration import SMALL_WORKFLOW, Home, implementer_ok
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
 
@@ -29,7 +29,7 @@ GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign
 def make_repo(root: Path) -> Path:
     repo = root / "src-repo"
     repo.mkdir()
-    shutil.copytree(REPO / "sia", repo / "sia", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(SMALL_WORKFLOW, repo / "sia", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     subprocess.run([*GIT, "init", "-q", str(repo)], check=True)
 
     def commit(tag: str) -> None:

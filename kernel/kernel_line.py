@@ -129,6 +129,7 @@ FROZEN = (
     "kernel/keeper_policy.md",
     # Version swap and rollback
     "kernel/versions.py",
+    "kernel/seed.json",  # which version a new home starts from; in WAY_BACK too, so only a person's `bin/seed take` changes it (ADR-0045)
     "kernel/version_flow.py",
     "kernel/candidate_checks.py",
     "kernel/self_check.py",
@@ -150,6 +151,7 @@ FROZEN = (
     "kernel/onboard.py",  # connecting a project: create labels, push the starting point to the local repo, update the registry
     # The decision maker's channel, entry points, delivery records, file locks
     "kernel/decision.py",
+    "kernel/inbox.py",  # what a person reads before they decide
     "kernel/triage.py",
     "kernel/cli.py",
     "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
@@ -177,7 +179,7 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 64 of the 71 .py files under kernel/ are in the base (including the 9 credentials files below). The only
+# Size now: 65 of the 72 .py files under kernel/ are in the base (including the 9 credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
@@ -191,7 +193,7 @@ CORE_GATE = (
     "kernel/console.py",  # sia open: runs a downloaded program outside every sandbox
     # Reached through imports:
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
-    "kernel/gates.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
+    "kernel/gates.py", "kernel/inbox.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
     "kernel/merge.py", "kernel/order_drafts.py", "kernel/parallel.py", "kernel/picking.py", "kernel/plan_usage.py",
     "kernel/project_queues.py", "kernel/records.py", "kernel/resuming.py", "kernel/runs.py", "kernel/seats.py",
     "kernel/self_check.py", "kernel/supervisor.py", "kernel/triage.py", "kernel/version_flow.py", "kernel/versions.py",
@@ -206,6 +208,7 @@ CORE_GATE = (
     "kernel/landing.py",  # the outcomes and the settling the three lines share
     "kernel/kernel_gate.py", "kernel/kernel_box.py", "kernel/kernel_checks.py", "kernel/kernel_pr.py",  # the Kernel Line
     "kernel/line_packages.py",  # the Line package store, split out of projects
+    "kernel/seed.json",  # not code: the list of the seed's files that ownership.py reads
     # Not imported, but the gate relies on it: the roundtrip check that runs as a subprocess after approval
     "kernel/roundtrip_check.py",
 )
@@ -228,19 +231,20 @@ KIND_PLAIN = {"gate": "gate", "credentials": "credentials", "guard": "guard", "c
 # swap, each Run's limits, reading login credentials, the entry scripts.
 # Also the always-on service: a candidate must not make it ignore the emergency stop (ADR-0031).
 # And `sia open`, which is no way back but names the downloaded program that runs as the person, outside every sandbox
-# and out of the guard's reach: no rollback undoes what it did (ADR-0044).
+# and out of the guard's reach: no rollback undoes what it did (ADR-0044). Nor is the seed's list: it says what every
+# new home starts from, and only a release takes a new one (ADR-0045).
 # And the README's pictures: a diff shows none of what is in them, so nobody could judge a new one here.
 # The emergency stop's code is spread over supervisor.py and parallel.py. It cannot be split into its own file, so it
 # cannot be listed here (ADR-0023 says so).
 WAY_BACK = (
     "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
     "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "kernel/console.py", "bin/", ".github/",
-    "docs/assets/",
+    "kernel/seed.json", "docs/assets/",
 )
 WAY_BACK_WHY = ("this is left for the decision maker to change: it is the way back when something goes wrong (guard, "
                 "rollback, the roundtrip check before a swap, limits, login, entry points), it runs a downloaded program "
-                "as the person (sia open), or it is a picture, which a diff cannot show. SIA may change and swap in "
-                "every other Kernel file by itself. If one of these breaks there is no way back, so not through the Kernel Line")
+                "as the person (sia open), it says what a new home starts from, or it is a picture, which a diff cannot "
+                "show. SIA may change and swap in every other Kernel file by itself. If one of these breaks there is no way back, so not through the Kernel Line")
 
 # Existing files must stay byte for byte the same (compared by fingerprint) and must not be deleted: all existing tests
 # and fixtures, and the fakes the tests use.

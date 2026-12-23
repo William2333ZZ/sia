@@ -8,9 +8,11 @@ Each entry gives the upstream project, the copyright line and license as upstrea
 The `master` branch holds two vendored skill packs under `kernel/vendor/`.
 Each pack keeps its upstream `LICENSE` file.
 
-The code from LoopForge, Orca, and Orbis is not on `master`.
-It is on the `sia-live` branch, the `sia/*` branches, and the pull requests that publish SIA running versions.
-It first appeared in commit `64be87e`.
+The code from LoopForge, Orca, and Orbis is in SIA's own part.
+A copy of one version of that part is on `master`.
+Every version is on the `sia-live` branch, the `sia/*` branches, and the pull requests that publish SIA running versions.
+The files under `docs/research/` that the tables below name are on those branches only.
+The code first appeared in commit `64be87e`.
 To list the branches and pull requests that carry that commit, run `git for-each-ref --contains 64be87e`.
 
 ## pstack

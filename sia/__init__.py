@@ -1,4 +1,4 @@
-"""SIA's own part. SIA may later change the Workflow, domain, roles and prompts here freely (ADR-0007).
+"""SIA 可改部分。SIA 以后可以自由修改这里的编排方案、领域、角色与提示词（ADR-0007）。
 
-The Kernel runs sia.orchestrate here as a separate sandboxed process; kernel/supervisor.py has the protocol.
+内核以单独的沙箱进程运行这里的 sia.orchestrate，协议见 kernel/supervisor.py。
 """

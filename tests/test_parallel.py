@@ -24,7 +24,7 @@ from io import BytesIO
 from pathlib import Path
 
 from kernel import limits, query, versions
-from tests.test_orchestration import LIMITS, REPO, SELF_CHECK, SIA, Home as OrchHome
+from tests.test_orchestration import LIMITS, REPO, SELF_CHECK, SIA, SMALL_WORKFLOW, Home as OrchHome
 
 # One implementer script per Order: implement (it may be slowed, so Runs overlap in time) -> hand to review -> wrap up.
 
@@ -49,7 +49,7 @@ class Home(OrchHome):
               limits_: dict | None = None, decision: dict | None = None, code_dir: Path | None = None) -> None:
         """implementers / reviewers: {Order number: script}."""
         reviewers = reviewers or {n: reviewer_note(n) for n in implementers}
-        cfg = {"limits": limits_ or LIMITS, "sia_code_dir": str(code_dir or REPO / "sia"),
+        cfg = {"limits": limits_ or LIMITS, "sia_code_dir": str(code_dir or SMALL_WORKFLOW),
                "agent": {"adapter": "fake", "behaviors": {
                    "implementer": {**SELF_CHECK["implementer"], "items": {str(n): b for n, b in implementers.items()}},
                    "reviewer": {**SELF_CHECK["reviewer"], "items": {str(n): b for n, b in reviewers.items()}}}},
@@ -309,7 +309,7 @@ class WaitingDoesNotBlockOthers(Case):
         self.home.wait_for(lambda: "[Item 1]" in self.home.sia("inbox").stdout)
         inbox = self.home.sia("inbox").stdout
         asker = next(a for a in self.home.attempts() if a["item"]["number"] == 1)
-        self.assertIn(f"Run {asker['id']}", inbox)
+        self.assertIn(f"An agent in Run {asker['number']} ", inbox)
         other = next(a for a in self.home.attempts() if a["item"]["number"] == 2)
         self.assertEqual(other["status"], "running")  # one waits, the other goes on
         r = self.home.sia("answer", "1", "No need")

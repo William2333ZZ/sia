@@ -16,12 +16,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import console, kernels
+from kernel import console, kernels, ownership
 
 REPO = Path(__file__).resolve().parent.parent
-SHIPPED = ("kernel", "bin", "guard", "sia", "docs/agents", "docs/linux", "docs/operator-guide.md",
-           "docs/build-your-own-line.md", "docs/developer-guide.md", "README.md", "README.zh-CN.md", "SECURITY.md",
-           "CHANGELOG.md", "GLOSSARY.md", "CODING_STANDARDS.md")
+SHIPPED = ("kernel", "bin", "guard", "docs/linux", "docs/operator-guide.md", "docs/build-your-own-line.md",
+           "docs/developer-guide.md", "README.md", "README.zh-CN.md", "SECURITY.md", "CHANGELOG.md", *ownership.seed_files())
 # The public repository is where people get SIA; anything else of its owner's is his alone.
 OWNERS = re.compile(r"William2333ZZ(?!/sia(\.git)?\b)|/Users/hhdz|\bharmony\b|\bconsole#|127\.0\.0\.1:789[01]")
 
@@ -104,7 +103,7 @@ class Release(unittest.TestCase):
     def test_what_ships_names_nobodys_machine(self):
         files = [p for root in SHIPPED for p in ([REPO / root] if (REPO / root).is_file() else
                                                   sorted((REPO / root).rglob("*")))
-                 if p.is_file() and "vendor" not in p.parts and p.suffix in ("", ".py", ".md", ".sh", ".json")]
+                 if p.is_file() and "vendor" not in p.parts and p.suffix in ("", ".py", ".md", ".sh", ".json", ".css")]
         found = [f"{p.relative_to(REPO)}:{n}" for p in files
                  for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1) if OWNERS.search(line)]
         self.assertEqual(found, [])

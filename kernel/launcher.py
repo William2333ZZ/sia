@@ -909,6 +909,18 @@ def _check_layout(inst: Instance, protected: tuple[Path, ...], launch: Launch = 
                 raise ValueError(f"The allowed path {allowed} overlaps the Kernel location {prot}")
 
 
+# No terminal of this machine opens in the sandbox: not a person's windows, not the terminal SIA was started from or signs
+# in through, not a serial line. Whoever opens a terminal gets what is typed there, can put text on its screen and can
+# change its settings, and macOS lets every program of the same person open it. A program in the sandbox cannot make a
+# terminal of its own either (/dev/ptmx), so no rule has to tell its own from another's. Both sandboxes have this rule
+# (build_profile, kernel_box.box_profile); it comes after their allowances, so it wins.
+NO_TERMINALS = '(deny file-read* file-write* file-ioctl (regex #"^/dev/(tty|pty|cu[.]|uart[.]|ptmx$|console$)"))'
+
+# Nothing is mounted or unmounted in the sandbox. A mount asks for no right to write: whoever owns a folder may cover it, so
+# without this rule an instance could hide the Kernel store under another file system, or unmount a person's disk.
+NO_MOUNTS = "(deny file-mount file-mount-update file-unmount)"
+
+
 def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> str:
     """Build the SBPL sandbox rules for this instance. protected: the Kernel storage places the caller names, used only
     for the overlap check. launch: what this launch also needs (names in GRANTS, SECRETS); PLAIN for a process that
@@ -941,10 +953,12 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         "(deny file-write*)",
         f"(allow file-write* (subpath {q(str(inst.write_zone))}) (subpath {q(str(inst.state_dir))}))",
         *([f"(deny file-write* {' '.join(f'(literal {q(str(p))})' for p in fixed)})"] if fixed else []),
-        # Writing is allowed on a few device files: commands need them to drop output into /dev/null, use the terminal,
-        # and pass pipes through /dev/fd; they are not storage, and nothing written to them stays.
-        '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty")'
-        ' (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/fd/"))',
+        # Writing is allowed on a few device files: commands need them to drop output into /dev/null and pass pipes
+        # through /dev/fd; they are not storage, and nothing written to them stays.
+        '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")'
+        ' (regex #"^/dev/fd/"))',
+        NO_TERMINALS,
+        NO_MOUNTS,
         # ---- close the ways to make a process outside the sandbox act for it
         "(deny appleevent-send)",
         "(deny lsopen)",

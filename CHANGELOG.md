@@ -2,10 +2,22 @@
 
 On `master` since 0.2.0:
 
+- **Security:** on macOS, a program in the sandbox could open your terminals. While it held one open it could take what
+  you typed there and write on its screen. Now it reaches no terminal at all.
+- **Security:** on macOS, a program in the sandbox could mount a file system over a folder of yours that it may not write.
+  Now it can neither mount nor unmount.
 - `sia open` shows a home in your browser with one command. It downloads SIA console the first time, checks that it is
   the one this SIA was made for, and runs it on this computer only. The page answers only who has the link it prints,
   which is new at each start. It needs Node.js 22 or newer.
 - `sia demo` offers to show its result there, and `sia start` names the command.
+- A new home starts from version 289 of SIA's own part. Before, it started from the first one. So a project's own Line
+  runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
+  newest version.
+- An Order labelled `kernel-line` is refused at once while the Kernel Line is off. Before, an ordinary Run worked on it
+  and could not finish it.
+- Your home keeps its versions. To move one to the version a release starts from, run
+  `sia switch-sia <tag> --repo .` in your clone. That drops the changes SIA made to its own part in your home;
+  `sia switch-sia --back` returns.
 
 ## 0.2.0 (2026-12-22)
 

@@ -1,0 +1,10 @@
+{
+  "name": "implement",
+  "purpose": "把工作项做成实现区里的改动。",
+  "criteria": ["改动满足工作项的验收条件"],
+  "runner": "agent",
+  "agents": [{"role": "implementer", "skills": ["grill-with-docs", "to-spec", "to-tickets", "implement", "tdd", "diagnosing-bugs", "pr"]}],
+  "inputs": ["request"],
+  "outputs": ["work_product"],
+  "environment": {"reads": ["实现区", "docs/agents/lessons.md"], "writes": ["实现区", ".sia/"], "tools": ["git", "python3"]}
+}

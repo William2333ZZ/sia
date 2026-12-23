@@ -50,7 +50,7 @@ class Case(unittest.TestCase):
         self.file.parent.mkdir(parents=True)
         self.good = {
             "limits": {"per_attempt_usd": 5.0, "per_attempt_minutes": 10, "total_usd": 50.0},
-            "sia_code_dir": str(REPO / "sia"),
+            "sia_code_dir": str(REPO / "tests" / "fixtures" / "small_workflow"),
             "agent": {"adapter": "fake", "behaviors": {}},
             "github": {"kind": "fake"},
             "decision_maker": {"kind": "fake"},

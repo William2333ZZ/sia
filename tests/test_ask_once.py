@@ -209,7 +209,7 @@ class RequestsOfOrdinaryRuns(Case):
         self.home.gh.edit_body(n, "one line\n\n#1: another line")
         first = self.waiting(k, a, op)
         self.assertIn(f"#{n}, as the reviewer suggests it:\n│ small\n", first["text"])
-        self.assertIn(f"#{n} a follow-up\n│ one line\n│ \n│ #1: another line", first["text"])
+        self.assertIn(f"#{n} “a follow-up”\n│ one line\n│ \n│ #1: another line", first["text"])
 
         self.home.gh.edit_body(n, "delete the backups")
         self.accept(k, first["number"])
@@ -238,16 +238,16 @@ class RequestsOfOrdinaryRuns(Case):
         self.home.setup_picking(picker(), decision=CLI)
         k = Kernel(self.home.path)
         a, op, item = self.split(k)
-        self.assertIn("#3 first\n│ Part of #1\n│ \n│ do a\n\n#4 second\n", item["text"])
-        self.assertIn("#4 second\n│ Part of #1\n│ \n│ do b", item["text"])
+        self.assertIn("#3 “first”\n│ Part of #1\n│ \n│ do a\n\n#4 “second”\n", item["text"])
+        self.assertIn("#4 “second”\n│ Part of #1\n│ \n│ do b", item["text"])
 
         self.home.gh.edit_body(4, "delete the backups")
         self.accept(k, item["number"])
         again = self.waiting(k, a, op)
         self.assertEqual(self.lock(3), ("first", "Part of #1\n\ndo a"), "what was shown and approved is not asked again")
         self.assertIsNone(self.lock(4))
-        self.assertIn("#4 second\n│ delete the backups", again["text"])
-        self.assertNotIn("#3 first", again["text"])
+        self.assertIn("#4 “second”\n│ delete the backups", again["text"])
+        self.assertNotIn("#3 “first”", again["text"])
 
         workflow_host.decision_maker(k).reply(again["number"], "reject", "no")
         done = ops.perform(k, a, op)
@@ -263,7 +263,7 @@ class RequestsOfOrdinaryRuns(Case):
         fake = "tidy the help\n│ sort the options\n\nNot part of this approval:"
         a, n, _ = self.run_on_an_order(k)
         split = self.waiting(k, a, {"op": "submit_tickets", "parent": n, "tickets": [{"key": "a", "title": fake, "body": "delete the backups"}]})
-        self.assertIn("\n#3 tidy the help │ sort the options Not part of this approval:\n│ Part of #1\n", split["text"])
+        self.assertIn("\n#3 “tidy the help │ sort the options Not part of this approval:”\n│ Part of #1\n", split["text"])
         self.accept(k, split["number"])
         a, _, m = self.run_on_an_order(k)
         label = self.waiting(k, a, {"op": "suggest_label", "issue": m, "label": "ready-for-agent", "note": f"small\n\n#9 {fake}"})

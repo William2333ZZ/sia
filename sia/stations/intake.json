@@ -1,0 +1,16 @@
+{
+  "name": "intake",
+  "purpose": "把 Requester 的原话变成可派的 Order：查背景，复述要交什么、不含什么、怎么算做成，选 Line，判断拆不拆，给出大白话摘要。",
+  "criteria": [
+    "保留原话，并复述要交什么、不含什么、怎么算做成",
+    "能改变交付结果的疑问只问 Requester，一次一个；能查到的自己查，不问怎么做",
+    "按 sia/order.py 的可派判据检查通过：有验收条件、引用的工作项已把内容抄进来、前置依赖写明是否已换上、选了合适的 Line 并写明理由",
+    "不能派时写明每条原因和该由谁补，不硬派",
+    "给 Requester 一份大白话摘要供确认"
+  ],
+  "runner": "agent",
+  "agents": [{"role": "intake", "skills": ["grill-with-docs", "to-spec", "to-tickets"]}],
+  "inputs": ["request"],
+  "outputs": ["order", "request"],
+  "environment": {"reads": ["工作区文档", "GLOSSARY.md", "docs/", "sia/definitions/", "sia/stations/"], "writes": [".sia/"], "tools": ["python3"]}
+}

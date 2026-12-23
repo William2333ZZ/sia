@@ -31,6 +31,11 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
   seats do not include Claude Code they never hold it: instances there read no keychain.
 - Driving other programs: Apple events, opening apps, most system services and signals to processes outside
   the agent's own sandbox are denied on macOS.
+- Your terminals. No agent, project check or new test of a changed Kernel can open a terminal of yours to read what you
+  type, write on its screen or change it. The other checks of a changed Kernel run outside the sandbox, after you
+  approved the change. Up to release 0.2.0 this was open on macOS. On Linux the sandbox has its own devices.
+- Mounting. Nothing in the sandbox can lay a disk or file system over a folder of yours, or take one away. Up to
+  release 0.2.0 this was open on macOS too, and such a mount could hide the Kernel store.
 - Reaching this machine's own services. On macOS every local address is closed except the proxy's port and any
   proxy port you name in `program_env`, and so are IPv6 and unix sockets other than DNS. On Linux the sandbox
   has no network at all, and the Kernel relays only the model requests.
@@ -50,8 +55,8 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
   loopback and private destinations. Until then, a service of yours that asks for no password is open to agents. SIA's
   page asks for the key in its link: without it an agent gets the empty page. The one other port of SIA's own is the
   model relay of a call to OpenCode or Cursor. It asks for nothing on macOS, so whoever reaches it, an agent of
-  another Run or any program of yours, can spend that call's model tokens up to its caps. It holds no key and starts
-  nothing.
+  another Run or any program of yours, can spend that call's model tokens up to its caps. It adds your model key to
+  what it sends to the model service, never gives the key out, and starts nothing.
 - **An agent can listen on a port (macOS).** It can answer on any free port of this machine, on every address, and
   look like a service of yours that is off just then. A web page it puts there can stay in your browser for that
   address after the agent is gone. So `sia open` takes a new address each time. A fixed `--port` gives that up: if you

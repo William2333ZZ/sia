@@ -132,6 +132,11 @@ CHECKLIST = {
                  "Is the stored copy byte for byte the one the reviewer reviewed?"),
         "tests": ("tests.test_version_store",),
     },
+    "kernel/seed.json": {
+        "prevents": "A new home starts from a version SIA made and ran, and from no other file.",
+        "asks": ("Did `bin/seed take` write it, with the files it lists, from a commit of sia-live?",),
+        "tests": ("tests.test_seed_project", "tests.test_seed_tool"),
+    },
     "kernel/version_flow.py": {
         "prevents": "A candidate must pass the fixed checks and the self-change check before the swap; a candidate "
                     "that touches Kernel paths is refused; the swap is done in one step and can be rolled back.",
@@ -161,6 +166,8 @@ CHECKLIST = {
         "prevents": "An instance can only write its own area, cannot read the Kernel store or credentials, cannot "
                     "reach the network beyond what is allowed, and cannot touch processes outside the sandbox.",
         "asks": ("Do the sandbox rules let through one more writable or readable place, or one more system service?",
+                 "Do both sandboxes still open no terminal and allow no mount (NO_TERMINALS, NO_MOUNTS), with no later "
+                 "rule that takes it back?",
                  "Does the instance's environment carry any more credentials?",
                  "Are there fewer places the outer sandbox (kernel_box borrows READ_DENY_ROOTS, q and ancestors "
                  "from here) cannot read or write?",
@@ -633,8 +640,20 @@ CHECKLIST = {
         "prevents": "Something a person must decide only counts once a person answers it through the decision "
                     "maker's channel; an instance cannot answer for a person.",
         "asks": ("Is there a path by which a pending question counts as answered without a person? Are approval "
-                 "records still written truly?",),
-        "tests": ("tests.test_approval_notes",),
+                 "records still written truly?",
+                 "Does a damaged record still stop all that finds, answers or obeys an item (Damaged), and does only the "
+                 "showing go on (waiting)?"),
+        "tests": ("tests.test_approval_notes", "tests.test_inbox"),
+    },
+    "kernel/inbox.py": {
+        "prevents": "A person decides on what the inbox shows: all of what is asked, with an agent's words marked, so that "
+                    "none passes for the Kernel's or for another item, and what a yes and a no really do.",
+        "asks": ("Is any part of a request left out, or cut without a word of it and the whole of it below?",
+                 "Can an agent's words stand on a line of their own without the mark, on a row of a terminal without it, or "
+                 "in a line of the Kernel's outside its quote marks? Is a line cleaned, cut or read again after it was made?",
+                 "Is what it says of a yes, of a no and of who may answer true in every home?",
+                 "Does it still only read the records, and answer nothing? Can one damaged record hide the others?"),
+        "tests": ("tests.test_inbox",),
     },
     "kernel/records.py": {
         "prevents": "The delivery record and events are append-only and recorded truly; the Line gate and dispatch gates read from them.",
