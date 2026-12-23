@@ -24,8 +24,8 @@ and ran. `kernel/seed.json` names that version and lists its files.
 - A home that already has versions keeps them. The seed is read once, when a home has none.
 - `bin/seed` takes out what is about the owner of the home that made the version. `LEFT_OUT` names files and tests, and
   `REWORDED` changes sentences. When a version no longer says one of these, the command stops and names it. When a
-  version says something new about its owner, `tests/test_seed_project.py` fails. The lasting repair is an Order that
-  changes the text in SIA's own part.
+  version says something new about its owner, `tests/test_seed_project.py` finds only some of it, so read the diff of
+  each take. The lasting repair is an Order that changes the text in SIA's own part.
 - Three files are written for a new home, not copied: `docs/goal.md`, `docs/bootstrap-acceptance.md` and
   `sia/tests/decision_cases.json`. The first two say what SIA works toward when it picks its own work, before the home's
   owner says more. Edit these three on `master`.
