@@ -26,7 +26,7 @@ KERNEL_SOURCE = Path(__file__).resolve().parent.parent
 
 # Folders that belong to the Kernel (everything under them).
 # guard/: the guard's source (installed and run outside the Kernel copy, ADR-0023). .github/: code owners and workflows on GitHub.
-KERNEL_DIRS = ("kernel/", "bin/", "tests/", "guard/", ".github/")
+KERNEL_DIRS = ("kernel/", "bin/", "tests/", "guard/", ".github/", "docs/assets/")  # the last: the README's pictures
 
 # Files that belong to the Kernel but that instances must see (read only: a change refuses the swap).
 # These decision records are the direction and Kernel boundary the decision maker and the builder settled; if an
@@ -40,7 +40,7 @@ KERNEL_VISIBLE = (
     "docs/research/lauren-tan-engineering-philosophy.md",
     # The README, the changelog, the security model, the operator, Line and developer guides and the Linux VM test
     # describe or check the Kernel's releases, commands, config and sandbox, so they go with the Kernel.
-    "README.md", "CHANGELOG.md", "SECURITY.md", "docs/linux/vm-test.sh", "docs/operator-guide.md",
+    "README.md", "README.zh-CN.md", "CHANGELOG.md", "SECURITY.md", "docs/linux/vm-test.sh", "docs/operator-guide.md",
     "docs/build-your-own-line.md", "docs/developer-guide.md",
     # The repo's git ignore rules: instances follow them when they use git in the work copy themselves (the Kernel
     # force-adds for the baseline and review copy, so they do not affect it).

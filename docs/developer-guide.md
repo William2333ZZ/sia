@@ -1,14 +1,14 @@
 # Developer guide
 
-For anyone, person or coding agent, who changes SIA's code. Read the [README](../README.md) first for the words
-(Kernel, SIA's own part, Order, Run, Line). The rules for judgment calls are in
+For anyone, person or coding agent, who changes SIA's code. Read the operator guide's [Words](operator-guide.md#words)
+first (Kernel, SIA's own part, Order, Run, Line). The rules for judgment calls are in
 [CODING_STANDARDS.md](../CODING_STANDARDS.md); this page says where things are and how a change lands.
 
 ## Two parts, two owners
 
 | Part | Paths | Where its truth is | How a change lands |
 |---|---|---|---|
-| Kernel | `kernel/`, `bin/`, `tests/`, `guard/`, `.github/`, and the files in `KERNEL_VISIBLE` | `master` | A pull request to `master`, or an Order labelled `kernel-line` that SIA builds and a person approves |
+| Kernel | `kernel/`, `bin/`, `tests/`, `guard/`, `.github/`, `docs/assets/`, and the files in `KERNEL_VISIBLE` | `master` | A pull request to `master`, or an Order labelled `kernel-line` that SIA builds and a person approves |
 | SIA's own part | Everything else: `sia/`, `GLOSSARY.md`, `CODING_STANDARDS.md`, `docs/agents/`, `docs/goal.md` and more | The version store in a running home; mirrored to the `sia-live` branch | An Order: SIA builds, reviews and installs it as a new version |
 
 `kernel/ownership.py` is the list, and the Kernel refuses a change that writes the other side.
@@ -67,6 +67,10 @@ Checks that will stop you, so you do not have to remember them:
   is gone, newly skipped, emptied or weakened stops the change.
 - **Small changes.** A Kernel Line change is refused above its line caps, and the person approving it reads every
   line.
+- **Two READMEs.** `README.md` and `README.zh-CN.md` have the same commands, names in code marks and numbers in digits,
+  and the same links, pictures, headings, list items and table rows in the same order, each row with as many cells.
+  Nothing checks that their sentences say the same, so change both. Every link in the pages that the test lists leads
+  somewhere, but addresses outside the repository are not checked (`tests/test_docs.py`).
 - **The seed.** It is a true copy, its own checks pass, and it names nobody (`tests/test_seed_project.py`,
   `tests/test_release.py`). A new home made from it does what the README offers (`tests/test_fresh_home.py`).
 - **Releases.** `VERSION` in `kernel/kernels.py`, the newest heading of `CHANGELOG.md` and the newest release the README

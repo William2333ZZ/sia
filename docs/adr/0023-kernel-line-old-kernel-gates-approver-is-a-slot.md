@@ -21,8 +21,8 @@ file, so the record keeps its own file. The other decisions in force are in [REA
   - `all`: any Kernel file except `WAY_BACK`, the way back after a bad swap: the guard, the Kernel store and swap,
     the round-trip check, the limits, the login readers, the service installer, `bin/` and `.github/`. Also
     `kernel/console.py`, which names the downloaded program that `sia open` runs as the person
-    ([ADR-0044](README.md#adr-0044-sia-open-runs-one-pinned-commit-of-the-console)), and `kernel/seed.json`, what a new
-    home starts from (ADR-0045).
+    ([ADR-0044](README.md#adr-0044-sia-open-runs-one-pinned-commit-of-the-console)), `kernel/seed.json`, what a new home
+    starts from (ADR-0045), and the README's pictures in `docs/assets/`, which no diff can show.
 - Every scope: at most 20 files and 200,000 bytes per file, no links or special files, and a diff short enough
   to read (600 lines, 900 in core or `all`, 160 columns a line). A candidate's `.py` files hold only printable
   ASCII, newlines (no tabs), CJK ideographs (U+4E00 to U+9FFF) and 15 Chinese punctuation marks, which is
@@ -67,7 +67,8 @@ file, so the record keeps its own file. The other decisions in force are in [REA
 | `core_tier: on` | also the records in `docs/adr/` and `kernel/keeper_policy.md`, after a core review |
 | `scope: all` | also `README.md`, `SECURITY.md`, `tests/added/README.md` and every other Kernel file outside `WAY_BACK` |
 
-No scope reaches `CODING_STANDARDS.md`, `GLOSSARY.md` or `docs/agents/`: they are SIA's own part.
+No scope can change a picture in `docs/assets/`: a person does, in a pull request. No scope reaches
+`CODING_STANDARDS.md`, `GLOSSARY.md` or `docs/agents/`: they are SIA's own part.
 
 ## Where core code imports opened code
 

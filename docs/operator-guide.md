@@ -4,10 +4,43 @@ How to run SIA day to day once [the README](../README.md) got you to a first Run
 `python3 bin/sia --home <home> <command>`, or `sia <command>` with `SIA_HOME` set and the alias from the README.
 Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
 
+## Words
+
+| Word | Meaning |
+|---|---|
+| Kernel | The protected base: dispatch, sandboxes, limits, records, checks, merges, rollback. Agents cannot write it. |
+| SIA's own part | Everything else, mainly `sia/`: the orchestration and prompts. Runs change it; the Kernel keeps each accepted change as a numbered version. |
+| Order | One request: an entry in the local queue or a GitHub issue. Nothing runs until you approve it, and approval locks its text. |
+| Run | One pass of one Order, from the first agent call to merged or failed. |
+| Line | How an Order becomes a result: Stations joined by a Workflow. Each project can have its own. |
+| Station, Workflow | One reusable step with its pass criteria; the order of Stations and where a failed review sends work back. |
+| Agency | One body of work with its own queue: SIA itself, or a project you register. |
+| seat | Room for one Run at a time. `parallel_attempts` sets how many. |
+| implementer, reviewer | The agent that makes the change, and the separate agent that judges it. |
+| keeper, guard | An optional agent the Kernel wakes for routine decisions; a small program that rolls back a new Kernel that fails to come up. |
+| owner | You. Only you edit the Kernel config and approve what needs a person. |
+
+## What `sia start` does
+
+`sia start <your project's folder>` sets SIA up for one project. It says what each step does, and asks before it changes
+anything:
+
+1. It checks this machine: Python, the sandbox, `git` and Claude Code.
+2. It makes a home for SIA, `~/sia-home` unless you name another folder outside your git repositories. You set the two
+   caps of a Run: minutes, and dollars at public prices. The dollars are a backstop; what you spend is your plan's usage.
+3. Claude Code signs you in, in your browser, and makes a token for SIA's agents. SIA never sees your password, and
+   your own Claude Code login stays as it is.
+4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. One check asks an agent for one word,
+   which uses a little of your plan.
+5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
+   once in the sandbox. SIA works on its own copy and never writes in your folder.
+6. It prints the commands for your first Order. It runs none of them.
+
+Answer `n` to stop. It then prints the command that goes on from there and skips what is done.
+
 ## Set up by hand
 
-`sia start` takes these steps for you, one question at a time. To script them, or to choose more, run them in a clone
-of SIA:
+To script the steps of `sia start`, or to choose more, run them in a clone of SIA:
 
 ```bash
 export SIA_HOME="$HOME/sia-home"
@@ -176,11 +209,11 @@ the modules it names.
 | Key | Default | What it sets |
 |---|---|---|
 | `limits` | required | `per_attempt_minutes` and `per_attempt_usd` for each Run |
-| `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex`, `opencode`, `mcode` or `cursor` |
+| `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex`, `opencode` (Linux only), `mcode` or `cursor` |
 | `parallel_attempts` | 1 | How many Runs at once |
 | `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
 | `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
-| `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops, and the project's next Order starts without it. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, never in your folder |
+| `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops. Until you merge it, the project's next Order starts without it, so two Orders that change the same file conflict. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, never in your folder |
 | `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
 | `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `cursor`, `gh` |
 | `call_timeout_seconds` | 1800 | One agent call |
@@ -326,16 +359,38 @@ there as a pull request into a `sia-live` branch.
 - The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
   account that can reach only SIA's repositories limits what a mistake can touch.
 
-## Updating
+## Upgrade
+
+Each release is a tag, `v<version>`. Read its entry in [CHANGELOG.md](../CHANGELOG.md), then, in the clone:
+
+```bash
+git fetch --tags
+sia switch-kernel <tag> --repo .
+sia --version
+```
+
+- `switch-kernel` copies the release into the home and checks that it starts with your config; if it would not,
+  nothing changes. Runs in progress finish on the Kernel they started on.
+- Switch only to a release newer than your clone.
+- Do not `git pull` in the clone instead. Until the first switch your home runs the clone's own code, so a pull would
+  change the Kernel without that check.
+- Switch first, then add config keys that only the new Kernel knows.
+
+To go back to the Kernel before, remove those keys, then:
+
+```bash
+sia switch-kernel --back
+sia --version
+```
+
+A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again.
+
+Two more things have versions of their own:
 
 | To change | Run | Note |
 |---|---|---|
-| The Kernel | `sia switch-kernel <tag or commit> --repo <checkout>` | Refused if it would not start with your config. Running Runs finish on the old Kernel. `--back` returns |
-| SIA's own part | `sia switch-sia <commit> --repo <checkout>` | Refused while a Run is open; stop or finish it first. A release tag gives the version that release's new homes start from, and drops your home's own changes to that part. `--back` returns |
+| SIA's own part | `sia switch-sia <commit> --repo <checkout>` | Refused while a Run is open; stop or finish it first. A release tag gives the version that release's new homes start from, and drops your home's own changes to that part. `--back` returns, and `sia rollback <version>` goes to any older version |
 | A Line package | `sia line install <dir>` | New Runs use it; `sia line back <name>` returns |
-
-Switch the Kernel first, then add config keys only the new Kernel knows. Before switching back, remove them.
-A Kernel older than 0.1.0 ignores `merge_projects`, so switching back to one merges project pull requests again.
 
 ## Releases
 
@@ -351,11 +406,14 @@ To cut one:
    should get. It runs as them, so read everything that changed since the commit named there, and run that repository's
    tests. Write the full hash, then try `sia open` on a `sia demo` home. Do the same between releases, at once, when the
    console fixes a security hole, or when a change to SIA breaks what the page reads.
+   If the page looks different from the README's pictures, take those in `docs/assets/` again, light and dark: one is of
+   a home made by `sia demo`, the other of a Run whose check failed once. Cut each to one part of the page, at most 760
+   pixels wide and at twice the size, so that GitHub does not shrink its text, with no name or path in it.
 3. Bump the three, with a CHANGELOG entry of a few lines.
 4. Commit, then run `python3 tests/clean_home.py`. It looks at the commit, not at your folder, and stops at once when the
    seed there is not the newest version or not whole. For an older one, add `--seed-version N`. Then it follows the
-   README and [Set up by hand](#set-up-by-hand) in a throwaway home and fails at the first step that does not work as
-   written. It needs the network and a C compiler (`cc`).
+   README, [Upgrade](#upgrade) and [Set up by hand](#set-up-by-hand) in a throwaway home and fails at the first step that
+   does not work as written. It needs the network and a C compiler (`cc`).
 5. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
 
 Not set up, and each needs the maintainer's own account or decision: a package on PyPI (an account and a
@@ -365,7 +423,8 @@ real Linux run.
 ## Linux
 
 Linux is experimental. It was built and unit-tested on macOS with Linux mocked and has not run on a real
-machine.
+machine. `docs/linux/vm-test.sh` is the test that would prove it, and `tests/clean_home.py`, which follows the README on a
+clean home, has passed on macOS only.
 
 - Install bubblewrap (`sudo apt-get install bubblewrap`). `sia doctor` checks that the sandbox starts and
   prints the fix when it does not, such as an AppArmor profile on Ubuntu 24.04. Containers are not supported.
@@ -375,6 +434,7 @@ machine.
   `opencode.limits` (`per_call`, `per_run`, `per_day`).
 - Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and
   `kernel.yama.ptrace_scope` set to 1 or more. It reaches only `api.anthropic.com` through the Kernel's relay.
+- Codex, MiniMax Code and Cursor do not run on Linux.
 - `sia service install` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
   after you log out.
 

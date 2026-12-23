@@ -20,7 +20,7 @@ from kernel import console, kernels, ownership
 
 REPO = Path(__file__).resolve().parent.parent
 SHIPPED = ("kernel", "bin", "guard", "docs/linux", "docs/operator-guide.md", "docs/build-your-own-line.md",
-           "docs/developer-guide.md", "README.md", "SECURITY.md", "CHANGELOG.md", *ownership.seed_files())
+           "docs/developer-guide.md", "README.md", "README.zh-CN.md", "SECURITY.md", "CHANGELOG.md", *ownership.seed_files())
 # The public repository is where people get SIA; anything else of its owner's is his alone.
 OWNERS = re.compile(r"William2333ZZ(?!/sia(\.git)?\b)|/Users/hhdz|\bharmony\b|\bconsole#|127\.0\.0\.1:789[01]")
 

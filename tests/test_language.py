@@ -20,8 +20,10 @@ REPO = Path(__file__).resolve().parent.parent
 CJK = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
 SCANNED = ("kernel/**/*.py", "kernel/*.md", "guard/*.py", "bin/*", "tests/**/*.py", "tests/**/*.json", "tests/added/*.md",
            *ownership.NEW_HOME_FILES)  # the rest of the seed is SIA's own part, which translates itself through Orders
-EXEMPT = ("kernel/vendor/", "tests/results/")  # vendored skills; dated evidence of past live Runs that ADRs cite
-GLOSSARY = "README.md"
+# Vendored skills; dated evidence of past live Runs that ADRs cite; the README in Chinese (tests/test_docs.py holds it to
+# the English one).
+EXEMPT = ("kernel/vendor/", "tests/results/", "README.zh-CN.md")
+GLOSSARY = "docs/operator-guide.md"
 
 # Text that stays Chinese for good, or until the condition named. Everything else in CHINESE_LINES is waiting for
 # its translation slice.
