@@ -27,6 +27,7 @@ from kernel import project_tree, sandbox_run, supply
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
 ENTRY = launcher.KERNEL_CODE_DIR.parent / "bin" / "sia"
+INSTALL_GIT = "Install git: `xcode-select --install` on macOS, or your package manager's git."
 INIT_FORM = "Write it as: sia init <home> --usd N --minutes N [--proxy http://HOST:PORT], the home first."
 SHELL_PROXY = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
 
@@ -79,8 +80,7 @@ def checks(k, login: bool = True) -> list[Check]:
 
 def machine() -> list[Check]:
     """What any Run needs of this machine, whatever the home: Python, the sandbox, git. `sia demo` asks the same."""
-    return [_python(), *_sandbox(), _tool("git", True, "Install git: `xcode-select --install` on macOS, or your "
-                                                       "package manager's git.")]
+    return [_python(), *_sandbox(), _tool("git", True, INSTALL_GIT)]
 
 
 def installed(name: str, fix: str = "") -> Check:
