@@ -50,8 +50,8 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
   loopback and private destinations. Until then, a service of yours that asks for no password is open to agents. SIA's
   page asks for the key in its link: without it an agent gets the empty page. The one other port of SIA's own is the
   model relay of a call to OpenCode or Cursor. It asks for nothing on macOS, so whoever reaches it, an agent of
-  another Run or any program of yours, can spend that call's model tokens up to its caps. It holds no key and starts
-  nothing.
+  another Run or any program of yours, can spend that call's model tokens up to its caps. It adds your model key to
+  what it sends to the model service, never gives the key out, and starts nothing.
 - **An agent can listen on a port (macOS).** It can answer on any free port of this machine, on every address, and
   look like a service of yours that is off just then. A web page it puts there can stay in your browser for that
   address after the agent is gone. So `sia open` takes a new address each time. A fixed `--port` gives that up: if you
