@@ -163,6 +163,7 @@ FROZEN = (
     "bin/",
     # The decision maker's decision log
     "docs/adr/",
+    "docs/assets/",  # the README's pictures: no text for this Line's reviewer to read
 )
 
 # Three kinds split out of the core list (the user decided on 2026-12-10: all go in the core tier). Each still needs

@@ -15,7 +15,7 @@ which docs each scope may change.
 
 ## ADR-0004, ADR-0007. The Kernel holds the bottom lines
 
-The Kernel is `kernel/`, `bin/`, `guard/`, `tests/`, `.github/` and the files in `ownership.KERNEL_VISIBLE`.
+The Kernel is `kernel/`, `bin/`, `guard/`, `tests/`, `.github/`, `docs/assets/` and the files in `ownership.KERNEL_VISIBLE`.
 It holds the limits, the stop switch, the records, the version store, the checks and every merge.
 Everything else is SIA's own part, which Runs may change.
 A system that changes itself must not be able to change the rules that judge it.

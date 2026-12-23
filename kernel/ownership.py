@@ -25,7 +25,7 @@ KERNEL_SOURCE = Path(__file__).resolve().parent.parent
 
 # Folders that belong to the Kernel (everything under them).
 # guard/: the guard's source (installed and run outside the Kernel copy, ADR-0023). .github/: code owners and workflows on GitHub.
-KERNEL_DIRS = ("kernel/", "bin/", "tests/", "guard/", ".github/")
+KERNEL_DIRS = ("kernel/", "bin/", "tests/", "guard/", ".github/", "docs/assets/")  # the last: the README's pictures
 
 # Files that belong to the Kernel but that instances must see (read only: a change refuses the swap).
 # These decision records are the direction and Kernel boundary the decision maker and the builder settled; if an

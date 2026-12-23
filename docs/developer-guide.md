@@ -8,7 +8,7 @@ For anyone, person or coding agent, who changes SIA's code. Read the [README](..
 
 | Part | Paths | Where its truth is | How a change lands |
 |---|---|---|---|
-| Kernel | `kernel/`, `bin/`, `tests/`, `guard/`, `.github/`, and the files in `KERNEL_VISIBLE` | `master` | A pull request to `master`, or an Order labelled `kernel-line` that SIA builds and a person approves |
+| Kernel | `kernel/`, `bin/`, `tests/`, `guard/`, `.github/`, `docs/assets/`, and the files in `KERNEL_VISIBLE` | `master` | A pull request to `master`, or an Order labelled `kernel-line` that SIA builds and a person approves |
 | SIA's own part | `sia/`, `GLOSSARY.md`, `CODING_STANDARDS.md`, `docs/agents/` | The version store in a running home; mirrored to the `sia-live` branch | An Order: SIA builds, reviews and installs it as a new version |
 
 `kernel/ownership.py` is the list, and the Kernel refuses a change that writes the other side. `master`'s copy of
