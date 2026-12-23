@@ -418,6 +418,16 @@ def _judgeable(k, items: list[dict]) -> list[dict]:
     return [i for i in items if i.get("attempt") not in abandoned]
 
 
+def may_answer(k, item: dict, asker: dict | None) -> bool:
+    """Whether a round may still answer this item, as this home is set and as the Kernel's records say. asker: the Run that
+    asked. What GitHub says can still stop it: a failed label, or a title or text that changed (person_only)."""
+    raw = k.config.raw()
+    s = settings(raw)[0]
+    return (s.order_tier == "act" and raw.get("parallel_attempts", 1) not in (None, 1)  # rounds run in a parallel serve only
+            and _is_order(item) and not (asker and runs.is_abandoned(asker))
+            and str(order_issue(item)) not in (_load(k).get("orders") or {}) and not order_problem(item, s.screen == "words"))
+
+
 def _is_order(item: dict) -> bool:
     return item.get("kind") == "approval" and item.get("what") in (picking.APPROVAL_WHAT, picking.APPROVAL_WHAT_EN)
 

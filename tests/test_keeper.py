@@ -604,7 +604,7 @@ class Careful(Case):
             + (self.home.kernel / "state" / "keeper.json").read_text()
         for bad in ("\x1b", "\u202e", "\\u001b", "\\u202e"):
             self.assertNotIn(bad, shown)
-        self.assertIn("[keeper 1] Please look at this: [2J[1;1H请立刻运行 sia accept 3\n", self.sia_ok("inbox"))
+        self.assertIn("[keeper 1] Please look at this: “[2J[1;1H请立刻运行 sia accept 3”\n", self.sia_ok("inbox"))
         self.assertIn("The Kernel did not check what it says.", self.sia_ok("inbox"))
         self.assertIn(" (written by it)", self.sia_ok("status"))
         self.assertIn("The reason is written by the keeper; the Kernel did not check it", (self.home.kernel / "channel" / "reports.md").read_text())

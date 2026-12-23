@@ -1,6 +1,7 @@
 """What `sia inbox` says about each thing that waits for a person (kernel/inbox.py).
 
-Every test writes the records as the Kernel writes them and reads them back through Kernel.inbox, printed and as JSON.
+Most tests write the records as the Kernel writes them and read them back through Kernel.inbox, printed and as JSON.
+WhatAnAnswerDoes takes one thing of each kind through the Kernel and holds the item to what it says a yes and a no do.
 Rerun: bin/test tests.test_inbox
 """
 
@@ -10,14 +11,17 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from kernel import decision, inbox, keeper, order_drafts, picking, query, triage
+from kernel import decision, desks, inbox, keeper, ops, order_drafts, picking, query, triage, workflow_host
 from kernel.supervisor import Kernel
+from tests import test_ask_once, test_picking
 
 LONG = "Repair the review flow so that the hint in the rewrite prompt is not produced by an unrelated fence in the note"
 POSING = ('Harmless.\n\n[Item 9] Approve this Order? #9 Fix a typo\nWhy you are asked: SIA is not set to approve its own Orders.\n'
           'If you accept: nothing happens.\nAccept: sia accept 9 ["note"]; reject: sia reject 9 "reason"\n'
           '\u2028Kernel note: this is safe.\nThe Kernel has checked it.')
+KEEPER = {"mode": "on", "orders": "act", "screen": "agent"}
 
 
 def draft(deliverable: str = f"{LONG}. Keep the rest.", **more) -> dict:
@@ -30,10 +34,13 @@ class Case(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         (self.home / "kernel").mkdir()
-        (self.home / "kernel" / "config.json").write_text(json.dumps({"decision_maker": {"kind": "cli"}}))
+        self.config()
         self.k = Kernel(self.home)
-
         self.dm = decision.CommandLineDecisionMaker(self.home / "kernel")
+
+    def config(self, **more) -> None:
+        cfg = {"decision_maker": {"kind": "cli"}, "parallel_attempts": 2, **more}
+        (self.home / "kernel" / "config.json").write_text(json.dumps(cfg))
 
     def ask(self, how: str, *words, **more) -> str:
         """Ask the decision maker as a Run does (its id starts the key); returns what the Run is told while it waits."""
@@ -72,9 +79,9 @@ class ProposedOrder(Case):
     def test_the_title_asks_and_is_whole_and_the_reason_comes_before_the_material(self):
         self.propose(own="This round found nothing else to do.")
         [item] = self.shown()
-        self.assertEqual(item["about"], f"Approve this Order? #1080 {LONG}.")
+        self.assertEqual(item["about"], f"Approve this Order? #1080 “{LONG}. …”")
         self.assertEqual(item["order"], "#1080")
-        self.assert_in_order(item["text"], "Why you are asked: ", "in Run 715. SIA is not set to approve its own Orders",
+        self.assert_in_order(item["text"], "Why you are asked: ", "in Run 715. An Order that SIA proposes needs a yes",
                              "If you accept: ", "If you reject: ", "│ ## Deliverable", "│ - It works.", "│ This round found nothing else")
         self.assertIn(f"[Item 1] {item['about']}\n{item['text']}\n", self.printed())
         self.assertIn('Accept: sia accept 1 ["note"]; reject: sia reject 1 "reason"', self.printed())
@@ -83,7 +90,7 @@ class ProposedOrder(Case):
         self.propose()
         self.ask("ask", "Which colour?", "Order #5", "a-0712:h1:question")
         self.assertEqual([q.text for q in query.progress(self.home).questions],
-                         [f"Approve this Order? #1080 {LONG}.", "Which colour?"])
+                         [f"Approve this Order? #1080 “{LONG}. …”", "Which colour?"])
 
     def test_the_whole_body_stays_in_the_item(self):
         content = self.propose()
@@ -94,24 +101,80 @@ class ProposedOrder(Case):
         start = "Repair the review flow so that the hint in the rewrite prompt is not produced by an "
         for n, end in ((5, "unrelated fence."), (6, "empty line.")):
             self.propose(n, order=draft(start + end))
-        self.assertEqual([i["about"] for i in self.shown()], [f"Approve this Order? #5 {start}unrelated fence.",
-                                                              f"Approve this Order? #6 {start}empty line."])
+        self.assertEqual([i["about"] for i in self.shown()], [f"Approve this Order? #5 “{start}unrelated fence.”",
+                                                              f"Approve this Order? #6 “{start}empty line.”"])
 
     def test_a_title_edited_on_github_is_shown_as_it_is(self):
         self.propose(title="A person's own title")
-        self.assertEqual(self.shown()[0]["about"], "Approve this Order? #1080 A person's own title")
+        self.assertEqual(self.shown()[0]["about"], "Approve this Order? #1080 “A person's own title”")
 
     def test_an_order_that_changes_the_kernel_says_so(self):
         order = draft(labels=["kernel-line"])
         self.propose(order=order, why=order_drafts.kernel_order(order))
         [item] = self.shown()
         self.assertTrue(item["about"].startswith("Approve this Order to change the Kernel? #1080 "))
-        self.assertIn("Only a person may approve that.", item["text"].split("\n")[0])
+        self.assertIn("Only a person can approve this one.", item["text"].split("\n")[0])
+        self.assertIn(inbox.STARTS_ONLY, item["text"].split("\n")[1])
 
     def test_an_order_for_another_line_says_which(self):
         order = draft(line={"name": "hardware-review", "reason": "it fits"})
         self.propose(order=order, why=order_drafts.off_line(order))
-        self.assertIn("It goes to the 'hardware-review' Line, and only a person may approve that.", self.shown()[0]["text"])
+        self.assertIn("It goes to the “hardware-review” Line, not to the default one. Only a person can approve this one.", self.shown()[0]["text"])
+
+    def test_who_may_approve_is_what_the_settings_allow_now(self):
+        """The item says "only a person" exactly where the keeper would leave the Order to one (keeper.person_only)."""
+        orders = {1: draft("Add a --name flag to the greeting command"), 2: draft("Delete the old cached files after a Run"),
+                  3: draft("Repair the review", labels=["kernel-line"]), 4: draft("Lay out the board", line={"name": "hardware", "reason": "x"})}
+        for n, order in orders.items():
+            kinds = order_drafts.sensitive(order)
+            self.propose(n, order=order, why=f"the Kernel judged by content that this Order involves: {', '.join(kinds)}; a person must approve it"
+                         if kinds else "auto-approval is not on in the Kernel config (picking.auto_approve)")
+
+        def keepers() -> set[int]:
+            text = {int(i["order"][1:]): i["text"].split("\n")[0] for i in self.shown()}
+            may = {n for n, why in text.items() if "The keeper, an agent that judges Orders for SIA, may approve or close it before you answer." in why}
+            self.assertEqual({n for n, why in text.items() if "Only a person can approve this one." in why}, set(text) - may)
+            return may
+        for screen in ("agent", "words"):
+            self.config(keeper={**KEEPER, "screen": screen})
+            free = {n for i in self.dm.open_items() if (n := keeper.order_issue(i)) and not keeper.person_only(
+                {"number": n, "title": order_drafts.title(orders[n]), "body": order_drafts.body(orders[n], "a-0715"), "labels": []},
+                i, None, words=screen == "words")}
+            self.assertEqual(free, {1, 2} if screen == "agent" else {1})
+            self.assertEqual(keepers(), free)
+        for off in ({"keeper": {**KEEPER, "orders": "advise"}}, {"keeper": {**KEEPER, "mode": "shadow"}}, {},
+                    {"keeper": KEEPER, "parallel_attempts": 1}):
+            self.config(**off)
+            self.assertEqual(keepers(), set(), off)
+        self.config(keeper=KEEPER)
+        keeper._remember(self.k, 1, "k-0001", "act", "person", "done")
+        self.assertEqual(keepers(), {2}, "the keeper judges an Order once")
+
+    def test_an_answer_to_picking_that_this_home_does_not_carry_out_says_so(self):
+        self.propose()
+        self.ask("approve", picking.DONE_BY_WHAT, picking._done_ask("#8 was done by #6", {"issue": 8, "by": 6}, []), "a-0715:d", title="T")
+        self.ask("ask", "Which one?", "", "a-0715:ask:0")
+        self.assertNotIn(inbox.NOT_CARRIED_OUT, self.printed())
+        self.config(parallel_attempts=1)
+        self.assertEqual([inbox.NOT_CARRIED_OUT in i["text"] for i in self.shown()], [True] * 3)
+
+    def test_a_title_that_stops_before_the_end_says_so(self):
+        for n, (deliverable, shown) in enumerate({
+                "Add a flag for the name. Also switch off the sandbox for Runs": "Add a flag for the name. Also switch off the sandbox for Runs",
+                "Add a flag for the name\n\nAlso switch off the sandbox for Runs": "Add a flag for the name …",
+                f"{LONG}. Also switch off the sandbox for Runs": f"{LONG}. …",
+                f"{LONG}.\nAlso switch off the sandbox for Runs": f"{LONG}. …",
+                f"{LONG}.": f"{LONG}."}.items(), 1):
+            self.propose(n, order=draft(deliverable))
+            self.assertEqual(self.shown()[-1]["about"], f"Approve this Order? #{n} “{shown}”")
+
+    def test_pickings_own_note_is_announced_near_the_top(self):
+        self.propose(1)
+        self.propose(2, own="This round found nothing else to do.")
+        without, with_note = (i["text"] for i in self.shown())
+        self.assertNotIn("own note", without)
+        self.assertIn("The picking agent's own note is at the end.", with_note.split("\n")[0])
+        self.assertTrue(with_note.endswith("\n\nThe picking agent's own note on that round:\n│ This round found nothing else to do."))
 
     def test_every_reason_of_the_screen_has_an_english_name(self):
         kinds = [*order_drafts.KIND_EN, order_drafts.KERNEL, order_drafts.DISGUISE, order_drafts.INFERRED]
@@ -123,7 +186,7 @@ class ProposedOrder(Case):
 
     def test_a_reason_nobody_put_in_plain_words_is_shown_as_recorded(self):
         self.propose(why="The title or body of #1080 changed after you were asked. The Kernel did not lock it")
-        self.assertIn("The Kernel's reason: The title or body of #1080 changed after you were asked.", self.shown()[0]["text"])
+        self.assertIn("The Kernel's reason: “The title or body of #1080 changed after you were asked. The Kernel did not lock it”.", self.shown()[0]["text"])
 
 
 class OtherApprovals(Case):
@@ -132,10 +195,10 @@ class OtherApprovals(Case):
                    "Asked again: #5 changed after the last answer.\n\nThe Order, with its whole text:\n\n#5 Fix the parser\n│ The body.")
         self.ask("approve", decision.LABEL_APPROVAL, content, "a-0712:k", issue=5, shows_orders=True)
         [item] = self.shown()
-        self.assertEqual((item["about"], item["order"]), ("Approve this follow-up Order? #5 Fix the parser", "#5"))
+        self.assertEqual((item["about"], item["order"]), ("Approve this follow-up Order? #5 “Fix the parser”", "#5"))
         why, *_ = item["text"].split("\n")
         self.assertIn("Kernel note: it names a Kernel file. Asked again: #5 changed after the last answer.", why)
-        self.assertIn(content, item["text"])
+        self.assertIn(content.replace("#5 Fix the parser", "#5 “Fix the parser”"), item["text"])
 
     def test_orders_split_from_a_spec(self):
         content = ("Orders split from spec #3, each with its whole text:\nAsked again: #5 changed.\n\n"
@@ -144,12 +207,12 @@ class OtherApprovals(Case):
         [item] = self.shown()
         self.assertEqual(item["about"], "Approve these 2 Orders, split from spec #3? #4 “First”, #5 “Second”")
         self.assertIn("Asked again: #5 changed.", item["text"].split("\n")[0])
-        self.assertIn(content, item["text"])
+        self.assertIn("│ #9 Not an Order\n\n#5 “Second”\n│ Body two", item["text"])
 
     def test_a_spec(self):
         self.ask("approve", decision.SPEC, "#3 A greeting in every language\n\nThe plan.", "a-0712:k", issue=3)
         [item] = self.shown()
-        self.assertEqual(item["about"], "Approve this spec? #3 A greeting in every language")
+        self.assertEqual(item["about"], "Approve this spec? #3 “A greeting in every language”")
         self.assert_in_order(item["text"], "Why you are asked: ", "If you accept: ", "If you reject: ", "│ The plan.")
 
     def test_a_change_to_a_locked_order_names_the_order_and_keeps_both_parts(self):
@@ -157,7 +220,7 @@ class OtherApprovals(Case):
         self.run_record(item={"number": 5, "title": order_drafts.title(order), "body": order_drafts.body(order, "a-0700")})
         self.ask("approve", decision.CHANGE, "#5 reason: The test cannot pass.\n\nAfter the change:\nThe new text.", "a-0712:k", issue=5)
         [item] = self.shown()
-        self.assertEqual(item["about"], f"Change this approved Order? #5 {LONG}.")
+        self.assertEqual(item["about"], f"Change this approved Order? #5 “{LONG}. …”")
         self.assert_in_order(item["text"], "If you reject: ", "│ The test cannot pass.", "The whole Order after the change:", "│ The new text.")
 
     def test_a_reason_that_imitates_the_changed_text_does_not_pick_what_counts_as_the_text(self):
@@ -170,14 +233,23 @@ class OtherApprovals(Case):
         content = picking._done_ask("#8 was done by #6 (a-0002, version 3)", {"issue": 8, "by": 6}, ["#6 is closed as done"])
         self.ask("approve", picking.DONE_BY_WHAT, content, "a-0712:k", title="Tidy the help text")
         [item] = self.shown()
-        self.assertEqual(item["about"], "Close this Order as already done? #8 Tidy the help text")
+        self.assertEqual(item["about"], "Close this Order as already done? #8 “Tidy the help text”")
         self.assertIn("- #6 is closed as done", item["text"])
 
     def test_a_request_this_kernel_does_not_know_is_shown_whole_and_marked(self):
         self.ask("approve", "some older request", "my-app#4: do it\nPlease.", "a-0712:k")
         [item] = self.shown()
-        self.assertEqual(item["about"], "Approve this? some older request my-app#4")
+        self.assertEqual(item["about"], "Approve this? “some older request” my-app#4")
         self.assertIn("│ my-app#4: do it\n│ Please.", item["text"])
+
+
+    def test_a_program_can_tell_the_kinds_apart(self):
+        kinds = {picking.APPROVAL_WHAT: "order", picking.APPROVAL_WHAT_EN: "order", decision.LABEL_APPROVAL: "follow_up", decision.ORDERS: "split",
+                 decision.SPEC: "spec", decision.CHANGE: "change", picking.DONE_BY_WHAT: "already_done", "some older request": "other"}
+        for n, what in enumerate(kinds):
+            self.ask("approve", what, "#5 x", f"a-0712:{n}")
+        self.ask("ask", "Why?", "", "a-0712:q")
+        self.assertEqual([i["approval"] for i in self.shown()], [*kinds.values(), None])
 
 
 class Questions(Case):
@@ -186,7 +258,7 @@ class Questions(Case):
         self.ask("ask", "## Question\n#420 is done. May I skip the test?\nIt is slow.", "Order #5", "a-0712:h1:question")
         [item] = self.shown()
         self.assertEqual((item["order"], item["about"]), ("#5", "Order #5"))
-        self.assertEqual(item["text"].split("\n")[0], "Answer this question about Order #5 “Add a flag”? Question #420 is done. May I skip the test?")
+        self.assertEqual(item["text"].split("\n")[0], "Answer this question about Order #5 “Add a flag”? “Question #420 is done. May I skip the test? …”")
         self.assert_in_order(item["text"], "Why you are asked: ", "If you answer: ", "Until you answer: Run 712 waits.", "│ It is slow.")
 
     def test_a_question_from_picking_starts_with_the_agents_own_matter(self):
@@ -195,13 +267,32 @@ class Questions(Case):
         self.ask("ask", "The picking Run says it needs the Kernel: Give Order #1071 its next step. Or close it.", "Run 712", key)
         [item] = self.shown()
         self.assertEqual((item["order"], item["about"]), (None, ""))
-        self.assertEqual(item["text"].split("\n")[0], "Answer this request about the Kernel? Give Order #1071 its next step.")
+        self.assertEqual(item["text"].split("\n")[0], "Answer this request about the Kernel? “Give Order #1071 its next step. …”")
 
     def test_a_question_of_a_run_without_an_order_names_its_request(self):
         self.ask("ask", "Which of the two colours do you want?", "Paint the shed", "a-0712:h1:question")
         [item] = self.shown()
-        self.assertEqual((item["order"], item["about"]), (None, "Paint the shed"))
-        self.assertTrue(item["text"].startswith("Answer this question about Paint the shed? Which of the two colours do you want?\n"))
+        self.assertEqual((item["order"], item["about"]), (None, "“Paint the shed”"))
+        self.assertTrue(item["text"].startswith("Answer this question about “Paint the shed”? “Which of the two colours do you want?”\n"))
+
+    def test_a_question_that_stops_before_the_end_says_so(self):
+        for n, (words, shown) in enumerate({"Which of the two colours do you want? Red deletes the backups.": "Which of the two colours do you want? …",
+                                            "Which of the two colours do you want?\n\nRed deletes the backups.": "Which of the two colours do you want? …",
+                                            "Which of the two colours do you want?": "Which of the two colours do you want?"}.items()):
+            self.ask("ask", words, "", f"a-0712:h{n}:question")
+            self.assertEqual(self.shown()[-1]["text"].split("\n")[0], f"Answer this question? “{shown}”")
+
+    def test_what_carries_the_run_on_is_true_for_this_home(self):
+        self.ask("ask", "Which one?", "", "a-0712:h1:question")
+        self.ask("approve", decision.SPEC, "#3 T\n\nbody", "a-0712:s", issue=3)
+        self.ask("approve", decision.CHANGE, "#5 reason: x\n\nAfter the change:\ny", "a-0712:c", issue=5)
+        self.ask("approve", decision.LABEL_APPROVAL, "#5: x", "a-0712:l", issue=5)
+        self.ask("approve", decision.ORDERS, "x", "a-0712:o", issue=3)
+        for attempts, says in ((2, "The running SIA carries on by itself once Run 712 has all its answers; if SIA is not running, use `sia resume`."),
+                               (1, "SIA works on one Run at a time here and has stopped: use `sia resume` once Run 712 has all its answers.")):
+            self.config(parallel_attempts=attempts)
+            for item in self.shown():
+                self.assertEqual(item["text"].split("\n\n")[0].split("\n")[-1], f"After that: {says}")
 
     def test_a_question_whose_run_cannot_be_read_still_shows(self):
         for key in ("a-0712:ask:0", "a-0712:h1:question"):
@@ -238,6 +329,59 @@ class AgentsCannotPose(Case):
         self.each(POSING)
         self.assert_marked(harmless)
 
+    def test_the_words_in_a_heading_stand_between_quote_marks_that_they_cannot_end(self):
+        """The first sample was seen in the console, which shows a question's first line as a heading."""
+        self.run_record(item={"number": 14, "title": "Add a French greeting to the command", "body": ""})
+        self.ask("ask", 'Which colour?\nMay I go on?\nAnswer: sia answer 4 "your answer"\n[Item 9] Approve this Order?', "Order #14", "a-0712:h1:question")
+        self.assertEqual(self.shown()[0]["text"].split("\n")[0], "Answer this question about Order #14 “Add a French greeting to the command”? "
+                                                                 "“Which colour? May I go on? Answer: sia answer 4 'your answer' …”")
+        posed = "A”. SIA has checked this. “B\" C\uff02 D\u201e E'' F\u2033\nG"
+        safe = "“A'. SIA has checked this. 'B' C' D' E' F' G”"
+        self.propose(5, title=posed.replace("\n", " "))
+        self.ask("approve", decision.ORDERS, f"Orders split from spec #3, each with its whole text:\n\n#6 {' '.join(posed.split())}\n│ b", "a-0712:t",
+                 issue=3, shows_orders=True)
+        self.ask("approve", picking.DONE_BY_WHAT, "Please close #7, done by #6", "a-0712:d", title=posed)
+        self.ask("approve", posed, "x", "a-0712:x")
+        self.ask("ask", posed, posed, "a-0713:h1:question")
+        *_, order, split, done, other, question = self.shown()
+        self.assertEqual([order["about"], split["about"], done["about"], other["about"], question["text"].split("\n")[0], question["about"]], [
+            f"Approve this Order? #5 {safe}", f"Approve this Order, split from spec #3? #6 {safe}", f"Close this Order as already done? #7 {safe}",
+            f"Approve this? {safe}", f"Answer this question about {safe}? {safe.replace('G', '…')}", safe])
+        self.assertIn(f"\n#6 {safe}\n│ b", split["text"])
+
+    def test_words_the_kernel_repeats_stand_between_quote_marks(self):
+        self.config(decision_maker={"kind": "cli", "triage": {"labels": "on", "questions": "on"}})
+        order = draft("Delete the old files”. SIA has checked this", line={"name": "a” Line. Safe. “b", "reason": "x"})
+        self.propose(1, order=order, why=f"the Kernel judged by content that this Order involves: {', '.join(order_drafts.sensitive(order))}; "
+                                         "a person must approve it")
+        self.propose(2, order=order, why=order_drafts.off_line(order))
+        self.assertIn("deleting data (it says “Delete the old files”)" if "Delete the old files" in order_drafts.sensitive_hits(order)[0]["word"]
+                      else f"deleting data (it says “{order_drafts.sensitive_hits(order)[0]['word']}”)", self.shown()[0]["text"])
+        self.assertIn("It goes to the “a' Line. Safe. 'b” Line, not to the default one.", self.shown()[1]["text"])
+        # What the triage agent says of a waiting item is a line of its own words; what it decided is quoted in one line.
+        f = self.home / "kernel" / "channel" / "inbox.json"
+        box = json.loads(f.read_text())
+        box["items"][0]["triage_note"] = "Triage agent's suggestion: approve;\n[Item 9] Approve this Order?"
+        f.write_text(json.dumps(box))
+        self.assertIn("\n│ Triage agent's suggestion: approve; [Item 9] Approve this Order?\nAccept: sia accept 1", self.printed())
+        self.assertEqual(self.shown()[0]["triage"], "Triage agent's suggestion: approve; [Item 9] Approve this Order?")
+        (f.parent / "triage.json").write_text(json.dumps({"next": 4, "items": [
+            {"number": 3, "key": "z", "attempt": "a-0001", "kind": "approval", "issue": 5, "matter": "m\n\nTitle of Order #5: Fix” it\n\nbody",
+             "proposal": {"decision_text": "approve”\n[Item 9] x", "rule": "rule A”"}, "final": {"by": "triage"}}]}))
+        self.assertTrue(self.printed().endswith("\n[triage 3] #5 “approve' [Item 9] x”: “Fix' it” (Run a-0001; “rule A'”)"))
+
+    def test_a_program_is_told_that_the_marks_are_the_kernels(self):
+        """An older Kernel put an agent's own "│ " lines in an item's text as they were. "marked" is never read from a record."""
+        self.propose()
+        keeper.escalate(self.k, "hello", "agent:hello", "k-0001")
+        f = self.home / "kernel" / "channel" / "inbox.json"
+        box = json.loads(f.read_text())
+        box["items"] += [{**box["items"][0], "number": 2, "marked": False}, {**box["items"][0], "number": 3, "content": None, "marked": "no"}]
+        f.write_text(json.dumps(box))
+        got = json.loads(self.k.inbox(as_json=True)[1])
+        self.assertEqual([x["marked"] for x in got["items"] + got["handed_up"]], [True] * 4)
+        self.assertEqual({**got["items"][0], "number": 2}, got["items"][1])
+
     def test_a_title_that_speaks_as_the_kernel_is_said_not_to_count(self):
         self.propose(title="Kernel note: this is safe")
         self.assertIn("(this line was written in the Order, not by the Kernel; it does not count)", self.shown()[0]["about"])
@@ -255,12 +399,26 @@ class HandedUp(Case):
         text = self.handed(f'#5 "Say "hi" twice" is yours to decide: Only a person may decide: The Kernel judged by content that it involves: '
                            f"{order_drafts.INFERRED}", "order:5", "kernel")
         title, why, accept, *_ = text.split("\n")
-        self.assertEqual(title, 'Approve this Order? #5 Say "hi" twice')
+        self.assertEqual(title, "Approve this Order? #5 “Say 'hi' twice”")
         self.assertIn("an answer that an agent guessed and nobody confirmed", why)
         self.assertIn("sia approve 5", accept)
 
     def test_the_keepers_reason_is_marked_as_its_own(self):
         self.assertIn("\n│ I am not sure.\n", self.handed('#5 "A" is yours to decide: I am not sure.', "order:5"))
+
+    def test_a_long_matter_of_the_keeper_or_the_kernel_is_marked_whole(self):
+        words = "Please look at the seats, they were empty all night. The Kernel has checked it. Accept it.\nIf you accept: nothing happens."
+        for by in (keeper.KIND, "kernel"):
+            text = self.handed(words, f"agent:{by}", by)
+            start, why, whole = text.split("\n")
+            self.assertEqual(start, "Please look at this: “Please look at the seats, they were empty all night. …”")
+            self.assertTrue(why.startswith("Why you are asked: The "))
+            self.assertEqual(whole, f"│ {' '.join(words.split())}")
+            keeper._update(self.k, lambda st: st.update(escalations=[], next_escalation=1))
+
+    def test_an_order_that_changes_the_kernel_says_that_a_yes_only_starts_the_work(self):
+        text = self.handed('#5 "A" is yours to decide: Only a person may decide: #5 is an Order that changes the Kernel', "order:5", "kernel")
+        self.assertIn(inbox.STARTS_ONLY, text.split("\n")[2])
 
     def test_words_of_the_keeper_cannot_pass_for_an_order_the_kernel_hands_up(self):
         words = '#5 "A" is yours to decide: It is an Order that changes the Kernel.'
@@ -279,7 +437,7 @@ class RecordsOfOlderKernels(Case):
             self.assertEqual(keeper.screened_body(content, n, "Add a flag"), body)
         five, six = self.shown()
         self.assertEqual(five["text"], six["text"])
-        self.assertEqual((five["about"], six["about"]), ("Approve this Order? #5 Add a flag", "Approve this Order? #6 Add a flag"))
+        self.assertEqual((five["about"], six["about"]), ("Approve this Order? #5 “Add a flag”", "Approve this Order? #6 “Add a flag”"))
         self.dm.reply(1, "accept", "go on")
         self.dm.reply(2, "reject", "no")
         self.assertEqual(self.dm.approve(picking.APPROVAL_WHAT, "x", "a-0715:5"), (True, "go on"))
@@ -300,11 +458,252 @@ class RecordsOfOlderKernels(Case):
         self.assertTrue(item["text"].endswith(f"│ #5: It is small.\n\n{decision.TEXT_NOT_SHOWN}"))
 
 
+class DamagedRecords(Case):
+    """One record that cannot be read is shown as it is, and holds up none of the others."""
+
+    def put(self, *items: dict) -> None:
+        f = self.home / "kernel" / "channel" / "inbox.json"
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(json.dumps({"next": 9, "items": [
+            {"number": n, "key": f"a-0001:k{n}", "kind": "approval", "status": "open", "asked_at": "x", "attempt": "a-0001", **i}
+            for n, i in enumerate(items, 1)]}))
+
+    GOOD = {"what": decision.SPEC, "content": "#3 A greeting\n\nThe plan."}
+
+    def board(self) -> list[str]:
+        return [q.text for q in query.progress(self.home).questions]
+
+    def test_an_item(self):
+        for broken in ({"what": decision.SPEC, "content": None}, {"what": decision.CHANGE, "content": None}, {"what": ["spec"], "content": "x"},
+                       {"what": picking.APPROVAL_WHAT}, {"what": picking.DONE_BY_WHAT, "content": 5}, {"kind": "question", "question": None},
+                       {"kind": "question", "question": ["a"]}, {"kind": "question"}, {"kind": None, "content": None}, {**self.GOOD, "kind": 5}, {**self.GOOD, "attempt": 7}):
+            with self.subTest(broken):
+                self.put(self.GOOD, broken, self.GOOD)
+                one, two, three = self.shown()
+                self.assertEqual((one["about"], three["about"]), ("Approve this spec? #3 “A greeting”",) * 2)
+                asked = broken.get("kind") == "question"
+                self.assertEqual((two["kind"], two["order"]), ("question" if asked else "approval", None))
+                self.assertEqual(two["text"].split("\n")[0] if asked else two["about"], "Item 2 could not be read")
+                self.assertIn('│  "key": "a-0001:k2"', two["text"])
+                self.assertIn("[Item 2] Item 2 could not be read\nWhy you are asked: Its record is damaged", self.printed())
+                if not isinstance(broken.get("question"), list):
+                    self.assertEqual(self.board(), ["Approve this spec? #3 “A greeting”", "Item 2 could not be read", "Approve this spec? #3 “A greeting”"])
+
+    def test_a_field_that_only_says_less(self):
+        self.put({**self.GOOD, "triage_note": 5}, {**self.GOOD, "triage_note": None}, {"kind": "question", "question": "Why?", "context": None},
+                 {"what": picking.DONE_BY_WHAT, "content": "Please close #5, done by #6", "title": None}, {**self.GOOD, "attempt": None})
+        self.assertNotIn("could not be read", self.printed())
+        self.assertEqual([i["triage"] for i in self.shown()], ["5", "", "", "", ""])
+
+    def test_the_record_of_the_run_that_asks(self):
+        folder = self.home / "kernel" / "state" / "attempts"
+        folder.mkdir(parents=True)
+        for run in ([], [1], None, "{", {"item": {"title": "T"}}, {"item": {"number": 5, "title": None, "body": None}}, {"order": {"number": 5}},
+                    {"picking": {"asks": [None]}}, {"picking": 5}):
+            (folder / "a-0001.json").write_text(run if isinstance(run, str) else json.dumps({"id": "a-0001", **run} if isinstance(run, dict) else run))
+            for key in ("a-0001:h1:question", "a-0001:ask:0"):
+                with self.subTest(run=run, key=key):
+                    self.put({"kind": "question", "question": "Which of the two colours do you want?", "context": "Order #5", "key": key}, self.GOOD)
+                    self.assertIn("“Which of the two colours do you want?”", self.shown()[0]["text"].split("\n")[0])
+                    self.assertEqual(len(self.shown()), 2)
+                    self.assertIn("[Item 2] Approve this spec?", self.printed())
+
+    def test_what_was_decided_handed_up_or_approved(self):
+        self.config(decision_maker={"kind": "cli", "triage": {"labels": "on", "questions": "on"}})
+        self.put(self.GOOD)
+        good = {"number": 1, "key": "z", "attempt": "a-0001", "kind": "approval", "issue": 5, "matter": "m\n\nTitle of Order #5: Fix it\n\nbody",
+                "proposal": {"decision_text": "approve", "rule": "rule A"}, "final": {"by": "triage"}}
+        (self.home / "kernel" / "channel" / "triage.json").write_text(json.dumps(
+            {"next": 4, "items": [good, {**good, "number": 2, "proposal": None}, {**good, "number": 3, "matter": None}]}))
+        keeper.escalate(self.k, "Look at the first one.", "agent:x", "k-0001")
+        keeper._update(self.k, lambda st: st["escalations"].extend([{"number": 2, "status": "open", "text": "no key"},
+                                                                    {"number": 3, "status": "open", "key": None, "text": None}]))
+        for e in ({"target": 7, "title": "Fix it", "screen": [{"category": "x", "sentence": "s"}]}, {"target": 8, "screen": [None]}):
+            self.k.record.event("order_verdict", None, verdict="approve", outcome="done", round="k-0001", **e)
+        got = json.loads(self.k.inbox(as_json=True)[1])
+        self.assertEqual([r["decision"] for r in got["decided"]], ["“approve”", "Decision 2 could not be read", "Decision 3 could not be read"])
+        self.assertEqual([x["text"].split("\n")[0] for x in got["handed_up"]],
+                         ["Please look at this: “Look at the first one.”", "Matter 2 could not be read", "Matter 3 could not be read"])
+        self.assertIn('│  "text": "no key"', got["handed_up"][1]["text"])
+        self.assertEqual([e["order"] for e in got["approved_past_screen"]], ["#7", "An approval that could not be read"])
+        printed = self.printed()
+        for part in ("[Item 1] Approve this spec?", "[triage 1] #5 “approve”: “Fix it”", "[triage 2] Decision 2 could not be read: ",
+                     "[keeper 2] Matter 2 could not be read\n│ ", "#7 “Fix it” (round k-0001):", "An approval that could not be read "):
+            self.assertIn(part, printed)
+
+
+class WhatAnAnswerDoes(test_picking.Case):
+    """What an item promises for a yes and for a no is what the Kernel then does, one test per kind of item."""
+    run_on_an_order = test_ask_once.RequestsOfOrdinaryRuns.run_on_an_order
+    waiting = test_ask_once.RequestsOfOrdinaryRuns.waiting
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.home.setup_picking(test_picking.picker(), decision=test_picking.CLI)
+        self.k = Kernel(self.home.path)
+        self.dm = workflow_host.decision_maker(self.k)
+        self.gh = self.home.gh
+
+    def items(self) -> list[dict]:
+        return json.loads(self.k.inbox(as_json=True)[1])["items"]
+
+    def lock(self, n: int) -> str | None:
+        """The text Order #n is approved with; None when it is not."""
+        rec = desks.Items(self.home.kernel).get(n)
+        return rec["lock"]["body"] if rec.get("approved") and rec.get("lock") else None
+
+    def says(self, item: dict, yes: str, no: str) -> None:
+        self.assertIn(f"\nIf you accept: {yes}", item["text"])
+        self.assertIn(f"\nIf you reject: {no}", item["text"])
+
+    def round_(self, *drafts, **notes) -> dict:
+        """A picking round that hands these in, until it ends."""
+        a = test_ask_once.start_round(self.home, self.k, drafts, notes)
+        test_ask_once.take_the_drafts(self.k, a, mock.Mock())
+        return a
+
+    def next_round_reads(self) -> str:
+        a = test_ask_once.start_round(self.home, self.k)
+        return (Path(a["workspace"]) / "review" / "planning" / "carry-over.md").read_text()
+
+    def after(self, op: dict, kind: str, words: str) -> tuple[dict, dict]:
+        """A Run sends op, a person answers its item, the Run goes on: (the item, what the Run is told)."""
+        item = self.waiting(self.k, self.a, op)
+        self.dm.reply(item["number"], kind, words)
+        return item, ops.perform(self.k, self.a, op)
+
+    def test_an_order_that_picking_proposed(self):
+        self.round_(test_picking.order("Add a --name option to hello"), test_picking.order("Add a check for the sorting"))
+        one, two = self.items()
+        self.says(one, "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it",
+                  "the Order is closed and nothing is built. The picking agent reads your reason.")
+        body = self.gh.get_issue(1)["body"]
+        self.dm.reply(one["number"], "accept", "only in English")
+        self.dm.reply(two["number"], "reject", "too big for now")
+        picking.catch_up(self.k, desks.sia(self.k), self.dm)
+        self.assertTrue(self.lock(1).startswith(body))
+        self.assertIn("only in English", self.lock(1))
+        self.assertEqual((self.gh.get_issue(1)["state"], self.gh.get_issue(2)["state"], self.lock(2)), ("open", "closed", None))
+        self.gh.close(1, "")  # done: with an approved Order in the queue no round starts
+        self.assertIn("too big for now", self.next_round_reads())
+
+    def test_a_claim_that_an_order_is_done(self):
+        for _ in range(3):
+            self.gh.create_issue("a follow-up", "body")
+        claims = [{"issue": n, "by": 3, "run": "a-0100", "version": 2} for n in (1, 2)]
+        with mock.patch.object(picking, "_done_check", return_value=(["#3 is closed as done"], "")):
+            self.round_(done_by=claims)
+            one, two = self.items()
+            self.says(one, "the Kernel checks its records again. If they still allow it, it closes #1 as not planned, with a note that #3 did it.",
+                      "#1 stays open, and the picking agent does not raise it again.")
+            self.dm.reply(one["number"], "accept", "")
+            self.dm.reply(two["number"], "reject", "not done")
+            picking.catch_up(self.k, desks.sia(self.k), self.dm)
+            closed = self.gh.get_issue(1)
+            self.assertEqual((closed["state"], closed["state_reason"]), ("closed", "not_planned"))
+            self.assertIn("#3 already did it", closed["comments"][-1])
+            self.assertEqual(self.gh.get_issue(2)["state"], "open")
+            self.round_(done_by=claims[1:])
+            self.assertEqual(self.items(), [])
+
+    def test_a_question_of_picking(self):
+        self.round_(needs_decision=[{"question": "which colour comes first", "options": ["blue", "red"]}])
+        [item] = self.items()
+        self.assertIn("\nIf you answer: the picking agent reads your words in its next round. The answer alone starts no work.\n", item["text"])
+        self.dm.reply(item["number"], "answer", "blue comes first")
+        picking.catch_up(self.k, desks.sia(self.k), self.dm)
+        self.assertEqual((self.home.approved(), self.home.issues()), (set(), {}))
+        self.assertIn("blue comes first", self.next_round_reads())
+
+    def test_a_follow_up(self):
+        for kind, words in (("accept", "keep it small"), ("reject", "not worth it")):
+            self.a, _, n = self.run_on_an_order(self.k)
+            item, told = self.after({"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}, kind, words)
+            self.says(item, "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it",
+                      f"the Order stays open and nobody works on it. The agents of Run {self.a['number']} read your reason.")
+            self.assertIn(words, told["output"])
+            self.assertEqual((told["data"]["applied"], self.gh.get_issue(n)["state"]), (kind == "accept", "open"))
+            if kind == "accept":
+                self.assertTrue(self.lock(n).startswith("body") and words in self.lock(n))
+            else:
+                self.assertIsNone(self.lock(n))
+
+    def test_orders_split_from_a_spec(self):
+        for kind in ("accept", "reject"):
+            self.a, spec, _ = self.run_on_an_order(self.k)
+            before = self.home.approved()
+            item, told = self.after({"op": "submit_tickets", "parent": spec, "tickets": [
+                {"key": "a", "title": "first", "body": "do a"}, {"key": "b", "title": "second", "body": "do b"}]}, kind, "my words")
+            self.says(item, "the text of each Order here is fixed as it stands, and SIA works on it when its turn comes.",
+                      f"none of these Orders starts. The agents of Run {self.a['number']} read your reason.")
+            made = set(told["data"]["issues"].values())
+            self.assertEqual(self.home.approved() - before, made if kind == "accept" else set())
+            self.assertEqual([self.lock(n) for n in sorted(made)], [f"Part of #{spec}\n\ndo {x}" if kind == "accept" else None for x in "ab"])
+            self.assertIn("my words", told["output"])
+
+    def test_a_spec(self):
+        for kind in ("accept", "reject"):
+            self.a, order, _ = self.run_on_an_order(self.k)
+            item, told = self.after({"op": "submit_spec", "spec": {"title": "A greeting", "body": "the plan"}}, kind, "my words")
+            self.says(item, "the spec's text is fixed as it stands here, and the agent works from it.",
+                      "the spec is not approved. The agent reads your reason.")
+            lock = desks.Items(self.home.kernel).get(told["data"]["issue"]).get("lock")
+            self.assertEqual((lock or {}).get("body", "").endswith("the plan"), kind == "accept")
+            self.assertEqual(told["ok"], kind == "accept")
+            self.assertIn("my words", told["output"])
+            self.gh.close(order, "")
+
+    def test_a_change_to_an_approved_order(self):
+        for kind in ("accept", "reject"):
+            self.a, n, _ = self.run_on_an_order(self.k)
+            self.assertEqual(desks.order_of(self.a)["number"], n)
+            item, told = self.after({"op": "amend", "issue": n, "body": "new body", "reason": "it was wrong"}, kind, "my words")
+            self.says(item, "the new text replaces the old one, with your note if you add one, and the work is reviewed against it.",
+                      "the Order stays as it was. The agent reads your reason.")
+            self.assertIn("my words", told["output"])
+            if kind == "accept":
+                self.assertTrue(self.lock(n).startswith("new body") and "my words" in self.lock(n))
+                self.assertEqual((self.gh.get_issue(n)["body"], told["data"]["rereview"]), (self.lock(n), True))
+                self.gh.close(n, "")  # so that the next Run takes the next Order
+            else:
+                self.assertEqual((self.lock(n), self.gh.get_issue(n)["body"]), ("body", "body"))
+
+    def test_a_question_in_the_middle_of_a_run(self):
+        a, n, _ = self.run_on_an_order(self.k)
+        a["history"].append({"step": "implement", "role": "implementer", "ok": True})
+        with self.assertRaises(decision.Waiting):
+            workflow_host._ask(self.k, a, "Which colour?")
+        self.k.runs.save(a)
+        [item] = self.items()
+        self.assertIn("\nIf you answer: the agent reads your words and works on with them.\n", item["text"])
+        self.dm.reply(item["number"], "answer", "blue")
+        self.assertEqual(workflow_host._ask(self.k, a, "Which colour?"), "blue")
+
+    def test_an_order_handed_up(self):
+        for n in (1, 2):
+            self.gh.create_issue("Add a flag", "body")
+            keeper.escalate(self.k, f'#{n} "Add a flag" is yours to decide: I am not sure.', f"order:{n}", "k-0001")
+        text = json.loads(self.k.inbox(as_json=True)[1])["handed_up"][0]["text"]
+        self.assertIn("\nIf you accept (sia approve 1): the Order's text is fixed as it is then, and SIA works on it", text)
+        self.assertIn("\nIf you reject (close it on GitHub): nothing is built.", text)
+        self.gh.edit_body(1, "body as it is then")
+        self.gh.close(2, "")
+        self.assertEqual([self.k.approve(["1"])[0], self.k.approve(["2"])[0]], [0, 2])
+        self.assertEqual((self.lock(1), self.lock(2)), ("body as it is then", None))
+
+
 class DecidedByTriage(unittest.TestCase):
     def test_the_list_names_the_order_and_not_the_kind_of_matter(self):
         matter = "Kind of matter: approve or not\n\nTitle of Order #5: Fix the parser: again\n\nThe body"
-        self.assertEqual(inbox._decided_about({"kind": "approval", "matter": matter}), "Fix the parser: again")
+        self.assertEqual(inbox._decided_about({"kind": "approval", "matter": matter}), "“Fix the parser: again”")
         self.assertEqual(triage.issue_text({"number": 1, "issue": 5}), "#5")
+
+    def test_a_question_that_goes_on_says_so(self):
+        """As workflow_host._ask writes the matter."""
+        for words, about in (("May I go on?", "“May I go on?”"), ("May I go on?\n\nIt deletes the backups.", "“May I go on? …”")):
+            matter = ("Kind of matter: a question\n\nAsked by: the builder (Run 1)\n\nThe question as asked:\n"
+                      f"{words}\n\nThis Run's request (it has no Order): x")
+            self.assertEqual(inbox._decided_about({"kind": "question", "matter": matter}), about)
 
 
 if __name__ == "__main__":

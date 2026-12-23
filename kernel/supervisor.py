@@ -42,7 +42,7 @@ from pathlib import Path
 from kernel import (agents, config, dispatch, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking, projects, resuming,
-                    kernel_line, runs, sandbox_run, survivors, triage)
+                    runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
@@ -61,7 +61,7 @@ def _visible(shown):
         return {k: _visible(v) for k, v in shown.items()}
     if isinstance(shown, list):
         return [_visible(v) for v in shown]
-    return kernel_line.visible(shown.replace("\r\n", "\n")) if isinstance(shown, str) else shown
+    return inbox.seen(shown) if isinstance(shown, str) else shown
 
 
 class Kernel:

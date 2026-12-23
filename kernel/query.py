@@ -184,7 +184,7 @@ def progress(home) -> Progress:
     except Exception:  # no decision maker channel configured: no inbox items
         open_items = []
     questions = tuple(QuestionInfo(int(i["number"]), str(i.get("attempt", "")), str(i.get("kind", "")),
-                                   _brief(str(i.get("question") or _inbox.shown(i).title), 300),
+                                   _brief(str(i.get("question") or _inbox.title(i)), 300),
                                    str(i.get("asked_at", "")))
                       for i in open_items)
 
