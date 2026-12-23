@@ -295,7 +295,7 @@ LAYERS = {
     # 6: the handle and the command line
     "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console")),
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
-    "demo": (6, ("doctor",)),  # not in the table: `sia demo`
+    "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`
     "start": (6, ("doctor", "supervisor")),  # not in the table: `sia start`
     "console": (6, ("doctor", "start")),  # not in the table: `sia open`
     "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel

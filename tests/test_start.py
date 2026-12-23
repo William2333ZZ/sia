@@ -146,7 +146,8 @@ class FromNothing(Case):
         self.assertEqual(sorted(x.name for x in (self.home / "run").iterdir()), [], "the try left something behind")
 
         self.commit(self.app, "theirs.txt")  # while SIA works, they go on too
-        commands = [x[4:] for x in out.split("6. Your first Order")[1].splitlines() if x.startswith("    ")]
+        *commands, watch = [x[4:] for x in out.split("6. Your first Order")[1].splitlines() if x.startswith("    ")]
+        self.assertTrue(watch.endswith(f"--home {shlex.quote(str(self.home))} open"), watch)  # tests.test_open runs it: it stays up until Ctrl-C
         raw = self.raw()
         (self.home / "kernel/config.json").write_text(json.dumps({**raw, "agent": {**demo.AGENT, "adapter": "fake"}}))
         (self.person / "order.md").write_text(demo.ORDER)

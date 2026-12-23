@@ -300,5 +300,35 @@ class WhatIsMissing(Case):
         self.refused(fix=r"older than `sia open`\. Switch the home to a newer Kernel first")
 
 
+class AtTheEndOfTheDemo(Case):
+    def demo(self, *argv: str, answers=(), **env: str) -> tuple[int, str]:
+        code, out = self.sia("demo", *argv, answers=answers, **env)
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertRegex(out, r"see it in your browser.*\n  .*bin/sia'? --home \S.* open\n")
+        return code, out
+
+    def test_a_person_who_says_yes_sees_it_and_one_command_removes_it_all(self):
+        _, out = self.demo(answers=[("Approve Order #1?", "y"), ("Open it now?", "y"), ("Ctrl+C stops the console", "\x03")])
+        (page,), (root,) = self.pages(), [p for p in (self.person / "tmp").iterdir() if p.name.startswith("sia-demo-")]
+        self.assertEqual(page["--home"], str(root / "sia-home"))
+        self.assertIn(root, Path(page["--state"]).parents)
+        self.assertEqual(len(self.addresses()), 1)
+
+    def test_a_no_a_ctrl_c_and_a_page_that_cannot_open_leave_the_demo_done(self):
+        for answer in ("n", "\x03"):
+            self.demo(answers=[("Approve Order #1?", "y"), ("Open it now?", answer)])
+        shutil.rmtree(self.github)
+        _, out = self.demo(answers=[("Approve Order #1?", "y"), ("Open it now?", "y")])
+        self.assertIn("could not be downloaded", out)
+        self.assertEqual(self.pages(), [])
+
+    def test_a_script_is_not_asked_even_in_a_terminal_and_nor_is_a_person_without_node(self):
+        _, out = self.demo("--yes")
+        self.assertNotIn("Open it now?", out)
+        _, out = self.demo(answers=[("Approve Order #1?", "y")], NODE_SAYS="v18.0.0")
+        self.assertNotIn("Open it now?", out)
+        self.assertFalse(self.kept.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
