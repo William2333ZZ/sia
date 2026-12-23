@@ -1,16 +1,17 @@
-// What the pages have in common: the page head and the section heads.
+// What the pages have in common: the editorial page head and section heads.
+import { esc } from "../util.js";
 
-/** The page head: the title on the page axis, and a short column that says what the page is for. */
-export function pageHead({ title, desc = "", aside = "", statement = false }) {
+/** The page head: an eyebrow, a large title, and a short column that says what the page is for. */
+export function pageHead({ id, eyebrow, title, desc = "", aside = "", statement = false }) {
   return (
     '<header class="page-head">'
+    + '<p class="eyebrow"><span class="eyebrow-id">' + esc(id) + "</span><span>" + esc(eyebrow) + "</span></p>"
     + '<div class="page-head-grid">'
-    + '<div class="page-head-main">'
     + '<h1 class="page-title' + (statement ? " is-statement" : "") + '" tabindex="-1">' + title + "</h1>"
+    + '<div class="page-aside">'
     + (desc ? '<p class="page-desc">' + desc + "</p>" : "")
-    + "</div>"
     + (aside ? '<div class="page-aside-meta">' + aside + "</div>" : "")
-    + "</div></header>"
+    + "</div></div></header>"
   );
 }
 

@@ -19,8 +19,7 @@ export function homeHtml() {
     desc: "Tell the leader in your own words. It drafts an Order; you decide whether it is filed.",
     aside: '<span class="head-date">' + dateline + "</span>",
   });
-  // The side column leads with what waits on the owner, then the snapshot, then the latest delivery.
-  return head + '<div class="home-grid">' + chatBlock() + '<div class="home-side">' + needsPreview() + nowBlock() + latestBlock() + "</div></div>";
+  return head + '<div class="home-grid">' + chatBlock() + nowBlock() + needsPreview() + latestBlock() + "</div>";
 }
 
 function chatBlock() {

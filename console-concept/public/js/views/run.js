@@ -13,7 +13,8 @@ export function runHtml() {
   if (!r) {
     return (
       crumb
-      + '<header class="page-head"><div class="page-head-grid"><h1 class="page-title" tabindex="-1">Run not found</h1></div></header>'
+      + '<header class="page-head"><p class="eyebrow"><span class="eyebrow-id">—</span><span>Runs</span></p>'
+      + '<h1 class="page-title is-statement" tabindex="-1">Run not found</h1></header>'
       + '<p class="empty">No Run with that id is in this export. <a class="inline-link" href="#/runs">Back to Runs</a></p>'
     );
   }

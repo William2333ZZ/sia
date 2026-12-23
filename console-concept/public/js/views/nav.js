@@ -6,21 +6,22 @@ export function navHtml() {
   const { data, ui } = store;
   const open = openCount();
   const items = [
-    ["home", "Home", ""],
-    ["factory", "Factory", busyCount() + "/" + data.seats.length + " busy"],
-    ["runs", "Runs", String(data.runs.length)],
-    ["needs", "Needs you", open ? open + " open" : "clear"],
-    ["results", "Results", "v" + data.version.current],
-    ["lines", "Lines", ownerNeedsOpen() + " open"],
+    ["home", "01", "Home", ""],
+    ["factory", "02", "Factory", busyCount() + "/" + data.seats.length + " busy"],
+    ["runs", "03", "Runs", String(data.runs.length)],
+    ["needs", "04", "Needs you", open ? open + " open" : "clear"],
+    ["results", "05", "Results", "v" + data.version.current],
+    ["lines", "06", "Lines", ownerNeedsOpen() + " open"],
   ];
   return items
-    .map(([key, name, count]) => {
+    .map(([key, n, name, count]) => {
       const active = ui.page === key || (key === "runs" && ui.page === "run");
       const alert = key === "needs" && open > 0;
       const label = alert ? name + ", " + open + " open" : name + (count ? ", " + count : "");
       return (
         '<a class="nav-item' + (alert ? " is-alert" : "") + '" href="#/' + key + '"'
         + (active ? ' aria-current="page"' : "") + ' aria-label="' + esc(label) + '">'
+        + '<span class="nav-n" aria-hidden="true">' + n + "</span>"
         + '<span class="nav-name">' + name + "</span>"
         + (count ? '<span class="nav-c" aria-hidden="true">' + esc(count) + "</span>" : "")
         + "</a>"

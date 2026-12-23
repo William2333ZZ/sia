@@ -397,57 +397,25 @@ function showTip(map, bar, tip) {
   box.style.top = top + "px";
 }
 
-/* Bars can be a pixel wide and may touch their neighbour, so the pointer position decides which one is meant:
-   the bar under the pointer, or failing that the nearest one within 12px. This keeps hover and click on the same Run. */
-function barAtPointer(e) {
-  const track = e.target.closest ? e.target.closest(".ftrack") : null;
-  if (!track) return null;
-  const map = track.closest(".fmap");
-  if (!map) return null;
-  let best = null;
-  let bestKey = Infinity;
-  for (const b of track.querySelectorAll(".fbar")) {
-    const r = b.getBoundingClientRect();
-    const dx = e.clientX < r.left ? r.left - e.clientX : e.clientX > r.right ? e.clientX - r.right : 0;
-    if (dx > 12) continue;
-    const key = dx * 1000 + Math.abs(r.left + r.width / 2 - e.clientX);
-    if (key < bestKey) { bestKey = key; best = b; }
-  }
-  return best ? { map, bar: best } : null;
-}
-
-function lightUp(map, bar) {
+main.addEventListener("mouseover", (e) => {
+  const bar = e.target.closest ? e.target.closest(".fbar") : null;
+  if (!bar) return;
+  const map = bar.closest(".fmap");
+  if (!map) return;
   map.classList.add("is-hovering");
   for (const b of map.querySelectorAll(".fbar")) b.classList.toggle("is-linked", b.getAttribute("data-run") === bar.getAttribute("data-run"));
   showTip(map, bar, store.ui.tips[Number(bar.getAttribute("data-i"))]);
-}
+});
 
-function clearTip(map) {
+main.addEventListener("mouseout", (e) => {
+  const bar = e.target.closest ? e.target.closest(".fbar") : null;
+  if (!bar) return;
+  const map = bar.closest(".fmap");
+  if (!map || (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest(".fbar"))) return;
   map.classList.remove("is-hovering");
   for (const b of map.querySelectorAll(".is-linked")) b.classList.remove("is-linked");
   const tip = map.querySelector(".ftip");
   if (tip) tip.remove();
-}
-
-main.addEventListener("mousemove", (e) => {
-  const hit = barAtPointer(e);
-  if (hit) lightUp(hit.map, hit.bar);
-});
-
-main.addEventListener("mouseout", (e) => {
-  const map = e.target.closest ? e.target.closest(".fmap") : null;
-  if (!map) return;
-  const to = e.relatedTarget;
-  if (to && to.closest && to.closest(".fmap") === map) return;
-  clearTip(map);
-});
-
-main.addEventListener("click", (e) => {
-  if (!e.target.closest || !e.target.closest(".ftrack")) return;
-  const hit = barAtPointer(e);
-  if (!hit) return;
-  e.preventDefault();
-  location.hash = hit.bar.getAttribute("href");
 });
 
 document.addEventListener("keydown", (e) => {

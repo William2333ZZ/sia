@@ -38,7 +38,7 @@ export function factoryHtml() {
         ui.tips.push({ run: g.run, title: g.title, station: g.station, seat: seat.id, live: !!g.live, from: g.start, to: g.end, dur: stop - start });
         bars.push(
           '<a class="fbar st-' + esc(g.station) + (g.live ? " is-live" : "") + '" href="#/runs/' + esc(g.run) + '" data-run="' + esc(g.run) + '" data-i="' + (ui.tips.length - 1)
-          + '" style="left:' + pct((start - from) / span) + "%;width:calc(" + pct((stop - start) / span) + '% - 1px)" tabindex="-1" aria-hidden="true"></a>',
+          + '" style="left:' + pct((start - from) / span) + "%;width:" + pct((stop - start) / span) + '%" tabindex="-1" aria-hidden="true"></a>',
         );
       }
       return (

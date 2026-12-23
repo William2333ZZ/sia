@@ -38,8 +38,8 @@
     // Opened as a file: scripts and the data API need the local service, so say so instead of looking broken.
     if (location.protocol === "file:") {
       document.getElementById("main").innerHTML =
-        '<div class="page"><header class="page-head"><div class="page-head-grid">'
-        + '<h1 class="page-title">Start the local service</h1></div></header>'
+        '<div class="page"><header class="page-head"><p class="eyebrow"><span class="eyebrow-id">Open</span><span>Service required</span></p>'
+        + '<h1 class="page-title is-statement">Start the local service</h1></header>'
         + '<p class="empty">This page was opened as a file. The console is a small Node service, so its scripts and data cannot load from <code>file://</code>.<br>'
         + 'Run <code>node server.js --port 8788</code> in <code>sia-concept/</code>, then open <a class="inline-link" href="http://127.0.0.1:8788/">http://127.0.0.1:8788/</a>.</p></div>';
     }
