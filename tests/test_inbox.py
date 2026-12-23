@@ -442,7 +442,7 @@ class AgentsCannotPose(Case):
         f = self.home / "kernel" / "channel" / "inbox.json"
         box = json.loads(f.read_text())
         box["items"][0]["triage_note"] = words
-        box["items"].append({"number": 90, "status": "open", "question": words})
+        box["items"] += [words, {"number": 90, "status": "open", "question": words}]
         f.write_text(json.dumps(box))
         (f.parent / "triage.json").write_text(json.dumps({"next": 4, "items": [
             {"number": 3, "key": "z", "attempt": "a-0001", "kind": "approval", "issue": 5, "matter": f"m\n\nTitle of Order #5: {words}\n\nbody",
@@ -675,6 +675,62 @@ class DamagedRecords(Case):
                 self.assertIn("[Item 2] Item 2 could not be read\nWhy you are asked: Its record is damaged", self.printed())
                 if not isinstance(broken.get("question"), list):
                     self.assertEqual(self.board(), ["Approve this spec? #3 “A greeting”", "Item 2 could not be read", "Approve this spec? #3 “A greeting”"])
+
+    def test_a_record_that_is_no_item_at_all(self):
+        """The others can still be read and answered, by a person and by the Runs that ask, and the damaged one stays in the file."""
+        f = self.home / "kernel" / "channel" / "inbox.json"
+        for broken in ("junk", None, 5, [1], {"question": "Why?"}, {"number": 1, "key": "k", "kind": "question", "question": "Why?"},
+                       {"number": "1", "key": "k", "kind": "question", "question": "Why?", "status": "open"},
+                       {"number": 1, "kind": "question", "question": "Why?", "status": "open"}):
+            with self.subTest(broken):
+                self.put(self.GOOD, {**self.GOOD, "content": "#4 Another"})
+                box = json.loads(f.read_text())
+                box["items"].insert(0, broken)
+                f.write_text(json.dumps(box))
+                lost, one, two = self.shown()
+                name = "Item 1 could not be read" if isinstance(broken, dict) and broken.get("number") == 1 else "Item without a number could not be read"
+                self.assertIn(name, (lost["about"], lost["text"].split("\n")[0]))
+                self.assertIn(f"] {name}\n", self.printed())
+                self.assertNotIn("sia accept 0", self.printed())
+                self.assertEqual(self.board(), [name, "Approve this spec? #3 “A greeting”", "Approve this spec? #4 “Another”"])
+                self.dm.reply(2, "accept", "")
+                self.assertEqual(self.dm.approve(decision.SPEC, "x", "a-0001:k2"), (True, ""))
+                self.ask("approve", decision.SPEC, "#5 New", "a-0001:new")
+                self.assertEqual(len(self.shown()), 3)
+                self.assertIn(broken, json.loads(f.read_text())["items"])
+                self.assertEqual(json.loads(f.read_text()).keys(), {"next", "items"})
+        self.put(self.GOOD)
+        box = json.loads(f.read_text())
+        f.write_text(json.dumps({**box, "items": [{"status": "answered"}, {"status": "withdrawn"}, *box["items"]]}))
+        self.assertEqual(len(self.shown()), 1, "one that was settled does not wait")
+
+    def test_a_number_that_no_program_can_read(self):
+        """A program such as the console refuses the whole inbox for one number that is negative or too large."""
+        self.config(decision_maker={"kind": "cli", "triage": {"labels": "on", "questions": "on"}})
+        decided = {"key": "z", "attempt": "a-0001", "kind": "approval", "issue": 5, "matter": "m\n\nTitle of Order #5: Fix it\n\nbody",
+                   "proposal": {"decision_text": "approve", "rule": "rule A"}, "final": {"by": "triage"}}
+        for number in (-1, 2 ** 53, 10 ** 30, True):
+            with self.subTest(number):
+                self.put(self.GOOD, {**self.GOOD, "number": number}, self.GOOD)
+                (self.home / "kernel" / "channel" / "triage.json").write_text(json.dumps({"next": 4, "items": [{**decided, "number": number}]}))
+                keeper._update(self.k, lambda st: st.update(escalations=[{"number": number, "status": "open", "key": "k", "text": "Hello."}]))
+                got = json.loads(self.k.inbox(as_json=True)[1])
+                self.assertEqual([x["number"] for x in got["items"] + got["decided"] + got["handed_up"]], [1, 0, 3, 0, 0])
+                self.assertIn(f"[Item 0] Item {number} could not be read\n", self.printed())
+                self.assertEqual(len(self.board()), 3)
+        self.put({**self.GOOD, "number": 2 ** 53 - 1})
+        self.assertEqual(self.shown()[0]["about"], "Approve this spec? #3 “A greeting”")
+
+    def test_the_record_of_a_run_on_the_board(self):
+        good = {"id": "a-0002", "number": 2, "status": "waiting"}
+        self.put(self.GOOD)
+        self.k.runs.save(good)
+        for broken in ([], None, "x", {}, {**good, "id": "a-0001", "number": None}, {"id": "a-0001", "number": 1}, {"number": 1, "status": "waiting"},
+                       {**good, "id": "a-0001", "order": {"number": 5}}, {**good, "id": "a-0001", "item": [1]}):
+            with self.subTest(broken):
+                (self.k.state_dir / "a-0001.json").write_text(json.dumps(broken))
+                board = query.progress(self.home)
+                self.assertEqual(([r.id for r in board.runs], len(board.questions)), (["a-0002"], 1))
 
     def test_a_field_that_only_says_less(self):
         self.put({**self.GOOD, "triage_note": 5}, {**self.GOOD, "triage_note": None}, {"kind": "question", "question": "Why?", "context": None},

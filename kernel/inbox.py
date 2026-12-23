@@ -30,6 +30,7 @@ MAX_BLANKS = 16     # columns; more than any list or code in an Order needs
 MAX_STACKED = 8     # accents on one letter; more than any written language needs
 MARK, GOES_ON = "│ ", "↳ "  # what starts every row of an agent's line, and a row that goes on a line of the Kernel's
 MIN_COLUMNS = 8     # no terminal is narrower
+MAX_NUMBER = 2 ** 53 - 1  # a program such as the console reads no larger whole number
 BY_AGENT = "The text with a border is an agent's words, not the Kernel's."
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 # What a yes to an Order that changes the Kernel leads to, as the Kernel config has the Kernel Line now (kernel_gate.Settings).
@@ -166,7 +167,7 @@ def in_a_list(item) -> tuple[int, str, str, str, str]:
 def _gather(k, dm) -> dict:
     """All that the inbox shows. An item or a matter has a title, a Line, and what stands below it, Lines too."""
     past, here = keeper.approved_past_screen(k), _home(k, dm)
-    return {"items": _each(dm.open_items(), lambda i: _item(k, i, here), _lost_item),
+    return {"items": _each(dm.waiting(), lambda i: _item(k, i, here), _lost_item),
             "decided": _each(dm.decided()[-10:], _decided, _lost_decision),
             "handed_up": _each(keeper.open_escalations(k), lambda x: _handed_up(x, here), _lost_matter),
             "approved_past_screen": _each(past[-10:], _past_screen, _lost_approval), "past_screen_total": len(past)}
@@ -213,13 +214,13 @@ def _record(item: dict, run: dict | None, here: Home) -> dict:
 
 
 def _decided(r: dict) -> dict:
-    return {"number": r["number"], "order": _words(triage.issue_text(r)) or None, "run": _words(r["attempt"]),
+    return {"number": _counted(r["number"]), "order": _words(triage.issue_text(r)) or None, "run": _words(r["attempt"]),
             "decision": _said(r["proposal"]["decision_text"]), "about": _decided_about(r), "rule": _said(r["proposal"]["rule"])}
 
 
 def _handed_up(x: dict, here: Home) -> dict:
     title, *below = matter(x, here)
-    return {"number": x["number"], "at": _words(x.get("at") or ""), "by": keeper.KIND if x.get("by") == keeper.KIND else "kernel",
+    return {"number": _counted(x["number"]), "at": _words(x.get("at") or ""), "by": keeper.KIND if x.get("by") == keeper.KIND else "kernel",
             "title": title, "below": below}
 
 
@@ -228,9 +229,17 @@ def _past_screen(e: dict) -> dict:
         {"kind": order_drafts.KIND_EN.get(r.get("category"), "?"), "text": _said(brief(r.get("sentence", ""), 160))} for r in e["screen"]]}
 
 
+def _counted(number) -> int:
+    if not isinstance(number, int) or isinstance(number, bool) or not 0 <= number <= MAX_NUMBER:
+        raise ValueError("a program that reads the inbox would take none of it")
+    return number
+
+
 def _number_of(record) -> int:
-    n = record.get("number") if isinstance(record, dict) else None
-    return n if isinstance(n, int) else 0
+    try:
+        return _counted(record["number"])
+    except (KeyError, TypeError, ValueError):
+        return 0
 
 
 def _lost(what: str, record) -> tuple[str, list[Line]]:
@@ -332,8 +341,9 @@ def matter(x: dict, here: Home = Home()) -> list[Line]:
 
 def shown(item: dict, run: dict | None = None, here: Home = Home()) -> Shown:
     """run: the record of the Run that asked, when it can be read; without it an item says less, never something else."""
-    if not isinstance(item["number"], int) or item["kind"] not in ("question", "approval") or not isinstance(item.get("attempt") or "", str):
+    if not decision.readable(item) or item["kind"] not in ("question", "approval") or not isinstance(item.get("attempt") or "", str):
         raise ValueError("no Kernel recorded this")
+    _counted(item["number"])
     if item["kind"] == "question":
         return _question(item, run, here)
     return _approval(item)[1](item, run, here)

@@ -65,6 +65,10 @@ class _Channel:
 
     no_inbox = ""  # why there is no inbox to show (kernel/inbox.py); "" when there is one
 
+    def waiting(self) -> list:
+        """What the inbox shows; nothing without one."""
+        return []
+
     def decided(self) -> list[dict]:
         """What an agent decided in the decision maker's place; nothing without a triage agent."""
         return []
@@ -128,12 +132,24 @@ class CommandLineDecisionMaker(_Channel):
         self.file = self.channel / "inbox.json"
         self.lock_file = self.channel / "inbox.lock"
 
-    def _load(self) -> dict:
+    def _read(self) -> dict:
         return json.loads(self.file.read_text()) if self.file.exists() else {"next": 1, "items": []}
 
+    def _load(self) -> dict:
+        """The records. A damaged one is set aside: nothing can answer it or take it for an answer, it holds up none of the
+        others, and _write puts it back as it was."""
+        data = self._read()
+        return {**data, "items": [i for i in data["items"] if readable(i)], "damaged": [i for i in data["items"] if not readable(i)]}
+
     def _write(self, data: dict) -> None:
+        damaged = data.pop("damaged")
         self.channel.mkdir(parents=True, exist_ok=True)
-        filelock.replace_text(self.file, json.dumps(data, ensure_ascii=False, indent=1))
+        filelock.replace_text(self.file, json.dumps({**data, "items": data["items"] + damaged}, ensure_ascii=False, indent=1))
+
+    def waiting(self) -> list:
+        """The open items, and every damaged record that does not say it was settled: it may be a request too."""
+        return [i for i in self._read()["items"] if (i["status"] == "open" if readable(i) else
+                                                     not (isinstance(i, dict) and i.get("status") in ("answered", "withdrawn")))]
 
     def _settled(self, key: str, kind: str, fields: dict) -> dict | None:
         """The inbox item for key, if it is answered. If not: record one (not again if it exists), then raise Waiting."""
@@ -237,6 +253,11 @@ class CommandLineDecisionMaker(_Channel):
                   **({"copies": others} if others else {}))
         said = {"answer": "answered", "accept": "approved", "reject": "not approved"}[kind]
         return f"Item {number} {said}." + "".join(f" Item {n} asked the same, so it gets the same answer." for n in others)
+
+
+def readable(record) -> bool:
+    """It has all that finding and answering an item goes by."""
+    return isinstance(record, dict) and isinstance(record.get("number"), int) and all(isinstance(record.get(f), str) for f in ("key", "kind", "status"))
 
 
 def _copies(data: dict, item: dict) -> list[dict]:

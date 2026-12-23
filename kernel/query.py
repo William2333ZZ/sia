@@ -138,9 +138,11 @@ def progress(home) -> Progress:
     if state.is_dir():
         for f in sorted(state.glob("a-*.json")):
             try:
-                attempts.append(_json.loads(f.read_text()))
+                a = _json.loads(f.read_text())
             except (OSError, ValueError):
                 continue
+            if isinstance(a, dict) and isinstance(a.get("number"), int):  # a damaged record holds up none of the others
+                attempts.append(a)
     attempts.sort(key=lambda a: a["number"])
 
     started, ended, calling = {}, {}, {}
@@ -161,18 +163,23 @@ def progress(home) -> Progress:
             elif kind in ("call_finished", "attempt_paused", "attempt_ended"):
                 calling.pop(aid, None)
 
-    runs = []
+    runs, read = [], []
     for a in attempts:
-        item = a.get("item") or {}
-        running = _runs.is_running(a)
-        runs.append(RunInfo(
-            a["number"], a["id"], item.get("number"), _brief(str(a.get("request", "")), 200), a["status"],
-            _STATUS.get(a["status"], a["status"]), _phase(a) if not _runs.is_finished(a)
-            else _STATUS.get(a["status"], a["status"]),
-            _ROLE.get(calling.get(a["id"], ""), "") if running else "", a.get("slot"),
-            tuple(sorted((a.get("programs") or {}).items())), started.get(a["id"], ""),
-            "" if running or _runs.is_pending(a) else ended.get(a["id"], ""),
-            f"{a['order']['desk']}#{a['order']['number']}" if a.get("order") else ""))
+        try:
+            item = a.get("item") or {}
+            running = _runs.is_running(a)
+            runs.append(RunInfo(
+                a["number"], a["id"], item.get("number"), _brief(str(a.get("request", "")), 200), a["status"],
+                _STATUS.get(a["status"], a["status"]), _phase(a) if not _runs.is_finished(a)
+                else _STATUS.get(a["status"], a["status"]),
+                _ROLE.get(calling.get(a["id"], ""), "") if running else "", a.get("slot"),
+                tuple(sorted((a.get("programs") or {}).items())), started.get(a["id"], ""),
+                "" if running or _runs.is_pending(a) else ended.get(a["id"], ""),
+                f"{a['order']['desk']}#{a['order']['number']}" if a.get("order") else ""))
+        except (AttributeError, KeyError, TypeError):
+            continue
+        read.append(a)
+    attempts = read
 
     try:
         raw = _json.loads((kernel_dir / "config.json").read_text())
@@ -180,10 +187,10 @@ def progress(home) -> Progress:
         raw = {}
     raw = raw if isinstance(raw, dict) else {}
     try:
-        open_items = _decision.from_config(raw, kernel_dir).open_items()
+        waiting = _decision.from_config(raw, kernel_dir).waiting()
     except Exception:  # no decision maker channel configured: no inbox items
-        open_items = []
-    questions = tuple(QuestionInfo(*_inbox.in_a_list(i)) for i in open_items)
+        waiting = []
+    questions = tuple(QuestionInfo(*_inbox.in_a_list(i)) for i in waiting)
 
     capacity = raw.get("parallel_attempts", 1)
     capacity = capacity if isinstance(capacity, int) and not isinstance(capacity, bool) and capacity >= 1 else 1
