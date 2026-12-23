@@ -41,9 +41,13 @@ class Check:
 def sia(home: Path | None = None, *words: str) -> str:
     """The command line that runs this SIA (on that home, with those words), quoted to paste into a shell. It says
     `python3` when that is the Python running now, else that Python's own path."""
-    same = os.path.realpath(shutil.which("python3") or "") == os.path.realpath(sys.executable)
-    return shlex.join(["python3" if same else sys.executable, str(kernels.entry()), *(["--home", str(home)] if home else []),
+    return shlex.join(["python3" if is_python3() else sys.executable, str(kernels.entry()), *(["--home", str(home)] if home else []),
                        *words])
+
+
+def is_python3() -> bool:
+    """Whether the Python running now is the one that `python3` starts."""
+    return os.path.realpath(shutil.which("python3") or "") == os.path.realpath(sys.executable)
 
 
 def check(k, login: bool = True) -> tuple[int, str]:

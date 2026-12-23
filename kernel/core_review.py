@@ -270,6 +270,16 @@ CHECKLIST = {
                  "clone of SIA?"),
         "tests": ("tests.test_start", "tests.test_onboard", "tests.test_doctor"),
     },
+    "kernel/console.py": {
+        "prevents": "`sia open` runs one commit of SIA console and nothing else, checked byte for byte at every start, "
+                    "from a folder no agent can write; only the person can name another copy, for that one time.",
+        "asks": ("Is COMMIT still a full hash written in this file, and can any setting, home, Order or Line now change "
+                 "it, URL or FOLDER?",
+                 "Is the copy still checked against COMMIT before every start, and after every download?",
+                 "Is a page still found by the lock of its home, never by who answers on a port?",
+                 "Is FOLDER still outside every home and every place a sandbox lets an agent write?"),
+        "tests": ("tests.test_open", "tests.test_isolation", "tests.test_demo"),
+    },
     "kernel/own_commands.py": {
         "prevents": "Commands SIA writes itself run only in the sandbox and get only read-only query data.",
         "asks": ("Do these commands still run in the sandbox? Does the data handed to them now include places in "

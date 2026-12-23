@@ -3,6 +3,8 @@
     sia demo  Try SIA: scripted agents take one Order to a merged result in a folder of its own (no --home)
     sia start [project folder]  Set SIA up for your own project: it makes the home, stores the agents' login and connects the
         project, asking before each step; run it again to carry on
+    sia open  Show the home in your browser, on this computer only; Ctrl-C closes the page and SIA goes on. It needs
+        Node.js 22 or newer, and downloads the page from GitHub the first time (no --home: ~/sia-home)
     sia --home <home> run "<request>"  Start a Run; returns when it finishes (or stops)
     sia --home <home> stop  Stop the Run in progress (run it from another terminal)
     sia --home <home> resume [N]  Resume a Run stopped partway (still the same Run; its usage adds up)
@@ -44,9 +46,10 @@ from __future__ import annotations
 
 import argparse
 import os
+from pathlib import Path
 
 from kernel import desks, keeper, kernel_flow, kernels, own_commands, publish, version_flow
-from kernel import demo, doctor, login_check, runs, service, sia_switch, start
+from kernel import console, demo, doctor, login_check, runs, service, sia_switch, start
 from kernel.supervisor import Kernel
 
 
@@ -107,6 +110,8 @@ def main(argv: list[str]) -> int:
         return demo.main(argv[1:])
     if argv[:1] == ["start"]:  # it finds or makes the home, and hands over to that home's Kernel itself
         return start.main(argv[1:])
+    if argv[:1] == ["open"] and not os.environ.get("SIA_HOME"):
+        argv = ["--home", os.path.expanduser(start.SUGGESTED), *argv]
     kernels.hand_over(argv)  # when this entry is not the current Kernel, the current Kernel runs the whole command (no return)
     if any(_cut_in_half(arg) for arg in argv):
         print(HALF_CHARACTER, flush=True)
@@ -123,6 +128,7 @@ def main(argv: list[str]) -> int:
                                              "a folder of its own (no home, account, key or model)"))
     start.options(sub.add_parser("start", help="set SIA up for your own project, one question at a time: the home, the "
                                               "agents' login, the project"))
+    console.options(sub.add_parser("open", help="show the home in your browser until Ctrl-C (it needs Node.js 22 or newer)"))
     sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
         "--no-login-check", action="store_true", help="leave out the agent programs' live login check (a tiny call)")
     sub.add_parser("run", help="start a Run").add_argument("request", help="the improvement request, in one sentence")
@@ -226,6 +232,8 @@ def main(argv: list[str]) -> int:
         return runs.EXIT_REFUSED
     if args.cmd == "start":
         return start.run(args.home, args.project)
+    if args.cmd == "open":
+        return console.run(Path(os.path.realpath(args.home)), args.port, args.console, not args.no_browser)
     kernels.ARGV[:] = argv  # on a Kernel switch the dispatcher restarts from the new Kernel with the same command line (#88)
     kernel = Kernel(args.home)
     kernel.config.read_machine()  # the Kernel's own gh and git: found and sent out as the config says
