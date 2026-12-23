@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernel import decision, inbox, keeper, order_drafts, picking, triage
+from kernel import decision, inbox, keeper, order_drafts, picking, query, triage
 from kernel.supervisor import Kernel
 
 LONG = "Repair the review flow so that the hint in the rewrite prompt is not produced by an unrelated fence in the note"
@@ -78,6 +78,12 @@ class ProposedOrder(Case):
                              "If you accept: ", "If you reject: ", "│ ## Deliverable", "│ - It works.", "│ This round found nothing else")
         self.assertIn(f"[Item 1] {item['about']}\n{item['text']}\n", self.printed())
         self.assertIn('Accept: sia accept 1 ["note"]; reject: sia reject 1 "reason"', self.printed())
+
+    def test_the_board_gets_the_title_of_an_approval_and_the_words_of_a_question(self):
+        self.propose()
+        self.ask("ask", "Which colour?", "Order #5", "a-0712:h1:question")
+        self.assertEqual([q.text for q in query.progress(self.home).questions],
+                         [f"Approve this Order? #1080 {LONG}.", "Which colour?"])
 
     def test_the_whole_body_stays_in_the_item(self):
         content = self.propose()

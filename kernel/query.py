@@ -82,7 +82,7 @@ class QuestionInfo:
     number: int     # the decision maker's inbox item number (`sia answer <number>` uses it)
     run: str        # the Run that asked
     kind: str       # question (answer it) or approval (approve it)
-    text: str       # the item's title in `sia inbox`: what is asked, about which thing (at most 300 characters)
+    text: str       # the question, or the approval's title in `sia inbox` (at most 300 characters)
     asked_at: str
 
 
@@ -184,7 +184,7 @@ def progress(home) -> Progress:
     except Exception:  # no decision maker channel configured: no inbox items
         open_items = []
     questions = tuple(QuestionInfo(int(i["number"]), str(i.get("attempt", "")), str(i.get("kind", "")),
-                                   _brief(_inbox.shown(i).title, 300),
+                                   _brief(str(i.get("question") or _inbox.shown(i).title), 300),
                                    str(i.get("asked_at", "")))
                       for i in open_items)
 
