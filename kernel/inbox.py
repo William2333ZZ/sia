@@ -45,8 +45,12 @@ _ORDER_LINE = re.compile(r"([\w.-]*#\d+) (.*)")
 _CHANGED_TO = "\n\nAfter the change:\n"
 _HANDED_ORDER = re.compile(r'#(\d+) "(.*)" is yours to decide: (.*)')  # as the keeper hands up an Order (keeper.settle_order)
 _HIDDEN_BREAKS = re.compile("[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")  # what ends a line here and there, and is no line end
-# Every double quote mark, those that only look like one, and two single ones side by side.
-_QUOTE_MARKS = re.compile("[\"\u201c-\u201f\u2033\u2036\u275d\u275e\u301d-\u301f\uff02\u02ba\u02ee\u05f4]|['`\u2018\u2019\u2032]{2,}")
+# What looks like a quote mark, by the kind of character or by its name, so that one nobody thought of is caught too. Not
+# letters, and not « and ‹, which look different. One alone that serves as an apostrophe in a word or a name stays.
+_QUOTE_NAMES = re.compile(r"QUOTATION MARK|APOSTROPHE|PRIME|DITTO|GERESH|GERSHAYIM|(TURNED|REVERSED) COMMA|(?<!PROLONGED )VOICED SOUND|"
+                          r"MODIFIER LETTER .*(ACCENT|LINE)|NIHSHVASA|SALTILLO")
+_NO_QUOTE = re.compile("ANGLE QUOTATION|EMOJI MODIFIER")
+_APOSTROPHES = frozenset("'`\u2018\u2019\u02bb\u02bc\u00b4\u2032\u05f3\ua78b\ua78c")
 
 # The reasons the Kernel records for asking a person (kernel/picking.py, kernel/keeper.py), and what each one means.
 # {0} is what the reason names. Who may approve is not said here: it can change after the record was made (_proposed).
@@ -486,9 +490,22 @@ def _words(words) -> str:
 
 
 def _said(words) -> str:
-    """An agent's words inside a line of the Kernel's, between quote marks that they cannot end."""
-    line = _words(words)
-    return f"“{_QUOTE_MARKS.sub(chr(39), line)}”" if line else ""
+    """An agent's words inside a line of the Kernel's, between quote marks that they cannot end: every character in them
+    that looks like one is a plain ', and so are two apostrophes side by side."""
+    line, looks, base = _words(words), [], ""
+    for c in line:
+        accent = unicodedata.category(c)[0] == "M"
+        base = base if accent else c
+        looks.append(not base.isalnum() if accent else _looks_like_a_quote_mark(c))  # an accent on a letter belongs to it
+    runs = ((quote, "".join(c for c, _ in run)) for quote, run in groupby(zip(line, looks), lambda x: x[1]))
+    return f"“{''.join(chr(39) if quote and run not in _APOSTROPHES else run for quote, run in runs)}”" if line else ""
+
+
+def _looks_like_a_quote_mark(c: str) -> bool:
+    if c.isascii():
+        return c in "\"'`"
+    kind, name = unicodedata.category(c), unicodedata.name(unicodedata.normalize("NFC", c), "")
+    return not _NO_QUOTE.search(name) and (kind in ("Sk", "Pi", "Pf") or bool(_QUOTE_NAMES.search(name)))
 
 
 def _named(number: str, name: str) -> str:
