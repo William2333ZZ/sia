@@ -1,0 +1,14 @@
+{
+  "name": "sia-console-concept",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SIA console · concept — a local front-end service for the Ledger prototype",
+  "scripts": {
+    "start": "node server.js",
+    "data": "python3 tools/make_data.py"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

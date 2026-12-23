@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en" data-mode="paper">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SIA — Console</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <button class="skip" type="button" data-act="skip">Skip to content</button>
+  <header class="xhead">
+    <div class="xhead-top">
+      <a class="brand" href="#/home" aria-label="SIA home">
+        <span class="brand-mark">SIA</span>
+        <span class="brand-sub">Super Intelligent Agency<span class="brand-dir"> · <span id="home-dir"></span></span></span>
+      </a>
+      <div class="xhead-meta">
+        <span class="meta-clock"><span class="dot" aria-hidden="true"></span>as of <span id="clock" class="mono"></span><span id="clock-tz" class="mono tz"></span></span>
+        <a class="meta-link" href="#/data" title="What is real and what is sample">Real + sample</a>
+        <button class="mode-btn" id="mode" type="button" data-act="mode">Ink</button>
+      </div>
+    </div>
+  </header>
+  <div class="nav-wrap"><nav class="nav" id="nav" aria-label="Pages"></nav></div>
+  <main id="main" tabindex="-1"><div class="page"><p class="empty">Reading the export…</p></div>
+    <noscript><div class="page"><p class="empty">This console needs JavaScript and the local service at <code>http://127.0.0.1:8788/</code>.</p></div></noscript></main>
+  <footer class="foot">
+    <div class="foot-in">
+      <p><b>SIA console</b> — concept</p>
+      <p>Frozen export moved to now · sample parts marked SAMPLE</p>
+      <p><a href="#/data">Data notes</a></p>
+    </div>
+  </footer>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <script>
+    // Opened as a file: scripts and the data API need the local service, so say so instead of looking broken.
+    if (location.protocol === "file:") {
+      document.getElementById("main").innerHTML =
+        '<div class="page"><header class="page-head"><div class="page-head-grid">'
+        + '<h1 class="page-title">Start the local service</h1></div></header>'
+        + '<p class="empty">This page was opened as a file. The console is a small Node service, so its scripts and data cannot load from <code>file://</code>.<br>'
+        + 'Run <code>node server.js --port 8788</code> in <code>sia-concept/</code>, then open <a class="inline-link" href="http://127.0.0.1:8788/">http://127.0.0.1:8788/</a>.</p></div>';
+    }
+  </script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

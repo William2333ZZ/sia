@@ -1,0 +1,7308 @@
+{
+ "source": "sia-console/design/live-example.json",
+ "cut": "2026-12-10T11:47:30+08:00",
+ "window": {
+  "start": "2026-12-10T09:39:17+08:00",
+  "end": "2026-12-10T11:47:30+08:00",
+  "minutes": 128
+ },
+ "agencies": [
+  "sia",
+  "console"
+ ],
+ "version": {
+  "current": 196,
+  "today": 5
+ },
+ "run_stats": {
+  "total": 287,
+  "active": 4
+ },
+ "capacity": [
+  {
+   "harness": "claude-code",
+   "percent": 55,
+   "window_days": 7,
+   "resets_at": "2026-12-12T22:00+08:00"
+  }
+ ],
+ "paused": [
+  "picking"
+ ],
+ "seats": [
+  {
+   "id": 1,
+   "name": "1 号 Claude Code",
+   "harness": "claude-code",
+   "machine": "local",
+   "agency": "sia",
+   "models": {
+    "implementer": "claude-sonnet-5-5",
+    "reviewer": "claude-opus-5-5"
+   },
+   "segments": [
+    {
+     "run": "a-0237",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:40:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:43:38+08:00",
+     "end": "2026-12-10T09:47:28+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:47:28+08:00",
+     "end": "2026-12-10T09:49:51+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:49:51+08:00",
+     "end": "2026-12-10T09:50:01+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:50:01+08:00",
+     "end": "2026-12-10T09:50:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T09:50:44+08:00",
+     "end": "2026-12-10T09:51:55+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:51:55+08:00",
+     "end": "2026-12-10T09:53:05+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:53:05+08:00",
+     "end": "2026-12-10T09:55:57+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:55:57+08:00",
+     "end": "2026-12-10T09:56:11+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:56:11+08:00",
+     "end": "2026-12-10T09:57:27+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:57:06+08:00",
+     "end": "2026-12-10T10:00:29+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T09:57:27+08:00",
+     "end": "2026-12-10T09:58:19+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:58:19+08:00",
+     "end": "2026-12-10T09:58:51+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:58:51+08:00",
+     "end": "2026-12-10T10:00:28+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:00:28+08:00",
+     "end": "2026-12-10T10:00:41+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:00:29+08:00",
+     "end": "2026-12-10T10:02:41+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0239",
+     "item": 491,
+     "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:00:41+08:00",
+     "end": "2026-12-10T10:01:00+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:02:41+08:00",
+     "end": "2026-12-10T10:02:53+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:02:53+08:00",
+     "end": "2026-12-10T10:03:27+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:03:27+08:00",
+     "end": "2026-12-10T10:04:03+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "wait",
+     "start": "2026-12-10T10:04:03+08:00",
+     "end": "2026-12-10T10:04:12+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:04:27+08:00",
+     "end": "2026-12-10T10:04:52+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:04:52+08:00",
+     "end": "2026-12-10T10:05:14+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:05:14+08:00",
+     "end": "2026-12-10T10:05:25+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:05:25+08:00",
+     "end": "2026-12-10T10:05:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:05:44+08:00",
+     "end": "2026-12-10T10:06:38+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:06:38+08:00",
+     "end": "2026-12-10T10:06:45+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0243",
+     "item": 499,
+     "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:06:45+08:00",
+     "end": "2026-12-10T10:06:58+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:07:24+08:00",
+     "end": "2026-12-10T10:08:13+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:08:13+08:00",
+     "end": "2026-12-10T10:09:22+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:09:22+08:00",
+     "end": "2026-12-10T10:09:30+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:09:30+08:00",
+     "end": "2026-12-10T10:09:37+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:09:37+08:00",
+     "end": "2026-12-10T10:10:12+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:10:12+08:00",
+     "end": "2026-12-10T10:10:34+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:10:34+08:00",
+     "end": "2026-12-10T10:10:55+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:10:55+08:00",
+     "end": "2026-12-10T10:12:01+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:12:01+08:00",
+     "end": "2026-12-10T10:12:08+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0246",
+     "item": 506,
+     "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:12:08+08:00",
+     "end": "2026-12-10T10:12:23+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0247",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:15:57+08:00",
+     "end": "2026-12-10T10:18:49+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0248",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:18:56+08:00",
+     "end": "2026-12-10T10:21:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0251",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:21:23+08:00",
+     "end": "2026-12-10T10:23:39+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0252",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:23:46+08:00",
+     "end": "2026-12-10T10:25:00+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:25:06+08:00",
+     "end": "2026-12-10T10:26:18+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:26:18+08:00",
+     "end": "2026-12-10T10:27:54+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:27:54+08:00",
+     "end": "2026-12-10T10:28:03+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:28:03+08:00",
+     "end": "2026-12-10T10:28:12+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:28:12+08:00",
+     "end": "2026-12-10T10:28:39+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:28:39+08:00",
+     "end": "2026-12-10T10:28:56+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:28:56+08:00",
+     "end": "2026-12-10T10:29:17+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:29:17+08:00",
+     "end": "2026-12-10T10:30:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:30:15+08:00",
+     "end": "2026-12-10T10:30:22+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0253",
+     "item": 515,
+     "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:30:22+08:00",
+     "end": "2026-12-10T10:30:38+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0255",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:30:57+08:00",
+     "end": "2026-12-10T10:34:20+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0257",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:34:25+08:00",
+     "end": "2026-12-10T10:36:35+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0261",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:36:42+08:00",
+     "end": "2026-12-10T10:38:27+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0264",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:52:04+08:00",
+     "end": "2026-12-10T10:55:12+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0265",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:55:14+08:00",
+     "end": "2026-12-10T10:56:47+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0268",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:56:50+08:00",
+     "end": "2026-12-10T10:59:35+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0269",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:59:42+08:00",
+     "end": "2026-12-10T11:01:32+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0271",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T11:01:42+08:00",
+     "end": "2026-12-10T11:04:47+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:06:27+08:00",
+     "end": "2026-12-10T11:10:37+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:10:37+08:00",
+     "end": "2026-12-10T11:12:54+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:12:54+08:00",
+     "end": "2026-12-10T11:13:07+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:13:07+08:00",
+     "end": "2026-12-10T11:13:28+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T11:13:28+08:00",
+     "end": "2026-12-10T11:17:08+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:17:08+08:00",
+     "end": "2026-12-10T11:18:12+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:18:12+08:00",
+     "end": "2026-12-10T11:18:43+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:18:43+08:00",
+     "end": "2026-12-10T11:20:57+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:20:57+08:00",
+     "end": "2026-12-10T11:21:08+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0273",
+     "item": 535,
+     "title": "在 sia/definitions/default.roles.json 里把…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:21:08+08:00",
+     "end": "2026-12-10T11:21:31+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:21:36+08:00",
+     "end": "2026-12-10T11:24:35+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:24:35+08:00",
+     "end": "2026-12-10T11:27:20+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:27:20+08:00",
+     "end": "2026-12-10T11:27:29+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:27:29+08:00",
+     "end": "2026-12-10T11:28:01+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T11:28:01+08:00",
+     "end": "2026-12-10T11:30:16+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:30:16+08:00",
+     "end": "2026-12-10T11:31:19+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:31:19+08:00",
+     "end": "2026-12-10T11:31:46+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:31:46+08:00",
+     "end": "2026-12-10T11:33:33+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:33:33+08:00",
+     "end": "2026-12-10T11:33:46+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0280",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:33:46+08:00",
+     "end": "2026-12-10T11:34:01+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:39:08+08:00",
+     "end": "2026-12-10T11:39:40+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:39:40+08:00",
+     "end": "2026-12-10T11:41:36+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:41:36+08:00",
+     "end": "2026-12-10T11:43:10+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:43:10+08:00",
+     "end": "2026-12-10T11:44:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:44:44+08:00",
+     "end": "2026-12-10T11:44:52+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:44:52+08:00",
+     "end": "2026-12-10T11:45:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:45:44+08:00",
+     "end": "2026-12-10T11:46:25+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "wait",
+     "start": "2026-12-10T11:46:25+08:00",
+     "end": "2026-12-10T11:46:35+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:46:49+08:00",
+     "end": "2026-12-10T11:46:56+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0281",
+     "item": 545,
+     "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T11:46:56+08:00",
+     "end": null,
+     "live": true
+    }
+   ],
+   "state": "busy",
+   "current": {
+    "item": 545,
+    "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+    "station": "land",
+    "model": "claude-sonnet-5-5",
+    "last_line": ""
+   }
+  },
+  {
+   "id": 2,
+   "name": "2 号 Claude Code",
+   "harness": "claude-code",
+   "machine": "local",
+   "agency": "sia",
+   "models": {
+    "implementer": "claude-sonnet-5-5",
+    "reviewer": "claude-opus-5-5"
+   },
+   "segments": [
+    {
+     "run": "a-0235",
+     "item": 487,
+     "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:40:33+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0235",
+     "item": 487,
+     "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:40:33+08:00",
+     "end": "2026-12-10T09:42:05+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0235",
+     "item": 487,
+     "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:42:05+08:00",
+     "end": "2026-12-10T09:42:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0235",
+     "item": 487,
+     "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:42:15+08:00",
+     "end": "2026-12-10T09:43:07+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0235",
+     "item": 487,
+     "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T09:43:07+08:00",
+     "end": "2026-12-10T09:43:56+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0235",
+     "item": 487,
+     "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:43:56+08:00",
+     "end": "2026-12-10T09:44:21+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0235",
+     "item": 487,
+     "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:44:21+08:00",
+     "end": "2026-12-10T09:46:09+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0235",
+     "item": 487,
+     "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:46:09+08:00",
+     "end": "2026-12-10T09:46:17+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0235",
+     "item": 487,
+     "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:46:17+08:00",
+     "end": "2026-12-10T09:46:25+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:51:00+08:00",
+     "end": "2026-12-10T09:59:17+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:59:17+08:00",
+     "end": "2026-12-10T10:02:32+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:02:32+08:00",
+     "end": "2026-12-10T10:02:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:02:44+08:00",
+     "end": "2026-12-10T10:03:59+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:03:59+08:00",
+     "end": "2026-12-10T10:05:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:05:15+08:00",
+     "end": "2026-12-10T10:06:00+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:06:00+08:00",
+     "end": "2026-12-10T10:10:06+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:10:06+08:00",
+     "end": "2026-12-10T10:10:14+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:10:14+08:00",
+     "end": "2026-12-10T10:10:59+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:10:59+08:00",
+     "end": "2026-12-10T10:12:57+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:12:57+08:00",
+     "end": "2026-12-10T10:13:22+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:13:22+08:00",
+     "end": "2026-12-10T10:13:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:13:44+08:00",
+     "end": "2026-12-10T10:14:57+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:14:57+08:00",
+     "end": "2026-12-10T10:15:05+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0240",
+     "item": 497,
+     "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:15:05+08:00",
+     "end": "2026-12-10T10:15:22+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0249",
+     "item": 462,
+     "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:19:50+08:00",
+     "end": "2026-12-10T10:20:50+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0249",
+     "item": 462,
+     "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:20:50+08:00",
+     "end": "2026-12-10T10:21:56+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0249",
+     "item": 462,
+     "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:21:56+08:00",
+     "end": "2026-12-10T10:22:03+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0249",
+     "item": 462,
+     "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:22:03+08:00",
+     "end": "2026-12-10T10:22:34+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0249",
+     "item": 462,
+     "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:22:34+08:00",
+     "end": "2026-12-10T10:22:55+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0249",
+     "item": 462,
+     "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:22:55+08:00",
+     "end": "2026-12-10T10:23:17+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0249",
+     "item": 462,
+     "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:23:17+08:00",
+     "end": "2026-12-10T10:24:28+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0249",
+     "item": 462,
+     "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:24:28+08:00",
+     "end": "2026-12-10T10:24:36+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0249",
+     "item": 462,
+     "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:24:36+08:00",
+     "end": "2026-12-10T10:24:51+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0254",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T10:28:34+08:00",
+     "end": "2026-12-10T10:30:51+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:32:20+08:00",
+     "end": "2026-12-10T10:36:00+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:36:00+08:00",
+     "end": "2026-12-10T10:38:07+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:38:07+08:00",
+     "end": "2026-12-10T10:38:54+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:38:54+08:00",
+     "end": "2026-12-10T10:40:32+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:40:32+08:00",
+     "end": "2026-12-10T10:40:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:40:44+08:00",
+     "end": "2026-12-10T10:41:52+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:41:52+08:00",
+     "end": "2026-12-10T10:49:09+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:49:09+08:00",
+     "end": "2026-12-10T10:49:37+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:49:37+08:00",
+     "end": "2026-12-10T10:49:59+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:49:59+08:00",
+     "end": "2026-12-10T10:51:16+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:51:16+08:00",
+     "end": "2026-12-10T10:51:24+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0256",
+     "item": 518,
+     "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:51:24+08:00",
+     "end": "2026-12-10T10:51:36+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:56:41+08:00",
+     "end": "2026-12-10T10:58:46+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:58:46+08:00",
+     "end": "2026-12-10T11:00:14+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:00:14+08:00",
+     "end": "2026-12-10T11:00:26+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:00:26+08:00",
+     "end": "2026-12-10T11:01:03+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T11:01:03+08:00",
+     "end": "2026-12-10T11:03:34+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:03:34+08:00",
+     "end": "2026-12-10T11:04:11+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:04:11+08:00",
+     "end": "2026-12-10T11:04:37+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:04:37+08:00",
+     "end": "2026-12-10T11:06:01+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:06:01+08:00",
+     "end": "2026-12-10T11:06:12+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0266",
+     "item": 529,
+     "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:06:12+08:00",
+     "end": "2026-12-10T11:06:23+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:06:34+08:00",
+     "end": "2026-12-10T11:08:40+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "wait",
+     "start": "2026-12-10T11:08:40+08:00",
+     "end": "2026-12-10T11:09:14+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:09:23+08:00",
+     "end": "2026-12-10T11:10:37+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:10:37+08:00",
+     "end": "2026-12-10T11:12:23+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:12:23+08:00",
+     "end": "2026-12-10T11:12:36+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:12:36+08:00",
+     "end": "2026-12-10T11:14:03+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T11:14:03+08:00",
+     "end": "2026-12-10T11:22:23+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:22:23+08:00",
+     "end": "2026-12-10T11:23:42+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:23:42+08:00",
+     "end": "2026-12-10T11:24:13+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:24:13+08:00",
+     "end": "2026-12-10T11:25:52+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:25:52+08:00",
+     "end": "2026-12-10T11:26:01+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0274",
+     "item": 536,
+     "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:26:01+08:00",
+     "end": "2026-12-10T11:26:19+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0282",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T11:39:13+08:00",
+     "end": "2026-12-10T11:41:31+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0283",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T11:41:44+08:00",
+     "end": "2026-12-10T11:43:47+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0285",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T11:43:59+08:00",
+     "end": "2026-12-10T11:45:28+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0287",
+     "item": 541,
+     "title": "[console] 第一单：零依赖骨架、设计变量和总览页",
+     "agency": "console",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:45:43+08:00",
+     "end": null,
+     "live": true
+    }
+   ],
+   "state": "busy",
+   "current": {
+    "item": 541,
+    "title": "[console] 第一单：零依赖骨架、设计变量和总览页",
+    "station": "implement",
+    "model": "claude-sonnet-5-5",
+    "last_line": ""
+   }
+  },
+  {
+   "id": 3,
+   "name": "3 号 Claude Code",
+   "harness": "claude-code",
+   "machine": "local",
+   "agency": "sia",
+   "models": {
+    "implementer": "claude-sonnet-5-5",
+    "reviewer": "claude-opus-5-5"
+   },
+   "segments": [
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:41:06+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:41:06+08:00",
+     "end": "2026-12-10T09:44:40+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:44:40+08:00",
+     "end": "2026-12-10T09:44:52+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:44:52+08:00",
+     "end": "2026-12-10T09:47:00+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T09:47:00+08:00",
+     "end": "2026-12-10T09:49:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T09:49:15+08:00",
+     "end": "2026-12-10T09:49:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:49:44+08:00",
+     "end": "2026-12-10T09:50:04+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:50:04+08:00",
+     "end": "2026-12-10T09:51:06+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:51:06+08:00",
+     "end": "2026-12-10T09:51:13+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0236",
+     "item": 488,
+     "title": "改 docs/agents/decision-policy.md、docs/a…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:51:13+08:00",
+     "end": "2026-12-10T09:51:25+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0241",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T09:52:12+08:00",
+     "end": "2026-12-10T09:55:53+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0242",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T09:56:08+08:00",
+     "end": "2026-12-10T09:58:28+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:19:55+08:00",
+     "end": "2026-12-10T10:21:45+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:21:45+08:00",
+     "end": "2026-12-10T10:23:30+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:23:30+08:00",
+     "end": "2026-12-10T10:23:41+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:23:41+08:00",
+     "end": "2026-12-10T10:24:09+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:24:09+08:00",
+     "end": "2026-12-10T10:25:25+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:25:25+08:00",
+     "end": "2026-12-10T10:25:53+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:25:53+08:00",
+     "end": "2026-12-10T10:26:14+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:26:14+08:00",
+     "end": "2026-12-10T10:27:31+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:27:31+08:00",
+     "end": "2026-12-10T10:27:40+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0250",
+     "item": 513,
+     "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:27:40+08:00",
+     "end": "2026-12-10T10:27:54+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:35:57+08:00",
+     "end": "2026-12-10T10:37:09+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:37:09+08:00",
+     "end": "2026-12-10T10:38:28+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:38:28+08:00",
+     "end": "2026-12-10T10:38:39+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:38:39+08:00",
+     "end": "2026-12-10T10:38:50+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:38:50+08:00",
+     "end": "2026-12-10T10:41:03+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:41:03+08:00",
+     "end": "2026-12-10T10:41:48+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:41:48+08:00",
+     "end": "2026-12-10T10:42:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:42:15+08:00",
+     "end": "2026-12-10T10:43:54+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:43:54+08:00",
+     "end": "2026-12-10T10:44:04+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0258",
+     "item": 519,
+     "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:44:04+08:00",
+     "end": "2026-12-10T10:44:22+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0267",
+     "item": 530,
+     "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:56:45+08:00",
+     "end": "2026-12-10T10:58:17+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0267",
+     "item": 530,
+     "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:58:17+08:00",
+     "end": "2026-12-10T10:59:27+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0267",
+     "item": 530,
+     "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:59:27+08:00",
+     "end": "2026-12-10T10:59:37+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0267",
+     "item": 530,
+     "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:59:37+08:00",
+     "end": "2026-12-10T11:00:14+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0267",
+     "item": 530,
+     "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:00:14+08:00",
+     "end": "2026-12-10T11:00:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0267",
+     "item": 530,
+     "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:00:44+08:00",
+     "end": "2026-12-10T11:01:07+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0267",
+     "item": 530,
+     "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:01:07+08:00",
+     "end": "2026-12-10T11:02:33+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0267",
+     "item": 530,
+     "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:02:33+08:00",
+     "end": "2026-12-10T11:02:41+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0267",
+     "item": 530,
+     "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:02:41+08:00",
+     "end": "2026-12-10T11:02:56+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0275",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T11:06:42+08:00",
+     "end": "2026-12-10T11:08:21+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:09:41+08:00",
+     "end": "2026-12-10T11:14:23+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:14:23+08:00",
+     "end": "2026-12-10T11:17:32+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:17:32+08:00",
+     "end": "2026-12-10T11:17:46+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:17:46+08:00",
+     "end": "2026-12-10T11:18:34+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:18:34+08:00",
+     "end": "2026-12-10T11:19:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "wait",
+     "start": "2026-12-10T11:19:15+08:00",
+     "end": "2026-12-10T11:19:33+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:19:53+08:00",
+     "end": "2026-12-10T11:20:23+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:20:23+08:00",
+     "end": "2026-12-10T11:20:52+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "wait",
+     "start": "2026-12-10T11:20:52+08:00",
+     "end": "2026-12-10T11:21:49+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:21:08+08:00",
+     "end": "2026-12-10T11:24:26+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:22:09+08:00",
+     "end": "2026-12-10T11:22:50+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T11:22:50+08:00",
+     "end": "2026-12-10T11:27:03+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:24:26+08:00",
+     "end": "2026-12-10T11:26:09+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:26:09+08:00",
+     "end": "2026-12-10T11:26:20+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:26:20+08:00",
+     "end": "2026-12-10T11:26:34+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T11:26:34+08:00",
+     "end": "2026-12-10T11:27:21+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:27:03+08:00",
+     "end": "2026-12-10T11:28:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:27:21+08:00",
+     "end": "2026-12-10T11:27:42+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:27:42+08:00",
+     "end": "2026-12-10T11:28:06+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:28:06+08:00",
+     "end": "2026-12-10T11:29:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:28:15+08:00",
+     "end": "2026-12-10T11:30:30+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:29:15+08:00",
+     "end": "2026-12-10T11:29:21+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0279",
+     "item": 546,
+     "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:29:21+08:00",
+     "end": "2026-12-10T11:29:36+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:30:30+08:00",
+     "end": "2026-12-10T11:30:43+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:30:43+08:00",
+     "end": "2026-12-10T11:31:52+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:31:52+08:00",
+     "end": "2026-12-10T11:32:13+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "wait",
+     "start": "2026-12-10T11:32:13+08:00",
+     "end": "2026-12-10T11:33:11+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:33:23+08:00",
+     "end": "2026-12-10T11:34:55+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:34:55+08:00",
+     "end": "2026-12-10T11:36:09+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:36:09+08:00",
+     "end": "2026-12-10T11:36:35+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:36:35+08:00",
+     "end": "2026-12-10T11:38:20+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:38:20+08:00",
+     "end": "2026-12-10T11:38:33+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0276",
+     "item": 539,
+     "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:38:33+08:00",
+     "end": "2026-12-10T11:38:52+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0284",
+     "item": 552,
+     "title": "修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:42:05+08:00",
+     "end": "2026-12-10T11:43:38+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0284",
+     "item": 552,
+     "title": "修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:43:38+08:00",
+     "end": "2026-12-10T11:45:47+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0284",
+     "item": 552,
+     "title": "修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:45:47+08:00",
+     "end": "2026-12-10T11:45:55+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0284",
+     "item": 552,
+     "title": "修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:45:55+08:00",
+     "end": "2026-12-10T11:46:26+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0284",
+     "item": 552,
+     "title": "修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:46:26+08:00",
+     "end": "2026-12-10T11:47:16+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0284",
+     "item": 552,
+     "title": "修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:47:16+08:00",
+     "end": null,
+     "live": true
+    }
+   ],
+   "state": "busy",
+   "current": {
+    "item": 552,
+    "title": "修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+    "station": "implement",
+    "model": "claude-sonnet-5-5",
+    "last_line": ""
+   }
+  },
+  {
+   "id": 4,
+   "name": "4 号 Claude Code",
+   "harness": "claude-code",
+   "machine": "local",
+   "agency": "sia",
+   "models": {
+    "implementer": "claude-sonnet-5-5",
+    "reviewer": "claude-opus-5-5"
+   },
+   "segments": [
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:41:03+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:41:03+08:00",
+     "end": "2026-12-10T09:43:24+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:43:24+08:00",
+     "end": "2026-12-10T09:43:36+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:43:36+08:00",
+     "end": "2026-12-10T09:44:12+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T09:44:12+08:00",
+     "end": "2026-12-10T09:46:26+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T09:46:26+08:00",
+     "end": "2026-12-10T09:46:51+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:46:51+08:00",
+     "end": "2026-12-10T09:47:14+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:47:14+08:00",
+     "end": "2026-12-10T09:48:19+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:48:19+08:00",
+     "end": "2026-12-10T09:48:27+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0238",
+     "item": 489,
+     "title": "改 sia/definition.py（只改 _parse_node、coll…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:48:27+08:00",
+     "end": "2026-12-10T09:48:41+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0244",
+     "item": 500,
+     "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:57:18+08:00",
+     "end": "2026-12-10T09:59:20+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0244",
+     "item": 500,
+     "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:59:20+08:00",
+     "end": "2026-12-10T10:01:33+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0244",
+     "item": 500,
+     "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:01:33+08:00",
+     "end": "2026-12-10T10:01:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0244",
+     "item": 500,
+     "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:01:44+08:00",
+     "end": "2026-12-10T10:03:16+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0244",
+     "item": 500,
+     "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:03:16+08:00",
+     "end": "2026-12-10T10:03:33+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0244",
+     "item": 500,
+     "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:03:33+08:00",
+     "end": "2026-12-10T10:03:55+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0244",
+     "item": 500,
+     "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:03:55+08:00",
+     "end": "2026-12-10T10:04:59+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0244",
+     "item": 500,
+     "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:04:59+08:00",
+     "end": "2026-12-10T10:05:06+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0244",
+     "item": 500,
+     "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:05:06+08:00",
+     "end": "2026-12-10T10:05:13+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:36:00+08:00",
+     "end": "2026-12-10T10:37:06+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:37:06+08:00",
+     "end": "2026-12-10T10:38:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:38:15+08:00",
+     "end": "2026-12-10T10:38:25+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:38:25+08:00",
+     "end": "2026-12-10T10:39:22+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:39:22+08:00",
+     "end": "2026-12-10T10:45:06+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:45:06+08:00",
+     "end": "2026-12-10T10:45:58+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:45:58+08:00",
+     "end": "2026-12-10T10:46:24+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:46:24+08:00",
+     "end": "2026-12-10T10:48:11+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:48:11+08:00",
+     "end": "2026-12-10T10:48:20+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0259",
+     "item": 520,
+     "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:48:20+08:00",
+     "end": "2026-12-10T10:48:35+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:01:04+08:00",
+     "end": "2026-12-10T11:03:38+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:03:38+08:00",
+     "end": "2026-12-10T11:07:48+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:07:48+08:00",
+     "end": "2026-12-10T11:08:02+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:08:02+08:00",
+     "end": "2026-12-10T11:08:42+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T11:08:42+08:00",
+     "end": "2026-12-10T11:11:54+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:11:54+08:00",
+     "end": "2026-12-10T11:13:04+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:13:04+08:00",
+     "end": "2026-12-10T11:13:40+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:13:40+08:00",
+     "end": "2026-12-10T11:15:47+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:15:47+08:00",
+     "end": "2026-12-10T11:15:58+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0270",
+     "item": 531,
+     "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:15:58+08:00",
+     "end": "2026-12-10T11:16:21+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0278",
+     "item": null,
+     "title": "选活",
+     "agency": "sia",
+     "category": "picking",
+     "station": "pick",
+     "start": "2026-12-10T11:16:42+08:00",
+     "end": "2026-12-10T11:19:39+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0286",
+     "item": 553,
+     "title": "修 #505 第 3 条和 #512 第 3 条里“只改文案、不碰 sia/w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:44:15+08:00",
+     "end": "2026-12-10T11:45:06+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0286",
+     "item": 553,
+     "title": "修 #505 第 3 条和 #512 第 3 条里“只改文案、不碰 sia/w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:45:06+08:00",
+     "end": "2026-12-10T11:46:24+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0286",
+     "item": 553,
+     "title": "修 #505 第 3 条和 #512 第 3 条里“只改文案、不碰 sia/w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:46:24+08:00",
+     "end": "2026-12-10T11:46:34+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0286",
+     "item": 553,
+     "title": "修 #505 第 3 条和 #512 第 3 条里“只改文案、不碰 sia/w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:46:34+08:00",
+     "end": "2026-12-10T11:46:46+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0286",
+     "item": 553,
+     "title": "修 #505 第 3 条和 #512 第 3 条里“只改文案、不碰 sia/w…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T11:46:46+08:00",
+     "end": null,
+     "live": true
+    }
+   ],
+   "state": "busy",
+   "current": {
+    "item": 553,
+    "title": "修 #505 第 3 条和 #512 第 3 条里“只改文案、不碰 sia/w…",
+    "station": "land",
+    "model": "claude-sonnet-5-5",
+    "last_line": ""
+   }
+  },
+  {
+   "id": 5,
+   "name": "5 号 Claude Code",
+   "harness": "claude-code",
+   "machine": "local",
+   "agency": "sia",
+   "models": {
+    "implementer": "claude-sonnet-5-5",
+    "reviewer": "claude-opus-5-5"
+   },
+   "segments": [
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T09:57:28+08:00",
+     "end": "2026-12-10T10:01:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:01:15+08:00",
+     "end": "2026-12-10T10:03:19+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:03:19+08:00",
+     "end": "2026-12-10T10:03:26+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:03:26+08:00",
+     "end": "2026-12-10T10:04:02+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:04:02+08:00",
+     "end": "2026-12-10T10:04:25+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "wait",
+     "start": "2026-12-10T10:04:25+08:00",
+     "end": "2026-12-10T10:04:35+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:04:43+08:00",
+     "end": "2026-12-10T10:06:06+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:06:06+08:00",
+     "end": "2026-12-10T10:07:28+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:07:28+08:00",
+     "end": "2026-12-10T10:07:45+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:07:45+08:00",
+     "end": "2026-12-10T10:08:07+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:08:07+08:00",
+     "end": "2026-12-10T10:09:10+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:09:10+08:00",
+     "end": "2026-12-10T10:09:17+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0245",
+     "item": 501,
+     "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:09:17+08:00",
+     "end": "2026-12-10T10:09:30+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0260",
+     "item": 521,
+     "title": "修 #507：只在 sia/tests/test_definition.py …",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:36:03+08:00",
+     "end": "2026-12-10T10:36:56+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0260",
+     "item": 521,
+     "title": "修 #507：只在 sia/tests/test_definition.py …",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:36:56+08:00",
+     "end": "2026-12-10T10:38:14+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0260",
+     "item": 521,
+     "title": "修 #507：只在 sia/tests/test_definition.py …",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:38:14+08:00",
+     "end": "2026-12-10T10:38:23+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0260",
+     "item": 521,
+     "title": "修 #507：只在 sia/tests/test_definition.py …",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:38:23+08:00",
+     "end": "2026-12-10T10:38:38+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0260",
+     "item": 521,
+     "title": "修 #507：只在 sia/tests/test_definition.py …",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:38:38+08:00",
+     "end": "2026-12-10T10:39:10+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0260",
+     "item": 521,
+     "title": "修 #507：只在 sia/tests/test_definition.py …",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:39:10+08:00",
+     "end": "2026-12-10T10:39:35+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0260",
+     "item": 521,
+     "title": "修 #507：只在 sia/tests/test_definition.py …",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:39:35+08:00",
+     "end": "2026-12-10T10:40:44+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0260",
+     "item": 521,
+     "title": "修 #507：只在 sia/tests/test_definition.py …",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:40:44+08:00",
+     "end": "2026-12-10T10:40:53+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0260",
+     "item": 521,
+     "title": "修 #507：只在 sia/tests/test_definition.py …",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:40:53+08:00",
+     "end": "2026-12-10T10:41:01+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:02:01+08:00",
+     "end": "2026-12-10T11:02:48+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "wait",
+     "start": "2026-12-10T11:02:48+08:00",
+     "end": "2026-12-10T11:03:05+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:03:12+08:00",
+     "end": "2026-12-10T11:04:04+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:04:04+08:00",
+     "end": "2026-12-10T11:05:46+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:05:46+08:00",
+     "end": "2026-12-10T11:05:56+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:05:56+08:00",
+     "end": "2026-12-10T11:07:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T11:07:15+08:00",
+     "end": "2026-12-10T11:08:21+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:08:21+08:00",
+     "end": "2026-12-10T11:08:48+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:08:48+08:00",
+     "end": "2026-12-10T11:10:37+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:10:37+08:00",
+     "end": "2026-12-10T11:10:48+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0272",
+     "item": 534,
+     "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:10:48+08:00",
+     "end": "2026-12-10T11:11:07+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0277",
+     "item": 541,
+     "title": "[console] 第一单：零依赖骨架、设计变量和总览页",
+     "agency": "console",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:13:02+08:00",
+     "end": "2026-12-10T11:16:29+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0277",
+     "item": 541,
+     "title": "[console] 第一单：零依赖骨架、设计变量和总览页",
+     "agency": "console",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:16:29+08:00",
+     "end": "2026-12-10T11:20:07+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0277",
+     "item": 541,
+     "title": "[console] 第一单：零依赖骨架、设计变量和总览页",
+     "agency": "console",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T11:20:07+08:00",
+     "end": "2026-12-10T11:20:20+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0277",
+     "item": 541,
+     "title": "[console] 第一单：零依赖骨架、设计变量和总览页",
+     "agency": "console",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T11:20:20+08:00",
+     "end": "2026-12-10T11:22:01+08:00",
+     "live": false
+    }
+   ],
+   "state": "idle",
+   "current": null,
+   "last_end": "2026-12-10T11:22:01+08:00"
+  },
+  {
+   "id": 6,
+   "name": "6 号 Claude Code",
+   "harness": "claude-code",
+   "machine": "local",
+   "agency": "sia",
+   "models": {
+    "implementer": "claude-sonnet-5-5",
+    "reviewer": "claude-opus-5-5"
+   },
+   "segments": [
+    {
+     "run": "a-0232",
+     "item": 484,
+     "title": "改 sia/workflow.py 和 sia/tests/test_work…",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:39:18+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:38:00+08:00",
+     "end": "2026-12-10T10:38:53+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:38:53+08:00",
+     "end": "2026-12-10T10:40:14+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:40:14+08:00",
+     "end": "2026-12-10T10:40:54+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:40:54+08:00",
+     "end": "2026-12-10T10:42:25+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:42:25+08:00",
+     "end": "2026-12-10T10:42:36+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:42:36+08:00",
+     "end": "2026-12-10T10:43:15+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "land",
+     "start": "2026-12-10T10:43:15+08:00",
+     "end": "2026-12-10T10:52:11+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "check",
+     "start": "2026-12-10T10:52:11+08:00",
+     "end": "2026-12-10T10:52:42+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:52:42+08:00",
+     "end": "2026-12-10T10:53:07+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:53:07+08:00",
+     "end": "2026-12-10T10:54:20+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:54:20+08:00",
+     "end": "2026-12-10T10:54:27+08:00",
+     "live": false
+    },
+    {
+     "run": "a-0262",
+     "item": 326,
+     "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+     "agency": "sia",
+     "category": "line",
+     "station": "review",
+     "start": "2026-12-10T10:54:27+08:00",
+     "end": "2026-12-10T10:54:42+08:00",
+     "live": false
+    }
+   ],
+   "state": "idle",
+   "current": null,
+   "last_end": "2026-12-10T10:54:42+08:00"
+  },
+  {
+   "id": 7,
+   "name": "7 号 Codex",
+   "harness": "codex",
+   "machine": "local",
+   "agency": "sia",
+   "models": {
+    "implementer": "gpt-6.2-astra",
+    "reviewer": "gpt-6.2-sol"
+   },
+   "segments": [
+    {
+     "run": "a-0263",
+     "item": 522,
+     "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+     "agency": "sia",
+     "category": "line",
+     "station": "implement",
+     "start": "2026-12-10T10:38:05+08:00",
+     "end": "2026-12-10T10:38:46+08:00",
+     "live": false
+    }
+   ],
+   "state": "idle",
+   "current": null,
+   "last_end": "2026-12-10T10:38:46+08:00"
+  },
+  {
+   "id": 8,
+   "name": "8 号 Codex",
+   "harness": "codex",
+   "machine": "local",
+   "agency": "sia",
+   "models": {
+    "implementer": "gpt-6.2-astra",
+    "reviewer": "gpt-6.2-sol"
+   },
+   "segments": [],
+   "state": "idle",
+   "current": null,
+   "last_end": null
+  }
+ ],
+ "runs": [
+  {
+   "id": "a-0237",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "failed",
+   "started": "2026-12-10T09:39:17+08:00",
+   "ended": "2026-12-10T09:40:15+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:40:15+08:00"
+    }
+   ],
+   "result": "没做成：没有可选的活",
+   "link": null
+  },
+  {
+   "id": "a-0235",
+   "item": 487,
+   "ref": null,
+   "title": "按决定方对 #395 的答复，改 docs/agents/picking-wo…",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T09:39:17+08:00",
+   "ended": "2026-12-10T09:46:25+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:40:33+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:40:33+08:00",
+     "end": "2026-12-10T09:42:05+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:42:05+08:00",
+     "end": "2026-12-10T09:42:15+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:42:15+08:00",
+     "end": "2026-12-10T09:43:07+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T09:43:07+08:00",
+     "end": "2026-12-10T09:43:56+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:43:56+08:00",
+     "end": "2026-12-10T09:44:21+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:44:21+08:00",
+     "end": "2026-12-10T09:46:09+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:46:09+08:00",
+     "end": "2026-12-10T09:46:17+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:46:17+08:00",
+     "end": "2026-12-10T09:46:25+08:00"
+    }
+   ],
+   "result": "做完：docs/agents/picking-work.md 已按答复改好",
+   "link": "https://github.com/William2333ZZ/sia/pull/487"
+  },
+  {
+   "id": "a-0236",
+   "item": 488,
+   "ref": null,
+   "title": "改 docs/agents/decision-policy.md、docs/a…",
+   "agency": "sia",
+   "seat": 3,
+   "state": "succeeded",
+   "started": "2026-12-10T09:39:17+08:00",
+   "ended": "2026-12-10T09:51:25+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:41:06+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:41:06+08:00",
+     "end": "2026-12-10T09:44:40+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:44:40+08:00",
+     "end": "2026-12-10T09:44:52+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:44:52+08:00",
+     "end": "2026-12-10T09:47:00+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T09:47:00+08:00",
+     "end": "2026-12-10T09:49:15+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T09:49:15+08:00",
+     "end": "2026-12-10T09:49:44+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:49:44+08:00",
+     "end": "2026-12-10T09:50:04+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:50:04+08:00",
+     "end": "2026-12-10T09:51:06+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:51:06+08:00",
+     "end": "2026-12-10T09:51:13+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:51:13+08:00",
+     "end": "2026-12-10T09:51:25+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0238",
+   "item": 489,
+   "ref": null,
+   "title": "改 sia/definition.py（只改 _parse_node、coll…",
+   "agency": "sia",
+   "seat": 4,
+   "state": "succeeded",
+   "started": "2026-12-10T09:39:17+08:00",
+   "ended": "2026-12-10T09:48:41+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:41:03+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:41:03+08:00",
+     "end": "2026-12-10T09:43:24+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:43:24+08:00",
+     "end": "2026-12-10T09:43:36+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:43:36+08:00",
+     "end": "2026-12-10T09:44:12+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T09:44:12+08:00",
+     "end": "2026-12-10T09:46:26+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T09:46:26+08:00",
+     "end": "2026-12-10T09:46:51+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:46:51+08:00",
+     "end": "2026-12-10T09:47:14+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:47:14+08:00",
+     "end": "2026-12-10T09:48:19+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:48:19+08:00",
+     "end": "2026-12-10T09:48:27+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:48:27+08:00",
+     "end": "2026-12-10T09:48:41+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0232",
+   "item": 484,
+   "ref": null,
+   "title": "改 sia/workflow.py 和 sia/tests/test_work…",
+   "agency": "sia",
+   "seat": 6,
+   "state": "succeeded",
+   "started": "2026-12-10T09:39:17+08:00",
+   "ended": "2026-12-10T09:39:18+08:00",
+   "stations": [
+    {
+     "station": "review",
+     "start": "2026-12-10T09:39:17+08:00",
+     "end": "2026-12-10T09:39:18+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0239",
+   "item": 491,
+   "ref": null,
+   "title": "主线：工作项加优先级（p0/p1/p2），选活按优先级排、不许越过更高一档；分…",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T09:43:38+08:00",
+   "ended": "2026-12-10T10:01:00+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:43:38+08:00",
+     "end": "2026-12-10T09:47:28+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:47:28+08:00",
+     "end": "2026-12-10T09:49:51+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:49:51+08:00",
+     "end": "2026-12-10T09:50:01+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:50:01+08:00",
+     "end": "2026-12-10T09:50:44+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T09:50:44+08:00",
+     "end": "2026-12-10T09:51:55+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:51:55+08:00",
+     "end": "2026-12-10T09:53:05+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:53:05+08:00",
+     "end": "2026-12-10T09:55:57+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:55:57+08:00",
+     "end": "2026-12-10T09:56:11+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:56:11+08:00",
+     "end": "2026-12-10T09:57:27+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T09:57:27+08:00",
+     "end": "2026-12-10T09:58:19+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:58:19+08:00",
+     "end": "2026-12-10T09:58:51+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:58:51+08:00",
+     "end": "2026-12-10T10:00:28+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:00:28+08:00",
+     "end": "2026-12-10T10:00:41+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:00:41+08:00",
+     "end": "2026-12-10T10:01:00+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0240",
+   "item": 497,
+   "ref": null,
+   "title": "主线：软件开发 Line 的“给谁干活”做成可配置——SIA 自己是默认那一份…",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T09:51:00+08:00",
+   "ended": "2026-12-10T10:15:22+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:51:00+08:00",
+     "end": "2026-12-10T09:59:17+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:59:17+08:00",
+     "end": "2026-12-10T10:02:32+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:02:32+08:00",
+     "end": "2026-12-10T10:02:44+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:02:44+08:00",
+     "end": "2026-12-10T10:03:59+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:03:59+08:00",
+     "end": "2026-12-10T10:05:15+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:05:15+08:00",
+     "end": "2026-12-10T10:06:00+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:06:00+08:00",
+     "end": "2026-12-10T10:10:06+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:10:06+08:00",
+     "end": "2026-12-10T10:10:14+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:10:14+08:00",
+     "end": "2026-12-10T10:10:59+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:10:59+08:00",
+     "end": "2026-12-10T10:12:57+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:12:57+08:00",
+     "end": "2026-12-10T10:13:22+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:13:22+08:00",
+     "end": "2026-12-10T10:13:44+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:13:44+08:00",
+     "end": "2026-12-10T10:14:57+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:14:57+08:00",
+     "end": "2026-12-10T10:15:05+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:15:05+08:00",
+     "end": "2026-12-10T10:15:22+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0241",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 3,
+   "state": "succeeded",
+   "started": "2026-12-10T09:52:12+08:00",
+   "ended": "2026-12-10T09:55:53+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T09:52:12+08:00",
+     "end": "2026-12-10T09:55:53+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0242",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 3,
+   "state": "succeeded",
+   "started": "2026-12-10T09:56:08+08:00",
+   "ended": "2026-12-10T09:58:28+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T09:56:08+08:00",
+     "end": "2026-12-10T09:58:28+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0243",
+   "item": 499,
+   "ref": null,
+   "title": "改 sia/linedesign.py、sia/commands.py（lin…",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T09:57:06+08:00",
+   "ended": "2026-12-10T10:06:58+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:57:06+08:00",
+     "end": "2026-12-10T10:00:29+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:00:29+08:00",
+     "end": "2026-12-10T10:02:41+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:02:41+08:00",
+     "end": "2026-12-10T10:02:53+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:02:53+08:00",
+     "end": "2026-12-10T10:03:27+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:03:27+08:00",
+     "end": "2026-12-10T10:04:03+08:00"
+    },
+    {
+     "station": "wait",
+     "start": "2026-12-10T10:04:03+08:00",
+     "end": "2026-12-10T10:04:12+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:04:27+08:00",
+     "end": "2026-12-10T10:04:52+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:04:52+08:00",
+     "end": "2026-12-10T10:05:14+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:05:14+08:00",
+     "end": "2026-12-10T10:05:25+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:05:25+08:00",
+     "end": "2026-12-10T10:05:44+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:05:44+08:00",
+     "end": "2026-12-10T10:06:38+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:06:38+08:00",
+     "end": "2026-12-10T10:06:45+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:06:45+08:00",
+     "end": "2026-12-10T10:06:58+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0244",
+   "item": 500,
+   "ref": null,
+   "title": "按决定方在 #412 上的答复，改 docs/bootstrap-accept…",
+   "agency": "sia",
+   "seat": 4,
+   "state": "succeeded",
+   "started": "2026-12-10T09:57:18+08:00",
+   "ended": "2026-12-10T10:05:13+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:57:18+08:00",
+     "end": "2026-12-10T09:59:20+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T09:59:20+08:00",
+     "end": "2026-12-10T10:01:33+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:01:33+08:00",
+     "end": "2026-12-10T10:01:44+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:01:44+08:00",
+     "end": "2026-12-10T10:03:16+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:03:16+08:00",
+     "end": "2026-12-10T10:03:33+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:03:33+08:00",
+     "end": "2026-12-10T10:03:55+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:03:55+08:00",
+     "end": "2026-12-10T10:04:59+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:04:59+08:00",
+     "end": "2026-12-10T10:05:06+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:05:06+08:00",
+     "end": "2026-12-10T10:05:13+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0245",
+   "item": 501,
+   "ref": null,
+   "title": "改 sia/definition.py 的 collect（依赖坏节点的下游节…",
+   "agency": "sia",
+   "seat": 5,
+   "state": "succeeded",
+   "started": "2026-12-10T09:57:28+08:00",
+   "ended": "2026-12-10T10:09:30+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T09:57:28+08:00",
+     "end": "2026-12-10T10:01:15+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:01:15+08:00",
+     "end": "2026-12-10T10:03:19+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:03:19+08:00",
+     "end": "2026-12-10T10:03:26+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:03:26+08:00",
+     "end": "2026-12-10T10:04:02+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:04:02+08:00",
+     "end": "2026-12-10T10:04:25+08:00"
+    },
+    {
+     "station": "wait",
+     "start": "2026-12-10T10:04:25+08:00",
+     "end": "2026-12-10T10:04:35+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:04:43+08:00",
+     "end": "2026-12-10T10:06:06+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:06:06+08:00",
+     "end": "2026-12-10T10:07:28+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:07:28+08:00",
+     "end": "2026-12-10T10:07:45+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:07:45+08:00",
+     "end": "2026-12-10T10:08:07+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:08:07+08:00",
+     "end": "2026-12-10T10:09:10+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:09:10+08:00",
+     "end": "2026-12-10T10:09:17+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:09:17+08:00",
+     "end": "2026-12-10T10:09:30+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0246",
+   "item": 506,
+   "ref": null,
+   "title": "#499 后续：sia lines check 在真实入口下的说明还不完整",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:07:24+08:00",
+   "ended": "2026-12-10T10:12:23+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:07:24+08:00",
+     "end": "2026-12-10T10:08:13+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:08:13+08:00",
+     "end": "2026-12-10T10:09:22+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:09:22+08:00",
+     "end": "2026-12-10T10:09:30+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:09:30+08:00",
+     "end": "2026-12-10T10:09:37+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:09:37+08:00",
+     "end": "2026-12-10T10:10:12+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:10:12+08:00",
+     "end": "2026-12-10T10:10:34+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:10:34+08:00",
+     "end": "2026-12-10T10:10:55+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:10:55+08:00",
+     "end": "2026-12-10T10:12:01+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:12:01+08:00",
+     "end": "2026-12-10T10:12:08+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:12:08+08:00",
+     "end": "2026-12-10T10:12:23+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0247",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:15:57+08:00",
+   "ended": "2026-12-10T10:18:49+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:15:57+08:00",
+     "end": "2026-12-10T10:18:49+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0248",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:18:56+08:00",
+   "ended": "2026-12-10T10:21:15+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:18:56+08:00",
+     "end": "2026-12-10T10:21:15+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0249",
+   "item": 462,
+   "ref": null,
+   "title": "改 docs/agents/picking-work.md「递进来的五份材料」…",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T10:19:50+08:00",
+   "ended": "2026-12-10T10:24:51+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:19:50+08:00",
+     "end": "2026-12-10T10:20:50+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:20:50+08:00",
+     "end": "2026-12-10T10:21:56+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:21:56+08:00",
+     "end": "2026-12-10T10:22:03+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:22:03+08:00",
+     "end": "2026-12-10T10:22:34+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:22:34+08:00",
+     "end": "2026-12-10T10:22:55+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:22:55+08:00",
+     "end": "2026-12-10T10:23:17+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:23:17+08:00",
+     "end": "2026-12-10T10:24:28+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:24:28+08:00",
+     "end": "2026-12-10T10:24:36+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:24:36+08:00",
+     "end": "2026-12-10T10:24:51+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0250",
+   "item": 513,
+   "ref": null,
+   "title": "改 sia/workflow.py 及其测试（sia/tests/test_w…",
+   "agency": "sia",
+   "seat": 3,
+   "state": "succeeded",
+   "started": "2026-12-10T10:19:55+08:00",
+   "ended": "2026-12-10T10:27:54+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:19:55+08:00",
+     "end": "2026-12-10T10:21:45+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:21:45+08:00",
+     "end": "2026-12-10T10:23:30+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:23:30+08:00",
+     "end": "2026-12-10T10:23:41+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:23:41+08:00",
+     "end": "2026-12-10T10:24:09+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:24:09+08:00",
+     "end": "2026-12-10T10:25:25+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:25:25+08:00",
+     "end": "2026-12-10T10:25:53+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:25:53+08:00",
+     "end": "2026-12-10T10:26:14+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:26:14+08:00",
+     "end": "2026-12-10T10:27:31+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:27:31+08:00",
+     "end": "2026-12-10T10:27:40+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:27:40+08:00",
+     "end": "2026-12-10T10:27:54+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0251",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:21:23+08:00",
+   "ended": "2026-12-10T10:23:39+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:21:23+08:00",
+     "end": "2026-12-10T10:23:39+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0252",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:23:46+08:00",
+   "ended": "2026-12-10T10:25:00+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:23:46+08:00",
+     "end": "2026-12-10T10:25:00+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0253",
+   "item": 515,
+   "ref": null,
+   "title": "按决定方在 #449 上的答复，改 docs/agents/lessons.m…",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:25:06+08:00",
+   "ended": "2026-12-10T10:30:38+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:25:06+08:00",
+     "end": "2026-12-10T10:26:18+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:26:18+08:00",
+     "end": "2026-12-10T10:27:54+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:27:54+08:00",
+     "end": "2026-12-10T10:28:03+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:28:03+08:00",
+     "end": "2026-12-10T10:28:12+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:28:12+08:00",
+     "end": "2026-12-10T10:28:39+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:28:39+08:00",
+     "end": "2026-12-10T10:28:56+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:28:56+08:00",
+     "end": "2026-12-10T10:29:17+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:29:17+08:00",
+     "end": "2026-12-10T10:30:15+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:30:15+08:00",
+     "end": "2026-12-10T10:30:22+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:30:22+08:00",
+     "end": "2026-12-10T10:30:38+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0254",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T10:28:34+08:00",
+   "ended": "2026-12-10T10:30:51+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:28:34+08:00",
+     "end": "2026-12-10T10:30:51+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0255",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:30:57+08:00",
+   "ended": "2026-12-10T10:34:20+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:30:57+08:00",
+     "end": "2026-12-10T10:34:20+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0256",
+   "item": 518,
+   "ref": null,
+   "title": "按决定方在 #91 上的答复，改 sia/workflow.py、sia/de…",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T10:32:20+08:00",
+   "ended": "2026-12-10T10:51:36+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:32:20+08:00",
+     "end": "2026-12-10T10:36:00+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:36:00+08:00",
+     "end": "2026-12-10T10:38:07+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:38:07+08:00",
+     "end": "2026-12-10T10:38:54+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:38:54+08:00",
+     "end": "2026-12-10T10:40:32+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:40:32+08:00",
+     "end": "2026-12-10T10:40:44+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:40:44+08:00",
+     "end": "2026-12-10T10:41:52+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:41:52+08:00",
+     "end": "2026-12-10T10:49:09+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:49:09+08:00",
+     "end": "2026-12-10T10:49:37+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:49:37+08:00",
+     "end": "2026-12-10T10:49:59+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:49:59+08:00",
+     "end": "2026-12-10T10:51:16+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:51:16+08:00",
+     "end": "2026-12-10T10:51:24+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:51:24+08:00",
+     "end": "2026-12-10T10:51:36+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0257",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:34:25+08:00",
+   "ended": "2026-12-10T10:36:35+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:34:25+08:00",
+     "end": "2026-12-10T10:36:35+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0258",
+   "item": 519,
+   "ref": null,
+   "title": "改 docs/agents/picking-work.md 第 8 条第 7 …",
+   "agency": "sia",
+   "seat": 3,
+   "state": "succeeded",
+   "started": "2026-12-10T10:35:57+08:00",
+   "ended": "2026-12-10T10:44:22+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:35:57+08:00",
+     "end": "2026-12-10T10:37:09+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:37:09+08:00",
+     "end": "2026-12-10T10:38:28+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:38:28+08:00",
+     "end": "2026-12-10T10:38:39+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:38:39+08:00",
+     "end": "2026-12-10T10:38:50+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:38:50+08:00",
+     "end": "2026-12-10T10:41:03+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:41:03+08:00",
+     "end": "2026-12-10T10:41:48+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:41:48+08:00",
+     "end": "2026-12-10T10:42:15+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:42:15+08:00",
+     "end": "2026-12-10T10:43:54+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:43:54+08:00",
+     "end": "2026-12-10T10:44:04+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:44:04+08:00",
+     "end": "2026-12-10T10:44:22+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0259",
+   "item": 520,
+   "ref": null,
+   "title": "按决定方在 #467 上贴的内核答复，改 docs/research/work…",
+   "agency": "sia",
+   "seat": 4,
+   "state": "succeeded",
+   "started": "2026-12-10T10:36:00+08:00",
+   "ended": "2026-12-10T10:48:35+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:36:00+08:00",
+     "end": "2026-12-10T10:37:06+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:37:06+08:00",
+     "end": "2026-12-10T10:38:15+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:38:15+08:00",
+     "end": "2026-12-10T10:38:25+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:38:25+08:00",
+     "end": "2026-12-10T10:39:22+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:39:22+08:00",
+     "end": "2026-12-10T10:45:06+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:45:06+08:00",
+     "end": "2026-12-10T10:45:58+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:45:58+08:00",
+     "end": "2026-12-10T10:46:24+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:46:24+08:00",
+     "end": "2026-12-10T10:48:11+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:48:11+08:00",
+     "end": "2026-12-10T10:48:20+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:48:20+08:00",
+     "end": "2026-12-10T10:48:35+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0260",
+   "item": 521,
+   "ref": null,
+   "title": "修 #507：只在 sia/tests/test_definition.py …",
+   "agency": "sia",
+   "seat": 5,
+   "state": "succeeded",
+   "started": "2026-12-10T10:36:03+08:00",
+   "ended": "2026-12-10T10:41:01+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:36:03+08:00",
+     "end": "2026-12-10T10:36:56+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:36:56+08:00",
+     "end": "2026-12-10T10:38:14+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:38:14+08:00",
+     "end": "2026-12-10T10:38:23+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:38:23+08:00",
+     "end": "2026-12-10T10:38:38+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:38:38+08:00",
+     "end": "2026-12-10T10:39:10+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:39:10+08:00",
+     "end": "2026-12-10T10:39:35+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:39:35+08:00",
+     "end": "2026-12-10T10:40:44+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:40:44+08:00",
+     "end": "2026-12-10T10:40:53+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:40:53+08:00",
+     "end": "2026-12-10T10:41:01+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0261",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:36:42+08:00",
+   "ended": "2026-12-10T10:38:27+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:36:42+08:00",
+     "end": "2026-12-10T10:38:27+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0262",
+   "item": 326,
+   "ref": null,
+   "title": "lessons.md 加一条：退回理由里引用原数据作证据时，逐字照抄并注明出处",
+   "agency": "sia",
+   "seat": 6,
+   "state": "succeeded",
+   "started": "2026-12-10T10:38:00+08:00",
+   "ended": "2026-12-10T10:54:42+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:38:00+08:00",
+     "end": "2026-12-10T10:38:53+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:38:53+08:00",
+     "end": "2026-12-10T10:40:14+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:40:14+08:00",
+     "end": "2026-12-10T10:40:54+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:40:54+08:00",
+     "end": "2026-12-10T10:42:25+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:42:25+08:00",
+     "end": "2026-12-10T10:42:36+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:42:36+08:00",
+     "end": "2026-12-10T10:43:15+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T10:43:15+08:00",
+     "end": "2026-12-10T10:52:11+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T10:52:11+08:00",
+     "end": "2026-12-10T10:52:42+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:52:42+08:00",
+     "end": "2026-12-10T10:53:07+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:53:07+08:00",
+     "end": "2026-12-10T10:54:20+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:54:20+08:00",
+     "end": "2026-12-10T10:54:27+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:54:27+08:00",
+     "end": "2026-12-10T10:54:42+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0263",
+   "item": 522,
+   "ref": null,
+   "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+   "agency": "sia",
+   "seat": 7,
+   "state": "succeeded",
+   "started": "2026-12-10T10:38:05+08:00",
+   "ended": "2026-12-10T10:38:46+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:38:05+08:00",
+     "end": "2026-12-10T10:38:46+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0264",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:52:04+08:00",
+   "ended": "2026-12-10T10:55:12+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:52:04+08:00",
+     "end": "2026-12-10T10:55:12+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0265",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:55:14+08:00",
+   "ended": "2026-12-10T10:56:47+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:55:14+08:00",
+     "end": "2026-12-10T10:56:47+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0266",
+   "item": 529,
+   "ref": null,
+   "title": "按决定方在 #503 上的答复，改 docs/bootstrap-accept…",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T10:56:41+08:00",
+   "ended": "2026-12-10T11:06:23+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:56:41+08:00",
+     "end": "2026-12-10T10:58:46+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:58:46+08:00",
+     "end": "2026-12-10T11:00:14+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:00:14+08:00",
+     "end": "2026-12-10T11:00:26+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:00:26+08:00",
+     "end": "2026-12-10T11:01:03+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T11:01:03+08:00",
+     "end": "2026-12-10T11:03:34+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:03:34+08:00",
+     "end": "2026-12-10T11:04:11+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:04:11+08:00",
+     "end": "2026-12-10T11:04:37+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:04:37+08:00",
+     "end": "2026-12-10T11:06:01+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:06:01+08:00",
+     "end": "2026-12-10T11:06:12+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:06:12+08:00",
+     "end": "2026-12-10T11:06:23+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0267",
+   "item": 530,
+   "ref": null,
+   "title": "改 docs/agents/picking-work.md 文末“### 交回…",
+   "agency": "sia",
+   "seat": 3,
+   "state": "succeeded",
+   "started": "2026-12-10T10:56:45+08:00",
+   "ended": "2026-12-10T11:02:56+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:56:45+08:00",
+     "end": "2026-12-10T10:58:17+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:58:17+08:00",
+     "end": "2026-12-10T10:59:27+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T10:59:27+08:00",
+     "end": "2026-12-10T10:59:37+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T10:59:37+08:00",
+     "end": "2026-12-10T11:00:14+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:00:14+08:00",
+     "end": "2026-12-10T11:00:44+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:00:44+08:00",
+     "end": "2026-12-10T11:01:07+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:01:07+08:00",
+     "end": "2026-12-10T11:02:33+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:02:33+08:00",
+     "end": "2026-12-10T11:02:41+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:02:41+08:00",
+     "end": "2026-12-10T11:02:56+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0268",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:56:50+08:00",
+   "ended": "2026-12-10T10:59:35+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:56:50+08:00",
+     "end": "2026-12-10T10:59:35+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0269",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T10:59:42+08:00",
+   "ended": "2026-12-10T11:01:32+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T10:59:42+08:00",
+     "end": "2026-12-10T11:01:32+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0270",
+   "item": 531,
+   "ref": null,
+   "title": "把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+   "agency": "sia",
+   "seat": 4,
+   "state": "succeeded",
+   "started": "2026-12-10T11:01:04+08:00",
+   "ended": "2026-12-10T11:16:21+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:01:04+08:00",
+     "end": "2026-12-10T11:03:38+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:03:38+08:00",
+     "end": "2026-12-10T11:07:48+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:07:48+08:00",
+     "end": "2026-12-10T11:08:02+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:08:02+08:00",
+     "end": "2026-12-10T11:08:42+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T11:08:42+08:00",
+     "end": "2026-12-10T11:11:54+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:11:54+08:00",
+     "end": "2026-12-10T11:13:04+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:13:04+08:00",
+     "end": "2026-12-10T11:13:40+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:13:40+08:00",
+     "end": "2026-12-10T11:15:47+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:15:47+08:00",
+     "end": "2026-12-10T11:15:58+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:15:58+08:00",
+     "end": "2026-12-10T11:16:21+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0271",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T11:01:42+08:00",
+   "ended": "2026-12-10T11:04:47+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T11:01:42+08:00",
+     "end": "2026-12-10T11:04:47+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0272",
+   "item": 534,
+   "ref": null,
+   "title": "按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+   "agency": "sia",
+   "seat": 5,
+   "state": "succeeded",
+   "started": "2026-12-10T11:02:01+08:00",
+   "ended": "2026-12-10T11:11:07+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:02:01+08:00",
+     "end": "2026-12-10T11:02:48+08:00"
+    },
+    {
+     "station": "wait",
+     "start": "2026-12-10T11:02:48+08:00",
+     "end": "2026-12-10T11:03:05+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:03:12+08:00",
+     "end": "2026-12-10T11:04:04+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:04:04+08:00",
+     "end": "2026-12-10T11:05:46+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:05:46+08:00",
+     "end": "2026-12-10T11:05:56+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:05:56+08:00",
+     "end": "2026-12-10T11:07:15+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:07:15+08:00",
+     "end": "2026-12-10T11:08:21+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:08:21+08:00",
+     "end": "2026-12-10T11:08:48+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:08:48+08:00",
+     "end": "2026-12-10T11:10:37+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:10:37+08:00",
+     "end": "2026-12-10T11:10:48+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:10:48+08:00",
+     "end": "2026-12-10T11:11:07+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0273",
+   "item": 535,
+   "ref": null,
+   "title": "在 sia/definitions/default.roles.json 里把…",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T11:06:27+08:00",
+   "ended": "2026-12-10T11:21:31+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:06:27+08:00",
+     "end": "2026-12-10T11:10:37+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:10:37+08:00",
+     "end": "2026-12-10T11:12:54+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:12:54+08:00",
+     "end": "2026-12-10T11:13:07+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:13:07+08:00",
+     "end": "2026-12-10T11:13:28+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T11:13:28+08:00",
+     "end": "2026-12-10T11:17:08+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:17:08+08:00",
+     "end": "2026-12-10T11:18:12+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:18:12+08:00",
+     "end": "2026-12-10T11:18:43+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:18:43+08:00",
+     "end": "2026-12-10T11:20:57+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:20:57+08:00",
+     "end": "2026-12-10T11:21:08+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:21:08+08:00",
+     "end": "2026-12-10T11:21:31+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0274",
+   "item": 536,
+   "ref": null,
+   "title": "在 docs/line-designer.md（写 Line 的人读的说明）里…",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T11:06:34+08:00",
+   "ended": "2026-12-10T11:26:19+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:06:34+08:00",
+     "end": "2026-12-10T11:08:40+08:00"
+    },
+    {
+     "station": "wait",
+     "start": "2026-12-10T11:08:40+08:00",
+     "end": "2026-12-10T11:09:14+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:09:23+08:00",
+     "end": "2026-12-10T11:10:37+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:10:37+08:00",
+     "end": "2026-12-10T11:12:23+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:12:23+08:00",
+     "end": "2026-12-10T11:12:36+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:12:36+08:00",
+     "end": "2026-12-10T11:14:03+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T11:14:03+08:00",
+     "end": "2026-12-10T11:22:23+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:22:23+08:00",
+     "end": "2026-12-10T11:23:42+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:23:42+08:00",
+     "end": "2026-12-10T11:24:13+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:24:13+08:00",
+     "end": "2026-12-10T11:25:52+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:25:52+08:00",
+     "end": "2026-12-10T11:26:01+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:26:01+08:00",
+     "end": "2026-12-10T11:26:19+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0275",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 3,
+   "state": "succeeded",
+   "started": "2026-12-10T11:06:42+08:00",
+   "ended": "2026-12-10T11:08:21+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T11:06:42+08:00",
+     "end": "2026-12-10T11:08:21+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0276",
+   "item": 539,
+   "ref": null,
+   "title": "动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+   "agency": "sia",
+   "seat": 3,
+   "state": "succeeded",
+   "started": "2026-12-10T11:09:41+08:00",
+   "ended": "2026-12-10T11:38:52+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:09:41+08:00",
+     "end": "2026-12-10T11:14:23+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:14:23+08:00",
+     "end": "2026-12-10T11:17:32+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:17:32+08:00",
+     "end": "2026-12-10T11:17:46+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:17:46+08:00",
+     "end": "2026-12-10T11:18:34+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:18:34+08:00",
+     "end": "2026-12-10T11:19:15+08:00"
+    },
+    {
+     "station": "wait",
+     "start": "2026-12-10T11:19:15+08:00",
+     "end": "2026-12-10T11:19:33+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:19:53+08:00",
+     "end": "2026-12-10T11:20:23+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:20:23+08:00",
+     "end": "2026-12-10T11:20:52+08:00"
+    },
+    {
+     "station": "wait",
+     "start": "2026-12-10T11:20:52+08:00",
+     "end": "2026-12-10T11:21:49+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:22:09+08:00",
+     "end": "2026-12-10T11:22:50+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T11:22:50+08:00",
+     "end": "2026-12-10T11:27:03+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:27:03+08:00",
+     "end": "2026-12-10T11:28:15+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:28:15+08:00",
+     "end": "2026-12-10T11:30:30+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:30:30+08:00",
+     "end": "2026-12-10T11:30:43+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:30:43+08:00",
+     "end": "2026-12-10T11:31:52+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:31:52+08:00",
+     "end": "2026-12-10T11:32:13+08:00"
+    },
+    {
+     "station": "wait",
+     "start": "2026-12-10T11:32:13+08:00",
+     "end": "2026-12-10T11:33:11+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:33:23+08:00",
+     "end": "2026-12-10T11:34:55+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:34:55+08:00",
+     "end": "2026-12-10T11:36:09+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:36:09+08:00",
+     "end": "2026-12-10T11:36:35+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:36:35+08:00",
+     "end": "2026-12-10T11:38:20+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:38:20+08:00",
+     "end": "2026-12-10T11:38:33+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:38:33+08:00",
+     "end": "2026-12-10T11:38:52+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0277",
+   "item": 541,
+   "ref": null,
+   "title": "[console] 第一单：零依赖骨架、设计变量和总览页",
+   "agency": "console",
+   "seat": 5,
+   "state": "succeeded",
+   "started": "2026-12-10T11:13:02+08:00",
+   "ended": "2026-12-10T11:22:01+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:13:02+08:00",
+     "end": "2026-12-10T11:16:29+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:16:29+08:00",
+     "end": "2026-12-10T11:20:07+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:20:07+08:00",
+     "end": "2026-12-10T11:20:20+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:20:20+08:00",
+     "end": "2026-12-10T11:22:01+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:22:01+08:00",
+     "end": "2026-12-10T11:22:01+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0278",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 4,
+   "state": "succeeded",
+   "started": "2026-12-10T11:16:42+08:00",
+   "ended": "2026-12-10T11:19:39+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T11:16:42+08:00",
+     "end": "2026-12-10T11:19:39+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0279",
+   "item": 546,
+   "ref": null,
+   "title": "按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+   "agency": "sia",
+   "seat": 3,
+   "state": "succeeded",
+   "started": "2026-12-10T11:21:08+08:00",
+   "ended": "2026-12-10T11:29:36+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:21:08+08:00",
+     "end": "2026-12-10T11:24:26+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:24:26+08:00",
+     "end": "2026-12-10T11:26:09+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:26:09+08:00",
+     "end": "2026-12-10T11:26:20+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:26:20+08:00",
+     "end": "2026-12-10T11:26:34+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T11:26:34+08:00",
+     "end": "2026-12-10T11:27:21+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:27:21+08:00",
+     "end": "2026-12-10T11:27:42+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:27:42+08:00",
+     "end": "2026-12-10T11:28:06+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:28:06+08:00",
+     "end": "2026-12-10T11:29:15+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:29:15+08:00",
+     "end": "2026-12-10T11:29:21+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:29:21+08:00",
+     "end": "2026-12-10T11:29:36+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0280",
+   "item": 522,
+   "ref": null,
+   "title": "修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+   "agency": "sia",
+   "seat": 1,
+   "state": "succeeded",
+   "started": "2026-12-10T11:21:36+08:00",
+   "ended": "2026-12-10T11:34:01+08:00",
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:21:36+08:00",
+     "end": "2026-12-10T11:24:35+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:24:35+08:00",
+     "end": "2026-12-10T11:27:20+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:27:20+08:00",
+     "end": "2026-12-10T11:27:29+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:27:29+08:00",
+     "end": "2026-12-10T11:28:01+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T11:28:01+08:00",
+     "end": "2026-12-10T11:30:16+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:30:16+08:00",
+     "end": "2026-12-10T11:31:19+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:31:19+08:00",
+     "end": "2026-12-10T11:31:46+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:31:46+08:00",
+     "end": "2026-12-10T11:33:33+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:33:33+08:00",
+     "end": "2026-12-10T11:33:46+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:33:46+08:00",
+     "end": "2026-12-10T11:34:01+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0281",
+   "item": 545,
+   "ref": null,
+   "title": "#539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+   "agency": "sia",
+   "seat": 1,
+   "state": "running",
+   "started": "2026-12-10T11:39:08+08:00",
+   "ended": null,
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:39:08+08:00",
+     "end": "2026-12-10T11:39:40+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:39:40+08:00",
+     "end": "2026-12-10T11:41:36+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:41:36+08:00",
+     "end": "2026-12-10T11:43:10+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:43:10+08:00",
+     "end": "2026-12-10T11:44:44+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:44:44+08:00",
+     "end": "2026-12-10T11:44:52+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:44:52+08:00",
+     "end": "2026-12-10T11:45:44+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:45:44+08:00",
+     "end": "2026-12-10T11:46:25+08:00"
+    },
+    {
+     "station": "wait",
+     "start": "2026-12-10T11:46:25+08:00",
+     "end": "2026-12-10T11:46:35+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:46:49+08:00",
+     "end": "2026-12-10T11:46:56+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T11:46:56+08:00",
+     "end": null
+    }
+   ],
+   "result": null,
+   "link": null
+  },
+  {
+   "id": "a-0282",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T11:39:13+08:00",
+   "ended": "2026-12-10T11:41:31+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T11:39:13+08:00",
+     "end": "2026-12-10T11:41:31+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0283",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T11:41:44+08:00",
+   "ended": "2026-12-10T11:43:47+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T11:41:44+08:00",
+     "end": "2026-12-10T11:43:47+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0284",
+   "item": 552,
+   "ref": null,
+   "title": "修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+   "agency": "sia",
+   "seat": 3,
+   "state": "running",
+   "started": "2026-12-10T11:42:05+08:00",
+   "ended": null,
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:42:05+08:00",
+     "end": "2026-12-10T11:43:38+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:43:38+08:00",
+     "end": "2026-12-10T11:45:47+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:45:47+08:00",
+     "end": "2026-12-10T11:45:55+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:45:55+08:00",
+     "end": "2026-12-10T11:46:26+08:00"
+    },
+    {
+     "station": "check",
+     "start": "2026-12-10T11:46:26+08:00",
+     "end": "2026-12-10T11:47:16+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:47:16+08:00",
+     "end": null
+    }
+   ],
+   "result": null,
+   "link": null
+  },
+  {
+   "id": "a-0285",
+   "item": null,
+   "ref": null,
+   "title": "选活",
+   "agency": "sia",
+   "seat": 2,
+   "state": "succeeded",
+   "started": "2026-12-10T11:43:59+08:00",
+   "ended": "2026-12-10T11:45:28+08:00",
+   "stations": [
+    {
+     "station": "pick",
+     "start": "2026-12-10T11:43:59+08:00",
+     "end": "2026-12-10T11:45:28+08:00"
+    }
+   ],
+   "result": "",
+   "link": null
+  },
+  {
+   "id": "a-0286",
+   "item": 553,
+   "ref": null,
+   "title": "修 #505 第 3 条和 #512 第 3 条里“只改文案、不碰 sia/w…",
+   "agency": "sia",
+   "seat": 4,
+   "state": "running",
+   "started": "2026-12-10T11:44:15+08:00",
+   "ended": null,
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:44:15+08:00",
+     "end": "2026-12-10T11:45:06+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:45:06+08:00",
+     "end": "2026-12-10T11:46:24+08:00"
+    },
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:46:24+08:00",
+     "end": "2026-12-10T11:46:34+08:00"
+    },
+    {
+     "station": "review",
+     "start": "2026-12-10T11:46:34+08:00",
+     "end": "2026-12-10T11:46:46+08:00"
+    },
+    {
+     "station": "land",
+     "start": "2026-12-10T11:46:46+08:00",
+     "end": null
+    }
+   ],
+   "result": null,
+   "link": null
+  },
+  {
+   "id": "a-0287",
+   "item": 541,
+   "ref": null,
+   "title": "[console] 第一单：零依赖骨架、设计变量和总览页",
+   "agency": "console",
+   "seat": 2,
+   "state": "running",
+   "started": "2026-12-10T11:45:43+08:00",
+   "ended": null,
+   "stations": [
+    {
+     "station": "implement",
+     "start": "2026-12-10T11:45:43+08:00",
+     "end": null
+    }
+   ],
+   "result": null,
+   "link": null
+  }
+ ],
+ "releases": [
+  {
+   "version": 196,
+   "at": "2026-12-10T11:38:52+08:00",
+   "summary": "动手方和把关方的提示词里加了一段共用的“工具用法”规矩：写文件用 Write / Edit，Bash 一条命令只做一件事，命令被拒时先拆成单条重试，还被拒就照常交审并写明原文，不…",
+   "run": "a-0276",
+   "item": 539,
+   "seat": 3
+  },
+  {
+   "version": 195,
+   "at": "2026-12-10T11:34:01+08:00",
+   "summary": "把 sia/tests/test_triage_role.py 里的 PriorityLine 测试类挪到 `if __name__ == \"__main__\":` 块前面，直接…",
+   "run": "a-0280",
+   "item": 522,
+   "seat": 1
+  },
+  {
+   "version": 194,
+   "at": "2026-12-10T11:29:36+08:00",
+   "summary": "在对象说明文档 docs/target.md 的“已知的缺口”里补写一条：非空仓库的项目 Run 只能一律提示“有 AGENTS.md、CLAUDE.md、README 就先读，…",
+   "run": "a-0279",
+   "item": 546,
+   "seat": 3
+  },
+  {
+   "version": 193,
+   "at": "2026-12-10T11:26:19+08:00",
+   "summary": "在写 Line 的人读的说明 docs/line-designer.md 里加了一段“技能请求的上限”：自定义 Line 里同一节点连续请求技能最多 3 次，第 4 次按不通过收…",
+   "run": "a-0274",
+   "item": 536,
+   "seat": 2
+  },
+  {
+   "version": 192,
+   "at": "2026-12-10T11:21:31+08:00",
+   "summary": "把关方的规则多了一条：要以某条验收条件没做到为理由判不通过之前，先核对动手方有没有现有操作能做到它；做不到就在第一次审查里写明，并建议用 amend 请决定方改锁定的任务单（#5…",
+   "run": "a-0273",
+   "item": 535,
+   "seat": 1
+  }
+ ],
+ "decisions": [
+  {
+   "at": "2026-12-10T11:46:49+08:00",
+   "kind": "approved",
+   "subject": "#555 TOOL_RULE 按对象填说明节名的后续",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:45:39+08:00",
+   "kind": "approved",
+   "subject": "#541 [console] 第一单：零依赖骨架、设计变量和总览页",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:44:09+08:00",
+   "kind": "approved",
+   "subject": "#553 修 #505 第 3 条和 #512 第 3 条里“只改文案、不碰 sia/w…",
+   "reason": "选活提的单",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:44:09+08:00",
+   "kind": "approved",
+   "subject": "#553 修 #505 第 3 条和 #512 第 3 条里“只改文案、不碰 sia/w…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:41:55+08:00",
+   "kind": "approved",
+   "subject": "#552 修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+   "reason": "选活提的单",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:41:55+08:00",
+   "kind": "approved",
+   "subject": "#552 修 #146 第 1 条（决定方已答复同意，写进拆任务单 submit_tic…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:33:21+08:00",
+   "kind": "rejected",
+   "subject": "#551",
+   "reason": "和 #545 是同一件事（按角色分开写去向），做法已在 #545 上定了。不另派，关掉 #551。",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:22:08+08:00",
+   "kind": "approved",
+   "subject": "#545 #539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:21:28+08:00",
+   "kind": "approved",
+   "subject": "#522 修 #502 第 3 条：只改 sia/tests/test_triage_r…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:20:56+08:00",
+   "kind": "approved",
+   "subject": "#546 按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+   "reason": "选活提的单",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:20:56+08:00",
+   "kind": "approved",
+   "subject": "#546 按决定方对 #512 第 2 条的答复（接受现在的写法，在 docs/targ…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:19:52+08:00",
+   "kind": "approved",
+   "subject": "#545 #539 工具用法规矩的后续：被拒命令的原文要能传到决定方",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:12:49+08:00",
+   "kind": "approved",
+   "subject": "#541 [console] 第一单：零依赖骨架、设计变量和总览页",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:09:31+08:00",
+   "kind": "approved",
+   "subject": "#539 动手方把“一条拼起来的命令被拒”读成“Bash 不能用”，停下来要权限（第 2…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:09:19+08:00",
+   "kind": "answered",
+   "subject": "第 274 次 Run 的提问",
+   "reason": "不放宽任何权限，Bash 本来就能用。我查了上一个同样情形（第 272 次 Run）的记录：被拒的不是 Bash 本身，而是那一条命令——把多条命令和 here-doc（cat > 文件 <<EOF…",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:06:15+08:00",
+   "kind": "approved",
+   "subject": "#536 在 docs/line-designer.md（写 Line 的人读的说明）里…",
+   "reason": "选活提的单",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:06:15+08:00",
+   "kind": "approved",
+   "subject": "#536 在 docs/line-designer.md（写 Line 的人读的说明）里…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:06:06+08:00",
+   "kind": "approved",
+   "subject": "#535 在 sia/definitions/default.roles.json 里把…",
+   "reason": "选活提的单",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:06:06+08:00",
+   "kind": "approved",
+   "subject": "#535 在 sia/definitions/default.roles.json 里把…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:03:09+08:00",
+   "kind": "answered",
+   "subject": "第 272 次 Run 的提问",
+   "reason": "不放宽任何权限。动手方本来就能用 Bash 跑测试（今天别的 Run 都在跑），这次被拒多半是那一条命令的写法被拦了：请再试一次，一条命令只做一件事，直接写 python3 -m unittest …",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:01:51+08:00",
+   "kind": "approved",
+   "subject": "#534 按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+   "reason": "选活提的单",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:01:51+08:00",
+   "kind": "approved",
+   "subject": "#534 按决定方在 #325 上的决定（不改内核，在给动手方和把关方读的说明里写明“提…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:00:56+08:00",
+   "kind": "approved",
+   "subject": "#531 把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+   "reason": "选活提的单",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:00:56+08:00",
+   "kind": "approved",
+   "subject": "#531 把 sia/workflow.py 里的 SOURCE_CLOSE 提示（“任…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T10:56:33+08:00",
+   "kind": "approved",
+   "subject": "#530 改 docs/agents/picking-work.md 文末“### 交回…",
+   "reason": "选活提的单",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:41:22+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：下面三张单核对后看起来已经做完，会一直出现在选活材料里，要不要关掉？证据（本轮在运行版本 …",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:19:28+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#496（#491 后续：优先级说明和可关来源单可能落不到决定方能看到的地方）两条看起来都…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T11:08:17+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#512 第 2 条：项目 Run 的提示词现在一律写“开工前先看仓库根目录有没有 AGE…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T10:56:44+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#325（p1，内核把动手方的提交压成一个，把关方看不到提交顺序）与仓库里的 ADR 对不…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T10:55:01+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#338（p2，ready-for-human）三条核对后看起来都已经不用做了，会一直出现…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T10:38:23+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#96（p1，ready-for-human，“#85 合并后续：两套编排方案定义格式要收…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T10:36:28+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#326（p2，docs/agents/lessons.md 加第 7 条“退回理由里引用…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T10:34:06+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#449（p1，任务单前提不实时的边界）看起来已经做完，但仍以“还没批准”出现在选活材料里…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T10:21:12+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：选活规矩第 8 条第 7 点“不许越过更高一档”的排除项里，没有“该单的内容已由另一张选活…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T10:18:41+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#449（p1，任务单前提不实时，动手方可以按事实改写还是要先问：给教训第 3 条或规则 …",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T09:58:23+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#429 两条核对后看起来都已修好，会一直出现在选活材料里。证据：(1) 第 1 条（po…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T09:55:36+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#335 两条看起来都已修好，会一直出现在选活材料里。证据：(1) 第 1 条（triag…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T09:40:11+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#467 第 2 条（本轮在基线上复现属实，属于“检查能被绕过”）：默认 Line（leg…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T09:38:08+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#452 第 1 条：Line 定义里某个节点本身不合格时，依赖它的下游节点上与上游无关的…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T09:35:37+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要内核：在选活材料包里递上工作项的评论：planning/followups.md（以及 open-…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T09:23:55+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#395 第 1 条（本轮核对仍存在）：docs/agents/picking-work.…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T09:21:36+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：下面几张开着的单，核对后看起来在现在的代码里已经修好，会一直出现在选活材料里。按上次的约定…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T08:55:27+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#77 和 #139 看起来在现在的代码里已经修好：#77（角色说明里写错的占位符会静默留…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T08:52:52+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要内核：查清并修好“workspace routing discovery failed”：第 20…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T02:26:30+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：#415（B1.7）换上之后，验收清单里“仓库内可满足”且不满足的条件就一条都没有了（B2…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T01:47:05+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说需要你取舍：选活现在结构上提不出单，B3.4、B3.7、C1 会一直卡住。第 8 条要求每张选活单让某…",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T01:35:04+08:00",
+   "kind": "thinking",
+   "subject": "选活 Run 说这个条件需要回填：B3.4",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T01:17:56+08:00",
+   "kind": "thinking",
+   "subject": "第 156 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T01:12:18+08:00",
+   "kind": "thinking",
+   "subject": "第 153 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T01:12:04+08:00",
+   "kind": "thinking",
+   "subject": "第 155 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T00:44:36+08:00",
+   "kind": "thinking",
+   "subject": "第 149 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T00:41:58+08:00",
+   "kind": "thinking",
+   "subject": "第 147 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T00:39:21+08:00",
+   "kind": "thinking",
+   "subject": "第 150 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T00:25:30+08:00",
+   "kind": "thinking",
+   "subject": "第 146 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-10T00:16:28+08:00",
+   "kind": "thinking",
+   "subject": "第 143 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T23:48:56+08:00",
+   "kind": "thinking",
+   "subject": "第 136 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T23:38:33+08:00",
+   "kind": "thinking",
+   "subject": "第 134 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T23:23:33+08:00",
+   "kind": "thinking",
+   "subject": "第 130 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T23:18:39+08:00",
+   "kind": "thinking",
+   "subject": "第 128 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T23:18:18+08:00",
+   "kind": "thinking",
+   "subject": "第 127 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T23:15:32+08:00",
+   "kind": "thinking",
+   "subject": "第 126 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T23:10:11+08:00",
+   "kind": "thinking",
+   "subject": "第 125 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T23:09:54+08:00",
+   "kind": "thinking",
+   "subject": "第 124 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T22:59:37+08:00",
+   "kind": "thinking",
+   "subject": "第 119 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T22:55:40+08:00",
+   "kind": "thinking",
+   "subject": "读不到 GitHub 上的决定记录，没法开工： - 实现区的 git 没有配置任何 remote，无法确定仓库； - …",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T22:35:36+08:00",
+   "kind": "thinking",
+   "subject": "第 110 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T22:31:39+08:00",
+   "kind": "thinking",
+   "subject": "第 115 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T22:20:47+08:00",
+   "kind": "thinking",
+   "subject": "第 113 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T22:08:35+08:00",
+   "kind": "thinking",
+   "subject": "第 107 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T21:33:13+08:00",
+   "kind": "thinking",
+   "subject": "第 95 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T21:31:46+08:00",
+   "kind": "thinking",
+   "subject": "第 94 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T18:31:02+08:00",
+   "kind": "thinking",
+   "subject": "第 31 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T17:44:22+08:00",
+   "kind": "thinking",
+   "subject": "第 26 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T16:53:01+08:00",
+   "kind": "thinking",
+   "subject": "第 19 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T16:46:37+08:00",
+   "kind": "thinking",
+   "subject": "第 14 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T16:42:08+08:00",
+   "kind": "thinking",
+   "subject": "第 15 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T16:36:32+08:00",
+   "kind": "thinking",
+   "subject": "第 17 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T16:03:35+08:00",
+   "kind": "thinking",
+   "subject": "第 7 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T16:02:46+08:00",
+   "kind": "thinking",
+   "subject": "第 9 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T15:51:24+08:00",
+   "kind": "thinking",
+   "subject": "第 4 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T15:16:27+08:00",
+   "kind": "thinking",
+   "subject": "第 2 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  },
+  {
+   "at": "2026-12-09T14:44:31+08:00",
+   "kind": "thinking",
+   "subject": "第 1 次 Run 在等决定",
+   "reason": "",
+   "by": "decision-maker"
+  }
+ ],
+ "feed": [
+  {
+   "at": "2026-12-10T11:46:56+08:00",
+   "seat": 1,
+   "kind": "review",
+   "text": "把关方审查通过，动手方已收尾。"
+  },
+  {
+   "at": "2026-12-10T11:46:45+08:00",
+   "seat": 4,
+   "kind": "review",
+   "text": "把关方审查通过，动手方已收尾。"
+  },
+  {
+   "at": "2026-12-10T11:46:03+08:00",
+   "seat": 3,
+   "kind": "review",
+   "text": "把关方审查通过，动手方已收尾。"
+  },
+  {
+   "at": "2026-12-10T11:45:28+08:00",
+   "seat": 2,
+   "kind": "review",
+   "text": "没有交出草稿。它说：这一轮不提单，在等第 281 次 Run（a-0281，#545）和第 284 次 Run（a-0…"
+  },
+  {
+   "at": "2026-12-10T11:43:46+08:00",
+   "seat": 2,
+   "kind": "review",
+   "text": "交了 1 张草稿，合格 1 张。01-project-file-issue-sia-prefix-505-512.js…"
+  },
+  {
+   "at": "2026-12-10T11:41:30+08:00",
+   "seat": 2,
+   "kind": "review",
+   "text": "交了 1 张草稿，合格 1 张。01-submit-tickets-deliverable-rule-146.json…"
+  },
+  {
+   "at": "2026-12-10T11:38:52+08:00",
+   "seat": 3,
+   "kind": "end",
+   "text": "#539 做完"
+  }
+ ],
+ "pipelines": {
+  "harmony": {
+   "agency": "harmony",
+   "line": "android-to-harmony",
+   "title": "Android → HarmonyOS 自动化产线",
+   "updated": "2026-12-10",
+   "stages": [
+    {
+     "id": "0",
+     "name": "用户级安装 + 免密钥自检",
+     "done_when": "用户目录下装好工具链，不依赖任何密钥也能跑通自检",
+     "who": [
+      "repo",
+      "server"
+     ],
+     "status": "done",
+     "blocked_by": "",
+     "evidence": "docs/RECON.md 第 5 节"
+    },
+    {
+     "id": "1",
+     "name": "仓库骨架与约定",
+     "done_when": "目录结构、AGENTS.md、检查命令都在仓库里并能跑",
+     "who": [
+      "repo"
+     ],
+     "status": "done",
+     "blocked_by": "",
+     "evidence": "仓库根目录 AGENTS.md；npm test 通过"
+    },
+    {
+     "id": "2",
+     "name": "模型网关接入",
+     "done_when": "用给定的网关地址和模型名，一次最小调用能返回结果",
+     "who": [
+      "server",
+      "owner"
+     ],
+     "status": "done",
+     "blocked_by": "",
+     "evidence": "docs/GATEWAY.md；smoke 记录 2026-12-08"
+    },
+    {
+     "id": "3",
+     "name": "需求材料格式与导入",
+     "done_when": "一份 Android 需求材料能被导入并生成结构化清单",
+     "who": [
+      "repo"
+     ],
+     "status": "done",
+     "blocked_by": "",
+     "evidence": "tools/intake.py；样例 3 份"
+    },
+    {
+     "id": "4",
+     "name": "分析与人工确认",
+     "done_when": "分析结果能生成确认单，负责人确认后落盘",
+     "who": [
+      "repo",
+      "owner"
+     ],
+     "status": "doing",
+     "blocked_by": "",
+     "evidence": "docs/ANALYSIS.md（草稿）"
+    },
+    {
+     "id": "5",
+     "name": "编码与审查循环",
+     "done_when": "从确认单出发，产出改动并通过审查，循环可重复跑",
+     "who": [
+      "repo",
+      "server"
+     ],
+     "status": "doing",
+     "blocked_by": "",
+     "evidence": ""
+    },
+    {
+     "id": "6",
+     "name": "HarmonyOS 构建",
+     "done_when": "构建机上能出可安装的包，失败时给出可读的日志",
+     "who": [
+      "server"
+     ],
+     "status": "blocked",
+     "blocked_by": "构建机上还没有 HarmonyOS SDK 与签名配置",
+     "evidence": ""
+    },
+    {
+     "id": "7",
+     "name": "真机 / 模拟器结论",
+     "done_when": "包装到设备上跑完用例，给出通过与否的结论",
+     "who": [
+      "server",
+      "owner"
+     ],
+     "status": "blocked",
+     "blocked_by": "没有可用的设备或模拟器",
+     "evidence": ""
+    },
+    {
+     "id": "8",
+     "name": "开发复核与提测",
+     "done_when": "开发拿到结论与改动，能一步提测",
+     "who": [
+      "repo",
+      "owner"
+     ],
+     "status": "todo",
+     "blocked_by": "",
+     "evidence": ""
+    },
+    {
+     "id": "9",
+     "name": "集成与人工合入",
+     "done_when": "改动合进目标分支，合入由负责人点头",
+     "who": [
+      "repo",
+      "owner"
+     ],
+     "status": "todo",
+     "blocked_by": "",
+     "evidence": ""
+    },
+    {
+     "id": "10",
+     "name": "知识回流",
+     "done_when": "本次转译的经验写回知识库，下一次能用上",
+     "who": [
+      "repo"
+     ],
+     "status": "todo",
+     "blocked_by": "",
+     "evidence": ""
+    }
+   ],
+   "flow": [
+    {
+     "id": "intake",
+     "name": "需求材料",
+     "status": "ready",
+     "needs_stage": "",
+     "who": "机器作业"
+    },
+    {
+     "id": "analysis",
+     "name": "分析与人工确认",
+     "status": "ready",
+     "needs_stage": "",
+     "who": "Agent"
+    },
+    {
+     "id": "code",
+     "name": "编码、审查与构建",
+     "status": "not_ready",
+     "needs_stage": "6",
+     "who": "Agent",
+     "back_to": "analysis"
+    },
+    {
+     "id": "device",
+     "name": "设备结论",
+     "status": "not_ready",
+     "needs_stage": "7"
+    },
+    {
+     "id": "handoff",
+     "name": "开发复核提测",
+     "status": "not_ready",
+     "needs_stage": "8"
+    },
+    {
+     "id": "merge",
+     "name": "集成与人工合入",
+     "status": "not_ready",
+     "needs_stage": "9"
+    },
+    {
+     "id": "feedback",
+     "name": "知识回流",
+     "status": "not_ready",
+     "needs_stage": "10"
+    }
+   ],
+   "owner_needs": [
+    {
+     "item": "模型网关地址、密钥、模型名",
+     "why": "只有负责人能开通网关账号并保管密钥",
+     "stage": "2",
+     "status": "done"
+    },
+    {
+     "item": "一份真实的 Android 需求材料",
+     "why": "需要真实材料才能验证导入与分析",
+     "stage": "3",
+     "status": "done"
+    },
+    {
+     "item": "HarmonyOS SDK 下载权限与签名证书",
+     "why": "SDK 与证书绑定负责人的开发者账号",
+     "stage": "6",
+     "status": "open"
+    },
+    {
+     "item": "一台真机或模拟器的访问方式",
+     "why": "设备在负责人手里，别人无法接入",
+     "stage": "7",
+     "status": "open"
+    },
+    {
+     "item": "提测流程与接收人",
+     "why": "只有负责人知道团队的提测约定",
+     "stage": "8",
+     "status": "open"
+    },
+    {
+     "item": "目标分支与合入规则",
+     "why": "合入权限与规则由负责人决定",
+     "stage": "9",
+     "status": "open"
+    }
+   ]
+  }
+ }
+}

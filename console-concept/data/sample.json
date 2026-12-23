@@ -1,0 +1,158 @@
+{
+ "home": {
+  "dir": "~/sia-home",
+  "goalRepo": "William2333ZZ/sia-goal",
+  "places": [
+   "William2333ZZ/sia",
+   "William2333ZZ/sia-console"
+  ]
+ },
+ "run": {
+  "id": "a-0296",
+  "item": 569,
+  "ref": null,
+  "title": "#545 后续：审查材料里附上被拒命令的完整输出",
+  "agency": "sia",
+  "seat": 5,
+  "state": "waiting",
+  "started": "2026-12-10T11:44:10+08:00",
+  "ended": null,
+  "stations": [
+   {
+    "station": "implement",
+    "start": "2026-12-10T11:44:10+08:00",
+    "end": "2026-12-10T11:46:40+08:00"
+   },
+   {
+    "station": "wait",
+    "start": "2026-12-10T11:46:40+08:00",
+    "end": null
+   }
+  ],
+  "result": null,
+  "link": null,
+  "sample": true
+ },
+ "seat": {
+  "id": 5,
+  "segments": [
+   {
+    "run": "a-0296",
+    "item": 569,
+    "title": "#545 后续：审查材料里附上被拒命令的完整输出",
+    "agency": "sia",
+    "category": "line",
+    "line": "default",
+    "station": "implement",
+    "start": "2026-12-10T11:44:10+08:00",
+    "end": "2026-12-10T11:46:40+08:00",
+    "live": false
+   },
+   {
+    "run": "a-0296",
+    "item": 569,
+    "title": "#545 后续：审查材料里附上被拒命令的完整输出",
+    "agency": "sia",
+    "category": "line",
+    "line": "default",
+    "station": "wait",
+    "start": "2026-12-10T11:46:40+08:00",
+    "end": null,
+    "live": true
+   }
+  ],
+  "current": {
+   "item": 569,
+   "title": "#545 后续：审查材料里附上被拒命令的完整输出",
+   "station": "wait",
+   "model": "claude-sonnet-5-5",
+   "last_line": ""
+  }
+ },
+ "inbox": {
+  "items": [
+   {
+    "n": 12,
+    "kind": "question",
+    "run": "a-0296",
+    "order": "#569",
+    "about": "Order #569",
+    "at": "2026-12-10T11:46:40+08:00",
+    "text": "被拒命令的输出现在只留前 200 个字符。审查材料里要带完整输出（上限 8000 字符），还是保留截断版、另外给出日志位置？\n\n两种做法都能让把关方看到原文。带完整输出更直接，但长输出会占掉把关方的上下文。",
+    "triage": "分诊 agent 的建议：带完整输出，上限 8000 字符；实测被拒输出极少超过 4000 字符。"
+   },
+   {
+    "n": 13,
+    "kind": "approval",
+    "run": "a-0296",
+    "order": "#569",
+    "about": "对已锁定任务单的改动",
+    "at": "2026-12-10T11:47:05+08:00",
+    "text": "把任务单第 2 条里的“只留前 200 个字符”改成“最多 8000 字符”。任务单已锁定，改动要你批准。",
+    "triage": ""
+   }
+  ],
+  "unapproved": [
+   {
+    "number": 570,
+    "title": "把被拒命令的完整输出写进运行详情页",
+    "failed": false,
+    "at": "2026-12-10T11:40:00+08:00"
+   }
+  ]
+ },
+ "chat": {
+  "messages": [
+   {
+    "id": "m-1",
+    "role": "owner",
+    "at": "2026-12-10T11:06:12+08:00",
+    "text": "工厂页的时间线太密了，四个座位做同一单时，看不出是一件事。能不能改一下？"
+   },
+   {
+    "id": "m-2",
+    "role": "leader",
+    "at": "2026-12-10T11:07:02+08:00",
+    "proposals": [
+     {
+      "id": "p-1",
+      "kind": "order",
+      "repo": "William2333ZZ/sia",
+      "labels": [],
+      "title": "给工厂页的时间线加图例，并按单归并色块",
+      "body": "做什么：时间线加图例；同一张单的色块在各个工位上连成一条。\n\n做完的标准：不悬停也能看出哪种颜色是哪个工位、哪几段是同一张单。",
+      "status": "filed",
+      "url": "https://github.com/William2333ZZ/sia/issues/42",
+      "number": 42
+     }
+    ],
+    "text": "我看了时间线：色块按工位排，同一张单的色块散在几行里，页面上也没有图例说明颜色。\n\n我起草了一张单：加图例，并把同一张单的色块归到一起。你确认后才会提交。"
+   },
+   {
+    "id": "m-3",
+    "role": "owner",
+    "at": "2026-12-10T11:21:40+08:00",
+    "text": "提吧。另外记一下：运行列表需要能按失败筛选。"
+   },
+   {
+    "id": "m-4",
+    "role": "leader",
+    "at": "2026-12-10T11:22:05+08:00",
+    "proposals": [
+     {
+      "id": "p-2",
+      "kind": "note",
+      "repo": "William2333ZZ/sia-goal",
+      "labels": [
+       "from-owner"
+      ],
+      "title": "运行列表需要能按失败筛选",
+      "body": "还没有拆成单，留给下一轮规划。",
+      "status": "open"
+     }
+    ],
+    "text": "已提为 William2333ZZ/sia#42。筛选那条我先记成给 leader 的备忘，还没有拆成单。"
+   }
+  ]
+ }
+}
