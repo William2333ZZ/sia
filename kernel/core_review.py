@@ -656,6 +656,12 @@ CHECKLIST = {
                  "holds as already loosened?",),
         "tests": (),
     },
+    "docs/assets/": {
+        "prevents": "The README's pictures are of the real page, light and dark, and show no private name or path.",
+        "asks": ("You cannot see a picture in a diff. Does the summary say how each one was made, and that a person looked "
+                 "at it?",),
+        "tests": ("tests.test_docs",),
+    },
 }
 # Files on the core list not listed above use this one.
 DEFAULT = {
