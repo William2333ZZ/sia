@@ -75,6 +75,9 @@ def home_of(argv: list[str]) -> str:
 
 def run(home: Path, port: str = "0", own: str | None = None, browser: bool = True) -> int:
     """Show home until Ctrl-C. When its page is up already, only say where, and open the browser on that one."""
+    for s in (signal.SIGTERM, signal.SIGHUP):  # a kill, and the terminal's window closed; nohup has the second one ignored
+        if signal.getsignal(s) == signal.SIG_DFL:
+            signal.signal(s, signal.default_int_handler)
     try:
         if not start.is_home(home):
             raise Refused(f"There is no SIA home at {home}: name yours with --home, or make one with "
@@ -151,7 +154,7 @@ def _already_up(held) -> tuple[str, str] | None:
                 return other[1], other[2]
             if other and time.monotonic() > say_so:
                 say(f"Another `sia open` is starting a page, so this one waits. If Ctrl+Z paused that one, type fg in its terminal, or "
-                    f"stop it: kill -9 {other[1]}")
+                    f"stop it: kill {other[1]}; kill -CONT {other[1]}")
                 say_so = float("inf")
             time.sleep(0.1)
 
@@ -323,8 +326,7 @@ def _serve(argv: list[str], held, browser: bool) -> int:
     def stop(*_) -> None:
         asked.append(True)
         p.terminate()
-    closed = [signal.SIGHUP] if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN else []  # the terminal's window, without nohup
-    before = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM, *closed)}
+    before = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP) if signal.getsignal(s) != signal.SIG_IGN}
     try:
         while True:
             # A signal that comes just before a wait is noticed only after it, so no wait is long

@@ -107,7 +107,8 @@ class Case(unittest.TestCase):
 
     def argv(self, *argv: str) -> list[str]:
         """bin/sia with those words, its page pinned to the stand-in's."""
-        return [sys.executable, "-c", f"""import os, sys; sys.path.insert(0, {str(REPO)!r})
+        return [sys.executable, "-c", f"""import os, signal, sys; sys.path.insert(0, {str(REPO)!r})
+signal.signal(signal.SIGINT, signal.default_int_handler)  # as in a terminal, also where the tests run in the background
 from kernel import cli, console
 console.URL, console.COMMIT = {self.page_at!r}, {self.commit!r}
 console.DOWNLOAD_SECONDS = float(os.environ.get("GIT_MAY_TAKE", 60))
@@ -290,8 +291,9 @@ exec "{shutil.which("git")}" "$@"
         os.killpg(first.pid, signal.SIGSTOP)
         second = self.background("open")
         self.until(second.said)
-        self.assertRegex(second.said(), rf"^Another `sia open` is starting a page.*Ctrl\+Z.*type fg.*kill -9 {first.pid}$")
-        first.kill()
+        self.assertRegex(second.said(), rf"^Another `sia open` is starting a page.*Ctrl\+Z.*type fg.*: kill {first.pid}; kill -CONT {first.pid}$")
+        subprocess.run(["/bin/sh", "-c", second.said().strip().rsplit(": ", 1)[1]], check=True)
+        self.assertEqual(first.wait(60), runs.EXIT_PAUSED)
         self.link(second)
 
     def test_a_page_that_hangs_is_not_given_out(self):
@@ -508,16 +510,19 @@ exec "{shutil.which("git")}" "$@"
                 self.refused(fix=fix, GIT_MAY_TAKE="1")
                 self.gone(int((self.person / "helper").read_text()))
 
-    def test_ctrl_c_ends_the_download_too(self):
+    def test_whatever_ends_the_command_ends_the_download_too(self):
         self.git_that('sleep 100 & echo $! > "$HOME/helper"; wait', "fetch")
         helper = self.person / "helper"
-        first = self.background("open")
-        self.until(lambda: helper.exists() and helper.read_text())
-        first.send_signal(signal.SIGINT)
-        self.assertEqual(first.wait(60), runs.EXIT_PAUSED)
-        self.assertIn("Stopped.", first.said())
-        self.gone(int(helper.read_text()))
-        self.assertEqual(sorted(p.name for p in self.kept.iterdir()), ["download.lock", "homes"])
+        for how in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(how):
+                helper.unlink(missing_ok=True)
+                first = self.background("open")
+                self.until(lambda: helper.exists() and helper.read_text())
+                first.send_signal(how)
+                self.assertEqual(first.wait(60), runs.EXIT_PAUSED)
+                self.assertIn("Stopped.", first.said())
+                self.gone(int(helper.read_text()))
+                self.assertEqual(sorted(p.name for p in self.kept.iterdir()), ["download.lock", "homes"])
 
     def test_the_folder_of_the_page_cannot_be_used(self):
         fix = r"SIA keeps its page in the folder .*\.sia-open and cannot use it \(.+\): make it a folder that you can write in, or move it away"
