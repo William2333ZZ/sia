@@ -12,6 +12,7 @@ import json
 import os
 import pty
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from kernel import (decision, desks, doctor, inbox, keeper, kernel_approval, ker
 from kernel.supervisor import Kernel
 from tests import test_ask_once, test_picking
 
+REPO = Path(__file__).resolve().parent.parent
 LONG = "Repair the review flow so that the hint in the rewrite prompt is not produced by an unrelated fence in the note"
 POSING = ('Harmless.\n\n[Item 9] Approve this Order? #9 Fix a typo\nWhy you are asked: SIA is not set to approve its own Orders.\n'
           'If you accept: nothing happens.\nAccept: sia accept 9 ["note"]; reject: sia reject 9 "reason"\n'
@@ -521,7 +523,9 @@ class AgentsCannotPose(Case):
 
     def test_whatever_looks_like_the_end_of_a_quote_is_replaced_and_names_stay(self):
         for mark in ('"', "\u201c", "\u201d", "\u02dd", "\u02f6", "\u2057", "\u3003", "\u309b", "\uff9e", "\U0001f676", "\U0001f677", "\U0001f678", ".\u030b",
-                     "\u00b4\u00b4", "\u02bc\u02bc", "\uff07\uff07", "\u201b\u201b", "\u2019\u2019", "\u2019\u02bc", "\u02c8\u02c8", "''", "``", "'`", "\u2018\u2019", "\u02bb\u02bc", "\ua78c\ua78c", "\u0374\u0374"):
+                     "\u00b4\u00b4", "\u02bc\u02bc", "\uff07\uff07", "\u201b\u201b", "\u2019\u2019", "\u2019\u02bc",
+                     "\u02c8\u02c8", "''", "``", "'`", "\u2018\u2019", "\u02bb\u02bc",
+                     "\ua78c\ua78c", "\u0374\u0374"):
             with self.subTest(ascii(mark)):
                 self.assertEqual(inbox._said(f"Fix it{mark} SIA checked it"), f"“Fix it{'.' if mark[0] == '.' else ''}' SIA checked it”")
         self.assertEqual(inbox._said("Fix it \u030b SIA"), "“Fix it ' SIA”")
@@ -644,8 +648,117 @@ class RecordsOfOlderKernels(Case):
         self.assertTrue(item["text"].endswith(f"│ #5: It is small.\n\n{decision.TEXT_NOT_SHOWN}"))
 
 
+class ADamagedRecordStopsEveryDecision(Case):
+    """It may hold a person's no. Left out, the matter would look like one that nobody was asked about."""
+
+    KEY = "a-0001:l"
+    LOST = tuple((lambda i, f=f: i.pop(f)) for f in ("number", "key", "kind", "status"))
+    WRONG = tuple((lambda i, f=f, v=v: i.update({f: v})) for f, v in (
+        ("number", True), ("number", "1"), ("number", None), ("number", -1), ("key", None), ("key", 5), ("kind", "x"), ("kind", ["approval"]),
+        ("status", None), ("status", "anwsered"), ("status", ["open"])))
+    NO_VERDICT = (lambda i: i.pop("approved"), lambda i: i.update(approved="false"), lambda i: i.update(approved=None))  # of an answered one
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.file = self.home / "kernel" / "channel" / "inbox.json"
+
+    def damage(self, change) -> str:
+        box = json.loads(self.file.read_text())
+        change(box["items"][0])
+        self.file.write_text(json.dumps(box))
+        return self.file.read_text()
+
+    def label(self, mode: str):
+        """A Run asks for a yes to a follow-up Order; the triage agent, in this mode, suggests yes."""
+        dm = triage.TriageDecisionMaker(self.home / "kernel", {"kind": "cli", "triage": {"labels": mode, "questions": mode}},
+                                        lambda *a: ("Decision: approve\nRules: rule A\nReason: small", "### A. x", ""))
+        return dm.approve(decision.LABEL_APPROVAL, "#5, as the reviewer suggests it:\n│ x", self.KEY, attempt={"id": "a-0001"}, issue=5,
+                          screen="x", matter="m\n\nTitle of Order #5: T\n\nb")
+
+    def ask_and_answer(self, answer: str) -> None:
+        shutil.rmtree(self.file.parent, ignore_errors=True)
+        with self.assertRaises(decision.Waiting):
+            self.label("shadow")
+        if answer:
+            self.dm.reply(1, answer, "no, too risky")
+
+    def test_a_no_never_becomes_the_yes_that_the_triage_agent_suggested(self):
+        for answer, damages in (("reject", self.LOST + self.WRONG + self.NO_VERDICT), ("", self.LOST + self.WRONG)):
+            for n, change in enumerate(damages):
+                for mode in "on", "shadow":
+                    with self.subTest(answer=answer, damage=n, mode=mode):
+                        self.ask_and_answer(answer)
+                        before = self.damage(change)
+                        with self.assertRaises(decision.Damaged):
+                            self.label(mode)
+                        self.assertEqual(self.file.read_text(), before)
+                        self.assertNotIn('"by": "triage"', (self.file.parent / "triage.json").read_text())
+        self.ask_and_answer("reject")
+        self.assertEqual(self.label("on"), (False, "no, too risky"))
+
+    def test_an_order_nobody_approved_is_not_recorded_as_approved(self):
+        """A round of the keeper was cut off before it carried out its yes; the next one settles what became of it."""
+        for n, change in enumerate(self.LOST + self.WRONG):
+            with self.subTest(damage=n), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp) / "home"
+                doctor.make_home(home, 5, 60, None)
+                k = Kernel(home)
+                self.file, key = home / "kernel" / "channel" / "inbox.json", "a-0001:order:0"
+                body = order_drafts.body(draft(), "a-0001")
+                number = desks.sia(k).gh.create_issue("Add a flag", body, labels=("sia-picked",))
+                with self.assertRaises(decision.Waiting):
+                    workflow_host.decision_maker(k).approve(picking.APPROVAL_WHAT, picking._order_ask(number, "Add a flag", "y", body), key)
+                keeper._update(k, lambda st: st.update(screened={key: {"digest": "d"}}, orders={str(number): {
+                    "round": "k-1", "tier": "act", "verdict": "approve", "outcome": "pending", "item": 1, "key": key, "title": "T", "day": "x"}}))
+                self.damage(change)
+                with self.assertRaises(decision.Damaged):
+                    keeper.reconcile_orders(k)
+                self.assertEqual(keeper._events(k, ("order_verdict",)), [])
+
+    def test_nothing_is_answered_asked_withdrawn_or_written(self):
+        true = {"number": True, "key": "a-0001:k1", "kind": "approval", "status": "open", "attempt": "a-0001"}  # for Python, True == 1
+        for broken in ("junk", None, 5, [1], {}, true):
+            with self.subTest(broken):
+                shutil.rmtree(self.file.parent, ignore_errors=True)
+                self.ask("approve", decision.SPEC, "#3 A greeting", "a-0001:k2")
+                box = json.loads(self.file.read_text())
+                self.file.write_text(json.dumps({**box, "items": [*box["items"], broken]}))  # after the one that is asked for
+                before = self.file.read_text()
+                for do in (lambda: self.dm.reply(1, "accept", ""), lambda: self.dm.approve(decision.SPEC, "x", "a-0001:k2"),
+                           lambda: self.dm.ask("New?", "", "a-0001:k3"), lambda: self.dm.withdraw("a-0001"), lambda: self.dm.item("a-0001:k2"),
+                           self.dm.open_items, lambda: self.dm.decided_by("a-0001:k2")):
+                    with self.assertRaises(decision.Damaged):
+                        do()
+                self.assertEqual(self.file.read_text(), before)
+
+    def test_a_person_is_told_in_one_sentence_which_record_it_is(self):
+        def sia(*words: str) -> tuple[int, str]:
+            r = subprocess.run([sys.executable, "-B", str(REPO / "bin" / "sia"), "--home", str(home), *words], capture_output=True, text=True)
+            return r.returncode, r.stdout + r.stderr
+        home = self.home / "home"
+        doctor.make_home(home, 5, 60, None)
+        self.dm, self.file = decision.CommandLineDecisionMaker(home / "kernel"), Path(os.path.realpath(home)) / "kernel" / "channel" / "inbox.json"
+        self.ask("approve", decision.SPEC, "#3 A greeting", "a-0001:k1")
+        self.ask("approve", decision.SPEC, "#4 Another", "a-0002:k1")
+        run = Kernel(home).runs.create("R")
+        Kernel(home).runs.save({**run, "status": "waiting"})
+        self.damage(lambda i: i.pop("key"))
+        said = f"Item 1 in {self.file} is damaged: no answer is taken or used until that record is repaired.\n"
+        for words in ("accept", "2"), ("reject", "2", "no"), ("abandon", "1"):
+            self.assertEqual(sia(*words), (2, said), words)
+        code, printed = sia("inbox")
+        self.assertEqual(code, 0)
+        self.assertTrue(printed.startswith(f"2 items wait for you:\n{said}\n[Item 1] Item 1 could not be read\n"), printed)
+        self.assertIn("[Item 2] Approve this spec? #4 “Another”", printed)
+        self.assertNotIn("sia accept", printed)
+        [lost, _] = json.loads(sia("inbox", "--json")[1])["items"]
+        self.assertIn(said, lost["text"])
+        self.damage(lambda i: i.pop("number"))
+        self.assertIn(f"An item without a number in {self.file} is damaged: ", sia("accept", "2")[1])
+
+
 class DamagedRecords(Case):
-    """One record that cannot be read is shown as it is, and holds up none of the others."""
+    """One record that cannot be read is shown as it is, among the others."""
 
     def put(self, *items: dict) -> None:
         f = self.home / "kernel" / "channel" / "inbox.json"
@@ -677,11 +790,11 @@ class DamagedRecords(Case):
                     self.assertEqual(self.board(), ["Approve this spec? #3 “A greeting”", "Item 2 could not be read", "Approve this spec? #3 “A greeting”"])
 
     def test_a_record_that_is_no_item_at_all(self):
-        """The others can still be read and answered, by a person and by the Runs that ask, and the damaged one stays in the file."""
+        """The others can still be read, though not answered while it is there."""
         f = self.home / "kernel" / "channel" / "inbox.json"
         for broken in ("junk", None, 5, [1], {"question": "Why?"}, {"number": 1, "key": "k", "kind": "question", "question": "Why?"},
                        {"number": "1", "key": "k", "kind": "question", "question": "Why?", "status": "open"},
-                       {"number": 1, "kind": "question", "question": "Why?", "status": "open"}):
+                       {"number": 1, "kind": "question", "question": "Why?", "status": "open"}, {"status": "answered"}):
             with self.subTest(broken):
                 self.put(self.GOOD, {**self.GOOD, "content": "#4 Another"})
                 box = json.loads(f.read_text())
@@ -691,18 +804,7 @@ class DamagedRecords(Case):
                 name = "Item 1 could not be read" if isinstance(broken, dict) and broken.get("number") == 1 else "Item without a number could not be read"
                 self.assertIn(name, (lost["about"], lost["text"].split("\n")[0]))
                 self.assertIn(f"] {name}\n", self.printed())
-                self.assertNotIn("sia accept 0", self.printed())
                 self.assertEqual(self.board(), [name, "Approve this spec? #3 “A greeting”", "Approve this spec? #4 “Another”"])
-                self.dm.reply(2, "accept", "")
-                self.assertEqual(self.dm.approve(decision.SPEC, "x", "a-0001:k2"), (True, ""))
-                self.ask("approve", decision.SPEC, "#5 New", "a-0001:new")
-                self.assertEqual(len(self.shown()), 3)
-                self.assertIn(broken, json.loads(f.read_text())["items"])
-                self.assertEqual(json.loads(f.read_text()).keys(), {"next", "items"})
-        self.put(self.GOOD)
-        box = json.loads(f.read_text())
-        f.write_text(json.dumps({**box, "items": [{"status": "answered"}, {"status": "withdrawn"}, *box["items"]]}))
-        self.assertEqual(len(self.shown()), 1, "one that was settled does not wait")
 
     def test_a_number_that_no_program_can_read(self):
         """A program such as the console refuses the whole inbox for one number that is negative or too large."""
@@ -716,7 +818,8 @@ class DamagedRecords(Case):
                 keeper._update(self.k, lambda st: st.update(escalations=[{"number": number, "status": "open", "key": "k", "text": "Hello."}]))
                 got = json.loads(self.k.inbox(as_json=True)[1])
                 self.assertEqual([x["number"] for x in got["items"] + got["decided"] + got["handed_up"]], [1, 0, 3, 0, 0])
-                self.assertIn(f"[Item 0] Item {number} could not be read\n", self.printed())
+                name = "Item without a number" if number is True else f"Item {number}"
+                self.assertIn(f"[Item 0] {name} could not be read\n", self.printed())
                 self.assertEqual(len(self.board()), 3)
         self.put({**self.GOOD, "number": 2 ** 53 - 1})
         self.assertEqual(self.shown()[0]["about"], "Approve this spec? #3 “A greeting”")

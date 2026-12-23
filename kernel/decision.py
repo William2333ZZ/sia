@@ -48,6 +48,11 @@ class Waiting(Exception):
     """Waiting for the decision maker's answer; str() is the plain-words note for people."""
 
 
+class Damaged(Exception):
+    """A record of the inbox is damaged; str() says which one, for a person. Not a ConfigError: some callers go on after
+    one of those as if there were no inbox, and this record may hold a person's no."""
+
+
 class _Channel:
     def __init__(self, kernel_dir: Path) -> None:
         self.channel = kernel_dir / "channel"
@@ -136,20 +141,28 @@ class CommandLineDecisionMaker(_Channel):
         return json.loads(self.file.read_text()) if self.file.exists() else {"next": 1, "items": []}
 
     def _load(self) -> dict:
-        """The records. A damaged one is set aside: nothing can answer it or take it for an answer, it holds up none of the
-        others, and _write puts it back as it was."""
+        """The records, for all that finds, answers, withdraws or obeys an item. A damaged one stops that (Damaged)."""
         data = self._read()
-        return {**data, "items": [i for i in data["items"] if readable(i)], "damaged": [i for i in data["items"] if not readable(i)]}
+        for i in data["items"]:
+            if why := self.damage(i):
+                raise Damaged(why)
+        return data
 
     def _write(self, data: dict) -> None:
-        damaged = data.pop("damaged")
         self.channel.mkdir(parents=True, exist_ok=True)
-        filelock.replace_text(self.file, json.dumps({**data, "items": data["items"] + damaged}, ensure_ascii=False, indent=1))
+        filelock.replace_text(self.file, json.dumps(data, ensure_ascii=False, indent=1))
+
+    def damage(self, record) -> str:
+        """What a damaged record holds up, in plain words; "" when it is whole."""
+        if readable(record):
+            return ""
+        n = record.get("number") if isinstance(record, dict) else None
+        return (f"{f'Item {n}' if type(n) is int else 'An item without a number'} in {self.file} is damaged: no answer is taken or "
+                "used until that record is repaired.")
 
     def waiting(self) -> list:
-        """The open items, and every damaged record that does not say it was settled: it may be a request too."""
-        return [i for i in self._read()["items"] if (i["status"] == "open" if readable(i) else
-                                                     not (isinstance(i, dict) and i.get("status") in ("answered", "withdrawn")))]
+        """What the inbox shows, and nothing else goes by: the open items, and every damaged record as it is."""
+        return [i for i in self._read()["items"] if self.damage(i) or i["status"] == "open"]
 
     def _settled(self, key: str, kind: str, fields: dict) -> dict | None:
         """The inbox item for key, if it is answered. If not: record one (not again if it exists), then raise Waiting."""
@@ -255,9 +268,18 @@ class CommandLineDecisionMaker(_Channel):
         return f"Item {number} {said}." + "".join(f" Item {n} asked the same, so it gets the same answer." for n in others)
 
 
+def is_number(n) -> bool:
+    """What an item can be called by. A program such as the console reads no larger whole number."""
+    return type(n) is int and 0 <= n < 2 ** 53
+
+
 def readable(record) -> bool:
-    """It has all that finding and answering an item goes by."""
-    return isinstance(record, dict) and isinstance(record.get("number"), int) and all(isinstance(record.get(f), str) for f in ("key", "kind", "status"))
+    """A whole record: it has all that finding, answering and obeying an item goes by."""
+    if not isinstance(record, dict) or not is_number(record.get("number")) or not isinstance(record.get("key"), str):
+        return False
+    kind, status = record.get("kind"), record.get("status")
+    answered = isinstance(record.get("answer"), str) if kind == "question" else isinstance(record.get("approved"), bool)
+    return kind in ("question", "approval") and (status in ("open", "withdrawn") or status == "answered" and answered)
 
 
 def _copies(data: dict, item: dict) -> list[dict]:

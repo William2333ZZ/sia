@@ -621,8 +621,10 @@ CHECKLIST = {
         "prevents": "Something a person must decide only counts once a person answers it through the decision "
                     "maker's channel; an instance cannot answer for a person.",
         "asks": ("Is there a path by which a pending question counts as answered without a person? Are approval "
-                 "records still written truly?",),
-        "tests": ("tests.test_approval_notes",),
+                 "records still written truly?",
+                 "Does a damaged record still stop all that finds, answers or obeys an item (Damaged), and does only the "
+                 "showing go on (waiting)?"),
+        "tests": ("tests.test_approval_notes", "tests.test_inbox"),
     },
     "kernel/inbox.py": {
         "prevents": "A person decides on what the inbox shows: all of what is asked, with an agent's words marked, so that "

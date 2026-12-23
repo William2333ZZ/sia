@@ -2,7 +2,8 @@
 
 A record in the inbox keeps a request as it was made. Picking, the keeper and older Kernels read that form, so nothing
 here rewrites it: this file reads a record and says in plain words what it asks. That is why an item an older Kernel
-recorded reads as well as a new one. A record that cannot be read is shown as it is, and holds up no other.
+recorded reads as well as a new one. A record that cannot be read is shown as it is, among the others. Only the showing goes
+on: while a record is damaged, nothing takes or uses an answer (decision.Damaged), and the inbox says so.
 
 There are two voices, and they never mix. The Kernel's words stand bare. An agent's are marked in one of two ways:
 - in lines of their own (theirs). A Line knows whose it is, and the mark "│ " goes in front of an agent's only when the
@@ -30,7 +31,6 @@ MAX_BLANKS = 16     # columns; more than any list or code in an Order needs
 MAX_STACKED = 8     # accents on one letter; more than any written language needs
 MARK, GOES_ON = "│ ", "↳ "  # what starts every row of an agent's line, and a row that goes on a line of the Kernel's
 MIN_COLUMNS = 8     # no terminal is narrower
-MAX_NUMBER = 2 ** 53 - 1  # a program such as the console reads no larger whole number
 BY_AGENT = "The text with a border is an agent's words, not the Kernel's."
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 # What a yes to an Order that changes the Kernel leads to, as the Kernel config has the Kernel Line now (kernel_gate.Settings).
@@ -146,7 +146,7 @@ def text(k, dm, columns: int = 0) -> str:
     """What `sia inbox` prints: the same, with the command that answers each item. columns: how wide the terminal is; 0 for
     a pipe or a file, where a line stays whole."""
     got = _gather(k, dm)
-    parts = [*([_own(dm.no_inbox)] if dm.no_inbox else _items_printed(got["items"], got["decided"])),
+    parts = [*([_own(dm.no_inbox)] if dm.no_inbox else _items_printed(got["items"], got["decided"], got["held_up"])),
              *_handed_up_printed(got["handed_up"]), *_past_screen_printed(got["approved_past_screen"], got["past_screen_total"])]
     lines = [line for part in parts for line in (Line(""), *part)][1:]
     return "\n".join(row for line in lines for row in (line.rows(columns) if columns else [line.whole()]))
@@ -166,8 +166,9 @@ def in_a_list(item) -> tuple[int, str, str, str, str]:
 
 def _gather(k, dm) -> dict:
     """All that the inbox shows. An item or a matter has a title, a Line, and what stands below it, Lines too."""
-    past, here = keeper.approved_past_screen(k), _home(k, dm)
-    return {"items": _each(dm.waiting(), lambda i: _item(k, i, here), _lost_item),
+    past, here, waiting = keeper.approved_past_screen(k), _home(k, dm), dm.waiting()
+    return {"items": _each(waiting, lambda i: _item(k, i, here), lambda i: _lost_item(i, dm.damage(i))),
+            "held_up": next(filter(None, map(dm.damage, waiting)), ""),
             "decided": _each(dm.decided()[-10:], _decided, _lost_decision),
             "handed_up": _each(keeper.open_escalations(k), lambda x: _handed_up(x, here), _lost_matter),
             "approved_past_screen": _each(past[-10:], _past_screen, _lost_approval), "past_screen_total": len(past)}
@@ -178,7 +179,7 @@ def _home(k, dm) -> Home:
     line = kernel_gate.settings(raw)[0]
     try:
         may = keeper.may_answer(k, dm.open_items())
-    except Exception:  # a record that cannot be read stops a round of the keeper in the same place
+    except Exception:  # a damaged record stops a round of the keeper in the same place
         may = ()
     return Home(frozenset(may), KEPT if raw.get("parallel_attempts", 1) in (None, 1) else "",
                 LINE_IS_OFF if not line.enabled else CHECKS_DECIDE if line.approver == "checks" else STARTS_ONLY,
@@ -230,7 +231,7 @@ def _past_screen(e: dict) -> dict:
 
 
 def _counted(number) -> int:
-    if not isinstance(number, int) or isinstance(number, bool) or not 0 <= number <= MAX_NUMBER:
+    if not decision.is_number(number):
         raise ValueError("a program that reads the inbox would take none of it")
     return number
 
@@ -245,16 +246,16 @@ def _number_of(record) -> int:
 def _lost(what: str, record) -> tuple[str, list[Line]]:
     """(what to call a record that cannot be read, all of it as it is)."""
     number = record.get("number") if isinstance(record, dict) else None
-    return (f"{what} {number} could not be read" if isinstance(number, int) else f"{what} without a number could not be read",
+    return (f"{what} {number} could not be read" if type(number) is int else f"{what} without a number could not be read",
             theirs(json.dumps(record, ensure_ascii=False, indent=1, default=str)))
 
 
-def _lost_item(item) -> dict:
+def _lost_item(item, damage: str) -> dict:
     name, whole = _lost("Item", item)
     fields = item if isinstance(item, dict) else {}
     asked, run = fields.get("kind") == "question", fields.get("attempt")
     it = Shown(name, "Its record is damaged, so SIA cannot say what it asks.",
-               ("Do not answer it unless you can tell from the record what it asks. SIA may not take an answer to it.",),
+               (seen(damage) or "Do not answer it unless you can tell from the record what it asks. SIA may not take an answer to it.",),
                [Line(f"The record. {BY_AGENT}"), *whole])
     return {"number": _number_of(item), "kind": "question" if asked else "approval", "approval": None if asked else "other",
             "run": _words(run) if isinstance(run, str) else None, "order": None, "about": "" if asked else name, "triage": "",
@@ -275,16 +276,16 @@ def _lost_approval(e) -> dict:
     return {"order": "An approval that could not be read", "title": _said(json.dumps(e, ensure_ascii=False, default=str)), "round": "", "hits": []}
 
 
-def _items_printed(items: list[dict], decided: list[dict]) -> list[list[Line]]:
-    """The items that wait, and what the triage agent decided itself: one part each."""
+def _items_printed(items: list[dict], decided: list[dict], held_up: str) -> list[list[Line]]:
+    """The items that wait, and what the triage agent decided itself: one part each. held_up: why no answer is taken now."""
     parts = [[Line(f"{len(items)} item{'s wait' if len(items) > 1 else ' waits'} for you:" if items else
-                   "Nothing is waiting for your answer or approval.")]]
+                   "Nothing is waiting for your answer or approval."), *([Line(seen(held_up))] if held_up else [])]]
     for i in items:
         n, asked = i["number"], i["kind"] == "question"
         parts.append([Line(f"[Item {n}] {i['title'].words}"), *i["below"]])
         if i["triage"]:
             parts[-1] += [Line(""), Line("What the triage agent, which gives a first opinion, says:"), Line(i["triage"], True)]
-        if n:
+        if n and not held_up:
             parts[-1].append(Line(f'Answer: sia answer {n} "your answer"' if asked else
                                   f'Accept: sia accept {n} ["note"]; reject: sia reject {n} "reason"'))
     if decided:
@@ -341,9 +342,8 @@ def matter(x: dict, here: Home = Home()) -> list[Line]:
 
 def shown(item: dict, run: dict | None = None, here: Home = Home()) -> Shown:
     """run: the record of the Run that asked, when it can be read; without it an item says less, never something else."""
-    if not decision.readable(item) or item["kind"] not in ("question", "approval") or not isinstance(item.get("attempt") or "", str):
+    if not decision.readable(item) or not isinstance(item.get("attempt") or "", str):
         raise ValueError("no Kernel recorded this")
-    _counted(item["number"])
     if item["kind"] == "question":
         return _question(item, run, here)
     return _approval(item)[1](item, run, here)
