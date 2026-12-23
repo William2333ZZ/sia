@@ -21,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import groupby
 
-from kernel import decision, desks, keeper, kernel_line, order_drafts, picking, step, triage
+from kernel import decision, desks, keeper, kernel_gate, kernel_line, order_drafts, picking, step, triage
 from kernel.records import brief
 
 TITLE_CHARS = 300   # a title is whole; this only stops a page of text without a full stop
@@ -32,8 +32,14 @@ MARK, GOES_ON = "│ ", "↳ "  # what starts every row of an agent's line, and 
 MIN_COLUMNS = 8     # no terminal is narrower
 BY_AGENT = "The text with a border is an agent's words, not the Kernel's."
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
+# What a yes to an Order that changes the Kernel leads to, as the Kernel config has the Kernel Line now (kernel_gate.Settings).
 STARTS_ONLY = "That yes only starts the work: the finished change needs another approval before SIA uses it (`sia kernel-pending` shows it)."
-NOT_CARRIED_OUT = "As this home is set now, with one Run at a time (parallel_attempts 1), your answer is kept but not carried out."
+CHECKS_DECIDE = ("That yes only starts the work. SIA uses the finished change without asking you again when all its checks pass. If one "
+                 "does not, or if the change touches the core of the Kernel, it is not used without another approval (`sia kernel-pending` "
+                 "shows what waits).")
+LINE_IS_OFF = ("That yes only starts the work, and SIA cannot use the finished change as this home is set now: the Kernel Line, the only "
+               "way to change the Kernel, is off (kernel_line in the Kernel config).")
+KEPT = "your answer is kept until SIA works on several Runs at a time (parallel_attempts is 1 in this home now). Then "
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)|[\u3002\uff01\uff1f]")
 _ORDER_LINE = re.compile(r"([\w.-]*#\d+) (.*)")
 _CHANGED_TO = "\n\nAfter the change:\n"
@@ -67,7 +73,8 @@ _PICKING_ASKS = {
 class Home:
     """What is true of the items in this home and not in every one."""
     keeper_may: frozenset = frozenset()     # the numbers of those that the keeper may still answer
-    carried_out: bool = True                # an answer to picking is carried out
+    first: str = ""                         # what comes before an answer to picking is carried out
+    kernel_change: str = STARTS_ONLY        # what a yes to an Order that changes the Kernel leads to
     goes_on: Callable[[str], str] = str     # who carries the Run of this name on when it has its answers
 
 
@@ -162,8 +169,15 @@ def _gather(k, dm) -> dict:
 
 
 def _home(k, dm) -> Home:
-    return Home(frozenset(i["number"] for i in dm.open_items() if keeper.may_answer(k, i, _run(k, i))),
-                k.config.raw().get("parallel_attempts", 1) not in (None, 1), lambda run: step.goes_on(k, f"once {run} has all its answers"))
+    raw = k.config.raw()
+    line = kernel_gate.settings(raw)[0]
+    try:
+        may = keeper.may_answer(k, dm.open_items())
+    except Exception:  # a record that cannot be read stops a round of the keeper in the same place
+        may = ()
+    return Home(frozenset(may), KEPT if raw.get("parallel_attempts", 1) in (None, 1) else "",
+                LINE_IS_OFF if not line.enabled else CHECKS_DECIDE if line.approver == "checks" else STARTS_ONLY,
+                lambda run: step.goes_on(k, f"once {run} has all its answers"))
 
 
 def _each(of: list, make, lost) -> list[dict]:
@@ -301,7 +315,7 @@ def matter(x: dict, here: Home = Home()) -> list[Line]:
                 *([Line(f"{judge} leaves this one to you. Its reason:"), *theirs(why)] if by_keeper else
                   [Line(f"{judge} did not decide this one. {_reason(why)}")]),
                 Line(f"If you accept (sia approve {n}): the Order's text is fixed as it is then, and SIA works on it when its turn comes."
-                     + (f" {STARTS_ONLY}" if changes_kernel else "")),
+                     + (f" {here.kernel_change}" if changes_kernel else "")),
                 Line("If you reject (close it on GitHub): nothing is built."),
                 Line(f"The Order's text is not here. Read #{n} on GitHub before you decide.")]
     return [Line(f"Please look at this: {_said(_start(words))}"),
@@ -333,10 +347,9 @@ def _proposed(item: dict, run: dict | None, here: Home) -> Shown:
         f"Approve this Order{' to change the Kernel' if changes_kernel else ''}? {_named(line[1], _whole_title(line[2], draft))}",
         " ".join([f"SIA's picking agent, which proposes what SIA does next, proposed this Order in {_run_name(item)}.", _reason(why, draft),
                   "The keeper, an agent that judges Orders for SIA, may approve or close it before you answer." if item["number"] in here.keeper_may
-                  else "Only a person can approve this one.", *(["The picking agent's own note is at the end."] if note else []),
-                  *([] if here.carried_out else [NOT_CARRIED_OUT])]),
-        (f"If you accept: {FIXED}{f' {STARTS_ONLY}' if changes_kernel else ''}",
-         f"If you reject: the Order is closed and nothing is built. The picking agent reads your reason."),
+                  else "Only a person can approve this one.", *(["The picking agent's own note is at the end."] if note else [])]),
+        (f"If you accept: {here.first}{FIXED}{f' {here.kernel_change}' if changes_kernel else ''}",
+         f"If you reject: {here.first}the Order is closed and nothing is built. The picking agent reads your reason."),
         [Line(f"The whole Order. {BY_AGENT}"), *theirs(body),
          *([Line(""), Line("The picking agent's own note on that round:"), *theirs(note)] if note else [])])
 
@@ -396,10 +409,10 @@ def _already_done(item: dict, run: dict | None, here: Home) -> Shown:
     return Shown(
         f"Close this Order as already done? {_named(issue, item.get('title') or '')}",
         f"SIA's picking agent said in {_run_name(item)} that {by} already did this. The Kernel's records do not speak against it, "
-        f"but the Kernel left the closing to you.{'' if here.carried_out else f' {NOT_CARRIED_OUT}'}",
-        (f"If you accept: the Kernel checks its records again. If they still allow it, it closes {issue} as not planned, "
+        "but the Kernel left the closing to you.",
+        (f"If you accept: {here.first}the Kernel checks its records again. If they still allow it, it closes {issue} as not planned, "
          f"with a note that {by} did it.",
-         f"If you reject: {issue} stays open, and the picking agent does not raise it again."),
+         f"If you reject: {here.first}{issue} stays open, and the picking agent does not raise it again."),
         [Line("What the Kernel recorded:"), *_own(content)])
 
 
@@ -433,9 +446,8 @@ def _question(item: dict, run: dict | None, here: Home) -> Shown:
         asks, why = _PICKING_ASKS.get(ask.get("kind"), ("Answer this question?", "asks you this."))
         return Shown(
             f"{asks} {_said(_start(ask.get('id') or words))}",
-            f"SIA's picking agent, which proposes what SIA does next, {why} It asked in {name}."
-            + ("" if here.carried_out else f" {NOT_CARRIED_OUT}"),
-            (f"If you answer: the picking agent reads your words in its next round. The answer alone starts no work.",
+            f"SIA's picking agent, which proposes what SIA does next, {why} It asked in {name}.",
+            (f"If you answer: {here.first}the picking agent reads your words in its next round. The answer alone starts no work.",
              "Until you answer: SIA goes on with other work, and this matter stays as it is."), full)
     about = " ".join(x for x in (_asked_about(item, run), _said(_worked_on(run))) if x)
     return Shown(

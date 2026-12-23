@@ -418,14 +418,16 @@ def _judgeable(k, items: list[dict]) -> list[dict]:
     return [i for i in items if i.get("attempt") not in abandoned]
 
 
-def may_answer(k, item: dict, asker: dict | None) -> bool:
-    """Whether a round may still answer this item, as this home is set and as the Kernel's records say. asker: the Run that
-    asked. What GitHub says can still stop it: a failed label, or a title or text that changed (person_only)."""
+def may_answer(k, items: list[dict]) -> set[int]:
+    """The numbers of these inbox items that a round may still answer, by the rules a round goes by (waiting_orders), as this
+    home is set now and while GitHub has the Orders as they were proposed. Rounds run only in a parallel `sia serve`."""
     raw = k.config.raw()
     s = settings(raw)[0]
-    return (s.order_tier == "act" and raw.get("parallel_attempts", 1) not in (None, 1)  # rounds run in a parallel serve only
-            and _is_order(item) and not (asker and runs.is_abandoned(asker))
-            and str(order_issue(item)) not in (_load(k).get("orders") or {}) and not order_problem(item, s.screen == "words"))
+    if s.order_tier != "act" or raw.get("parallel_attempts", 1) in (None, 1) or cannot_run(k):
+        return set()
+    issues = {n: {"number": n, "title": parts[0].removeprefix(f"#{n} "), "body": parts[3], "labels": [], "state": "open"} for i in items
+              if _is_order(i) and (n := order_issue(i)) and (parts := picking.order_ask_parts(i.get("content", "")))}
+    return {o.item for o in waiting_orders(k, items, list(issues.values()), s.screen, most=None) if not o.person} if issues else set()
 
 
 def _is_order(item: dict) -> bool:
