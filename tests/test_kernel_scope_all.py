@@ -67,6 +67,13 @@ class GateWithScopeAll(Real):
         self.assertIn("way back", self.gate({"guard/new.py": "X = 1\n"}, scope_all=True))
         self.assertIn("way back", self.gate({"kernel/kernels.py": None}, scope_all=True))
 
+    def test_no_scope_changes_adds_or_deletes_a_picture(self):
+        for mode in ({}, {"core": True}, {"scope_all": True}):
+            for rel, text in (("docs/assets/demo-light.webp", None), ("docs/assets/demo-light.webp", "words\n"),
+                              ("docs/assets/new.svg", "<svg/>\n")):
+                with self.subTest(rel, text=text, **mode):
+                    self.assertIn(rel, self.gate({rel: text}, **mode))
+
     def test_what_else_still_refuses(self):
         self.assertIn("SIA's own part", self.gate({"sia/extra.py": "X = 1\n", **appended(HOST)}, scope_all=True))
         self.assertIn("invisible", self.gate(appended(HOST, "\n# hides‮something\n"), scope_all=True))

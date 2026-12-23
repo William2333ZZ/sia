@@ -163,7 +163,7 @@ FROZEN = (
     "bin/",
     # The decision maker's decision log
     "docs/adr/",
-    "docs/assets/",  # the README's pictures: no text for this Line's reviewer to read
+    "docs/assets/",  # the README's pictures: also in WAY_BACK, so no scope reaches them
 )
 
 # Three kinds split out of the core list (the user decided on 2026-12-10: all go in the core tier). Each still needs
@@ -229,15 +229,17 @@ KIND_PLAIN = {"gate": "gate", "credentials": "credentials", "guard": "guard", "c
 # Also the always-on service: a candidate must not make it ignore the emergency stop (ADR-0031).
 # And `sia open`, which is no way back but names the downloaded program that runs as the person, outside every sandbox
 # and out of the guard's reach: no rollback undoes what it did (ADR-0044).
+# And the README's pictures: a diff shows none of what is in them, so nobody could judge a new one here.
 # The emergency stop's code is spread over supervisor.py and parallel.py. It cannot be split into its own file, so it
 # cannot be listed here (ADR-0023 says so).
 WAY_BACK = (
     "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
     "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "kernel/console.py", "bin/", ".github/",
+    "docs/assets/",
 )
 WAY_BACK_WHY = ("this is left for the decision maker to change: it is the way back when something goes wrong (guard, "
-                "rollback, the roundtrip check before a swap, limits, login, entry points), or it runs a downloaded program "
-                "as the person (sia open). SIA may change and swap in "
+                "rollback, the roundtrip check before a swap, limits, login, entry points), it runs a downloaded program "
+                "as the person (sia open), or it is a picture, which a diff cannot show. SIA may change and swap in "
                 "every other Kernel file by itself. If one of these breaks there is no way back, so not through the Kernel Line")
 
 # Existing files must stay byte for byte the same (compared by fingerprint) and must not be deleted: all existing tests
@@ -1355,7 +1357,7 @@ def verdict(rel: str, in_base: bool, rules: Rules, core: bool = False, scope_all
                     "so it cannot change through the Kernel Line now")
         if not in_base:
             return "no new file may be created where the core list governs (the core tier only allows changing existing core files)"
-        return ""
+        return WAY_BACK_WHY if matches_any(rules.way_back, rel) else ""
     if kind:
         return ("in the core list: the core tier is off, so it cannot change through the Kernel Line now (the core tier needs one more independent review; "
                 "turning it on widens permissions, and a person does it in the Kernel config with kernel_line.core_tier, see ADR-0023)")

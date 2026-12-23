@@ -660,9 +660,9 @@ CHECKLIST = {
     },
     "docs/assets/": {
         "prevents": "The README's pictures are of the real page, light and dark, and show no private name or path.",
-        "asks": ("You cannot see a picture in a diff. Does the summary say how each one was made, and that a person looked "
-                 "at it?",),
-        "tests": ("tests.test_docs",),
+        "asks": ("No scope can change a picture: the gate refuses it before this review. Is one in this change all the "
+                 "same? Then the gate is broken: fail the change.",),
+        "tests": ("tests.test_docs", "tests.test_kernel_scope_all"),
     },
 }
 # Files on the core list not listed above use this one.
