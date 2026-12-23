@@ -317,48 +317,10 @@ def open_escalations(k) -> list[dict]:
     return [x for x in _load(k).get("escalations") or [] if isinstance(x, dict) and x.get("status") == "open"]
 
 
-def inbox_text(k) -> str:
-    """The last part of `sia inbox`: matters the keeper (or the Kernel on its behalf) escalated and nobody has read. Nothing when none."""
-    items = open_escalations(k)
-    if not items:
-        return ""
-    lines = [f"Matters the keeper escalated to you ({len(items)}, please look):"]
-    for x in items:
-        who = f"what follows is {WRITTEN_BY_AGENT}" if x.get("by") == KIND else "the Kernel"
-        lines.append(f"[keeper {x['number']}] {x.get('at', '')} {who}: {clean(x['text'], 1000)}")
-    lines.append("When read: sia keeper read <number> (or sia keeper read all)")
-    return "\n".join(lines)
-
-
-def waved_text(k) -> str:
-    """The part of `sia inbox` that shows what the keeper approved past word screen hits (keeper.screen "agent",
-    ADR-0040): the latest 10 such Orders, each hit's category and the sentence it judged a mention, and how to undo
-    one. Nothing when there are none."""
-    let = _waved(k)
-    if not let:
-        return ""
-    lines = [f"Orders the keeper approved past word screen hits (keeper.screen agent; {len(let)} in all, the latest "
-             "10). It judged each hit below a mention, not a request. If one was a request, "
-             + UNDO["approve"].removeprefix("If you disagree: ")]
-    for e in let[-10:]:
-        lines.append(f"#{e.get('target')} {said(e.get('title', ''), 80)} (round {e.get('round')}):")
-        lines += [f"  {order_drafts.KIND_EN.get(r.get('category'), '?')}: {said(r.get('sentence', ''), 160)}"
-                  for r in e["screen"]]
-    return "\n".join(lines)
-
-
-def _waved(k) -> list[dict]:
+def approved_past_screen(k) -> list[dict]:
+    """The verdicts by which the keeper approved an Order past word screen hits (keeper.screen "agent", ADR-0040)."""
     return [e for e in _events(k, ("order_verdict",)) if e.get("verdict") == "approve" and e.get("outcome") == "done"
             and e.get("screen")]
-
-
-def inbox_records(k) -> dict:
-    """What inbox_text and waved_text print, for a program (`sia inbox --json`)."""
-    return {"handed_up": [{"number": x["number"], "at": x.get("at", ""), "by": KIND if x.get("by") == KIND else "kernel",
-                           "text": clean(x["text"], 1000)} for x in open_escalations(k)],
-            "approved_past_screen": [{"order": f"#{e.get('target')}", "title": clean(e.get("title", ""), 80), "hits": [
-                {"kind": order_drafts.KIND_EN.get(r.get("category"), "?"), "text": clean(r.get("sentence", ""), 160)}
-                for r in e["screen"]]} for e in _waved(k)[-10:]]}
 
 
 def mark_read(k, which: str) -> tuple[int, str]:
@@ -454,6 +416,18 @@ def _judgeable(k, items: list[dict]) -> list[dict]:
     """The inbox items the keeper may answer: not those of a round a person abandoned, which only a person answers."""
     abandoned = {a["id"] for a in k.runs.all() if runs.is_abandoned(a)}
     return [i for i in items if i.get("attempt") not in abandoned]
+
+
+def may_answer(k, items: list[dict]) -> set[int]:
+    """The numbers of these inbox items that a round may still answer, by the rules a round goes by (waiting_orders), as this
+    home is set now and while GitHub has the Orders as they were proposed. Rounds run only in a parallel `sia serve`."""
+    raw = k.config.raw()
+    s = settings(raw)[0]
+    if s.order_tier != "act" or raw.get("parallel_attempts", 1) in (None, 1) or cannot_run(k):
+        return set()
+    issues = {n: {"number": n, "title": parts[0].removeprefix(f"#{n} "), "body": parts[3], "labels": [], "state": "open"} for i in items
+              if _is_order(i) and (n := order_issue(i)) and (parts := picking.order_ask_parts(i.get("content", "")))}
+    return {o.item for o in waiting_orders(k, items, list(issues.values()), s.screen, most=None) if not o.person} if issues else set()
 
 
 def _is_order(item: dict) -> bool:
@@ -1400,15 +1374,9 @@ def project_labels(issue: dict) -> list[str]:
 
 
 def screened_body(content: str, n: int, title: str) -> str | None:
-    """The body inside the inbox copy (picking writes it: a first line "#N title", a "why you are asked to approve"
-    line, maybe a line with picking's note, a blank line, then the whole body). None if it does not start that way."""
-    lines = str(content).split("\n")
-    if len(lines) < 3 or lines[0] != f"#{n} {title}" or not lines[1].startswith((picking.WHY_ASKED, picking.WHY_ASKED_EN)):
-        return None
-    at = 3 if lines[2].startswith((picking.OWN_NOTE, picking.OWN_NOTE_EN)) else 2
-    if len(lines) <= at or lines[at] != "":
-        return None
-    return "\n".join(lines[at + 1:])
+    """The body inside the inbox copy (picking.order_ask_parts); None if that is not a copy of Order #n with this title."""
+    parts = picking.order_ask_parts(content)
+    return parts[3] if parts and parts[0] == f"#{n} {title}" else None
 
 
 def _draft_problem(item: dict, issue: dict, rec: dict, words: bool = True) -> str:
@@ -2355,8 +2323,9 @@ def report_text(k) -> str:
     if bad:
         lines += ["", f"Rounds that did not run (the latest 5):"] + [f"  [{r.get('round')}] {brief(r.get('why', ''), 160)}"
                                                   for r in bad[-5:]]
-    held = inbox_text(k)
-    return "\n".join(lines + (["", held] if held else []))
+    if held := open_escalations(k):
+        lines += ["", f"Matters handed up to you that you have not read: {len(held)}. They are in `sia inbox`."]
+    return "\n".join(lines)
 
 
 def command(k, what: str, number: str | None) -> tuple[int, str]:

@@ -99,7 +99,7 @@ SETTLED = ("closed", "asked", "person_closed", "kept_open", "not_closed")
 APPROVAL_WHAT = "选活提出的工作项"
 MAX_NOTES, NOTE_CHARS = 5, 2000
 DECISION_SAYS = "选活 Run 说需要你取舍："  # how one needs_decision passed as it is to the decision maker starts
-WHY_ASKED = "为什么要你批准："  # the inbox item's second line; the keeper reads it (screened_body)
+WHY_ASKED = "为什么要你批准："  # the inbox item's second line (order_ask_parts)
 OWN_NOTE = "选活这一轮自己的说明："  # the optional third line
 # The English forms of the four above (ADR-0038). Written once no Kernel that reads only the Chinese ones is left to
 # roll back to; read from now on.
@@ -984,7 +984,8 @@ def _done_by(k, a: dict, desk, dm, claims: list[dict], once) -> None:
                                   f"their cap ({MAX_ASKS} a round, {MAX_ASKS_PER_DAY} a day); raise it next round")
             continue
         rec.update(outcome="asked", day=today, key=workflow_host.key(a, f"done-by:{c['issue']}"),
-                   text=_done_ask(said, c, rec["found"]))
+                   text=_done_ask(said, c, rec["found"]),
+                   title=next((i["title"] for i in issues or [] if i["number"] == c["issue"]), ""))
         once(f"done-ask:{i}", lambda: k.record.event("picking_ask", a["id"], ask=DONE_BY, text=rec["text"]))
         _answered(k, desk, a, rec, dm)
 
@@ -1053,7 +1054,7 @@ def _answered(k, desk, a: dict, rec: dict, dm) -> bool:
     switch, nothing else), closes #issue if it still holds, and otherwise closes nothing and tells the person why.
     Says so in rec. False while it waits, or GitHub did not answer (the dispatcher asks again, catch_up)."""
     try:
-        ok, note = dm.approve(DONE_BY_WHAT, rec["text"], rec["key"])
+        ok, note = dm.approve(DONE_BY_WHAT, rec["text"], rec["key"], title=rec.get("title", ""))
         why = _done_check(k, desk, rec, k.runs.all(), desk.gh.list_issues(), workflow_host.filed_by(k))[1] if ok else ""
     except (decision.Waiting, ConfigError):
         return False
@@ -1085,8 +1086,23 @@ def _file_item(gh, order: dict, title: str, body: str) -> int:
 
 
 def _order_ask(n: int, title: str, why: str, body: str, own: str = "") -> str:
-    """The inbox item that asks to approve Order #n. keeper.screened_body reads the title and body back out of it."""
+    """The inbox item that asks to approve Order #n, as it is recorded; order_ask_parts reads it back. What a person
+    sees of it is made in kernel/inbox.py."""
     return f"#{n} {title}\n{WHY_ASKED}{why}。\n" + (f"{OWN_NOTE}{brief(own, NOTE_SHOWN)}\n" if own else "") + f"\n{body}"
+
+
+def order_ask_parts(content: str) -> tuple[str, str, str, str] | None:
+    """The parts _order_ask put together: ("#n title", why a person is asked, the round's own note or "", the whole
+    body). None if the content does not start that way."""
+    lines = str(content).split("\n")
+    if len(lines) < 3 or not lines[1].startswith((WHY_ASKED, WHY_ASKED_EN)):
+        return None
+    at = 3 if lines[2].startswith((OWN_NOTE, OWN_NOTE_EN)) else 2
+    if len(lines) <= at or lines[at] != "":
+        return None
+    said = [x.removeprefix(zh).removeprefix(en).strip() for x, zh, en in
+            ((lines[1], WHY_ASKED, WHY_ASKED_EN), (lines[2], OWN_NOTE, OWN_NOTE_EN))]
+    return lines[0], said[0].removesuffix("\u3002"), said[1], "\n".join(lines[at + 1:])
 
 
 def order_asked(item: dict) -> int | None:

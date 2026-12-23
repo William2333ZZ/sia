@@ -83,6 +83,7 @@ class DecisionMakerOnTheCommandLine(Case):
         box = self.sia("inbox", expect=0)
         self.assertIn("hello 要不要支持中文输出？", box)
         self.assertIn("sia answer 1", box)
+        self.assertIn("After that: SIA works on one Run at a time here and has stopped: use `sia resume` once Run 1 has all its answers.", box)
         calls_before = len(self.home.calls())
         self.assertIn("still waits for the decision maker to answer", self.sia("resume", expect=2))
         self.assertEqual(len(self.home.calls()), calls_before)
@@ -92,6 +93,7 @@ class DecisionMakerOnTheCommandLine(Case):
         reply = self.sia("answer", "1", "要，输出\"你好\"。", expect=0)
         self.assertIn("sia resume", reply)
         self.assertEqual(self.sia("inbox", expect=0).strip(), "Nothing is waiting for your answer or approval.")
+        self.assertEqual(self.home.attempts()[0]["status"], "waiting", "with one Run at a time an answer alone carries nothing on")
         out = self.sia("resume", expect=0)
         since_pause = time.monotonic() - paused_wall
         self.assertIn(f"Closed #{n}", out)  # an Order started by serve is closed as usual after resuming
@@ -118,18 +120,22 @@ class DecisionMakerOnTheCommandLine(Case):
         n = self.home.file_and_approve()
         self.sia("serve", expect=3)
         [item] = json.loads(self.sia("inbox", "--json", expect=0))["items"]
-        self.assertEqual(item, {"number": 1, "kind": "question", "run": "a-0001", "order": f"#{n}", "about": f"Order #{n}",
-                                "text": posing, "triage": ""})
+        text = item.pop("text")
+        self.assertEqual(item, {"number": 1, "kind": "question", "approval": None, "run": "a-0001", "order": f"#{n}", "about": f"Order #{n}",
+                                "triage": "", "damaged": False, "marked": True})
+        self.assertTrue(text.endswith("\n" + "\n".join(f"│ {line}" for line in posing.split("\n"))), text)
+        for line in self.sia("inbox", expect=0).splitlines():
+            self.assertFalse(line.startswith(("[Item 7]", "Approve: sia accept 7", "Decided directly")), line)
 
     def test_the_inbox_shows_characters_a_person_cannot_see(self):
         asked = "Keep \u202eatad eht eteled\u202c?\r\nzero\u200bwidth \U000e0064\U000e0065 \x1b[2K & <b>\n\ttab\rback"
-        shown = "Keep \\u202eatad eht eteled\\u202c?\nzero\\u200bwidth \\U000e0064\\U000e0065 \\x1b[2K & <b>\n\ttab\\rback"
+        shown = "│ Keep \\u202eatad eht eteled\\u202c?\n│ zero\\u200bwidth \\U000e0064\\U000e0065 \\x1b[2K & <b>\n│ \ttab\\rback"
         self.config(implementer_ok(extra_first=[{"ask": asked, "result": {"skill": "implement"}}]))
         self.home.file_and_approve()
         self.sia("serve", expect=3)
         self.assertIn(shown, self.sia("inbox", expect=0))
         [item] = json.loads(self.sia("inbox", "--json", expect=0))["items"]
-        self.assertEqual(item["text"], shown)
+        self.assertTrue(item["text"].endswith(shown), item["text"])
         self.assertEqual(self.inbox()[0]["question"], asked, "the record keeps the words as asked")
 
     def test_approval_waits_and_a_rejection_goes_back_without_redoing_the_issue(self):
@@ -140,7 +146,10 @@ class DecisionMakerOnTheCommandLine(Case):
         items = self.inbox()
         self.assertEqual([(i["kind"], i["what"]) for i in items], [("approval", "spec")])
         [shown] = json.loads(self.sia("inbox", "--json", expect=0))["items"]
-        self.assertEqual((shown["kind"], shown["about"], shown["text"]), ("approval", "spec", items[0]["content"]))
+        title, _, body = items[0]["content"].partition("\n\n")
+        number, _, title = title.partition(" ")
+        self.assertEqual((shown["kind"], shown["about"]), ("approval", f"Approve this spec? {number} “{title}”"))
+        self.assertTrue(shown["text"].endswith("\n".join(f"│ {line}" for line in body.split("\n"))), shown["text"])
         self.assertEqual(shown["order"], f"#{items[0]['issue']}", "the Order it asks about, not the one the Run works on")
         self.assertIn("sia reject 1", self.sia("inbox", expect=0))
         self.assertEqual(len(self.home.gh.list_issues()), 2)  # the Order + the spec

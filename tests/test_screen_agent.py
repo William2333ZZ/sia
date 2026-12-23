@@ -340,7 +340,7 @@ class Serve(OrderMixin, test_picking.Case):
         self.assertIn("close this Order before work starts", section)
         self.assertIn("`sia stop`", section)
         self.assertIn("#1 ", section)
-        self.assertIn("money or accounts: \u300c", section)
+        self.assertIn("money or accounts: \u201c", section)
         self.assertNotIn("#2 ", section)
         self.assertNotIn("#4 ", section, "an Order with no hits is not listed")
         [past] = json.loads(self.sia_ok("inbox", "--json"))["approved_past_screen"]

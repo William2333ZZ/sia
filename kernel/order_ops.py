@@ -171,7 +171,7 @@ def op_submit_spec(k, a, op):
     if item:
         body = f"Part of #{item['number']}\n\n{body}"
     n = workflow_host.once(k, a, "issue" if desk.is_sia else "made", lambda: gh.create_issue(title, body, labels=("sia-spec", *_own_project(a)[1])))
-    ok, note = dm.approve("spec", f"{desk.show(n)} {title}\n\n{body}", workflow_host.key(a, "spec"), **desk.ref(n))
+    ok, note = dm.approve(decision.SPEC, f"{desk.show(n)} {title}\n\n{body}", workflow_host.key(a, "spec"), **desk.ref(n))
     workflow_host.once(k, a, "trace", lambda: workflow_host.trace(k, a, n, workflow_host.key(a, "spec"), f"spec #{n}", ok, note))
     if ok:
         version = desk.items.lock(n, title, body, "the decision maker approved the spec", _own_project(a)[0])
@@ -240,7 +240,7 @@ def op_amend(k, a, op):
     if not isinstance(reason, str) or not reason.strip():
         k.record.event("amend_refused", a["id"], **desk.ref(n), why="no reason given")
         return False, {"issue": n}, f"修改锁定的任务单 #{n} 必须写明理由；没有理由，内核不转交决定方。"
-    ok, note = dm.approve("change to a locked Order", f"{desk.show(n)} reason: {reason}\n\nAfter the change:\n{body}", workflow_host.key(a, "amend"),
+    ok, note = dm.approve(decision.CHANGE, f"{desk.show(n)} reason: {reason}\n\nAfter the change:\n{body}", workflow_host.key(a, "amend"),
                           **desk.ref(n))
     workflow_host.once(k, a, "trace", lambda: workflow_host.trace(k, a, n, workflow_host.key(a, "amend"), f"change to locked #{n}", ok, note))
     if not ok:

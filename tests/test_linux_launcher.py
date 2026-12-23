@@ -377,9 +377,10 @@ class PromptOnStdin(unittest.TestCase):
         out = self.dir / "001-call.out"
         started = time.monotonic()
         with mock.patch.object(launcher, "SYSTEM", system), \
-                mock.patch.object(launcher, "sandboxed_argv", lambda inst, argv, *rest, **named: list(argv)):
+                mock.patch.object(launcher, "sandboxed_argv", lambda inst, argv, *rest, **named: list(argv)), \
+                open(out, "wb") as copy, open(os.devnull, "wb") as err:
             kind, returncode = sandbox_run._watched(k, {}, inst, launcher.Launch((sys.executable, "-c", code)), stdin,
-                                                    timeout, lambda: 3600, dict(os.environ), (), out)
+                                                    timeout, lambda: 3600, dict(os.environ), (), copy, err)
         return kind, returncode, out.read_text(), time.monotonic() - started
 
     def test_a_program_that_never_reads_still_ends_at_the_stop_switch(self):

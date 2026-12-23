@@ -309,7 +309,7 @@ class WaitingDoesNotBlockOthers(Case):
         self.home.wait_for(lambda: "[Item 1]" in self.home.sia("inbox").stdout)
         inbox = self.home.sia("inbox").stdout
         asker = next(a for a in self.home.attempts() if a["item"]["number"] == 1)
-        self.assertIn(f"Run {asker['id']}", inbox)
+        self.assertIn(f"An agent in Run {asker['number']} ", inbox)
         other = next(a for a in self.home.attempts() if a["item"]["number"] == 2)
         self.assertEqual(other["status"], "running")  # one waits, the other goes on
         r = self.home.sia("answer", "1", "No need")

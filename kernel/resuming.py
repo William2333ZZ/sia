@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Mapping
 
-from kernel import agents, desks, kernel_flow, plan_usage, project_tree, runs, supply, workflow_host
+from kernel import agents, decision, desks, kernel_flow, plan_usage, project_tree, runs, supply, workflow_host
 from kernel.limits import ConfigError
 
 # Every reason the Kernel writes for a person's stop starts with this (runs.STOPPED_REASON and the stop that
@@ -423,6 +423,8 @@ def status_line(k) -> str:
         asked = {i.get("attempt") for i in workflow_host.decision_maker(k).open_items()}
     except ConfigError:
         asked = set()
+    except decision.Damaged as e:  # `sia serve` stops at it, so nothing carries on
+        return f"Self-resume: Run {', '.join(str(a['number']) for a in mine)} cannot carry on by itself now. {e}"
     seen = verdicts(k, attempts, asked)
     parts = [f"Run {a['number']} " + (f"carries on by itself while SIA runs ({seen[a['id']].why})" if seen[a["id"]].by_itself
                                           else seen[a["id"]].why) for a in mine]

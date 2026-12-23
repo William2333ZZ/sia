@@ -64,10 +64,10 @@ class On(Case):
         self.assertIn("Follow-up Orders of outside projects (front): the triage agent is in on mode; its decisions take "
                       "effect directly", status)
         self.assertIn("[triage 1] front#2 approve", status)
-        self.assertIn("[triage 1] front#2 批准", self.inbox())
+        self.assertIn("[triage 1] front#2 “批准”: ", self.inbox())
         box = json.loads(self.home.sia("inbox", "--json").stdout)
         self.assertEqual((box["items"], [(d["number"], d["order"], d["decision"], d["run"]) for d in box["decided"]]),
-                         ([], [(1, "front#2", rec["proposal"]["decision_text"], rec["attempt"])]))
+                         ([], [(1, "front#2", f"“{rec['proposal']['decision_text']}”", rec["attempt"])]))
         stats = self.home.sia("triage").stdout
         self.assertIn("outside projects' (projects, now in on mode)", stats)
 

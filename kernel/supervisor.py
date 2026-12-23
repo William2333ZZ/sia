@@ -39,10 +39,10 @@ import signal
 import time
 from pathlib import Path
 
-from kernel import (agents, config, dispatch, login_check, desks, gates, landing, launcher, limits,
+from kernel import (agents, config, decision, dispatch, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking, projects, resuming,
-                    kernel_line, runs, sandbox_run, survivors, triage)
+                    runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
@@ -52,16 +52,6 @@ STOP_ACK_SECONDS = 8  # how long the stop command waits for the supervisor to co
 # What the dispatcher writes into the stop switch on SIGTERM (other stops write Run ids or "all"): a Run stopped this
 # way is recorded with stop_kind "service" (ADR-0033).
 SERVICE_STOP = "SIGTERM"
-
-
-def _visible(shown):
-    """What the inbox shows, printed or for a program, with the characters nobody can see written out: a person approves
-    what they read. The records keep every text as it was asked. GitHub's own editor ends lines with \\r\\n: a line end."""
-    if isinstance(shown, dict):
-        return {k: _visible(v) for k, v in shown.items()}
-    if isinstance(shown, list):
-        return [_visible(v) for v in shown]
-    return kernel_line.visible(shown.replace("\r\n", "\n")) if isinstance(shown, str) else shown
 
 
 class Kernel:
@@ -180,31 +170,21 @@ class Kernel:
                 gone = [i for name, n in map(desks.parse, numbers) if name == desks.SIA for i in picking.settle_items(dm, n)]
             except limits.ConfigError:
                 gone = []  # approved even with a broken decision-maker channel; no channel means no inbox items
+            except decision.Damaged as e:  # the approval stands: say so first
+                return runs.EXIT_OK, f"{text}\n{e}"
             if gone:
                 text += (f"\nInbox item{'s' if len(gone) > 1 else ''} {', '.join(map(str, gone))} asked about it and "
                          f"{'are' if len(gone) > 1 else 'is'} settled.")
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
-    def inbox(self, as_json: bool = False) -> tuple[int, str]:
-        """The decision maker's inbox: every item waiting for an answer or approval. as_json: the same, for a program."""
+    def inbox(self, as_json: bool = False, columns: int = 0) -> tuple[int, str]:
+        """The decision maker's inbox: every item waiting for an answer or approval. as_json: the same, for a program.
+        columns: how wide the terminal is that shows it, if one does. kernel/inbox.py makes all of it, ready to be shown."""
         try:
             dm = workflow_host.decision_maker(self)
-            if as_json:
-                return runs.EXIT_OK, json.dumps(_visible({**dm.inbox_records(self._order_asked_about), **keeper.inbox_records(self)}))
-            text = dm.inbox_text()
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
-        held = keeper.inbox_text(self)  # what the keeper handed up and no one has looked at yet (ADR-0026)
-        waved = keeper.waved_text(self)  # what it approved past word screen hits (ADR-0040)
-        return runs.EXIT_OK, _visible("\n\n".join(x for x in (text, held, waved) if x))
-
-    def _order_asked_about(self, item: dict) -> str | None:
-        """The Order an inbox item is about, as a person writes it (#5, my-app#3): the one it asks to approve, or for a
-        question the one its Run works on."""
-        if item["kind"] == "question":
-            return next((desks.show(a) for a in self.runs.all() if a["id"] == item.get("attempt")), "") or None
-        n = item.get("issue") or picking.order_asked(item)
-        return f"#{n}" if n else item.get("ref")
+        return runs.EXIT_OK, json.dumps(inbox.records(self, dm)) if as_json else inbox.text(self, dm, columns)
 
     def triage(self) -> tuple[int, str]:
         """The decision maker's `sia triage`: the triage agent's running agreement rate with you, and the list of differences (ADR-0022)."""
@@ -480,6 +460,8 @@ class Kernel:
             workflow_host.decision_maker(self).withdraw(a["id"])
         except limits.ConfigError:
             pass  # abandon even with a broken decision-maker channel; no channel means no inbox items
+        except decision.Damaged as e:  # the Run is abandoned: say so first
+            return runs.EXIT_OK, f"{attempt_text(a)}\n\n{e}"
         return runs.EXIT_OK, attempt_text(a)
 
     def stop(self) -> tuple[int, str]:

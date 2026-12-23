@@ -77,18 +77,65 @@ The link it prints is the key to the page: with it anybody on this computer can 
 Each start makes a new link, on a new address, and the old one opens nothing. `--port` keeps the same port, for a tunnel
 perhaps, and is less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
 
+Each item in `sia inbox` starts with what is asked and about which thing: "Approve this Order? #12 “Add a --name flag”".
+Below it: why you are asked, what a yes and a no do, and then the whole of what was asked. An agent's words stand
+either in lines of their own, which start with "│ ", or in quote marks (“ ”) inside a line of the Kernel's. Quote marks
+in those words are shown as '. In a terminal every row of a long line starts with "│ " too, and "↳ " starts a row that
+goes on a line of the Kernel's. When the output goes into a pipe or a file, the lines are whole.
+
 A yes covers what the item shows. An item that approves Orders holds each one's title and whole text, and an Order that
-changed since is not locked: you are asked again, with the text it has now. Characters you could not see are written
-out, such as `\u202e`, in the inbox only: the record keeps the text as it was asked.
+changed since is not locked: you are asked again, with the text it has now. What the item says of a yes, of a no and of
+who may answer goes by your settings as they are now. A yes to an Order that changes the Kernel, for example, only starts
+the work, and the item says whether the finished change needs another approval (`kernel_line`).
+
+What you could not see is written out, in the inbox only: a character such as `\u202e`, a long run of blanks as
+`[60 blank characters]`, a pile of accents on one letter as `[300 accents]`. The record keeps the text as it was asked.
+
+A damaged record shows as "Item 12 could not be read", with the record as it is, among the other items. It can hold a no of
+yours, so while it is there SIA takes no answer and uses none: `sia accept`, `sia serve` and each Run that asks stop. The
+command line and the inbox say which item in which file is damaged, and what is wrong with it. Do not take the record out:
+SIA would then ask or decide that matter again, as if you had never answered it. "Repair a damaged record" below says how
+to put it right.
 
 A program reads `sia inbox --json`, never the printed inbox, where an agent's question can look like another item.
-It is one object with four lists, each made from the Kernel's records:
+It is one object with four lists, each made from the Kernel's records. In a field of one line, an agent's words stand in
+quote marks (“ ”); only `triage` holds nothing else and has none.
 
-- `items` wait for you: `number`, `kind` (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`,
-  `text` as it was asked, and `triage`, the triage agent's suggestion.
+- `items` wait for you: `number` (0 for a damaged record without one that can be used), `kind`
+  (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`, `text`, and `triage`, the triage agent's
+  suggestion. For an approval, `about` is the title and `text` is all below it. For a question, `text` starts with the
+  title, and `about` is the Order or the request its Run works on, or empty.
+  - `approval` says what a yes approves: `order`, `follow_up`, `split`, `spec`, `change`, `already_done` or `other`; null
+    for a question.
+  - `damaged` is true for a record that could not be read. It can still have its number. Offer no answer for it.
+  - `marked` is true: each line of an agent's in `text` starts with "│ ". Without it, as from an older Kernel, "│ " in
+    a text means nothing, because an agent can write it too.
 - `decided`: what the triage agent decided itself, the latest 10.
-- `handed_up`: what the keeper, or the Kernel, wants you to look at.
+- `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
+
+### Repair a damaged record
+
+The message names the file, the item and what is missing or wrong in it.
+
+1. Run `sia stop`, and make a copy of the file.
+2. Open the file in a text editor and find the record. `sia inbox` shows it as it stands there.
+3. Put back what is missing. `decision-log.jsonl` in the same folder has a line for each time an item was asked, answered or
+   withdrawn, so search it for the item's number or its words.
+
+   | Field | What belongs there |
+   | --- | --- |
+   | `number` | The item's number, from the log. No other record has it. |
+   | `kind` | `"question"` or `"approval"` |
+   | `status` | `"answered"` if the log has an answer to this number, `"withdrawn"` if it says so, or else `"open"` |
+   | `approved` | For an approval you answered: `true` if the log says `accept`, `false` if it says `reject` |
+   | `answer` | For a question you answered: your words, the `text` in the log |
+   | `key` | The name by which the Run finds its answer. The record of the same request in `triage.json`, in the same folder, has it. For what the picking agent asked, `kernel/state/attempts/<attempt>.json` has it. |
+
+4. Run `sia inbox`. When the message is gone, run `sia serve` again.
+
+If you cannot find the `key`, first abandon the Run that asked, unless it has ended (`sia abandon <number>`; `attempt` names
+it), so that it never asks again. Then write any words there that no other record has.
 
 ## Keep it running
 

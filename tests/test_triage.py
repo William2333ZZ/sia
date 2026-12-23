@@ -90,10 +90,10 @@ class Shadow(Case):
         self.follow_up("shadow", answers())
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "waiting")  # the decision maker still decides
-        self.assertIn("-> Triage agent's suggestion: 批准; 规则 A; reason: 范围小、验收清楚。", self.inbox())
+        self.assertIn("\n│ Triage agent's suggestion: 批准; 规则 A; reason: 范围小、验收清楚。", self.inbox())
         [item] = json.loads(self.home.sia("inbox", "--json").stdout)["items"]
         self.assertEqual(item["order"], "#2")
-        self.assertIn(f"-> {item['triage']}\n", self.inbox())
+        self.assertIn(f"\n│ {item['triage']}\n", self.inbox())
         self.assertIn("The Order, with its whole text:\n\n#2 ", item["text"])
         self.assertIn(item["text"], self.inbox())
         self.assertEqual(len(self.triage_calls()), 1)  # usage counted on this Run
@@ -121,7 +121,7 @@ class Shadow(Case):
         self.triage("shadow", answers(decision="add one short comment line", rules="规则 G", reason="a small thing"))
         self.approve(1)
         self.home.sia("serve", "--until-idle", timeout=300)
-        self.assertIn("-> Triage agent's suggestion: add one short comment line; 规则 G", self.inbox())
+        self.assertIn("\n│ Triage agent's suggestion: add one short comment line; 规则 G", self.inbox())
         self.home.sia("answer", str(self.open_number()), "not needed")
         self.serve()
         self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
@@ -142,7 +142,7 @@ class On(Case):
         comments = "\n".join(self.home.gh.get_issue(2)["comments"])
         self.assertIn("Triage agent's decision (for the decision maker) on \"label #2 ready-for-agent\": 批准", comments)
         self.assertIn("Rules: 规则 A", comments)
-        self.assertIn("[triage 1] 批准", self.inbox())
+        self.assertIn("[triage 1] #2 “批准”: “", self.inbox())
 
     def test_overrule(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})},
