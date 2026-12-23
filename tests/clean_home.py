@@ -28,7 +28,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 from kernel import demo  # noqa: E402 - its sample project, Order and scripted work are this check's too
 
-FOLLOWED = (("README.md", ("Try it", "Use it on your project", "Your first Order", "Upgrade")),
+FOLLOWED = (("README.md", ("Try it", "Use it on your project")), ("docs/operator-guide.md", ("Upgrade",)),
             ("docs/operator-guide.md", ("Set up by hand",)))
 URL = "https://github.com/William2333ZZ/sia.git"
 FAKE_AGENT = {**demo.AGENT, "adapter": "fake"}  # it stands in for Claude Code, which a new home names
@@ -210,7 +210,7 @@ def main() -> int:
     (t / "tmp").mkdir()  # the demo's folder goes in it, and away with the rest
     env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "en_US.UTF-8",
            "TMPDIR": str(t / "tmp"), **{k: os.environ[k] for k in ("USER", "LOGNAME") if k in os.environ}}
-    head = [f"clean_home: {' and '.join(f for f, _ in FOLLOWED)} as in {REPO}, code of "
+    head = [f"clean_home: {' and '.join(dict.fromkeys(f for f, _ in FOLLOWED))} as in {REPO}, code of "
             f"{git('-C', str(REPO), 'rev-parse', '--short', a.ref)}, on "
             f"{sys.platform}, Python {sys.version.split()[0]}, {git('--version')}",
             f"throwaway folder {t}; HOME={home}", "", "What differs from what they say, and why:",

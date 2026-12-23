@@ -1,7 +1,7 @@
 # Developer guide
 
-For anyone, person or coding agent, who changes SIA's code. Read the [README](../README.md) first for the words
-(Kernel, SIA's own part, Order, Run, Line). The rules for judgment calls are in
+For anyone, person or coding agent, who changes SIA's code. Read the operator guide's [Words](operator-guide.md#words)
+first (Kernel, SIA's own part, Order, Run, Line). The rules for judgment calls are in
 [CODING_STANDARDS.md](../CODING_STANDARDS.md); this page says where things are and how a change lands.
 
 ## Two parts, two owners
