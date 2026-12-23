@@ -2,18 +2,21 @@
 
 English · [Chinese](README.zh-CN.md)
 
-**SIA takes a written request to a tested, merged change: one coding agent builds it, a second one reviews it, and SIA
-runs your tests itself before it merges.**
+**Hand over a written request, and come back to a change that is reviewed and tested. One coding agent builds it, a
+second one reviews it, and SIA runs your tests itself before anything is merged.**
 
-It runs on your own Mac, there is nothing to host, and nothing starts before you approve it.
+SIA is young, and for macOS. It runs on your own Mac with nothing to host, and nothing starts before you approve it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
-  <img src="docs/assets/demo-light.webp" width="760" alt="SIA's page after one request, Add a --version flag. You: Order, approved. An agent: Implement, done in 3 seconds. Another agent: Review, passed in 3 seconds. SIA's Kernel: Check, passed in 1 second, then Deliver, done. Beside it, nothing waits for you.">
+  <img src="docs/assets/demo-light.webp" width="760" alt="What SIA did with one request, Add a --version flag, step by step. You: Order, approved. An agent: Implement, done in 2 s. Another agent: Review, passed in 2 s. SIA's Kernel: Check, passed in 1 s. SIA's Kernel: Deliver, done in under 1 s.">
 </picture>
 
-<sub>Part of SIA's page after the demo below. The demo's two agents are scripted. The sandboxes, the test run and the merge are
-real.</sub>
+An **Order** is your written request. The **Kernel** is the part of SIA that runs the agents, the tests and the merge,
+and no agent can write to it.
+
+<sub>From SIA's page after the demo below. The demo's two agents only play back a script and call no model. The sandboxes,
+the test run and the merge are real.</sub>
 
 ## Try it
 
@@ -27,62 +30,62 @@ You need no account, no Docker and no model. It takes about 10 seconds, on a Mac
 [Python 3.10 or newer](#what-you-need).
 
 The demo makes a small sample project in a new temporary folder and asks you to approve one request. You then see each
-step pass, the merged change, and the command that removes it all. If you have [Node.js](https://nodejs.org) 22 or newer,
-it offers to open the page above in your browser. That page is
+step pass, the merged change, and the command that removes it all. If you have [Node.js](https://nodejs.org) 22 or
+newer, it offers to open the page above in your browser. That page is
 [SIA console](https://github.com/William2333ZZ/sia-console). SIA downloads it from GitHub the first time and runs it on
 this computer only.
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/line-dark.webp">
-  <img src="docs/assets/line-light.webp" width="1110" alt="The default Line in five steps. You write an Order and approve it. An agent implements it in a sandbox, on a copy of the project. Another agent reviews the finished change and cannot edit it. SIA's Kernel runs the project's own check on exactly what will be merged. SIA's Kernel delivers. A failed review or a failed check goes back to Implement.">
-</picture>
+The picture above shows the steps of an Order, its **Line**. One pass through them is a **Run**. The agent that makes
+the change is the implementer, and the agent that judges it is the reviewer.
 
-<sub>The steps as SIA's page draws them, here for the demo's project.</sub>
-
-An **Order** is one written request. Approving it locks its text, so the agents work on what you read. The **Kernel** is
-the part of SIA that runs the agents, the checks and the merge, and no agent can write it. One pass through these steps
-is a **Run**. The agent that makes the change is the implementer, and the agent that judges it is the reviewer.
-
+- When you approve an Order, SIA locks its text, so the agents work on what you read.
 - An agent that needs a decision from you asks. `sia inbox` shows the question, and the Run waits for your answer.
-- Work that fails the review or the check goes back to the implementer. If it has gone back twice and fails again, the
-  Run ends as failed, and nothing is delivered.
+- Work goes back to the implementer when the reviewer or your tests say no, or when it clashes with newer work. The
+  reviewer can send it back at most twice in a row, and the Kernel at most twice in a Run. After that the Run ends as
+  failed, and nothing is delivered.
 - For a project on GitHub, the last step opens a pull request and leaves the merge to you.
-- A project can have steps of its own, such as a plan before the build. See
+- A project can have a Line of its own, for example with a plan before the build. See
   [Build a Line for your project](docs/build-your-own-line.md).
 
 ## What makes SIA different
 
 You can check each of these in the code.
 
-- **Your tests decide.** The Kernel runs your test command itself, on exactly the files the reviewer
-  passed. The command is in the Kernel's settings, so no agent and no Order can change it or leave it out
-  ([ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)). The tests are files of your project, and an
-  agent can edit those. [What the sandbox does not stop](SECURITY.md#what-it-does-not-stop) says what helps.
+- **Your tests decide.** The Kernel runs your test command itself before it delivers anything. The command is in the
+  Kernel's settings, so no agent and no Order can change it or leave it out
+  ([ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)). It runs on the files that the reviewer passed.
+  If your branch has moved since, the Kernel merges the newer work in, tests the result and delivers it without a second
+  review. The tests are files of your project, and an agent can edit those.
+  [What the sandbox does not stop](SECURITY.md#what-it-does-not-stop) says what helps.
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/back-dark.webp">
-    <img src="docs/assets/back-light.webp" width="1110" alt="A Run on SIA's page: Order approved, Implement done in 2 visits, Review passed in 2 visits, Check passed in 2 visits, Deliver done. An arrow from Check back to Implement says: Sent back to Implement once.">
+    <img src="docs/assets/back-light.webp" width="700" alt="Three steps of a Run on SIA's page. An agent: Implement, done, 2 visits, 10 s. Another agent: Review, passed, 2 visits, 8 s. SIA's Kernel: Check, passed, 2 visits, 1 s. An arrow from Check back to Implement says: Sent back to Implement once.">
   </picture>
 
-  <sub>A Run on a made-up project, with scripted agents. Both agents had passed the first change. The tests failed, so
-  the Kernel sent it back.</sub>
+  <sub>A Run on a made-up project, with scripted agents. The reviewer had passed the first change. The tests failed, so the
+  Kernel sent it back.</sub>
 
-- **No agent reviews its own work.** The reviewer runs in a sandbox of its own. It gets the finished change without the
-  implementer's plan, notes or commit messages, and it cannot edit the change
+- **No agent reviews its own work.** The reviewer runs in a sandbox of its own and cannot edit the change. In the
+  default Line it gets the finished change without the implementer's plan, notes or commit messages
   ([kernel/review_copy.py](kernel/review_copy.py)).
-- **Agents do not push.** The login that `sia start` sets up for them cannot reach your GitHub account. The Kernel pushes,
-  after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
-- **It works on itself, and you can go back.** SIA's prompts and the order of its steps are code that Runs can change. The
-  Kernel tests each new version of that code, has it make one small change to prove that it still can, and keeps every old
-  one for `sia rollback <version>`. By 22 December 2026, Runs had merged
-  [264 pull requests](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live) into SIA itself.
-- **It can pick its own next work.** When its queue is empty, SIA can draft the next Orders toward the goal you wrote. This
-  is off until you turn it on, and you approve each Order unless you also turn on automatic approval
-  ([ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)).
-- **There is nothing to host.** SIA needs Python and one folder. It has no database, no web service and no packages to
-  install ([tests/test_boundaries.py](tests/test_boundaries.py)).
+- **Agents do not push.** The login that `sia start` sets up for them cannot reach your GitHub account. The Kernel
+  pushes, after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
+- **It works on itself, and you can go back.** SIA's prompts and the order of its steps are SIA's own part: code that
+  Runs can change. The Kernel tests each new version of that part, has it make one small change to prove that it still
+  can, and keeps every old one. `sia rollback <version>` brings an old version of SIA's own part back, and leaves your
+  project alone. By 22 December 2026, Runs had merged
+  [264 pull requests](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live) into it, on the
+  branch `sia-live`.
+- **It can pick its own next work, on itself.** When its queue is empty, SIA can draft Orders that make SIA better. It
+  does not look for work in your project. Its goal comes with it, and you can write your own in a private repository
+  that `picking.goal_repo` names. Picking is off until you turn it on, and you approve each Order unless you also turn
+  on automatic approval ([ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)).
+- **There is nothing to host.** SIA needs Python and one folder. It has no database and no packages to install
+  ([tests/test_boundaries.py](tests/test_boundaries.py)). Its page is a small web server on this computer, and it runs
+  only while you have it open.
 
 ## What you need
 
@@ -92,38 +95,33 @@ You can check each of these in the code.
 | See it in your browser | Also Node.js 22 or newer |
 | Work on your project | Also [Claude Code](https://claude.com/claude-code) and a Claude subscription, because Runs use your plan. The project is a git repository with a command that tests it. |
 | Get pull requests on GitHub | Also `gh`, logged in. The repository must be private. |
-| Run on Linux | Linux is [experimental](docs/operator-guide.md#linux): SIA has not run on a real Linux machine yet. |
+| Run on Linux | OpenCode is the agent program that SIA can use there today. Linux is [experimental](docs/operator-guide.md#linux): SIA has not run on a real Linux machine yet. |
 
 ## Use it on your project
 
-In the same clone, name your project's folder:
+In the same clone, with your project's folder in place of `~/code/my-app`:
 
 ```bash
 bin/sia start ~/code/my-app
 ```
 
-`sia start` asks one question at a time, and asks before it changes anything. It makes a folder for SIA, `~/sia-home`, opens
-Claude's sign-in in your browser to make a login for the agents, and tries your test command once. SIA works on its own
-copy and never writes in your folder. Answer `n` to stop, and it prints the command that goes on from there. The
+`sia start` asks one question at a time, and asks before it changes anything. It makes a folder for SIA, `~/sia-home`,
+opens Claude's sign-in in your browser to make a login for the agents, and tries your test command once. SIA works on
+its own copy and never writes in your folder. Answer `n` to stop, and it prints the command that goes on from there. The
 [operator guide](docs/operator-guide.md#what-sia-start-does) lists each step.
 
-Then write your first Order in a file, `order.md`, in the clone: what to change, where, and what counts as done. The agents
-see only this text and the project. Still in the clone:
+At its end, `sia start` prints the commands for your first Order, with your own folder and numbers in them. Copy them
+from there. This is what they do:
 
-```bash
-export SIA_HOME="$HOME/sia-home"
-alias sia="python3 '$PWD/bin/sia'"
-sia order add --project my-app --title "Add a --version flag" --body-file order.md
-sia approve 1
-sia serve --until-idle
-git -C ~/code/my-app pull --no-rebase --no-edit "$SIA_HOME/kernel/state/projects/my-app/local.git" main
-```
+1. Two lines make `sia` a command in this terminal.
+2. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
+   agents see only this text and the project.
+3. `sia approve` approves it. Nothing runs before that.
+4. `sia serve --until-idle` does the work, and `sia status` says how it went.
+5. `git pull` brings the merged change from SIA's copy into your folder.
 
-- The first two lines make `sia` a command in this terminal.
-- `sia serve` does the work, and `sia status` says how it went. To watch it in your browser, type `bin/sia open` in a
-  second terminal, in the clone.
-- The last line brings the merged change from SIA's copy into your folder.
-- To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
+The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run.
+To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
 
 ## Safety limits
 
@@ -131,9 +129,12 @@ git -C ~/code/my-app pull --no-rebase --no-edit "$SIA_HOME/kernel/state/projects
   paths, and it writes only in its own folders. On macOS it can reach the internet, so what an agent can read, it can
   also send. [SECURITY.md](SECURITY.md) says what the sandbox stops and what it does not.
 - Each Run stops at the minutes and the spend cap that you set, each agent call at 30 minutes, and each agent program at
-  80 calls per Run. After 5 failed Runs in a row, new work waits until you run `sia unpause`.
+  80 calls per Run. One call can go past the spend cap before the Kernel stops it. After 5 failed Runs in a row, new
+  work waits until you run `sia unpause`.
 - Only you can loosen a limit: by editing `$SIA_HOME/kernel/config.json` yourself, or by approving a change to the
   Kernel. Agents cannot reach that file, and nothing in an Order, a Line package or SIA's own code can change it.
+- SIA's page opens only with the link that `sia open` prints. The link is new at each start, and SIA gives it to no
+  agent.
 - On GitHub, SIA opens the pull request and stops. It merges by itself only if you set
   [`merge_projects`](docs/operator-guide.md#config).
 - Off until you turn them on in that file: picking its own work, the keeper and triage agents, which can decide for you,
@@ -143,14 +144,15 @@ git -C ~/code/my-app pull --no-rebase --no-edit "$SIA_HOME/kernel/state/projects
 ## Should you use SIA, LoopForge or a coding agent by itself?
 
 **A coding agent by itself**, such as Claude Code, is the better tool when you want to talk, explore, and steer while it
-works. It also runs in your editor, on Linux and on Windows. SIA does not replace it: SIA starts it, and adds what should
-happen when you are not watching. You can build part of that yourself, with
+works. It also runs in your editor, on Linux and on Windows. SIA does not replace it: SIA starts it, and adds what
+should happen when you are not watching. You can build part of that yourself, with
 [a reviewer agent](https://code.claude.com/docs/en/sub-agents), [hooks](https://code.claude.com/docs/en/hooks) and
 [the sandbox for shell commands](https://code.claude.com/docs/en/sandboxing), which is off until you turn it on.
 
 **[LoopForge](https://github.com/Tencent/LoopForge)** is the better tool when you are a team, when you want to draw your
-own workflow with people approving in the middle, or when you run on Linux. It does much more than SIA, and far
-more people follow it on GitHub.
+own workflow with people approving in the middle, when you want to steer or take over work that is running, when work
+should start on a schedule, or when you run on Linux. It does much more than SIA, and far more people follow it on
+GitHub.
 
 **SIA** is for one person on a Mac who wants to hand over written requests and get back changes that a second agent and
 the project's own tests have passed, with nothing to host.
@@ -161,15 +163,17 @@ the project's own tests have passed, with nothing to host.
 | To try it without a model | [A workflow of a script and an approval][lf-demo] | A whole request, from approval to merge, with scripted agents |
 | Agent programs | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Claude Code. With more settings, Codex, MiniMax Code or Cursor on a Mac, and OpenCode on Linux |
 | Your own workflow | [A visual designer][lf-designer], with scripts, approvals and four built-in workflows to start from | JSON files that you write. No designer |
-| Review by a second agent | [In the built-in workflows][lf-steps] | Always |
-| Your tests | [An agent runs them][lf-steps] in the built-in workflows. You can add [a script step][lf-script] or [a command check][lf-check], which need no agent | The Kernel runs them, before every merge |
-| Who pushes | An agent, [in a chat][lf-chat] and [in the built-in workflows][lf-steps] | The Kernel. Agents have no GitHub login |
+| Review by a second agent | [In the three built-in coding workflows][lf-steps] | Always |
+| Your tests | [An agent runs them][lf-steps] in the three built-in coding workflows. You can add [a script step][lf-script] or [a command check][lf-check], which need no agent | The Kernel runs them, before it delivers |
+| Who pushes | An agent. [In a chat][lf-chat], it does so after you allow it, which is [the default][lf-ask]. In the three built-in coding workflows, [after a person accepts the work][lf-steps] | The Kernel. Agents have no GitHub login |
 | Your approval | [At any step][lf-gate] of a workflow | Before the work starts, and on GitHub at the pull request |
-| Sandbox | [Docker containers][lf-sandbox], or a machine of your own | The operating system's own sandbox |
+| While it works | [Steer it, pause it, take it over, or rerun it from any step][lf-steer] | Answer an agent's question, or stop every Run and resume it later. No steering, and no rerun from a step |
+| On a schedule | [Recurring tasks][lf-schedule] | No |
+| Sandbox | [Docker containers][lf-sandbox], or the operating system's sandbox [on a machine of your own][lf-native] | The operating system's own sandbox |
 | People | [A team][lf-team], with accounts, projects and members | One person, one computer |
 | Connects to | [GitHub, GitLab and other Git hosts][lf-git], and [chat in WeCom, Feishu and DingTalk][lf-chats] | GitHub issues and pull requests |
 | Cost | [Reports of tokens and cost][lf-cost] | Caps for each Run, and how much of your plan is used. No reports |
-| Getting better | When you turn it on, [rewrites the prompts and rules][lf-better] of its roles from past runs, tries them on part of the work, and can go back | Changes its own code and prompts as Orders, behind the same review and tests, and can go back |
+| Getting better | When you turn it on, [rewrites the prompts and rules][lf-better] of its roles from past runs. It replays past runs with them first, and a person confirms the trial on part of the work and then the release. It can go back | Changes its own code and prompts as Orders, behind a review and SIA's own tests. It can go back |
 | Runs on | [Linux and macOS][lf-start] | macOS. Linux is experimental |
 
 <sub>Checked on 23 December 2026, against LoopForge 0.4.6 at commit
@@ -185,39 +189,58 @@ it is based on. Both are free, under the MIT license. If something here is wrong
 [lf-script]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L164
 [lf-check]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/internal/domain/workflow.go#L10-L20
 [lf-chat]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/docs/conversation-workspaces.md?plain=1#L7
+[lf-ask]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/internal/httpapi/assistant_approval.go#L18
 [lf-gate]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L165
+[lf-steer]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L47
+[lf-schedule]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L189
 [lf-sandbox]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L69
+[lf-native]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/docs/conversation-workspaces.md?plain=1#L56-L59
 [lf-team]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L192
 [lf-git]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L95
 [lf-chats]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/docs/deployment.md?plain=1#L273
 [lf-cost]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L190
-[lf-better]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/docs/rsi-workbench.md?plain=1#L3
+[lf-better]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/docs/rsi-workbench.md?plain=1#L3-L20
 
 ## FAQ
 
-**What does it cost?**
+### What does it cost?
+
 SIA is free. Runs use your Claude subscription, as Claude Code does. `sia status` shows how much of your plan is used.
 
-**Can it break my project?**
-SIA never writes in your folder. The change waits in SIA's copy until you pull it, or in a pull request until you merge it.
+### How long does a Run take?
 
-**Where does my code go?**
-To the model service of your agents, as when you use Claude Code by itself. SIA has no server of its own.
+Minutes. Of the Runs that changed SIA's own part between 9 and 22 December 2026, half took 10 minutes or less and three
+quarters took 15 or less, waiting included. Those were small, well-described changes, and Runs that failed are not
+counted.
 
-**Which projects does it work with?**
+### Can it break my project?
+
+SIA never writes in your folder. The change waits in SIA's copy until you pull it, or in a pull request until you merge
+it. Only if you turn on [`merge_projects`](docs/operator-guide.md#config) does SIA merge pull requests by itself.
+
+### Where does my code go?
+
+To the model service of your agents, as when you use Claude Code by itself, and to GitHub if you connect it. SIA has no
+server of its own. On macOS an agent can reach the internet, so a misled one could send your code elsewhere.
+
+### Which projects does it work with?
+
 Any with a command that tests it and exits 0 when all is well. The command runs on only the files that git holds, so it
 cannot count on a `node_modules` folder or a virtual environment.
 [More on the check command](docs/operator-guide.md#set-up-by-hand).
 
-**Do I have to keep a terminal open?**
-No. `sia service install` keeps SIA running after a crash or a restart. See
-[Keep it running](docs/operator-guide.md#keep-it-running).
+### Do I have to keep a terminal open?
 
-**How finished is it?**
-It is young. The newest release is `v0.2.0`, and this page describes the code on `master`, which can be ahead of it. Some
-messages, mostly from the part that SIA changes itself, are still in Chinese.
+No. Set `parallel_attempts` to 2 or more, then run `sia service install`. SIA then keeps running after a crash or a
+restart. See [Keep it running](docs/operator-guide.md#keep-it-running).
 
-**How do I upgrade or remove it?**
+### How finished is it?
+
+It is young. The newest release is `v0.2.0`, and this page describes the code on `master`, which can be ahead of it.
+Some messages, mostly from the part that SIA changes itself, are still in Chinese.
+
+### How do I upgrade or remove it?
+
 See [Upgrade](docs/operator-guide.md#upgrade) and [Remove SIA](docs/operator-guide.md#remove-sia).
 
 ## Read next
@@ -233,8 +256,8 @@ See [Upgrade](docs/operator-guide.md#upgrade) and [Remove SIA](docs/operator-gui
 
 ## Credits and license
 
-SIA follows ideas from Lauren Tan (poteto), above all her pstack skills: rules go into structure and checks before prose.
-The Kernel loads pinned copies of pstack and of Matt Pocock's mattpocock-skills into every Claude Code agent. Both keep
-their MIT licenses in `kernel/vendor/`. This project is not affiliated with or endorsed by either author.
+SIA follows ideas from Lauren Tan (poteto), above all her pstack skills: rules go into structure and checks before
+prose. The Kernel loads pinned copies of pstack and of Matt Pocock's mattpocock-skills into every Claude Code agent.
+Both keep their MIT licenses in `kernel/vendor/`. This project is not affiliated with or endorsed by either author.
 
 MIT; see [LICENSE](LICENSE). Third-party code is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

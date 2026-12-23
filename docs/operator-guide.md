@@ -344,8 +344,9 @@ To cut one:
    should get. It runs as them, so read everything that changed since the commit named there, and run that repository's
    tests. Write the full hash, then try `sia open` on a `sia demo` home. Do the same between releases, at once, when the
    console fixes a security hole, or when a change to SIA breaks what the page reads.
-   If the page looks different from the README's pictures, take those in `docs/assets/` again: the page on a home made by
-   `sia demo`, 1000 to 1110 pixels wide at twice the size, light and dark, cut to one part, with no path in it.
+   If the page looks different from the README's pictures, take those in `docs/assets/` again, light and dark: one is of
+   a home made by `sia demo`, the other of a Run whose check failed once. Cut each to one part of the page, at most 760
+   pixels wide and at twice the size, so that GitHub does not shrink its text, with no name or path in it.
 2. Bump the three, with a CHANGELOG entry of a few lines.
 3. Run `python3 tests/clean_home.py`. It follows the README, [Upgrade](#upgrade) and [Set up by hand](#set-up-by-hand) in
    a throwaway home and fails at the first step that does not work as written. It needs a C compiler (`cc`).

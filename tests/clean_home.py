@@ -5,10 +5,11 @@
 
 In a throwaway folder with an empty HOME, it runs the shell blocks of FOLLOWED, line by line in one bash: clone this
 repository, `sia demo`, `sia start` on a scratch git repository in ~/code/my-app, with a person's answers typed in a
-terminal, add an Order, approve it, serve it to a finished Run, pull the result, upgrade to a second release and go back,
-then set up the home again by hand. It changes only what deviations() lists, and says so in the transcript. Needs
-Python 3.10+, git, bash and a C compiler (cc); no network, no agent login, no plan usage. Not part of the unit tests:
-run it by hand before a release (docs/operator-guide.md, Releases).
+terminal, and the commands that `sia start` prints for the first Order: add it, approve it, serve it to a finished Run,
+pull the result. Then it upgrades to a second release and goes back, and sets up the home again by hand. It changes only
+what deviations() lists, and says so in the transcript. Needs Python 3.10+, git, bash and a C compiler (cc); no network,
+no agent login, no plan usage. Not part of the unit tests: run it by hand before a release (docs/operator-guide.md,
+Releases).
 """
 
 from __future__ import annotations
@@ -71,8 +72,11 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
         (re.compile(re.escape(URL)), lambda run: run.replace(URL, (t / "sia.git").as_uri()),
          f"the clone comes from a copy of this repository with v{old} tagged, not from GitHub"),
         (re.compile(r"^bin/sia demo$"), lambda run: f"{run} --yes", "nobody is here to approve the demo's Order"),
-        (re.compile(r"^bin/sia start "), lambda run: typed(ANSWERS, run),
-         "the answers are typed in a terminal, and Claude Code is a stand-in: no login, no plan usage"),
+        (re.compile(r"^bin/sia start "),
+         lambda run: "\n".join((f"{typed(ANSWERS, run)} | tee {t / 'start.txt'}",
+                                f"{me('--printed', t, old, new)} > {t / 'order.sh'}", f". {t / 'order.sh'}")),
+         "the answers are typed in a terminal, and Claude Code is a stand-in: no login, no plan usage. Then the script "
+         "runs the commands it printed, but for `sia open`, which keeps a page open"),
         (re.compile(r"^sia claude-login$"), lambda run: typed(SIGN_IN[1:], run.replace("sia", "bin/sia", 1)),
          "the sign-in is typed in a terminal, to the same stand-in"),
         (re.compile(r"^sia init "), lambda run: f'rm -rf "$SIA_HOME"\n{run}',
@@ -82,7 +86,7 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
          "first the agents become the test suite's fake one (kernel/fake_agent.py), and order.md is written"),
         (re.compile(r"^sia serve --until-idle$"), lambda run: f"{run}\nsia status | grep '^- Result: done$' >/dev/null",
          "then the Run must be done"),
-        (re.compile(r"^git -C ~/code/my-app pull "),
+        (re.compile(r"^git -C \S+ pull "),
          lambda run: f"{run}\ntest \"$(cd ~/code/my-app && python3 app.py --version)\" = 1.0",
          "then the change must be in ~/code/my-app"),
         (re.compile(r"^git fetch --tags$"), lambda run: f"{me('--cut', t, old, new)}\n{run}",
@@ -114,12 +118,16 @@ def command_lines(text: str, sections) -> list[str]:
     return out
 
 
-def bash_script(lines: list[str], rules) -> tuple[str, list[str]]:
-    """One bash script: each line announced, then run; the first failure names its step and stops."""
-    body = ["set -eo pipefail", "shopt -s expand_aliases",
-            "trap 'code=$?; printf \"\\nFAILED at step %s (exit %s): %s\\n\" \"$N\" \"$code\" \"$STEP\"; "
-            "exit $code' ERR"]
-    used = []
+def printed(t: Path) -> list[str]:
+    """The commands for the first Order, at the end of what `sia start` showed. The last one opens the page."""
+    end = (t / "start.txt").read_text().split("6. Your first Order")[1]
+    *commands, watch = [x.strip() for x in end.splitlines() if x.startswith("    ")]
+    return commands if watch.endswith(" open") else sys.exit(f"clean_home: the last command is not `sia open`: {watch}")
+
+
+def steps(lines: list[str], rules) -> tuple[list[str], list[str]]:
+    """Bash that announces each line, then runs it, and what differs from the lines and why."""
+    body, used = [], []
     for n, line in enumerate(lines, 1):
         run = line
         for pattern, change, why in rules:
@@ -128,7 +136,15 @@ def bash_script(lines: list[str], rules) -> tuple[str, list[str]]:
                 run = change(run)
         body += [f"N={n}; STEP={shlex.quote(line)}", f"printf '\\n[%s] $ %s\\n' {n} {shlex.quote(line)}",
                  *(f"printf '    (script) $ %s\\n' {shlex.quote(x)}" for x in run.splitlines() if x != line), run]
-    return "\n".join(body + ["printf '\\nEvery step worked as written.\\n'"]) + "\n", used
+    return body, used
+
+
+def bash_script(lines: list[str], rules) -> tuple[str, list[str]]:
+    """One bash script of all the steps; the first failure names its step and stops."""
+    body, used = steps(lines, rules)
+    return "\n".join(["set -eo pipefail", "shopt -s expand_aliases",
+                      "trap 'code=$?; printf \"\\nFAILED at step %s (exit %s): %s\\n\" \"$N\" \"$code\" \"$STEP\"; "
+                      "exit $code' ERR", *body, "printf '\\nEvery step worked as written.\\n'"]) + "\n", used
 
 
 def git(*args, cwd: Path | None = None) -> str:
@@ -186,6 +202,7 @@ def main() -> int:
     p.add_argument("--fake-agent", help=argparse.SUPPRESS)
     p.add_argument("--write", help=argparse.SUPPRESS)
     p.add_argument("--cut", nargs=3, help=argparse.SUPPRESS)
+    p.add_argument("--printed", nargs=3, help=argparse.SUPPRESS)
     a = p.parse_args()
     if a.fake_agent:  # the steps the script adds, run from inside the bash
         cfg = json.loads(Path(a.fake_agent).read_text())
@@ -198,6 +215,13 @@ def main() -> int:
         cut(Path(a.cut[0]), a.cut[1], a.cut[2])
         return 0
 
+    if a.printed:
+        t = Path(a.printed[0])
+        body, used = steps(printed(t), deviations(t, *a.printed[1:]))
+        said = "\n".join(["", "What `sia start` printed comes next, with steps of its own. What differs, and why:",
+                          *(f"  - {x}" for x in used)])
+        print("\n".join([f"printf '%s\\n' {shlex.quote(said)}", *body]))
+        return 0
     old = version_at(a.ref)
     new = bumped(old)
     t = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-clean-home-")))
