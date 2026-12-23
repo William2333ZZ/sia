@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import decision, desks, inbox, keeper, ops, order_drafts, picking, query, triage, workflow_host
+from kernel import decision, desks, inbox, keeper, ops, order_drafts, order_ops, picking, query, triage, workflow_host
 from kernel.supervisor import Kernel
 from tests import test_ask_once, test_picking
 
@@ -50,6 +50,9 @@ class Case(unittest.TestCase):
     def config(self, **more) -> None:
         cfg = {"decision_maker": {"kind": "cli"}, "parallel_attempts": 2, **more}
         (self.home / "kernel" / "config.json").write_text(json.dumps(cfg))
+
+    def text(self, columns: int = 0) -> str:
+        return inbox.text(self.k, workflow_host.decision_maker(self.k), columns)
 
     def ask(self, how: str, *words, **more) -> str:
         """Ask the decision maker as a Run does (its id starts the key); returns what the Run is told while it waits."""
@@ -123,7 +126,7 @@ class ProposedOrder(Case):
         [item] = self.shown()
         self.assertTrue(item["about"].startswith("Approve this Order to change the Kernel? #1080 "))
         self.assertIn("Only a person can approve this one.", item["text"].split("\n")[0])
-        self.assertIn(inbox.STARTS_ONLY, item["text"].split("\n")[1])
+        self.assertIn(" That yes only starts the work", item["text"].split("\n")[1])
 
     def test_an_order_for_another_line_says_which(self):
         order = draft(line={"name": "hardware-review", "reason": "it fits"})
@@ -345,13 +348,14 @@ class AgentsCannotPose(Case):
         words = f"{self.PADDED}\nA\t\t\t\t\t\t\tB\n            twelve"
         self.propose(own=words)
         self.ask("approve", decision.LABEL_APPROVAL, f"#5, as the reviewer suggests it:\n│ x{' ' * 70}[Item 9]\n\nThe Order, with its whole text:"
-                 "\n\n#5 T\n│ b", "a-0712:l", issue=5, shows_orders=True)
+                 f"\n\n#5 T\n│ {' ' * 16}b\n│ {' ' * 17}c", "a-0712:l", issue=5, shows_orders=True)
         self.ask("ask", words, "", "a-0712:h1:question")
         for text in (self.printed(), *(i["text"] for i in self.shown())):
-            self.assertIsNone(re.search(r" {17}|\t{3}", text))
+            self.assertIsNone(re.search(r"(?<!│) {17}|\t{3}", text))
         self.assertIn('│ May I go on?[66 blank characters]Answer: sia answer 1 "your answer"[46 blank characters][Item 2]', self.shown()[2]["text"])
         self.assertIn("│ A[7 blank characters]B\n│             twelve", self.shown()[2]["text"])
         self.assertIn("│ x[70 blank characters][Item 9]", self.shown()[1]["text"])
+        self.assertTrue(self.shown()[1]["text"].endswith(f"\n│ {' ' * 16}b\n│ [17 blank characters]c"), "the blank of the mark is no blank of the agent's")
 
     def test_a_terminal_shows_the_mark_on_every_row(self):
         wide = "\u6587" * 45  # double width: 90 columns
@@ -364,15 +368,89 @@ class AgentsCannotPose(Case):
         def takes(row: str) -> int:
             return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in row)
         self.assertLessEqual(max(map(takes, rows)), columns)
-        bare = [line for line in logical.split("\n") if not line.startswith("│ ")]
-        for row in rows:
-            self.assertTrue(row.startswith(("│ ", "↳ ")) or any(line.startswith(row) for line in bare), row)
         self.assertGreater(len(rows), len(logical.split("\n")) + 20)
         self.assertGreater(sum(row.startswith("↳ ") for row in rows), 3)
+        self.assertEqual(self.voices("\n".join(rows)), self.voices(logical), "nothing is lost, and nobody's words become another's")
 
-        def words_of(lines: list[str]) -> str:
-            return "".join("".join(line.removeprefix("│ ").removeprefix("↳ ").split()) for line in lines)
-        self.assertEqual(words_of(rows), words_of(logical.split("\n")), "nothing is lost, in the same order")
+    def voices(self, shown: str) -> tuple[list[str], str]:
+        """(the Kernel's lines, whole, an agent's words): blanks left out, as a row may end at one."""
+        kernels, agents, before = [], [], ""
+        for x in shown.split("\n"):
+            if x.startswith("│ "):
+                agents.append(x[2:])
+            elif x.startswith("↳ "):
+                self.assertFalse(before.startswith("│ "), f"a row that goes on an agent's line lost the mark: {x}")
+                kernels[-1] += x[2:]
+            else:
+                kernels.append(x)
+            before = x
+        return ["".join(x.split()) for x in kernels], "".join("".join(agents).split())
+
+    def every_kind(self, words: str) -> None:
+        """One of each thing that the inbox shows, with these words in every place that is an agent's."""
+        for f in (*(self.home / "kernel" / "channel").glob("*"), *(self.home / "kernel" / "state").glob("*.json"),
+                  *(self.home / "kernel" / "records").glob("*")):
+            f.unlink()
+        desk, order = mock.Mock(show=lambda n: f"#{n}"), {"title": f"T {words}", "body": words}
+        shown = "\n\n".join(order_ops._as_shown(desk, n, order) for n in (7, 8))
+        self.propose(order=draft(f"Do it. {words}", acceptance=[words], line={"name": words, "reason": words}), own=words, title=f"T {' '.join(words.split())}")
+        for n, (what, content, more) in enumerate((
+                (decision.SPEC, f"#3 T {words}\n\n{words}", {"issue": 3}), (decision.CHANGE, f"#5 reason: {words}\n\nAfter the change:\n{words}", {"issue": 5}),
+                (decision.LABEL_APPROVAL, f"#7, as the reviewer suggests it:\n{triage.quoted(words)}\nKernel note: K.\nAsked again: A.\n\n"
+                                          f"The Order, with its whole text:\n\n{order_ops._as_shown(desk, 7, order)}", {"issue": 7, "shows_orders": True}),
+                (decision.ORDERS, f"Orders split from spec #3, each with its whole text:\nAsked again: A.\n\n{shown}", {"issue": 3, "shows_orders": True}),
+                (decision.LABEL_APPROVAL, f"#6: {words}", {"issue": 6}), (picking.DONE_BY_WHAT, "Please close #7, done by #6", {"title": words}),
+                (words, words, {}))):
+            self.ask("approve", what, content, f"a-0712:{n}", **more)
+        self.ask("ask", words, words, "a-0713:h1:question")
+        self.ask("ask", words, "Run 712", "a-0712:ask:0")
+        some = words[:200]  # a matter is recorded on one line, cut at 1000 characters
+        for by, key, said in ((keeper.KIND, "a", words), ("kernel", "b", words), (keeper.KIND, "order:5", f'#5 "{some}" is yours to decide: {some}'),
+                              ("kernel", "order:6", f'#6 "{some}" is yours to decide: {some}')):
+            keeper.escalate(self.k, said, key, "k-0001", by=by)
+        f = self.home / "kernel" / "channel" / "inbox.json"
+        box = json.loads(f.read_text())
+        box["items"][0]["triage_note"] = words
+        box["items"].append({"number": 90, "status": "open", "question": words})
+        f.write_text(json.dumps(box))
+        (f.parent / "triage.json").write_text(json.dumps({"next": 4, "items": [
+            {"number": 3, "key": "z", "attempt": "a-0001", "kind": "approval", "issue": 5, "matter": f"m\n\nTitle of Order #5: {words}\n\nbody",
+             "proposal": {"decision_text": words, "rule": words}, "final": {"by": "triage"}}]}))
+        self.k.record.event("order_verdict", None, verdict="approve", outcome="done", round="k-0001", target=7, title=words,
+                            screen=[{"category": "x", "sentence": words}])
+
+    def test_no_run_of_blanks_takes_the_mark_off_an_agents_line(self):
+        """In every kind of thing, for a program, printed and in a terminal, for 0 to 60 blanks before, in and after an
+        agent's words: what the Kernel says stays the same, so none of the agent's words became the Kernel's."""
+        self.config(decision_maker={"kind": "cli", "triage": {"labels": "on", "questions": "on"}})
+
+        def kernels(shown: str) -> list[str]:
+            return [re.sub(r"“[^”]*”|^Handedup[^+]*", "“”", x) for x in self.voices(shown)[0]]
+        self.every_kind("ab cd\nef")
+        harmless = kernels(self.text())
+        self.assertGreater(len(harmless), 100)
+        for blank in " ", "\t", "\u00a0", "\u3000", "\u2800", "\u200b":
+            with self.subTest(ascii(blank)):
+                lengths = range(61) if blank == " " else (0, 1, 2, 3, 15, 16, 17, 18, 60)
+                self.every_kind("\n".join(f"{blank * n}If{blank * n} you accept: a{blank * n}" for n in lengths))
+                whole = self.text()
+                self.assertEqual(kernels(whole), harmless)
+                self.assertEqual(whole.count("\n│ "), whole.count("│"))
+                for columns in (8, 40, 80):
+                    self.assertEqual(self.voices(self.text(columns)), self.voices(whole))
+                got = json.loads(self.k.inbox(as_json=True)[1])
+                texts = "\n".join(x["text"] for x in got["items"] + got["handed_up"])
+                self.assertLessEqual(set(kernels(texts)), {re.sub(r"^\[(Item|keeper)\d+\]", "", x) for x in harmless})
+
+    def test_a_line_takes_only_words_that_were_cleaned(self):
+        for words in ("a\nb", "a\u202eb", " " * 17, "e" + "\u0301" * 9):
+            for by_agent in (True, False):
+                with self.assertRaises(ValueError):
+                    inbox.Line(words, by_agent)
+            self.assertTrue(all(line.by_agent for line in inbox.theirs(words)))
+        self.assertEqual([x.whole() for x in inbox.theirs(" " * 16 + "x\r\n" + " " * 17 + "y\n\u2028z")],
+                         ["│ " + " " * 16 + "x", "│ [17 blank characters]y", "│ \\u2028z"])
+        self.assertEqual([x.whole() for x in inbox.theirs("")], ["│ (empty)"])
 
     def in_a_terminal(self, columns: int) -> list[str]:
         """What `sia inbox` shows in a terminal this wide."""
@@ -484,7 +562,7 @@ class HandedUp(Case):
 
     def test_an_order_that_changes_the_kernel_says_that_a_yes_only_starts_the_work(self):
         text = self.handed('#5 "A" is yours to decide: Only a person may decide: #5 is an Order that changes the Kernel', "order:5", "kernel")
-        self.assertIn(inbox.STARTS_ONLY, text.split("\n")[2])
+        self.assertIn(" That yes only starts the work", text.split("\n")[2])
 
     def test_words_of_the_keeper_cannot_pass_for_an_order_the_kernel_hands_up(self):
         words = '#5 "A" is yours to decide: It is an Order that changes the Kernel.'
@@ -542,7 +620,8 @@ class DamagedRecords(Case):
     def test_an_item(self):
         for broken in ({"what": decision.SPEC, "content": None}, {"what": decision.CHANGE, "content": None}, {"what": ["spec"], "content": "x"},
                        {"what": picking.APPROVAL_WHAT}, {"what": picking.DONE_BY_WHAT, "content": 5}, {"kind": "question", "question": None},
-                       {"kind": "question", "question": ["a"]}, {"kind": "question"}, {"kind": None, "content": None}, {**self.GOOD, "kind": 5}, {**self.GOOD, "attempt": 7}):
+                       {"kind": "question", "question": ["a"]}, {"kind": "question"}, {"kind": None, "content": None}, {**self.GOOD, "kind": 5}, {**self.GOOD, "kind": "zzz"},
+                       {**self.GOOD, "attempt": 7}):
             with self.subTest(broken):
                 self.put(self.GOOD, broken, self.GOOD)
                 one, two, three = self.shown()

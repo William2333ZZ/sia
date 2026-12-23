@@ -54,16 +54,6 @@ STOP_ACK_SECONDS = 8  # how long the stop command waits for the supervisor to co
 SERVICE_STOP = "SIGTERM"
 
 
-def _visible(shown):
-    """What the inbox shows, printed or for a program, with the characters nobody can see written out: a person approves
-    what they read. The records keep every text as it was asked. GitHub's own editor ends lines with \\r\\n: a line end."""
-    if isinstance(shown, dict):
-        return {k: _visible(v) for k, v in shown.items()}
-    if isinstance(shown, list):
-        return [_visible(v) for v in shown]
-    return inbox.seen(shown) if isinstance(shown, str) else shown
-
-
 class Kernel:
     def __init__(self, home: Path) -> None:
         self.home = Path(os.path.realpath(home))
@@ -185,13 +175,14 @@ class Kernel:
                          f"{'are' if len(gone) > 1 else 'is'} settled.")
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
-    def inbox(self, as_json: bool = False) -> tuple[int, str]:
-        """The decision maker's inbox: every item waiting for an answer or approval. as_json: the same, for a program."""
+    def inbox(self, as_json: bool = False, columns: int = 0) -> tuple[int, str]:
+        """The decision maker's inbox: every item waiting for an answer or approval. as_json: the same, for a program.
+        columns: how wide the terminal is that shows it, if one does. kernel/inbox.py makes all of it, ready to be shown."""
         try:
             dm = workflow_host.decision_maker(self)
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
-        return runs.EXIT_OK, json.dumps(_visible(inbox.records(self, dm))) if as_json else _visible(inbox.text(self, dm))
+        return runs.EXIT_OK, json.dumps(inbox.records(self, dm)) if as_json else inbox.text(self, dm, columns)
 
     def triage(self) -> tuple[int, str]:
         """The decision maker's `sia triage`: the triage agent's running agreement rate with you, and the list of differences (ADR-0022)."""

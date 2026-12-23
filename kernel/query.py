@@ -183,10 +183,7 @@ def progress(home) -> Progress:
         open_items = _decision.from_config(raw, kernel_dir).open_items()
     except Exception:  # no decision maker channel configured: no inbox items
         open_items = []
-    questions = tuple(QuestionInfo(int(i["number"]), str(i.get("attempt", "")), str(i.get("kind", "")),
-                                   _brief(str(i.get("question") or _inbox.title(i)), 300),
-                                   str(i.get("asked_at", "")))
-                      for i in open_items)
+    questions = tuple(QuestionInfo(*_inbox.in_a_list(i)) for i in open_items)
 
     capacity = raw.get("parallel_attempts", 1)
     capacity = capacity if isinstance(capacity, int) and not isinstance(capacity, bool) and capacity >= 1 else 1

@@ -5,9 +5,11 @@ here rewrites it: this file reads a record and says in plain words what it asks.
 recorded reads as well as a new one. A record that cannot be read is shown as it is, and holds up no other.
 
 There are two voices, and they never mix. The Kernel's words stand bare. An agent's are marked in one of two ways:
-- in lines of their own, each of which starts with "│ ". A long line is one line here and for a program. In a terminal
-  it becomes rows, and wrapped() starts each of them with the mark;
-- inside a line of the Kernel's, such as a title, between “ and ”, with no such mark left in the words themselves.
+- in lines of their own (theirs). A Line knows whose it is, and the mark "│ " goes in front of an agent's only when the
+  text is printed: once, or in a terminal on every row the line takes;
+- inside a line of the Kernel's, such as a title, between “ and ” (_said), with no such mark left in the words themselves.
+Words from a record are cleaned once (seen), before a Line is made of them. A Line takes no others, and nothing cleans,
+cuts or takes apart a text after that: so no mark counts as an agent's word, and no agent's word as a mark.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import groupby
 
@@ -25,7 +28,8 @@ TITLE_CHARS = 300   # a title is whole; this only stops a page of text without a
 SHORT_TITLE = 30    # a first sentence shorter than this ("Question.") takes the next one along
 MAX_BLANKS = 16     # columns; more than any list or code in an Order needs
 MAX_STACKED = 8     # accents on one letter; more than any written language needs
-MARK, GOES_ON = "│ ", "↳ "  # what starts a row of an agent's line, and a row that goes on a line of the Kernel's
+MARK, GOES_ON = "│ ", "↳ "  # what starts every row of an agent's line, and a row that goes on a line of the Kernel's
+MIN_COLUMNS = 8     # no terminal is narrower
 BY_AGENT = "The text with a border is an agent's words, not the Kernel's."
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 STARTS_ONLY = "That yes only starts the work: the finished change needs another approval before SIA uses it (`sia kernel-pending` shows it)."
@@ -34,6 +38,7 @@ _SENTENCE_END = re.compile(r"[.!?](?=\s|$)|[\u3002\uff01\uff1f]")
 _ORDER_LINE = re.compile(r"([\w.-]*#\d+) (.*)")
 _CHANGED_TO = "\n\nAfter the change:\n"
 _HANDED_ORDER = re.compile(r'#(\d+) "(.*)" is yours to decide: (.*)')  # as the keeper hands up an Order (keeper.settle_order)
+_HIDDEN_BREAKS = re.compile("[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")  # what ends a line here and there, and is no line end
 # Every double quote mark, those that only look like one, and two single ones side by side.
 _QUOTE_MARKS = re.compile("[\"\u201c-\u201f\u2033\u2036\u275d\u275e\u301d-\u301f\uff02\u02ba\u02ee\u05f4]|['`\u2018\u2019\u2032]{2,}")
 
@@ -60,10 +65,40 @@ _PICKING_ASKS = {
 
 @dataclass(frozen=True)
 class Home:
-    """What is true of an item in this home and not in every one."""
-    keeper_may: bool = False  # the keeper may still answer it
-    goes_on: str = ""         # who carries the Run that waits for it on
-    carried_out: bool = True  # an answer to picking is carried out
+    """What is true of the items in this home and not in every one."""
+    keeper_may: frozenset = frozenset()     # the numbers of those that the keeper may still answer
+    carried_out: bool = True                # an answer to picking is carried out
+    goes_on: Callable[[str], str] = str     # who carries the Run of this name on when it has its answers
+
+
+@dataclass(frozen=True)
+class Line:
+    """One line of the inbox, ready to be shown. It knows whose it is: the mark is no part of its words."""
+    words: str
+    by_agent: bool = False
+
+    def __post_init__(self) -> None:
+        if "\n" in self.words or seen(self.words) != self.words:
+            raise ValueError("A line of the inbox takes only words that were cleaned (seen)")
+
+    def whole(self) -> str:
+        """For a program, a pipe or a file: one line, however long."""
+        return f"{MARK}{self.words}" if self.by_agent else self.words
+
+    def rows(self, columns: int) -> list[str]:
+        """For a terminal this wide, which would break a long line where it likes: a row of an agent's words without the
+        mark could pass for the Kernel's. Broken at a blank where there is one. Whatever is not ASCII counts double: some
+        of it is, and which part differs from terminal to terminal."""
+        words, rows, at = self.words.expandtabs(4), [], 0
+        while at < len(words) or not rows:
+            lead = MARK if self.by_agent else GOES_ON if rows else ""
+            end, room = at, max(columns, MIN_COLUMNS) - 2 * len(lead)
+            while end < len(words) and room >= (wide := 1 if words[end].isascii() else 2):
+                end, room = end + 1, room - wide
+            blank = words.rfind(" ", at + 1, end + 1) if end < len(words) else -1
+            rows.append(lead + words[at:end if blank < 0 else blank])
+            at = end if blank < 0 else blank + 1
+        return rows
 
 
 @dataclass(frozen=True)
@@ -72,40 +107,63 @@ class Shown:
     title: str
     why: str
     answers: tuple[str, ...]
-    full: str
+    full: list[Line]
 
     @property
-    def below(self) -> str:
-        return "\n".join([f"Why you are asked: {self.why}", *self.answers, "", self.full])
+    def below(self) -> list[Line]:
+        return [Line(f"Why you are asked: {self.why}"), *map(Line, self.answers), Line(""), *self.full]
 
 
 # ====================================================================== the inbox, for a program and printed
 
 def records(k, dm) -> dict:
-    """What waits, for a program: each part of an item on its own. A question's text starts with its title, as a program
-    that lists the questions shows that line. In a field of one line, an agent's words are between “ and ”. "marked" says
-    that each line of an agent's in the text starts with the mark: an agent can write "│ " too, and in the inbox of an
-    older Kernel it means nothing. It is written here, never read from a record."""
-    return {"items": _each(dm.open_items(), lambda i: _item(k, i), _lost_item),
-            "decided": _each(dm.decided()[-10:], _decided, _lost_decision),
-            "handed_up": _each(keeper.open_escalations(k), _handed_up, _lost_matter),
-            "approved_past_screen": _each(keeper.approved_past_screen(k)[-10:], _past_screen, _lost_approval)}
+    """What waits, for a program: each part of an item on its own. The text of a question or of a matter starts with its
+    title, as a program that lists them shows that line. In a field of one line, an agent's words are between “ and ”.
+    "marked" says that each line of an agent's in the text starts with the mark: an agent can write "│ " too, and in the
+    inbox of an older Kernel it means nothing. It is written here, never read from a record."""
+    got = _gather(k, dm)
+
+    def whole(x: dict, lines: list[Line]) -> dict:
+        return {**{f: v for f, v in x.items() if f not in ("title", "below")}, "text": "\n".join(line.whole() for line in lines), "marked": True}
+    return {"items": [whole(i, i["below"] if i["kind"] == "approval" else [i["title"], *i["below"]]) for i in got["items"]],
+            "decided": got["decided"], "handed_up": [whole(x, [x["title"], *x["below"]]) for x in got["handed_up"]],
+            "approved_past_screen": got["approved_past_screen"]}
 
 
-def text(k, dm) -> str:
-    """What `sia inbox` prints: records(), with the command that answers each item."""
-    got = records(k, dm)
-    return "\n\n".join(x for x in (
-        dm.no_inbox or _print_items(got["items"], got["decided"]), _print_handed_up(got["handed_up"]),
-        _print_past_screen(got["approved_past_screen"], len(keeper.approved_past_screen(k)))) if x)
+def text(k, dm, columns: int = 0) -> str:
+    """What `sia inbox` prints: the same, with the command that answers each item. columns: how wide the terminal is; 0 for
+    a pipe or a file, where a line stays whole."""
+    got = _gather(k, dm)
+    parts = [*([_own(dm.no_inbox)] if dm.no_inbox else _items_printed(got["items"], got["decided"])),
+             *_handed_up_printed(got["handed_up"]), *_past_screen_printed(got["approved_past_screen"], got["past_screen_total"])]
+    lines = [line for part in parts for line in (Line(""), *part)][1:]
+    return "\n".join(row for line in lines for row in (line.rows(columns) if columns else [line.whole()]))
 
 
-def title(item: dict) -> str:
-    """The title alone, for a list of what waits."""
+def in_a_list(item) -> tuple[int, str, str, str, str]:
+    """An item in one line, for SIA's board (query.QuestionInfo): its number, Run and kind, what it asks, and when. What a
+    question asks is the agent's words alone."""
+    fields = item if isinstance(item, dict) else {}
     try:
-        return shown(item).title
+        it = shown(item)
+        asks = seen(brief(item["question"], TITLE_CHARS)) if item["kind"] == "question" else Line(it.title).words
     except Exception:
-        return _lost("Item", item)[0]
+        asks = _lost("Item", item)[0]
+    return _number_of(item), *(seen(_one_line(fields.get(f) or "")) for f in ("attempt", "kind")), asks, seen(_one_line(fields.get("asked_at") or ""))
+
+
+def _gather(k, dm) -> dict:
+    """All that the inbox shows. An item or a matter has a title, a Line, and what stands below it, Lines too."""
+    past, here = keeper.approved_past_screen(k), _home(k, dm)
+    return {"items": _each(dm.open_items(), lambda i: _item(k, i, here), _lost_item),
+            "decided": _each(dm.decided()[-10:], _decided, _lost_decision),
+            "handed_up": _each(keeper.open_escalations(k), lambda x: _handed_up(x, here), _lost_matter),
+            "approved_past_screen": _each(past[-10:], _past_screen, _lost_approval), "past_screen_total": len(past)}
+
+
+def _home(k, dm) -> Home:
+    return Home(frozenset(i["number"] for i in dm.open_items() if keeper.may_answer(k, i, _run(k, i))),
+                k.config.raw().get("parallel_attempts", 1) not in (None, 1), lambda run: step.goes_on(k, f"once {run} has all its answers"))
 
 
 def _each(of: list, make, lost) -> list[dict]:
@@ -119,43 +177,37 @@ def _each(of: list, make, lost) -> list[dict]:
     return out
 
 
-def _item(k, item: dict) -> dict:
+def _item(k, item: dict, here: Home) -> dict:
     run = _run(k, item)
     try:
-        return _record(k, item, run)
+        return _record(item, run, here)
     except Exception:  # the damage may be in the Run's record alone: without it an item says less, never something else
-        return _record(k, item, None)
+        return _record(item, None, here)
 
 
-def _record(k, item: dict, run: dict | None) -> dict:
-    here = Home(keeper.may_answer(k, item, run), step.goes_on(k, f"once {_run_name(item)} has all its answers"),
-                k.config.raw().get("parallel_attempts", 1) not in (None, 1))
+def _record(item: dict, run: dict | None, here: Home) -> dict:
     it, asked = shown(item, run, here), item["kind"] == "question"
+    title, order = Line(it.title), _order(item, run)
     return {"number": item["number"], "kind": item["kind"], "approval": None if asked else _approval(item)[0],
-            "run": item.get("attempt"), "order": _order(item, run), "about": _asked_about(item, run) if asked else it.title,
-            "text": f"{it.title}\n{it.below}" if asked else it.below, "triage": _one_line(item.get("triage_note") or ""), "marked": True}
+            "run": _words(item["attempt"]) if item.get("attempt") else None, "order": _words(order) if order else None,
+            "about": _asked_about(item, run) if asked else title.words, "triage": _words(item.get("triage_note") or ""),
+            "title": title, "below": it.below}
 
 
 def _decided(r: dict) -> dict:
-    return {"number": r["number"], "order": triage.issue_text(r) or None, "run": r["attempt"],
+    return {"number": r["number"], "order": _words(triage.issue_text(r)) or None, "run": _words(r["attempt"]),
             "decision": _said(r["proposal"]["decision_text"]), "about": _decided_about(r), "rule": _said(r["proposal"]["rule"])}
 
 
-def _handed_up(x: dict) -> dict:
-    return {"number": x["number"], "at": str(x.get("at") or ""), "by": keeper.KIND if x.get("by") == keeper.KIND else "kernel",
-            "text": matter(x), "marked": True}
+def _handed_up(x: dict, here: Home) -> dict:
+    title, *below = matter(x, here)
+    return {"number": x["number"], "at": _words(x.get("at") or ""), "by": keeper.KIND if x.get("by") == keeper.KIND else "kernel",
+            "title": title, "below": below}
 
 
 def _past_screen(e: dict) -> dict:
-    return {"order": f"#{e['target']}", "title": _said(keeper.clean(e.get("title", ""), 80)), "round": e.get("round"), "hits": [
-        {"kind": order_drafts.KIND_EN.get(r.get("category"), "?"), "text": _said(keeper.clean(r.get("sentence", ""), 160))} for r in e["screen"]]}
-
-
-def _lost(what: str, record) -> tuple[str, str]:
-    """(what to call a record that cannot be read, all of it as it is)."""
-    number = record.get("number") if isinstance(record, dict) else None
-    return (f"{what} {number} could not be read" if number is not None else f"{what} without a number could not be read",
-            quoted(json.dumps(record, ensure_ascii=False, indent=1, default=str)))
+    return {"order": _words(f"#{e['target']}"), "title": _said(brief(e.get("title", ""), 80)), "round": _words(e.get("round") or ""), "hits": [
+        {"kind": order_drafts.KIND_EN.get(r.get("category"), "?"), "text": _said(brief(r.get("sentence", ""), 160))} for r in e["screen"]]}
 
 
 def _number_of(record) -> int:
@@ -163,14 +215,23 @@ def _number_of(record) -> int:
     return n if isinstance(n, int) else 0
 
 
-def _lost_item(item: dict) -> dict:
+def _lost(what: str, record) -> tuple[str, list[Line]]:
+    """(what to call a record that cannot be read, all of it as it is)."""
+    number = record.get("number") if isinstance(record, dict) else None
+    return (f"{what} {number} could not be read" if isinstance(number, int) else f"{what} without a number could not be read",
+            theirs(json.dumps(record, ensure_ascii=False, indent=1, default=str)))
+
+
+def _lost_item(item) -> dict:
     name, whole = _lost("Item", item)
-    asked, run = item.get("kind") == "question", item.get("attempt")
+    fields = item if isinstance(item, dict) else {}
+    asked, run = fields.get("kind") == "question", fields.get("attempt")
     it = Shown(name, "Its record is damaged, so SIA cannot say what it asks.",
-               ("Do not answer it unless you can tell from the record what it asks.",), f"The record. {BY_AGENT}\n{whole}")
+               ("Do not answer it unless you can tell from the record what it asks. SIA may not take an answer to it.",),
+               [Line(f"The record. {BY_AGENT}"), *whole])
     return {"number": _number_of(item), "kind": "question" if asked else "approval", "approval": None if asked else "other",
-            "run": run if isinstance(run, str) else None, "order": None, "about": "" if asked else name,
-            "text": f"{name}\n{it.below}" if asked else it.below, "triage": "", "marked": True}
+            "run": _words(run) if isinstance(run, str) else None, "order": None, "about": "" if asked else name, "triage": "",
+            "title": Line(name), "below": it.below}
 
 
 def _lost_decision(r) -> dict:
@@ -179,79 +240,82 @@ def _lost_decision(r) -> dict:
 
 
 def _lost_matter(x) -> dict:
-    return {"number": _number_of(x), "at": "", "by": "kernel", "text": "\n".join(_lost("Matter", x)), "marked": True}
+    name, whole = _lost("Matter", x)
+    return {"number": _number_of(x), "at": "", "by": "kernel", "title": Line(name), "below": whole}
 
 
 def _lost_approval(e) -> dict:
-    return {"order": "An approval that could not be read", "title": _said(json.dumps(e, ensure_ascii=False, default=str)), "round": None, "hits": []}
+    return {"order": "An approval that could not be read", "title": _said(json.dumps(e, ensure_ascii=False, default=str)), "round": "", "hits": []}
 
 
-def _print_items(items: list[dict], decided: list[dict]) -> str:
-    """The items that wait, and what the triage agent decided itself."""
-    lines = [f"{len(items)} item{'s wait' if len(items) > 1 else ' waits'} for you:", ""] if items else \
-        ["Nothing is waiting for your answer or approval."]
+def _items_printed(items: list[dict], decided: list[dict]) -> list[list[Line]]:
+    """The items that wait, and what the triage agent decided itself: one part each."""
+    parts = [[Line(f"{len(items)} item{'s wait' if len(items) > 1 else ' waits'} for you:" if items else
+                   "Nothing is waiting for your answer or approval.")]]
     for i in items:
         n, asked = i["number"], i["kind"] == "question"
-        lines += [f"[Item {n}] " + (i["text"] if asked else f"{i['about']}\n{i['text']}")]
+        parts.append([Line(f"[Item {n}] {i['title'].words}"), *i["below"]])
         if i["triage"]:
-            lines += ["", "What the triage agent, which gives a first opinion, says:", quoted(i["triage"])]
-        lines += [f'Answer: sia answer {n} "your answer"' if asked else
-                  f'Accept: sia accept {n} ["note"]; reject: sia reject {n} "reason"', ""]
+            parts[-1] += [Line(""), Line("What the triage agent, which gives a first opinion, says:"), Line(i["triage"], True)]
+        if n:
+            parts[-1].append(Line(f'Answer: sia answer {n} "your answer"' if asked else
+                                  f'Accept: sia accept {n} ["note"]; reject: sia reject {n} "reason"'))
     if decided:
-        lines += ["", f"Decided directly by the triage agent (the latest {len(decided)}; if you disagree, change it: "
-                      'sia overrule <number> "reason"):']
-        lines += [f"[triage {r['number']}] {r['order'] + ' ' if r['order'] else ''}{r['decision']}: {r['about']}"
-                  + (f" (Run {r['run']}; {r['rule']})" if r["run"] else "") for r in decided]
-    return "\n".join(lines).rstrip()
+        parts.append([Line(f"Decided directly by the triage agent (the latest {len(decided)}; if you disagree, change it: "
+                           'sia overrule <number> "reason"):'),
+                      *(Line(f"[triage {r['number']}] {r['order'] + ' ' if r['order'] else ''}{r['decision']}: {r['about']}"
+                             + (f" (Run {r['run']}; {r['rule']})" if r["run"] else "")) for r in decided)])
+    return parts
 
 
-def _print_handed_up(held: list[dict]) -> str:
+def _handed_up_printed(held: list[dict]) -> list[list[Line]]:
     """What the keeper, or the Kernel, handed up and nobody has read yet (ADR-0026)."""
-    lines = [f"Matters handed up to you ({len(held)}, please look):"] if held else []
+    parts = [[Line(f"Matters handed up to you ({len(held)}, please look):")]] if held else []
     for x in held:
-        lines += ["", f"[keeper {x['number']}] {x['text']}",
-                  f"Handed up {x['at']}. When you have read it: sia keeper read {x['number']} (or sia keeper read all)"]
-    return "\n".join(lines)
+        parts.append([Line(f"[keeper {x['number']}] {x['title'].words}"), *x["below"],
+                      Line(f"Handed up {x['at']}. When you have read it: sia keeper read {x['number']} (or sia keeper read all)")])
+    return parts
 
 
-def _print_past_screen(past: list[dict], total: int) -> str:
+def _past_screen_printed(past: list[dict], total: int) -> list[list[Line]]:
     """What the keeper approved past word screen hits (ADR-0040): the latest 10 such Orders, each hit's category and the
     sentence it judged a mention, and how to undo one."""
     if not past:
-        return ""
-    lines = [f"Orders the keeper approved past word screen hits (keeper.screen agent; {total} in all, the latest "
-             "10). It judged each hit below a mention, not a request. If one was a request, "
-             + keeper.UNDO["approve"].removeprefix("If you disagree: ")]
+        return []
+    lines = [Line(f"Orders the keeper approved past word screen hits (keeper.screen agent; {total} in all, the latest "
+                  "10). It judged each hit below a mention, not a request. If one was a request, "
+                  + keeper.UNDO["approve"].removeprefix("If you disagree: "))]
     for e in past:
-        lines += [f"{e['order']} {e['title']} (round {e['round']}):", *(f"  {h['kind']}: {h['text']}" for h in e["hits"])]
-    return "\n".join(lines)
+        lines += [Line(f"{e['order']} {e['title']} (round {e['round']}):"), *(Line(f"  {h['kind']}: {h['text']}") for h in e["hits"])]
+    return [lines]
 
 
-def matter(x: dict) -> str:
-    """One matter that the keeper, or the Kernel, handed up for a person to look at (keeper.escalate)."""
-    words, by_keeper = keeper.clean(x["text"], 1000), x.get("by") == keeper.KIND
+def matter(x: dict, here: Home = Home()) -> list[Line]:
+    """One matter that the keeper, or the Kernel, handed up for a person to look at (keeper.escalate). Its title comes first."""
+    words, by_keeper = _one_line(x["text"]), x.get("by") == keeper.KIND
     if x["key"].startswith("order:") and (m := _HANDED_ORDER.fullmatch(words)):
         n, name, why = m.groups()
         changes_kernel = not by_keeper and bool(_CHANGES_KERNEL.search(why))
-        return "\n".join([
-            f"Approve this Order? {_named(f'#{n}', name)}",
-            "Why you are asked: The keeper, an agent that judges Orders for SIA, "
-            + (f"leaves this one to you. Its reason:\n{quoted(why)}" if by_keeper else f"did not decide this one. {_reason(why)}"),
-            f"If you accept (sia approve {n}): the Order's text is fixed as it is then, and SIA works on it when its turn comes."
-            + (f" {STARTS_ONLY}" if changes_kernel else ""),
-            "If you reject (close it on GitHub): nothing is built.",
-            f"The Order's text is not here. Read #{n} on GitHub before you decide."])
-    return (f"Please look at this: {_said(_start(words))}\nWhy you are asked: "
-            + ("The keeper, an agent that does SIA's routine checks, wants you to see this. The Kernel did not check what it says."
-               if by_keeper else "The Kernel hands this to you. It can repeat what an agent said.") + f"\n{quoted(words)}")
+        judge = "Why you are asked: The keeper, an agent that judges Orders for SIA,"
+        return [Line(f"Approve this Order? {_named(f'#{n}', name)}"),
+                *([Line(f"{judge} leaves this one to you. Its reason:"), *theirs(why)] if by_keeper else
+                  [Line(f"{judge} did not decide this one. {_reason(why)}")]),
+                Line(f"If you accept (sia approve {n}): the Order's text is fixed as it is then, and SIA works on it when its turn comes."
+                     + (f" {STARTS_ONLY}" if changes_kernel else "")),
+                Line("If you reject (close it on GitHub): nothing is built."),
+                Line(f"The Order's text is not here. Read #{n} on GitHub before you decide.")]
+    return [Line(f"Please look at this: {_said(_start(words))}"),
+            Line("Why you are asked: " + (
+                "The keeper, an agent that does SIA's routine checks, wants you to see this. The Kernel did not check what it says."
+                if by_keeper else "The Kernel hands this to you. It can repeat what an agent said.")), *theirs(words)]
 
 
 # ====================================================================== one item
 
 def shown(item: dict, run: dict | None = None, here: Home = Home()) -> Shown:
     """run: the record of the Run that asked, when it can be read; without it an item says less, never something else."""
-    if not isinstance(item["number"], int) or not isinstance(item["kind"], str) or not isinstance(item.get("attempt") or "", str):
-        raise TypeError("a program that reads the inbox would take none of it")
+    if not isinstance(item["number"], int) or item["kind"] not in ("question", "approval") or not isinstance(item.get("attempt") or "", str):
+        raise ValueError("no Kernel recorded this")
     if item["kind"] == "question":
         return _question(item, run, here)
     return _approval(item)[1](item, run, here)
@@ -268,37 +332,36 @@ def _proposed(item: dict, run: dict | None, here: Home) -> Shown:
     return Shown(
         f"Approve this Order{' to change the Kernel' if changes_kernel else ''}? {_named(line[1], _whole_title(line[2], draft))}",
         " ".join([f"SIA's picking agent, which proposes what SIA does next, proposed this Order in {_run_name(item)}.", _reason(why, draft),
-                  "The keeper, an agent that judges Orders for SIA, may approve or close it before you answer." if here.keeper_may else
-                  "Only a person can approve this one.",
-                  *(["The picking agent's own note is at the end."] if note else []), *([] if here.carried_out else [NOT_CARRIED_OUT])]),
+                  "The keeper, an agent that judges Orders for SIA, may approve or close it before you answer." if item["number"] in here.keeper_may
+                  else "Only a person can approve this one.", *(["The picking agent's own note is at the end."] if note else []),
+                  *([] if here.carried_out else [NOT_CARRIED_OUT])]),
         (f"If you accept: {FIXED}{f' {STARTS_ONLY}' if changes_kernel else ''}",
-         "If you reject: the Order is closed and nothing is built. The picking agent reads your reason."),
-        f"The whole Order. {BY_AGENT}\n{quoted(body)}"
-        + (f"\n\nThe picking agent's own note on that round:\n{quoted(note)}" if note else ""))
+         f"If you reject: the Order is closed and nothing is built. The picking agent reads your reason."),
+        [Line(f"The whole Order. {BY_AGENT}"), *theirs(body),
+         *([Line(""), Line("The picking agent's own note on that round:"), *theirs(note)] if note else [])])
 
 
 def _follow_up(item: dict, run: dict | None, here: Home) -> Shown:
     content, name = item["content"], _run_name(item)
     head, _, order = content.partition("\n\nThe Order, with its whole text:\n\n") if item.get("shows_orders") else ("", "", "")
-    kernel_says = [x for x in head.split("\n")[1:] if not x.startswith("│")]
     return Shown(
         f"Approve this follow-up Order? {_order_line(order.partition(chr(10))[0], item)}",
-        " ".join([f"The reviewer in {name} suggests doing this follow-up Order. It starts only after a yes.", *kernel_says]),
+        " ".join([f"The reviewer in {name} suggests doing this follow-up Order. It starts only after a yes.", *_kernels_note(head, item)]),
         (f"If you accept: {FIXED}",
-         f"If you reject: the Order stays open and nobody works on it. The agents of {name} read your reason.", f"After that: {here.goes_on}"),
+         f"If you reject: the Order stays open and nobody works on it. The agents of {name} read your reason.", f"After that: {here.goes_on(name)}"),
         _with_orders(item))
 
 
 def _split(item: dict, run: dict | None, here: Home) -> Shown:
     content, name = item["content"], _run_name(item)
     orders = [x for x in content.split("\n")[1:] if _ORDER_LINE.fullmatch(x)]
-    asked_again = content.partition("\n\n")[0].split("\n")[1:] if item.get("shows_orders") else []
+    head = content.partition("\n\n")[0] if item.get("shows_orders") else ""
     return Shown(
         f"Approve {'this Order' if len(orders) == 1 else f'these {len(orders)} Orders'}, split from spec {_number(item)}? "
         + ", ".join(_order_line(x, item) for x in orders),
-        " ".join([f"{name} split a spec into Orders. SIA starts on none of them before a yes.", *asked_again]),
+        " ".join([f"{name} split a spec into Orders. SIA starts on none of them before a yes.", *_kernels_note(head, item)]),
         ("If you accept: the text of each Order here is fixed as it stands, and SIA works on it when its turn comes.",
-         f"If you reject: none of these Orders starts. The agents of {name} read your reason.", f"After that: {here.goes_on}"),
+         f"If you reject: none of these Orders starts. The agents of {name} read your reason.", f"After that: {here.goes_on(name)}"),
         _with_orders(item))
 
 
@@ -309,22 +372,22 @@ def _spec(item: dict, run: dict | None, here: Home) -> Shown:
         f"Approve this spec? {_order_line(head, item)}",
         f"An agent in {name} wrote this spec, the plan that its Orders follow. The Run waits for your answer.",
         ("If you accept: the spec's text is fixed as it stands here, and the agent works from it.",
-         "If you reject: the spec is not approved. The agent reads your reason.", f"After that: {here.goes_on}"),
-        f"The whole spec. {BY_AGENT}\n{quoted(body.strip(chr(10)))}")
+         "If you reject: the spec is not approved. The agent reads your reason.", f"After that: {here.goes_on(name)}"),
+        [Line(f"The whole spec. {BY_AGENT}"), *theirs(body.strip("\n"))])
 
 
 def _change(item: dict, run: dict | None, here: Home) -> Shown:
     content, name = item["content"], _run_name(item)
     reason, _, after = content.partition(_CHANGED_TO)
     # The agent wrote both parts. When its words hold the line between them, the Kernel does not guess which one is real.
-    full = (f"Why the agent wants the change. {BY_AGENT}\n{quoted(reason.partition(' reason: ')[2] or reason)}\n\n"
-            f"The whole Order after the change:\n{quoted(after)}" if content.count(_CHANGED_TO) == 1 else
-            f"The agent's reason, then the whole Order after the change. {BY_AGENT}\n{quoted(content)}")
+    full = ([Line(f"Why the agent wants the change. {BY_AGENT}"), *theirs(reason.partition(" reason: ")[2] or reason), Line(""),
+             Line("The whole Order after the change:"), *theirs(after)] if content.count(_CHANGED_TO) == 1 else
+            [Line(f"The agent's reason, then the whole Order after the change. {BY_AGENT}"), *theirs(content)])
     return Shown(
         f"Change this approved Order? {_named(_number(item), _worked_on(run))}",
         f"{name} is working on this Order and an agent in it wants to change the Order's text. An approved Order changes only after a yes.",
         ("If you accept: the new text replaces the old one, with your note if you add one, and the work is reviewed against it.",
-         "If you reject: the Order stays as it was. The agent reads your reason.", f"After that: {here.goes_on}"), full)
+         "If you reject: the Order stays as it was. The agent reads your reason.", f"After that: {here.goes_on(name)}"), full)
 
 
 def _already_done(item: dict, run: dict | None, here: Home) -> Shown:
@@ -337,7 +400,7 @@ def _already_done(item: dict, run: dict | None, here: Home) -> Shown:
         (f"If you accept: the Kernel checks its records again. If they still allow it, it closes {issue} as not planned, "
          f"with a note that {by} did it.",
          f"If you reject: {issue} stays open, and the picking agent does not raise it again."),
-        f"What the Kernel recorded:\n{content}")
+        [Line("What the Kernel recorded:"), *_own(content)])
 
 
 def _other(item: dict, run: dict | None, here: Home) -> Shown:
@@ -364,7 +427,7 @@ def _approval(item: dict) -> tuple:
 
 def _question(item: dict, run: dict | None, here: Home) -> Shown:
     name, words = _run_name(item), item["question"]
-    full = f"The whole question. {BY_AGENT}\n{quoted(words)}"
+    full = [Line(f"The whole question. {BY_AGENT}"), *theirs(words)]
     ask = _picking_ask(item, run)
     if ask is not None:
         asks, why = _PICKING_ASKS.get(ask.get("kind"), ("Answer this question?", "asks you this."))
@@ -372,14 +435,14 @@ def _question(item: dict, run: dict | None, here: Home) -> Shown:
             f"{asks} {_said(_start(ask.get('id') or words))}",
             f"SIA's picking agent, which proposes what SIA does next, {why} It asked in {name}."
             + ("" if here.carried_out else f" {NOT_CARRIED_OUT}"),
-            ("If you answer: the picking agent reads your words in its next round. The answer alone starts no work.",
+            (f"If you answer: the picking agent reads your words in its next round. The answer alone starts no work.",
              "Until you answer: SIA goes on with other work, and this matter stays as it is."), full)
     about = " ".join(x for x in (_asked_about(item, run), _said(_worked_on(run))) if x)
     return Shown(
         f"Answer this question{f' about {about}' if about else ''}? {_said(_start(words))}",
         f"An agent in {name} cannot go on without your answer.",
         ("If you answer: the agent reads your words and works on with them.",
-         f"Until you answer: {name} waits. Waiting uses no time and no plan usage.", f"After that: {here.goes_on}"), full)
+         f"Until you answer: {name} waits. Waiting uses no time and no plan usage.", f"After that: {here.goes_on(name)}"), full)
 
 
 # ====================================================================== the parts of a text
@@ -388,46 +451,31 @@ def seen(words: str) -> str:
     """The words as a person can read them. Written out are the characters nobody can see (kernel_line.visible), a long
     run of blanks, which would push the words after it out of sight or to the start of a row, and a pile of accents on
     one letter, which would paint over the lines around it."""
-    words = re.sub(r"[ \t]{3,}", lambda m: m[0] if len(m[0].expandtabs(8)) <= MAX_BLANKS else f"[{len(m[0])} blank characters]",
-                   kernel_line.visible(words.replace("\r\n", "\n")))
-    runs = ((stacked, "".join(run)) for stacked, run in groupby(words, lambda c: unicodedata.category(c) in ("Mn", "Me")))
-    return "".join(f"[{len(run)} accents]" if stacked and len(run) > MAX_STACKED else run for stacked, run in runs)
+    if not (words.isascii() and words.replace("\t", " ").isprintable()):  # nearly every line is, and needs neither
+        runs = ((stacked, "".join(run)) for stacked, run in groupby(kernel_line.visible(words), lambda c: unicodedata.category(c) in ("Mn", "Me")))
+        words = "".join(f"[{len(run)} accents]" if stacked and len(run) > MAX_STACKED else run for stacked, run in runs)
+    return re.sub(r"[ \t]{3,}", lambda m: m[0] if len(m[0].expandtabs(8)) <= MAX_BLANKS else f"[{len(m[0])} blank characters]", words)
 
 
-def quoted(words: str) -> str:
-    """An agent's words in lines of their own: the mark starts every one."""
-    return triage.quoted(seen(words))
+def theirs(words: str) -> list[Line]:
+    """An agent's words in lines of their own. One that speaks as the Kernel is said not to count (triage.said)."""
+    words = _HIDDEN_BREAKS.sub(lambda m: kernel_line.visible(m[0]), words.replace("\r\n", "\n"))
+    return [Line(seen(x), True) for x in triage.said(words or "(empty)").split("\n")]
 
 
-def wrapped(printed: str, columns: int) -> str:
-    """The printed inbox for a terminal this wide. The terminal would break a long line where it likes, and a row of an
-    agent's words without the mark could pass for the Kernel's."""
-    return "\n".join(row for line in printed.split("\n") for row in _rows(line.expandtabs(4), max(columns, 20)))
+def _own(words: str) -> list[Line]:
+    """Words of the Kernel's own that hold none of an agent's."""
+    return [Line(seen(x)) for x in words.split("\n")]
 
 
-def _rows(line: str, columns: int) -> list[str]:
-    """The line in rows that fit, broken at a blank where there is one. Whatever is not ASCII counts double: some of it
-    is, and which part differs from terminal to terminal."""
-    rows, at, mark = [], 0, MARK if line.startswith(MARK) else GOES_ON
-    while at < len(line) or not rows:
-        lead = mark if rows else ""
-        end, room = at, columns - 2 * len(lead)
-        while end < len(line) and room >= (wide := 1 if line[end].isascii() else 2):
-            end, room = end + 1, room - wide
-        blank = line.rfind(" ", at + len(MARK), end + 1) if end < len(line) else -1
-        if blank > 0:
-            rows.append(lead + line[at:blank])
-            at = blank + 1
-        else:
-            rows.append(lead + line[at:end])
-            at = end
-    return rows
+def _words(words) -> str:
+    """The words on one line, clean."""
+    return seen(triage.said(_one_line(words)))
 
 
-def _said(words: str) -> str:
-    """An agent's words inside a line of the Kernel's. Words that speak as the Kernel are said not to count, as in every
-    quoted line."""
-    line = triage.said(_one_line(words))
+def _said(words) -> str:
+    """An agent's words inside a line of the Kernel's, between quote marks that they cannot end."""
+    line = _words(words)
     return f"“{_QUOTE_MARKS.sub(chr(39), line)}”" if line else ""
 
 
@@ -442,16 +490,28 @@ def _order_line(line: str, item: dict) -> str:
     return _named(m[1], m[2]) if m else _named(_number(item), line)
 
 
-def _with_orders(item: dict) -> str:
-    """The whole record of a request that holds Orders. Only its own lines are bare in it (order_ops._as_shown)."""
+def _with_orders(item: dict) -> list[Line]:
+    """The whole record of a request that holds Orders."""
     if not item.get("shows_orders"):
         return _unmarked(item, decision.TEXT_NOT_SHOWN)
-    return f"{BY_AGENT}\n" + "\n".join(_order_line(x, item) if _ORDER_LINE.fullmatch(x) else x for x in item["content"].split("\n"))
+    return [Line(BY_AGENT), *_recorded(item["content"], item)]
 
 
-def _unmarked(item: dict, note: str = "") -> str:
+def _recorded(content: str, item: dict) -> list[Line]:
+    """The lines of such a record. The Kernel put the mark on an agent's lines when it recorded them as they were
+    (order_ops._as_shown). Here, and nowhere else, a mark is read back: it is taken off before the words are cleaned."""
+    return [Line(seen(x[1:].removeprefix(" ")), True) if x.startswith(MARK[0]) else
+            Line(_order_line(x, item) if _ORDER_LINE.fullmatch(x) else seen(x)) for x in content.split("\n")]
+
+
+def _kernels_note(head: str, item: dict) -> list[str]:
+    """What the Kernel itself says about such a request, below the first line of its record: why it asks again, say."""
+    return [x.words for x in _recorded(head, item)[1:] if not x.by_agent and not _ORDER_LINE.fullmatch(x.words)]
+
+
+def _unmarked(item: dict, note: str = "") -> list[Line]:
     """The whole record of a request that does not say which of its lines are an agent's: all of them are marked."""
-    return f"What was asked, as it was recorded. {BY_AGENT}\n{quoted(item['content'])}" + (f"\n\n{note}" if note else "")
+    return [Line(f"What was asked, as it was recorded. {BY_AGENT}"), *theirs(item["content"]), *([Line(""), *_own(note)] if note else [])]
 
 
 def _reason(why: str, draft: dict | None = None) -> str:
