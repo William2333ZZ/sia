@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import kernels
+from kernel import console, kernels
 
 REPO = Path(__file__).resolve().parent.parent
 SHIPPED = ("kernel", "bin", "guard", "sia", "docs/agents", "docs/linux", "docs/operator-guide.md",
@@ -31,6 +31,12 @@ class Release(unittest.TestCase):
         newest = re.search(r"^## (\S+)", (REPO / "CHANGELOG.md").read_text(), re.M)
         self.assertEqual(newest and newest.group(1), kernels.VERSION)
         self.assertIn(f"The newest release is `v{kernels.VERSION}`", (REPO / "README.md").read_text())
+
+    def test_the_page_sia_open_runs_is_one_commit_of_one_public_repository(self):
+        self.assertRegex(console.COMMIT, r"\A[0-9a-f]{40}\Z", "a branch, a tag or a short hash can come to mean other code")
+        self.assertRegex(console.URL, r"\Ahttps://github\.com/[\w-]+/[\w-]+\.git\Z", "no login in it, and no other host")
+        for doc in ("README.md", "docs/operator-guide.md"):
+            self.assertIn(f"({console.URL.removesuffix('.git')})", (REPO / doc).read_text(), doc)
 
     def test_sia_version_says_it_without_a_home(self):
         out = subprocess.run([sys.executable, str(REPO / "bin" / "sia"), "--version"], capture_output=True, text=True,

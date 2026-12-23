@@ -1,5 +1,11 @@
 # Changelog
 
+On `master` since 0.2.0:
+
+- `sia open` shows a home in your browser with one command. It downloads SIA console the first time, checks that it is
+  the one this SIA was made for, and runs it on this computer only. It needs Node.js 22 or newer.
+- `sia demo` offers to show its result there, and `sia start` names the command.
+
 ## 0.2.0 (2026-12-22)
 
 See SIA work before you set anything up, then put it on your own project with one command.

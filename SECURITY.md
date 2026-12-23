@@ -7,6 +7,9 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
 
 - The Kernel runs as you, outside any sandbox. It holds the limits, the records, the version store and every
   push and merge. It is the code in `kernel/`, `bin/` and `guard/`.
+- The page that `sia open` shows is SIA console, a separate program that also runs as you, outside any sandbox. SIA
+  runs only the one commit named in its own code, and checks every file of it at each start. Agents cannot write its
+  folder, `~/.sia-open`, or change which commit it is. A copy you name with `--console` is not checked.
 - Agents run inside an operating-system sandbox that the Kernel builds for each call: `sandbox-exec` on macOS,
   bubblewrap (`bwrap`) on Linux.
 - You, the owner, write the Kernel config, `$SIA_HOME/kernel/config.json`. Agents cannot reach it. Nothing an

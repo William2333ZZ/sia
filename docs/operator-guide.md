@@ -47,6 +47,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 |---|---|
 | `start [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order from request to merged result, with scripted agents, in a new temporary folder; takes no `--home` |
+| `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer. With no home named it shows `~/sia-home` |
 | `status` | Runs, the queue, paused programs, projects and plan usage, in plain words |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item, then `resume` |
@@ -65,6 +66,12 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `doctor`, `claude-login`, `mcode-login`, `init`, `publish` | Check the machine, store SIA's Claude login or sign in to SIA's MiniMax Code data directory, make a home, send pending GitHub writes |
 
 Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
+
+`sia open` runs [SIA console](https://github.com/William2333ZZ/sia-console), a program of its own that runs as you. The
+first time it downloads the commit that this SIA names, into `~/.sia-open`; after that it needs no network. It checks
+every file each time, and gets a damaged copy again. A home has one page at a time: a second `sia open` opens the one
+that is up. `--console` runs a copy of your own instead, as it is, with no check. The page keeps your chat in
+`~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home.
 
 A yes covers what the item shows. An item that approves Orders holds each one's title and whole text, and an Order that
 changed since is not locked: you are asked again, with the text it has now. Characters you could not see are written
@@ -274,10 +281,14 @@ A release is a tag `v<version>` on `master`. `VERSION` in `kernel/kernels.py`, t
 checks it.
 To cut one:
 
-1. Bump the three, with a CHANGELOG entry of a few lines.
-2. Run `python3 tests/clean_home.py`. It follows the README and [Set up by hand](#set-up-by-hand) in a throwaway home
+1. Move the page that `sia open` runs, `COMMIT` in `kernel/console.py`, when SIA console's `main` has something people
+   should get. It runs as them, so read everything that changed since the commit named there, and run that repository's
+   tests. Write the full hash, then try `sia open` on a `sia demo` home. Do the same between releases, at once, when the
+   console fixes a security hole, or when a change to SIA breaks what the page reads.
+2. Bump the three, with a CHANGELOG entry of a few lines.
+3. Run `python3 tests/clean_home.py`. It follows the README and [Set up by hand](#set-up-by-hand) in a throwaway home
    and fails at the first step that does not work as written. It needs a C compiler (`cc`).
-3. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
+4. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
 
 Not set up, and each needs the maintainer's own account or decision: a package on PyPI (an account and a
 `pyproject.toml`), GitHub Releases pages, CI that runs the clean-home check on macOS and Linux runners, and a
@@ -302,4 +313,4 @@ machine.
 ## Remove SIA
 
 Run `sia service uninstall` if you installed the service, unload the guard's launchd job if you installed it,
-and delete `$SIA_HOME`.
+and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat.
