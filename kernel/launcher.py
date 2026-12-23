@@ -914,7 +914,7 @@ def _check_layout(inst: Instance, protected: tuple[Path, ...], launch: Launch = 
 # change its settings, and macOS lets every program of the same person open it. A program in the sandbox cannot make a
 # terminal of its own either (/dev/ptmx), so no rule has to tell its own from another's. Both sandboxes have this rule
 # (build_profile, kernel_box.box_profile); it comes after their allowances, so it wins.
-NO_TERMINALS = '(deny file-read* file-write* file-ioctl (regex #"^/dev/(tty|pty|cu[.]|ptmx$|console$)"))'
+NO_TERMINALS = '(deny file-read* file-write* file-ioctl (regex #"^/dev/(tty|pty|cu[.]|uart[.]|ptmx$|console$)"))'
 
 # Nothing is mounted or unmounted in the sandbox. A mount asks for no right to write: whoever owns a folder may cover it, so
 # without this rule an instance could hide the Kernel store under another file system, or unmount a person's disk.

@@ -1415,9 +1415,12 @@ class T15_Terminals(unittest.TestCase):
         said = b""
         while not said.endswith(b">"):
             try:
-                said += os.read(master, 1000)
+                part = os.read(master, 1000)
             except OSError:
                 break
+            if not part:  # how macOS says that the child has ended
+                break
+            said += part
         os.close(master)
         os.waitpid(pid, 0)
         said = said.decode().replace("\r", "")
