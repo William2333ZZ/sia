@@ -304,8 +304,15 @@ exec "{shutil.which("git")}" "$@"
         self.assertEqual(code, runs.EXIT_REFUSED, out)
         self.assertIn(f"does not answer: stop it with `kill -9 {page}`, then run this again", out)
         os.kill(page, signal.SIGKILL)
-        code, out = self.sia("open")
-        self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 2), out)
+
+        second = self.background("open")
+        self.link(second)
+        os.kill(int(re.search(r"kill (\d+)", self.sia("open", answers=())[1])[1]), signal.SIGSTOP)
+        second.send_signal(signal.SIGINT)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            second.wait(3)
+        second.send_signal(signal.SIGINT)  # what a person does then
+        self.assertEqual(second.wait(60), runs.EXIT_OK)
 
     def test_closing_the_terminal_ends_the_page(self):
         first = self.background("open")

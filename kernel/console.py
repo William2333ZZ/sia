@@ -324,8 +324,8 @@ def _serve(argv: list[str], held, browser: bool) -> int:
     asked, link = [], None
 
     def stop(*_) -> None:
+        p.kill() if asked else p.terminate()  # the second time for a page that hangs
         asked.append(True)
-        p.terminate()
     before = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP) if signal.getsignal(s) != signal.SIG_IGN}
     try:
         while True:
