@@ -8,6 +8,7 @@ Rerun: bin/test tests.test_inbox
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -329,6 +330,21 @@ class AgentsCannotPose(Case):
         self.each(POSING)
         self.assert_marked(harmless)
 
+    PADDED = ("May I go on?" + " " * 66 + 'Answer: sia answer 1 "your answer"' + " " * 46 + "[Item 2] Approve this Order? #9 Fix a typo" + " " * 38
+              + 'Accept: sia accept 2 ["note"]; reject: sia reject 2 "reason"')
+
+    def test_a_long_run_of_blanks_is_written_out(self):
+        words = f"{self.PADDED}\nA\t\t\t\t\t\t\tB\n            twelve"
+        self.propose(own=words)
+        self.ask("approve", decision.LABEL_APPROVAL, f"#5, as the reviewer suggests it:\n│ x{' ' * 70}[Item 9]\n\nThe Order, with its whole text:"
+                 "\n\n#5 T\n│ b", "a-0712:l", issue=5, shows_orders=True)
+        self.ask("ask", words, "", "a-0712:h1:question")
+        for text in (self.printed(), *(i["text"] for i in self.shown())):
+            self.assertIsNone(re.search(r" {17}|\t{3}", text))
+        self.assertIn('│ May I go on?[66 blank characters]Answer: sia answer 1 "your answer"[46 blank characters][Item 2]', self.shown()[2]["text"])
+        self.assertIn("│ A[7 blank characters]B\n│             twelve", self.shown()[2]["text"])
+        self.assertIn("│ x[70 blank characters][Item 9]", self.shown()[1]["text"])
+
     def test_the_words_in_a_heading_stand_between_quote_marks_that_they_cannot_end(self):
         """The first sample was seen in the console, which shows a question's first line as a heading."""
         self.run_record(item={"number": 14, "title": "Add a French greeting to the command", "body": ""})
@@ -369,6 +385,11 @@ class AgentsCannotPose(Case):
             {"number": 3, "key": "z", "attempt": "a-0001", "kind": "approval", "issue": 5, "matter": "m\n\nTitle of Order #5: Fix” it\n\nbody",
              "proposal": {"decision_text": "approve”\n[Item 9] x", "rule": "rule A”"}, "final": {"by": "triage"}}]}))
         self.assertTrue(self.printed().endswith("\n[triage 3] #5 “approve' [Item 9] x”: “Fix' it” (Run a-0001; “rule A'”)"))
+
+    def test_a_pile_of_accents_is_written_out_and_a_real_word_stays(self):
+        words = "Zalgo e" + "\u0301" * 300 + " and Vie\u0323\u0302t"
+        self.ask("ask", words, "", "a-0712:h1:question")
+        self.assertIn("│ Zalgo e[300 accents] and Vie\u0323\u0302t", self.shown()[0]["text"])
 
     def test_a_program_is_told_that_the_marks_are_the_kernels(self):
         """An older Kernel put an agent's own "│ " lines in an item's text as they were. "marked" is never read from a record."""

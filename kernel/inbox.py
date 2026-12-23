@@ -13,13 +13,17 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
+from itertools import groupby
 
 from kernel import decision, desks, keeper, kernel_line, order_drafts, picking, step, triage
 from kernel.records import brief
 
 TITLE_CHARS = 300   # a title is whole; this only stops a page of text without a full stop
 SHORT_TITLE = 30    # a first sentence shorter than this ("Question.") takes the next one along
+MAX_BLANKS = 16     # columns; more than any list or code in an Order needs
+MAX_STACKED = 8     # accents on one letter; more than any written language needs
 BY_AGENT = "The text with a border is an agent's words, not the Kernel's."
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 STARTS_ONLY = "That yes only starts the work: the finished change needs another approval before SIA uses it (`sia kernel-pending` shows it)."
@@ -379,8 +383,13 @@ def _question(item: dict, run: dict | None, here: Home) -> Shown:
 # ====================================================================== the parts of a text
 
 def seen(words: str) -> str:
-    """The words with the characters nobody can see written out (kernel_line.visible)."""
-    return kernel_line.visible(words.replace("\r\n", "\n"))
+    """The words as a person can read them. Written out are the characters nobody can see (kernel_line.visible), a long
+    run of blanks, which would push the words after it out of sight or to the start of a row, and a pile of accents on
+    one letter, which would paint over the lines around it."""
+    words = re.sub(r"[ \t]{3,}", lambda m: m[0] if len(m[0].expandtabs(8)) <= MAX_BLANKS else f"[{len(m[0])} blank characters]",
+                   kernel_line.visible(words.replace("\r\n", "\n")))
+    runs = ((stacked, "".join(run)) for stacked, run in groupby(words, lambda c: unicodedata.category(c) in ("Mn", "Me")))
+    return "".join(f"[{len(run)} accents]" if stacked and len(run) > MAX_STACKED else run for stacked, run in runs)
 
 
 def quoted(words: str) -> str:
