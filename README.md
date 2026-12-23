@@ -12,7 +12,7 @@ It runs on your own Mac, there is nothing to host, and nothing starts before you
   <img src="docs/assets/demo-light.webp" width="760" alt="SIA's page after one request, Add a --version flag. You: Order, approved. An agent: Implement, done in 3 seconds. Another agent: Review, passed in 3 seconds. SIA's Kernel: Check, passed in 1 second, then Deliver, done. Beside it, nothing waits for you.">
 </picture>
 
-<sub>SIA's page after the demo below. The demo's two agents are scripted. The sandboxes, the test run and the merge are
+<sub>Part of SIA's page after the demo below. The demo's two agents are scripted. The sandboxes, the test run and the merge are
 real.</sub>
 
 ## Try it

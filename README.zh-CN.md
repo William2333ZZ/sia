@@ -11,7 +11,7 @@
   <img src="docs/assets/demo-light.webp" width="760" alt="SIA 的网页，显示一条请求“加一个 --version 参数”的全过程。你：Order，已批准。一个 agent：Implement，3 秒完成。另一个 agent：Review，3 秒通过。SIA 的 Kernel：Check，1 秒通过；然后 Deliver，完成。旁边显示没有事情在等你处理。">
 </picture>
 
-<sub>跑完下面的演示后，SIA 网页的样子。演示里的两个 agent 是按脚本执行的，沙箱、测试和合并都是真的。</sub>
+<sub>跑完下面的演示后，SIA 网页的一部分。演示里的两个 agent 是按脚本执行的，沙箱、测试和合并都是真的。</sub>
 
 ## 先试一下
 
