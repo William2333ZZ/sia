@@ -304,8 +304,15 @@ exec "{shutil.which("git")}" "$@"
         self.assertEqual(code, runs.EXIT_REFUSED, out)
         self.assertIn(f"does not answer: stop it with `kill -9 {page}`, then run this again", out)
         os.kill(page, signal.SIGKILL)
-        code, out = self.sia("open")
-        self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, 2), out)
+
+        second = self.background("open")
+        self.link(second)
+        os.kill(int(re.search(r"kill (\d+)", self.sia("open", answers=())[1])[1]), signal.SIGSTOP)
+        second.send_signal(signal.SIGINT)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            second.wait(3)
+        second.send_signal(signal.SIGINT)  # what a person does then
+        self.assertEqual(second.wait(60), runs.EXIT_OK)
 
     def test_closing_the_terminal_ends_the_page(self):
         first = self.background("open")
@@ -556,7 +563,7 @@ class AtTheEndOfTheDemo(Case):
         self.assertRegex(out, r"see it in your browser.*\n  .*bin/sia'? --home \S.* open\n")
         return code, out
 
-    def test_a_person_who_says_yes_sees_it_and_one_command_removes_it_all(self):
+    def test_a_person_who_says_yes_sees_it_and_its_chat_goes_with_the_demo(self):
         _, out = self.demo(answers=[("Approve Order #1?", "y"), ("Open it now?", "y"), ("Ctrl+C stops the console", "\x03")])
         (page,), (root,) = self.pages(), [p for p in (self.person / "tmp").iterdir() if p.name.startswith("sia-demo-")]
         self.assertEqual(page["--home"], str(root / "sia-home"))
