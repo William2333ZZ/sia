@@ -117,6 +117,7 @@ def box_profile(k, box: Path) -> str:
         f"(allow file-write* (subpath {q(box_)}))",
         '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")'
         ' (regex #"^/dev/fd/"))',
+        launcher.NO_TERMINALS,
         "(deny appleevent-send)",
         "(deny lsopen)",
         "(deny mach-lookup)",
