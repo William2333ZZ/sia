@@ -26,7 +26,7 @@ cd sia
 bin/sia demo
 ```
 
-You need no account, no Docker and no model. It takes about 10 seconds, on a Mac with `git` and
+You need no account, no Docker and no model. It takes less than half a minute, on a Mac with `git` and
 [Python 3.10 or newer](#what-you-need).
 
 The demo makes a small sample project in a new temporary folder and asks you to approve one request. You then see each
@@ -62,7 +62,7 @@ You can check each of these in the code.
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/back-dark.webp">
-    <img src="docs/assets/back-light.webp" width="700" alt="Three steps of a Run on SIA's page. An agent: Implement, done, 2 visits, 10 s. Another agent: Review, passed, 2 visits, 8 s. SIA's Kernel: Check, passed, 2 visits, 1 s. An arrow from Check back to Implement says: Sent back to Implement once.">
+    <img src="docs/assets/back-light.webp" width="615" alt="Three steps of a Run on SIA's page. An agent: Implement, done, 2 visits, 10 s. Another agent: Review, passed, 2 visits, 8 s. SIA's Kernel: Check, passed, 2 visits, 1 s. An arrow from Check back to Implement says: Sent back to Implement once.">
   </picture>
 
   <sub>A Run on a made-up project, with scripted agents. The reviewer had passed the first change. The tests failed, so the
@@ -163,7 +163,7 @@ the project's own tests have passed, with nothing to host.
 | To try it without a model | [A workflow of a script and an approval][lf-demo] | A whole request, from approval to merge, with scripted agents |
 | Agent programs | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Claude Code. With more settings, Codex, MiniMax Code or Cursor on a Mac, and OpenCode on Linux |
 | Your own workflow | [A visual designer][lf-designer], with scripts, approvals and four built-in workflows to start from | JSON files that you write. No designer |
-| Review by a second agent | [In the three built-in coding workflows][lf-steps] | Always |
+| Review by a second agent | [In all four built-in workflows][lf-review], and where you add one | Always, before it delivers a change |
 | Your tests | [An agent runs them][lf-steps] in the three built-in coding workflows. You can add [a script step][lf-script] or [a command check][lf-check], which need no agent | The Kernel runs them, before it delivers |
 | Who pushes | An agent. [In a chat][lf-chat], it does so after you allow it, which is [the default][lf-ask]. In the three built-in coding workflows, [after a person accepts the work][lf-steps] | The Kernel. Agents have no GitHub login |
 | Your approval | [At any step][lf-gate] of a workflow | Before the work starts, and on GitHub at the pull request |
@@ -185,6 +185,7 @@ it is based on. Both are free, under the MIT license. If something here is wrong
 [lf-demo]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L97-L103
 [lf-agents]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L39
 [lf-designer]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L185
+[lf-review]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/migrations/seed/001_public_catalog.sql#L7-L10
 [lf-steps]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/migrations/seed/001_public_catalog.sql#L7-L9
 [lf-script]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L164
 [lf-check]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/internal/domain/workflow.go#L10-L20
@@ -209,9 +210,9 @@ SIA is free. Runs use your Claude subscription, as Claude Code does. `sia status
 
 ### How long does a Run take?
 
-Minutes. Of the Runs that changed SIA's own part between 9 and 22 December 2026, half took 10 minutes or less and three
-quarters took 15 or less, waiting included. Those were small, well-described changes, and Runs that failed are not
-counted.
+Minutes. Of the Runs that changed SIA's own part between 9 and 22 December 2026, half took about 10 minutes or less and
+three quarters 15 or less, counted from the start of the Run, with any pauses. Those were small, well-described changes,
+and Runs that failed are not counted.
 
 ### Can it break my project?
 

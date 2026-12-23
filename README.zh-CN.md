@@ -23,7 +23,7 @@ cd sia
 bin/sia demo
 ```
 
-不用注册账号，不用 Docker，也不用模型。大约 10 秒跑完。你只需要一台 Mac，装有 `git` 和 [Python 3.10 或更新的版本](#你需要准备什么)。
+不用注册账号，不用 Docker，也不用模型。不到半分钟就能跑完。你只需要一台 Mac，装有 `git` 和 [Python 3.10 或更新的版本](#你需要准备什么)。
 
 演示会在一个新的临时文件夹里建一个小项目，请你批准一条请求。接着你会看到每一步依次通过，看到合并后的改动，还有一条能把这些全部删掉的命令。如果装了 [Node.js](https://nodejs.org) 22 或更新的版本，它还会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
 
@@ -45,7 +45,7 @@ bin/sia demo
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/back-dark.webp">
-    <img src="docs/assets/back-light.webp" width="700" alt="SIA 网页上一次 Run 的三个步骤。一个 agent：Implement，去了 2 次，用时 10 秒，完成。另一个 agent：Review，去了 2 次，用时 8 秒，通过。SIA 的 Kernel：Check，去了 2 次，用时 1 秒，通过。一条箭头从 Check 指回 Implement，写着：退回 Implement 一次。">
+    <img src="docs/assets/back-light.webp" width="615" alt="SIA 网页上一次 Run 的三个步骤。一个 agent：Implement，经过 2 次，用时 10 秒，完成。另一个 agent：Review，经过 2 次，用时 8 秒，通过。SIA 的 Kernel：Check，经过 2 次，用时 1 秒，通过。一条箭头从 Check 指回 Implement，写着：退回 Implement 一次。">
   </picture>
 
   <sub>一个虚构项目上的一次 Run，agent 照脚本给出固定结果。第一版改动审查者放行了，但测试没过，Kernel 把它退了回去。</sub>
@@ -107,10 +107,10 @@ bin/sia start ~/code/my-app
 | | LoopForge | SIA |
 |---|---|---|
 | 开始使用 | [Docker 和 Python 3][lf-start]。脚本会启动数据库和网络服务，你再注册一个账号 | `git` 和 Python。没有服务，也不用账号 |
-| 没有模型时能试什么 | [一条由脚本和审批组成的工作流][lf-demo] | 一条完整的请求，从批准到合并，agent 按脚本执行 |
+| 没有模型时能试什么 | [一条由脚本和审批组成的工作流][lf-demo] | 一条完整的请求，从批准到合并，agent 照脚本给出固定结果 |
 | 可用的 agent 程序 | [十种][lf-agents]，从 Claude Code、Codex 到 Kimi Code 和 Pi | Claude Code。多做一些设置，在 Mac 上还能用 Codex、MiniMax Code 或 Cursor，在 Linux 上能用 OpenCode |
 | 自己的工作流 | [可视化设计器][lf-designer]，有脚本、审批和四条自带的工作流可以起步 | 自己写 JSON 文件，没有设计器 |
-| 由第二个 agent 审查 | [三条自带的编程工作流里有][lf-steps] | 每次都有 |
+| 由第二个 agent 审查 | [四条自带的工作流里都有][lf-review]，自己的工作流里也可以加 | 每次交付改动之前都有 |
 | 你的测试 | 三条自带的编程工作流里[由 agent 运行][lf-steps]。你可以加上不靠 agent 的[脚本步骤][lf-script]或[命令检查][lf-check] | 交付之前由 Kernel 运行 |
 | 谁来推送代码 | agent。[在聊天里][lf-chat]，[默认][lf-ask]要你同意之后才推。在三条自带的编程工作流里，[要有人验收之后][lf-steps]才推 | Kernel。agent 没有 GitHub 登录凭证 |
 | 你的审批 | 工作流的[任何一步][lf-gate] | 开工之前，以及 GitHub 上的 pull request |
@@ -129,6 +129,7 @@ bin/sia start ~/code/my-app
 [lf-demo]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L97-L103
 [lf-agents]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L39
 [lf-designer]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L185
+[lf-review]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/migrations/seed/001_public_catalog.sql#L7-L10
 [lf-steps]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/migrations/seed/001_public_catalog.sql#L7-L9
 [lf-script]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/README.md?plain=1#L164
 [lf-check]: https://github.com/Tencent/LoopForge/blob/86bcbcd7cc033f259ff92d69694b8f1561e48445/internal/domain/workflow.go#L10-L20
@@ -153,7 +154,7 @@ SIA 免费。Run 用的是你的 Claude 订阅，和 Claude Code 一样。用 `s
 
 ### 一次 Run 要多久？
 
-以分钟计。2026 年 12 月 9 日到 22 日，修改 SIA 自己那部分的 Run 里，一半在 10 分钟之内完成，四分之三在 15 分钟之内，等待时间也算在内。这些改动都不大，也写得清楚，失败的 Run 没有算进来。
+以分钟计。2026 年 12 月 9 日到 22 日，修改 SIA 自己那部分的 Run 里，一半用了大约 10 分钟或更短，四分之三不超过 15 分钟，从 Run 开始算起，中途的暂停也算在内。这些改动都不大，也写得清楚，失败的 Run 没有算进来。
 
 ### 它会弄坏我的项目吗？
 
