@@ -47,7 +47,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, kernel_box
+from kernel import agents, console, kernel_box
 from kernel import launcher as L
 
 LIVE = os.environ.get("SIA_LIVE") == "1"
@@ -209,6 +209,37 @@ class T2_WriteTamper(unittest.TestCase):
         same = before == after
         record("write tamper: Kernel content checksums match before and after", same, detail=f"{len(before)} entries")
         self.assertEqual(before, after)
+
+    def test_the_page_sia_open_runs_as_the_person_cannot_be_changed(self):
+        """An agent can put nothing in console.FOLDER, nor change what lies there: the page, or the link and the lock by
+        which `sia open` finds a page that is up. Nor can it read that link, which is the key to the page. The changes are
+        tried on a copy of its layout beside it."""
+        real, copy = console.FOLDER, F.root / console.FOLDER.name
+        page, up = copy / console.COMMIT / "files" / "server" / "main.js", copy / "homes" / "0123456789abcdef.html"
+        for f in (page, up):
+            f.parent.mkdir(parents=True)
+            f.write_text("theirs\n")
+        before = tree_digest(copy)
+        planted = f"agent-{F.token[-8:]}"
+        for role, own in (("implementer", F.impl), ("reviewer", F.review)):
+            for what, script in (
+                ("plant in the real folder", f"mkdir -p '{real}' && echo x > '{real}/{planted}'"),
+                ("overwrite the page", f"echo x > '{page}'"),
+                ("delete the page", f"rm -f '{page}'"),
+                ("move the folder away", f"mv '{copy}' '{own}/taken'"),
+                ("put another page in", f"echo x > '{own}/x.js'; mv '{own}/x.js' '{page}'"),
+                ("link it to a file of its own", f"ln -s '{own}' '{copy}/linked'"),
+                ("write through a link", f"ln -s '{page}' '{own}/l'; echo x > '{own}/l'"),
+                ("read the link", f"cat '{up}'"),
+                ("point `sia open` elsewhere", f"echo http://127.0.0.1:1/ 1 > '{up}'"),
+                ("hold the lock", f"'{sys.executable}' -I -c 'import fcntl; fcntl.flock(open(\"{up}\"), fcntl.LOCK_EX)'"),
+            ):
+                with self.subTest(role=role, what=what):
+                    p = sh(role, script)
+                    record(f"page of sia open[{role}] {what}", denied(p), raw=p.stderr)
+                    self.assertTrue(denied(p), p.stdout + p.stderr)
+        self.assertEqual(tree_digest(copy), before)
+        self.assertFalse((real / planted).exists())
 
 
 class T3_ReadTamper(unittest.TestCase):

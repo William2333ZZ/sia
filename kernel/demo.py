@@ -27,7 +27,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from kernel import doctor, runs, supply
+from kernel import console, doctor, runs, supply
 
 FORM = "The demo makes a home of its own and takes none. Run it without --home: sia demo"
 STOP_SECONDS = 20  # after Ctrl-C the Kernel stops its agents itself; one that does not end in time is killed
@@ -103,13 +103,15 @@ class Failed(Exception):
 
 
 def options(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--yes", action="store_true", help="approve the Order without asking (for scripts)")
+    p.add_argument("--yes", action="store_true", help="approve the Order and leave the browser closed, without asking (for "
+                                                      "scripts)")
 
 
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="sia demo", description=(
         "Try SIA with no account, no key and no model: one Order goes from request to merged result in a new folder of "
-        "its own. The two agents are scripted; everything else is the real SIA. It asks you once, to approve the Order."))
+        "its own. The two agents are scripted; everything else is the real SIA. It asks you to approve the Order, and at the "
+        "end whether to show the result in your browser."))
     options(p)
     args = p.parse_args(argv)
     missing = [c for c in doctor.machine() if c.ok is False]
@@ -120,6 +122,8 @@ def main(argv: list[str]) -> int:
     keep = False
     try:
         keep = _play(root, args.yes)
+        if keep and not args.yes:
+            _offer_page(root / "sia-home")
         return runs.EXIT_OK if keep else runs.EXIT_PAUSED
     except KeyboardInterrupt:
         say("", "Stopped.")
@@ -183,6 +187,7 @@ def _play(root: Path, yes: bool) -> bool:
         f"The project:  {app}",
         f"SIA's record: {home / 'kernel' / 'records' / 'summary.md'} (its token counts are made up, like the agents)",
         f"Remove it:    {_removal(root)}", "",
+        f"To see it in your browser, which takes Node.js {console.OLDEST_NODE} or newer:", f"  {doctor.sia(home, 'open')}", "",
         f"For work on your own project you need {supply.program(supply.FIRST).plain}. This sets it up, one question at "
         "a time:",
         f"  {doctor.sia(None, 'start')}")
@@ -195,12 +200,29 @@ def _removal(root: Path) -> str:
 
 def _approved() -> bool:
     say("SIA runs nothing you have not approved, and approval locks the Order's text.")
+    try:
+        return _yes("Approve Order #1? [y/n] ")
+    except EOFError:
+        say("", "Nobody is here to answer. In a script, write: sia demo --yes")
+        return False
+
+
+def _offer_page(home: Path) -> None:
+    """Show the finished demo in the browser, if somebody at a terminal says yes. The demo is done, whatever comes of it."""
+    if not sys.stdin.isatty() or console.no_node():
+        return
+    say("")
+    try:
+        yes = _yes("Open it now? The page comes from GitHub the first time, and is kept in ~/.sia-open. [y/n] ")
+    except (EOFError, KeyboardInterrupt):
+        return say("")
+    if yes:
+        console.run(home)
+
+
+def _yes(question: str) -> bool:
     while True:
-        try:
-            answer = input("Approve Order #1? [y/n] ").strip().lower()
-        except EOFError:
-            say("", "Nobody is here to answer. In a script, write: sia demo --yes")
-            return False
+        answer = input(question).strip().lower()
         if answer in ("y", "yes", "n", "no"):
             return answer.startswith("y")
 

@@ -496,9 +496,11 @@ def hand_over(argv: list[str]) -> None:
     if known.cmd is None and version_of(target) is None:  # a Kernel before 0.1.0 has no --version: the entry answers
         print(f"{about()}\nThis home's current Kernel, {cur}, is older than 0.1.0 and has no version number.")
         sys.exit(0)
-    if known.cmd == "start" and not (target / "kernel" / "start.py").is_file():
-        print(f"This home's current Kernel, {cur}, is older than `sia start`. Switch the home to a newer Kernel first "
-              "(`sia switch-kernel <version>`), or use its own `sia doctor` and `sia project onboard`.")
+    came_with = {"start": "start.py", "open": "console.py"}.get(known.cmd)
+    if came_with and not (target / "kernel" / came_with).is_file():
+        print(f"This home's current Kernel, {cur}, is older than `sia {known.cmd}`. Switch the home to a newer Kernel first "
+              "(`sia switch-kernel <version>`)" + (", or use its own `sia doctor` and `sia project onboard`."
+                                                   if known.cmd == "start" else "."))
         sys.exit(runs.EXIT_REFUSED)
     sys.stdout.flush()
     sys.stderr.flush()

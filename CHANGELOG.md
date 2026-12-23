@@ -6,6 +6,10 @@ On `master` since 0.2.0:
   you typed there and write on its screen. Now it reaches no terminal at all.
 - **Security:** on macOS, a program in the sandbox could mount a file system over a folder of yours that it may not write.
   Now it can neither mount nor unmount.
+- `sia open` shows a home in your browser with one command. It downloads SIA console the first time, checks that it is
+  the one this SIA was made for, and runs it on this computer only. The page answers only who has the link it prints,
+  which is new at each start. It needs Node.js 22 or newer.
+- `sia demo` offers to show its result there, and `sia start` names the command.
 
 ## 0.2.0 (2026-12-22)
 
