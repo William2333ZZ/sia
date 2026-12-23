@@ -122,7 +122,7 @@ class DecisionMakerOnTheCommandLine(Case):
         [item] = json.loads(self.sia("inbox", "--json", expect=0))["items"]
         text = item.pop("text")
         self.assertEqual(item, {"number": 1, "kind": "question", "approval": None, "run": "a-0001", "order": f"#{n}", "about": f"Order #{n}",
-                                "triage": "", "marked": True})
+                                "triage": "", "damaged": False, "marked": True})
         self.assertTrue(text.endswith("\n" + "\n".join(f"│ {line}" for line in posing.split("\n"))), text)
         for line in self.sia("inbox", expect=0).splitlines():
             self.assertFalse(line.startswith(("[Item 7]", "Approve: sia accept 7", "Decided directly")), line)
