@@ -156,6 +156,7 @@ FROZEN = (
     "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
     "kernel/demo.py",  # sia demo: a throwaway home with the scripted agent
     "kernel/start.py",  # sia start: setting up a person's own project, with the commands above
+    "kernel/console.py",  # sia open: names the downloaded program that runs as the person (ADR-0044)
     "kernel/__main__.py",
     "kernel/__init__.py",
     "kernel/records.py",
@@ -187,6 +188,7 @@ CORE_GATE = (
     "kernel/__init__.py", "bin/", ".github/",
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
     "kernel/demo.py", "kernel/start.py",  # sia demo and sia start: the same
+    "kernel/console.py",  # sia open: runs a downloaded program outside every sandbox
     # Reached through imports:
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
     "kernel/gates.py", "kernel/inbox.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
@@ -225,14 +227,17 @@ KIND_PLAIN = {"gate": "gate", "credentials": "credentials", "guard": "guard", "c
 # The guard and its install, the Kernel store and rollback (the last known good copy), the roundtrip check before a
 # swap, each Run's limits, reading login credentials, the entry scripts.
 # Also the always-on service: a candidate must not make it ignore the emergency stop (ADR-0031).
+# And `sia open`, which is no way back but names the downloaded program that runs as the person, outside every sandbox
+# and out of the guard's reach: no rollback undoes what it did (ADR-0044).
 # The emergency stop's code is spread over supervisor.py and parallel.py. It cannot be split into its own file, so it
 # cannot be listed here (ADR-0023 says so).
 WAY_BACK = (
     "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
-    "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "bin/", ".github/",
+    "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "kernel/console.py", "bin/", ".github/",
 )
 WAY_BACK_WHY = ("this is left for the decision maker to change: it is the way back when something goes wrong (guard, "
-                "rollback, the roundtrip check before a swap, limits, login, entry points). SIA may change and swap in "
+                "rollback, the roundtrip check before a swap, limits, login, entry points), or it runs a downloaded program "
+                "as the person (sia open). SIA may change and swap in "
                 "every other Kernel file by itself. If one of these breaks there is no way back, so not through the Kernel Line")
 
 # Existing files must stay byte for byte the same (compared by fingerprint) and must not be deleted: all existing tests

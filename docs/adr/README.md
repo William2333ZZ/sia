@@ -454,3 +454,51 @@ Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `curs
 `cursor_prompt`, `CURSOR_PREAMBLE`),
 `kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
 (`load_limits`), `tests/added/test_cursor.py`, `tests/test_prompt_prereqs.py` and `tests/test_startable.py`.
+
+## ADR-0044. `sia open` runs one pinned commit of the console
+
+`sia open` downloads SIA console, a program from a repository of its own, and runs it as the person, outside every
+sandbox. It answers the inbox for the person (`sia accept`, `sia answer`), and its chat starts their own Claude Code.
+Code there can do all that the person can, so who chooses it matters:
+
+- The Kernel names one commit by its full hash, `COMMIT` in `kernel/console.py`. A branch or a tag can be moved by
+  whoever holds the console's repository; a commit cannot. It arrives by plain git over https from the public
+  repository. A new one arrives only with a new Kernel, by a pull request whose author read what changed.
+- What came is judged by its content, not by where it came from or by what git reports. The Kernel works out git's own
+  ids from the files and compares them with `COMMIT`: a file changed, added, lost, or replaced by a link gives another
+  id. It does so after a download and before every start. A copy that fails is never run. It is downloaded again once,
+  and when that fails too the command ends.
+- These ids are SHA-1. Nobody is known to be able to make a second content for a hash that already exists, which is what
+  replacing a pinned commit takes. Two contents with one hash can be made by whoever writes both, and the console's
+  author could already put anything in the commit itself. Reading it before it is pinned is what covers that.
+- The copy is in `~/.sia-open`, outside every home. The sandbox denies an agent every write outside its own two
+  folders, and on macOS every read of the person's home folder too. No setting, Order, Line or command of SIA's own
+  can name another commit, address or folder. `kernel/console.py` is in `kernel_line.WAY_BACK`, so no Run can change
+  that file. It is no way back, but a rollback would not undo what a bad page did. With `kernel_line.scope` `all`,
+  which is off by default, a Run can still propose changes to other files that `sia open` goes through, such as
+  `kernel/cli.py`. The approver of that Kernel change is what stands there.
+- A request from this computer is not yet the person's. On macOS an agent reaches the page through a proxy that
+  forwards to this machine, and `Origin` is only a header. So the page answers without a key only with its empty
+  shell, and the key is in the link, after `#`, which a browser sends to nobody. The link goes to the terminal, to the
+  browser and to a file in `~/.sia-open` that only the person can read. On macOS it is in no command line, because an
+  agent there can read those of every program: the default browser gets it through `osascript`, one named in `BROWSER`
+  through that file. On Linux it is in the browser's command line, which agents cannot see there, but other accounts
+  of the computer can.
+- An agent on macOS may also listen on a port. A page that it leaves on an address stays in the browser as a service
+  worker, and would get the next link opened there. So every start takes a random free port. `--port` keeps one, and
+  says what that costs. A cookie would not do for the key: a browser sends it to every port of the machine.
+- A home's page holds a lock on a file in that folder, which has its link, for as long as it lives. A second `sia open`
+  goes by that, never by who answers on a port. A page somebody started by hand has no such lock, so another starts
+  beside it, on another port.
+- The page listens on 127.0.0.1 only. It keeps the chat for each home apart. For a home in the temporary folder, such
+  as the demo's, `sia open` has it kept beside that home, so removing the demo removes that too. The copy of the page
+  and the small lock file stay in `~/.sia-open`.
+
+`--console <folder>` runs a copy the person names, unchecked: their own program, their own choice, for that one time.
+What the pin does not hold: a mistake in the pinned commit, a Node.js or git on the person's `PATH` that is not what it
+says, or another program of theirs that changes a file between the check and the start.
+What the key does not hold: whoever is given the link, and an agent's page left open in the browser that prepares many
+addresses ahead and has the luck that the next start takes one of them.
+Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_show`), the console's own tests of its key,
+`kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_isolation.py`,
+`tests/test_kernel_scope_all.py` and `tests/test_release.py`.
