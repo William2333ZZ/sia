@@ -41,7 +41,8 @@ The picture above shows the steps of an Order, its **Line**. One pass through th
 the change is the implementer, and the agent that judges it is the reviewer.
 
 - When you approve an Order, SIA locks its text, so the agents work on what you read.
-- An agent that needs a decision from you asks. `sia inbox` shows the question, and the Run waits for your answer.
+- An agent that needs a decision from you asks. `sia inbox` shows what is asked and why, and the Run waits for your
+  answer.
 - Work goes back to the implementer when the reviewer or your tests say no, or when it clashes with newer work. The
   reviewer can send it back at most twice in a row, and the Kernel at most twice in a Run. After that the Run ends as
   failed, and nothing is delivered.
@@ -70,7 +71,8 @@ You can check each of these in the code.
 
 - **No agent reviews its own work.** The reviewer runs in a sandbox of its own and cannot edit the change. In the
   default Line it gets the finished change without the implementer's plan, notes or commit messages
-  ([kernel/review_copy.py](kernel/review_copy.py)).
+  ([kernel/review_copy.py](kernel/review_copy.py)). For a bug fix it also gets the output that the implementer reports
+  from before and after the fix, and runs that check again.
 - **Agents do not push.** The login that `sia start` sets up for them cannot reach your GitHub account. The Kernel
   pushes, after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
 - **It works on itself, and you can go back.** SIA's prompts and the order of its steps are SIA's own part: code that
@@ -78,11 +80,12 @@ You can check each of these in the code.
   can, and keeps every old one. `sia rollback <version>` brings an old version of SIA's own part back, and leaves your
   project alone. By 22 December 2026, Runs had merged
   [264 pull requests](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live) into it, on the
-  branch `sia-live`.
-- **It can pick its own next work, on itself.** When its queue is empty, SIA can draft Orders that make SIA better. It
-  does not look for work in your project. Its goal comes with it, and you can write your own in a private repository
-  that `picking.goal_repo` names. Picking is off until you turn it on, and you approve each Order unless you also turn
-  on automatic approval ([ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)).
+  branch `sia-live`. What you install starts from a version that SIA made this way.
+- **It can pick its own next work, on itself.** When its queue is empty, SIA can draft Orders that make SIA better. At
+  first it drafts only fixes for faults that its own records show, and you can give it a goal of your own. It does not
+  look for work in your project. Picking is off until you turn it on, and it needs `parallel_attempts` at 2 or more: see
+  [Let SIA pick its own work](docs/operator-guide.md#let-sia-pick-its-own-work). You approve each Order unless you also
+  turn on automatic approval ([ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)).
 - **There is nothing to host.** SIA needs Python and one folder. It has no database and no packages to install
   ([tests/test_boundaries.py](tests/test_boundaries.py)). Its page is a small web server on this computer, and it runs
   only while you have it open.
@@ -120,8 +123,9 @@ from there. This is what they do:
 4. `sia serve --until-idle` does the work, and `sia status` says how it went.
 5. `git pull` brings the merged change from SIA's copy into your folder.
 
-The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run.
-To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
+The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run
+and answer its questions. To get a pull request instead, see
+[Orders on GitHub](docs/operator-guide.md#orders-on-github).
 
 ## Safety limits
 

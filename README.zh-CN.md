@@ -32,7 +32,7 @@ bin/sia demo
 上图里的这些步骤，合起来叫一条 **Line**。一条 Order 从头到尾走一遍，叫一次 **Run**。动手改代码的 agent 叫实现者，审查改动的 agent 叫审查者。
 
 - 你一批准 Order，SIA 就锁定它的文字，agent 照着做的就是你读过的那一份。
-- agent 遇到要你拿主意的事会来问。用 `sia inbox` 看问题，这次 Run 会等你回答。
+- agent 遇到要你拿主意的事会来问。用 `sia inbox` 能看到它问什么、为什么问，这次 Run 会等你回答。
 - 审查者不放行、测试没通过，或者和更新的代码冲突，活都会退回给实现者。审查者最多连续退回两次，Kernel 在一次 Run 里最多退回两次。再不过，这次 Run 就以失败结束，什么也不交付。
 - 如果项目在 GitHub 上，最后一步是开一个 pull request，合不合并由你决定。
 - 项目可以有自己的 Line，比如动手之前先写计划。见[给你的项目做一条 Line](docs/build-your-own-line.md)。
@@ -50,10 +50,10 @@ bin/sia demo
 
   <sub>一个虚构项目上的一次 Run，agent 照脚本给出固定结果。第一版改动审查者放行了，但测试没过，Kernel 把它退了回去。</sub>
 
-- **写代码的 agent 不审查自己的代码。** 审查者在另一个沙箱里运行，不能修改这份改动。在默认的 Line 里，它拿到的是做好的改动，看不到实现者的计划、笔记和提交说明（[kernel/review_copy.py](kernel/review_copy.py)）。
+- **写代码的 agent 不审查自己的代码。** 审查者在另一个沙箱里运行，不能修改这份改动。在默认的 Line 里，它拿到的是做好的改动，看不到实现者的计划、笔记和提交说明（[kernel/review_copy.py](kernel/review_copy.py)）。如果是修 bug，它还会拿到实现者报告的修复前后的输出，并把那项检查重新跑一遍。
 - **agent 不能推送代码。** `sia start` 给 agent 准备的登录凭证无法访问你的 GitHub 账号。推送代码的是 Kernel，而且要先通过它自己的检查（[SECURITY.md](SECURITY.md#what-the-sandbox-stops)）。
-- **它会改进自己，你随时能退回去。** 提示词和步骤顺序属于 SIA 自己的那部分代码，Run 可以修改它们。这部分每出一个新版本，Kernel 都会先测试，再让它完成一次小改动，证明它还能干活，旧版本也全都留着。`sia rollback <version>` 退回的是 SIA 自己的这部分，不会动你的项目。到 2026 年 12 月 22 日，各次 Run 已经为 SIA 自己合并了 [264 个 pull request](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live)，都在 `sia-live` 分支上。
-- **它能自己找下一件事做，改进的是它自己。** 队列空了，SIA 可以起草一些改进 SIA 的 Order，不会替你的项目找活。目标是自带的，你也可以自己写一份，放在 `picking.goal_repo` 指定的私有仓库里。这个功能默认关闭。打开之后每条 Order 仍然由你批准，除非你把自动批准也打开（[ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)）。
+- **它会改进自己，你随时能退回去。** 提示词和步骤顺序属于 SIA 自己的那部分代码，Run 可以修改它们。这部分每出一个新版本，Kernel 都会先测试，再让它完成一次小改动，证明它还能干活，旧版本也全都留着。`sia rollback <version>` 退回的是 SIA 自己的这部分，不会动你的项目。到 2026 年 12 月 22 日，各次 Run 已经为 SIA 自己合并了 [264 个 pull request](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live)，都在 `sia-live` 分支上。你装好的 SIA，起点就是它这样自己改出来的一个版本。
+- **它能自己找下一件事做，改进的是它自己。** 队列空了，SIA 可以起草一些改进 SIA 的 Order。一开始，它只针对自己的记录里已经出现的毛病起草修复，你也可以给它定一个目标。它不会替你的项目找活。这个功能默认关闭，打开时 `parallel_attempts` 要设为 2 或更大，见[让 SIA 自己找活干](docs/operator-guide.md#let-sia-pick-its-own-work)。打开之后每条 Order 仍然由你批准，除非你把自动批准也打开（[ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)）。
 - **不用部署任何东西。** SIA 只要 Python 和一个文件夹，没有数据库，也没有要装的依赖包（[tests/test_boundaries.py](tests/test_boundaries.py)）。它的网页由这台电脑上的一个小网络服务提供，只在你打开它的时候运行。
 
 ## 你需要准备什么
@@ -84,7 +84,7 @@ bin/sia start ~/code/my-app
 4. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果。
 5. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
 
-它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
+它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，也可以回答它的问题。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
 
 ## 安全限制
 
