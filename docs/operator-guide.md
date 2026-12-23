@@ -66,22 +66,32 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 
 Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
 
-Each item starts with what is asked and about which thing, such as "Approve this Order? #12 Add a --name flag". Below
-it: why a person is asked, what a yes and a no do, and then the whole of what was asked. Every line that an agent wrote
-starts with "│ ". Only a title ends in an agent's words without that mark.
+Each item starts with what is asked and about which thing, such as "Approve this Order? #12 “Add a --name flag”".
+Below it: why you are asked, what a yes and a no do, and then the whole of what was asked. An agent's words stand
+either in lines of their own, which start with "│ ", or in quote marks (“ ”) inside a line of the Kernel's. Quote marks
+in those words are shown as '. In a terminal every row of a long line starts with "│ " too, and "↳ " starts a row that
+goes on a line of the Kernel's. When the output goes into a pipe or a file, the lines are whole.
 
 A yes covers what the item shows. An item that approves Orders holds each one's title and whole text, and an Order that
-changed since is not locked: you are asked again, with the text it has now. Characters you could not see are written
-out, such as `\u202e`, in the inbox only: the record keeps the text as it was asked.
+changed since is not locked: you are asked again, with the text it has now. A yes to an Order that changes the Kernel
+only starts the work: the finished change needs another approval. What you could not see is written out, in the inbox
+only: a character such as `\u202e`, a long run of blanks as `[60 blank characters]`, a pile of accents on one letter as
+`[300 accents]`. The record keeps the text as it was asked. A damaged record shows as "Item 12 could not be read", with
+the record as it is.
 
 A program reads `sia inbox --json`, never the printed inbox, where an agent's question can look like another item.
-It is one object with four lists, each made from the Kernel's records:
+It is one object with four lists, each made from the Kernel's records. In a field of one line, an agent's words stand in
+quote marks (“ ”); only `triage` holds nothing else and has none.
 
 - `items` wait for you: `number`, `kind` (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`,
   `text`, and `triage`, the triage agent's suggestion. For an approval, `about` is the title and `text` is all below it.
   For a question, `text` starts with the title, and `about` is the Order or the request its Run works on, or empty.
+  - `approval` says what a yes approves: `order`, `follow_up`, `split`, `spec`, `change`, `already_done` or `other`; null
+    for a question.
+  - `marked` is true: each line of an agent's in `text` starts with "│ ". Without it, as from an older Kernel, "│ " in
+    a text means nothing, because an agent can write it too.
 - `decided`: what the triage agent decided itself, the latest 10.
-- `handed_up`: what the keeper, or the Kernel, wants you to look at.
+- `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
 
 ## Keep it running

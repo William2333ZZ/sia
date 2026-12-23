@@ -625,11 +625,13 @@ CHECKLIST = {
         "tests": ("tests.test_approval_notes",),
     },
     "kernel/inbox.py": {
-        "prevents": "A person decides on what the inbox shows: all of what is asked, with every line an agent wrote "
-                    "marked, so that none passes for the Kernel's words or for another item.",
-        "asks": ("Is any part of a request left out, or cut without the whole of it below?",
-                 "Can an agent's words stand on a line without the mark, other than at the end of a title?",
-                 "Does it still only read the records, and answer nothing?"),
+        "prevents": "A person decides on what the inbox shows: all of what is asked, with an agent's words marked, so that "
+                    "none passes for the Kernel's or for another item, and what a yes and a no really do.",
+        "asks": ("Is any part of a request left out, or cut without a word of it and the whole of it below?",
+                 "Can an agent's words stand on a line of their own without the mark, on a row of a terminal without it, or "
+                 "in a line of the Kernel's outside its quote marks?",
+                 "Is what it says of a yes, of a no and of who may answer true in every home?",
+                 "Does it still only read the records, and answer nothing? Can one damaged record hide the others?"),
         "tests": ("tests.test_inbox",),
     },
     "kernel/records.py": {
