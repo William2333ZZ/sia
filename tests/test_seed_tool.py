@@ -45,6 +45,7 @@ class Rules:
         pass
 '''
 VERSION_2 = {"sia/a.py": "new\n", "docs/adr/1001-a.md": "Status: in use (#77)\n", "kernel/cli.py": "x\n", "docs/goal.md": "the owner's goal\n",
+             "docs/bootstrap-acceptance.md": "how far it is\n", "sia/tests/decision_cases.json": "{}",
              "docs/research/private.md": "notes\n", "sia/tests/test_a.py": TESTS}
 
 
@@ -116,6 +117,14 @@ class SeedTool(unittest.TestCase):
                 self.assertIn(named, said)
         self.assertEqual((self.repo / "kernel/seed.json").read_text(), before)
 
+    def test_a_file_that_a_new_home_does_not_get_and_that_moved_stops_it(self):
+        subprocess.run([*GIT, "-C", str(self.live), "mv", "docs/research", "docs/studies"], check=True)
+        self.commit(self.live, "Version 3: another folder")
+        code, said = self.seed("take")
+        self.assertEqual(code, 1)
+        self.assertIn("- docs/research/*: no such file", said)
+        self.assertFalse((self.repo / "docs/studies").exists())
+
     def test_a_version_that_changes_only_what_is_left_out_is_not_ahead(self):
         self.take()
         self.commit(self.live, "Version 3: more notes", {"docs/research/more.md": "notes\n"})
@@ -144,6 +153,7 @@ class SeedTool(unittest.TestCase):
         self.take("--version", "2")
         self.assertEqual((self.repo / "sia/a.py").read_text(), "new\n")
         self.assertEqual(self.seed("check", "--version", "9"), (1, "seed: sia-live names no version 9 of SIA's own part"))
+        self.assertEqual(self.seed("take", "--version", "0"), (1, "seed: sia-live names no version 0 of SIA's own part"))
 
     def test_after_a_rollback_the_version_in_use_is_the_newest(self):
         self.commit(self.live, "Version 3: a mistake", {"sia/a.py": "wrong\n"})

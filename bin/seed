@@ -11,8 +11,9 @@ fetch `sia-live` from `origin` first, so they need the network.
 
 A version also speaks of its owner: research, triage trials, the goal and how far it is, the owner's own words and
 Orders. LEFT_OUT keeps whole files and single tests out of a new home, and REWORDED changes the pages that agents read.
-Each line of the two must still find its text, else both commands stop and name it. What is about the owner and not in
-the two yet fails in tests/test_seed_project.py: it gets a line here, and an Order to change it in SIA's own part.
+Each line of the two must still find its file or text, else both commands stop and name it. tests/test_seed_project.py
+finds only some of what a version newly says about its owner, so a person reads the diff of each take. What is found gets
+a line here, and an Order to change it in SIA's own part.
 """
 
 from __future__ import annotations
@@ -117,7 +118,8 @@ REWORDED = {
     "sia/tests/test_decision_policy.py": (
         (r'(?m)^ +self\.assertIn\("#214", rules\["L"\]\)\n +case1 = .*\n +self\.assertIn\("#190".*\n', ""),
         (r', "docs/research"\)', ")")),
-    "sia/tests/test_lessons_*.py": ((r'"#\d+", ', ""),),
+    "sia/tests/test_lessons_premise.py": ((r'"#\d+", ', ""),),
+    "sia/tests/test_lessons_squash.py": ((r'"#\d+", ', ""),),
     "sia/tests/test_picking_owner_goal.py": ((r'"#\d+",', ""),),
     "sia/tests/test_picking_evidence_rule.py": (
         (r"(?m)^# #\d+: the keeper half .*\n", ""),
@@ -145,10 +147,10 @@ def tree(commit: str) -> dict[str, tuple[bytes, int]]:
 def for_a_new_home(files: dict[str, tuple[bytes, int]]) -> dict[str, tuple[bytes, int]]:
     """A version's files without what LEFT_OUT names, and with REWORDED."""
     names = [p for patterns in LEFT_OUT.values() for p in patterns]
+    lost = [f"\n- {p}: no such file" for p in names if "::" not in p and not fnmatch.filter(files, p)]
     files = {rel: held for rel, held in files.items() if not any(fnmatch.fnmatch(rel, p) for p in names)}
     changes = [(p.split("::")[0], rf"(?m)^( *)(?:class|def) {p.split('::')[1]}\b.*\n(?:(?:\1 +.*)?\n)*", "") for p in names if "::" in p]
     changes += [(pattern, old, new) for pattern, pairs in REWORDED.items() for old, new in pairs]
-    lost = []
     for pattern, old, new in changes:
         found = 0
         for rel in fnmatch.filter(files, pattern):
@@ -187,7 +189,8 @@ def take(version: int, commit: str) -> int:
         f.write_bytes(content)
         f.chmod(0o755 if mode & 0o100 else 0o644)
     ownership.SEED.write_text(json.dumps({"version": version, "commit": commit, "files": digests(files)}, indent=1) + "\n")
-    print(f"The seed is now version {version}: {len(files)} files. Next: git add -A, then\n"
+    print(f"The seed is now version {version}: {len(files)} files. Next: git add -A,\n"
+          "read the diff for anything about this SIA's owner, and run\n"
           "bin/test tests.test_seed_project tests.test_fresh_home tests.test_release tests.test_boundaries sia")
     return 0
 
@@ -213,8 +216,8 @@ def main() -> int:
     p.add_argument("--version", type=int, help="a version of SIA's own part, on purpose, instead of the newest")
     a = p.parse_args()
     known = versions()
-    if not known or a.version and a.version not in dict(known):
-        sys.exit(f"seed: sia-live names no version{f' {a.version}' if a.version else ''} of SIA's own part")
+    if not known or a.version not in (None, *dict(known)):
+        sys.exit(f"seed: sia-live names no version{'' if a.version is None else f' {a.version}'} of SIA's own part")
     version, commit = next(v for v in known if a.version in (None, v[0]))
     return take(version, commit) if a.what == "take" else check(version, commit, known[0][0], a.release)
 
