@@ -916,6 +916,10 @@ def _check_layout(inst: Instance, protected: tuple[Path, ...], launch: Launch = 
 # (build_profile, kernel_box.box_profile); it comes after their allowances, so it wins.
 NO_TERMINALS = '(deny file-read* file-write* file-ioctl (regex #"^/dev/(tty|pty|cu[.]|ptmx$|console$)"))'
 
+# Nothing is mounted or unmounted in the sandbox. A mount asks for no right to write: whoever owns a folder may cover it, so
+# without this rule an instance could hide the Kernel store under another file system, or unmount a person's disk.
+NO_MOUNTS = "(deny file-mount file-mount-update file-unmount)"
+
 
 def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> str:
     """Build the SBPL sandbox rules for this instance. protected: the Kernel storage places the caller names, used only
@@ -954,6 +958,7 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")'
         ' (regex #"^/dev/fd/"))',
         NO_TERMINALS,
+        NO_MOUNTS,
         # ---- close the ways to make a process outside the sandbox act for it
         "(deny appleevent-send)",
         "(deny lsopen)",

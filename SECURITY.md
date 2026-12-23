@@ -29,6 +29,8 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
   the agent's own sandbox are denied on macOS.
 - Your terminals. No agent, project check or check of a changed Kernel can read what you type in a terminal, write on
   its screen or change it. Up to release 0.2.0 this was open on macOS. On Linux the sandbox has its own devices.
+- Mounting. Nothing in the sandbox can lay a disk or file system over a folder, or take one away. Up to release 0.2.0
+  this was open on macOS too, and such a mount could hide the Kernel store.
 - Reaching this machine's own services. On macOS every local address is closed except the proxy's port and any
   proxy port you name in `program_env`, and so are IPv6 and unix sockets other than DNS. On Linux the sandbox
   has no network at all, and the Kernel relays only the model requests.

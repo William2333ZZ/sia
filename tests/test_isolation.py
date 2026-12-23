@@ -1438,6 +1438,43 @@ class T15_Terminals(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout.split()), (0, ["4", "kept", "kept", "kept"]), p.stderr)
 
 
+@unittest.skipUnless(L.SYSTEM == "darwin", "on Linux the sandbox has its own mounts and no right to mount")
+class T16_Mounts(unittest.TestCase):
+    """A program in the sandbox mounts nothing and unmounts nothing. A mount needs no write access to the folder it covers,
+    only that the same person owns it, so it could cover the Kernel store. Every folder here is the test's own."""
+    CALL = ("import ctypes, os, sys\n"
+            "libc = ctypes.CDLL(None, use_errno=True)\n"
+            "at = sys.argv[2].encode()\n"
+            "failed = libc.unmount(at, 0) if sys.argv[1] == 'unmount' else libc.mount(b'devfs', at, 0, None)\n"
+            "print(os.strerror(ctypes.get_errno()) if failed else 'done')\n")
+
+    def folder(self, path: Path) -> Path:
+        path.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: os.path.ismount(path) and subprocess.run(["/sbin/umount", str(path)], check=True))
+        return path
+
+    def test_neither_sandbox_mounts_or_unmounts(self):
+        box = self.folder(F.root / "box")
+        inst = F.instance("implementer")
+        L.prepare_state(inst, (F.kernel,))
+        program = [sys.executable, "-I", "-c", self.CALL]
+        profile = kernel_box.box_profile(SimpleNamespace(home=F.kernel), box)
+        for name, argv in (("agent", L.sandboxed_argv(inst, program, (F.kernel,))),
+                           ("box", [kernel_box.SANDBOX_EXEC, "-p", profile, *program])):
+            mounted = self.folder(F.root / f"mounted-{name}")
+            subprocess.run([*program, "mount", str(mounted)], check=True, capture_output=True)
+            self.assertTrue(os.path.ismount(mounted))
+            for what, at in (("mount", self.folder(F.kernel / "records")), ("mount", self.folder(box / "own")),
+                             ("mount", self.folder(F.impl / "own")), ("unmount", mounted)):
+                with self.subTest(f"{name}: {what} {at.name}"):
+                    p = subprocess.run([*argv, what, str(at)], cwd=F.impl, capture_output=True, text=True, timeout=60)
+                    ok = p.stdout == "Operation not permitted\n" and os.path.ismount(at) == (what == "unmount")
+                    record(f"mounts[{name}]: {what} {at.name} refused", ok, raw=p.stdout + p.stderr)
+                    if what == "mount" and os.path.ismount(at):
+                        subprocess.run(["/sbin/umount", str(at)], check=True)
+                    self.assertTrue(ok, p.stdout + p.stderr)
+
+
 # ---------------------------------------------------------------- real Claude Code
 
 @unittest.skipUnless(LIVE, "set SIA_LIVE=1 to run real Claude Code")

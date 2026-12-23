@@ -4,6 +4,8 @@ On `master` since 0.2.0:
 
 - **Security:** on macOS, a program in the sandbox could open your terminals. While it held one open it could take what
   you typed there and write on its screen. Now it reaches no terminal at all.
+- **Security:** on macOS, a program in the sandbox could mount a file system over a folder of yours that it may not write.
+  Now it can neither mount nor unmount.
 
 ## 0.2.0 (2026-12-22)
 
