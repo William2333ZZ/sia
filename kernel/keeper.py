@@ -370,7 +370,7 @@ KERNEL_LINE_ONLY_PEOPLE = "Kernel Line (ADR-0023) matters are all left to people
 
 def on_kernel_line(a: dict) -> bool:
     """Whether this Run is a Kernel Line Run: the Kernel recorded that kind when it routed it, or its Order is labelled
-    kernel-line (with the Kernel Line off, an Order with that label goes through an ordinary Run, and still not to the keeper)."""
+    kernel-line."""
     labels = (a.get("item") or {}).get("labels")
     return a.get("kind") == kernel_flow.KIND or kernel_flow.LABEL in (labels if isinstance(labels, (list, tuple)) else ())
 

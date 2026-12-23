@@ -10,7 +10,11 @@ Rerun with one command: python3 -m unittest tests.test_seed_project -v
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,7 +31,10 @@ COMMAND = " ".join(candidate_checks.CHECK_COMMAND)
 SEED_FILES = ("sia/workflow.py", "sia/orchestrate.py", "sia/domain.py", "sia/tests/test_workflow.py",
               "sia/commands.py", "sia/tests/test_commands.py",
               "CODING_STANDARDS.md", "GLOSSARY.md", "docs/agents/domain.md",
-              "docs/agents/issue-tracker.md", "docs/agents/triage-labels.md")
+              "docs/agents/issue-tracker.md", "docs/agents/triage-labels.md",
+              # What picking its own work needs, and the Lines a project can name.
+              "docs/agents/picking-work.md", "docs/goal.md", "docs/bootstrap-acceptance.md", "docs/order-format.md",
+              "sia/order.py", "sia/lines.py")
 
 
 def failing_test(body: str) -> str:
@@ -108,10 +115,10 @@ def is_store_label(root, rel: str) -> bool:
 def unowned(root, files: list[str]) -> tuple[list[str], list[str]]:
     """The files (paths relative to root) with the wrong owner: (owned by both the Kernel and SIA's own part, owned by
     neither). The storage label does not count."""
-    seed = lambda f: any(f == p or f.startswith(p + "/") for p in ownership.SEED_PATHS)
+    seed = set(ownership.seed_files())
     files = [f for f in files if not is_store_label(root, f)]
-    both = [f for f in files if ownership.is_kernel(f) and seed(f)]
-    neither = [f for f in files if not ownership.is_kernel(f) and not seed(f)]
+    both = [f for f in files if ownership.is_kernel(f) and f in seed]
+    neither = [f for f in files if not ownership.is_kernel(f) and f not in seed]
     return both, neither
 
 
@@ -125,7 +132,13 @@ class OneOwnerPerPath(unittest.TestCase):
         both, neither = unowned(REPO.resolve(), self.tracked())
         self.assertEqual(both, [], "these files belong to both the Kernel and SIA's own part")
         self.assertEqual(neither, [], "these files are neither on the Kernel's list nor in the seed: add them to KERNEL_VISIBLE "
-                                      "in kernel/ownership.py or to SEED_PATHS, and update ADR-0014")
+                                      "in kernel/ownership.py and update ADR-0014; the seed changes only through bin/seed take")
+
+    def test_nobody_edits_the_seed_by_hand(self):
+        changed = [rel for rel, sha in ownership.seed()["files"].items()
+                   if not (REPO / rel).is_file() or hashlib.sha256((REPO / rel).read_bytes()).hexdigest() != sha]
+        self.assertEqual(changed, [], "the seed is a copy of a version SIA made. Change SIA's own part with an Order, then "
+                                      "run bin/seed take")
 
     def test_every_kernel_visible_file_exists(self):
         self.assertEqual([f for f in ownership.KERNEL_VISIBLE if not (REPO / f).is_file()], [])
@@ -138,6 +151,81 @@ class OneOwnerPerPath(unittest.TestCase):
             self.assertIn(words, text)
 
 
+# ====================================================================== the seed is for anyone, not for its first owner
+
+def told_to_agents(rel: str) -> str:
+    """What of a seed file an agent is given to follow: a page, a role or Station, the texts in SIA's code."""
+    text = (REPO / rel).read_text(errors="replace")
+    if rel.startswith(("sia/tests/", "sia/ui/")) or not rel.endswith((".md", ".json", ".py")):
+        return ""
+    if not rel.endswith(".py"):
+        return text
+    tree = ast.parse(text)
+    docs = {ast.get_docstring(n, clean=False) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef))}
+    return "\n".join(n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value not in docs)
+
+
+JUDGE_WITHOUT_ONE_RULE = """
+import io, re, unittest
+from sia import order
+judge = order.judge
+untested = []
+for name in ["", *sorted(set(re.findall(r"Reason\\((\\w+)", open("sia/order.py").read())))]:  # "": every rule is there
+    def without(*a, gone=getattr(order, name, None), **k):
+        left = tuple(r for r in judge(*a, **k).reasons if r.code != gone)
+        return order.Judgement(not left, left)
+    order.judge = without
+    tests = unittest.defaultTestLoader.loadTestsFromNames(
+        ["sia.tests.test_order_picking", "sia.tests.test_order_kernel_picking", "sia.tests.test_order"])
+    if unittest.TextTestRunner(stream=io.StringIO(), failfast=True).run(tests).wasSuccessful() != (name == ""):
+        untested.append(name or "the tests fail with every rule there")
+print("untested:", *untested)
+"""
+
+
+class TheSeedIsForAnyone(unittest.TestCase):
+    WHAT_TO_DO = "a stranger's home starts with these files: add a line to LEFT_OUT or REWORDED in bin/seed"
+
+    def found(self, pattern: str, text_of=lambda rel: (REPO / rel).read_text(errors="replace")) -> list[str]:
+        return [f"{rel}: {line.strip()[:120]}" for rel in ownership.seed_files() for line in text_of(rel).splitlines()
+                if re.search(pattern, line)]
+
+    def test_it_names_no_person_machine_or_address(self):
+        private = r"[\w.+-]+@[\w-]+\.\w+|\b(?:\d{1,3}\.){3}\d{1,3}\b|/Users/(?!x/|someone/)\w|/home/\w"
+        self.assertEqual(self.found(private), [], self.WHAT_TO_DO)
+
+    def test_it_sends_no_agent_to_its_first_owners_repository(self):
+        self.assertEqual(self.found("William2333ZZ"), [], self.WHAT_TO_DO)
+
+    def test_it_quotes_no_person(self):
+        quote = r"(?=.*(?:用户|主人|决定方|\b[Oo]wner|\b[Uu]ser))(?=.*(?:原话[：:“「]|20\d\d-\d\d-\d\d))(?=.*[“「\"])"
+        said = r"(?:用户|主人|决定方)(?:本人|[^，。；]{0,12}(?:方向|说|选了|拍板)[：:]?\s*[“「\"])"
+        self.assertEqual(self.found(quote) + self.found(said), [], self.WHAT_TO_DO)
+
+    def test_agents_are_told_nothing_about_its_first_owners_orders(self):
+        # A number of an Order means another Order in each home. Made-up ones in examples start with 9.
+        self.assertEqual(self.found(r"(?<![`\w&])#(?!9\d{3})\d{2,}\b", told_to_agents), [], self.WHAT_TO_DO)
+
+    def test_every_link_leads_somewhere(self):
+        here = {*ownership.seed_files(), *ownership.KERNEL_VISIBLE}
+        dead = [f"{rel}: {link}" for rel in ownership.seed_files() if rel.endswith(".md")
+                for link in re.findall(r"\]\(([^)#\s:]+)(?:#[^)]*)?\)", (REPO / rel).read_text())
+                if not any(f == (at := os.path.normpath(f"{rel}/../{link}")) or f.startswith(at + "/") for f in here)]
+        self.assertEqual(dead, [])
+
+    def test_no_condition_of_a_new_home_is_met_by_a_check_about_something_else(self):
+        self.assertEqual(self.by_the_seed("from sia.bootstrap_check import CHECKS, DOC, parse\n"
+                                          "print([n for n, _ in parse(DOC.read_text()) if n in CHECKS])"), "[]\n")
+
+    def test_no_rule_for_an_order_can_go_without_a_test_of_the_seed_failing(self):
+        self.assertEqual(self.by_the_seed(JUDGE_WITHOUT_ONE_RULE), "untested:\n")
+
+    def by_the_seed(self, code: str) -> str:
+        r = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+
 # ====================================================================== acceptance 3: one fixed check command
 
 class CheckCommand(unittest.TestCase):
@@ -146,7 +234,8 @@ class CheckCommand(unittest.TestCase):
 
     def test_command_runs_the_seeds_checks_without_the_kernel(self):
         with tempfile.TemporaryDirectory() as d:
-            ownership.build_seed(Path(d))  # only SIA's own part, no Kernel
+            ownership.build_seed(Path(d))
+            ownership.overlay(Path(d))  # with the Kernel's pages to read, as the Kernel does it, but none of its code
             self.assertFalse((Path(d) / "kernel").exists())
             p = subprocess.run([sys.executable, "-I", *candidate_checks.CHECK_COMMAND[1:]], cwd=d,
                                capture_output=True, text=True, timeout=120)

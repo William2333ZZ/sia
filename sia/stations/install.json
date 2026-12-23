@@ -1,0 +1,9 @@
+{
+  "name": "install",
+  "purpose": "检查通过后，把候选版本换成新的运行版本，并把变更说明交给决定方。",
+  "criteria": ["有格式合格的变更说明", "防砖化检查通过", "换上的过程全程留记录"],
+  "runner": "kernel",
+  "inputs": ["work_product", "check_report"],
+  "outputs": ["installed_version"],
+  "environment": {"reads": ["候选版本", "变更说明"], "writes": ["版本库"], "tools": []}
+}

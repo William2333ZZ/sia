@@ -259,7 +259,9 @@ class FakeAgentReadsBoth(unittest.TestCase):
         behavior = {"skills": {"mattpocock-skills:code-review": [{"say": "reviewed"}]}, "items": {"7": {"say": "seven"}}}
         for prompt, said in (("请使用技能 mattpocock-skills:code-review：先读", "reviewed"),
                              ("Use skill mattpocock-skills:code-review: read it first", "reviewed"),
-                             ("工作项 #7《x》", "seven"), ("Order #7: x", "seven"), ("see Order #7 later", "Fake")):
+                             ("工作项 #7《x》", "seven"), ("Order #7: x", "seven"), ("see Order #7 later", "Fake"),
+                             ('Goal: deliver Order #7 "x" in the repo', "seven"),
+                             ("the change from A to HEAD, against Order #7 below.", "seven")):
             with self.subTest(prompt):
                 _, out = self.run_fake(behavior, prompt)
                 self.assertIn(said, out)

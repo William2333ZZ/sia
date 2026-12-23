@@ -38,8 +38,8 @@ STARTS_ONLY = "That yes only starts the work: the finished change needs another 
 CHECKS_DECIDE = ("That yes only starts the work. SIA uses the finished change without asking you again when all its checks pass. If one "
                  "does not, or if the change touches the core of the Kernel, it is not used without another approval (`sia kernel-pending` "
                  "shows what waits).")
-LINE_IS_OFF = ("That yes only starts the work, and SIA cannot use the finished change as this home is set now: the Kernel Line, the only "
-               "way to change the Kernel, is off (kernel_line in the Kernel config).")
+LINE_IS_OFF = ("As this home is set now, that work ends at once: SIA refuses the Order before any agent works on it, because the Kernel "
+               "Line, the only way to change the Kernel, is off (kernel_line in the Kernel config).")
 KEPT = "your answer is kept until SIA works on several Runs at a time (parallel_attempts is 1 in this home now). Then "
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)|[\u3002\uff01\uff1f]")
 _ORDER_LINE = re.compile(r"([\w.-]*#\d+) (.*)")

@@ -1,0 +1,5 @@
+{
+  "name": "硬件方案",
+  "说明": "只有数据的领域：不改引擎，靠 sia/domain.py 的同一道边界出现。Line 文件在 sia/definitions/ 下。",
+  "lines": {"hardware-review": "hardware-review.json"}
+}

@@ -21,7 +21,7 @@ from pathlib import Path
 from kernel import desks, ops, order_drafts, picking, supervisor, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
-from tests.test_orchestration import LIMITS, REPO
+from tests.test_orchestration import LIMITS, REPO, SMALL_WORKFLOW
 from tests.test_parallel import Home as ParallelHome, impl_writes
 
 CODE: Path  # sia/ with order.py; the classes that use it build it in setUpClass with with_code
@@ -34,7 +34,7 @@ def with_code(cls) -> None:
     root = Path(tempfile.mkdtemp(prefix="sia-picking-code-"))
     cls.addClassCleanup(shutil.rmtree, root, ignore_errors=True)
     CODE = root / "sia"
-    shutil.copytree(REPO / "sia", CODE, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(SMALL_WORKFLOW, CODE, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(REPO / "tests" / "fixtures" / "order_checker" / "order.py", CODE / "order.py")
 
 
@@ -200,7 +200,7 @@ class KernelChecksEveryDraft(Case):
     def test_when_the_check_command_cannot_run_nothing_is_filed_and_the_run_says_so(self):
         # The running version has no sia/order.py (the seed is like that): `python3 -m sia.order` exits 1, not 0 / 3 / 2.
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数")), {"max_empty_rounds": 1},
-                                code_dir=REPO / "sia")
+                                code_dir=SMALL_WORKFLOW)
         self.serve()
         self.assertEqual(self.home.issues(), {})
         a = self.home.picking_runs()[0]

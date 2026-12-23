@@ -151,13 +151,18 @@ def _own_project(a: dict) -> tuple[str | None, tuple[str, ...]]:
     return name, (projects.LABEL_PREFIX + name,)
 
 
+def _said(note: str) -> str:
+    return f" The decision maker's note: {note}" if (note or "").strip() else ""
+
+
 def _not_moved(k, a) -> None:
     """The project now uses its own queue: this Run no longer files specs or locked Orders in the SIA repository, and
     no longer asks the decision maker to approve them."""
     other = _moved(k, a)
     if other is not None:
-        raise workflow_host.OpError(f"项目 {other.name} 的单现在提在 {other.repo}，SIA 仓库里不再给它建单、批单。"
-                      "没做完的事请用 file_issue 提一张后续单（内核会建到那边），由决定方在那边批。")
+        raise workflow_host.OpError(f"The Orders of project {other.name} are now filed in {other.repo}. None are filed or "
+                                    "approved for it in SIA's own queue. File what is not done yet as a follow-up Order with "
+                                    "file_issue: the Kernel files it there, and the decision maker approves it there.")
 
 
 def op_submit_spec(k, a, op):
@@ -177,8 +182,8 @@ def op_submit_spec(k, a, op):
         version = desk.items.lock(n, title, body, "the decision maker approved the spec", _own_project(a)[0])
         k.record.event("item_locked", a["id"], **desk.ref(n), version=version, reason="the decision maker approved the spec")
     return ok, {"issue": n, "approved": ok, "note": note}, \
-        (f"规格 #{n} 经决定方批准，已锁定。" + (f"决定方的说明：{note}" if (note or "").strip() else "")
-         if ok else f"决定方没有批准规格 #{n}：{note}")
+        (f"The decision maker approved spec #{n}. It is locked." + _said(note)
+         if ok else f"The decision maker did not approve spec #{n}: {note}")
 
 
 def op_submit_tickets(k, a, op):
@@ -188,19 +193,19 @@ def op_submit_tickets(k, a, op):
     parent = workflow_host.number(op, "parent")
     tickets = op.get("tickets")
     if not isinstance(tickets, list) or not tickets or len(tickets) > 50:
-        raise workflow_host.OpError("tickets 必须是 1 到 50 项的列表")
+        raise workflow_host.OpError("tickets must be a list of 1 to 50 items")
     keys: dict[str, int] = {}
     plan = []
     for t in tickets:
         if not isinstance(t, dict):
-            raise workflow_host.OpError("每张任务单必须是一个对象")
+            raise workflow_host.OpError("each ticket must be an object")
         key = workflow_host.text(t, "key", 100)
         if key in keys or key in (p[0] for p in plan):
-            raise workflow_host.OpError(f"任务单的 key {key!r} 重复")
+            raise workflow_host.OpError(f"two tickets have the key {key!r}")
         deps = t.get("blocked_by") or []
         known = [p[0] for p in plan]
         if not isinstance(deps, list) or any(d not in known for d in deps):
-            raise workflow_host.OpError(f"任务单 {key!r} 的 blocked_by 只能引用排在它前面的任务单")
+            raise workflow_host.OpError(f"blocked_by of ticket {key!r} may name only tickets listed before it")
         plan.append((key, workflow_host.text(t, "title", 300), workflow_host.text(t, "body"), deps))
 
     for key, title, body, deps in plan:  # filed one at a time: if a resume follows an error, those filed are not filed again
@@ -220,10 +225,10 @@ def op_submit_tickets(k, a, op):
         approve_and_lock(desk, n, "the decision maker approved the Orders", a["id"], screened=seen)
 
     ok, note, refused = _approve_as_shown(k, a, desk, {f":{key}": n for key, n in keys.items()}, ask, lock)
-    listing = "、".join(f"#{keys[key]} {title}" for key, title, _, _ in plan if ok or keys[key] in refused)
+    listing = ", ".join(f"#{keys[key]} {title}" for key, title, _, _ in plan if ok or keys[key] in refused)
     return ok, {"issues": keys, "approved": ok, "note": note}, \
-        (f"任务单 {listing} 经决定方批准，已锁定。" + (f"决定方的说明：{note}" if (note or "").strip() else "") if ok
-         else f"决定方没有批准任务单 {listing}：{note}" + ("" if len(refused) == len(keys) else "\nThe others are approved and locked."))
+        (f"The decision maker approved these Orders: {listing}. They are locked." + _said(note) if ok
+         else f"The decision maker did not approve these Orders: {listing}. {note}" + ("" if len(refused) == len(keys) else "\nThe others are approved and locked."))
 
 
 def op_amend(k, a, op):
@@ -234,18 +239,18 @@ def op_amend(k, a, op):
     body = workflow_host.text(op, "body")
     reason = op.get("reason")
     if (desks.order_of(c) or {}).get("number") != n:
-        raise workflow_host.OpError(f"只能修改正在做的这一项的锁定内容，#{n} 不是")
+        raise workflow_host.OpError(f"only the locked text of the Order this Run works on can be changed, and #{n} is not that Order")
     if not desk.items.get(n).get("lock"):
-        raise workflow_host.OpError(f"#{n} 没有锁定，不需要走修改流程")
+        raise workflow_host.OpError(f"#{n} is not locked, so it needs no amend")
     if not isinstance(reason, str) or not reason.strip():
         k.record.event("amend_refused", a["id"], **desk.ref(n), why="no reason given")
-        return False, {"issue": n}, f"修改锁定的任务单 #{n} 必须写明理由；没有理由，内核不转交决定方。"
+        return False, {"issue": n}, f"A change to the locked Order #{n} needs a reason. Without one the Kernel does not ask the decision maker."
     ok, note = dm.approve(decision.CHANGE, f"{desk.show(n)} reason: {reason}\n\nAfter the change:\n{body}", workflow_host.key(a, "amend"),
                           **desk.ref(n))
     workflow_host.once(k, a, "trace", lambda: workflow_host.trace(k, a, n, workflow_host.key(a, "amend"), f"change to locked #{n}", ok, note))
     if not ok:
         k.record.event("amend_rejected", a["id"], **desk.ref(n), reason=reason, note=note)
-        return False, {"issue": n, "approved": False, "note": note}, f"决定方没有批准对 #{n} 的修改：{note}"
+        return False, {"issue": n, "approved": False, "note": note}, f"The decision maker did not approve the change to #{n}: {note}"
     body = desks.with_note(body, note)  # the decision maker's note on approving the change becomes part of the locked Order too (live a-0157 / #363)
     gh.edit_body(n, body)
     desks.put(desk, a["id"], "comment", n, body=f"Changed after locking. Reason: {reason} (approved again by the decision maker)")
@@ -255,10 +260,10 @@ def op_amend(k, a, op):
     workflow_host.warn_kernel_reach(desk, a["id"], n, body, "relocking", issue.get("labels"))
     desks.order_of(c)["body"] = body
     return True, {"issue": n, "approved": True, "version": version, "note": note, "rereview": True}, (
-        f"#{n} 的修改经决定方重新批准，已重新锁定（第 {version} 版）。"
-        + (f"\n决定方批准时的说明（原样，也已写进锁定的正文）：\n{note}" if (note or "").strip() else "")
-        + f"\n下一步：把关方按新锁定的正文，用 code-review 重新审查审查副本并给出判定；"
-          "改单之后没有重新审查并判定通过，内核不认这次完成。")
+        f"The decision maker approved the change to #{n}. It is locked again (version {version})."
+        + (f"\nThe decision maker's note, word for word (it is in the locked text too):\n{note}" if (note or "").strip() else "")
+        + "\nNext: the reviewer reviews the review copy again with code-review, against the newly locked text, and gives a "
+          "verdict. Without a new review that passes, the Kernel does not accept this Run as done.")
 
 
 def op_file_issue(k, a, op):
@@ -266,7 +271,7 @@ def op_file_issue(k, a, op):
     if moved is not None:  # the number is that repository's: not written as an issue, and this Run cannot use it as a SIA number
         n = moved.gh.create_issue(workflow_host.text(op, "title", 300), workflow_host.text(op, "body"), labels=("needs-triage",))
         moved.items.set_source(n, a["id"])
-        return True, moved.ref(n), f"已提交到 {moved.repo}（{moved.show(n)}），由决定方在那边批。不用再建议标签。"
+        return True, moved.ref(n), f"Filed in {moved.repo} ({moved.show(n)}). The decision maker approves it there. It needs no label from you."
     desk = desks.of_run(k, a)
     labels = ("needs-triage", *_own_project(a)[1])
     n = desk.gh.create_issue(workflow_host.text(op, "title", 300), workflow_host.text(op, "body"), labels=labels)
@@ -278,7 +283,7 @@ def op_file_issue(k, a, op):
                                                           "or read these. Decision maker, please look before you approve "
                                                           "(only a note: the Kernel does not change this Order)."))
             workflow_host.warn_kernel_reach(desk, a["id"], n, workflow_host.text(op, "body"), "filing a follow-up Order", labels)
-    return True, {"issue": n}, f"已提交 #{n}，等待分诊。"
+    return True, {"issue": n}, f"Filed #{n}. It waits for triage."
 
 
 def op_suggest_label(k, a, op):
@@ -287,13 +292,13 @@ def op_suggest_label(k, a, op):
     n = workflow_host.number(op, "issue")
     label, note = op.get("label"), str(op.get("note") or "")[:2000]
     if label not in TRIAGE_LABELS:
-        raise workflow_host.OpError(f"标签 {label!r} 不在分诊标签里")
+        raise workflow_host.OpError(f"{label!r} is not a triage label")
     _not_moved(k, a)
     issue = gh.get_issue(n)
     if issue is None:
-        raise workflow_host.OpError(f"#{n} 不存在")
+        raise workflow_host.OpError(f"#{n} does not exist")
     if label == READY and (why := desks.wrong_queue(desk, issue)):  # what cannot be approved is not put to the decision maker
-        raise workflow_host.OpError(f"{desk.show(n)} 批不了：{why}")
+        raise workflow_host.OpError(f"{desk.show(n)} cannot be approved: {why}")
     workflow_host.once(k, a, "comment", lambda: desks.put(desk, a["id"], "comment", n, body=f"The reviewer's triage suggestion: {label}. {note}"))
     applied, dm_note = True, ""
     if label == READY:
@@ -344,8 +349,8 @@ def op_suggest_label(k, a, op):
     else:
         desks.put(desk, a["id"], "add_label", n, label=label)
     return True, {"issue": n, "label": label, "applied": applied, "note": dm_note}, \
-        f"#{n} 的分诊建议 {label} " + ("已生效。" if applied else "未获决定方批准，没有生效。") \
-        + (f"决定方的说明：{dm_note}" if (dm_note or "").strip() else "")
+        f"The triage suggestion {label} for #{n} " + \
+        ("is done." if applied else "is not done: the decision maker did not approve it.") + _said(dm_note)
 
 
 def _settle_rejected(k, a: dict, n: int, key: str) -> None:
@@ -382,5 +387,6 @@ def op_open_pr(k, a, op):
     """The Kernel opens the PR (kernel/publish.py, ADR-0018): this only records the title and text the implementer
     wrote, for the Kernel to use when it opens the PR."""
     a["pr_title"], a["pr_body"] = workflow_host.text(op, "title", 300), workflow_host.text(op, "body")
-    return True, {"recorded": True}, ("PR 由内核开：这次尝试过审、进入换上前排队时，内核把候选版本推到 GitHub 并开 PR，"
-                                      "标题用你写的这个，正文是变更说明加上你写的说明。你不用、也不能自己推送或开 PR。")
+    return True, {"recorded": True}, ("The Kernel opens the PR once this Run has passed review and waits its turn to be installed. "
+                                      "The title is yours; the text is the change note plus yours. You need not push or open a "
+                                      "PR, and you cannot.")

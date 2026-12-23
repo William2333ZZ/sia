@@ -1,0 +1,154 @@
+/* 设计令牌（颜色、间距、圆角、时长），改自 Orbis 的 packages/relay/src/web/tokens.css
+ * （https://github.com/WGooold/Orbis ，提交 15b0e7262b46）。
+ * 改动：只留浅色/深色两套雾蓝；删掉 9 个编码智能体的品牌色、拟物凹凸阴影、灰绿主题和演示用的选择器；其余数值原样保留。
+ *
+ * MIT License
+ * Copyright (c) 2026 WGooold and Orbis contributors
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+ * associated documentation files (the "Software"), to deal in the Software without restriction, including
+ * without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+ * following conditions: The above copyright notice and this permission notice shall be included in all copies
+ * or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+ * PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+ * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+ * OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+:root {
+  --surface-base: #e6ebf4;
+  --surface-lift: #edf1f8;
+  --surface-top: #f3f6fb;
+  --highlight: #ffffff;
+  --shade: #a6b2c6;
+  --hairline: #c9d1de;
+  --scrim: #2a3344;
+  --ink: #232a36;
+  --ink-muted: #4a5364;
+  --ink-faint: #737d90;
+  --accent: #2f5287;
+  --accent-soft: #d0d9e7;
+  --on-accent: #ffffff;
+  --focus-ring: var(--accent);
+  --success: #1a6a4d;
+  --warning: #845000;
+  --danger: #ad241c;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --surface-base: #23262e;
+  --surface-lift: #292d36;
+  --surface-top: #2f333d;
+  --highlight: #343946;
+  --shade: #0a0c11;
+  --hairline: #3a4150;
+  --scrim: #05070a;
+  --ink: #dde1e9;
+  --ink-muted: #b8c0ce;
+  --ink-faint: #858d9c;
+  --accent: #afc6e6;
+  --accent-soft: #343944;
+  --on-accent: #16233a;
+  --focus-ring: var(--accent);
+  --success: #84d6b3;
+  --warning: #f2c26b;
+  --danger: #ffb4ab;
+  color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --surface-base: #23262e;
+  --surface-lift: #292d36;
+  --surface-top: #2f333d;
+  --highlight: #343946;
+  --shade: #0a0c11;
+  --hairline: #3a4150;
+  --scrim: #05070a;
+  --ink: #dde1e9;
+  --ink-muted: #b8c0ce;
+  --ink-faint: #858d9c;
+  --accent: #afc6e6;
+  --accent-soft: #343944;
+  --on-accent: #16233a;
+  --focus-ring: var(--accent);
+  --success: #84d6b3;
+  --warning: #f2c26b;
+  --danger: #ffb4ab;
+  color-scheme: dark;
+}
+:root {
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-40: 40px;
+  --space-48: 48px;
+  --space-64: 64px;
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-xl: 32px;
+  --radius-full: 999px;
+  --touch-target: 48px;
+  --field-height: 56px;
+  --control-height: 48px;
+  --control-height-sm: 40px;
+  --bar-height: 56px;
+  --disc-lg: 44px;
+  --disc-md: 40px;
+  --disc-sm: 36px;
+  --disc-xs: 28px;
+  --icon-md: 22px;
+  --icon-sm: 18px;
+  --icon-xs: 16px;
+  --icon-inline: 14px;
+  --dot: 8px;
+  --dot-ring: 16px;
+  --checkbox: 24px;
+  --reading-width: 720px;
+  --drawer-width: 320px;
+  --host-sidebar: 232px;
+  --dur-press: 80ms;
+  --dur-release: 160ms;
+  --dur-state: 160ms;
+  --dur-panel: 220ms;
+  --dur-selection: 260ms;
+  --dur-collapse: 260ms;
+  --dur-exit: 160ms;
+  --dur-dismiss: 180ms;
+  --dur-reply-grow: 180ms;
+  --dur-fade-out: 90ms;
+  --dur-fade-in: 210ms;
+  --dur-send: 440ms;
+  --dur-page: 320ms;
+  --dur-loop: 1100ms;
+  --hold-copy: 2500ms;
+  --hold-toast: 4000ms;
+  --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ease-page: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-linear: linear;
+  --opacity-glyph-pressed: 0.82;
+  --opacity-scrim: 0.34;
+  --opacity-skeleton: 0.6;
+  --opacity-dim: 0.4;
+  --scale-press: 0.94;
+  --scale-enter: 0.96;
+  --scale-pop: 1.12;
+  --z-bar: 10;
+  --z-drawer: 20;
+  --z-menu: 30;
+  --z-scrim: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+  --font-sans: system-ui, -apple-system, "SF Pro Text", "PingFang SC", Roboto, "Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, "Roboto Mono", "Cascadia Mono", Consolas, monospace;
+}

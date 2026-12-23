@@ -52,8 +52,9 @@ class Case(unittest.TestCase):
         self.home = Home()
         self.addCleanup(self.home.cleanup)
 
-    def start(self, files: dict, line: dict | None = {}, guard: bool = True, title: str = "add a check to the Kernel") -> int:
-        """Make the home, store the Kernel, push master to the fake GitHub, then file an Order labelled kernel-line and approve it."""
+    def start(self, files: dict, line: dict | None = {}, guard: bool = True, title: str = "add a check to the Kernel",
+              labels: tuple = ("kernel-line",)) -> int:
+        """Make the home, store the Kernel, push master to the fake GitHub, then file an Order (labelled kernel-line) and approve it."""
         if files is not None:
             self.home.setup({1: impl_writes(files)}, parallel=2)
         if line is not None:
@@ -67,7 +68,7 @@ class Case(unittest.TestCase):
                        check=True)
         if guard:
             self.guard_beats()
-        n = self.home.gh.create_issue(title, "Acceptance: one more test file.", labels=("kernel-line",))
+        n = self.home.gh.create_issue(title, "Acceptance: one more test file.", labels=labels)
         r = self.home.sia("approve", str(n))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return n
@@ -513,7 +514,6 @@ class RolledBackByTheGuard(Case):
         self.assertEqual(self.home.sia("reopen-kernel-line").returncode, 0)
         self.assertNotIn("Kernel Line is closed", self.home.sia("kernel-pending").stdout)  # the same mark does not close the Line again
 
-
     def test_the_line_closes_and_that_fingerprint_is_never_switched_in_again(self):
         self.home.setup({n: impl_writes({"tests/added/test_added.py": ADDED}) for n in (1, 2, 3)}, parallel=2)
         self.start(None)
@@ -660,17 +660,20 @@ class DiedOnTheWayToApproval(Case):
 
 
 class OffByDefault(Case):
-    def test_without_the_switch_a_labelled_item_is_an_ordinary_run(self):
-        self.start({"sia/extra.py": "X = 1\n"}, line=None)
-        self.serve()
-        a = self.run_()
-        self.assertNotIn("kind", a)
-        self.assertEqual(a["status"], "succeeded", a["reason"])
-        self.assertEqual(self.current(), self.base)
-        self.assertEqual(self.home.sia("kernel-pending").stdout.strip(), "No Kernel change is waiting for approval.")
+    def test_with_the_line_off_its_order_is_refused_before_any_agent_works(self):
+        for line, says in ((None, "To turn it on, set kernel_line.enabled"), ({"enabled": "yes"}, "must be true or false")):
+            with self.subTest(line):
+                home = self.home = Home()
+                self.addCleanup(home.cleanup)
+                self.start({"tests/added/test_added.py": ADDED}, line=line, guard=False)
+                self.serve()
+                a = self.run_()
+                self.assertEqual((a["status"], a["calls"]), ("failed", []), a["reason"])  # nothing was asked of an agent
+                self.assertIn("only the Kernel Line may change the Kernel", a["reason"])
+                self.assertIn(says, a["reason"])
 
     def test_without_the_switch_touching_the_kernel_is_refused_as_before(self):
-        self.start({"kernel/query.py": "X = 1\n"}, line=None)
+        self.start({"kernel/query.py": "X = 1\n"}, line=None, labels=())
         self.serve()
         a = self.run_()
         self.assertEqual(a["status"], "failed")
