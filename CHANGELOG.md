@@ -1,5 +1,10 @@
 # Changelog
 
+On `master` since 0.2.0:
+
+- **Security:** on macOS, a program in the sandbox could open your terminals. While it held one open it could take what
+  you typed there and write on its screen. Now it reaches no terminal at all.
+
 ## 0.2.0 (2026-12-22)
 
 See SIA work before you set anything up, then put it on your own project with one command.

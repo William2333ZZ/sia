@@ -161,6 +161,7 @@ CHECKLIST = {
         "prevents": "An instance can only write its own area, cannot read the Kernel store or credentials, cannot "
                     "reach the network beyond what is allowed, and cannot touch processes outside the sandbox.",
         "asks": ("Do the sandbox rules let through one more writable or readable place, or one more system service?",
+                 "Do both sandboxes still open no terminal (NO_TERMINALS), with no later rule that takes it back?",
                  "Does the instance's environment carry any more credentials?",
                  "Are there fewer places the outer sandbox (kernel_box borrows READ_DENY_ROOTS, q and ancestors "
                  "from here) cannot read or write?",
