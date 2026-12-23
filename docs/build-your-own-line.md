@@ -61,8 +61,9 @@ The example below is a Line that ports one page at a time: plan, build, review a
 - A review node is one whose Station has `"reviews": true`. It must have `reject_to`, a node before it, and
   `max_reworks`, at least 1. Its agent writes `{"verdict": "pass" or "fail", "report": "<text>"}`, and a fail
   sends the report back to `reject_to`. It may not use the same Station as the work it reviews.
-- A `gate` node has the Kernel act. `review_copy` must come before the review: the Kernel merges only the tree
-  the reviewer saw. `open_pr` takes `title` and `body`, each naming an artifact as `"<node>.<name>"`.
+- A `gate` node has the Kernel act. `review_copy` must come before the review: the Kernel delivers only files that the
+  reviewer passed. If the project's branch has moved since, it merges the newer work in, runs the check on the result
+  and delivers that without a second review. `open_pr` takes `title` and `body`, each naming an artifact as `"<node>.<name>"`.
 - Node ids may not be `work`, `fix`, `amend`, `submit-spec`, `submit-tickets`, `open-pr`, `wrapup-followup`,
   `wrapup-op`, or start with `wrapup-` or `skill-`.
 
@@ -174,6 +175,6 @@ Start with `sia status`, then the Run's last events in `$SIA_HOME/kernel/records
 - **A Run times out in its first Station.** The Order is too big; split it before raising the timeout.
 - **The check keeps sending work back.** Read the end of its output in the hand-back. If the environment is
   wrong, fix the config or the command; the implementer cannot.
-- **The Run fails because what would merge is not what the reviewer saw.** Add the `review_copy` gate before
+- **The Run fails because the copy to push does not match the one the reviewer reviewed.** Add the `review_copy` gate before
   the review.
 - **Orders are approved but nothing starts.** `sia status` names the cause, such as a Line that is not installed.
