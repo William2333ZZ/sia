@@ -148,6 +148,7 @@
   "session_totals",
   "slot",
   "spent_usd",
+  "state_programs",
   "status",
   "supervisor_pid",
   "work_calls",

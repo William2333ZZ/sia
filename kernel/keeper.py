@@ -731,7 +731,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
             _update(self.k, change)
 
     k = Kernel(Path(home))
-    k.runs = RoundRuns(k, k.runs.interrupted)
+    k.runs = RoundRuns(k, k.runs.interrupted, k.runs.ended)
     k.worker = True  # the dispatcher clears the stop switch; this only reads it
     k.catch_stop_signals()
     with filelock.hold(_state_file(k).with_suffix(".lock")):  # wait for the dispatcher to record this round

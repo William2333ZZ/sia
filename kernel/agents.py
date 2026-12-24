@@ -679,12 +679,18 @@ def codex_home(inst: launcher.Instance) -> Path:
     return inst.home / launcher.SECRETS[CODEX_LOGIN].at
 
 
+# Where each program family keeps its conversations: a path under the instance's home. A Run that has ended keeps only
+# this of the home (calls.clean_ended). None: MiniMax Code keeps them in its own data directory (mcode.data_dir).
+SESSIONS = {"claude-code": ".claude/projects", "codex": ".codex/sessions", "opencode": ".local/share/opencode",
+            "cursor": ".grok/agent-host/sessions", "mcode": None}
+
+
 def _claude_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     """What resuming a Claude Code session keeps: that session's record (.claude/projects/<work folder>/<id>.jsonl and
     the folder of the same name). Everything else (settings and memory files the instance changed, the auto memory
     memory/ under projects included) is cleared as usual."""
     sid = launcher.checked_session_id(resume)
-    projects = inst.home / ".claude/projects"
+    projects = inst.home / SESSIONS["claude-code"]
     if not projects.is_dir() or any(p.is_symlink() for p in (inst.home, projects.parent, projects)):
         return []
     return [p for d in projects.iterdir() if d.is_dir() and not d.is_symlink()
@@ -699,7 +705,7 @@ def _codex_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     home = codex_home(inst)
     if not home.is_dir() or any(p.is_symlink() for p in (inst.home, home)):
         return []
-    sessions = home / "sessions"
+    sessions = inst.home / SESSIONS["codex"]
     keep = [p for p in sessions.rglob(f"*{sid}*") if p.is_file() and not p.is_symlink()] \
         if sessions.is_dir() and not sessions.is_symlink() else []
     keep += [p for p in home.glob("state*.sqlite*") if p.is_file() and not p.is_symlink()]
@@ -711,7 +717,7 @@ def _opencode_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     elsewhere and are cleared as usual."""
     launcher.checked_session_id(resume)
     chain = [inst.home]
-    for name in (".local", "share", "opencode"):
+    for name in Path(SESSIONS["opencode"]).parts:
         chain.append(chain[-1] / name)
     return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
 
@@ -1519,7 +1525,7 @@ def _cursor_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     the prompt history alone, and without the folder -r finds no session; measured 2026-12-16). The rest is cleared."""
     launcher.checked_session_id(resume)
     chain = [inst.home]
-    for name in (".grok", "agent-host", "sessions"):
+    for name in Path(SESSIONS["cursor"]).parts:
         chain.append(chain[-1] / name)
     return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
 

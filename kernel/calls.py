@@ -12,10 +12,12 @@ their instance from `new_instance` and book their cost and call record on the Ru
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import http.client
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -80,7 +82,27 @@ def new_instance(k, a: dict, role: str, program: str | None = None, workspace: P
         launcher.prepare_state(inst, (k.kernel_dir,))
         return inst
     state.mkdir(parents=True, exist_ok=True)
+    a.setdefault("state_programs", {})[state.name] = program  # whose conversation the folder holds, for clean_ended
     return dataclasses.replace(inst, program=program, login_dir=k.login_dir(program))
+
+
+def clean_ended(k, a: dict) -> None:
+    """A Run that has ended resumes no session. So each of its state folders under run/<Run>/ keeps its agent's
+    conversation (agents.SESSIONS) and loses the rest, which a call makes anew: program copies, caches, temp files, the
+    Workflow's code. A folder whose program the Run does not name (no agent ran in it, or an older Kernel made it)
+    keeps its whole home. The Run has its result by now: what stayed is recorded, and nothing is raised."""
+    run_dir, stayed = k.home / "run" / a["id"], []
+    try:
+        if not re.fullmatch(r"a-[0-9]+", a["id"]) or run_dir.is_symlink():  # ".." or a link would clear another folder
+            raise ValueError(f"{run_dir} is not a Run's own folder")
+        for state in sorted(p for p in run_dir.glob("*") if p.is_dir()):
+            keep = agents.SESSIONS.get(a.get("state_programs", {}).get(state.name), ".")
+            stayed += [f"{state.name}: {why}" for why in launcher.clear_ended(state, keep)]
+    except Exception as e:  # noqa: BLE001 -- whatever an agent left there must not change the Run or stop the dispatcher
+        stayed.append(repr(e))
+    if stayed:
+        with contextlib.suppress(Exception):
+            k.record.event("state_not_cleaned", a["id"], count=len(stayed), stayed=[brief(x) for x in stayed[:20]])
 
 
 def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,

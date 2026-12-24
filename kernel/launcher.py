@@ -1430,24 +1430,30 @@ def _files_removed(fd: int) -> list[str]:
     return [entry for entry, is_dir in listed if is_dir]
 
 
-def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None:
+def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = (), stayed: list[str] | None = None) -> None:
     """Remove everything in the directory d except the kept paths (parts under the state directory) and the
-    directories on the way to them. A link is removed itself; a directory is entered only through _at."""
+    directories on the way to them. A link is removed itself; a directory is entered only through _at.
+    stayed: when given, what cannot be removed is added to it, with why, and the rest still goes; else that raises."""
     for name in os.listdir(d):
         here = (*at, name)
         if here in keep:
             continue
-        is_dir = stat.S_ISDIR(os.stat(name, dir_fd=d, follow_symlinks=False).st_mode)
-        if is_dir and any(k[:len(here)] == here for k in keep):
-            sub = _at(d, (name,), make=False)
-            try:
-                _clear(sub, keep, here)
-            finally:
-                os.close(sub)
-        elif is_dir:
-            _remove_tree(d, name)
-        else:
-            _unlink(d, name)
+        try:
+            is_dir = stat.S_ISDIR(os.stat(name, dir_fd=d, follow_symlinks=False).st_mode)
+            if is_dir and any(k[:len(here)] == here for k in keep):
+                sub = _at(d, (name,), make=False)
+                try:
+                    _clear(sub, keep, here, stayed)
+                finally:
+                    os.close(sub)
+            elif is_dir:
+                _remove_tree(d, name)
+            else:
+                _unlink(d, name)
+        except (OSError, ValueError) as e:
+            if stayed is None:
+                raise
+            stayed.append(f"{'/'.join(here)!r}: {e}")
 
 
 def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> None:
@@ -1514,6 +1520,21 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
                 _put(root, f"{home}/{login.at}/{name}", link=inst.login_dir / name)
     finally:
         os.close(root)
+
+
+def clear_ended(state_dir: Path, keep: str | None) -> list[str]:
+    """Clear the state folder of a call that nobody resumes any more, except `keep`, a path under its home ("." is the
+    whole home, None nothing). Returns what could not be removed, with why."""
+    try:
+        state = os.open(state_dir, _DIRECTORY)
+    except OSError as e:  # the instance may write the folder itself too, and left a link in its place
+        return [str(e)]
+    stayed: list[str] = []
+    try:
+        _clear(state, set() if keep is None else {("home", *Path(keep).parts)}, stayed=stayed)
+    finally:
+        os.close(state)
+    return stayed
 
 
 ADOPTED = "adopted"
