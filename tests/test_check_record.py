@@ -284,7 +284,7 @@ class Screen(unittest.TestCase):
         d = self.home / "kernel"
         self.k = SimpleNamespace(home=self.home, kernel_dir=d, state_dir=d / "state" / "attempts",
                                  record=SimpleNamespace(event=lambda *a, **kw: None))
-        self.k.runs = runs.RunStore(self.k, lambda a: None)
+        self.k.runs = runs.RunStore(self.k, lambda a: None, lambda k, a: None)
         self.k.state_dir.mkdir(parents=True)
         self.save()
         kernel_approval.submit(kernel_gate.state_dir(self.k), run="a-0001", fingerprint=self.FP, summary="the summary", evidence={})

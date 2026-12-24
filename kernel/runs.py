@@ -7,7 +7,8 @@ recovering Runs whose process died, finding paused Runs, and the exit codes the 
 
 `k.runs` is the store of one home. It keeps the Kernel handle for what still lives there: the stop switch and
 signals that tell a service stop from a person's, the guard's mark, and the leftover-process cleanup recovery does.
-It is given `interrupted` (landing.interrupted): how a Run whose process died part-way through landing is paused.
+It is given `interrupted` (landing.interrupted): how a Run whose process died part-way through landing is paused; and
+`ended` (calls.clean_ended): what is done once a Run has its result, last of all.
 """
 
 from __future__ import annotations
@@ -218,9 +219,10 @@ def unfinished(a: dict) -> bool:
 
 
 class RunStore:
-    def __init__(self, k, interrupted: Callable[[dict], Paused | None]) -> None:
+    def __init__(self, k, interrupted: Callable[[dict], Paused | None], ended: Callable[..., None]) -> None:
         self.k = k
         self.interrupted = interrupted
+        self.ended = ended
 
     def all(self) -> list[dict]:
         if not self.k.state_dir.exists():
@@ -294,6 +296,8 @@ class RunStore:
         self.k.record.event(kind, a["id"], status=status, reason=reason, phase=a.get("phase"),
                             spent_usd=a["spent_usd"], active_seconds=round(a["active_seconds"], 2), **cause)
         self.k.record.write_summary(self.all())
+        if kind == "attempt_ended":
+            self.ended(self.k, a)
 
     def recover(self) -> None:
         """When a supervisor process exits by accident, its "running" Runs are treated as stopped: end the processes left, keep the workspace.

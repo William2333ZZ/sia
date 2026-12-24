@@ -27,7 +27,8 @@ Home layout (<home>):
                              numbered in order (stream-json with tool calls; Claude Code's thinking too when it prints it), kept for good
   kernel/channel/            exchanges with the decision maker (kernel/decision.py)
   work/<Run>/impl|review     workspace: this Run's work copy and review copy
-  run/<Run>/<seq>-<role>     the instance state folder the Kernel makes at each start
+  run/<Run>/<seq>-<role>     the instance state folder the Kernel makes at each start; when the Run ends it keeps the
+                             agent's conversation and loses the rest (calls.clean_ended)
 """
 
 from __future__ import annotations
@@ -41,8 +42,8 @@ from pathlib import Path
 
 from kernel import (agents, config, decision, dispatch, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import (candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking, projects, resuming,
-                    runs, sandbox_run, survivors, triage)
+from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking, projects,
+                    resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, summary_text
@@ -63,7 +64,7 @@ class Kernel:
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)
-        self.runs = runs.RunStore(self, landing.interrupted)
+        self.runs = runs.RunStore(self, landing.interrupted, calls.clean_ended)
         self.signalled = False
         # In parallel each Run is driven by its own supervisor process (kernel/parallel.py, ADR-0016). Such a process
         # does not clear the stop switch: one stop must stop everything, and the dispatcher clears the switch after every
@@ -453,7 +454,7 @@ class Kernel:
         # Record it as abandoned first, then withdraw the inbox items: in parallel the dispatcher would carry it on on
         # seeing "all inbox items answered" (ADR-0016).
         publish.closed(self, a, "The decision maker abandoned this Run (`sia abandon`).")
-        self.runs.end_segment(a, runs.Finished.abandoned("The decision maker chose to abandon this Run. The workspace is kept as it is, nothing deleted."))
+        self.runs.end_segment(a, runs.Finished.abandoned("The decision maker chose to abandon this Run. The workspace is kept as it is."))
         if a.get("kind") == picking.KIND:  # what a picking round asked still counts (picking.catch_up)
             return runs.EXIT_OK, attempt_text(a) + picking.still_asked(a)
         try:
