@@ -199,6 +199,22 @@ class StateFolders(unittest.TestCase):
         self.assertEqual(self.a["status"], "succeeded")
         self.assertIn(first.name, self.not_cleaned()["stayed"][0])
 
+    def test_only_a_runs_own_folder_is_cleaned(self):
+        folder, outside = self.call("claude-code"), self.k.home / "outside"
+        whole = files(folder)
+        self.write(outside / "001-implementer" / "tmp" / "x")
+        (self.k.home / "run" / "a-0002").symlink_to(outside)
+        for odd in ("", ".", "..", "a-0001/..", "keeper", "a-0002"):  # a damaged record, and a link in place of the folder
+            with self.subTest(odd), mock.patch.object(self.k.record, "event") as event:
+                calls.clean_ended(self.k, {"id": odd})
+                self.assertIn("not a Run's own folder", event.call_args.kwargs["stayed"][0])
+        self.assertEqual(files(folder), whole)
+        self.assertEqual(files(outside), ["001-implementer/tmp/x"])
+
+    def test_a_record_that_cannot_be_written_raises_nothing(self):
+        with mock.patch.object(self.k.record, "event", side_effect=UnicodeEncodeError("utf-8", "x", 0, 1, "odd")):
+            calls.clean_ended(self.k, {"id": ".."})
+
 
 if __name__ == "__main__":
     unittest.main()

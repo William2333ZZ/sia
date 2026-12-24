@@ -17,6 +17,7 @@ import dataclasses
 import http.client
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -92,13 +93,15 @@ def clean_ended(k, a: dict) -> None:
     keeps its whole home. The Run has its result by now: what stayed is recorded, and nothing is raised."""
     run_dir, stayed = k.home / "run" / a["id"], []
     try:
+        if not re.fullmatch(r"a-[0-9]+", a["id"]) or run_dir.is_symlink():  # ".." or a link would clear another folder
+            raise ValueError(f"{run_dir} is not a Run's own folder")
         for state in sorted(p for p in run_dir.glob("*") if p.is_dir()):
             keep = agents.SESSIONS.get(a.get("state_programs", {}).get(state.name), ".")
             stayed += [f"{state.name}: {why}" for why in launcher.clear_ended(state, keep)]
     except Exception as e:  # noqa: BLE001 -- whatever an agent left there must not change the Run or stop the dispatcher
         stayed.append(repr(e))
     if stayed:
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(Exception):
             k.record.event("state_not_cleaned", a["id"], count=len(stayed), stayed=[brief(x) for x in stayed[:20]])
 
 

@@ -198,7 +198,7 @@ it), so that it never asks again. Then write any words there that no other recor
 | `kernel/records/events.jsonl` | Every event of every Run, append only; `summary.md` beside it in plain words |
 | `kernel/runs/<Run>/` | Each agent call's full log |
 | `work/<Run>/` | The Run's workspace: the implementer's and reviewer's folders |
-| `run/<Run>/` | A home of its own for each agent call. A paused Run keeps all of it; when the Run ends, the agent's conversation stays and the rest (program copies, caches, temp files) is deleted |
+| `run/<Run>/` | The state folders of its agent sessions and checks. A paused Run keeps all of it; when the Run ends, the agent's conversation stays and the rest (program copies, caches, temp files) is deleted |
 | `kernel/state/projects/<name>/local.git` | A local project's repository, where merged results land |
 
 ## Config
