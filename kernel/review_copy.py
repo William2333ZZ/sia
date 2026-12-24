@@ -363,13 +363,20 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
 
 
 def change_note(a: dict) -> str:
-    """The reviewer's change note: change-note.md at the review area's root, else the change_note the reviewer's last
-    verdict carries, when that verdict is a pass. The reviewer is asked for both, and a program may refuse its agent a
-    file at the root while .sia/result.json still gets out. "" when the reviewer gave neither."""
+    """The reviewer's change note: change-note.md at the review area's root, else the last change_note in the results
+    the reviewer gave from its last verdict on, when that verdict is a pass (a note sent back is rewritten without the
+    verdict: sia/kickoff.py). The reviewer is asked for both, and a program may refuse its agent a file at the root while
+    .sia/result.json still gets out. "" when the reviewer gave neither."""
     note = filelock.read_note(Path(a["workspace"]), "review/change-note.md")
     if note:
         return note
-    said = [h["result"] for h in a.get("history", []) if h.get("role") == "reviewer" and h.get("ok")
-            and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
-    text = said[-1].get("change_note") if said and said[-1]["verdict"] == "pass" else None
-    return text.strip()[:filelock.NOTE_MAX_BYTES] if isinstance(text, str) else ""
+    passed, text = False, None
+    for h in a.get("history", []):
+        said = h.get("result")
+        if h.get("role") != "reviewer" or not h.get("ok") or not isinstance(said, dict):
+            continue
+        if "verdict" in said:
+            passed, text = said["verdict"] == "pass", None
+        if passed and "change_note" in said:
+            text = said["change_note"]
+    return text.strip() if isinstance(text, str) else ""

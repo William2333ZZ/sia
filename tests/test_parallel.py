@@ -44,6 +44,11 @@ def reviewer_note(n: int, sleep: float = 0) -> dict:
                       {"result": {"done": True}}]}
 
 
+def reviewer_says(note: str) -> dict:
+    """A reviewer whose note is only in its verdict: no change-note.md."""
+    return {"turns": [{"result": {"verdict": "pass", "report": "good", "change_note": note}}, {"result": {"done": True}}]}
+
+
 class Home(OrchHome):
     def setup(self, implementers: dict, reviewers: dict | None = None, parallel: int | None = 3,
               limits_: dict | None = None, decision: dict | None = None, code_dir: Path | None = None) -> None:

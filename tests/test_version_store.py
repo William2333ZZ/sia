@@ -192,6 +192,9 @@ class ChangeNoteTest(VersionTestCase):
             passed = {"verdict": "pass", "change_note": " from the verdict "}
             self.assertEqual(note(passed), "from the verdict")
             self.assertEqual(note(passed, None, {"done": True}), "from the verdict")  # the wrap-up says no verdict
+            self.assertEqual(note(passed, {"change_note": "rewritten"}), "rewritten")  # sent back, given without a verdict
+            self.assertEqual(note({"verdict": "pass"}, {"change_note": "rewritten"}), "rewritten")
+            self.assertEqual(note({"verdict": "fail"}, {"change_note": "x"}), "")
             self.assertEqual(note(passed, {"verdict": "fail"}), "")  # the last verdict is the one that counts
             self.assertEqual(note(passed, {"verdict": "pass"}), "")
             self.assertEqual(note({"verdict": "fail", "change_note": "x"}), "")
