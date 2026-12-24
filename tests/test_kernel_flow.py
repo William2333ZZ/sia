@@ -20,7 +20,7 @@ from pathlib import Path
 
 from kernel import gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, kernel_summary, picking
 from tests.test_kernel_switch import GIT
-from tests.test_parallel import REPO, SIA, Home, impl_writes
+from tests.test_parallel import REPO, SIA, Home, impl_writes, reviewer_says
 
 ADDED = ("import unittest\n\nfrom kernel import query\n\n\nclass Added(unittest.TestCase):\n"
          "    def test_query_is_there(self):\n        self.assertTrue(hasattr(query, 'versions'))\n")
@@ -53,10 +53,10 @@ class Case(unittest.TestCase):
         self.addCleanup(self.home.cleanup)
 
     def start(self, files: dict, line: dict | None = {}, guard: bool = True, title: str = "add a check to the Kernel",
-              labels: tuple = ("kernel-line",)) -> int:
+              labels: tuple = ("kernel-line",), reviewers: dict | None = None) -> int:
         """Make the home, store the Kernel, push master to the fake GitHub, then file an Order (labelled kernel-line) and approve it."""
         if files is not None:
-            self.home.setup({1: impl_writes(files)}, parallel=2)
+            self.home.setup({1: impl_writes(files)}, reviewers, parallel=2)
         if line is not None:
             cfg = json.loads((self.home.kernel / "config.json").read_text())
             cfg["kernel_line"] = {"enabled": True, "suite_names": QUICK, **line}
@@ -103,7 +103,7 @@ class Case(unittest.TestCase):
 
 class ApprovedChangeIsSwitchedIn(Case):
     def test_from_labelled_item_to_running_kernel_and_only_after_a_fingerprint_approval(self):
-        n = self.start({"tests/added/test_added.py": ADDED}, guard=False)
+        n = self.start({"tests/added/test_added.py": ADDED}, guard=False, reviewers={1: reviewer_says("The note in the verdict.")})
         self.serve()
         a = self.run_()
         self.assertEqual((a["kind"], a["status"], a["phase"]), ("kernel", "waiting", "kernel_waiting"), a["reason"])
@@ -114,6 +114,7 @@ class ApprovedChangeIsSwitchedIn(Case):
         # The summary: the fingerprint, what changed, only a part ran so it does not count, the PR is open
         text = self.home.sia("kernel-pending").stdout
         self.assertIn(fp[:12], text)
+        self.assertIn("The note in the verdict.", text)
         self.assertIn("added 1 files: `tests/added/test_added.py`", text)
         self.assertIn("there and back again: runs only after approval and before the swap", text)
         self.assertEqual(self.home.events("kernel_checks_started"), [])  # before approval not one line of the candidate's code ran

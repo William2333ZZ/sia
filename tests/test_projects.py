@@ -24,7 +24,7 @@ from unittest import mock
 
 from kernel import config, desks, order_ops, project_flow, project_tree, projects, review_copy, runs, workflow_host
 from kernel.github_channel import FakeGitHub
-from tests.test_parallel import Case as ParallelCase, impl_writes
+from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_says
 
 CHECK = "sh -c 'test -f app.txt'"
 
@@ -171,7 +171,7 @@ class Delivered(Case):
 
     def test_with_merge_projects_false_the_pull_request_waits_for_a_person(self):
         from kernel import gates, supervisor
-        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=1)
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, {1: reviewer_says("The note in the verdict.")}, parallel=1)
         f = self.home.kernel / "config.json"
         f.write_text(json.dumps({**json.loads(f.read_text()), "merge_projects": False}))
         self.seed({"README.md": "front end\n"})
@@ -186,6 +186,7 @@ class Delivered(Case):
                               .read_text())["prs"].values())
         self.assertEqual([(p["head"], p["state"]) for p in prs], [(f"sia/{a['id']}", "open")])
         self.assertIn("a person merges it", prs[0]["body"])
+        self.assertTrue(prs[0]["body"].startswith("The note in the verdict."), prs[0]["body"])
         self.assertEqual(self.files_on_main(), {"README.md": "front end\n"}, "main stays as it was")
         self.assertEqual(gates.failure_streak(supervisor.Kernel(self.home.path), 1), {})
 

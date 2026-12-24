@@ -238,7 +238,7 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
         line["tier"] = "core"
     else:
         kernel_checks.not_run(a, "core_review", "the change touches no core file")
-    claim = kernel_checks.read_note(Path(a["workspace"]), "review/change-note.md")
+    claim = review_copy.change_note(a)
     try:
         summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
                                        later=kernel_checks.AFTER_APPROVAL, partial=st.suite_names, core=review, scope_all=st.scope == "all")

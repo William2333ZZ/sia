@@ -19,11 +19,12 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import tempfile
 import time
 import unittest
 from pathlib import Path
 
-from kernel import ownership, query
+from kernel import ownership, query, review_copy
 from tests.test_kernel_skeleton import ONE_PASS_ORCHESTRATOR, REPO, Home
 
 NOTE = "# Added a greeting command\n\nWhat changed: new sia/greet.py. Why: the decision maker asked. Evidence: the tests pass."
@@ -173,6 +174,35 @@ class ChangeNoteTest(VersionTestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("No change note", r.stdout)
         self.assertEqual(self.current(), 1)
+
+    def test_note_in_the_passing_verdict_stands_in_for_the_file(self):
+        self.configure(GOOD_IMPL, reviewer={"result": {"verdict": "pass", "report": "good", "change_note": NOTE}})
+        r = self.home.sia("run", "add a greeting command")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.current(), 2)
+
+    def test_which_note_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "review").mkdir()
+
+            def note(*results, **extra):
+                return review_copy.change_note({"workspace": d, "history": [
+                    {"role": "reviewer", "ok": True, "result": x, **extra} for x in results]})
+            passed = {"verdict": "pass", "change_note": " from the verdict "}
+            self.assertEqual(note(passed), "from the verdict")
+            self.assertEqual(note(passed, None, {"done": True}), "from the verdict")  # the wrap-up says no verdict
+            self.assertEqual(note(passed, {"change_note": "rewritten"}), "rewritten")  # sent back, given without a verdict
+            self.assertEqual(note({"verdict": "pass"}, {"change_note": "rewritten"}), "rewritten")
+            self.assertEqual(note({"verdict": "fail"}, {"change_note": "x"}), "")
+            self.assertEqual(note(passed, {"verdict": "fail"}), "")  # the last verdict is the one that counts
+            self.assertEqual(note(passed, {"verdict": "pass"}), "")
+            self.assertEqual(note({"verdict": "fail", "change_note": "x"}), "")
+            self.assertEqual(note({"verdict": "pass", "change_note": ["x"]}), "")
+            self.assertEqual(note(passed, role="implementer"), "")  # the builder cannot supply it
+            self.assertEqual(note(passed, ok=False), "")
+            (root / "review" / "change-note.md").write_text("from the file")
+            self.assertEqual(note(passed), "from the file")
 
     def test_attempt_that_changed_nothing_has_no_candidate_and_keeps_the_version(self):
         self.configure({}, reviewer={})
