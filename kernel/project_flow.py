@@ -255,8 +255,7 @@ def _after_review(k, a: dict) -> landing.Outcome | None:
         return landing.Done(runs.Finished.succeeded((a.get("reason") or "").rstrip("。.")
                                                     + f". The work copy has no change from the project at the start, "
                                                       f"so the project repo {p.repo} stays as it is."))
-    note = Path(a["workspace"]) / "review" / "change-note.md"
-    a["change_note"] = note.read_text(errors="replace")[:20000] if note.is_file() and not note.is_symlink() else ""
+    a["change_note"] = review_copy.change_note(a)[:20000]
     a["project"]["candidate_tree"] = tree
     a["phase"] = "project_land"
     k.runs.save(a)

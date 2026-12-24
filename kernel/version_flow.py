@@ -7,7 +7,8 @@ A Run has four segments. The segment is kept in the Run state's phase, so a stop
    success", the Kernel copies the work copy into a candidate, outside the current version.
    - It touched a file the Kernel owns: the swap is refused.
    - It is the same as the current version: there is no candidate, and the current version stays.
-   - The review area has no change note (change-note.md; blank does not count): the swap is refused, with no checks.
+   - The reviewer gave no change note, in change-note.md or in its passing verdict (blank does not count): the swap is
+     refused, with no checks.
 2. verify (deterministic checks, cheap, first): the Kernel's structure checks, and all the candidate's own checks
    run in the sandbox (kernel/candidate_checks.py). A fail refuses the swap.
 3. check (the self-change check, costs plan usage, last): in another workspace (work/<Run>-check), the candidate's own
@@ -155,9 +156,10 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
                 for rel, lines in pending.items():
                     confirmed[rel] = sorted(set(confirmed.get(rel, [])) | set(lines))
                 kernel.record.event("overwrite_confirmed", a["id"], paths=sorted(pending), note=brief(check, 300))
-        note = _read_note(ws, f"review/{CHANGE_NOTE}")
+        note = review_copy.change_note(a)
         if not note:
-            return landing.Rejected(f"No change note: the reviewer did not write {CHANGE_NOTE} in the review area (or left it empty). "
+            return landing.Rejected(f"No change note: the reviewer did not write {CHANGE_NOTE} in the review area (or left it empty), "
+                                    "and its verdict carries none. "
                                     "The Kernel refuses to swap in a candidate with no change note")
         a.update(phase="verify", change_note=note, work_calls=len(a["calls"]))
         rounds = hand_backs(a)
