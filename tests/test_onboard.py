@@ -76,6 +76,9 @@ class Case(LineCase):
     def kept(self, name: str = "front") -> str | None:
         return self.raw()["projects"][name].get("folder")
 
+    def on_disk(self, work: Path) -> dict:
+        return {str(p): (p.lstat().st_mtime_ns, p.lstat().st_ctime_ns, p.lstat().st_size) for p in (work, *work.rglob("*"))}
+
     def trap(self, work: Path):
         """Makes work a partial clone, and names one program wherever git could start one there or write there. The
         function returned says what is there now, and that the program has not run."""
@@ -93,7 +96,7 @@ class Case(LineCase):
 
         def now() -> dict:
             self.assertFalse(ran.exists(), ran.exists() and ran.read_text())
-            return {str(p): (p.lstat().st_mtime_ns, p.lstat().st_ctime_ns, p.lstat().st_size) for p in (work, *work.rglob("*"))}
+            return self.on_disk(work)
         return now
 
     def where_agents_write(self, work: Path) -> list[Path]:
@@ -460,6 +463,31 @@ class LocalQueue(Case):
         (self.home.kernel / "config.json").write_text(json.dumps(raw, ensure_ascii=False))
         return self.workdir(self.home.path / "front", {"README.md": "front end\n"})
 
+    def first_order(self, repo: Path) -> dict:
+        """Its Run, once what it made is in SIA's copy, repo."""
+        body = self.home.path / "body.md"
+        body.write_text("Acceptance: there is app.txt.")
+        r = self.home.sia("order", "add", "--project", "front", "--title", "make the home page", "--body-file", str(body))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.home.sia("approve", "1").returncode, 0)
+        r = self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(git(repo, "--git-dir", str(repo), "show", "main:app.txt"), "home page\n")
+        return a
+
+    def far_away(self, whole: Path, *args: str) -> Path:
+        """A clone made with these options, of a project whose repository cannot be reached any more."""
+        for name in ("two", "three"):
+            (whole / "README.md").write_text(f"{name}\n")
+            git(whole, "commit", "-q", "-a", "-m", name)
+        git(whole, "config", "uploadpack.allowFilter", "true")
+        clone = self.home.path / "clone/front"
+        git(self.home.path, "clone", "-q", *args, f"file://{whole}", str(clone))
+        whole.rename(self.home.path / "far away")
+        return clone
+
     def test_looking_makes_nothing_in_the_kernel(self):
         work = self.local_home()
         before = tree(self.home.kernel)
@@ -629,18 +657,54 @@ class LocalQueue(Case):
         head = git(work, "rev-parse", "HEAD").strip()
         self.assertEqual(git(repo, "--git-dir", str(repo), "rev-parse", "main").strip(), head)
         self.assertIn("Nothing changed", self.onboard(str(work), "--check", CHECK))
-        body = self.home.path / "body.md"
-        body.write_text("Acceptance: there is app.txt.")
-        r = self.home.sia("order", "add", "--project", "front", "--title", "make the home page", "--body-file", str(body))
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.home.sia("approve", "1").returncode, 0)
-        r = self.home.sia("serve", "--until-idle", timeout=300)
-        self.assertNotIn("Traceback", r.stdout + r.stderr)
-        (a,) = self.home.attempts()
-        self.assertEqual(a["status"], "succeeded", a["reason"])
-        self.assertEqual(git(repo, "--git-dir", str(repo), "show", "main:app.txt"), "home page\n")
+        a = self.first_order(repo)
         self.assertIn(f"your own folder is as it was. To bring the change in, run there: git pull {repo} main", a["reason"])
         self.assertFalse((work / "app.txt").exists())
+
+    def test_the_first_order_of_a_shallow_clone_lands(self):
+        clone = self.far_away(self.local_home({1: impl_writes({"app.txt": "home page\n"})}), "--depth", "1")
+        before = self.on_disk(clone)
+        self.onboard(str(clone), "--check", CHECK)
+        self.first_order(self.home.kernel / "state/projects/front/local.git")
+        self.assertEqual(self.on_disk(clone), before)
+
+    def test_the_first_order_of_a_partial_clone_lands_and_nothing_is_fetched_there(self):
+        clone = self.far_away(self.local_home({1: impl_writes({"app.txt": "home page\n"})}), "--filter=blob:none")
+        now = self.trap(clone)
+        before = now()
+        self.onboard(str(clone), "--check", CHECK)
+        self.first_order(self.home.kernel / "state/projects/front/local.git")
+        self.assertEqual(now(), before)
+
+    def test_a_shallow_clone_that_got_the_rest_later_stays_the_same_project(self):
+        clone, copy = self.far_away(self.local_home(), "--depth", "1"), self.home.kernel / "state/projects/front/local.git"
+        self.onboard(str(clone), "--check", CHECK)
+        other = self.workdir(self.home.path / "elsewhere/front", {"OTHER.md": "another project\n"})
+        self.assertIn("shares no commit with SIA's copy of front", self.onboard(str(other), expect=2))
+        git(clone, "fetch", "-q", "--unshallow", str(self.home.path / "far away"))
+        git(clone, "checkout", "-q", "-b", "old", "HEAD~2")
+        git(clone, "commit", "-q", "--allow-empty", "-m", "from before SIA's copy starts")
+        self.assertIn("SIA's copy of the project is at commit", self.onboard(str(clone)))
+        git(clone, "checkout", "-q", "main")
+        git(clone, "merge", "-q", "--no-edit", "old")
+        for command in re.findall("^    git (.+)$", self.onboard(str(clone)), re.M):  # what it says to do
+            git(self.home.path, *shlex.split(command))
+        self.assertEqual(git(copy, "rev-parse", "main"), git(clone, "rev-parse", "HEAD"))
+        self.assertIn("Nothing changed", self.onboard(str(clone)))
+
+    def test_a_clone_without_all_files_of_its_last_commit_is_told_to_fetch_them(self):
+        whole = self.local_home()
+        (whole / "docs").mkdir()
+        (whole / "docs/guide.md").write_text("not in a sparse checkout\n")
+        git(whole, "add", "-A")
+        clone, before = self.far_away(whole, "--filter=blob:none", "--sparse"), self.snapshot()
+        for args in ((), ("--dry-run",)):
+            said = self.onboard(str(clone), "--check", CHECK, *args, expect=2)
+            self.assertIn("is a partial clone without some files of its last commit. Fetch them with `git", said)
+        self.assertEqual(self.snapshot(), before)
+        (self.home.path / "far away").rename(whole)
+        git(self.home.path, *shlex.split(re.search("`git (.+?)`", said)[1]))  # what it says to do
+        self.onboard(str(clone), "--check", CHECK)
 
 
 if __name__ == "__main__":
