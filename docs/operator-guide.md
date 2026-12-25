@@ -141,6 +141,9 @@ either in lines of its own, which start with "│ ", or in quote marks (“ ”)
 in those words are shown as '. In a terminal every row of a long line starts with "│ " too, and "↳ " starts a row that
 goes on a line of the Kernel's. When the output goes into a pipe or a file, the lines are whole.
 
+An Order that SIA proposed ends with the same Order once more, as SIA's programs read it. The printed inbox leaves that out when
+it says nothing that does not stand above it, and says so. `sia inbox --json` always has it.
+
 A request to change an approved Order shows the change in its place, before the reason. The Kernel compares the texts
 itself, line by line:
 
@@ -230,7 +233,9 @@ More: `sia status <Order or Run>` tells about one, `sia status --all` about ever
 
 - On the left is the command that settles a thing, or the Order it is about. `wait` means that SIA goes on by itself.
 - `(3 of 4)` says that there are more than fit. A part that has nothing is left out, and one that SIA cannot read says so.
-- It does not read the issues on GitHub, so one that you did not approve is not in it. An Order of the local queue is.
+- An Order that failed waits for you until you approve it again, hold it, drop it or close its issue.
+- It does not ask GitHub. Of the issues there it knows those that failed. One without a yes for another reason is not in it, while one
+  of the local queue is. A failed one that you close on GitHub goes when SIA looks there again.
 
 ### Repair a damaged record
 
@@ -280,7 +285,8 @@ Order is closed and somebody opens it again on GitHub.
 If GitHub does not answer, SIA still keeps its hands off the Order. It says what is not done yet, and the same command
 again does the rest. `sia status` shows the Orders you hold, those you put first, and your pause. For a program that reads
 the records: `held` and `first` in the Order's entry in `items.json` hold the time, and so does `no`, your last hold, drop
-or back while you have not said yes since. `kernel/state/paused.json` is there while your pause lasts.
+or back while you have not said yes since. `failed` there says that the Order's last Run did not do it.
+`kernel/state/paused.json` is there while your pause lasts.
 
 With `parallel_attempts` 1, `sia serve` ends when you stop its Run. While you hold that Run, SIA starts nothing else.
 
