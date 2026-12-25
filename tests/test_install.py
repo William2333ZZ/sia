@@ -205,6 +205,7 @@ class Install(Case):
     def test_the_commands_it_prints_start_with_that_word_once_the_terminal_knows_it(self):
         self.assertEqual(self.install(self.old_archive)[0], 0)
         for path, start in ((self.env["PATH"], f"python3 {shlex.quote(str(self.app / 'bin' / 'sia'))} start"),
+                            (f".local/bin:{self.env['PATH']}", f"python3 {shlex.quote(str(self.app / 'bin' / 'sia'))} start"),
                             (f"{self.command.parent}:{self.env['PATH']}", "sia start")):
             out = self.sh(f"python3 '{self.command}' --home /no/home/there open", PATH=path)[1]
             self.assertIn(f"make one with `{start}`", out)
@@ -254,6 +255,30 @@ class Install(Case):
                     self.assertIn("Nothing was changed", out)
                     self.assertEqual(tree(self.home / ".local"), before)
                 shutil.rmtree(self.home / ".local")
+
+    def test_no_home_goes_into_its_folder_and_one_that_is_there_stops_it(self):
+        self.install(self.old_archive)
+        (self.home / "short").symlink_to(self.app)
+        for folder in (self.app / "home", self.home / "short" / "a" / "home"):
+            code, out = self.sh(f"python3 '{self.command}' init '{folder}' --agent claude-code --usd 1 --minutes 5")
+            self.assertEqual(code, runs.EXIT_REFUSED, out)
+            self.assertIn("where SIA is installed. The next install replaces that folder.", out)
+            self.assertFalse(folder.exists())
+        config = self.app / "data" / "a home" / "kernel" / "config.json"  # moved there, or made by an SIA of before
+        config.parent.mkdir(parents=True)
+        config.write_text("{}")
+        for code, out in (self.install(self.new_archive), self.remove()):
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"Nothing was changed. An SIA home is inside {self.app}: {config}. Move that home away first.", out)
+        self.assertEqual((config.read_text(), self.installed()), ("{}", self.old))
+
+    def test_a_folder_that_cannot_be_written_stops_it_before_anything_is_gone(self):
+        self.install(self.old_archive)
+        self.app.chmod(0o555)
+        self.addCleanup(self.app.chmod, 0o755)
+        for code, out in (self.install(self.new_archive), self.remove()):
+            self.assertEqual((code, f"Nothing was changed. {self.app} cannot be written." in out), (1, True), out)
+        self.assertEqual(self.installed(), self.old)
 
     def test_a_clone_installs_its_last_commit(self):
         """Also one that git was told to give other line ends."""

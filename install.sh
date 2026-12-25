@@ -23,6 +23,9 @@ theirs="is there already, and this installer did not make it. Move it away first
 
 only_ours() {
     if [ -L "$app" ] || { [ -e "$app" ] && [ ! -f "$app/$ours" ]; }; then stop "$app $theirs"; fi
+    [ ! -e "$app" ] || [ -w "$app" ] || stop "$app cannot be written."
+    inside=$(find "$app" -path '*/kernel/config.json' 2> /dev/null || :)
+    [ ! "$inside" ] || stop "An SIA home is inside $app: $inside. Move that home away first."
     if [ -L "$bin/sia" ] || [ -e "$bin/sia" ]; then
         [ "$(readlink "$bin/sia")" = "$app/bin/sia" ] || stop "$bin/sia $theirs"
     fi

@@ -46,7 +46,7 @@ def sia(home: Path | None = None, *words: str) -> str:
     Python running now, or that Python's own path."""
     entry, named = str(kernels.entry()), shutil.which("sia")
     start = ["python3" if is_python3() else sys.executable, entry]
-    if is_python3() and named and os.path.realpath(named) == os.path.realpath(entry):  # its first line asks for python3
+    if is_python3() and named and os.path.isabs(named) and os.path.realpath(named) == os.path.realpath(entry):  # its first line asks for python3
         start = ["sia"]
     return shlex.join([*start, *(["--home", str(home)] if home else []), *words])
 
@@ -371,6 +371,9 @@ def no_new_home(home: Path, agent: str) -> str:
     if top and not project_tree.ignored(top, home):
         return (f"{home} is inside the git repository {top}. SIA keeps a login in its home, and git could pick it up "
                 "there. Name a folder outside it.")
+    real = Path(os.path.realpath(home))
+    if top := next((p for p in (real, *real.parents) if (p / kernels.INSTALLED).exists()), None):
+        return f"{home} is inside {top}, where SIA is installed. The next install replaces that folder. Name one outside it."
     if kernel_dir.exists():
         return (f"{home} has a kernel folder without its kernel/config.json. If it was a home, put that file back; if you "
                 "do not need it, delete the folder. Or name another one.")
