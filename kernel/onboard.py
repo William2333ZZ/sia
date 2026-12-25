@@ -248,6 +248,9 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool) -> list[Step]:
     if there is None:
         if problem := project_tree.missing_branch(p, set(refs)):
             raise Refused(f"{p.repo}: {problem}. If the branch name is wrong, run it again with --branch")
+        if project_tree.lacks_files(src, mine):
+            raise Refused(f"{src} is a partial clone without some files of its last commit. Fetch them with "
+                          f"`git -C {shlex.quote(str(src))} fetch --refetch --no-filter` and do this again")
         plan.seed_commit = mine
         return [Step(at_head, True, f"Undo: by hand, delete that copy, {copy}")]
     related = "one" if there == mine else project_tree.history(k, p, src, mine, there)
@@ -263,10 +266,13 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool) -> list[Step]:
     plan.seed = None
     if there == mine:
         return [Step(at_head)]
+    push = f"git -C {shlex.quote(str(src))} push {shlex.quote(str(copy))} HEAD:{p.branch}"
+    if project_tree.has_older(k, p, src) and not project_tree.partial(src):
+        # SIA's copy takes no push of a merge with a commit from before it starts, so it gets the older ones, too
+        push = f"git -C {shlex.quote(str(copy))} fetch --unshallow {shlex.quote(str(src))} HEAD:{p.branch}"
     return [Step(f"SIA's copy of the project is at commit {there[:12]}, and {src} is at {mine[:12]}. Orders start from "
                  "SIA's copy, and it was left as it is. To bring the two together:\n"
-                 f"    {pull}\n"
-                 f"    git -C {shlex.quote(str(src))} push {shlex.quote(str(copy))} HEAD:{p.branch}", note=True)]
+                 f"    {pull}\n    {push}", note=True)]
 
 
 def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:

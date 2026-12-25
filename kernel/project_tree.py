@@ -9,6 +9,7 @@ registered project; `channel` is its GitHub channel.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import re
@@ -204,11 +205,13 @@ def remote_refs(url: str, auth: tuple[str, ...] = (), repo: Path | None = None) 
 
 def seed_branch(k, p: Project, src: Path, commit: str) -> None:
     """A local queue's project that starts from a directory on this machine: its commit becomes p's branch in the
-    Kernel's local repo. Only while that branch is not there (ConfigError otherwise): nothing is overwritten."""
+    Kernel's local repo, with the history that the directory has. From a partial clone it is that commit alone, since files of
+    older ones may be missing there. Only while that branch is not there (ConfigError otherwise): nothing is overwritten."""
     gh = channel(k, p)
     gh.must_be_private()
     repo = Path(gh.git_remote()[0])
-    git(repo, "fetch", "-q", "--no-tags", str(src), commit)
+    # Without --update-shallow git only warns: it takes a shallow clone's commit but not the note that its history ends there
+    git(repo, "fetch", "-q", "--no-tags", "--update-shallow", *(["--depth=1"] if partial(src) else []), str(src), commit)
     git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
     git(repo, "config", SOURCE, str(src))
 
@@ -228,6 +231,20 @@ def started_from(k, p: Project, src: Path) -> bool:
 def git_dir(folder: Path) -> Path:
     """What git is told to read a person's folder: a bare repository has no .git in it."""
     return folder / ".git" if (folder / ".git").exists() else folder
+
+
+def partial(folder: Path) -> bool:
+    """Whether a person's folder is a partial clone (`git clone --filter`), which may lack files of its commits."""
+    return git(git_dir(folder), "config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$",
+               ok=(0, 1))[0] == 0
+
+
+def lacks_files(folder: Path, commit: str) -> bool:
+    """Whether a person's folder is a partial clone that lacks files of this commit, too, as after `git clone --sparse`."""
+    if not partial(folder):
+        return False
+    with _objects_of(git_dir(folder)) as objects:
+        return git(objects, "rev-list", "--quiet", "--objects", "--no-walk", commit, ok=(0, 128))[0] != 0
 
 
 def agents_folder(k, folder: Path) -> str:
@@ -331,21 +348,42 @@ def history(k, p: Project, src: Path, head: str, tip: str) -> str:
     """How the directory src (HEAD at head) and p's branch in the Kernel's local repo (at tip) are related, as far as the
     two repositories know: "one" when one commit comes from the other; "parted" when both only start from the same ones,
     as one project does whose two copies went on, and two projects made from one template; "" when they share none."""
-    remote = channel(k, p).look_remote()
-    # Neither repository need have the other's commit, so an empty one that reads the objects of both says, and that knows at
-    # which commits a shallow one ends. The person's own is not asked about a commit it may lack: a partial clone would fetch it.
-    with tempfile.TemporaryDirectory(prefix="sia-both-") as tmp:
-        both = Path(tmp)
-        git(both, "init", "-q", "--bare")
-        kept = [git(repo, "rev-parse", "--git-path", "objects", "--git-path", "shallow").split("\n")
-                for repo in (git_dir(src), *([Path(remote[0])] if remote else []))]
-        (both / "objects" / "info" / "alternates").write_text("".join(f"{objects}\n" for objects, *_ in kept))
-        if ends := "".join(Path(shallow).read_text() for _, shallow, *_ in kept if os.path.isfile(shallow)):
+    copy = local_copy(k, p.name)
+    with _objects_of(git_dir(src), copy) as both:  # neither repository need have the other's commit
+        if ends := _ends(git_dir(src)) + ("" if has_older(k, p, src) else _ends(copy)):
             (both / "shallow").write_text(ends)
         for said, ask in (("one", ("--is-ancestor", tip, head)), ("one", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
             if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
                 return said
     return ""
+
+
+def has_older(k, p: Project, src: Path) -> bool:
+    """Whether the directory src has commits from before SIA's copy of p starts: that came from a shallow clone, and the person
+    fetched the rest later."""
+    ends = _ends(local_copy(k, p.name)).split()
+    if not ends:
+        return False
+    with _objects_of(git_dir(src)) as objects:
+        return git(objects, "rev-list", "--quiet", "--no-walk", *(f"{commit}^@" for commit in ends), ok=(0, 128))[0] == 0
+
+
+def _ends(repo: Path) -> str:
+    """The oldest commits of a shallow repository, one on each line; "" for one that has its whole history."""
+    shallow = Path(git(repo, "rev-parse", "--git-path", "shallow").removesuffix("\n"))
+    return shallow.read_text() if shallow.is_file() else ""
+
+
+@contextlib.contextmanager
+def _objects_of(*repos: Path):
+    """An empty repository that reads the objects of these. A person's own is not asked about what it may lack: a partial clone
+    would fetch it."""
+    with tempfile.TemporaryDirectory(prefix="sia-objects-") as tmp:
+        repo = Path(tmp)
+        git(repo, "init", "-q", "--bare")
+        (repo / "objects" / "info" / "alternates").write_text(
+            "".join(git(x, "rev-parse", "--git-path", "objects") for x in repos))
+        yield repo
 
 
 def reachable(k, a: dict) -> bool:
@@ -385,8 +423,8 @@ def fetch(k, p: Project, gh) -> str | None:
         raise NoBranch(problem)
     repo = mirror(k, p)
     url, auth = gh.git_remote()
-    git(repo, *auth, "fetch", "-q", "--no-tags", url, f"+refs/heads/{p.branch}:refs/remotes/origin/{p.branch}",
-         network=True)
+    git(repo, *auth, "fetch", "-q", "--no-tags", "--update-shallow", url,
+        f"+refs/heads/{p.branch}:refs/remotes/origin/{p.branch}", network=True)
     return git(repo, "rev-parse", f"refs/remotes/origin/{p.branch}").strip()
 
 

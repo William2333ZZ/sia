@@ -29,6 +29,9 @@ On `master` since 0.2.0:
   made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
   `sia project onboard ... --folder <folder>`. SIA only shows it. It takes no folder that its agents write, such as the one
   of a Run, neither here nor as the project you connect.
+- A shallow clone (`git clone --depth 1`) or a partial one (`--filter=blob:none`) can be connected. Before, the first Order in
+  a shallow one stopped with "Cannot fetch branch", and a partial one was not connected. If a project of yours stopped that
+  way, delete SIA's copy of it (`sia project list` shows where it is), connect the folder again and run `sia resume`.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.
