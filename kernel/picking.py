@@ -67,7 +67,7 @@ from pathlib import Path
 from kernel import (agents, calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
                     projects, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
-from kernel.records import STATUS_PLAIN, Follower, brief, exactly_now, follow, now
+from kernel.records import STATUS_PLAIN, Follower, brief, exactly_now, follow, now, warnings
 
 KIND = gates.PICKING
 OP = "intake_orders"
@@ -211,6 +211,12 @@ def still_asked(a: dict) -> str:
 def _picked(attempts: list[dict]) -> dict[int, dict]:
     """{Order number: the record picking kept for it}: the Orders all picking rounds filed."""
     return {r["issue"]: r for a in _rounds(attempts) for r in _results(a) if r.get("issue")}
+
+
+def deliverables(attempts: list[dict]) -> dict[int, str]:
+    """{Order number: what it delivers}, of the Orders that picking filed. That was their title before drafts had one, and older
+    records have only the title."""
+    return {n: r.get("delivers") or r.get("title", "") for n, r in _picked(attempts).items()}
 
 
 def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
@@ -445,6 +451,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     for x in list(reversed(ended))[:MAX_LISTED]:
         lines.append(f"- Run {x['number']} \"{brief(x['request'], 120)}\": {STATUS_PLAIN.get(x['status'], x['status'])}"
                      + (f". {brief(x['reason'], 300)}" if x.get("reason") else ""))
+        lines += [f"  WARNING: {brief(w, 300)}" for w in warnings(x)]
         # A Kernel Line Run: why its candidate was not swapped in. Without it, picking proposes the same Kernel Order again.
         # The reason may hold text the candidate printed: squeezed into one quoted line, data only, not the Kernel's or the owner's words.
         why = _kernel_rejection(x)
@@ -890,20 +897,23 @@ def _op_intake(k, a: dict, op: dict):
     auto_done = 0
     for i in passed:
         order = order_drafts.parse(drafts[i]["text"])
-        title = order_drafts.title(order) if order else ""
-        if not title:
+        if not order or not order_drafts.delivers(order):
             drop(i, "the Kernel cannot read what this draft is to deliver")
             continue
-        results[i]["title"] = title
+        title, delivers = order_drafts.title(order), order_drafts.delivers(order)
+        results[i].update(title=title, delivers=delivers)
         if order_drafts.serves(order):
             results[i]["serves"] = order_drafts.serves(order)
         if order.get("status") != "draft":  # picked Orders can only be drafts; the source is the Kernel's record, whatever the draft says
             drop(i, f"a picked draft can only be status: draft; this one says {brief(repr(order.get('status')), 40)}")
             continue
-        if order_drafts.same(title) in seen:
-            drop(i, f"same title as {seen[order_drafts.same(title)]}; not raised again as it is")
+        if before := seen.get(order_drafts.same(title)):
+            drop(i, f"it has the title of {before}; not raised again as it is. Other work needs another title")
             continue
-        seen[order_drafts.same(title)] = "another draft of this round"
+        if before := seen.get(order_drafts.same(delivers)):
+            drop(i, f"its deliverable begins with the same sentence as {before}; not raised again as it is. Other work needs another one there")
+            continue
+        seen.update({order_drafts.same(x): "another draft of this round" for x in (title, delivers)})
         body = order_drafts.body(order, a["id"])
         n = once(f"issue:{i}", lambda: _file_item(gh, order, title, body))
         results[i]["issue"] = n
@@ -1176,7 +1186,7 @@ def edited(item: dict, issue: dict, note: str = "") -> bool:
     body by a try that was cut off, is no change."""
     from kernel import keeper
     seen = keeper.screened_body(item.get("content", ""), issue["number"], issue["title"])
-    return seen is None or issue["body"] not in (seen, desks.with_note(seen, note))
+    return seen is None or desks.without_note(issue["body"], note) not in (seen, seen.rstrip())
 
 
 def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str, said: str, read: str | None = None) -> None:
@@ -1332,9 +1342,10 @@ def _approve(k, desk, a: dict, n: int, why: str, auto: bool, note: str = "", exp
 
 
 def _known_titles(k, gh, a: dict) -> dict[str, str]:
-    """{order_drafts.same(title): which Order it is}: Orders open now, plus those every picking round proposed (whatever
-    became of them)."""
-    out = {order_drafts.same(r["title"]): f"#{n}, proposed by picking before" for n, r in _picked(k.runs.all()).items() if r.get("title")}
+    """{order_drafts.same(name): which Order it is}: Orders open now, by their titles, plus those every picking round
+    proposed (whatever became of them), by their titles and by what they deliver."""
+    out = {order_drafts.same(name): f"#{n}, proposed by picking before"
+           for n, r in _picked(k.runs.all()).items() for name in (r.get("title"), r.get("delivers")) if name}
     out.update({order_drafts.same(i["title"]): f"open Order #{i['number']}" for i in gh.list_issues() if i["state"] == "open"})
     return out
 

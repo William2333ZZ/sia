@@ -70,7 +70,7 @@ class GateWithScopeAll(Real):
 
     def test_no_scope_changes_adds_or_deletes_a_picture(self):
         for mode in ({}, {"core": True}, {"scope_all": True}):
-            for rel, text in (("docs/assets/demo-light.webp", None), ("docs/assets/demo-light.webp", "words\n"),
+            for rel, text in (("docs/assets/line-light.webp", None), ("docs/assets/line-light.webp", "words\n"),
                               ("docs/assets/new.svg", "<svg/>\n")):
                 with self.subTest(rel, text=text, **mode):
                     self.assertIn(rel, self.gate({rel: text}, **mode))

@@ -128,14 +128,17 @@ class Picks(Case):
 
     ITEM = "Fix what went wrong in this home: a wrong result, a crash, a check that can be fooled, a message nobody understands."
 
-    TITLE = "sia versions lists a version that has no note"
+    TITLE = "The list of versions is whole even when one of them has no note"
+
+    WHY = "sia versions stops at the first version without a note, so nobody sees the older ones."
 
     def draft(self, **over) -> str:
         goal = picking_rule(r"“([^”]*goal\.md [^”]* 2 [^”]*)”")
         urgent = picking_rule(r"“(\S*p1\S*?)#\d")
         return json.dumps({
             "raw_request": f"{goal} {self.ITEM}", "source": "picking", "serves": "B2.8", "qa": [],
-            "deliverable": self.TITLE, "acceptance": ["It prints one plain line", "All tests pass, with a new one for this"],
+            "title": self.TITLE, "why": self.WHY,
+            "deliverable": "sia versions prints one line for a version that has no note", "acceptance": ["It prints one plain line", "All tests pass, with a new one for this"],
             "out_of_scope": ["the other commands"], "depends_on": [], "status": "draft",
             "line": {"name": "default", "reason": "it changes SIA's own code"},
             "references": [{"ref": "#1", "content": f"{urgent}#1 sia versions stops when a version has no note"}], **over}, ensure_ascii=False)
@@ -148,15 +151,18 @@ class Picks(Case):
     def test_a_round_starts_and_its_drafts_are_judged(self):
         self.configure({"adapter": "fake", "behaviors": {"reviewer": {"when_prompt": {picking.MARK: {"write_files": {
             "orders/1.json": self.draft(),
-            "orders/2.json": self.draft(deliverable="sia lines names the Line in use", serves="B9.9")}}}}}},
+            "orders/2.json": self.draft(title="Everybody sees the Line in use", deliverable="sia lines names the Line in use", serves="B9.9"),
+            "orders/3.json": self.draft(why="")}}}}}},
             picking={"enabled": True, "max_empty_rounds": 1}, parallel_attempts=2)  # one seat never picks
         self.sia("serve", "--until-idle")
 
-        good, bad = self.run_record(1)["picking"]["results"]
+        good, bad, no_reason = self.run_record(1)["picking"]["results"]
         self.assertEqual((good["outcome"], good.get("title")), ("waiting", self.TITLE), good)  # for the owner to approve
         self.assertEqual(bad["outcome"], "dropped")
         self.assertIn("B9.9", bad["reason"])  # the seed's own judge (sia/order.py) refused it, by this home's list
+        self.assertIn("no_why", no_reason["reason"])
         self.assertIn(self.TITLE, self.sia("inbox"))
+        self.assertIn(self.WHY, self.sia("inbox"))
 
 
 class OwnPart(Case):

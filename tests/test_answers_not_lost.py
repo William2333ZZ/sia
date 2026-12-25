@@ -271,6 +271,14 @@ class CopiesOfOneRequest(Case):
         self.assertEqual(self.open(QUESTION), [])
         self.assertIn("The decision-maker's answer: widen it", self.next_round_reads())
 
+    def test_a_yes_to_one_change_is_none_to_another_that_shows_the_same_words(self):
+        dm = workflow_host.decision_maker(self.k)
+        for key, change in (("a-0009:1", {"approved": "One."}), ("a-0009:2", {"approved": "One."}), ("a-0009:3", {"approved": "One.", "now": "It may delete files."})):
+            with self.assertRaises(decision.Waiting):
+                dm.approve(decision.CHANGE, "#5 reason: x\n\nAfter the change:\nTwo.", key, issue=5, change={"reason": "x", "after": "Two.", "again": None, **change})
+        first, same, other = self.open("After the change:")
+        self.assertIn(f"Item {same} asked the same", self.decide("accept", first))
+        self.assertEqual(self.open("After the change:"), [other])
 
     def test_a_yes_to_a_request_sent_again_leaves_the_earlier_no_as_it_was(self):
         a, amend = self.ordinary_run()

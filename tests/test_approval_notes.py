@@ -17,8 +17,7 @@ from kernel.supervisor import Kernel
 from tests.test_parallel import impl_writes, reviewer_note
 from tests.test_triage import Case, answers, suggests_ready
 
-SECTION = "## 决定方批准时的说明"
-SIA_SAID, OLDER_KERNEL_SAID = desks.BY_SIA
+SECTION = "## Note from the approval"
 
 
 class ApprovalNotes(Case):
@@ -61,7 +60,7 @@ class ApprovalNotes(Case):
         self.serve() if self.home.attempts()[0]["status"] != "succeeded" else None
         body = self.items()["2"]["lock"]["body"]
         self.assertIn(SECTION, body)
-        self.assertIn(f"（{SIA_SAID}", body)
+        self.assertIn("(SIA wrote this when approving the Order.", body)
         self.assertIn("批准（只做第 1 条）", body)
         self.assertIn("批准（只做第 1 条）", self.prompts_for(2, "implementer"))
 
@@ -69,9 +68,9 @@ class ApprovalNotes(Case):
         """A try that was cut off wrote it, and the Kernel was switched before the next one."""
         self.run_follow_up("on", answers())
         body = self.items()["2"]["lock"]["body"]
-        older, note = body.replace(SIA_SAID, OLDER_KERNEL_SAID), body.split("\n\n")[2]
+        note = body.split("\n\n")[2]
+        older = "Work to do later.\n\n" + desks.BY_SIA[-1].format(note=note)
         self.assertNotEqual(older, body)
-        self.assertEqual(desks.with_note(older, note, desks.BY_SIA), older)
         asked = {**self.home.gh.get_issue(2), "body": "Work to do later."}
         self.home.gh.edit_body(2, older)
         desk = desks.sia(Kernel(self.home.path))

@@ -269,6 +269,7 @@ LAYERS = {
     "sandbox_run": (2, ("launcher", "agents")), "gates": (2, (PEERS,)),
     "desks": (2, (PEERS,)), "github_channel": (2, (PEERS,)), "decision": (2, (PEERS,)),
     "project_queues": (2, (PEERS,)), "order_drafts": (2, (PEERS,)),
+    "order_changes": (2, ("order_drafts",)),  # not in the table: what a change takes out of an Order and puts in
     "seats": (2, ("agents", "desks", "gates")),
     "kernel_summary": (2, ()),  # not in the table: the plain-language summary of a Kernel change
     "questions": (2, ()),  # not in the table: questions to a person at a terminal

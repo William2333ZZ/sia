@@ -2,22 +2,20 @@
 
 English · [Chinese](README.zh-CN.md)
 
-**Hand over a written request, and come back to a change that is reviewed and tested. One coding agent builds it, a
-second one reviews it, and SIA runs your tests itself before anything is merged.**
+**SIA is a software factory on your own computer. A written request goes in, passes the stations of a Line, and comes out
+as a change that is reviewed and tested. SIA runs your tests itself before anything is merged.**
 
-SIA is young. It runs on your own computer, a Mac or Linux, with nothing to host, and nothing starts before you approve
-it. Linux is still [experimental](#what-you-need).
+SIA is young. It runs on a Mac or on Linux, with nothing to host, and nothing starts before you approve it. Linux is still [experimental](#what-you-need).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
-  <img src="docs/assets/demo-light.webp" width="760" alt="What SIA did with one request, Add a --version flag, step by step. You: Order, approved. An agent: Implement, done in 2 s. Another agent: Review, passed in 2 s. SIA's Kernel: Check, passed in 1 s. SIA's Kernel: Deliver, done in under 1 s.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/line-dark.webp">
+  <img src="docs/assets/line-light.webp" width="760" alt="SIA's page shows the Default Line. Of the last 20 Orders, 17 went straight through, and 3 needed another try. Below that is the last hour. Each station has a row: Implement, Review, Check, Deliver and Finished. Bars show the Orders that passed there. Three are on the Line now, and one of them waits at Review with a question.">
 </picture>
 
-An **Order** is your written request. The **Kernel** is the part of SIA that runs the agents, the tests and the merge,
-and no agent can write to it.
+<sub>SIA's own page, with a made-up project and made-up work.</sub>
 
-<sub>From SIA's page after the demo below. The demo's two agents only play back a script and call no model. The sandboxes,
-the test run and the merge are real.</sub>
+An **Order** is your written request, and the **Line** is its way through the stations. The **Kernel** is the part of SIA
+that runs the Line, the tests and the merge. Nothing that works at a station can write to it.
 
 ## Try it
 
@@ -36,9 +34,11 @@ sia demo
 You need no account, no Docker and no model, only `git` and [Python 3.10 or newer](#what-you-need). The demo takes less
 than half a minute.
 
-The demo makes a small sample project in a new temporary folder and asks you to approve one request. You then see each
-step pass, the merged change, and the command that removes it all. If you have [Node.js](https://nodejs.org) 22 or
-newer, it offers to open the page above in your browser. That page is
+The demo makes a small sample project in a new temporary folder and asks you to approve one request. You then see it pass
+each station, the merged change, and the command that removes it all. A script answers in place of a model there. The
+sandboxes, the test run and the merge are real.
+
+If you have [Node.js](https://nodejs.org) 22 or newer, the demo offers to open the page above in your browser. That page is
 [SIA console](https://github.com/William2333ZZ/sia-console). SIA downloads it from GitHub the first time and runs it on
 this computer only.
 
@@ -47,15 +47,20 @@ clone, `sh install.sh` installs that copy, and `bin/sia demo` works without inst
 
 ## How it works
 
-The picture above shows the steps of an Order, its **Line**. One pass through them is a **Run**. The agent that makes
-the change is the implementer, and the agent that judges it is the reviewer.
+The picture above shows a Line at work. Each row is a station, and a bar is the time that an Order spent there. Each station
+does one thing. **Implement** makes the change, **Review** judges it, **Check** runs your tests, and **Deliver** merges the
+change or opens a pull request. One pass over the Line is a **Run**.
 
-- When you approve an Order, SIA locks its text, so the agents work on what you read.
-- An agent that needs a decision from you asks. `sia inbox` shows what is asked and why, and the Run waits for your
-  answer.
-- Work goes back to the implementer when the reviewer or your tests say no, or when it clashes with newer work. The
-  reviewer can send it back at most twice in a row, and the Kernel at most twice in a Run. After that the Run ends as
-  failed, and nothing is delivered.
+Nobody works there under a name or a role, and you lead no staff. At Implement and Review a coding program does the work,
+Cursor unless you choose another, each time in a sandbox. Check and Deliver are the Kernel's own, and nothing can skip
+them.
+
+- When you approve an Order, SIA locks its text, so the stations work from what you read.
+- A station that needs a decision from you stands still and asks. `sia inbox` shows what is asked and why, and the Run
+  waits for your answer.
+- An Order goes back to Implement when Review or your tests say no, or when it clashes with newer work. Review can send it
+  back at most twice in a row, and the Kernel at most twice in a Run. After that the Run ends as failed, and nothing is
+  delivered.
 - For a project on GitHub, the last step opens a pull request and leaves the merge to you.
 - A project can have a Line of its own, for example with a plan before the build. See
   [Build a Line for your project](docs/build-your-own-line.md).
@@ -65,26 +70,25 @@ the change is the implementer, and the agent that judges it is the reviewer.
 You can check each of these in the code.
 
 - **Your tests decide.** The Kernel runs your test command itself before it delivers anything. The command is in the
-  Kernel's settings, so no agent and no Order can change it or leave it out
-  ([ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)). It runs on the files that the reviewer passed.
+  Kernel's settings, so no station and no Order can change it or leave it out
+  ([ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)). It runs on the files that Review passed.
   If your branch has moved since, the Kernel merges the newer work in, tests the result and delivers it without a second
-  review. The tests are files of your project, and an agent can edit those.
+  review. The tests are files of your project, and Implement can edit those.
   [What the sandbox does not stop](SECURITY.md#what-it-does-not-stop) says what helps.
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/back-dark.webp">
-    <img src="docs/assets/back-light.webp" width="615" alt="Three steps of a Run on SIA's page. An agent: Implement, done, 2 visits, 10 s. Another agent: Review, passed, 2 visits, 8 s. SIA's Kernel: Check, passed, 2 visits, 1 s. An arrow from Check back to Implement says: Sent back to Implement once.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sent-back-dark.webp">
+    <img src="docs/assets/sent-back-light.webp" width="460" alt="SIA's page shows the way of one Order through the Line. Implement: 22 min, then 7 min. Review: 8 min, then 6 min. Check: 1 min, then 1 min. It sent the Order back and passed it at the second try. Deliver: 6 s.">
   </picture>
 
-  <sub>A Run on a made-up project, with scripted agents. The reviewer had passed the first change. The tests failed, so the
-  Kernel sent it back.</sub>
+  <sub>From the same made-up work. Review had passed the first change. The tests failed, so the Kernel sent it back.</sub>
 
-- **No agent reviews its own work.** The reviewer runs in a sandbox of its own and cannot edit the change. In the
-  default Line it gets the finished change without the implementer's plan, notes or commit messages
-  ([kernel/review_copy.py](kernel/review_copy.py)). For a bug fix it also gets the output that the implementer reports
-  from before and after the fix, and runs that check again.
-- **Agents do not push.** In a home that `sia start` sets up, no agent holds a login that reaches your GitHub account.
-  The Kernel pushes, after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
+- **Review judges what it did not make.** It runs in a sandbox of its own and cannot edit the change. In the default Line
+  it gets the finished change without the plan, the notes or the commit messages of Implement
+  ([kernel/review_copy.py](kernel/review_copy.py)). For a bug fix it also gets the output that Implement reports from
+  before and after the fix, and runs that check again.
+- **The AI does not push.** In a home that `sia start` sets up, the program that does the work holds no login that reaches
+  your GitHub account. The Kernel pushes, after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
 - **It works on itself, and you can go back.** SIA's prompts and the order of its steps are SIA's own part: code that
   Runs can change. The Kernel tests each new version of that part, has it make one small change to prove that it still
   can, and keeps every old one. `sia rollback <version>` brings an old version of SIA's own part back, and leaves your
@@ -106,21 +110,21 @@ You can check each of these in the code.
 |---|---|
 | Run the demo | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
 | See it in your browser | Also Node.js 22 or newer |
-| Work on your project | Also Cursor's agent program and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
+| Work on your project | Also Cursor and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
 | Get pull requests on GitHub | Also `gh`, logged in. The repository must be private. |
 | Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 25 December 2026, on a real Ubuntu 22.04 server (x86_64), the tests of the Linux sandbox passed, and a new home went from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. Claude Code on Linux is an experiment that you turn on yourself. |
 
-**Cursor's agent program** does the work, with the pstack guide that SIA brings along. It comes from x.ai and calls itself
+**Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
 grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it. If you do not have the right one,
 `sia start` shows the line that installs it. You need no Cursor account. The program unpacks itself each time it starts,
 which is what the disk space is for.
 
-**A model service** runs AI models and lets your programs use them over the internet. The agents think with one of its
+**A model service** runs AI models and lets your programs use them over the internet. Cursor thinks with one of its
 models. Pick any service that takes requests in OpenAI's "chat completions" format; many call that "OpenAI-compatible".
 It gives you three things: a web address for programs, called the base URL, the names of its models, and an API key, which
-is a password for programs. Most charge by the token, which is a piece of a word. The key stays with the Kernel: no agent
-sees it.
+is a password for programs. Most charge by the token, which is a piece of a word. The key stays with the Kernel: Cursor
+never sees it.
 
 ## Use it on your project
 
@@ -146,7 +150,7 @@ from there. This is what they do:
 
 1. The first line tells `sia`, in this terminal, where SIA's own folder is.
 2. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
-   agents see only this text and the project.
+   stations work from this text and the project alone.
 3. `sia approve` approves it. Nothing runs before that. You can still
    [change your mind](docs/operator-guide.md#change-your-mind): `sia order drop` stops the work and closes the Order.
 4. `sia serve --until-idle` does the work, and `sia status` says how it went.
@@ -158,21 +162,21 @@ and answer its questions. To get a pull request instead, see
 
 ## Safety limits
 
-- Every agent runs in a sandbox of the operating system. It cannot read your home folder, apart from a short list of
-  paths, and it writes only in its own folders. On macOS it can reach the internet, so what an agent can read, it can
-  also send. [SECURITY.md](SECURITY.md) says what the sandbox stops and what it does not.
-- Each Run stops at the minutes that you set, each agent call at 30 minutes, and each agent program at 80 calls per Run.
+- The program that does the work runs in a sandbox of the operating system. It cannot read your home folder, apart from
+  a short list of paths, and it writes only in its own folders. On macOS it can reach the internet, so what it can read,
+  it can also send. [SECURITY.md](SECURITY.md) says what the sandbox stops and what it does not.
+- Each Run stops at the minutes that you set, each call of a program at 30 minutes, and each program at 80 calls per Run.
   With Cursor, a Run also stops at the tokens that you set, and new work waits for tomorrow once the day's are used up.
   With Claude Code you set a spend cap instead, and one call can go past it before the Kernel stops it. After 5 failed
   Runs in a row, new work waits until you run `sia unpause`.
 - Only you can loosen a limit: by editing `$SIA_HOME/kernel/config.json` yourself, or by approving a change to the
-  Kernel. Agents cannot reach that file, and nothing in an Order, a Line package or SIA's own code can change it.
-- SIA's page opens only with the link that `sia open` prints. The link is new at each start, and SIA gives it to no
-  agent.
+  Kernel. The sandbox keeps that file out of reach, and nothing in an Order, a Line package or SIA's own code can change it.
+- SIA's page opens only with the link that `sia open` prints. The link is new at each start, and SIA keeps it from the
+  AI at work.
 - On GitHub, SIA opens the pull request and stops. It merges by itself only if you set
   [`merge_projects`](docs/operator-guide.md#config).
-- Off until you turn them on in that file: picking its own work, the keeper and triage agents, which can decide for you,
-  and changes to the Kernel itself.
+- Off until you turn them on in that file: picking its own work, deciding small matters for you (the keeper and triage), and
+  changes to the Kernel itself.
 - `sia stop` stops every Run and keeps its work. `sia order hold` does that for one Order, and with `sia pause` SIA
   finishes what is in work and starts nothing new.
 
@@ -189,20 +193,20 @@ own workflow with people approving in the middle, when you want to steer or take
 should start on a schedule, or when you need Linux for more than an experiment. It does much more than SIA, and far more
 people follow it on GitHub.
 
-**SIA** is for one person who wants to hand over written requests and get back changes that a second agent and the
-project's own tests have passed, with nothing to host.
+**SIA** is for one person who wants to hand over written requests and get back changes that have passed a review and the
+project's own tests, with nothing to host.
 
 | | LoopForge | SIA |
 |---|---|---|
 | To start | [Docker and Python 3][lf-start]. A script starts a database and a web service, and you create an account | `git` and Python, and one line that installs SIA. No server to run, and no account |
-| To try it without a model | [A workflow of a script and an approval][lf-demo] | A whole request, from approval to merge, with scripted agents |
-| Agent programs | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Cursor or Claude Code. With more settings, Codex or MiniMax Code on a Mac, and OpenCode on Linux |
+| To try it without a model | [A workflow of a script and an approval][lf-demo] | A whole request, from approval to merge, with a change and a review from a script |
+| Programs that can do the work | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Cursor or Claude Code. With more settings, Codex or MiniMax Code on a Mac, and OpenCode on Linux |
 | Your own workflow | [A visual designer][lf-designer], with scripts, approvals and four built-in workflows to start from | JSON files that you write. No designer |
-| Review by a second agent | [In all four built-in workflows][lf-review], and where you add one | Always, before it delivers a change |
+| A separate review | [In all four built-in workflows][lf-review], and where you add one | Always, before it delivers a change |
 | Your tests | [An agent runs them][lf-steps] in the three built-in coding workflows. You can add [a script step][lf-script] or [a command check][lf-check], which need no agent | The Kernel runs them, before it delivers |
-| Who pushes | An agent. [In a chat][lf-chat], it does so after you allow it, which is [the default][lf-ask]. In the three built-in coding workflows, [after a person accepts the work][lf-steps] | The Kernel. Agents have no GitHub login |
+| Who pushes | An agent. [In a chat][lf-chat], it does so after you allow it, which is [the default][lf-ask]. In the three built-in coding workflows, [after a person accepts the work][lf-steps] | The Kernel. The program that does the work has no GitHub login |
 | Your approval | [At any step][lf-gate] of a workflow | Before the work starts, and on GitHub at the pull request |
-| While it works | [Steer it, pause it, take it over, or rerun it from any step][lf-steer] | Answer an agent's question, stop one Run or all of them and resume later, or drop the Order. No steering, and no rerun from a step |
+| While it works | [Steer it, pause it, take it over, or rerun it from any step][lf-steer] | Answer a question, stop one Run or all of them and resume later, or drop the Order. No steering, and no rerun from a step |
 | On a schedule | [Recurring tasks][lf-schedule] | No |
 | Sandbox | [Docker containers][lf-sandbox], or the operating system's sandbox [on a machine of your own][lf-native] | The operating system's own sandbox |
 | People | [A team][lf-team], with accounts, projects and members | One person, one computer |
@@ -259,8 +263,9 @@ it. Only if you turn on [`merge_projects`](docs/operator-guide.md#config) does S
 
 ### Where does my code go?
 
-To the model service of your agents, as when you use a coding agent by itself, and to GitHub if you connect it. SIA has no
-server of its own. On macOS an agent can reach the internet, so a misled one could send your code elsewhere.
+To your model service, as when you use a coding agent by itself, and to GitHub if you connect it. SIA has no
+server of its own. On macOS the program that does the work can reach the internet, so AI that was misled could send
+your code elsewhere.
 
 ### Which projects does it work with?
 
@@ -294,12 +299,12 @@ Run the line that installs it again. A home that has done work keeps its Kernel 
 | Give a project its own steps | [docs/build-your-own-line.md](docs/build-your-own-line.md) |
 | Know what the sandbox does and does not stop | [SECURITY.md](SECURITY.md) |
 | See the decisions the Kernel holds | [docs/adr/README.md](docs/adr/README.md) |
-| Change SIA's code, as a person or an agent | [docs/developer-guide.md](docs/developer-guide.md) and [CODING_STANDARDS.md](CODING_STANDARDS.md) |
+| Change SIA's code, yourself or with a coding agent | [docs/developer-guide.md](docs/developer-guide.md) and [CODING_STANDARDS.md](CODING_STANDARDS.md) |
 
 ## Credits and license
 
 SIA follows ideas from Lauren Tan (poteto), above all her pstack skills: rules go into structure and checks before
-prose. The Kernel loads its own pinned copy of pstack into its Cursor and Claude Code agents, and one of Matt Pocock's
+prose. The Kernel loads its own pinned copy of pstack into Cursor and Claude Code, and one of Matt Pocock's
 mattpocock-skills into Claude Code. Both keep their MIT licenses in `kernel/vendor/`. This project is not affiliated with
 or endorsed by either author.
 

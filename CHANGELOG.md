@@ -33,13 +33,27 @@ On `master` since 0.2.0:
 - A shallow clone (`git clone --depth 1`) or a partial one (`--filter=blob:none`) can be connected. Before, the first Order in
   a shallow one stopped with "Cannot fetch branch", and a partial one was not connected. If a project of yours stopped that
   way, delete SIA's copy of it (`sia project list` shows where it is), connect the folder again and run `sia resume`.
-- An Order that SIA proposes has its whole first sentence as its title. Before, the title stopped after 80 characters, often
-  in the middle of a word.
+- An Order that SIA proposes has a short title of its own and begins with the reason for it. Before, the title was the start
+  of a technical text, often cut in the middle of a word. SIA also knows work that it proposed or did before by what it
+  delivers, so another title does not bring it back.
+- The headings that SIA writes into an Order are English now: the one above its own draft, and the one above the note that you
+  add to a yes. An Order that has a Chinese one keeps it, and SIA reads both.
+- A request to change an approved Order shows the change in its place, line by line, with what goes out and what comes in. The
+  Kernel compares the texts itself. It leaves out only lines that stay, where nothing changes in their part of the Order.
+  Before, you had to look for the change in the whole new text.
+- A yes to such a change counts only for the text that you were shown. When somebody edits the Order on GitHub before you
+  answer, SIA asks you again, and shows what differs from the text that was approved and from the one that stands there now.
+  Before, the edit was lost without a word.
+- One very long line, such as thousands of underscores, no longer holds up `sia inbox` and the page.
+- SIA says when a program's own tools can write no file: in `sia status` after the third time in a row, in the Run, and to
+  itself when it looks for its next work. Cursor had this on macOS from 16 to 25 December. Its agents got by with commands,
+  so most Runs ended well, and nobody saw it until finished work was lost.
+- A Run no longer fails because its program printed a number of thousands of digits, or open brackets without an end.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.
 - The demo and the Linux sandbox's tests passed on a real Ubuntu 22.04 server. Linux stays experimental.
-- A new home starts from version 289 of SIA's own part. Before, it started from the first one. So a project's own Line
+- A new home starts from version 295 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
   newest version.
 - You can change your mind about one Order: `sia order drop` stops its work and closes it, `sia order hold` takes your yes
@@ -65,6 +79,8 @@ On `master` since 0.2.0:
 - An Order that the keeper left to you is off `sia status` and `sia inbox` once you approve it, take it back or close it on
   GitHub, and what the keeper said about a pause is off them once that pause is over. Before, both went on asking until you ran
   `sia keeper read`.
+- What SIA proposes by itself begins with the reason, and has the short title that SIA gives it. Before, the title was the first
+  sentence of a technical text, and the reason stood nowhere.
 - On macOS, Cursor's file tools work in the sandbox. Before, they refused every write, and Cursor changed each file through
   its shell.
 - Your home keeps its versions. To move one to the version a release starts from, run
