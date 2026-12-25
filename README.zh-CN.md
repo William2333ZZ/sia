@@ -4,7 +4,7 @@
 
 **把想要的改动写下来交出去，拿回来的改动已经审查过、测试过。一个编程 agent 动手写，另一个 agent 审查。合并之前，SIA 还会亲自运行你的测试。**
 
-SIA 还很年轻，目前面向 macOS。它就在你自己的 Mac 上运行，不用部署任何服务。没有你的批准，什么都不会开始。
+SIA 还很年轻。它就在你自己的电脑上运行，Mac 或 Linux 都行，不用部署任何服务。没有你的批准，什么都不会开始。Linux 支持目前还是[实验性的](#你需要准备什么)。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
@@ -18,14 +18,20 @@ SIA 还很年轻，目前面向 macOS。它就在你自己的 Mac 上运行，�
 ## 先试一下
 
 ```bash
-git clone https://github.com/William2333ZZ/sia.git
-cd sia
-bin/sia demo
+(d=$(mktemp -d) && cd "$d" && curl -fsSL https://codeload.github.com/William2333ZZ/sia/tar.gz/master | tar xz && sh sia-*/install.sh)
 ```
 
-不用注册账号，不用 Docker，也不用模型。不到半分钟就能跑完。你只需要一台 Mac，装有 `git` 和 [Python 3.10 或更新的版本](#你需要准备什么)。
+这一行只为你自己安装 SIA，不需要 `sudo`，下载量大约 2 MB。代码放在 `~/.local/share/sia`，`sia` 命令放在 `~/.local/bin`。不是它自己放的东西，它不会覆盖；做了什么，它都会告诉你。装好后打开一个新终端：
+
+```bash
+sia demo
+```
+
+不用注册账号，不用 Docker，也不用模型，只要有 `git` 和 [Python 3.10 或更新的版本](#你需要准备什么)。演示不到半分钟就能跑完。
 
 演示会在一个新的临时文件夹里建一个小项目，请你批准一条请求。接着你会看到每一步依次通过，看到合并后的改动，还有一条能把这些全部删掉的命令。如果装了 [Node.js](https://nodejs.org) 22 或更新的版本，它还会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
+
+想先读代码再运行，就把它克隆下来：`git clone --depth 1 https://github.com/William2333ZZ/sia.git`。在克隆下来的文件夹里，`sh install.sh` 安装的就是这一份，`bin/sia demo` 则什么都不用装就能跑。
 
 ## 它怎么工作
 
@@ -51,7 +57,7 @@ bin/sia demo
   <sub>一个虚构项目上的一次 Run，agent 照脚本给出固定结果。第一版改动审查者放行了，但测试没过，Kernel 把它退了回去。</sub>
 
 - **写代码的 agent 不审查自己的代码。** 审查者在另一个沙箱里运行，不能修改这份改动。在默认的 Line 里，它拿到的是做好的改动，看不到实现者的计划、笔记和提交说明（[kernel/review_copy.py](kernel/review_copy.py)）。如果是修 bug，它还会拿到实现者报告的修复前后的输出，并把那项检查重新跑一遍。
-- **agent 不能推送代码。** `sia start` 给 agent 准备的登录凭证无法访问你的 GitHub 账号。推送代码的是 Kernel，而且要先通过它自己的检查（[SECURITY.md](SECURITY.md#what-the-sandbox-stops)）。
+- **agent 不能推送代码。** 在 `sia start` 建好的环境里，没有哪个 agent 拿着能访问你 GitHub 账号的登录凭证。推送代码的是 Kernel，而且要先通过它自己的检查（[SECURITY.md](SECURITY.md#what-the-sandbox-stops)）。
 - **它会改进自己，你随时能退回去。** 提示词和步骤顺序属于 SIA 自己的那部分代码，Run 可以修改它们。这部分每出一个新版本，Kernel 都会先测试，再让它完成一次小改动，证明它还能干活，旧版本也全都留着。`sia rollback <version>` 退回的是 SIA 自己的这部分，不会动你的项目。到 2026 年 12 月 22 日，各次 Run 已经为 SIA 自己合并了 [264 个 pull request](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live)，都在 `sia-live` 分支上。你装好的 SIA，起点就是它这样自己改出来的一个版本。
 - **它能自己找下一件事做，改进的是它自己。** 队列空了，SIA 可以起草一些改进 SIA 的 Order。一开始，它只针对自己的记录里已经出现的毛病起草修复，你也可以给它定一个目标。它不会替你的项目找活。这个功能默认关闭，打开时 `parallel_attempts` 要设为 2 或更大，见[让 SIA 自己找活干](docs/operator-guide.md#let-sia-pick-its-own-work)。打开之后每条 Order 仍然由你批准，除非你把自动批准也打开（[ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)）。
 - **不用部署任何东西。** SIA 只要 Python 和一个文件夹，没有数据库，也没有要装的依赖包（[tests/test_boundaries.py](tests/test_boundaries.py)）。它的网页由这台电脑上的一个小网络服务提供，只在你打开它的时候运行。
@@ -60,25 +66,37 @@ bin/sia demo
 
 | 想做的事 | 需要 |
 |---|---|
-| 跑演示 | macOS、`git`，以及装在个人文件夹之外的 Python 3.10 或更新的版本，比如用 [Homebrew](https://brew.sh) 装的。macOS 自带的 Python 太旧。 |
+| 跑演示 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
 | 在浏览器里看 | 再加 Node.js 22 或更新的版本 |
-| 用在自己的项目上 | 再加 [Claude Code](https://claude.com/claude-code) 和 Claude 订阅，因为 Run 用的是你的订阅额度。项目得是 git 仓库，并且有一条能测试它的命令。 |
+| 用在自己的项目上 | 再加 Cursor 的 agent 程序和一个模型服务，下面有说明。项目得是 git 仓库，并且有一条能测试它的命令。请留出 6 GB 的空闲磁盘空间。 |
+| 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
 | 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。仓库必须是私有的。 |
-| 在 Linux 上运行 | 目前能用的 agent 程序是 OpenCode。Linux 支持还是[实验性的](docs/operator-guide.md#linux)：SIA 还没有在真正的 Linux 机器上跑过。 |
+| 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 25 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，Linux 沙箱的测试通过了，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。在 Linux 上用 Claude Code 是一项要你自己打开的实验。 |
+
+**Cursor 的 agent 程序**负责干活，用的是 SIA 自带的 pstack 指南。它来自 x.ai，自称 grok。cursor.com 安装的 Cursor 程序是另外一个，SIA 用不了。如果你还没装对的那个，`sia start` 会给出安装它的那一行命令。不需要 Cursor 账号。它每次启动都会把自己解压一遍，磁盘空间就是留给它的。
+
+**模型服务**运行 AI 模型，让你的程序通过网络使用它们。agent 靠其中一个模型思考。只要能接收 OpenAI 的 “chat completions” 格式的请求，哪家都行，很多服务把这叫作“兼容 OpenAI”。它会给你三样东西：一个给程序用的网址，叫 base URL；它有哪些模型，各叫什么名字；还有一个 API key，相当于给程序用的密码。多数服务按 token 收费，一个 token 就是一小段文字。密钥由 Kernel 保管，agent 看不到。
 
 ## 用在你自己的项目上
 
-还是在刚才克隆下来的文件夹里运行，把 `~/code/my-app` 换成你项目的文件夹：
+把 `~/code/my-app` 换成你项目的文件夹：
 
 ```bash
-bin/sia start ~/code/my-app
+sia start ~/code/my-app
 ```
 
-`sia start` 一次只问一个问题，动任何东西之前都会先问你。它会建一个 SIA 自己的文件夹 `~/sia-home`，在浏览器里打开 Claude 的登录页，为 agent 单独登录一次，得到专用的凭证，再把你的测试命令试跑一次。SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停就回答 `n`，它会给出一条命令，下次从停下的地方接着来。每一步的说明见[操作手册](docs/operator-guide.md#what-sia-start-does)。
+`sia start` 一次只问一个问题，动任何东西之前都会先问你：
+
+1. SIA 自己的文件夹放在哪里（不另外指定就是 `~/sia-home`），一次 Run 最多用多少分钟。
+2. 模型服务的 base URL、模型的名字和 API key。输入 API key 时屏幕上不会显示。
+3. 一次 Run 最多用多少百万 token，一天最多用多少。如果按 token 付费，真正管住账单的是每天的上限。随后 SIA 会让模型回答一个词，得到回答之后才保存这些设置。
+4. 用哪条命令测试你的项目。SIA 会试跑一次。
+
+SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停就回答 `n`，它会给出一条命令，下次从停下的地方接着来。每一步的说明见[操作手册](docs/operator-guide.md#what-sia-start-does)。
 
 最后，`sia start` 会打印出提交第一条 Order 要用的命令，里面已经填好了你的文件夹和编号，照着复制就行。它们做的事是：
 
-1. 头两行让这个终端认得 `sia` 这条命令。
+1. 第一行告诉这个终端里的 `sia`，SIA 自己的文件夹在哪里。
 2. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。agent 能看到的只有这段文字和项目本身。
 3. `sia approve` 批准它。在这之前什么都不会运行。
 4. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果。
@@ -89,7 +107,7 @@ bin/sia start ~/code/my-app
 ## 安全限制
 
 - 每个 agent 都在操作系统的沙箱里运行。除了一小份列明的路径，它读不了你的个人文件夹，也只能往自己的文件夹里写。在 macOS 上它能上网，所以它读得到的东西，也就发得出去。沙箱拦得住什么、拦不住什么，见 [SECURITY.md](SECURITY.md)。
-- 每次 Run 到了你设的时间上限或花费上限就停，每次调用 agent 最长 30 分钟，每种 agent 程序在一次 Run 里最多调用 80 次。单独一次调用可能先超过花费上限，然后才被 Kernel 停下。连续 5 次 Run 失败之后，新的活会一直等到你运行 `sia unpause`。
+- 每次 Run 到了你设的时间上限就停，每次调用 agent 最长 30 分钟，每种 agent 程序在一次 Run 里最多调用 80 次。用 Cursor 时，一次 Run 用的 token 到了你设的上限也会停；一天的 token 用完了，新的活就等到第二天。用 Claude Code 时，你设的是花费上限，单独一次调用可能先超过它，然后才被 Kernel 停下。连续 5 次 Run 失败之后，新的活会一直等到你运行 `sia unpause`。
 - 只有你能放宽限制：要么亲手改 `$SIA_HOME/kernel/config.json`，要么批准一次对 Kernel 的改动。agent 碰不到这个文件，Order、Line 包和 SIA 自己的代码里写什么都改不了它。
 - SIA 的网页只认 `sia open` 打印出来的链接。每次启动链接都会换新的，SIA 不会把它交给任何 agent。
 - 在 GitHub 上，SIA 开完 pull request 就停。只有你设置了 [`merge_projects`](docs/operator-guide.md#config)，它才会自己合并。
@@ -98,17 +116,17 @@ bin/sia start ~/code/my-app
 
 ## 该用 SIA、LoopForge，还是直接用编程 agent？
 
-**直接用编程 agent**，比如 Claude Code，适合边聊边摸索、随时纠正方向的活。它还能在编辑器里用，也支持 Linux 和 Windows。SIA 不是来取代它的：干活的还是它，SIA 管的是你不在旁边盯着时该发生的事。其中一部分你也可以自己搭，用[审查 agent](https://code.claude.com/docs/en/sub-agents)、[hooks](https://code.claude.com/docs/en/hooks) 和[给 shell 命令用的沙箱](https://code.claude.com/docs/en/sandboxing)，这个沙箱要你自己打开。
+**直接用编程 agent**，比如 Cursor 或 Claude Code，适合边聊边摸索、随时纠正方向的活。它还能在编辑器里用，也支持 Linux 和 Windows。SIA 不是来取代它的：干活的还是它，SIA 管的是你不在旁边盯着时该发生的事。在 Claude Code 里，其中一部分你也可以自己搭，用[审查 agent](https://code.claude.com/docs/en/sub-agents)、[hooks](https://code.claude.com/docs/en/hooks) 和[给 shell 命令用的沙箱](https://code.claude.com/docs/en/sandboxing)，这个沙箱要你自己打开。
 
-**[LoopForge](https://github.com/Tencent/LoopForge)** 更适合团队，也更适合这样的需要：自己画工作流，在中间安排人来审批；活做到一半时能插话纠正或者接手；让活按时间表自动开始；在 Linux 上运行。它的功能比 SIA 多得多，在 GitHub 上关注它的人也多得多。
+**[LoopForge](https://github.com/Tencent/LoopForge)** 更适合团队，也更适合这样的需要：自己画工作流，在中间安排人来审批；活做到一半时能插话纠正或者接手；让活按时间表自动开始；在 Linux 上正式使用，而不只是试试。它的功能比 SIA 多得多，在 GitHub 上关注它的人也多得多。
 
-**SIA** 适合一个人用一台 Mac：把请求写下来交出去，拿回来的改动已经过了第二个 agent 的审查和项目自己的测试，而且什么服务都不用部署。
+**SIA** 适合一个人用：把请求写下来交出去，拿回来的改动已经过了第二个 agent 的审查和项目自己的测试，而且什么服务都不用部署。
 
 | | LoopForge | SIA |
 |---|---|---|
-| 开始使用 | [Docker 和 Python 3][lf-start]。脚本会启动数据库和网络服务，你再注册一个账号 | `git` 和 Python。没有服务，也不用账号 |
+| 开始使用 | [Docker 和 Python 3][lf-start]。脚本会启动数据库和网络服务，你再注册一个账号 | `git` 和 Python，再加一行安装 SIA 的命令。不用运行服务器，也不用账号 |
 | 没有模型时能试什么 | [一条由脚本和审批组成的工作流][lf-demo] | 一条完整的请求，从批准到合并，agent 照脚本给出固定结果 |
-| 可用的 agent 程序 | [十种][lf-agents]，从 Claude Code、Codex 到 Kimi Code 和 Pi | Claude Code。多做一些设置，在 Mac 上还能用 Codex、MiniMax Code 或 Cursor，在 Linux 上能用 OpenCode |
+| 可用的 agent 程序 | [十种][lf-agents]，从 Claude Code、Codex 到 Kimi Code 和 Pi | Cursor 或 Claude Code。多做一些设置，在 Mac 上还能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode |
 | 自己的工作流 | [可视化设计器][lf-designer]，有脚本、审批和四条自带的工作流可以起步 | 自己写 JSON 文件，没有设计器 |
 | 由第二个 agent 审查 | [四条自带的工作流里都有][lf-review]，自己的工作流里也可以加 | 每次交付改动之前都有 |
 | 你的测试 | 三条自带的编程工作流里[由 agent 运行][lf-steps]。你可以加上不靠 agent 的[脚本步骤][lf-script]或[命令检查][lf-check] | 交付之前由 Kernel 运行 |
@@ -119,7 +137,7 @@ bin/sia start ~/code/my-app
 | 沙箱 | [Docker 容器][lf-sandbox]，或者[你自己机器上][lf-native]操作系统的沙箱 | 操作系统自带的沙箱 |
 | 使用的人 | [一个团队][lf-team]，有账号、项目和成员 | 一个人，一台电脑 |
 | 能连接 | [GitHub、GitLab 等 Git 平台][lf-git]，以及[企业微信、飞书和钉钉里的聊天][lf-chats] | GitHub 的 issue 和 pull request |
-| 花费 | [token 和费用报表][lf-cost] | 每次 Run 有上限，能看到订阅额度用了多少。没有报表 |
+| 花费 | [token 和费用报表][lf-cost] | 用 Cursor 时限制 token；用 Claude Code 时限制花费，还能看到订阅额度用了多少。没有报表 |
 | 自我改进 | 打开之后，根据以往的运行[改写角色的提示词和规则][lf-better]。先拿以往的运行回放验证，再由人确认，先在一部分任务上试，然后发布。可以回退 | 用 Order 修改自己的代码和提示词，要经过审查和 SIA 自己的测试。可以回退 |
 | 运行环境 | [Linux 和 macOS][lf-start] | macOS。Linux 还是实验性的 |
 
@@ -150,11 +168,11 @@ bin/sia start ~/code/my-app
 
 ### 要花多少钱？
 
-SIA 免费。Run 用的是你的 Claude 订阅，和 Claude Code 一样。用 `sia status` 能看到订阅额度用了多少。
+SIA 免费，要付钱的是模型。用 Cursor 时，你的模型服务按它自己的价格收 token 的钱。token 用得很快：有一次 Run 只做了一个很小的改动，就用了四百多万 token，其中大部分是从服务的缓存里读的，很多服务对这部分收费更低。用 Claude Code 时，Run 用的是你的 Claude 订阅，用 `sia status` 能看到额度用了多少。
 
 ### 一次 Run 要多久？
 
-以分钟计。2026 年 12 月 9 日到 22 日，修改 SIA 自己那部分的 Run 里，一半用了大约 10 分钟或更短，四分之三不超过 15 分钟，从 Run 开始算起，中途的暂停也算在内。这些改动都不大，也写得清楚，失败的 Run 没有算进来。
+以分钟计。2026 年 12 月 9 日到 22 日，修改 SIA 自己那部分的 Run 里，一半用了大约 10 分钟或更短，四分之三不超过 15 分钟，从 Run 开始算起，中途的暂停也算在内。这些改动都不大，也写得清楚，大多由 Claude Code 完成，失败的 Run 没有算进来。换一个模型可能会更久。
 
 ### 它会弄坏我的项目吗？
 
@@ -162,7 +180,7 @@ SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，�
 
 ### 我的代码会发到哪里？
 
-发给你所用 agent 背后的模型服务，和你直接用 Claude Code 时一样。如果连接了 GitHub，也会发到 GitHub。SIA 没有自己的服务器。在 macOS 上 agent 能上网，所以被误导的 agent 有可能把你的代码发到别处。
+发给你所用 agent 背后的模型服务，和你直接用编程 agent 时一样。如果连接了 GitHub，也会发到 GitHub。SIA 没有自己的服务器。在 macOS 上 agent 能上网，所以被误导的 agent 有可能把你的代码发到别处。
 
 ### 什么样的项目能用？
 
@@ -178,7 +196,7 @@ SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，�
 
 ### 怎么升级，怎么卸载？
 
-见[升级](docs/operator-guide.md#upgrade)和[卸载 SIA](docs/operator-guide.md#remove-sia)。
+把安装的那一行再运行一次，就是升级。干过活的环境会继续用原来的 Kernel，直到你运行 `sia switch-kernel`；想退回去就运行 `sia switch-kernel --back`，见[升级](docs/operator-guide.md#upgrade)。要卸载 SIA，运行 `sh ~/.local/share/sia/install.sh --remove`。它不会动你的 SIA 文件夹，见[卸载 SIA](docs/operator-guide.md#remove-sia)。
 
 ## 接下来读什么
 
@@ -193,6 +211,6 @@ SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，�
 
 ## 致谢与许可证
 
-SIA 沿用了 Lauren Tan（poteto）的思路，尤其是她的 pstack 技能：规则先落到结构和检查里，然后才写成文字。Kernel 会给每个 Claude Code agent 加载固定版本的 pstack，以及 Matt Pocock 的 mattpocock-skills。两者的 MIT 许可证都保留在 `kernel/vendor/` 里。本项目与两位作者没有隶属关系，也没有得到他们的背书。
+SIA 沿用了 Lauren Tan（poteto）的思路，尤其是她的 pstack 技能：规则先落到结构和检查里，然后才写成文字。Kernel 会给 Cursor 和 Claude Code 的 agent 加载它自带的固定版本的 pstack，给 Claude Code 再加上 Matt Pocock 的 mattpocock-skills。两者的 MIT 许可证都保留在 `kernel/vendor/` 里。本项目与两位作者没有隶属关系，也没有得到他们的背书。
 
 SIA 使用 MIT 许可证，见 [LICENSE](LICENSE)。第三方代码列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

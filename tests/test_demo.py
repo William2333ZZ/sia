@@ -31,6 +31,7 @@ from unittest import mock
 from kernel import cli, config, demo, launcher, runs, supply
 
 REPO = Path(__file__).resolve().parent.parent
+THEIR_KEY = "zz-their-" + "own-key"  # in two parts: run from an archive, the demo's home holds a copy of this file
 SIA = (sys.executable, str(REPO / "bin" / "sia"))
 # The same demo, with an implementer whose test does not pass.
 BAD = (sys.executable, "-c", f"""import sys; sys.path.insert(0, {str(REPO)!r})
@@ -69,7 +70,7 @@ class Case(unittest.TestCase):
         proxy = f"http://127.0.0.1:{self.proxy.getsockname()[1]}"
         self.env = {"PATH": f"{self.traps}:{os.environ['PATH']}", "TMPDIR": str(self.temp),
                     "HOME": str(self.theirs / "home"), "SIA_HOME": str(self.theirs / "sia"),
-                    "ANTHROPIC_API_KEY": "their-key", "GH_TOKEN": "their-key", "HTTPS_PROXY": proxy, "ALL_PROXY": proxy}
+                    "ANTHROPIC_API_KEY": THEIR_KEY, "GH_TOKEN": THEIR_KEY, "HTTPS_PROXY": proxy, "ALL_PROXY": proxy}
         self.before = tree(self.theirs)
 
     def start(self, *argv: str, entry: tuple[str, ...] = SIA) -> subprocess.Popen:
@@ -110,7 +111,7 @@ class Completes(Case):
         said = subprocess.run([sys.executable, "app.py", "--version"], cwd=root / "my-app", capture_output=True, text=True)
         self.assertEqual(said.stdout, "1.0\n")
         written = b"\n".join(tree(root).values())
-        self.assertNotIn(b"their-key", written)
+        self.assertNotIn(THEIR_KEY.encode(), written)
         self.assertNotIn(self.env["HTTPS_PROXY"].encode(), written)
         events = [json.loads(x)["event"] for x in (root / "sia-home/kernel/records/events.jsonl").read_text().splitlines()]
         self.assertLess(events.index("item_approved"), events.index("call_started"))

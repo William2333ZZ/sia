@@ -692,6 +692,25 @@ CHECKLIST = {
                  "instruction or a path?"),
         "tests": ("tests.test_kernel_approval",),
     },
+    "install.sh": {
+        "prevents": "The installer writes only the folder and the command it makes and one line of a start-up file, never over "
+                    "what it did not make, and changes nothing until the new copy has started.",
+        "asks": ("No scope can change it: the gate refuses it before this review. Is it in this change all the same? Then the "
+                 "gate is broken: fail the change.",),
+        "tests": ("tests.test_install", "tests.test_kernel_scope_all"),
+    },
+    ".gitattributes": {
+        "prevents": "What people install is the whole commit, the guard included: git leaves nothing out of the archive.",
+        "asks": ("No scope can change it: the gate refuses it before this review. Is it in this change all the same? Then the "
+                 "gate is broken: fail the change.",),
+        "tests": ("tests.test_install", "tests.test_kernel_scope_all"),
+    },
+    "kernel/archived/": {
+        "prevents": "An installed SIA, which has no git, says truly which commit it is, and whether somebody edited it.",
+        "asks": ("No scope can change it: the gate refuses it before this review. Is it in this change all the same? Then the "
+                 "gate is broken: fail the change.",),
+        "tests": ("tests.test_install", "tests.test_kernel_scope_all"),
+    },
     "docs/adr/": {
         "prevents": "The decision maker's decision records match the actual Kernel; if they were changed, the Kernel "
                     "would not follow and the text would be false.",

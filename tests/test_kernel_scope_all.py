@@ -30,7 +30,7 @@ EDITED = HOST_TEXT.replace(OLD_ENV, NEW_ENV)
 OLD_TEST = "tests/test_review_copy_ignored.py"
 WAY_BACK = ("guard/logic.py", "guard/__main__.py", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
             "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "kernel/console.py", "bin/sia",
-            "kernel/seed.json")
+            "kernel/seed.json", "install.sh", ".gitattributes", "kernel/archived/commit")
 
 
 def appended(rel: str, extra: str = "\n# one more line of notes\n") -> dict:
@@ -74,6 +74,14 @@ class GateWithScopeAll(Real):
                               ("docs/assets/new.svg", "<svg/>\n")):
                 with self.subTest(rel, text=text, **mode):
                     self.assertIn(rel, self.gate({rel: text}, **mode))
+
+    def test_no_scope_makes_git_attributes_in_any_folder(self):
+        """git reads each of them, and the deeper one wins: guard/ could go missing from what people install."""
+        for mode in ({}, {"core": True}, {"scope_all": True}):
+            for rel in ("kernel/.gitattributes", "kernel/vendor/pstack/.gitattributes", "docs/.gitattributes", "sia/.gitattributes"):
+                with self.subTest(rel, **mode):
+                    self.assertIn(rel, self.gate({rel: "* export-ignore\n"}, **mode))
+                    self.assertIn("way back", kernel_line.verdict(rel, False, kernel_line.RULES, scope_all=True))
 
     def test_what_else_still_refuses(self):
         self.assertIn("SIA's own part", self.gate({"sia/extra.py": "X = 1\n", **appended(HOST)}, scope_all=True))

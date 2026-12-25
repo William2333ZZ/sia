@@ -847,7 +847,7 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
         return landing.Parked(runs.Paused.waiting(
             f"The candidate Kernel is approved ({verdict.note}), but the guard is not in place "
             f"({guard_gap}), so it is not swapped in yet. "
-            f"Once the guard is installed and running (`python3 -m guard install --home {k.home}`, "
+            f"Once the guard is installed and running (`python3 {kernels.RUNNING_ROOT / 'guard'} install --home {k.home}`, "
             "then load the scheduled job) "
             "and the running copy is marked \"good\", it goes on by itself"))
     base = kernels.path_of(k, line["base"])

@@ -132,8 +132,12 @@ Enforced by `kernel/publish.py` and `tests/test_publish.py`.
 Kernel copies live in `<home>/kernel/kernels/`. `sia switch-kernel` rolls over when `kernels.STATE_FORMAT` is
 unchanged and drains running Runs when it changed; `--back` returns to the previous copy.
 A Kernel can change without stopping work.
+An SIA that `install.sh` put in place has no git and is replaced whole by the next install. So a home gets that Kernel as
+its own copy before it starts work, and keeps it until `sia switch-kernel`, which without a version takes the SIA
+installed now. The commit that such an SIA names is the one GitHub wrote into its archive (`kernel/archived/commit`), with
+the id of its tree: files that do not give that id were edited, and each such copy is stored as `-dirty` under an id of its own, never as the release.
 A change that an older Kernel cannot read must raise `STATE_FORMAT`.
-Enforced by `kernel/kernels.py` and `tests/test_kernel_switch.py`.
+Enforced by `kernel/kernels.py`, `tests/test_kernel_switch.py` and `tests/test_install.py`.
 
 ## ADR-0020, ADR-0021. Plan usage, not dollars; gates, not a total budget
 

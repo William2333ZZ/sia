@@ -54,7 +54,7 @@ def run(home: str | None, project: str | None, agent: str | None) -> int:
     except Stopped as e:
         code, lines = e.code, e.lines
     say("", *lines, "")
-    if any(re.search(r"(^|[\s`])sia ", line) for line in lines):
+    if doctor.sia() != "sia" and any(re.search(r"(^|[\s`])sia ", line) for line in lines):
         say(f"Where a line above says `sia`, type: {doctor.sia()}", "")
     say("What is done stays done. To go on:", f"  {guide.again()}")
     if guide.alone:
@@ -305,11 +305,11 @@ class Guide:
         number = "<the number it gave>" if desk.gh.list_issues() else desk.show(1).lstrip("#")
         copy = project_tree.local_copy(k, p.name)
         into = shlex.quote(str(self.folder)) if self.folder else "<your project folder>"
+        alias = [] if doctor.sia() == "sia" else [f"    alias sia={shlex.quote(doctor.sia())}"]
+        use = "These two lines make `sia` a command in this terminal. To keep it, add them" if alias else \
+              "This line tells `sia` in this terminal which home to use. To keep it, add it"
         say("", "6. Your first Order", f"  SIA is ready for {p.name}. The rest is yours: this command runs none of it.", "",
-            "  These two lines make `sia` a command in this terminal. To keep it, add them to your shell's start-up",
-            "  file:",
-            f"    export SIA_HOME={shlex.quote(str(self.home))}",
-            f"    alias sia={shlex.quote(doctor.sia())}", "",
+            f"  {use} to your shell's start-up", "  file:", f"    export SIA_HOME={shlex.quote(str(self.home))}", *alias, "",
             "  Write the Order in a file, order.md, in the folder where you type these commands: one thing to change,",
             "  where it is, and what counts as done. The agents see only this text. Then file it, approve it and run it:",
             f'    sia order add --project {p.name} --title "<the change in one line>" --body-file order.md',
