@@ -142,7 +142,7 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
 
 def _back(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]:
     shown, arg = desk.show(n), _arg(desk, n)
-    desk.items.hold(n)  # so that no yes from before opens it to SIA
+    desk.items.wait_for_yes(n)
     try:
         for label in (order_ops.FAILED_LABEL, order_ops.READY):
             desk.gh.remove_label(n, label)

@@ -341,11 +341,19 @@ KEEP = object()  # Items.lock got no project: keep the one recorded at the last 
 
 
 class Items:
-    """kernel/state/items.json: {number: {"approved": bool, "lock": {...} | None}}. Only the Kernel writes it.
+    """kernel/state/items.json: {number: record}. Only the Kernel writes it. The fields of a record:
 
-    Two more fields, each a time, say what the person wants of an Order (kernel/order_moves.py). "held": SIA leaves it
-    alone from then on, until they say yes again (takes_yes). "first": it goes before the others that wait; one that is
-    not approved has no place at the front."""
+    - "approved": SIA may do the Order. A yes that counts sets it (approve; set_approved for take_up). Each no and each
+      end of the Order takes it back.
+    - "lock": the text that was approved, with its versions. approve and lock write it.
+    - "source": the Run that proposed the Order (set_source).
+
+    Three more are times, and say what the person wants of the Order (kernel/order_moves.py):
+
+    - "first": it goes before the others that wait, from put_first until its Run begins or the approval ends.
+    - "held": SIA leaves it alone now, and a Run on it stops. hold writes it; let_go or a yes that counts takes it out.
+    - "no": when they last took the Order back. hold and wait_for_yes write it, and only a yes that counts takes it out,
+      so that a yes from before does not count after the hold is over either (takes_yes)."""
 
     def __init__(self, kernel_dir: Path, where: Path | None = None) -> None:
         where = where or kernel_dir / "state"  # a project's own queue is kept apart (ADR-0027)
@@ -356,8 +364,11 @@ class Items:
     def load(self) -> dict:
         data = json.loads(self.file.read_text()) if self.file.exists() else {}
         for rec in data.values():
-            if rec.get("approved"):  # a Kernel from before `held` approves without taking it out
+            if rec.get("approved"):  # a Kernel from before these two approves without taking them out
                 rec.pop("held", None)
+                rec.pop("no", None)
+            elif rec.get("held"):  # one from before `no` wrote only this
+                rec.setdefault("no", rec["held"])
         return data
 
     def stamp(self):
@@ -381,9 +392,9 @@ class Items:
 
     def takes_yes(self, n: int, said: str | None) -> bool:
         """Whether a yes to Order n counts. said: when the person gave it; None when it is not their own yes (the
-        keeper's, the triage agent's, the Kernel's). While they hold the Order, only a yes they gave since then does."""
-        held = self.get(n).get("held")
-        return not held or said is not None and datetime.fromisoformat(said) >= datetime.fromisoformat(held)
+        keeper's, the triage agent's, the Kernel's). Once they took the Order back, only a yes they gave since then does."""
+        no = self.get(n).get("no")
+        return not no or said is not None and datetime.fromisoformat(said) >= datetime.fromisoformat(no)
 
     def approve(self, n: int, title: str, body: str, reason: str, project, said: str | None) -> int | None:
         """Lock this text and approve the Order; returns the lock's version. None, and nothing is written, when the yes
@@ -392,7 +403,7 @@ class Items:
             if not self.takes_yes(n, said):
                 return None
             version = self._lock(n, title, body, reason, project)
-            self._change(n, approved=True, held=None)
+            self._change(n, approved=True, held=None, no=None)
             return version
 
     def _lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
@@ -424,7 +435,7 @@ class Items:
         self._write(data)
 
     def set_approved(self, n: int, approved: bool) -> None:
-        self._set(n, approved=approved, **{"held" if approved else "first": None})
+        self._set(n, approved=approved, **({"held": None, "no": None} if approved else {"first": None}))
 
     def set_source(self, n: int, attempt_id: str) -> None:
         """Record which Run proposed this Order (#100): it is not dispatched before that Run ends."""
@@ -432,10 +443,15 @@ class Items:
 
     def hold(self, n: int) -> None:
         """The person has SIA leave Order n alone. One write, so whoever sees that the approval is gone sees who took it."""
-        self._set(n, approved=False, first=None, held=exactly_now())
+        at = exactly_now()
+        self._set(n, approved=False, first=None, held=at, no=at)
+
+    def wait_for_yes(self, n: int) -> None:
+        """The person has Order n open again: nothing is held, and no yes from before counts."""
+        self._set(n, approved=False, first=None, held=None, no=exactly_now())
 
     def let_go(self, n: int) -> None:
-        """Nothing is left to hold: the Order is closed, or its Run is over."""
+        """Nothing is left to hold: the Order is closed, or its Run is over. The person's no stands."""
         self._set(n, held=None)
 
     def held(self, n: int) -> bool:
@@ -503,7 +519,7 @@ class ItemChanged(ConfigError):
 
 
 class TakenBack(ConfigError):
-    """The person holds this Order, and the yes is not one they gave since (Items.takes_yes): no lock."""
+    """The person took this Order back, and the yes is not one they gave since (Items.takes_yes): no lock."""
 
 
 def taken_back(desk: Desk, n: int) -> str:

@@ -1268,11 +1268,11 @@ def _draft_answered(k, desk, a: dict, r: dict, dm, closed: set[int]) -> bool:
 
 def _moved_on(desk, n: int, issue: dict | None, item: dict, since: bool, by_keeper: bool) -> str:
     """What happened to Order #n that carrying this answer out would override; "" when nothing did."""
+    problem = order_ops.order_problem(desk, n, issue)
     if item["approved"] and not desk.items.takes_yes(n, None if by_keeper else item["answered_at"]):
-        return desks.taken_back(desk, n) + "."
+        return problem or desks.taken_back(desk, n) + "."
     if since:
         return f"#{n} was approved itself meanwhile. {_by_hand(n, item['approved'])}"
-    problem = order_ops.order_problem(desk, n, issue)
     if problem and item["approved"]:
         return problem
     if issue is None or issue["state"] != "open" or by_keeper:  # the keeper's fingerprint covers the labels that matter to it

@@ -130,7 +130,7 @@ class Table(Case):
             n = at[self.DROPPED]
             self.assertIn(f"waits for your yes: `sia approve {n}`", self.order("back", n))
             self.assertEqual((gh.get_issue(n)["state"], self.record(n)["approved"]), ("open", False))
-            self.assertIn("held", self.record(n), "no yes from before counts")
+            self.assertNotIn(f"#{n} (", self.said("status"), "it waits for a yes, and is not held")
         self.said("approve", str(at[self.LINE]))
         for place in (self.OPEN, self.LINE, self.STOPPED, self.FAILED):
             with self.subTest(move="drop", place=place):
@@ -341,6 +341,39 @@ class LaterWord(Case):
         self.said("approve", "1")
         self.assertTrue(self.record(1)["approved"])
 
+    def test_a_yes_that_is_not_theirs_does_not_count_when_the_dispatcher_looked_during_back(self):
+        """What it cleared then was the hold of an Order that it saw closed."""
+        self.home.setup({1: writes(1)}, parallel=2)
+        self.home.gh.create_issue("Order", "Acceptance: done.")
+        self.order("drop", 1)
+        k, reopen = Kernel(self.home.path), FakeGitHub.reopen
+
+        def looked_first(gh, n):
+            order_queue.take_next(desks.sia(Kernel(self.home.path)))
+            return reopen(gh, n)
+        with mock.patch.object(FakeGitHub, "reopen", looked_first):
+            self.assertEqual(order_moves.command(k, "back", 1)[0], 0)
+        with self.assertRaises(desks.TakenBack):
+            order_ops.approve_and_lock(desks.sia(k), 1, "approved by the keeper", None)
+        self.serve()
+        self.assertEqual(self.home.attempts(), [])
+        self.said("approve", "1")
+        self.serve()
+        self.assertEqual(self.ended(1), ("closed", "completed"))
+
+    def test_the_word_a_kernel_from_before_no_wrote_outlives_the_hold_too(self):
+        self.home.setup({}, parallel=2)
+        self.home.gh.create_issue("Order", "Acceptance: done.")
+        before = exactly_now()
+        (self.home.kernel / "state" / "items.json").write_text(json.dumps({"1": {"approved": False, "lock": None, "held": exactly_now()}}))
+        self.assertIn("You hold: #1", self.said("status"))
+        self.home.gh.close(1, "by hand")
+        self.serve()
+        self.assertNotIn("You hold", self.said("status"))
+        self.home.gh.reopen(1)
+        with self.assertRaises(desks.TakenBack):
+            order_ops.approve_and_lock(desks.sia(Kernel(self.home.path)), 1, "a yes", None, said=before)
+
     def test_a_kernel_from_before_hold_leaves_the_word_beside_its_approval(self):
         self.home.setup({1: writes(1)}, parallel=2)
         self.approve(1)
@@ -403,6 +436,21 @@ class AnsweredInTheInbox(test_picking.Case):
                 self.assertEqual(self.home.gh.get_issue(1)["state_reason"], "completed")
 
 
+    def test_a_dropped_order_that_is_opened_again_by_hand_waits_for_a_new_yes(self):
+        self.home.setup_picking(test_picking.picker(test_picking.order("give hello a --name option")), {"max_empty_rounds": 1},
+                                decision=CLI, implementers={1: writes(1)})
+        self.serve()
+        self.assertEqual(self.home.sia("accept", "1").returncode, 0)
+        self.assertEqual(order_moves.command(Kernel(self.home.path), "drop", 1)[0], 0)
+        self.home.gh.reopen(1)
+        self.serve()
+        self.serve()
+        self.assertEqual([a["id"] for a in self.home.attempts() if a.get("item")], [])
+        self.assertEqual(self.home.sia("approve", "1").returncode, 0)
+        self.serve()
+        self.assertEqual(self.home.gh.get_issue(1)["state_reason"], "completed")
+
+
 class TheKeeper(test_keeper.OrderMixin, test_picking.Case):
     def test_it_leaves_an_order_alone_that_the_person_holds(self):
         yes = test_keeper.verdict(1, "approve", "small", evidence=("Give hello a --name option",))
@@ -413,6 +461,16 @@ class TheKeeper(test_keeper.OrderMixin, test_picking.Case):
         self.assertEqual(self.waiting(), [])
         self.serve()
         self.assertEqual((self.home.attempts(), self.verdicts()), ([], []))
+
+    def test_it_leaves_an_order_alone_that_the_person_brought_back(self):
+        """Picking's item still asks about it: SIA did not run while the Order was closed."""
+        self.home.setup_picking(test_picking.picker(test_picking.order("give hello a --name option")), {"max_empty_rounds": 1}, decision=CLI)
+        self.serve()
+        self.keep("on", orders="act")
+        self.assertEqual([o.number for o in self.waiting()], [1])
+        self.home.gh.close(1, "by hand")
+        self.sia_ok("order", "back", "1")
+        self.assertEqual((len(self.home.inbox()), self.waiting()), (1, []))
 
     def test_a_hold_that_comes_while_it_judges(self):
         [n] = self.placed(("Give hello a --name option", "Acceptance: with a name it prints hello and the name."), orders="act")

@@ -29,8 +29,8 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
     is always the copy that was screened.
     screened: the same kind of fingerprint, for the copy the inbox item showed or the triage agent read; also allowed
     on an Order with a project label (a changed label locks nothing either).
-    said: when the person said this yes; None when it is not their own. On an Order they hold, only a yes they gave
-    since counts: with any other raise TakenBack and lock nothing."""
+    said: when the person said this yes; None when it is not their own. On an Order they took back, only a yes they
+    gave since counts: with any other raise TakenBack and lock nothing."""
     k, gh = desk.k, desk.gh
     issue = gh.get_issue(n)
     why_not = desk.why_not_writable() or desks.wrong_queue(desk, issue)

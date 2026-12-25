@@ -1444,7 +1444,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
     for issue in sorted(issues, key=lambda i: i["number"]):
         n = issue["number"]
         rec = approvals.get(str(n))
-        if issue["state"] != "open" or str(n) in decided or (rec or {}).get("held"):
+        if issue["state"] != "open" or str(n) in decided or (rec or {}).get("no"):
             continue
         item = drafts.get(n)
         if item is None and (set(issue.get("labels") or ()) & set(RUN_MADE) or n in filed or rec is not None):
@@ -1759,7 +1759,7 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
     if issue is None or issue["state"] != "open":
         return verdict, why or "It is already closed; the Kernel did not touch it", "skipped"
     rec = desk.items.get(n)
-    if rec.get("held") or o.item is None and (rec.get("approved") or rec.get("lock")):
+    if rec.get("no") or o.item is None and (rec.get("approved") or rec.get("lock")):
         return verdict, why or "Someone decided on it while it was judged; the Kernel did not touch it", "skipped"
     item = None
     if o.item is not None:
