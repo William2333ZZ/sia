@@ -25,8 +25,9 @@ On `master` since 0.2.0:
   the one this SIA was made for, and runs it on this computer only. The page answers only who has the link it prints,
   which is new at each start. It needs Node.js 22 or newer.
 - `sia demo` offers to show its result there, and `sia start` names the command.
-- One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. Run it again to
-  update, then `sia switch-kernel`, which now needs no version, moves a home to the SIA that is installed.
+- One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
+  SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
+  version, moves a home to the SIA that is installed.
 - The demo and the Linux sandbox's tests passed on a real Ubuntu 22.04 server. Linux stays experimental.
 - A new home starts from version 289 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the

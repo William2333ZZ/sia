@@ -186,6 +186,22 @@ class FromNothing(Case):
         self.assertEqual(said.stdout, "1.0\n", ran.stdout)
         self.assertTrue((self.app / "theirs.txt").is_file())
 
+    def test_where_sia_is_installed_the_commands_start_with_that_word_and_need_no_alias(self):
+        for name, target in (("sia", REPO / "bin/sia"), ("python3", sys.executable)):  # install.sh makes such a link
+            (self.program.parent / name).symlink_to(target)
+        self.env["PATH"] = f"{self.program.parent}{os.pathsep}{self.env['PATH']}"
+        code, out = self.start(answers=self.answered(*QUESTIONS))
+        self.assertEqual(code, runs.EXIT_OK, out)
+        commands = [x.strip() for x in out.split("6. Your first Order")[1].splitlines() if x.startswith("    ")]
+        self.assertEqual([x.split()[0] for x in commands], ["export", "sia", "sia", "sia", "git", "sia"], out)
+        self.assertIn("This line tells `sia`", out)
+        key, = (self.home / "kernel/credentials").iterdir()
+        key.write_text("zz-a-key-from-last-year\n")
+        code, out = self.start()
+        self.assertEqual(code, runs.EXIT_FAILED, out)
+        self.assertRegex(out, r"To go on:\n  sia --home .* start\n")
+        self.assertNotIn("Where a line above says", out)
+
     def test_an_answer_that_cannot_work_is_asked_again_with_the_reason(self):
         (self.person / "notes").mkdir()
         (self.person / "notes" / "a.txt").write_text("theirs")

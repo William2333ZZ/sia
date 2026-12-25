@@ -202,6 +202,13 @@ class Install(Case):
                 self.assertEqual(r.stdout.strip().splitlines()[-1:], [str(self.command)], r.stderr)
                 self.assertEqual(self.sh(f"sh '{self.app}/install.sh' --remove")[0], 0)
 
+    def test_the_commands_it_prints_start_with_that_word_once_the_terminal_knows_it(self):
+        self.assertEqual(self.install(self.old_archive)[0], 0)
+        for path, start in ((self.env["PATH"], f"python3 {shlex.quote(str(self.app / 'bin' / 'sia'))} start"),
+                            (f"{self.command.parent}:{self.env['PATH']}", "sia start")):
+            out = self.sh(f"python3 '{self.command}' --home /no/home/there open", PATH=path)[1]
+            self.assertIn(f"make one with `{start}`", out)
+
     def test_the_command_does_not_stay_on_a_path_that_other_programs_need(self):
         self.install(self.old_archive)
         (self.command.parent / "claude").write_text("")

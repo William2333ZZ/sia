@@ -199,6 +199,31 @@ class PrintedCommands(Case):
             self.assertEqual(shlex.split(doctor.sia(self.home, "start"))[1:],
                              [str(clone / "bin" / "sia"), "--home", str(self.home), "start"])
 
+    def test_they_say_sia_only_where_that_word_starts_this_very_sia_with_this_python(self):
+        path = self.d / "bin"
+        path.mkdir()
+        python, command, other = path / "python3", path / "sia", self.d / "other"
+        python.symlink_to(sys.executable)
+        command.symlink_to(kernels.entry())
+        other.write_text("#!/bin/sh\n")
+        other.chmod(0o755)
+
+        def says() -> list[str]:
+            with mock.patch.dict(os.environ, PATH=str(path)):
+                return shlex.split(doctor.sia(self.home, "start"))
+        rest = ["--home", str(self.home), "start"]
+        self.assertEqual(says(), ["sia", *rest])
+        python.unlink()
+        python.symlink_to(other)
+        self.assertEqual(says(), [sys.executable, str(kernels.entry()), *rest], "`sia` would start with another Python")
+        python.unlink()
+        python.symlink_to(sys.executable)
+        command.unlink()
+        command.symlink_to(other)
+        self.assertEqual(says(), ["python3", str(kernels.entry()), *rest], "`sia` is another program")
+        command.unlink()
+        self.assertEqual(says(), ["python3", str(kernels.entry()), *rest])
+
 
 class Doctor(Case):
     def make(self, **changes) -> None:

@@ -41,10 +41,14 @@ class Check:
 
 
 def sia(home: Path | None = None, *words: str) -> str:
-    """The command line that runs this SIA (on that home, with those words), quoted to paste into a shell. It says
-    `python3` when that is the Python running now, else that Python's own path."""
-    return shlex.join(["python3" if is_python3() else sys.executable, str(kernels.entry()), *(["--home", str(home)] if home else []),
-                       *words])
+    """The command line that runs this SIA (on that home, with those words), quoted to paste into a shell. It says `sia`
+    where that word starts this very SIA, as after install.sh. Else it names the file, with `python3` when that is the
+    Python running now, or that Python's own path."""
+    entry, named = str(kernels.entry()), shutil.which("sia")
+    start = ["python3" if is_python3() else sys.executable, entry]
+    if is_python3() and named and os.path.realpath(named) == os.path.realpath(entry):  # its first line asks for python3
+        start = ["sia"]
+    return shlex.join([*start, *(["--home", str(home)] if home else []), *words])
 
 
 def is_python3() -> bool:
