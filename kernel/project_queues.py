@@ -180,7 +180,9 @@ class Queues:
         since = desk.items.latest_first() if desk else 0.0
         if since and desk.name in self._looking and self._awaited.get(desk.name) != since:
             self._awaited[desk.name] = since
-            self._looking[desk.name].thread.join(FIRST_SECONDS)
+            thread, deadline = self._looking[desk.name].thread, time.monotonic() + FIRST_SECONDS
+            while thread.is_alive() and time.monotonic() < deadline and not self.k.stop_requested():
+                thread.join(0.2)
 
     def _fresh(self, desk: desks.Desk) -> bool:
         return time.monotonic() - self._found.get(desk.name, (-1e9, None))[0] < FRESH_SECONDS

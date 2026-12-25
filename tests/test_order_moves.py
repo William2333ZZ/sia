@@ -556,6 +556,22 @@ class First(Case):
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertEqual(self.picked(), ["front#1", "#1"])
 
+    def test_stop_while_sia_waits_for_the_first_order(self):
+        self.own({1: writes(1)}, parallel=2)
+        self.item("Order of SIA's")
+        self.front_item("one")
+        self.order("first", "front#1")
+        slow = ("import sys, time; sys.path.insert(0, sys.argv[1])\nfrom pathlib import Path\nfrom kernel import github_channel, parallel\n"
+                "from kernel.supervisor import Kernel\nreal = github_channel.FakeGitHub.list_issues\n"
+                "def slowly(self, *a):\n    if 'projects' in self.store.parts: Path(sys.argv[2], 'asked').touch(); time.sleep(60)\n"
+                "    return real(self, *a)\n"
+                "github_channel.FakeGitHub.list_issues = slowly\nparallel.serve(Kernel(sys.argv[2]))")
+        p = subprocess.Popen([sys.executable, "-c", slow, str(test_queues.REPO), str(self.home.path)], cwd=test_queues.REPO)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait()))
+        self.home.wait_for((self.home.path / "asked").exists)
+        self.assertIn("SIA has stopped", self.said("stop"))
+        self.assertEqual(self.home.attempts(), [], "nothing began after the stop")
+
     def test_put_first_while_sia_runs(self):
         self.home.setup({1: writes(1, sleep=4), 2: writes(2, sleep=4), 3: writes(3), 4: writes(4)}, parallel=2)
         self.approve(4)
