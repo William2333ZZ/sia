@@ -386,10 +386,11 @@ def resume_problem(a: dict, verdict: resuming.Verdict | None, taken=(), halted: 
     return verdict.why
 
 
-def _facts(k, busy=()) -> dict:
+def _facts(k, busy=(), attempts: list[dict] | None = None) -> dict:
+    """attempts: every Run, unless the caller has the ones it needs."""
     dm = _dm(k)
     items = dm.open_items() if dm is not None else []
-    attempts = k.runs.all()
+    attempts = k.runs.all() if attempts is None else attempts
     asked = {i.get("attempt") for i in items}
     return {"attempts": attempts, "items": items, "asked": asked, "verdicts": resuming.verdicts(k, attempts, asked),
             "taken": {*busy, *resuming.requested(k)}, "halted": resuming.guard_halted(k)}
@@ -397,8 +398,8 @@ def _facts(k, busy=()) -> dict:
 
 def look(k, cfg, busy=(), facts: dict | None = None, orders=()) -> Look:
     """orders: numbers of the Orders waiting for approval (computed by waiting_orders, which reads GitHub; the caller fetches them)."""
-    f = facts or _facts(k, busy)
-    paused = gates.failure_streak(k, cfg.pause_after_failures, f["attempts"])
+    f = facts or _facts(k, busy, k.runs.current())  # only a paused Run is resumable
+    paused = gates.failure_streak(k, cfg.pause_after_failures, facts and facts["attempts"])
     resumable = tuple(a["id"] for a in f["attempts"] if a["id"] in f["verdicts"]
                       and not resume_problem(a, f["verdicts"][a["id"]], f["taken"], f["halted"]))
     return Look(paused, resumable, tuple(orders))
@@ -724,7 +725,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
             _update(self.k, change)
 
     k = Kernel(Path(home))
-    k.runs = RoundRuns(k, k.runs.interrupted, k.runs.ended)
+    k.runs = RoundRuns(k, k.runs.interrupted, k.runs.ended, k.runs.seated)
     k.worker = True  # the dispatcher clears the stop switch; this only reads it
     k.catch_stop_signals()
     with filelock.hold(_state_file(k).with_suffix(".lock")):  # wait for the dispatcher to record this round

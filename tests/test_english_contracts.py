@@ -52,7 +52,7 @@ class StoppedByAPerson(unittest.TestCase):
     def store(self, tmp: Path, *, service: bool):
         k = SimpleNamespace(kernel_dir=tmp, state_dir=tmp / "state", stopped_by_service=lambda: service,
                             record=SimpleNamespace(event=lambda *a, **kw: None, write_summary=lambda *a: None))
-        return runs.RunStore(k, lambda a: None, lambda k, a: None)
+        return runs.RunStore(k, lambda a: None, lambda k, a: None, lambda a: False)
 
     def test_a_persons_stop_is_written_with_its_kind_over_any_left_from_before(self):
         for left in (None, "service", "crash", "github", "plan"):

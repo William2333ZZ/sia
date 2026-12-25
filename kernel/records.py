@@ -157,10 +157,12 @@ class Follower:
     def __init__(self, file: Path) -> None:
         self.file, self._lock = file, threading.Lock()  # projects' queues are read on threads of their own
         self._marks = tuple(f'"{kind}"'.encode() for kind in self.KINDS)
+        self.changes = 0  # another number than before once there is something new to know
         self._start_over()
 
     def _start_over(self) -> None:
         self._end, self._last = 0, b""  # where the last whole line ends, and that line
+        self.changes += 1
         self.forget()
 
     def forget(self) -> None:
@@ -195,6 +197,7 @@ class Follower:
                     except ValueError:
                         continue
                     if isinstance(e, dict) and e.get("event") in self.KINDS:
+                        self.changes += 1
                         self.take(e)
             return self
 

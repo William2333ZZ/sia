@@ -251,7 +251,11 @@ def gate(k, attempts: list[dict] | None = None) -> gates.Gate | None:
         return gates.Gate(KIND, "picking-config", problem.rstrip("。"), "It resumes by itself once the Kernel config is fixed", None, "picking its own work")
     if not s.enabled:
         return None
-    kind, why = halt_reason(k, s, k.runs.all() if attempts is None else attempts)
+    if attempts is None:  # the dispatcher's every round
+        rests_on = s, gates.cleared_at(k, KIND), follow(k, gates.Ended).changes
+        kind, why = k.runs.kept("picking.gate", rests_on, lambda: halt_reason(k, s, k.runs.all()))
+    else:
+        kind, why = halt_reason(k, s, attempts)
     if not kind:
         return None
     return gates.Gate(KIND, kind, why, "Read why, then let it pick again with `sia unpause`", None, "picking its own work")
@@ -265,6 +269,12 @@ def waiting_for_a_person(k) -> bool:
 
 # ====================================================================== when to start a picking Run
 
+def _picked_fail(k, s: Settings) -> bool:
+    """Whether picked Orders failing holds picking back, whatever its empty rounds."""
+    attempts = k.runs.all()
+    return bool(halt_reason(k, Settings(**{**vars(s), "max_empty_rounds": len(attempts) + 1}), attempts)[0])
+
+
 def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dict | None:
     """The dispatcher asks when "a slot is free and nothing can be dispatched this round": if it is time to pick, build
     one picking Run and hand it back (the dispatcher starts its supervisor).
@@ -273,10 +283,11 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     s, _ = settings(k.config.raw())
     if not s.enabled:
         return None
-    attempts = k.runs.all()
-    if waits_on(k, attempts):
+    past = k.runs.kept("picking.past", None, lambda: _past(k.runs.all()))
+    recent = k.runs.current(also=past.latest)
+    if waits_on(k, recent):
         return None  # no new round until they all end; then one starts by itself
-    held = gate(k, attempts)
+    held = gate(k)
     if held is not None and held.kind != "picking-empty":
         return None  # stopped, waiting for a person: the dispatch gate tells the decision maker and writes `sia status` (kernel/gates.py)
     try:
@@ -286,8 +297,8 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     approvals = desk.items.load()
     inputs = _inputs(k, issues, approvals)
     if held is not None:
-        changed = _changed(k, s, _rounds(attempts)[-1], inputs)
-        if not changed or halt_reason(k, Settings(**{**vars(s), "max_empty_rounds": len(attempts) + 1}), attempts)[0]:
+        changed = _changed(k, s, _rounds(recent)[-1], inputs)
+        if not changed or _picked_fail(k, s):
             return None  # picking would see what its last round saw, or picked Orders failing hold it too: it waits for a person
         k.record.event("dispatch_unpaused", None, program=KIND, by="picking-inputs", changed=changed)  # before gates.clear: see there
         gates.clear(k, [KIND])
@@ -296,10 +307,11 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     if any(not elsewhere((rec.get("lock") or {}).get("project")) for rec in queued):
         return None  # real approved Orders are queued (blocked ones too): do them first
     open_now = {i["number"] for i in issues if i["state"] == "open"}
-    unfinished = sorted(n for n in _picked(attempts) if n in open_now)
+    unfinished = sorted(past.picked & open_now)
     _note_open(k, unfinished)
     if len(unfinished) >= s.max_open_items:
         return None  # so many picked Orders are unfinished (waiting for approval, queued, in work): wait; it resumes when the number drops; not a gate
+    attempts = k.runs.all()
     a = landing.start(k, REQUEST, cfg)
     a["kind"] = KIND
     a["picking"] = {"inputs": inputs}
@@ -309,6 +321,19 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
     k.runs.save(a)
     k.record.event("picking_started", a["id"], open_items=sum(1 for i in issues if i["state"] == "open"))
     return a
+
+
+@dataclass(frozen=True)
+class _Past:
+    """What starting a round goes by in the rounds that are over."""
+    latest: frozenset[str]  # the ids of the latest round and of the latest that ended with a result
+    picked: frozenset[int]  # the Orders all rounds filed
+
+
+def _past(attempts: list[dict]) -> _Past:
+    rounds = _rounds(attempts)
+    ended = [a for a in rounds if runs.is_succeeded(a) or runs.is_failed(a)]
+    return _Past(frozenset(a["id"] for a in (*rounds[-1:], *ended[-1:])), frozenset(_picked(attempts)))
 
 
 # What lifts an empty-round pause by itself (#895): (what changed, the input that shows it, 1: more there than the last
@@ -1184,18 +1209,24 @@ def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str, read: str | N
                     not_planned=True)
 
 
+def _unanswered(a: dict) -> tuple[list[dict], list[dict]]:
+    """What this round asked the decision maker and nobody carried out yet: (its drafts, the Orders it said were done)."""
+    if not _asked(a):
+        return [], []
+    return ([r for r in _results(a) if r.get("outcome") == "waiting" and r.get("key")],
+            [r for r in a["picking"].get(DONE_BY) or [] if r.get("outcome") == "asked"])
+
+
 def catch_up(k, desk, dm) -> int:
     """The dispatcher asks every round: drafts an earlier picking left in the decision maker's inbox, if answered, are
     carried out (approved ones locked and dispatched; rejected ones closed). The picking Run is over, however it ended
     (_asked); this only changes that draft's outcome in its record, saved draft by draft. An answer that fails is
     reported once and tried again, and holds up neither the others nor the dispatcher. Returns how many records changed."""
     done, closed = 0, _closed_orders(k, dm)
-    for a in _rounds(k.runs.all()):
-        if not _asked(a):
-            continue
-        waiting = [(partial(_draft_answered, closed=closed), r) for r in _results(a) if r.get("outcome") == "waiting" and r.get("key")]
-        # Orders picking said were done and passed to the decision maker
-        waiting += [(_answered, r) for r in a["picking"].get(DONE_BY) or [] if r.get("outcome") == "asked"]
+    asking = k.runs.kept("picking.asking", None, lambda: [a["id"] for a in _rounds(k.runs.all()) if any(_unanswered(a))])
+    for a in map(k.runs.get, asking):
+        drafts, done_by = _unanswered(a)
+        waiting = [(partial(_draft_answered, closed=closed), r) for r in drafts] + [(_answered, r) for r in done_by]
         for carry_out, r in waiting:
             try:
                 changed = carry_out(k, desk, a, r, dm)

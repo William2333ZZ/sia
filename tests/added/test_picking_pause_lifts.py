@@ -35,7 +35,9 @@ class Looks(unittest.TestCase):
         self.cfg = {"picking": {"enabled": True, "goal_repo": "owner/goal"}}
         self.gh, self.goal = Channel(), Channel()
         self.k = SimpleNamespace(kernel_dir=self.dir, config=SimpleNamespace(raw=lambda: self.cfg),
-                                 runs=SimpleNamespace(all=lambda: self.runs, save=lambda a: None),
+                                 runs=SimpleNamespace(all=lambda: self.runs, save=lambda a: None,
+                                                      current=lambda also: self.runs,
+                                                      kept=lambda what, rests_on, work_out: work_out()),
                                  record=records.Record(self.dir))
         self.desk = SimpleNamespace(gh=self.gh, items=SimpleNamespace(load=lambda: self.approvals))
         for target, name, stand_in in ((picking.landing, "start", self.start),

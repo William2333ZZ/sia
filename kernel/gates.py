@@ -141,8 +141,11 @@ def _gone(k, a: dict) -> dict | None:
 def failure_streak(k, n: int, attempts: list[dict] | None = None, unserved: bool = True) -> dict[str, list[int]]:
     """{program: numbers of the Runs that failed in a row}, listing only programs whose last n counted Runs all failed
     or, with unserved, are paused because their model service was not there; or one of those since the last success
-    because its model is gone. A Run counts by the last of these it recorded."""
-    attempts = k.runs.all() if attempts is None else attempts
+    because its model is gone. A Run counts by the last of these it recorded. attempts: every Run, when the caller has
+    them; without, they are read only when a record changed."""
+    if attempts is None:
+        return k.runs.kept(("failure_streak", n, unserved), (follow(k, Ended).changes, k.config.raw()),
+                           lambda: failure_streak(k, n, k.runs.all(), unserved))
     by_id = {a["id"]: a for a in attempts}
     log = follow(k, Ended)
     runs: dict[str, dict[str, tuple[bool, int]]] = {}
@@ -289,7 +292,17 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
         out[program] = Gate(program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
                             f"It reopens by itself at about {_when(until)}, and work that stopped for it carries on then", until)
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
-    attempts = k.runs.all()
+    rests_on = follow(k, Ended).changes, k.config.raw()
+    for program, g in k.runs.kept(("failures", n), rests_on, lambda: _failures(k, n)).items():
+        out.setdefault(program, g)
+    if picking_gate is not None:
+        out[picking_gate.program] = picking_gate
+    return out
+
+
+def _failures(k, n: int) -> dict[str, Gate]:
+    """{program: its gate}, for the programs whose Runs failed in a row."""
+    out, attempts = {}, k.runs.all()
     failing = failure_streak(k, n, attempts)
     without_outages = failure_streak(k, n, attempts, unserved=False) if failing else {}
     for program, numbers in failing.items():
@@ -300,9 +313,7 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
             why = f"the model {gone['model']} is not there, as its endpoint itself answered (Run {numbers[-1]})"
             recover = (f"{gone['fix']}, and it reopens by itself. If the endpoint offers this model again, run `sia resume "
                        f"{numbers[-1]}`, and `sia unpause` to reopen it before that Run is done")
-        out.setdefault(program, Gate(program, "failures", why, recover, None, outage=program not in without_outages))
-    if picking_gate is not None:
-        out[picking_gate.program] = picking_gate
+        out[program] = Gate(program, "failures", why, recover, None, outage=program not in without_outages)
     return out
 
 

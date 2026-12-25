@@ -1,7 +1,9 @@
-"""What a round of the dispatcher reads while nothing happens: no event a second time, however many a home holds. And
-what it must notice all the same, because supervisors, `sia resume`, `sia order` and the keeper write the same files.
+"""What a round of the dispatcher reads while nothing happens: no Run that is over, and no event a second time, however
+many a home holds. And what it must notice all the same, because supervisors, `sia resume`, `sia order` and the keeper
+write the same files.
 
-A second Kernel handle on the same home stands for another process.
+A second Kernel handle on the same home stands for another process. `put_away` makes the files of Runs that are over
+unreadable: whoever opens one again fails.
 
 Rerun with one command: python3 -m unittest tests.test_idle_round -v
 """
@@ -9,8 +11,11 @@ Rerun with one command: python3 -m unittest tests.test_idle_round -v
 from __future__ import annotations
 
 import json
+import os
+import time
+from unittest import mock
 
-from kernel import filelock, gates, keeper, runs
+from kernel import desks, dispatch, filelock, gates, keeper, parallel, runs, seats, workflow_host
 from kernel.supervisor import Kernel
 from tests.test_parallel import Case as ParallelCase
 
@@ -22,12 +27,90 @@ class Case(ParallelCase):
         super().setUp()
         self.home.setup({}, parallel=2)
         self.k, self.other = Kernel(self.home.path), Kernel(self.home.path)
+        self.folder = self.k.state_dir
+        self.addCleanup(lambda: [f.chmod(0o600) for f in self.folder.glob("*.json")])
 
     def run_ends(self, ending: runs.Paused | runs.Finished = runs.Finished.failed("error")) -> dict:
         a = self.other.runs.create("something")
         a["programs"] = FAKE
         self.other.runs.end_segment(a, ending)
         return a
+
+    def put_away(self) -> None:
+        self.doing()
+        for f in self.folder.glob("*.json"):
+            if not runs.unfinished(json.loads(f.read_text())):
+                f.chmod(0)
+
+    def doing(self, live=()) -> list[str]:
+        return [a["id"] for a in dispatch.doing(self.k, live)]
+
+
+class Runs(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        for _ in range(3):
+            self.run_ends()
+
+    def test_a_round_with_nothing_to_do_opens_no_run_that_is_over(self):
+        cfg, _ = self.k.config.startable(self.k)
+        pool = parallel.Pool.open(self.k, cfg, desks.sia(self.k), workflow_host.decision_maker(self.k), [], resident=True)
+        with mock.patch.object(parallel, "POLL_SECONDS", 0.01):
+            for _ in range(2):  # the first one records what it found: an event, which the next one reads
+                pool.next_look = 0.0  # it looks for new work too
+                pool.tick()
+            seen = keeper.look(self.k, cfg)
+            self.put_away()
+            pool.next_look = 0.0
+            pool.tick()
+            pool.tick()
+            self.assertEqual(keeper.look(self.k, cfg), seen)
+
+    def test_what_another_process_does_to_a_run_shows_in_the_next_look(self):
+        a = self.run_ends(runs.Paused.waiting("asks"))
+        self.put_away()
+        self.assertEqual(self.doing(), ["a-0004"])
+        self.other.runs.save({**a, "status": "succeeded"})
+        self.assertEqual(self.doing(), [])
+        self.other.runs.save(a)
+        self.other.runs.save({**a, "id": "a-0005", "number": 5})
+        self.assertEqual(self.doing(), ["a-0004", "a-0005"])
+        (self.folder / "a-0004.json").unlink()
+        self.assertEqual(self.doing(), ["a-0005"])
+
+    def test_a_change_shows_where_the_file_system_keeps_times_to_the_second_only(self):
+        second = int(time.time())
+        for change, expect in ((lambda: None, []), (lambda: self.other.runs.save({**a, "status": "stopped"}), ["a-0001"])):
+            a = self.other.runs.get("a-0001")
+            change()
+            os.utime(self.folder, (second, second))
+            self.assertEqual(self.doing(), expect)
+
+    def test_a_file_written_in_place_by_hand_is_found_soon(self):
+        long_ago = time.time() - 3600
+        os.utime(self.folder, (long_ago, long_ago))
+        with mock.patch.object(runs, "EVERY_FILE_SECONDS", 0.2):
+            self.put_away()
+            f = self.folder / "a-0002.json"
+            f.chmod(0o600)
+            f.write_text(json.dumps({**json.loads(f.read_text()), "status": "stopped"}))
+            time.sleep(0.3)
+            self.assertEqual(self.doing(), ["a-0002"])
+
+    def test_what_a_caller_changes_and_does_not_save_nobody_else_sees(self):
+        self.run_ends(runs.Paused.waiting("asks"))
+        self.put_away()
+        dispatch.doing(self.k)[0]["status"] = "succeeded"
+        self.assertEqual([a["status"] for a in dispatch.doing(self.k)], ["waiting"])
+
+    def test_a_run_that_is_over_counts_while_its_supervisor_is_there(self):
+        self.doing()
+        self.assertEqual(self.doing({"a-0002"}), ["a-0002"])
+        a = self.other.runs.get("a-0003")  # done, but its supervisor still closes the Order
+        a["seat_holder"] = {"token": "t", "worker": {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}}
+        self.other.runs.save(a)
+        for _ in range(2):
+            self.assertEqual(seats.strays(self.k, set()), {"a-0003": os.getpid()})
 
 
 class Events(Case):
