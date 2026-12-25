@@ -890,20 +890,23 @@ def _op_intake(k, a: dict, op: dict):
     auto_done = 0
     for i in passed:
         order = order_drafts.parse(drafts[i]["text"])
-        title = order_drafts.title(order) if order else ""
-        if not title:
+        names = order_drafts.names(order) if order else []
+        if not names:
             drop(i, "the Kernel cannot read what this draft is to deliver")
             continue
+        title, alike = names[0], [order_drafts.same(x) for x in names]
         results[i]["title"] = title
+        if names[1:]:
+            results[i]["also"] = names[1]
         if order_drafts.serves(order):
             results[i]["serves"] = order_drafts.serves(order)
         if order.get("status") != "draft":  # picked Orders can only be drafts; the source is the Kernel's record, whatever the draft says
             drop(i, f"a picked draft can only be status: draft; this one says {brief(repr(order.get('status')), 40)}")
             continue
-        if order_drafts.same(title) in seen:
-            drop(i, f"same title as {seen[order_drafts.same(title)]}; not raised again as it is")
+        if before := next((seen[x] for x in alike if x in seen), None):
+            drop(i, f"same title as {before}; not raised again as it is")
             continue
-        seen[order_drafts.same(title)] = "another draft of this round"
+        seen.update(dict.fromkeys(alike, "another draft of this round"))
         body = order_drafts.body(order, a["id"])
         n = once(f"issue:{i}", lambda: _file_item(gh, order, title, body))
         results[i]["issue"] = n
@@ -1332,9 +1335,10 @@ def _approve(k, desk, a: dict, n: int, why: str, auto: bool, note: str = "", exp
 
 
 def _known_titles(k, gh, a: dict) -> dict[str, str]:
-    """{order_drafts.same(title): which Order it is}: Orders open now, plus those every picking round proposed (whatever
-    became of them)."""
-    out = {order_drafts.same(r["title"]): f"#{n}, proposed by picking before" for n, r in _picked(k.runs.all()).items() if r.get("title")}
+    """{order_drafts.same(name): which Order it is}: Orders open now, plus those every picking round proposed (whatever
+    became of them), by each of their names."""
+    out = {order_drafts.same(name): f"#{n}, proposed by picking before"
+           for n, r in _picked(k.runs.all()).items() for name in (r.get("title"), r.get("also")) if name}
     out.update({order_drafts.same(i["title"]): f"open Order #{i['number']}" for i in gh.list_issues() if i["state"] == "open"})
     return out
 

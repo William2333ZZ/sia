@@ -77,10 +77,16 @@ def _dicts(v) -> list[dict]:
     return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
 
 
-def title(order: dict) -> str:
-    """The Order's title. The Order format has no title field, so it is the first sentence of "deliverable"."""
+def names(order: dict) -> list[str]:
+    """What this Order is called, its title first: the one its draft gives, if it gives one, and the first sentence of
+    "deliverable", which was the title of every Order before drafts had one. [] when the draft says neither."""
     line = next((x for x in _s(order.get("deliverable")).splitlines() if x.strip()), "")
-    return brief(_first_sentence(" ".join(line.split())), TITLE_CHARS)
+    said = [" ".join(_s(order.get("title")).split()), _first_sentence(" ".join(line.split()))]
+    return [brief(x, TITLE_CHARS) for x in said if x]
+
+
+def title(order: dict) -> str:
+    return next(iter(names(order)), "")
 
 
 def same(title: str) -> str:
@@ -139,11 +145,9 @@ def kernel_order(order: dict) -> str:
 
 
 def body(order: dict, attempt_id: str) -> str:
-    """The Order's body: a few sections for people, plus the original draft. This is what gets locked on approval,
-    and the implementer works from it."""
-    parts = ([f"Serves: {serves(order)}", ""] if serves(order) else []) + [
-             f"(SIA's picking Run {attempt_id} proposed this Order. The Kernel recorded the source and did not trust "
-             f"the draft's own claim. The Kernel has run the Order dispatch check on the draft.)", "",
+    """The Order's body: a few sections for people, first what somebody needs who decides on it, plus the original draft.
+    This is what gets locked on approval, and the implementer works from it. The console reads the reason under "Why"."""
+    parts = [*(["## Why", _s(order.get("why")), ""] if _s(order.get("why")) else []),
              "## Deliverable", _s(order.get("deliverable")), "",
              "## Done when", *[f"- {x}" for x in _strs(order.get("acceptance"))], "",
              "## Not included", *([f"- {x}" for x in _strs(order.get("out_of_scope"))] or ["(not written)"]), ""]
@@ -165,6 +169,10 @@ def body(order: dict, attempt_id: str) -> str:
     if deps:
         parts += ["## Depends on", *[f"- {_s(d.get('ref'))} ({'swapped in' if d.get('landed') is True else 'not swapped in'}"
                                      f"; evidence: {_s(d.get('evidence'))})" for d in deps], ""]
+    parts += ["## Where it comes from",
+              f"SIA proposed this Order in its Run {attempt_id}"
+              + (f", for condition {serves(order)} of its goal" if serves(order) else "")
+              + ". The Kernel recorded that itself and checked the form of the draft.", ""]
     parts += [DRAFT_HEADING, "```json", json.dumps(order, ensure_ascii=False, indent=1), "```"]
     return "\n".join(parts)
 
@@ -745,17 +753,16 @@ def off_line(order: dict) -> str:
 def sensitive_hits(order: dict) -> list[dict]:
     """Where each kind of sensitive hit is: {"category", "word", "sentence"} (the first one per kind). Samples
     are kept to tune the word lists later."""
-    tag = KERNEL_TAG.match(_visible(normal(title(order))))
-    out = [{"category": KERNEL, "word": tag.group(0).strip(), "sentence": title(order)}] if tag else []
-    return out + [{"category": kind, "word": t[start:end], "sentence": sentence_around(t, start, end)}
+    tagged = [{"category": KERNEL, "word": tag.group(0).strip(), "sentence": x} for x in names(order) if (tag := kernel_tag(x))]
+    return tagged[:1] + [{"category": kind, "word": t[start:end], "sentence": sentence_around(t, start, end)}
                   for kind, start, end, t in _hits(draft_text(order))]
 
 
 def sensitive(order: dict, words: bool = True) -> list[str]:
     """Why a person must approve this draft: the kinds it touches, in plain words. An empty list means the Kernel
-    saw no reason for a person. Reads the draft_text text; a [Kernel] tag at the start of the title (the first
-    line of the deliverable) counts as Kernel. words: as _kinds."""
-    kinds = _kinds(title(order), draft_text(order), words)
+    saw no reason for a person. Reads the draft_text text; a [Kernel] tag at the start of the title or of the
+    deliverable counts as Kernel. words: as _kinds."""
+    kinds = _kinds(names(order), draft_text(order), words)
     if any(q.get("status") == "inferred" for q in _dicts(order.get("qa"))):
         kinds.append(INFERRED)
     return kinds
@@ -764,14 +771,19 @@ def sensitive(order: dict, words: bool = True) -> list[str]:
 def screen(text: str, words: bool = True) -> list[str]:
     """The kinds a text touches that a person must approve, in plain words. An Order a person opened directly (not
     a draft) is judged on its title and body as one text; the first line is the title. words: as _kinds."""
-    return _kinds(str(text).partition("\n")[0], text, words)
+    return _kinds([str(text).partition("\n")[0]], text, words)
 
 
-def _kinds(title_: str, text: str, words: bool = True) -> list[str]:
-    """A [Kernel] tag at the start of the title counts as Kernel; each kind in the body goes through _hits; text
+def kernel_tag(name: str) -> re.Match | None:
+    """The [Kernel] at the start of an Order's name."""
+    return KERNEL_TAG.match(_visible(normal(name)))
+
+
+def _kinds(called: list[str], text: str, words: bool = True) -> list[str]:
+    """A [Kernel] tag at the start of what it is called counts as Kernel; each kind in the body goes through _hits; text
     that looks disguised adds the DISGUISE kind. Without words, an agent judges the word hits (every_hit,
     keeper.screen "agent"), and in their place only a secret written out counts."""
-    kinds = [KERNEL] if KERNEL_TAG.match(_visible(normal(title_))) else []
+    kinds = [KERNEL] if any(map(kernel_tag, called)) else []
     kinds += [kind for kind, *_ in _hits(text)] if words else [SECRET] if secret(text) else []
     return kinds + ([DISGUISE] if disguise(text) else [])
 
