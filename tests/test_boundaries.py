@@ -663,7 +663,8 @@ GH_READS = {
     "list_issues": {("issue", "list")}, "read_file": {("api", "?")}, "find_pr": {("pr", "list")},
     "get_pr": {("pr", "view")},
 }
-GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("label", "create"),
+GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),
+             ("label", "create"),
              ("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "merge"), ("pr", "close")}
 
 

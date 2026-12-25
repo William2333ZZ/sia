@@ -365,7 +365,7 @@ def _settle_rejected(k, a: dict, n: int, key: str) -> None:
     desk = desks.of_run(k, a)
     gh = desk.gh
     if p.get("reject_kind") == "close":
-        workflow_host.once(k, a, "close", lambda: gh.close(n, ""))
+        workflow_host.once(k, a, "close", lambda: gh.close(n, "", not_planned=True))
     elif p.get("decision") == "merge":
         into = p["into"]
 
@@ -379,7 +379,8 @@ def _settle_rejected(k, a: dict, n: int, key: str) -> None:
                 k.record.event("item_locked", a["id"], **desk.ref(into), version=version, reason=f"merged from #{n}")
             return True
         workflow_host.once(k, a, "merge", merge)
-        workflow_host.once(k, a, "close", lambda: desks.close(desk, n, f"Merged into #{into} (the triage agent's decision).", a["id"]))
+        workflow_host.once(k, a, "close", lambda: desks.close(desk, n, f"Merged into #{into} (the triage agent's decision).", a["id"],
+                                                                    not_planned=True))
         k.record.event("item_merged", a["id"], **desks.tag(a, {"issue": n, "into": into}))
 
 

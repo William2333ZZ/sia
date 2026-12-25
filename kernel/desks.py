@@ -176,7 +176,7 @@ def _exposed(k, where: str) -> str:
 class _PrivateOnly:
     """A project repository's channel: checks that the repository is private before writing on an Order."""
 
-    WRITES = ("create_issue", "edit_body", "add_label", "remove_label", "comment", "close", "create_label")
+    WRITES = ("create_issue", "edit_body", "add_label", "remove_label", "comment", "close", "reopen", "create_label")
 
     def __init__(self, inner, desk: Desk) -> None:
         self.inner, self.desk = inner, desk

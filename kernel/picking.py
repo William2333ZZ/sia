@@ -1160,7 +1160,8 @@ def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str, read: str | N
                  else "the decision maker approved the Order proposed by picking",
                  False, "" if by_keeper else note, expect=by_keeper, screened=read)
     elif (desk.gh.get_issue(r["issue"]) or {"state": "closed"})["state"] != "closed":  # the keeper closed it itself when it declined
-        desks.close(desk, r["issue"], f"The decision maker did not approve this Order proposed by picking: {note}", a["id"])
+        desks.close(desk, r["issue"], f"The decision maker did not approve this Order proposed by picking: {note}", a["id"],
+                    not_planned=True)
 
 
 def catch_up(k, desk, dm) -> int:
