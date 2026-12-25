@@ -18,6 +18,7 @@ from kernel import workflow_host
 from tests.test_orchestration import Case, implementer_ok
 
 DONE = {"done": "It greets."}
+ASKED = 'The reviewer passed the change. Write {"done": "<one paragraph>"}.'
 
 
 class InARun(Case):
@@ -30,17 +31,27 @@ class InARun(Case):
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"], ran.stdout + ran.stderr)
         self.assertEqual([e["role"] for e in self.home.events("result_in_reply")], ["implementer"])
 
+    def test_a_program_that_names_no_next_step_is_stopped_as_before(self):
+        script = implementer_ok()
+        script["turns"] = [{"say": '{"status": "working"}'}] * 12
+        self.home.config(script)
+        self.home.file_and_approve()
+        self.home.sia("serve")
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["failed"])
+        self.assertEqual(len(self.home.events("call_finished")), 2)
+
 
 class OneCall(unittest.TestCase):
-    def answer(self, reply: str, file: str | None = None, ending: str = "ok"):
+    def answer(self, reply: str, file: str | None = None, ending: str = "ok", question: str = "", prompt: str = ASKED):
         with tempfile.TemporaryDirectory() as tmp:
             zone = Path(tmp) / "impl" / ".sia"
             zone.mkdir(parents=True)
             if file is not None:
                 (zone / "result.json").write_text(file)
+            (zone / "question.md").write_text(question)
             k = types.SimpleNamespace(record=types.SimpleNamespace(event=lambda *a, **kw: None))
             a = {"id": "a-0001", "workspace": tmp, "history": []}
-            return workflow_host.after_call(k, a, "implementer", ending, "", Path(tmp), reply)["result"]
+            return workflow_host.after_call(k, a, "implementer", ending, "", Path(tmp), prompt, reply)["result"]
 
     def test_the_whole_reply_is_the_answer(self):
         said = json.dumps(DONE)
@@ -60,6 +71,25 @@ class OneCall(unittest.TestCase):
         self.assertEqual(self.answer(json.dumps(DONE), file='{"handoff": "review"}'), {"handoff": "review"})
         self.assertEqual(self.answer(json.dumps(DONE), file='{"handoff": '), DONE)
         self.assertIsNone(self.answer(json.dumps(DONE), ending="error"))
+
+    def test_the_reply_beside_a_question_is_no_answer(self):
+        # The program goes on once it has its answer, and may say something else then.
+        self.assertIsNone(self.answer('{"verdict": "pass"}', question="Is this meant?", prompt='Write {"verdict": "pass" | "fail"}.'))
+
+    def test_a_reply_that_holds_nothing_the_prompt_names_is_no_answer(self):
+        for reply in ('{"status": "working"}', '{"": 1}', "{}"):
+            with self.subTest(reply=reply):
+                self.assertIsNone(self.answer(reply))
+        self.assertEqual(self.answer(json.dumps(DONE), prompt="\u5199done\u6216give_up\u3002"), DONE)
+
+    def test_half_of_a_character_does_not_stop_the_kernel(self):
+        broken = '{"done": "It greets \\ud83d"}'
+        for got in (self.answer(broken), self.answer("", file=broken)):
+            self.assertEqual(got, {"done": "It greets ?"})
+            json.dumps(got, ensure_ascii=False).encode()
+
+    def test_a_reply_too_long_to_read_whole_is_no_answer(self):
+        self.assertIsNone(self.answer(json.dumps(DONE) + " " * workflow_host.MAX_TEXT + "That is all."))
 
 
 if __name__ == "__main__":
