@@ -439,8 +439,7 @@ kill -9 $PPID
 class Update(Case):
     def test_a_download_that_stops_halfway_or_does_not_start_changes_nothing(self):
         def broken_off(archive: Path, before: dict) -> None:
-            whole = archive.stat().st_size
-            for cut in (0, 100, whole // 2, whole - 1):
+            for cut in (0, 100, archive.stat().st_size // 2):
                 with self.subTest(archive.name, cut=cut):
                     self.assertNotEqual(self.install(archive, CUT=str(cut))[0], 0)
                     self.assertEqual(tree(self.home), before)
@@ -453,6 +452,14 @@ class Update(Case):
         self.assertIn("Nothing was changed", out)
         self.assertEqual(tree(self.home), before)
         self.assertEqual(self.installed(), self.old)
+
+    def test_a_download_without_its_last_byte_installs_all_of_it_or_nothing(self):
+        """Every file came by then. Whether tar misses the end of the archive depends on how long it is."""
+        code, _ = self.install(self.old_archive, CUT=str(self.old_archive.stat().st_size - 1))
+        if code:
+            self.assertEqual(tree(self.home), {})
+        else:
+            self.is_whole(self.old_archive)
 
     def test_the_same_line_again_updates_it_and_says_so(self):
         self.assertEqual(documented("docs/operator-guide.md"), documented())
