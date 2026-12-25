@@ -113,7 +113,8 @@ class PickedOrderInInbox(unittest.TestCase):
     def test_the_draft_is_found_under_either_heading(self):
         want = keeper.draft_in(self.body(order_drafts.DRAFT_HEADING))
         self.assertEqual(want["deliverable"], "d")
-        self.assertEqual(keeper.draft_in(self.body(order_drafts.DRAFT_HEADING_EN)), want)
+        for heading in order_drafts.DRAFT_HEADINGS:
+            self.assertEqual(keeper.draft_in(self.body(heading)), want)
         self.assertIsNone(keeper.draft_in("no draft here"))
 
     def test_the_screened_body_reads_either_form_of_the_lines_before_it(self):
