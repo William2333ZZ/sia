@@ -167,13 +167,16 @@ def _main(argv: list[str]) -> int:
                                           "queue <name> own puts its Orders in its own repository (ADR-0027), "
                                           "goal <name> \"goal\" writes what it should become, for the triage agent to read, "
                                           "line <name> <Line> sends its Orders through this installed Line (no Line goes back to the home default), "
+                                          "folder <name> <directory> says which one is your own checkout of it, so that SIA's page lists "
+                                          "your git worktrees (no directory forgets it), "
                                           "onboard <owner/repo or directory> connects a project in one command: checks the repository, registers it, "
                                           "sets its queue and seats, installs the Line, makes the labels, then says how to open the first Order "
                                           "(running it again changes nothing)")
-    sp.add_argument("action", choices=("add", "list", "queue", "goal", "line", "onboard"))
+    sp.add_argument("action", choices=("add", "list", "queue", "goal", "line", "folder", "onboard"))
     sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
                                             "for onboard, owner/repo, or a directory for a local queue")
-    sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name")
+    sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name; "
+                                            "for folder, your own checkout")
     sp.add_argument("--check", default="", help="the check command, for example \"npm test\" (the Kernel runs only this; it reads none from the repo)")
     sp.add_argument("--branch", default=None, help="the branch to deliver to (default main)")
     sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard: the project name (default from the repo name; "
@@ -183,6 +186,7 @@ def _main(argv: list[str]) -> int:
                                                    "leaving SIA at least one; 0 gives them back)")
     sp.add_argument("--line", help="onboard: the Line its Orders go through: an installed Line's name, "
                                     "or a Line package directory (installed if it is not yet)")
+    sp.add_argument("--folder", help="onboard: your own checkout of the owner/repo, so that SIA's page lists your git worktrees")
     sp.add_argument("--dry-run", action="store_true", help="onboard: only say what it would do; change nothing")
     ln = sub.add_parser("line", help="Line packages (ADR-0030): install <directory> installs one, list lists them, back <name> goes back to the previous one")
     ln.add_argument("action", choices=("install", "list", "back"))
@@ -282,7 +286,8 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.triage_note(args.number, args.verdict == "agree", args.text)
     elif args.cmd == "project" and args.action == "onboard":
         code, report = kernel.onboard(args.name, name=args.as_name, check=args.check, branch=args.branch,
-                                      queue=args.queue, seats=args.seats, line=args.line, dry_run=args.dry_run)
+                                      queue=args.queue, seats=args.seats, line=args.line, folder=args.folder,
+                                      dry_run=args.dry_run)
     elif args.cmd == "project":
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
     elif args.cmd == "line":

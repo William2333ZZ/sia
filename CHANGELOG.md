@@ -25,6 +25,9 @@ On `master` since 0.2.0:
   the one this SIA was made for, and runs it on this computer only. The page answers only who has the link it prints,
   which is new at each start. It needs Node.js 22 or newer.
 - `sia demo` offers to show its result there, and `sia start` names the command.
+- SIA can know which folder on your computer is your own checkout of a project, so that its page lists the git worktrees you
+  made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
+  `sia project onboard ... --folder <folder>`. SIA only shows it.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.

@@ -11,10 +11,13 @@ import json
 import re
 import shlex
 import shutil
+import subprocess
 from pathlib import Path
 
+from kernel.supervisor import Kernel
 from tests.linux_pretend import pretend_linux
 from tests.test_line_package import Case as LineCase
+from tests.test_orchestration import SIA
 from tests.test_parallel import impl_writes
 from tests.test_projects import CHECK, git
 from tests.test_seats import FAKE
@@ -59,6 +62,16 @@ class Case(LineCase):
         git(work, "add", "-A")
         git(work, "commit", "-q", "-m", "what it had")
         return work
+
+    def folder(self, *args: str, expect: int = 0, cwd: Path | None = None) -> str:
+        """`sia project folder`, typed in the directory cwd."""
+        r = subprocess.run([*SIA, "--home", str(self.home.path), "project", "folder", *args], cwd=cwd, capture_output=True, text=True)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        return r.stdout
+
+    def kept(self, name: str = "front") -> str | None:
+        return self.raw()["projects"][name].get("folder")
 
     def trap(self, work: Path):
         """Makes work a partial clone, and names one program wherever git could start one there or write there. The
@@ -263,6 +276,116 @@ class Onboarding(Case):
         self.assertIn("back", out, "installing a new copy moves every project on that Line")
 
 
+class YourOwnFolder(Case):
+    """Where the person's own checkout of a project on GitHub is: said in the same step or later, and only for showing."""
+
+    def setUp(self):
+        super().setUp()
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        self.mine = self.checkout("my own checkout")
+
+    def checkout(self, name: str, url: str = "https://github.com/someone/sia-front.git") -> Path:
+        work = self.workdir(self.home.path / name, {"README.md": "front end\n"})
+        git(work, "remote", "add", "origin", url)
+        return work
+
+    def test_connecting_a_repository_takes_it_in_the_same_step(self):
+        before = self.snapshot()
+        self.assertIn(f"Will do: SIA knows {self.mine} as your own folder", self.onboard(*FRONT, "--folder", str(self.mine), "--dry-run"))
+        self.assertIn("has no remote", self.onboard(*FRONT, "--folder", str(self.workdir(self.home.path / "other", {"a": "a"})), expect=2))
+        self.assertEqual(self.snapshot(), before)
+        self.assertIn("Undo: `sia project folder front`", self.onboard(*FRONT, "--folder", str(self.mine)))
+        self.assertEqual(self.kept(), str(self.mine))
+        before = self.snapshot()
+        for again in ((), ("--folder", str(self.mine))):
+            self.assertIn("Nothing changed", self.onboard(*FRONT, *again))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_one_command_says_it_later_changes_it_and_forgets_it(self):
+        self.onboard(*FRONT)
+        without = self.raw()
+        self.assertIn("your own folder: not known (`sia project folder`)", self.home.sia("project", "list").stdout)
+        self.assertIn(str(self.mine), self.folder("front", ".", cwd=self.mine))
+        self.assertEqual(self.kept(), str(self.mine))
+        self.assertIn(f"your own folder: {self.mine}", self.home.sia("project", "list").stdout)
+        tree_of_mine = self.home.path / "a worktree"
+        git(self.mine, "worktree", "add", "-q", "--detach", str(tree_of_mine))
+        self.folder("front", str(tree_of_mine))
+        self.assertEqual(self.kept(), str(tree_of_mine), "a git worktree is a checkout too")
+        self.assertIn(str(tree_of_mine), self.folder("front"))
+        self.assertEqual(self.raw(), without)
+        self.assertIn("knows no folder of yours", self.folder("front"))
+        self.assertTrue((tree_of_mine / "README.md").is_file())
+
+    def test_only_a_checkout_of_that_very_repository_is_taken(self):
+        self.onboard(*FRONT)
+        k = Kernel(self.home.path)
+        for url, its in (("https://github.com/someone/sia-front", True), ("https://a-user:a-token@github.com/Someone/SIA-front.git/", True),
+                         ("git@github.com:someone/sia-front.git", True), ("ssh://git@github.com/someone/sia-front.git", True),
+                         ("ssh://git@ssh.github.com:443/someone/sia-front.git", True),
+                         ("https://github.com/someone/sia-front-2.git", False), ("https://github.com/else/sia-front.git", False),
+                         ("https://github.com.example.com/someone/sia-front.git", False), ("https://example.com/github.com/someone/sia-front", False),
+                         ("git@example.com:someone/sia-front.git", False), ("/github.com:someone/sia-front", False)):
+            with self.subTest(url):
+                git(self.mine, "config", "remote.origin.url", url)
+                k.project("folder", "front", None, "", None)
+                code, said = k.project("folder", "front", str(self.mine), "", None)
+                self.assertEqual((code, self.kept()), (0, str(self.mine)) if its else (2, None), said)
+                self.assertNotIn("a-token", said)
+        self.assertIn("(origin) is someone/sia-front on GitHub", said)
+        git(self.home.path, *shlex.split(re.search("`git (.+)`", said)[1]))  # what it says to do
+        self.folder("front", str(self.mine))
+        self.assertEqual(self.kept(), str(self.mine), "any one of its remotes will do")
+
+    def test_what_is_wrong_is_said_and_nothing_changes(self):
+        self.onboard(*FRONT, "--folder", str(self.mine))
+        (self.mine / "src").mkdir()
+        before = self.snapshot()
+        for args, said in ((("front", str(self.home.path / "nowhere")), "There is no folder"),
+                           (("front", str(self.mine / "src")), "is not a git repository. Name the folder that has .git in it"),
+                           (("back", str(self.mine)), "project back is not registered"), ((), "sia project folder <name> <your folder>")):
+            with self.subTest(said):
+                self.assertIn(said, self.folder(*args, expect=2))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_registering_it_again_keeps_the_folder_only_for_the_same_repository(self):
+        self.onboard(*FRONT, "--folder", str(self.mine))
+        for repo, kept in (("someone/sia-front", str(self.mine)), ("someone/another", None)):
+            r = self.home.sia("project", "add", "front", repo, "--check", CHECK)
+            self.assertEqual((r.returncode, self.kept()), (0, kept), r.stdout)
+
+    def test_git_only_reads_there(self):
+        self.onboard(*FRONT)
+        now = self.trap(self.mine)
+        before = now()
+        self.folder("front", str(self.mine))
+        self.onboard(*FRONT, "--folder", str(self.mine))
+        self.assertEqual(now(), before)
+
+    def test_an_order_is_done_without_it_and_no_agent_hears_of_it(self):
+        self.onboard(*FRONT, "--folder", str(self.mine))
+        now = self.trap(self.mine)
+        before = now()
+        self.file_for("front")
+        self.serve()
+        (a,) = self.home.attempts()
+        self.assertEqual((a["status"], now()), ("succeeded", before), a["reason"])
+        said_in = {str(p.relative_to(self.home.path)) for p in self.home.path.rglob("*") if p.is_file() and self.mine not in p.parents
+                   and self.mine.name.encode() in p.read_bytes()}
+        self.assertEqual(said_in, {"kernel/config.json", "kernel/records/events.jsonl"})
+
+    def test_a_folder_written_wrong_by_hand_stops_no_order(self):
+        self.onboard(*FRONT)
+        raw = self.raw()
+        raw["projects"]["front"]["folder"] = ["not", "a", "folder"]
+        (self.home.kernel / "config.json").write_text(json.dumps(raw))
+        self.assertIn("your own folder: not known", self.home.sia("project", "list").stdout)
+        self.file_for("front")
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
+
+
 class LocalQueue(Case):
     def setUp(self):
         super().setUp()
@@ -319,6 +442,43 @@ class LocalQueue(Case):
         pull = re.search(r"`(git -C .+ pull .+)`", out).group(1)             # the same one
         git(self.home.path, *shlex.split(pull)[1:])
         self.assertIn("Nothing changed", self.onboard(str(other), "--check", CHECK))
+
+    def test_the_directory_connected_is_your_own_folder(self):
+        work = self.local_home()
+        self.assertIn(f"Done: SIA knows {work} as your own folder", self.onboard(str(work), "--check", CHECK))
+        self.assertEqual(self.kept(), str(work))
+        self.assertIn("--folder goes with an owner/repo", self.onboard(str(work), "--folder", str(work), expect=2))
+        self.folder("front")  # as in a home from before SIA kept it
+        self.assertIn(f"Done: SIA knows {work} as your own folder", self.onboard(str(work)))
+        self.assertEqual(self.kept(), str(work))
+        before = self.snapshot()
+        other = self.home.path / "elsewhere" / "front"
+        git(self.home.path, "clone", "-q", str(work), str(other))
+        for folder in (work, other):
+            self.assertIn("Nothing changed", self.onboard(str(folder)), "a second checkout does not take its place")
+        self.assertEqual(self.snapshot(), before)
+        work.rename(self.home.path / "gone")
+        self.onboard(str(other))
+        self.assertEqual(self.kept(), str(other), "the first one is no longer there")
+
+    def test_a_folder_that_shares_commits_with_the_copy_is_taken_and_git_only_reads_there(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        clone, other = self.home.path / "a clone", self.workdir(self.home.path / "other", {"OTHER.md": "another project\n"})
+        git(self.home.path, "clone", "-q", str(work), str(clone))
+        for folder in (work, clone):  # each has a commit that the other lacks, and SIA's copy has the first one's
+            (folder / f"{folder.name}.md").write_text("each goes its own way\n")
+            git(folder, "add", "-A")
+            git(folder, "commit", "-q", "-m", folder.name)
+        git(work, "push", "-q", str(self.home.kernel / "state/projects/front/local.git"), "HEAD:main")
+        now = self.trap(clone)
+        before = now()
+        self.folder("front", str(clone))
+        self.assertEqual((self.kept(), now()), (str(clone), before))
+        self.assertIn("shares no commit with SIA's copy of front", self.folder("front", str(other), expect=2))
+        git(self.home.path, "init", "-q", "empty")
+        self.assertIn("has no commit yet", self.folder("front", str(self.home.path / "empty"), expect=2))
+        self.assertEqual(self.kept(), str(clone))
 
     def test_connecting_a_directory_again_only_reads_there(self):
         work, copy = self.local_home(), self.home.kernel / "state/projects/front/local.git"

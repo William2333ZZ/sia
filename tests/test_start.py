@@ -57,6 +57,7 @@ WHERE, MINUTES, A_RUN, A_DAY = "Where?", "Minutes", "tokens a Run may use", "tok
 SERVICE, NAMED, SECRET = "The service's base URL", "The model's name", "The API key, or"
 FOLDER, NAME, TEST, CONNECT = "Which folder?", "A short name", "Which command", "Connect it?"
 SAME = "Is it the same project?"
+OWN = "Do that?"  # keep where their folder is, for a project connected before SIA kept it
 HOME = (WHERE, MINUTES, SERVICE, NAMED, SECRET, A_RUN, A_DAY)  # what a new home asks for
 QUESTIONS = (*HOME, FOLDER, TEST, CONNECT)
 DOLLARS, SIGN_IN, CODE = "Dollars", "Sign in now?", "paste the code: "  # with --agent claude-code, in place of the model's
@@ -157,7 +158,8 @@ class FromNothing(Case):
 
         raw = self.raw()
         stored, = (self.home / "kernel/credentials").iterdir()
-        self.assertEqual(raw.pop("projects")["my-app"]["check"], [sys.executable, "-m", "unittest"])
+        self.assertEqual(raw.pop("projects"), {"my-app": {"repo": "local/my-app", "branch": "main", "folder": str(self.app),
+                                                          "check": [sys.executable, "-m", "unittest"]}})
         self.assertEqual(raw.pop("cursor"), {
             "base_url": self.service.address, "key_file": str(stored), "model": MODEL,
             "limits": {"per_call": 20_000_000, "per_run": 20_000_000, "per_day": 100_000_000}})
@@ -482,6 +484,20 @@ class AnExistingHome(Case):
         code, out = self.start("start", str(self.app))
         self.assertNotIn("bring the two together", out)
 
+    def test_a_project_connected_before_sia_kept_their_folder_is_asked_for_it_once(self):
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        now = self.raw()
+        before = json.loads(json.dumps(now))
+        self.assertEqual(before["projects"]["my-app"].pop("folder"), str(self.app))
+        (self.home / "kernel/config.json").write_text(json.dumps(before))
+        for answer, kept in (("n", before), ("y", now)):
+            code, out = self.start("start", str(self.app), answers=[(OWN, answer)])
+            self.assertEqual((code, self.raw()), (runs.EXIT_OK, kept), out)
+            self.assertIn("Already on SIA, as my-app", out)
+            self.assertIn("6. Your first Order", out, "either answer goes on")
+            self.assertNotIn("Now SIA tries", out)
+        self.assertNotIn(OWN, self.start("start", str(self.app))[1])
+
     def test_whether_a_folder_that_parted_from_the_copy_is_the_same_project_is_asked(self):
         theirs = self.person / "from one template/my app"
         self.git(self.person, "clone", "-q", str(self.app), str(theirs))
@@ -550,6 +566,7 @@ class AnExistingHome(Case):
         code, out = self.start("start", str(self.app))
         self.assertEqual((code, self.asked(out)), (runs.EXIT_REFUSED, []), out)
         self.assertIn("project onboard <owner>/<repo>", out)
+        self.assertIn(f"--folder {shlex.quote(str(self.app))}", out)
 
     def test_a_home_on_a_kernel_without_this_command_says_so(self):
         store = self.home / "kernel" / "kernels"

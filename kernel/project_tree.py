@@ -213,7 +213,9 @@ def seed_branch(k, p: Project, src: Path, commit: str) -> None:
     git(repo, "config", SOURCE, str(src))
 
 
-SOURCE = "sia.source"  # in the config of the Kernel's local repo: the directory it started from (seed_branch)
+# In the config of the Kernel's local repo: the directory it started from (seed_branch). It never changes; which folder is the
+# person's own now is projects.folder_of.
+SOURCE = "sia.source"
 
 
 def started_from(k, p: Project, src: Path) -> bool:
@@ -226,6 +228,40 @@ def started_from(k, p: Project, src: Path) -> bool:
 def git_dir(folder: Path) -> Path:
     """What git is told to read a person's folder: a bare repository has no .git in it."""
     return folder / ".git" if (folder / ".git").exists() else folder
+
+
+# How a remote on GitHub is written: https, ssh, and ssh through the port of https. Any other form, such as a host that
+# only the person's ssh config knows, is not guessed at.
+GITHUB_URL = re.compile(r"(?:https://(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?github\.com:/?|"
+                        r"ssh://(?:[^/@]+@)?(?:github\.com|ssh\.github\.com:443)/)([^/]+/[^/]+?)(?:\.git)?/?", re.I)
+
+
+def not_a_checkout(k, p: Project, folder: Path) -> str:
+    """Why the folder is not a person's own checkout of p, in plain words; "" when it is. On GitHub one of its remotes has to
+    be p's repo; a project on the local queue has to share commits with SIA's copy."""
+    if not os.path.isdir(folder):
+        return f"There is no folder {folder}"
+    own = git_dir(folder)
+    if git(own, "rev-parse", "--git-dir", ok=(0, 128))[0]:
+        return f"{folder} is not a git repository. Name the folder that has .git in it"
+    if (k.config.raw().get("github") or {}).get("kind") != "local":
+        said = git(own, "config", "-z", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1))[1].decode(errors="replace")
+        remotes = [x.split("\n", 1) for x in said.split("\0") if "\n" in x]
+        if any((m := GITHUB_URL.fullmatch(url)) and m[1].lower() == p.repo.lower() for _, url in remotes):
+            return ""
+        names = listed(key[len("remote."):-len(".url")] for key, _ in remotes)
+        return ((f"No remote of {folder} ({names})" if names else f"{folder} has no remote that")
+                + f" is {p.repo} on GitHub. If the folder is a checkout of it all the same, add one: "
+                f"`git -C {shlex.quote(str(folder))} remote add github https://github.com/{p.repo}.git`")
+    commits = []
+    for whose, repo, ref in ((str(folder), own, "HEAD"),
+                             (f"SIA's copy of {p.name}", local_copy(k, p.name), f"refs/heads/{p.branch}")):
+        commit = git(repo, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}", ok=(0, 1, 128))[1].decode().strip()
+        if not commit:
+            return f"{whose} has no commit yet, so nothing shows that both are one project"
+        commits.append(commit)
+    return "" if history(k, p, folder, *commits) else (
+        f"{folder} shares no commit with SIA's copy of {p.name}, so it looks like another project")
 
 
 def ignored(top: Path, folder: Path) -> bool:

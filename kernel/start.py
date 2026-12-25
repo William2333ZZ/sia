@@ -204,7 +204,8 @@ class Guide:
         if (k.config.raw().get("github") or {}).get("kind") != "local":
             raise Stopped(runs.EXIT_REFUSED, "This home takes its Orders from GitHub, and this command connects only a "
                                              "folder on this machine.", "Connect a GitHub repository with:",
-                          f'  {doctor.sia(self.home, "project", "onboard")} <owner>/<repo> --check "<test command>"')
+                          f'  {doctor.sia(self.home, "project", "onboard")} <owner>/<repo> --check "<test command>"'
+                          + (f" --folder {shlex.quote(str(self.folder))}" if self.folder else ""))
         there = projects.registered(k)
         if self.folder is None and there:
             self.project = list(there.values())[-1]
@@ -227,14 +228,19 @@ class Guide:
             raise Stopped(runs.EXIT_REFUSED, f"Not connected: {e}.") from None
         self.project, self.alone = plan.p, self.by_hand(plan.p.name)
         notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note]
-        if not plan.changes:
-            return say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
-        say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:",
-            *(f"  {onboard.told(s, True)}" for s in plan.steps if s.change), *notes)
-        agree("  Connect it? [y/n] ", "Not connected.")
+        changes = [f"  {onboard.told(s, True)}" for s in plan.steps if s.change]
+        if plan.connected:
+            say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes, *changes)
+            if not changes or not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
+                return
+        else:
+            say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:", *changes, *notes)
+            agree("  Connect it? [y/n] ", "Not connected.")
         code, text = onboard.connect(k, plan)
         if code != runs.EXIT_OK:
             raise Stopped(code, text)
+        if plan.connected:
+            return
         say(f"  Connected as {plan.p.name}.")
         try:
             say("", f"  Now SIA tries `{plan.p.check_text}` once, in the sandbox, on its copy. This uses none of your plan.",
