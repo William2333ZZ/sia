@@ -48,7 +48,7 @@ from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_
                     resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
-from kernel.records import Record, attempt_text, summary_text
+from kernel.records import Record, attempt_text, brief, summary_text
 
 STOP_ACK_SECONDS = 8  # how long the stop command waits for the supervisor to confirm; with the grace to end processes, 10 seconds at most
 
@@ -143,6 +143,8 @@ class Kernel:
         try:
             cfg, adapter = self.config.startable(self)
             self.lock()
+            if paused := gates.pause_text(self):
+                raise runs.Refused(f"SIA did not start a new Run. {paused}")
             self.preflight(cfg)
         except (limits.ConfigError, runs.Refused) as e:
             self.record.event("start_refused", None, request=request, reason=str(e))
@@ -568,8 +570,8 @@ class Kernel:
     def _status(self) -> tuple[int, str]:
         self.runs.recover()
         attempts = self.runs.all()
-        queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), self._moved_text(attempts),
-                                      picking.status_line(self), projects.status_line(self),
+        queue = "\n".join(x for x in (self._config_text(), gates.pause_text(self), self._queue_text(attempts),
+                                      self._moved_text(attempts), picking.status_line(self), projects.status_line(self),
                                       triage.status_line(self), resuming.status_line(self),
                                       keeper.status_line(self), kernel_gate.status_line(self)) if x)
         if not attempts:
@@ -605,21 +607,27 @@ class Kernel:
             return ""
         return "\n".join(x for x in (gates.status_lines(self, cfg, picking.gate(self)), *cfg.retired) if x)
 
+    def pause(self, why: str = "") -> tuple[int, str]:
+        """The decision maker's `sia pause ["why"]`: SIA starts nothing new. What is in work goes on."""
+        gates.pause(self, brief(why.strip(), 500))
+        return runs.EXIT_OK, gates.pause_text(self) + " What is in work goes on, and you can still answer and decide."
+
     def unpause(self) -> tuple[int, str]:
-        """The decision maker's `sia unpause`: programs paused after failing in a row get work again (counting starts
-        over now). A plan limit hit reopens by itself at its time and does not need it."""
+        """The decision maker's `sia unpause`: it ends their own pause (`sia pause`), and programs paused after failing in
+        a row get work again (counting starts over now). A plan limit hit reopens by itself at its time and does not need it."""
+        said = ["Your pause is over: SIA starts new work again" +
+                ("." if self.run_lock_held() else " once it runs (`sia serve` starts it).")] if gates.end_pause(self) else []
         try:
             cfg = self.config.checked()
         except limits.ConfigError as e:
-            return runs.EXIT_REFUSED, str(e)
+            return (runs.EXIT_OK if said else runs.EXIT_REFUSED), "\n".join([*said, str(e)])
         held = sorted(gates.failure_streak(self, cfg.pause_after_failures))
         picking_held = picking.waiting_for_a_person(self)  # picking stopping to wait for a person is a gate too (ADR-0024)
         if not held and not picking_held:
-            return runs.EXIT_OK, "No program is paused for failing in a row; nothing to reopen."
+            return runs.EXIT_OK, "\n".join(said) or "No program is paused for failing in a row; nothing to reopen."
         for program in held + ([picking.KIND] if picking_held else []):
             self.record.event("dispatch_unpaused", None, program=program)  # first: see gates.clear
         gates.clear(self, held + ([picking.KIND] if picking_held else []))
-        said = []
         if held:
             names = ", ".join(supply.program(p).plain for p in held)
             said.append(f"Dispatch to {names} reopened (failures in a row are counted again from now). The running SIA dispatches at its next round.")
@@ -694,6 +702,8 @@ class Kernel:
         """Why every slot is free while nothing is queued: what the dispatcher would stop at first."""
         if not self.run_lock_held():
             return "SIA is not running (`sia serve` starts it)"
+        if gates.person_pause(self):
+            return "you paused new work"
         try:
             self.config.startable(self)
         except limits.ConfigError as e:

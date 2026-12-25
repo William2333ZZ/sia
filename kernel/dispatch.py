@@ -49,6 +49,12 @@ def _next(k, desk, others: list) -> dict | None:
     return item
 
 
+def nothing_to_do(k) -> str:
+    """What a serve loop says when it ends by itself."""
+    return gates.pause_text(k) or \
+        "No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`)."
+
+
 def settle(k, a: dict, text: str) -> str:
     """After the Run `a` is driven: the Order it was for is closed or marked failed, read from the Run as saved now.
     `text` is the Run's report; returns what to add to it."""
@@ -80,7 +86,7 @@ def serve(k) -> tuple[int, str]:
             so_far = ([("Done this round: " + order_queue.names(done))] if done else []) + \
                      ([("Not done this round: " + order_queue.names(failed))] if failed else [])
             return runs.EXIT_PAUSED, "\n".join([order_queue.github_down(k, e), *so_far])
-        if item is None:
+        if item is None or gates.person_pause(k):
             break
         run = begin(k, cfg, item)
         if run is None:
@@ -103,7 +109,7 @@ def serve(k) -> tuple[int, str]:
                 return runs.EXIT_PAUSED, text + "\n\n" + why
         else:
             return code, text
-    lines = ["No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`)."]
+    lines = [nothing_to_do(k)]
     if done:
         lines.append("Done this round: " + order_queue.names(done))
     if failed:

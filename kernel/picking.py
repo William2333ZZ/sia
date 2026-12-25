@@ -886,6 +886,8 @@ def _op_intake(k, a: dict, op: dict):
             why = f"the Kernel judged by content that this Order involves: {', '.join(kinds)}; a person must approve it"
         elif not s.auto_approve:
             why = "auto-approval is not on in the Kernel config (picking.auto_approve)"
+        elif gates.person_pause(k):
+            why = "you paused new work (`sia pause`), so the Kernel approves nothing by itself"
         elif mentions:
             why = (f"it mentions the Kernel ({', '.join(f'`{brief(w, 60)}`' for w in mentions)}): "
                    "auto-approval does not weigh this evidence; the approver judges it")

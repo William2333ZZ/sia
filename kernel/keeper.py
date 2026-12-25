@@ -642,8 +642,9 @@ class Watch:
         return "running"
 
     def _orders(self, s: Settings) -> tuple:
-        """Numbers of all the Orders waiting for approval. Reads GitHub: at most once every ORDER_POLL_SECONDS; when it cannot, there are none for now."""
-        if s.order_tier == "off":
+        """Numbers of all the Orders waiting for approval. Reads GitHub: at most once every ORDER_POLL_SECONDS; when it cannot,
+        there are none for now. None either while the person has paused new work."""
+        if s.order_tier == "off" or gates.person_pause(self.k):
             return ()
         if self.orders_at is None or time.monotonic() - self.orders_at >= ORDER_POLL_SECONDS:
             self.orders_at = time.monotonic()
@@ -764,7 +765,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     busy = [x for x in given.get("busy") or [] if isinstance(x, str)]
     facts = _facts(k, busy)
     orders, known = (), None
-    if s.order_tier != "off":
+    if s.order_tier != "off" and not gates.person_pause(k):
         try:
             reconcile_orders(k)  # first settle the verdicts the last round did not record an outcome for (the daily cap counts what was really approved)
             issues = desks.sia(k).gh.list_issues()
@@ -831,6 +832,8 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     proposals, problem = read_proposals(ws / "review")
     if proposals is None:
         return failed(problem)
+    if orders and gates.person_pause(k):
+        return "paused", "The decision maker paused new work meanwhile, so nothing was judged this round", extra
     extra["counts"] = apply(k, cfg, s, round_id, proposals, orders, known)
     _kernel_escalations(k, cfg, s, round_id)
     return "ok", "", extra

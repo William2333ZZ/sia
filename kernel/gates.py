@@ -23,6 +23,9 @@ to a person; no decision here uses them.
 SIA's own picking (ADR-0024) stopping to wait for a person is a gate here too, named "picking" rather than a program.
 kernel/picking.py decides whether it stops; how the decision maker is told and how it reopens (`sia unpause`) are the
 same as for the two gates above. It holds back no slot.
+
+`sia pause` is the person's own pause of new work, for every program (`person_pause`). It is no Gate: a Gate also holds
+back Runs that would carry on by themselves, and this one leaves everything in work alone.
 """
 
 from __future__ import annotations
@@ -236,6 +239,51 @@ def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig) -> tuple[ag
     limit = k.config.live(cfg).plan_limits or plan_usage.load_limits({})
     why = plan_usage.attempt_block(a, program, limit[program]) if program in limit else ""
     return (agents.Unready(why, fix="raise plan_limits in the Kernel config first"), program) if why else None
+
+
+# ---------------------------------------------------------------- the person's own pause
+
+def _pause_file(k):
+    return k.kernel_dir / "state" / "paused.json"
+
+
+def person_pause(k) -> dict | None:
+    """{"since", "why"} while `sia pause` lasts. A file that cannot be read is a pause too."""
+    try:
+        data = json.loads(_pause_file(k).read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        data = {}
+    return {key: str(data.get(key) or "") if isinstance(data, dict) else "" for key in ("since", "why")}
+
+
+def pause(k, why: str) -> None:
+    """Asked for again, it keeps its start and takes the new reason, if there is one."""
+    was = person_pause(k) or {}
+    _pause_file(k).parent.mkdir(parents=True, exist_ok=True)
+    filelock.replace_text(_pause_file(k), json.dumps({"since": was.get("since") or now(), "why": why or was.get("why", "")},
+                                                     ensure_ascii=False))
+    k.record.event("new_work_paused", None, why=why)
+
+
+def end_pause(k) -> bool:
+    """Whether there was a pause to end."""
+    if person_pause(k) is None:
+        return False
+    _pause_file(k).unlink(missing_ok=True)
+    k.record.event("new_work_unpaused", None)
+    return True
+
+
+def pause_text(k) -> str:
+    """"" when the person has not paused new work."""
+    was = person_pause(k)
+    if was is None:
+        return ""
+    since, why = was["since"][:16].replace("T", " "), was["why"].rstrip(".")
+    return (f"You paused new work{f' at {since}' if since else ''}{f' ({why})' if why else ''}: SIA starts nothing new. "
+            "`sia unpause` ends it.")
 
 
 # ---------------------------------------------------------------- the dispatch gates

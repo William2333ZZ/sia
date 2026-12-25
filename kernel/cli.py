@@ -16,6 +16,8 @@
     sia --home <home> order hold <number>  You take your approval back: SIA does not work on it until you say so
     sia --home <home> order back <number>  Open a dropped Order again; it waits for your approval
     sia --home <home> order first <number>  SIA takes this approved Order before the others that wait
+    sia --home <home> pause ["<why>"]  Start nothing new; what is in work goes on, and you can still answer and decide
+    sia --home <home> unpause  End your pause, and start work again that SIA paused because of failures
     sia --home <home> serve  Keep running: finish all approved work in dependency order, then stop and report
         (with parallel Runs it stays up and waits for new approvals, like a job queue; add --until-idle to stop when done)
     sia --home <home> service install  Always on: the system's service manager (launchd on macOS, systemd on Linux) starts serve,
@@ -165,7 +167,9 @@ def _main(argv: list[str]) -> int:
     sub.add_parser("rollback", help="roll back to any old version").add_argument("version", help="the version number, for example 1")
     ib = sub.add_parser("inbox", help="see the items waiting for your answer or approval")
     ib.add_argument("--json", action="store_true", help="the same for a program: read this, never the printed text")
-    sub.add_parser("unpause", help="resume dispatch after it paused for repeated failures; read the reason first")
+    sub.add_parser("pause", help="start nothing new until `sia unpause`; what is in work goes on, and you can still answer and "
+                                 "decide").add_argument("why", nargs="?", default="", help="why, for `sia status` to show")
+    sub.add_parser("unpause", help="end your own pause, and resume dispatch after it paused for repeated failures; read the reason first")
     sub.add_parser("service", help="the always-on service (ADR-0031): install has the system's service manager start and watch serve, "
                                    "uninstall removes it, status shows how it is now").add_argument(
         "action", choices=("install", "uninstall", "status"))
@@ -318,6 +322,8 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.order("list")
     elif args.cmd == "order":
         code, report = kernel.order_move(args.action, args.number, getattr(args, "why", ""))
+    elif args.cmd == "pause":
+        code, report = kernel.pause(args.why)
     elif args.cmd == "keeper":
         code, report = keeper.command(kernel, args.what, args.number)
     elif args.cmd == "service":

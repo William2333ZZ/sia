@@ -431,8 +431,8 @@ class Pool:
             self.queues.refresh()
             if self.queues.collect():
                 self.next_look = 0.0  # a project has an Order that can be done
-        stamp = [d.items.stamp() for d in (desks.sia(k), *self.queues.desks.values())]
-        if stamp != self.seen_approvals:  # while SIA runs, the person approved or moved an Order (#39)
+        stamp = [gates.person_pause(k), *(d.items.stamp() for d in (desks.sia(k), *self.queues.desks.values()))]
+        if stamp != self.seen_approvals:  # while SIA runs, the person approved or moved an Order (#39), or ended their pause
             self.seen_approvals, self.next_look = stamp, 0.0
             self.queues.forget()
         look = time.monotonic() >= self.next_look
@@ -558,6 +558,8 @@ class Pool:
             self.github_error, self.github_fails = "", 0
             self.next_look = time.monotonic() + ITEM_POLL_SECONDS
         item = self.queues.next(doing, seated, item)
+        if gates.person_pause(k):  # after the look, which can take long: a pause that came meanwhile counts too
+            return False
         if item is None and not self.github_error and room.new_seat(seats.SIA, closed) is not None:
             # The queue is empty and a slot is free: start a picking Run if it is time, which takes a slot too (kernel/picking.py, ADR-0024).
             a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
@@ -820,7 +822,7 @@ def _idle_report(k, dm, touched: list[str]) -> None:
     mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
     done = [desks.where(a) for a in mine if desks.where(a) and runs.is_succeeded(a)]
     failed = [desks.where(a) for a in mine if desks.where(a) and runs.is_failed(a)]
-    lines = ["The queue is empty and every slot is free. SIA stays and waits for new work: approve it with "
+    lines = [gates.pause_text(k) or "The queue is empty and every slot is free. SIA stays and waits for new work: approve it with "
              "`sia approve <number>`, and a free slot takes it at once."]
     if done:
         lines.append("Done since the last idle: " + order_queue.names(done))
@@ -842,7 +844,7 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
     elif stopped:
         lines.append("Stopped: SIA has stopped, and no Run is stopped part-way.")
     elif serving:
-        lines.append("No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`).")
+        lines.append(dispatch.nothing_to_do(k))
     if done:
         lines.append("Done this round: " + order_queue.names(done))
     if failed:
