@@ -522,9 +522,8 @@ To cut one:
    should get. It runs as them, so read everything that changed since the commit named there, and run that repository's
    tests. Write the full hash, then try `sia open` on a `sia demo` home. Do the same between releases, at once, when the
    console fixes a security hole, or when a change to SIA breaks what the page reads.
-   If the page looks different from the README's pictures, take those in `docs/assets/` again, light and dark: one is of
-   a home made by `sia demo`, the other of a Run whose check failed once. Cut each to one part of the page, at most 760
-   pixels wide and at twice the size, so that GitHub does not shrink its text, with no name or path in it.
+   If the page looks different from the README's pictures, take them again: `node tools/pictures.js <folder>` in that
+   repository writes all four for `docs/assets/`. Look at each, and see whether its text in both READMEs is still right.
 3. Bump the three, with a CHANGELOG entry of a few lines.
 4. Commit, then run `python3 tests/clean_home.py`. It looks at the commit, not at your folder, and stops at once when the
    seed there is not the newest version or not whole. For an older one, add `--seed-version N`. Then it follows the

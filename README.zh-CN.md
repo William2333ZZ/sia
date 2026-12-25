@@ -2,18 +2,18 @@
 
 [English](README.md) · 简体中文
 
-**把想要的改动写下来交出去，拿回来的改动已经审查过、测试过。一个编程 agent 动手写，另一个 agent 审查。合并之前，SIA 还会亲自运行你的测试。**
+**SIA 是开在你自己电脑上的一座软件工厂。写好的请求从一头进去，依次经过一条 Line 上的各个工位，从另一头出来的改动已经审查过、测试过。合并之前，SIA 还会亲自运行你的测试。**
 
-SIA 还很年轻。它就在你自己的电脑上运行，Mac 或 Linux 都行，不用部署任何服务。没有你的批准，什么都不会开始。Linux 支持目前还是[实验性的](#你需要准备什么)。
+SIA 还很年轻。Mac 和 Linux 上都能运行，不用部署任何服务。没有你的批准，什么都不会开始。Linux 支持目前还是[实验性的](#你需要准备什么)。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
-  <img src="docs/assets/demo-light.webp" width="760" alt="SIA 处理一条请求“Add a --version flag”的每一步。你：Order，已批准。一个 agent：Implement，2 秒完成。另一个 agent：Review，2 秒通过。SIA 的 Kernel：Check，1 秒通过。SIA 的 Kernel：Deliver，不到 1 秒完成。">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/line-dark.webp">
+  <img src="docs/assets/line-light.webp" width="760" alt="SIA 网页上的 Default Line。最近 20 条 Order 里，17 条一次走完，3 条返工过。下面是最近一小时：Implement、Review、Check、Deliver 和“已完成”各占一行，横条是经过那里的 Order。现在有三条在 Line 上，其中一条停在 Review，等一个回答。">
 </picture>
 
-**Order** 就是你写下的请求。**Kernel** 是 SIA 里负责运行 agent、测试和合并的部分，任何 agent 都改不了它。
+<sub>这就是 SIA 的网页，图里的项目和工作都是虚构的。</sub>
 
-<sub>这是跑完下面的演示之后，SIA 网页上的一部分。演示里的两个 agent 只是照脚本给出固定结果，没有调用模型。沙箱、测试和合并都是真的。</sub>
+**Order** 就是你写下的请求，**Line** 是它依次经过各个工位的那条路。**Kernel** 是 SIA 里负责运行 Line、测试和合并的部分，工位上干活的程序改不了它。
 
 ## 先试一下
 
@@ -29,17 +29,21 @@ sia demo
 
 不用注册账号，不用 Docker，也不用模型，只要有 `git` 和 [Python 3.10 或更新的版本](#你需要准备什么)。演示不到半分钟就能跑完。
 
-演示会在一个新的临时文件夹里建一个小项目，请你批准一条请求。接着你会看到每一步依次通过，看到合并后的改动，还有一条能把这些全部删掉的命令。如果装了 [Node.js](https://nodejs.org) 22 或更新的版本，它还会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
+演示会在一个新的临时文件夹里建一个小项目，请你批准一条请求。接着你会看到它依次通过每个工位，看到合并后的改动，还有一条能把这些全部删掉的命令。演示里没有调用模型，由脚本给出固定结果。沙箱、测试和合并都是真的。
+
+如果装了 [Node.js](https://nodejs.org) 22 或更新的版本，演示还会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
 
 想先读代码再运行，就把它克隆下来：`git clone --depth 1 https://github.com/William2333ZZ/sia.git`。在克隆下来的文件夹里，`sh install.sh` 安装的就是这一份，`bin/sia demo` 则什么都不用装就能跑。
 
 ## 它怎么工作
 
-上图里的这些步骤，合起来叫一条 **Line**。一条 Order 从头到尾走一遍，叫一次 **Run**。动手改代码的 agent 叫实现者，审查改动的 agent 叫审查者。
+上图是一条正在干活的 Line。一行是一个工位，一根横条是一条 Order 在那里待的时间。每个工位只做一件事：**Implement** 动手改，**Review** 审查，**Check** 运行你的测试，**Deliver** 合并改动或者开一个 pull request。从头到尾走一遍，叫一次 **Run**。
 
-- 你一批准 Order，SIA 就锁定它的文字，agent 照着做的就是你读过的那一份。
-- agent 遇到要你拿主意的事会来问。用 `sia inbox` 能看到它问什么、为什么问，这次 Run 会等你回答。
-- 审查者不放行、测试没通过，或者和更新的代码冲突，活都会退回给实现者。审查者最多连续退回两次，Kernel 在一次 Run 里最多退回两次。再不过，这次 Run 就以失败结束，什么也不交付。
+工位上没有谁有名字或者头衔，你也不用带一群员工。在 Implement 和 Review 干活的是一个编程程序，不另外选就是 Cursor，每次都在沙箱里。Check 和 Deliver 是 Kernel 自己的工位，谁也跳不过。
+
+- 你一批准 Order，SIA 就锁定它的文字，各个工位照着做的就是你读过的那一份。
+- 工位遇到要你拿主意的事，会停下来问你。用 `sia inbox` 能看到它问什么、为什么问，这次 Run 会等你回答。
+- Review 不放行、测试没通过，或者和更新的代码冲突，Order 都会退回 Implement。Review 最多连续退回两次，Kernel 在一次 Run 里最多退回两次。再不过，这次 Run 就以失败结束，什么也不交付。
 - 如果项目在 GitHub 上，最后一步是开一个 pull request，合不合并由你决定。
 - 项目可以有自己的 Line，比如动手之前先写计划。见[给你的项目做一条 Line](docs/build-your-own-line.md)。
 
@@ -47,17 +51,17 @@ sia demo
 
 下面每一条都能在代码里查到。
 
-- **测试说了算。** 交付之前，Kernel 会亲自运行你的测试命令。命令写在 Kernel 的设置里，所以没有哪个 agent、哪条 Order 能改掉它或跳过它（[ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)）。测试用的就是审查者放行的那些文件。如果这期间你的分支有了新提交，Kernel 会先把它们合进来，对合并后的结果跑测试，通过就交付，不会再审查一遍。不过测试本身是你项目里的文件，agent 可以改。怎么防，见[沙箱拦不住什么](SECURITY.md#what-it-does-not-stop)。
+- **测试说了算。** 交付之前，Kernel 会亲自运行你的测试命令。命令写在 Kernel 的设置里，所以哪一站、哪条 Order 都改不掉它，也跳不过它（[ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)）。测试用的就是 Review 放行的那些文件。如果这期间你的分支有了新提交，Kernel 会先把它们合进来，对合并后的结果跑测试，通过就交付，不会再审查一遍。不过测试本身是你项目里的文件，Implement 这一站可以改。怎么防，见[沙箱拦不住什么](SECURITY.md#what-it-does-not-stop)。
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/back-dark.webp">
-    <img src="docs/assets/back-light.webp" width="615" alt="SIA 网页上一次 Run 的三个步骤。一个 agent：Implement，经过 2 次，用时 10 秒，完成。另一个 agent：Review，经过 2 次，用时 8 秒，通过。SIA 的 Kernel：Check，经过 2 次，用时 1 秒，通过。一条箭头从 Check 指回 Implement，写着：退回 Implement 一次。">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sent-back-dark.webp">
+    <img src="docs/assets/sent-back-light.webp" width="460" alt="SIA 网页上一条 Order 走过 Line 的过程。Implement：22 分钟，后来又用了 7 分钟。Review：8 分钟，后来又用了 6 分钟。Check：1 分钟，后来又用了 1 分钟，退回过一次，第二次通过。Deliver：6 秒。">
   </picture>
 
-  <sub>一个虚构项目上的一次 Run，agent 照脚本给出固定结果。第一版改动审查者放行了，但测试没过，Kernel 把它退了回去。</sub>
+  <sub>还是那份虚构的工作。第一版改动 Review 放行了，但测试没过，Kernel 把它退了回去。</sub>
 
-- **写代码的 agent 不审查自己的代码。** 审查者在另一个沙箱里运行，不能修改这份改动。在默认的 Line 里，它拿到的是做好的改动，看不到实现者的计划、笔记和提交说明（[kernel/review_copy.py](kernel/review_copy.py)）。如果是修 bug，它还会拿到实现者报告的修复前后的输出，并把那项检查重新跑一遍。
-- **agent 不能推送代码。** 在 `sia start` 建好的环境里，没有哪个 agent 拿着能访问你 GitHub 账号的登录凭证。推送代码的是 Kernel，而且要先通过它自己的检查（[SECURITY.md](SECURITY.md#what-the-sandbox-stops)）。
+- **Review 审查的不是自己做的东西。** 它在另一个沙箱里运行，不能修改这份改动。在默认的 Line 里，它拿到的是做好的改动，看不到 Implement 的计划、笔记和提交说明（[kernel/review_copy.py](kernel/review_copy.py)）。如果是修 bug，它还会拿到 Implement 报告的修复前后的输出，并把那项检查重新跑一遍。
+- **干活的 AI 不能推送代码。** 在 `sia start` 建好的环境里，干活的程序手里没有能访问你 GitHub 账号的登录凭证。推送代码的是 Kernel，而且要先通过它自己的检查（[SECURITY.md](SECURITY.md#what-the-sandbox-stops)）。
 - **它会改进自己，你随时能退回去。** 提示词和步骤顺序属于 SIA 自己的那部分代码，Run 可以修改它们。这部分每出一个新版本，Kernel 都会先测试，再让它完成一次小改动，证明它还能干活，旧版本也全都留着。`sia rollback <version>` 退回的是 SIA 自己的这部分，不会动你的项目。到 2026 年 12 月 22 日，各次 Run 已经为 SIA 自己合并了 [264 个 pull request](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live)，都在 `sia-live` 分支上。你装好的 SIA，起点就是它这样自己改出来的一个版本。
 - **它能自己找下一件事做，改进的是它自己。** 队列空了，SIA 可以起草一些改进 SIA 的 Order。一开始，它只针对自己的记录里已经出现的毛病起草修复，你也可以给它定一个目标。它不会替你的项目找活。这个功能默认关闭，打开时 `parallel_attempts` 要设为 2 或更大，见[让 SIA 自己找活干](docs/operator-guide.md#let-sia-pick-its-own-work)。打开之后每条 Order 仍然由你批准，除非你把自动批准也打开（[ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)）。
 - **不用部署任何东西。** SIA 只要 Python 和一个文件夹，没有数据库，也没有要装的依赖包（[tests/test_boundaries.py](tests/test_boundaries.py)）。它的网页由这台电脑上的一个小网络服务提供，只在你打开它的时候运行。
@@ -68,14 +72,14 @@ sia demo
 |---|---|
 | 跑演示 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
 | 在浏览器里看 | 再加 Node.js 22 或更新的版本 |
-| 用在自己的项目上 | 再加 Cursor 的 agent 程序和一个模型服务，下面有说明。项目得是 git 仓库，并且有一条能测试它的命令。请留出 6 GB 的空闲磁盘空间。 |
+| 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目得是 git 仓库，并且有一条能测试它的命令。请留出 6 GB 的空闲磁盘空间。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
 | 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。仓库必须是私有的。 |
 | 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 25 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，Linux 沙箱的测试通过了，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。在 Linux 上用 Claude Code 是一项要你自己打开的实验。 |
 
-**Cursor 的 agent 程序**负责干活，用的是 SIA 自带的 pstack 指南。它来自 x.ai，自称 grok。cursor.com 安装的 Cursor 程序是另外一个，SIA 用不了。如果你还没装对的那个，`sia start` 会给出安装它的那一行命令。不需要 Cursor 账号。它每次启动都会把自己解压一遍，磁盘空间就是留给它的。
+**Cursor** 负责干活，用的是 SIA 自带的 pstack 指南。这个程序来自 x.ai，自称 grok。cursor.com 安装的 Cursor 程序是另外一个，SIA 用不了。如果你还没装对的那个，`sia start` 会给出安装它的那一行命令。不需要 Cursor 账号。它每次启动都会把自己解压一遍，磁盘空间就是留给它的。
 
-**模型服务**运行 AI 模型，让你的程序通过网络使用它们。agent 靠其中一个模型思考。只要能接收 OpenAI 的 “chat completions” 格式的请求，哪家都行，很多服务把这叫作“兼容 OpenAI”。它会给你三样东西：一个给程序用的网址，叫 base URL；它有哪些模型，各叫什么名字；还有一个 API key，相当于给程序用的密码。多数服务按 token 收费，一个 token 就是一小段文字。密钥由 Kernel 保管，agent 看不到。
+**模型服务**运行 AI 模型，让你的程序通过网络使用它们。Cursor 靠其中一个模型思考。只要能接收 OpenAI 的 “chat completions” 格式的请求，哪家都行，很多服务把这叫作“兼容 OpenAI”。它会给你三样东西：一个给程序用的网址，叫 base URL；它有哪些模型，各叫什么名字；还有一个 API key，相当于给程序用的密码。多数服务按 token 收费，一个 token 就是一小段文字。密钥由 Kernel 保管，Cursor 看不到。
 
 ## 用在你自己的项目上
 
@@ -97,7 +101,7 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 最后，`sia start` 会打印出提交第一条 Order 要用的命令，里面已经填好了你的文件夹和编号，照着复制就行。它们做的事是：
 
 1. 第一行告诉这个终端里的 `sia`，SIA 自己的文件夹在哪里。
-2. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。agent 能看到的只有这段文字和项目本身。
+2. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。每一站只照这段文字和项目本身干活。
 3. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
 4. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果。
 5. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
@@ -106,12 +110,12 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 ## 安全限制
 
-- 每个 agent 都在操作系统的沙箱里运行。除了一小份列明的路径，它读不了你的个人文件夹，也只能往自己的文件夹里写。在 macOS 上它能上网，所以它读得到的东西，也就发得出去。沙箱拦得住什么、拦不住什么，见 [SECURITY.md](SECURITY.md)。
-- 每次 Run 到了你设的时间上限就停，每次调用 agent 最长 30 分钟，每种 agent 程序在一次 Run 里最多调用 80 次。用 Cursor 时，一次 Run 用的 token 到了你设的上限也会停；一天的 token 用完了，新的活就等到第二天。用 Claude Code 时，你设的是花费上限，单独一次调用可能先超过它，然后才被 Kernel 停下。连续 5 次 Run 失败之后，新的活会一直等到你运行 `sia unpause`。
-- 只有你能放宽限制：要么亲手改 `$SIA_HOME/kernel/config.json`，要么批准一次对 Kernel 的改动。agent 碰不到这个文件，Order、Line 包和 SIA 自己的代码里写什么都改不了它。
-- SIA 的网页只认 `sia open` 打印出来的链接。每次启动链接都会换新的，SIA 不会把它交给任何 agent。
+- 干活的程序在操作系统的沙箱里运行。除了一小份列明的路径，它读不了你的个人文件夹，也只能往自己的文件夹里写。在 macOS 上它能上网，所以它读得到的东西，也就发得出去。沙箱拦得住什么、拦不住什么，见 [SECURITY.md](SECURITY.md)。
+- 每次 Run 到了你设的时间上限就停，每次调用程序最长 30 分钟，每个程序在一次 Run 里最多调用 80 次。用 Cursor 时，一次 Run 用的 token 到了你设的上限也会停；一天的 token 用完了，新的活就等到第二天。用 Claude Code 时，你设的是花费上限，单独一次调用可能先超过它，然后才被 Kernel 停下。连续 5 次 Run 失败之后，新的活会一直等到你运行 `sia unpause`。
+- 只有你能放宽限制：要么亲手改 `$SIA_HOME/kernel/config.json`，要么批准一次对 Kernel 的改动。沙箱里碰不到这个文件，Order、Line 包和 SIA 自己的代码里写什么都改不了它。
+- SIA 的网页只认 `sia open` 打印出来的链接。每次启动链接都会换新的，SIA 不会让干活的 AI 看到它。
 - 在 GitHub 上，SIA 开完 pull request 就停。只有你设置了 [`merge_projects`](docs/operator-guide.md#config)，它才会自己合并。
-- 下面这些都默认关闭，要你在那个文件里打开：让 SIA 自己找活干，启用能替你做决定的 keeper 和 triage 两个 agent，以及让 SIA 修改 Kernel 本身。
+- 下面这些都默认关闭，要你在那个文件里打开：让 SIA 自己找活干，替你决定小事（keeper 和 triage），以及让 SIA 修改 Kernel 本身。
 - `sia stop` 会停下所有 Run，做到一半的活都留着。`sia order hold` 只对一条 Order 这样做；`sia pause` 之后，SIA 做完手上的活，不再开始新的。
 
 ## 该用 SIA、LoopForge，还是直接用编程 agent？
@@ -120,19 +124,19 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 **[LoopForge](https://github.com/Tencent/LoopForge)** 更适合团队，也更适合这样的需要：自己画工作流，在中间安排人来审批；活做到一半时能插话纠正或者接手；让活按时间表自动开始；在 Linux 上正式使用，而不只是试试。它的功能比 SIA 多得多，在 GitHub 上关注它的人也多得多。
 
-**SIA** 适合一个人用：把请求写下来交出去，拿回来的改动已经过了第二个 agent 的审查和项目自己的测试，而且什么服务都不用部署。
+**SIA** 适合一个人用：把请求写下来交出去，拿回来的改动已经过了审查和项目自己的测试，而且什么服务都不用部署。
 
 | | LoopForge | SIA |
 |---|---|---|
 | 开始使用 | [Docker 和 Python 3][lf-start]。脚本会启动数据库和网络服务，你再注册一个账号 | `git` 和 Python，再加一行安装 SIA 的命令。不用运行服务器，也不用账号 |
-| 没有模型时能试什么 | [一条由脚本和审批组成的工作流][lf-demo] | 一条完整的请求，从批准到合并，agent 照脚本给出固定结果 |
-| 可用的 agent 程序 | [十种][lf-agents]，从 Claude Code、Codex 到 Kimi Code 和 Pi | Cursor 或 Claude Code。多做一些设置，在 Mac 上还能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode |
+| 没有模型时能试什么 | [一条由脚本和审批组成的工作流][lf-demo] | 一条完整的请求，从批准到合并，改动和审查由脚本给出 |
+| 能干活的程序 | [十种][lf-agents]，从 Claude Code、Codex 到 Kimi Code 和 Pi | Cursor 或 Claude Code。多做一些设置，在 Mac 上还能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode |
 | 自己的工作流 | [可视化设计器][lf-designer]，有脚本、审批和四条自带的工作流可以起步 | 自己写 JSON 文件，没有设计器 |
-| 由第二个 agent 审查 | [四条自带的工作流里都有][lf-review]，自己的工作流里也可以加 | 每次交付改动之前都有 |
+| 另外单独审查 | [四条自带的工作流里都有][lf-review]，自己的工作流里也可以加 | 每次交付改动之前都有 |
 | 你的测试 | 三条自带的编程工作流里[由 agent 运行][lf-steps]。你可以加上不靠 agent 的[脚本步骤][lf-script]或[命令检查][lf-check] | 交付之前由 Kernel 运行 |
-| 谁来推送代码 | agent。[在聊天里][lf-chat]，[默认][lf-ask]要你同意之后才推。在三条自带的编程工作流里，[要有人验收之后][lf-steps]才推 | Kernel。agent 没有 GitHub 登录凭证 |
+| 谁来推送代码 | agent。[在聊天里][lf-chat]，[默认][lf-ask]要你同意之后才推。在三条自带的编程工作流里，[要有人验收之后][lf-steps]才推 | Kernel。干活的程序没有 GitHub 登录凭证 |
 | 你的审批 | 工作流的[任何一步][lf-gate] | 开工之前，以及 GitHub 上的 pull request |
-| 干活途中 | [可以插话纠正、暂停、接手，或者从任意一步重跑][lf-steer] | 可以回答 agent 的问题，停下一个或所有 Run、以后再继续，或者放弃这条 Order。不能中途纠正，也不能从某一步重跑 |
+| 干活途中 | [可以插话纠正、暂停、接手，或者从任意一步重跑][lf-steer] | 可以回答它的问题，停下一个或所有 Run、以后再继续，或者放弃这条 Order。不能中途纠正，也不能从某一步重跑 |
 | 按时间表运行 | [定时任务][lf-schedule] | 没有 |
 | 沙箱 | [Docker 容器][lf-sandbox]，或者[你自己机器上][lf-native]操作系统的沙箱 | 操作系统自带的沙箱 |
 | 使用的人 | [一个团队][lf-team]，有账号、项目和成员 | 一个人，一台电脑 |
@@ -180,7 +184,7 @@ SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，�
 
 ### 我的代码会发到哪里？
 
-发给你所用 agent 背后的模型服务，和你直接用编程 agent 时一样。如果连接了 GitHub，也会发到 GitHub。SIA 没有自己的服务器。在 macOS 上 agent 能上网，所以被误导的 agent 有可能把你的代码发到别处。
+发给你选的模型服务，和你直接用编程 agent 时一样。如果连接了 GitHub，也会发到 GitHub。SIA 没有自己的服务器。在 macOS 上干活的程序能上网，所以被误导的 AI 有可能把你的代码发到别处。
 
 ### 什么样的项目能用？
 
@@ -207,10 +211,10 @@ SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，�
 | 给项目定制步骤 | [docs/build-your-own-line.md](docs/build-your-own-line.md) |
 | 了解沙箱拦得住什么、拦不住什么 | [SECURITY.md](SECURITY.md) |
 | 看 Kernel 遵守的各项决定 | [docs/adr/README.md](docs/adr/README.md) |
-| 修改 SIA 的代码，不管你是人还是 agent | [docs/developer-guide.md](docs/developer-guide.md) 和 [CODING_STANDARDS.md](CODING_STANDARDS.md) |
+| 修改 SIA 的代码，自己动手或者用编程 agent | [docs/developer-guide.md](docs/developer-guide.md) 和 [CODING_STANDARDS.md](CODING_STANDARDS.md) |
 
 ## 致谢与许可证
 
-SIA 沿用了 Lauren Tan（poteto）的思路，尤其是她的 pstack 技能：规则先落到结构和检查里，然后才写成文字。Kernel 会给 Cursor 和 Claude Code 的 agent 加载它自带的固定版本的 pstack，给 Claude Code 再加上 Matt Pocock 的 mattpocock-skills。两者的 MIT 许可证都保留在 `kernel/vendor/` 里。本项目与两位作者没有隶属关系，也没有得到他们的背书。
+SIA 沿用了 Lauren Tan（poteto）的思路，尤其是她的 pstack 技能：规则先落到结构和检查里，然后才写成文字。Kernel 会给 Cursor 和 Claude Code 加载它自带的固定版本的 pstack，给 Claude Code 再加上 Matt Pocock 的 mattpocock-skills。两者的 MIT 许可证都保留在 `kernel/vendor/` 里。本项目与两位作者没有隶属关系，也没有得到他们的背书。
 
 SIA 使用 MIT 许可证，见 [LICENSE](LICENSE)。第三方代码列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
