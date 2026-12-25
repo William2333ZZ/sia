@@ -5,8 +5,8 @@ English · [Chinese](README.zh-CN.md)
 **Hand over a written request, and come back to a change that is reviewed and tested. One coding agent builds it, a
 second one reviews it, and SIA runs your tests itself before anything is merged.**
 
-SIA is young. It runs on your own Mac with nothing to host, and nothing starts before you approve it. Linux is
-[experimental](#what-you-need).
+SIA is young. It runs on your own computer, a Mac or Linux, with nothing to host, and nothing starts before you approve
+it. Linux is still [experimental](#what-you-need).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
@@ -106,9 +106,21 @@ You can check each of these in the code.
 |---|---|
 | Run the demo | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
 | See it in your browser | Also Node.js 22 or newer |
-| Work on your project | Also [Claude Code](https://claude.com/claude-code) and a Claude subscription, because Runs use your plan. The project is a git repository with a command that tests it. |
+| Work on your project | Also Cursor's agent program and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
+| Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
 | Get pull requests on GitHub | Also `gh`, logged in. The repository must be private. |
-| Run on Linux | OpenCode is the agent program that SIA can use there today. Linux is [experimental](docs/operator-guide.md#linux). On 25 December 2026 the demo and the tests of the Linux sandbox passed on a real Ubuntu 22.04 server (x86_64), and SIA has done Runs with OpenCode on one. |
+| Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 25 December 2026, on a real Ubuntu 22.04 server (x86_64), the tests of the Linux sandbox passed, and a new home went from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. Claude Code on Linux is an experiment that you turn on yourself. |
+
+**Cursor's agent program** does the work, with the pstack guide that SIA brings along. It comes from x.ai and calls itself
+grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it. If you do not have the right one,
+`sia start` shows the line that installs it. You need no Cursor account. The program unpacks itself each time it starts,
+which is what the disk space is for.
+
+**A model service** runs AI models and lets your programs use them over the internet. The agents think with one of its
+models. Pick any service that takes requests in OpenAI's "chat completions" format; many call that "OpenAI-compatible".
+It gives you three things: a web address for programs, called the base URL, the names of its models, and an API key, which
+is a password for programs. Most charge by the token, which is a piece of a word. The key stays with the Kernel: no agent
+sees it.
 
 ## Use it on your project
 
@@ -118,15 +130,21 @@ Put your project's folder in place of `~/code/my-app`:
 sia start ~/code/my-app
 ```
 
-`sia start` asks one question at a time, and asks before it changes anything. It makes a folder for SIA, `~/sia-home`,
-opens Claude's sign-in in your browser to make a login for the agents, and tries your test command once. SIA works on
-its own copy and never writes in your folder. Answer `n` to stop, and it prints the command that goes on from there. The
-[operator guide](docs/operator-guide.md#what-sia-start-does) lists each step.
+`sia start` asks one question at a time, and asks before it changes anything:
+
+1. Where to make SIA's own folder, `~/sia-home` unless you name another, and how many minutes a Run may take.
+2. The base URL of your model service, the name of the model, and the API key, which does not show as you type.
+3. How many million tokens a Run may use, and how many a day. If you pay by the token, the limit for a day is what bounds
+   your bill. SIA then asks the model for one word, and stores nothing until it answers.
+4. Which command tests your project. SIA tries it once.
+
+SIA works on its own copy and never writes in your folder. Answer `n` to stop, and it prints the command that goes on from
+there. The [operator guide](docs/operator-guide.md#what-sia-start-does) lists each step.
 
 At its end, `sia start` prints the commands for your first Order, with your own folder and numbers in them. Copy them
 from there. This is what they do:
 
-1. Two lines set up `sia` in this terminal for that folder.
+1. The first line tells `sia`, in this terminal, where SIA's own folder is.
 2. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
    agents see only this text and the project.
 3. `sia approve` approves it. Nothing runs before that.
@@ -142,9 +160,10 @@ and answer its questions. To get a pull request instead, see
 - Every agent runs in a sandbox of the operating system. It cannot read your home folder, apart from a short list of
   paths, and it writes only in its own folders. On macOS it can reach the internet, so what an agent can read, it can
   also send. [SECURITY.md](SECURITY.md) says what the sandbox stops and what it does not.
-- Each Run stops at the minutes and the spend cap that you set, each agent call at 30 minutes, and each agent program at
-  80 calls per Run. One call can go past the spend cap before the Kernel stops it. After 5 failed Runs in a row, new
-  work waits until you run `sia unpause`.
+- Each Run stops at the minutes that you set, each agent call at 30 minutes, and each agent program at 80 calls per Run.
+  With Cursor, a Run also stops at the tokens that you set, and new work waits for tomorrow once the day's are used up.
+  With Claude Code you set a spend cap instead, and one call can go past it before the Kernel stops it. After 5 failed
+  Runs in a row, new work waits until you run `sia unpause`.
 - Only you can loosen a limit: by editing `$SIA_HOME/kernel/config.json` yourself, or by approving a change to the
   Kernel. Agents cannot reach that file, and nothing in an Order, a Line package or SIA's own code can change it.
 - SIA's page opens only with the link that `sia open` prints. The link is new at each start, and SIA gives it to no
@@ -157,9 +176,9 @@ and answer its questions. To get a pull request instead, see
 
 ## Should you use SIA, LoopForge or a coding agent by itself?
 
-**A coding agent by itself**, such as Claude Code, is the better tool when you want to talk, explore, and steer while it
-works. It also runs in your editor, on Linux and on Windows. SIA does not replace it: SIA starts it, and adds what
-should happen when you are not watching. You can build part of that yourself, with
+**A coding agent by itself**, such as Cursor or Claude Code, is the better tool when you want to talk, explore, and steer
+while it works. It also runs in your editor, on Linux and on Windows. SIA does not replace it: SIA starts it, and adds
+what should happen when you are not watching. In Claude Code you can build part of that yourself, with
 [a reviewer agent](https://code.claude.com/docs/en/sub-agents), [hooks](https://code.claude.com/docs/en/hooks) and
 [the sandbox for shell commands](https://code.claude.com/docs/en/sandboxing), which is off until you turn it on.
 
@@ -168,14 +187,14 @@ own workflow with people approving in the middle, when you want to steer or take
 should start on a schedule, or when you need Linux for more than an experiment. It does much more than SIA, and far more
 people follow it on GitHub.
 
-**SIA** is for one person on a Mac who wants to hand over written requests and get back changes that a second agent and
-the project's own tests have passed, with nothing to host.
+**SIA** is for one person who wants to hand over written requests and get back changes that a second agent and the
+project's own tests have passed, with nothing to host.
 
 | | LoopForge | SIA |
 |---|---|---|
-| To start | [Docker and Python 3][lf-start]. A script starts a database and a web service, and you create an account | `git` and Python, and one line that installs SIA. No service and no account |
+| To start | [Docker and Python 3][lf-start]. A script starts a database and a web service, and you create an account | `git` and Python, and one line that installs SIA. No server to run, and no account |
 | To try it without a model | [A workflow of a script and an approval][lf-demo] | A whole request, from approval to merge, with scripted agents |
-| Agent programs | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Claude Code. With more settings, Codex, MiniMax Code or Cursor on a Mac, and OpenCode on Linux |
+| Agent programs | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Cursor or Claude Code. With more settings, Codex or MiniMax Code on a Mac, and OpenCode on Linux |
 | Your own workflow | [A visual designer][lf-designer], with scripts, approvals and four built-in workflows to start from | JSON files that you write. No designer |
 | Review by a second agent | [In all four built-in workflows][lf-review], and where you add one | Always, before it delivers a change |
 | Your tests | [An agent runs them][lf-steps] in the three built-in coding workflows. You can add [a script step][lf-script] or [a command check][lf-check], which need no agent | The Kernel runs them, before it delivers |
@@ -186,7 +205,7 @@ the project's own tests have passed, with nothing to host.
 | Sandbox | [Docker containers][lf-sandbox], or the operating system's sandbox [on a machine of your own][lf-native] | The operating system's own sandbox |
 | People | [A team][lf-team], with accounts, projects and members | One person, one computer |
 | Connects to | [GitHub, GitLab and other Git hosts][lf-git], and [chat in WeCom, Feishu and DingTalk][lf-chats] | GitHub issues and pull requests |
-| Cost | [Reports of tokens and cost][lf-cost] | Caps for each Run, and how much of your plan is used. No reports |
+| Cost | [Reports of tokens and cost][lf-cost] | Limits on the tokens of Cursor, or the spend of Claude Code and how much of your plan is used. No reports |
 | Getting better | When you turn it on, [rewrites the prompts and rules][lf-better] of its roles from past runs. It replays past runs with them first, and a person confirms the trial on part of the work and then the release. It can go back | Changes its own code and prompts as Orders, behind a review and SIA's own tests. It can go back |
 | Runs on | [Linux and macOS][lf-start] | macOS. Linux is experimental |
 
@@ -220,13 +239,16 @@ it is based on. Both are free, under the MIT license. If something here is wrong
 
 ### What does it cost?
 
-SIA is free. Runs use your Claude subscription, as Claude Code does. `sia status` shows how much of your plan is used.
+SIA is free. You pay for the model. With Cursor, your model service charges you for the tokens at its own prices. Tokens
+add up fast: a Run for one very small change took over four million, most of them read from the service's cache, which many
+services charge less for. With Claude Code, Runs use your Claude subscription, and `sia status` shows how much of your
+plan is used.
 
 ### How long does a Run take?
 
 Minutes. Of the Runs that changed SIA's own part between 9 and 22 December 2026, half took about 10 minutes or less and
 three quarters 15 or less, counted from the start of the Run, with any pauses. Those were small, well-described changes,
-and Runs that failed are not counted.
+mostly written by Claude Code, and Runs that failed are not counted. Another model can take longer.
 
 ### Can it break my project?
 
@@ -235,7 +257,7 @@ it. Only if you turn on [`merge_projects`](docs/operator-guide.md#config) does S
 
 ### Where does my code go?
 
-To the model service of your agents, as when you use Claude Code by itself, and to GitHub if you connect it. SIA has no
+To the model service of your agents, as when you use a coding agent by itself, and to GitHub if you connect it. SIA has no
 server of its own. On macOS an agent can reach the internet, so a misled one could send your code elsewhere.
 
 ### Which projects does it work with?
@@ -275,7 +297,8 @@ Run the line that installs it again. A home that has done work keeps its Kernel 
 ## Credits and license
 
 SIA follows ideas from Lauren Tan (poteto), above all her pstack skills: rules go into structure and checks before
-prose. The Kernel loads pinned copies of pstack and of Matt Pocock's mattpocock-skills into every Claude Code agent.
-Both keep their MIT licenses in `kernel/vendor/`. This project is not affiliated with or endorsed by either author.
+prose. The Kernel loads its own pinned copy of pstack into its Cursor and Claude Code agents, and one of Matt Pocock's
+mattpocock-skills into Claude Code. Both keep their MIT licenses in `kernel/vendor/`. This project is not affiliated with
+or endorsed by either author.
 
 MIT; see [LICENSE](LICENSE). Third-party code is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
