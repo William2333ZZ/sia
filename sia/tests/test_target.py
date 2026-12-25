@@ -167,8 +167,8 @@ class DeliveryNote(unittest.TestCase):
 
 
 class Followups(unittest.TestCase):
-    def _history(self, title=None):
-        res = {"verdict": "pass", "change_note": GOOD_NOTE, "followups": [{"title": "补测试", "body": "b"}]}
+    def _history(self, title=None, fu_title="补测试"):
+        res = {"verdict": "pass", "change_note": GOOD_NOTE, "followups": [{"title": fu_title, "body": "b"}]}
         if title:
             res["followups_title"] = title
         return [kernel("review_copy"), call(REV, res, step="review"), call(IMPL, {"done": "好"}),
@@ -180,7 +180,17 @@ class Followups(unittest.TestCase):
         self.assertEqual(k["title"], "[front] 补测试")
 
     def test_title_already_carrying_the_name_is_not_doubled(self):
-        self.assertEqual(decide(*self._history("[front] 几件事"))["kernel"]["title"], "[front] 几件事")
+        self.assertEqual(decide(*self._history(fu_title="[front] 几件事"))["kernel"]["title"], "[front] 几件事")
+
+    def test_followups_title_is_ignored(self):
+        self.assertEqual(decide(*self._history(title="总"))["kernel"]["title"], "[front] 补测试")
+
+    def test_prefix_stays_once_for_several_followups_whose_first_already_has_it(self):
+        res = {"verdict": "pass", "change_note": GOOD_NOTE,
+               "followups": [{"title": "[front] 几件事", "body": "a"}, {"title": "另一件", "body": "b"}]}
+        h = [kernel("review_copy"), call(REV, res, step="review"), call(IMPL, {"done": "好"}),
+             call(REV, {"done": True}, step="wrapup:ok")]
+        self.assertEqual(decide(*h)["kernel"]["title"], "[front] 几件事, and 1 more")
 
     def test_sia_run_followup_title_is_unchanged(self):
         self.assertEqual(decide(*self._history(), project=None)["kernel"]["title"], "补测试")

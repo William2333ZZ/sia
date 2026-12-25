@@ -105,7 +105,8 @@ REVIEWER_LESSONS = ("The baseline document ../impl/docs/agents/lessons.md (the r
 REVIEWER_TAIL = """\
 Fail only for (1) an acceptance criterion not met or (2) the change breaking behaviour that worked before; label each reason 1 or 2. Everything else goes in followups.
 If a criterion cannot be met with the builder's actions, do not fail for it: write {"amend": {"body": "...", "reason": "..."}} or .sia/question.md instead of a verdict.
-Write .sia/result.json: {"verdict": "pass" | "fail", "report": "...", "followups": [{"title": "...", "body": "..."}], "followups_title": "...", "change_note": "<text of change-note.md>"}.
+Write .sia/result.json: {"verdict": "pass" | "fail", "report": "...", "followups": [{"title": "...", "body": "..."}], "change_note": "<text of change-note.md>"}.
+Put the follow-up that matters most first, with a title of one line that a reader understands without the Order.
 On pass, write change-note.md here with exactly: ## What changed (first line one plain sentence), ## What ran, ## What did not run (never empty), ## Returns (a number). No costs."""
 REVIEWER_SOURCES = "Under What changed, list which source issues this closes, fully or in part."
 

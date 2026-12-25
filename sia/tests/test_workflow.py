@@ -338,11 +338,25 @@ class Review(unittest.TestCase):
         h = [call(REV, {"verdict": "pass", "followups": fu, "followups_title": "总"}, step="review"),
              call(IMPL, {"done": "好"}), call(REV, {}, step="wrapup:ok")]
         k = decide(*h)["kernel"]
-        self.assertEqual((k["op"], k["title"]), ("file_issue", "总"))
+        self.assertEqual((k["op"], k["title"]), ("file_issue", "甲, and 2 more"))
         for t in "甲乙丙":
             self.assertIn(t, k["body"])
         h += [{**kernel("file_issue"), "step": "wrapup-followup"}, call(REV, {"done": True})]
         self.assertTrue(decide(*h)["done"]["ok"])
+
+    def test_followup_title_ignores_followups_title_and_drops_a_full_stop_before_more(self):
+        without = [call(REV, {"verdict": "pass", "followups": [{"title": "甲。", "body": "a"}, {"title": "乙", "body": "b"}]}, step="review"),
+                   call(IMPL, {"done": "好"}), call(REV, {}, step="wrapup:ok")]
+        with_title = [call(REV, {"verdict": "pass", "followups_title": "总",
+                                 "followups": [{"title": "甲。", "body": "a"}, {"title": "乙", "body": "b"}]}, step="review"),
+                      call(IMPL, {"done": "好"}), call(REV, {}, step="wrapup:ok")]
+        self.assertEqual(decide(*without)["kernel"]["title"], "甲, and 1 more")
+        self.assertEqual(decide(*with_title)["kernel"]["title"], "甲, and 1 more")
+
+    def test_one_followup_title_is_just_its_title(self):
+        h = [call(REV, {"verdict": "pass", "followups": [{"title": "甲", "body": "a"}]}, step="review"),
+             call(IMPL, {"done": "好"}), call(REV, {}, step="wrapup:ok")]
+        self.assertEqual(decide(*h)["kernel"]["title"], "甲")
 
     def test_pass_without_followups_wraps_up_as_before(self):
         h = [call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "好"}),
@@ -365,6 +379,8 @@ class Review(unittest.TestCase):
         self.assertIn("一律记进 followups，不作为不通过的理由", text)
         self.assertIn("不借复审扩大范围", text)
         self.assertIn("amend", text)
+        self.assertNotIn("followups_title", text)
+        self.assertIn("最要紧的一条放最前", text)
 
     def test_review_station_states_the_line(self):
         from sia import station

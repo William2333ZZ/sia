@@ -1165,7 +1165,7 @@ def _bad_note(r: dict, item: dict | None = None, before: list[dict] | None = Non
     return change_note.problems(text, _note_spec())
 
 
-INHERITED = ("verdict", "report", "followups", "followups_title")
+INHERITED = ("verdict", "report", "followups")
 
 
 def _merge_rewrites(h: list[dict], item: dict | None = None) -> list[dict]:
@@ -1251,6 +1251,13 @@ def _verdict(h: list[dict], r: dict, item: dict | None) -> dict:
     return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item)), True)
 
 
+def _followup_title(items: list[dict]) -> str:
+    first = str(items[0]["title"])
+    if len(items) == 1:
+        return first
+    return f"{first.rstrip().rstrip('.。').rstrip()}, and {len(items) - 1} more"
+
+
 def _pending_followups(h: list[dict]) -> dict | None:
     """把关方判通过时带的 followups 合成一张 issue（只提一次）；没有或已提过就返回 None。"""
     res: dict = {}
@@ -1262,8 +1269,7 @@ def _pending_followups(h: list[dict]) -> dict | None:
     items = [f for f in items if isinstance(f, dict) and f.get("title")] if isinstance(items, list) else []
     if not items or any(e.get("step") == "wrapup-followup" for e in h):
         return None
-    title = res.get("followups_title") or (
-        items[0]["title"] if len(items) == 1 else f"{items[0]['title']}等 {len(items)} 项后续问题")
+    title = _followup_title(items)
     prefix = _tgt()["followup_prefix"]  # 项目 Run 里标题前加“[项目名] ”；SIA 自己的为空
     if prefix and not title.startswith(prefix.strip()):
         title = prefix + title
