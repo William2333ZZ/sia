@@ -207,6 +207,22 @@ class KernelChecksEveryDraft(Case):
         self.assertEqual(a["status"], "failed")
         self.assertIn("did not run", a["reason"])
 
+    def test_a_title_is_the_whole_first_sentence(self):
+        long = "Let the state cleanup before an agent starts tolerate a folder whose removal the operating system refuses"
+        for deliverable, title in ((f"\n{long}.  The folder stays.\nMore.", long),
+                                   ("Part 1. Read v0.2 of docs/a.md, as it is. Then more.", "Part 1. Read v0.2 of docs/a.md, as it is"),
+                                   ("Fix  the hint.", "Fix the hint"), ("\u4fee\u590d\u3002", "\u4fee\u590d"), ("x" * 300, "x" * 200 + "…"), ("", "")):
+            with self.subTest(deliverable=deliverable):
+                self.assertEqual(order_drafts.title({"deliverable": deliverable}), title)
+
+    def test_a_draft_is_dropped_also_when_the_title_of_the_open_item_was_cut_before(self):
+        line = "Let the state cleanup before an agent starts tolerate a folder whose removal the system refuses. The folder stays."
+        self.home.gh.create_issue(line[:80] + "…", "Proposed before.")
+        self.home.setup_picking(picker(order(line)), {"max_empty_rounds": 1})
+        self.serve()
+        self.assertEqual(len(self.home.issues()), 1)
+        self.assertIn("same title as open Order #1", self.home.events("order_draft_dropped")[0]["reason"])
+
     def test_a_draft_repeating_an_open_item_or_an_earlier_pick_is_dropped(self):
         self.home.gh.create_issue("给 hello 命令加一个 --name 参数", "已经有人提过。")
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数")), {"max_empty_rounds": 1})

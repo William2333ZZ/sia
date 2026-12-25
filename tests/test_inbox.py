@@ -119,6 +119,10 @@ class ProposedOrder(Case):
         self.assertEqual([i["about"] for i in self.shown()], [f"Approve this Order? #5 “{start}unrelated fence.”",
                                                               f"Approve this Order? #6 “{start}empty line.”"])
 
+    def test_a_title_that_was_cut_before_is_whole_again(self):
+        self.propose(title=LONG[:80] + "…")
+        self.assertEqual(self.shown()[0]["about"], f"Approve this Order? #1080 “{LONG}. …”")
+
     def test_a_title_edited_on_github_is_shown_as_it_is(self):
         self.propose(title="A person's own title")
         self.assertEqual(self.shown()[0]["about"], "Approve this Order? #1080 “A person's own title”")
