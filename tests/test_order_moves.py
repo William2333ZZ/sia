@@ -191,6 +191,22 @@ class InWork(Case):
         self.assertEqual(len(self.home.attempts()), 2, "the same Run went on")
         self.assertNotIn("held", self.record(1))
 
+    def test_hold_a_run_that_was_told_to_go_on_and_waits_for_a_seat(self):
+        self.home.setup({n: writes(n, sleep=6) for n in (1, 2, 3)}, parallel=2)
+        self.approve(3)
+        self.serving()
+        self.in_work(1, 2)
+        self.order("hold", 1)
+        self.in_work(2, 3)
+        self.said("resume", "1")
+        self.assertIn("It goes on by itself, before new work", self.order("first", 1, expect=2))
+        self.assertIn("Run 1 is stopped and kept part-way", self.order("hold", 1))
+        self.home.wait_for(lambda: all(self.home.gh.get_issue(n)["state"] == "closed" for n in (2, 3)))
+        time.sleep(1)
+        self.assertEqual((self.home.attempts()[0]["status"], self.home.attempts()[0]["resumes"]), ("stopped", 0))
+        self.said("resume", "1")
+        self.home.wait_for(lambda: self.ended(1) == ("closed", "completed"))
+
     def test_drop_stops_that_run_only_and_back_starts_it_anew(self):
         self.home.setup({1: writes(1, sleep=6), 2: writes(2, sleep=6)}, parallel=2)
         self.approve(2)

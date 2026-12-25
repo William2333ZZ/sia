@@ -357,14 +357,6 @@ class Look:
                       + [f"order:first:{n}" for n in self.orders[:1]])
 
 
-def _resume_requests(k) -> set[str]:
-    try:
-        data = json.loads((k.kernel_dir / "state" / "resume-requests.json").read_text())
-    except (OSError, ValueError):
-        return set()
-    return {x for x in data if isinstance(x, str)} if isinstance(data, list) else set()
-
-
 KERNEL_LINE_ONLY_PEOPLE = "Kernel Line (ADR-0023) matters are all left to people"
 
 
@@ -400,7 +392,7 @@ def _facts(k, busy=()) -> dict:
     attempts = k.runs.all()
     asked = {i.get("attempt") for i in items}
     return {"attempts": attempts, "items": items, "asked": asked, "verdicts": resuming.verdicts(k, attempts, asked),
-            "taken": set(busy) | _resume_requests(k), "halted": resuming.guard_halted(k)}
+            "taken": {*busy, *resuming.requested(k)}, "halted": resuming.guard_halted(k)}
 
 
 def look(k, cfg, busy=(), facts: dict | None = None, orders=()) -> Look:

@@ -25,7 +25,6 @@ work one Run at a time as before (kernel/dispatch.serve, kernel/supervisor.Kerne
 
 from __future__ import annotations
 
-import json
 import os
 import signal
 import subprocess
@@ -35,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kernel import (agents, desks, dispatch, filelock, gates, keeper, kernel_flow, kernels, landing, limits,
+from kernel import (agents, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
                     login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text, brief
 
@@ -482,7 +481,7 @@ class Pool:
             if seat is None:
                 continue
             if self.launch(aid, "resume", seat):
-                _take_request(self.k, aid)
+                resuming.withdraw(self.k, aid)
 
     def resume_paused(self, can_spawn: bool) -> tuple[dict, bool]:
         """Runs paused for the plan, a seat, or a cause that passed, carry on; the dispatch gates are read and
@@ -510,7 +509,7 @@ class Pool:
         # Runs stopped because the Kernel process was gone, the system ended it, or GitHub was unreachable: once the
         # cause has passed and carrying on cannot make it worse, carry on by themselves (the same Run, the same
         # session), with a cap on the count. Whether and when is decided only by resuming.decide (ADR-0033).
-        busy = {*self.workers, *self.adopted, *_requests(k)}
+        busy = {*self.workers, *self.adopted, *resuming.requested(k)}
         for a, v in self.resumer.verdicts(k.runs.all(), busy, can_spawn, closed):
             if v.used_up:
                 self.resumer.hand_over(a, v, dm)
@@ -720,23 +719,6 @@ def _wait_for_a_seat(k, attempt_id: str) -> bool:
     return False
 
 
-def _requests_file(k) -> Path:
-    return k.kernel_dir / "state" / "resume-requests.json"
-
-
-def _requests(k) -> list[str]:
-    try:
-        data = json.loads(_requests_file(k).read_text())
-    except (OSError, ValueError):
-        return []
-    return [x for x in data if isinstance(x, str)] if isinstance(data, list) else []
-
-
-def _take_request(k, attempt_id: str) -> None:
-    with filelock.rewriting(_requests_file(k), lambda: _requests(k)) as waiting:
-        waiting[:] = [x for x in waiting if x != attempt_id]
-
-
 def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[int, str]:
     """`sia resume [number]` while SIA runs: no second dispatcher; the Runs to resume are handed to the running dispatcher (each takes a slot)."""
     try:
@@ -746,8 +728,7 @@ def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[i
     if by == "decision_maker":  # first: the Run reads whether it is held as soon as it goes on
         for a in ready:
             desks.take_up(k, a)
-    with filelock.rewriting(_requests_file(k), lambda: _requests(k)) as waiting:
-        waiting += [a["id"] for a in ready if a["id"] not in waiting]
+    resuming.request(k, [a["id"] for a in ready])
     for a in ready:
         k.record.event("resume_requested", a["id"], by=by)
     names = ", ".join(f"Run {a['number']}" for a in ready)
@@ -758,10 +739,10 @@ def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[i
 def _resumable(k, cfg, workers: dict, adopted: dict) -> list[str]:
     """Runs the decision maker asked to resume while SIA runs (in the order asked)."""
     attempts = {a["id"]: a for a in k.runs.all()}
-    out = [aid for aid in _requests(k) if aid in attempts and runs.is_pending(attempts[aid])]
-    for aid in _requests(k):  # ones that need no resume any more (done, abandoned) are dropped from the requests
+    out = [aid for aid in resuming.requested(k) if aid in attempts and runs.is_pending(attempts[aid])]
+    for aid in resuming.requested(k):  # ones that need no resume any more (done, abandoned) are dropped from the requests
         if aid not in out:
-            _take_request(k, aid)
+            resuming.withdraw(k, aid)
     return [aid for aid in out if aid not in workers and aid not in adopted]
 
 

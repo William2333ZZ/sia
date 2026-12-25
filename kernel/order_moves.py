@@ -133,6 +133,7 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
              f"{run} ended before it could be stopped, without doing {shown}: {_ending(a)} SIA takes it again only when you "
              f"approve it: `sia approve {arg}`.")
     if _goes_on(k, a):
+        resuming.withdraw(k, a["id"])
         k.runs.end_segment(a, runs.Paused.stopped())
     return runs.EXIT_OK, (f"{run} is stopped and kept part-way. SIA does not go on with {shown} until you say so: "
                           f"`sia resume {a['number']}` goes on, `sia order drop {arg}` gives it up."
