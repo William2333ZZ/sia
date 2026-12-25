@@ -15,7 +15,7 @@ import os
 import time
 from unittest import mock
 
-from kernel import desks, dispatch, filelock, gates, keeper, parallel, runs, seats, workflow_host
+from kernel import decision, desks, dispatch, filelock, gates, keeper, parallel, runs, seats, workflow_host
 from kernel.supervisor import Kernel
 from tests.test_parallel import Case as ParallelCase
 
@@ -111,6 +111,19 @@ class Runs(Case):
         self.other.runs.save(a)
         for _ in range(2):
             self.assertEqual(seats.strays(self.k, set()), {"a-0003": os.getpid()})
+
+
+class Inbox(Case):
+    def test_the_open_items_are_those_of_the_file_as_it_is_now_and_each_caller_has_its_own(self):
+        mine, theirs = (decision.CommandLineDecisionMaker(self.home.kernel) for _ in range(2))
+        self.assertEqual(mine.open_items(), [])
+        for key in ("a-0001:q", "a-0002:q"):
+            with self.assertRaises(decision.Waiting):
+                theirs.ask("which?", "context", key)
+        mine.open_items()[0]["status"] = "answered"
+        self.assertEqual([i["status"] for i in mine.open_items()], ["open", "open"])
+        theirs.reply(1, "answer", "the first")
+        self.assertEqual([i["number"] for i in mine.open_items()], [2])
 
 
 class Events(Case):
