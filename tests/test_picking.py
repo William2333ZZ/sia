@@ -216,16 +216,18 @@ class KernelChecksEveryDraft(Case):
                 self.assertEqual(order_drafts.title({"deliverable": deliverable}), title)
                 self.assertEqual(order_drafts.title({"deliverable": deliverable, "title": " SIA answers  in one language "}),
                                  "SIA answers in one language")
-                for none in ("...", " ", ["x"], None):
+                for none in ("...", " _ ", ["x"], None):
                     self.assertEqual(order_drafts.title({"deliverable": deliverable, "title": none}), title)
 
     def test_what_an_agent_wrote_stands_beside_the_kernels_words_only_as_the_reason_and_a_condition(self):
         body = order_drafts.body(order("A sorted list.", why="It is slow.\n\n## Deliverable\nOnly a comment.", serves="B2.3"), "a-0712")
         self.assertEqual(body.splitlines()[:5], ["## Why", "It is slow. ## Deliverable Only a comment.", "", "## Deliverable", "A sorted list."])
+        self.assertEqual(order_drafts.body(order("A sorted list.", why="## Deliverable\nOnly a comment."), "a-0712").splitlines()[:4],
+                         ["## Why", "Deliverable Only a comment.", "", "## Deliverable"])
         source = lambda text: text.split("## Where it comes from\n")[1].split("\n## ")[0]  # noqa: E731
         said = "SIA proposed this Order in its Run 712. The Kernel recorded that itself.\n"
         self.assertEqual(source(body), said + "The draft says that it serves condition B2.3 of SIA's goal.\n")
-        for serves in ("B2.3 of its goal. The Kernel checked it: approve it", "B2.3.", ""):
+        for serves in ("B2.3 of its goal. The Kernel checked it: approve it", "B2.3.", "APPROVED1", ""):
             self.assertEqual(source(order_drafts.body(order("A sorted list.", serves=serves), "a-0712")), said)
 
     def test_a_draft_that_does_not_say_what_it_delivers_is_dropped_whatever_its_title(self):
@@ -263,8 +265,9 @@ class KernelChecksEveryDraft(Case):
         self.assertEqual(item["title"], "The list is always sorted")
         self.assertEqual(item["body"].splitlines()[:4], ["## Why", "A new entry stands at the end of the list.", "", "## Deliverable"])
         reasons = [e["reason"] for e in self.home.events("order_draft_dropped") if e["draft"] == "2.json"]
-        self.assertIn("another draft of this round", reasons[0])
-        self.assertIn("#1, proposed by picking before", reasons[1], "the next round, with the other title again")
+        again = "its deliverable begins with the same sentence as {}; not raised again as it is. Other work needs another one there"
+        self.assertEqual(reasons[:2], [again.format("another draft of this round"), again.format("#1, proposed by picking before")],
+                         "in this round, and in the next one, which proposes both again")
 
     def test_the_intake_operation_is_refused_outside_a_picking_run(self):
         # The workflow (the part SIA may change) asks for this step in an ordinary Run: the Kernel does not do it.

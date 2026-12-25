@@ -89,7 +89,12 @@ def delivers(order: dict) -> str:
 def own_title(order: dict) -> str:
     """The title that the draft gives; "" when it gives none, or only marks."""
     line = _line(order.get("title"))
-    return brief(line, TITLE_CHARS) if re.search(r"\w", line) else ""
+    return brief(line, TITLE_CHARS) if re.search(r"[^\W_]", line) else ""
+
+
+def reason(order: dict) -> str:
+    """Why this is worth doing, on one line that is no heading: it stands above the Kernel's own headings."""
+    return _line(order.get("why")).lstrip("# ")
 
 
 def names(order: dict) -> list[str]:
@@ -132,7 +137,7 @@ def serves(order: dict) -> str:
     return _line(order.get("serves"))[:80]
 
 
-_CONDITION = re.compile(r"[A-Z]+[0-9]+(?:\.[0-9]+)*")
+_CONDITION = re.compile(r"[A-Z]{1,2}[0-9]+(?:\.[0-9]+)*")
 
 
 # The labels from a draft's labels that the Kernel will set on GitHub. Others are ignored: an instance wrote the
@@ -161,7 +166,7 @@ def kernel_order(order: dict) -> str:
 def body(order: dict, attempt_id: str) -> str:
     """The Order's body: a few sections for people, first what somebody needs who decides on it, plus the original draft.
     This is what gets locked on approval, and the implementer works from it. The console reads the reason under "Why"."""
-    parts = [*(["## Why", _line(order.get("why")), ""] if _line(order.get("why")) else []),  # on one line it holds no heading of its own
+    parts = [*(["## Why", reason(order), ""] if reason(order) else []),
              "## Deliverable", _s(order.get("deliverable")), "",
              "## Done when", *[f"- {x}" for x in _strs(order.get("acceptance"))], "",
              "## Not included", *([f"- {x}" for x in _strs(order.get("out_of_scope"))] or ["(not written)"]), ""]

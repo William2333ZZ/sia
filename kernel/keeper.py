@@ -1582,7 +1582,7 @@ class Known(NamedTuple):
     """An Order that another one may double."""
     title: str
     state: str          # how it is now
-    delivers: str = ""  # of one that picking filed under another title than that
+    delivers: str = ""  # of one that picking filed, when it has another title than that
 
     def names(self) -> list[str]:
         return [x for x in (self.title, self.delivers) if x]
@@ -1592,20 +1592,24 @@ def known_orders(k, issues: list[dict], attempts: list[dict]) -> dict[int, Known
     """For duplicate checks: open Orders in SIA's queue, and Orders delivered in the last RECENT_DAYS days (a Run
     succeeded on it), by their numbers."""
     approvals, delivers = desks.sia(k).items.load(), picking.deliverables(attempts)
-    out = {n: Known(i["title"], "open, approved" if (approvals.get(str(n)) or {}).get("approved") else "open, not approved",
-                    delivers.get(n, "")) for i in issues if i["state"] == "open" for n in [i["number"]]}
+
+    def known(n: int, title: str, state: str) -> Known:
+        return Known(title, state, "" if delivers.get(n) == title else delivers.get(n, ""))
+
+    out = {i["number"]: known(i["number"], i["title"], "open, approved" if (approvals.get(str(i["number"])) or {}).get("approved")
+                              else "open, not approved") for i in issues if i["state"] == "open"}
     ended = {e.get("attempt"): str(e.get("time", "")) for e in _events(k, ("attempt_ended",))
              if runs.is_succeeded(e)}
     since = time.time() - RECENT_DAYS * 86400
     for a in attempts:
         n, at = (a.get("item") or {}).get("number"), ended.get(a["id"])
         if isinstance(n, int) and n not in out and at and (_moment(at) or 0) >= since:
-            out[n] = Known(str(a["item"].get("title", "")), f"Run {a['number']} ({a['id']}) delivered it on {at[:10]}", delivers.get(n, ""))
+            out[n] = known(n, str(a["item"].get("title", "")), f"Run {a['number']} ({a['id']}) delivered it on {at[:10]}")
     return out
 
 
 def _title_key(title) -> str:
-    return " ".join(order_drafts.normal(title).split())
+    return " ".join(order_drafts.normal(title).split()).rstrip(".\u3002")
 
 
 @dataclass

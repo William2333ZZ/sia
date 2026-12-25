@@ -214,8 +214,9 @@ def _picked(attempts: list[dict]) -> dict[int, dict]:
 
 
 def deliverables(attempts: list[dict]) -> dict[int, str]:
-    """{Order number: what it delivers}, of the Orders that picking filed under another title than that."""
-    return {n: r["delivers"] for n, r in _picked(attempts).items() if r.get("delivers") and r["delivers"] != r.get("title")}
+    """{Order number: what it delivers}, of the Orders that picking filed. That was their title before drafts had one, and older
+    records have only the title."""
+    return {n: r.get("delivers") or r.get("title", "") for n, r in _picked(attempts).items()}
 
 
 def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
@@ -898,17 +899,20 @@ def _op_intake(k, a: dict, op: dict):
         if not order or not order_drafts.delivers(order):
             drop(i, "the Kernel cannot read what this draft is to deliver")
             continue
-        title, alike = order_drafts.title(order), [order_drafts.same(x) for x in order_drafts.names(order)]
-        results[i].update(title=title, delivers=order_drafts.delivers(order))
+        title, delivers = order_drafts.title(order), order_drafts.delivers(order)
+        results[i].update(title=title, delivers=delivers)
         if order_drafts.serves(order):
             results[i]["serves"] = order_drafts.serves(order)
         if order.get("status") != "draft":  # picked Orders can only be drafts; the source is the Kernel's record, whatever the draft says
             drop(i, f"a picked draft can only be status: draft; this one says {brief(repr(order.get('status')), 40)}")
             continue
-        if before := next((seen[x] for x in alike if x in seen), None):
-            drop(i, f"it has the title of {before}, or delivers the same; not raised again as it is. Other work needs another title")
+        if before := seen.get(order_drafts.same(title)):
+            drop(i, f"it has the title of {before}; not raised again as it is. Other work needs another title")
             continue
-        seen.update(dict.fromkeys(alike, "another draft of this round"))
+        if before := seen.get(order_drafts.same(delivers)):
+            drop(i, f"its deliverable begins with the same sentence as {before}; not raised again as it is. Other work needs another one there")
+            continue
+        seen.update({order_drafts.same(x): "another draft of this round" for x in (title, delivers)})
         body = order_drafts.body(order, a["id"])
         n = once(f"issue:{i}", lambda: _file_item(gh, order, title, body))
         results[i]["issue"] = n

@@ -853,7 +853,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         draft = test_picking.order(f"{line}. It prints the name.", title="People can say who hello greets")
         self.home.setup_picking(test_picking.picker(draft), {"max_empty_rounds": 1}, decision=test_picking.CLI,
                                 implementers={1: impl_writes({"sia/hello.py": "X = 1\n"})})
-        self.home.file_and_approve(title=line, body="hello --name x prints hi x.")
+        self.home.file_and_approve(title=f"{line}.", body="hello --name x prints hi x.")
         self.serve()
         self.assertEqual({n: i["state"] for n, i in self.home.issues().items()}, {1: "closed", 2: "open"}, "the first is done, picking proposed the second")
         self.keep("on", proposes(verdict(2, "approve", evidence=[f"“{line}”"])), orders="act")
@@ -862,6 +862,15 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertIn("It has the title of #1, or delivers the same", self.why_of(2))
         listed = next(x for x in self.materials().splitlines() if x.startswith("- #2 "))
         self.assertRegex(listed, f"People can say who hello greets.*open, not approved. It delivers .{line}")
+
+    def test_an_order_that_a_person_renamed_is_still_known_by_what_it_delivers(self):
+        line = "Add a --name option to the hello command"
+        self.picked(test_picking.order(f"{line}. It prints the name."), test_picking.order("Say goodbye too."))
+        queue = self.home.gh._load()
+        queue["issues"]["1"]["title"] = "Greeting"
+        self.home.gh._write(queue)
+        known = keeper.known_orders(self.kernel(), self.home.gh.list_issues(), self.kernel().runs.all())
+        self.assertEqual({n: x.names() for n, x in known.items()}, {1: ["Greeting", line], 2: ["Say goodbye too"]})
 
     def test_advise_only_records_the_verdict_and_compares_it_with_what_the_person_did(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"),
