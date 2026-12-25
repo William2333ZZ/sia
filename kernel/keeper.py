@@ -1444,7 +1444,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
     for issue in sorted(issues, key=lambda i: i["number"]):
         n = issue["number"]
         rec = approvals.get(str(n))
-        if issue["state"] != "open" or str(n) in decided:
+        if issue["state"] != "open" or str(n) in decided or (rec or {}).get("held"):
             continue
         item = drafts.get(n)
         if item is None and (set(issue.get("labels") or ()) & set(RUN_MADE) or n in filed or rec is not None):
@@ -1759,7 +1759,7 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
     if issue is None or issue["state"] != "open":
         return verdict, why or "It is already closed; the Kernel did not touch it", "skipped"
     rec = desk.items.get(n)
-    if o.item is None and (rec.get("approved") or rec.get("lock") or rec.get("held")):
+    if rec.get("held") or o.item is None and (rec.get("approved") or rec.get("lock")):
         return verdict, why or "Someone decided on it while it was judged; the Kernel did not touch it", "skipped"
     item = None
     if o.item is not None:
@@ -1833,6 +1833,8 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
                       of=of, key=str(_item_key(k, o.item)) if o.item is not None else None)
             try:
                 verdict, why, outcome = settle_order(k, o, verdict, of, why, p, round_id)
+            except desks.TakenBack as e:
+                outcome, why = "skipped", str(e)
             except Exception as e:
                 outcome, why = "failed", f"The Kernel did not get it done ({e.__class__.__name__}: {brief(str(e), 200)})"
                 _carefully("escalating", escalate, k, f"The verdict on #{o.number} \"{o.title}\" was not carried out: {why}. Please decide.",

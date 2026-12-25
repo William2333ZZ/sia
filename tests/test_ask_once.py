@@ -257,6 +257,25 @@ class RequestsOfOrdinaryRuns(Case):
         self.assertEqual(desks.Items(self.home.kernel).get(3)["lock"]["version"], 1, "locked once")
         self.assertIsNone(self.lock(4))
 
+    def test_an_order_the_person_takes_back_after_their_yes_is_not_locked(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, op, item = self.split(k)
+        self.accept(k, item["number"])
+        desks.sia(k).items.hold(4)
+        done = ops.perform(k, a, op)
+        self.assertFalse(done["ok"])
+        self.assertIn("#4", done["output"].split("\n")[0])
+        self.assertNotIn("#3", done["output"].split("\n")[0])
+        self.assertEqual((self.lock(3), self.lock(4)), (("first", "Part of #1\n\ndo a"), None))
+
+        a, _, n = self.run_on_an_order(k)
+        op = {"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}
+        self.accept(k, self.waiting(k, a, op)["number"])
+        desks.sia(k).items.hold(n)
+        self.assertIn("not", ops.perform(k, a, op)["output"])
+        self.assertIsNone(self.lock(n))
+
     def test_a_title_or_a_note_cannot_pass_for_the_items_own_lines(self):
         self.home.setup_picking(picker(), decision=CLI)
         k = Kernel(self.home.path)

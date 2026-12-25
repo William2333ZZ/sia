@@ -11,15 +11,18 @@ from __future__ import annotations
 import json
 import os
 import signal
+import subprocess
+import sys
 import threading
 import time
 from unittest import mock
 
-from kernel import (decision, desks, dispatch, github_channel, keeper, landing, order_moves, order_queue, picking, runs, service,
-                    workflow_host)
+from kernel import (decision, desks, dispatch, github_channel, keeper, kernel_approval, kernel_flow, landing, order_moves, order_ops,
+                    order_queue, picking, runs, service, workflow_host)
 from kernel.github_channel import FakeGitHub, LocalGitHub
+from kernel.records import exactly_now
 from kernel.supervisor import Kernel
-from tests import test_queues
+from tests import test_keeper, test_picking, test_queues
 from tests.test_gates import FAILS
 from tests.test_parallel import impl_writes
 
@@ -82,8 +85,7 @@ class Table(Case):
     """Every cell, but for an Order a Run works on (InWork)."""
     OPEN, LINE, STOPPED, FAILED, DROPPED, DONE = "open", "line", "stopped", "failed", "dropped", "done"
     REFUSED = {
-        "hold": {OPEN: "waits for your yes already", STOPPED: "`sia resume {run}` goes on with it", FAILED: "it failed",
-                 DROPPED: "`sia order back {n}` opens it again", DONE: "open a new Order"},
+        "hold": {DROPPED: "`sia order back {n}` opens it again", DONE: "open a new Order"},
         "back": {OPEN: "is open. `sia approve {n}`", LINE: "waits in line", STOPPED: "`sia resume {run}` goes on with it",
                  FAILED: "`sia approve {n}` has SIA try it again", DONE: "open a new Order"},
         "first": {OPEN: "approve it first with `sia approve {n}`", STOPPED: "`sia resume {run}` goes on with it",
@@ -117,15 +119,18 @@ class Table(Case):
         with self.subTest("first, in line"):
             self.assertIn("goes first", self.order("first", at[self.LINE]))
             self.assertIn("first", self.record(at[self.LINE]))
-        with self.subTest("hold, in line"):
-            self.assertIn(f"`sia approve {at[self.LINE]}`", self.order("hold", at[self.LINE]))
-            rec = self.record(at[self.LINE])
-            self.assertEqual((rec["approved"], "held" in rec, "first" in rec), (False, True, False))
-            self.assertNotIn("ready-for-agent", gh.get_issue(at[self.LINE])["labels"])
+        for place in (self.OPEN, self.LINE, self.STOPPED, self.FAILED):
+            with self.subTest(move="hold", place=place):
+                n = at[place]
+                self.assertIn(f"`sia resume {run}`" if place == self.STOPPED else f"`sia approve {n}`", self.order("hold", n))
+                rec = self.record(n)
+                self.assertEqual((rec["approved"], "held" in rec, "first" in rec), (False, True, False))
+                self.assertNotIn("ready-for-agent", set(gh.get_issue(n)["labels"]) if place != self.STOPPED else ())
         with self.subTest("back, dropped"):
             n = at[self.DROPPED]
             self.assertIn(f"waits for your yes: `sia approve {n}`", self.order("back", n))
             self.assertEqual((gh.get_issue(n)["state"], self.record(n)["approved"]), ("open", False))
+            self.assertIn("held", self.record(n), "no yes from before counts")
         self.said("approve", str(at[self.LINE]))
         for place in (self.OPEN, self.LINE, self.STOPPED, self.FAILED):
             with self.subTest(move="drop", place=place):
@@ -171,7 +176,7 @@ class InWork(Case):
         self.assertIn("Run 1 works on it", self.order("back", 1, expect=2))
         self.assertIn("Run 1 works on it", self.order("first", 1, expect=2))
         out = self.order("hold", 1)
-        self.assertIn("Run 1 is stopped and kept part-way", out)
+        self.assertIn("Run 1 is kept part-way", out)
         self.assertIn("`sia resume 1` goes on", out)
         held, other = self.home.attempts()
         self.assertEqual((held["status"], held["stop_kind"], other["status"]), ("stopped", "person", "running"))
@@ -200,7 +205,7 @@ class InWork(Case):
         self.in_work(2, 3)
         self.said("resume", "1")
         self.assertIn("It goes on by itself, before new work", self.order("first", 1, expect=2))
-        self.assertIn("Run 1 is stopped and kept part-way", self.order("hold", 1))
+        self.assertIn("Run 1 is kept part-way", self.order("hold", 1))
         self.home.wait_for(lambda: all(self.home.gh.get_issue(n)["state"] == "closed" for n in (2, 3)))
         time.sleep(1)
         self.assertEqual((self.home.attempts()[0]["status"], self.home.attempts()[0]["resumes"]), ("stopped", 0))
@@ -257,7 +262,7 @@ class InWork(Case):
         self.said("approve", "1")
         self.serving()
         self.in_work(1)
-        self.assertIn("Run 1 is stopped and kept part-way", self.order("hold", 1))
+        self.assertIn("Run 1 is kept part-way", self.order("hold", 1))
         self.assertIn("Run 1 is given up", self.order("drop", 1))
         gh = LocalGitHub(self.home.kernel / "state" / "local-queue.json")
         self.assertEqual(gh.get_issue(1)["state_reason"], "not_planned")
@@ -288,6 +293,134 @@ class InWork(Case):
         self.order("drop", 1)
         self.assertEqual(self.ended(1), ("closed", "not_planned"))
         self.assertEqual(self.run_on(1)["status"], "abandoned")
+
+
+# ====================================================================== whose yes counts, and which came later
+
+class LaterWord(Case):
+    """Once the person had SIA leave an Order alone, only a yes of theirs that came later has it done."""
+
+    def test_neither_the_kernels_yes_nor_one_from_before_counts(self):
+        self.home.setup({1: writes(1)}, parallel=2)
+        self.home.gh.create_issue("Order", "Acceptance: done.")
+        before = exactly_now()
+        self.order("hold", 1)
+        desk = desks.sia(Kernel(self.home.path))
+        for said in (None, before, before[:19] + before[26:]):  # the inbox keeps whole seconds: this one may be the same
+            with self.subTest(said=said), self.assertRaisesRegex(desks.TakenBack, "took #1 back after that yes. `sia approve 1`"):
+                order_ops.approve_and_lock(desk, 1, "a yes", None, note="and do more", said=said)
+        self.assertEqual((self.record(1)["approved"], self.record(1)["lock"]), (False, None))
+        self.assertNotIn("and do more", self.home.gh.get_issue(1)["body"])
+        self.serve()
+        self.assertEqual(self.home.attempts(), [])
+        self.said("approve", "1")
+        self.serve()
+        self.assertEqual(self.ended(1), ("closed", "completed"))
+
+    def test_a_no_that_comes_while_a_yes_is_carried_out(self):
+        self.home.setup({}, parallel=2)
+        self.home.gh.create_issue("Order", "Acceptance: done.")
+        k, yes = Kernel(self.home.path), exactly_now()
+        edit = FakeGitHub.edit_body
+
+        def no_first(gh, *args):
+            desks.sia(k).items.hold(1)
+            return edit(gh, *args)
+        with mock.patch.object(FakeGitHub, "edit_body", no_first), self.assertRaises(desks.TakenBack):
+            order_ops.approve_and_lock(desks.sia(k), 1, "a yes", None, note="only the first page", said=yes)
+        self.assertEqual((self.record(1)["approved"], self.record(1)["lock"]), (False, None))
+
+    def test_back_waits_for_a_new_yes(self):
+        self.home.setup({}, parallel=2)
+        self.home.gh.create_issue("Order", "Acceptance: done.")
+        before = exactly_now()
+        self.order("drop", 1)
+        self.order("back", 1)
+        with self.assertRaises(desks.TakenBack):
+            order_ops.approve_and_lock(desks.sia(Kernel(self.home.path)), 1, "a yes", None, said=before)
+        self.said("approve", "1")
+        self.assertTrue(self.record(1)["approved"])
+
+    def test_a_kernel_from_before_hold_leaves_the_word_beside_its_approval(self):
+        self.home.setup({1: writes(1)}, parallel=2)
+        self.approve(1)
+        f = self.home.kernel / "state" / "items.json"
+        data = json.loads(f.read_text())
+        data["1"]["held"] = exactly_now()
+        f.write_text(json.dumps(data))
+        self.assertNotIn("You hold", self.said("status"))
+        self.serve()
+        self.assertEqual(self.ended(1), ("closed", "completed"))
+
+    def test_an_order_an_older_kernel_turned_down_reads_as_closed_not_as_done(self):
+        """It closed them as completed, as GitHub does when nothing else is said."""
+        self.home.setup({}, parallel=2)
+        self.home.gh.create_issue("Order", "Acceptance: done.")
+        self.home.gh.close(1, "declined")
+        self.assertEqual(self.ended(1), ("closed", "completed"))
+        self.assertIn("#1 is closed. `sia order back 1` opens it again", self.said("approve", "1", expect=2))
+        self.order("back", 1)
+        self.said("approve", "1")
+
+    def test_an_answered_question_does_not_carry_a_held_run_on(self):
+        self.home.setup({1: ASKS}, parallel=2, decision=CLI)
+        self.approve(1)
+        self.serve(expect=3)
+        self.assertIn("Run 1 is kept part-way", self.order("hold", 1))
+        self.said("answer", "1", "blue")
+        calls = len(self.home.calls())
+        self.serve(expect=3)
+        a = self.run_on(1)
+        self.assertEqual((a["status"], a["stop_kind"], len(self.home.calls())), ("stopped", "person", calls))
+        self.said("resume", "1")
+        self.assertEqual(self.ended(1), ("closed", "completed"))
+
+
+class AnsweredInTheInbox(test_picking.Case):
+    """The person accepts what picking proposed, then changes their mind before SIA carried the answer out."""
+
+    def test_the_later_word_counts(self):
+        no_wait = mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0,))
+        no_wait.start()
+        self.addCleanup(no_wait.stop)
+        for move, github_fails in (("hold", False), ("drop", True)):
+            with self.subTest(move=move):
+                self.setUp()
+                self.home.setup_picking(test_picking.picker(test_picking.order("give hello a --name option")), {"max_empty_rounds": 1},
+                                        decision=CLI, implementers={1: writes(1)})
+                self.serve()
+                self.assertEqual(self.home.sia("accept", "1").returncode, 0)
+                if github_fails:
+                    self.home.gh.fail_next("close", 2)
+                self.assertEqual(order_moves.command(Kernel(self.home.path), move, 1)[0], 3 if github_fails else 0)
+                self.serve()
+                self.serve()
+                self.assertEqual([a["id"] for a in self.home.attempts() if a.get("item")], [])
+                [left] = self.home.events("order_answer_left")
+                self.assertIn("took #1 back after that yes. `sia approve 1` has it done", left["why"])
+                self.assertEqual(self.home.sia("approve", "1").returncode, 0)
+                self.serve()
+                self.assertEqual(self.home.gh.get_issue(1)["state_reason"], "completed")
+
+
+class TheKeeper(test_keeper.OrderMixin, test_picking.Case):
+    def test_it_leaves_an_order_alone_that_the_person_holds(self):
+        yes = test_keeper.verdict(1, "approve", "small", evidence=("Give hello a --name option",))
+        [n] = self.placed(("Give hello a --name option", "Acceptance: with a name it prints hello and the name."),
+                          behavior=test_keeper.proposes(yes), orders="act", implementers={1: writes(1)})
+        self.assertEqual([o.number for o in self.waiting()], [n])
+        self.sia_ok("order", "hold", str(n))
+        self.assertEqual(self.waiting(), [])
+        self.serve()
+        self.assertEqual((self.home.attempts(), self.verdicts()), ([], []))
+
+    def test_a_hold_that_comes_while_it_judges(self):
+        [n] = self.placed(("Give hello a --name option", "Acceptance: with a name it prints hello and the name."), orders="act")
+        k = self.kernel()
+        [o] = self.waiting()
+        desks.sia(k).items.hold(n)
+        self.assertEqual(keeper.settle_order(k, o, "approve", None, "", {"reason": "small", "evidence": []}, "k-1")[2], "skipped")
+        self.assertFalse(desks.sia(k).items.get(n)["approved"])
 
 
 # ====================================================================== which Order comes first
@@ -326,6 +459,20 @@ class First(Case):
                 self.serve()
                 self.assertEqual(self.picked()[0], "front#2")
                 self.assertEqual(sorted(self.picked()[1:]), ["#1", "front#1"])
+
+    def test_in_a_project_that_answers_slowly(self):
+        self.own({1: writes(1), 2: writes(2)}, parallel=2)
+        self.item("Order of SIA's")
+        self.front_item("one")
+        self.order("first", "front#1")
+        slow = ("import sys, time; sys.path.insert(0, sys.argv[1])\nfrom kernel import github_channel, parallel\n"
+                "from kernel.supervisor import Kernel\nreal = github_channel.FakeGitHub.list_issues\n"
+                "def slowly(self, *a):\n    if 'projects' in self.store.parts: time.sleep(4)\n    return real(self, *a)\n"
+                "github_channel.FakeGitHub.list_issues = slowly\nprint(parallel.serve(Kernel(sys.argv[2]), until_idle=True))")
+        r = subprocess.run([sys.executable, "-c", slow, str(test_queues.REPO), str(self.home.path)],
+                           capture_output=True, text=True, cwd=test_queues.REPO, timeout=200)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual(self.picked(), ["front#1", "#1"])
 
     def test_put_first_while_sia_runs(self):
         self.home.setup({1: writes(1, sleep=4), 2: writes(2, sleep=4), 3: writes(3), 4: writes(4)}, parallel=2)
@@ -445,6 +592,23 @@ class Hazards(Case):
                 self.said("resume", "1")
                 self.assertEqual(self.run_on(order)["status"], "succeeded")
 
+    def test_a_kernel_run_that_waits_to_try_its_remote_check_again(self):
+        self.home.setup({}, parallel=2)
+        self.approve(1)
+        k = self.kernel()
+        a = self.begun(k, 1)
+        a.update(kind=kernel_flow.KIND, phase="kernel_waiting", status="waiting", supervisor_pid=None,
+                 kernel_line={"base": "x", "fingerprint": "f" * 64, "remote_retry_at": time.time() + 600})
+        k.runs.save(a)
+        self.assertIn("`sia resume 1` goes on", self.order("hold", 1))
+        a = self.run_on(1)
+        a["kernel_line"]["remote_retry_at"] = 0
+        k.runs.save(a)
+        with mock.patch.object(kernel_approval, "verdict_for", lambda *_: {"verdict": "approve"}), \
+                mock.patch.object(kernel_approval, "guard_in_place", lambda *_, **__: True):
+            code, _ = landing.drive(k, a, *k.config.startable(k))
+        self.assertEqual((code, self.run_on(1)["status"], self.run_on(1)["stop_kind"]), (runs.EXIT_PAUSED, "stopped", "person"))
+
     def test_the_pull_request_of_a_dropped_order_is_closed(self):
         self.own({1: impl_writes({"app.txt": "new\n"})}, parallel=None)
         self.front_item()
@@ -465,7 +629,7 @@ class Hazards(Case):
         a = self.home.attempts()[0]
         os.kill(a["supervisor_pid"], signal.SIGSTOP)
         started = time.monotonic()
-        self.assertIn("Run 1 is stopped and kept part-way", self.order("hold", 1))
+        self.assertIn("Run 1 is kept part-way", self.order("hold", 1))
         self.assertLess(time.monotonic() - started, 12)
         self.home.wait_for(lambda: not runs.pid_alive(a["supervisor_pid"]))  # the dispatcher takes note of its end
         self.assertEqual(self.home.attempts()[0]["stop_kind"], "person")

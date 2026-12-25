@@ -48,7 +48,7 @@ from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_
                     resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
-from kernel.records import Record, attempt_text, brief, summary_text
+from kernel.records import Record, attempt_text, brief, exactly_now, summary_text
 
 STOP_ACK_SECONDS = 8  # how long the stop command waits for the supervisor to confirm; with the grace to end processes, 10 seconds at most
 
@@ -338,7 +338,8 @@ class Kernel:
                     raise runs.Refused(f"{desk.show(n)} is in {desk.repo}, but project {desk.name}'s queue is not there now. Not overruled.")
                 if issue is None or issue["state"] != "open":
                     raise runs.Refused(f"Not overruled: {order_ops.order_problem(desk, n, issue)}")
-                order_ops.approve_and_lock(desk, n, "the decision maker overruled the triage agent's rejection", rec["attempt"], note=text)
+                order_ops.approve_and_lock(desk, n, "the decision maker overruled the triage agent's rejection", rec["attempt"], note=text,
+                                           said=exactly_now())
                 gh.comment(n, f"The decision maker overruled: approved (the triage agent had not approved it). Reason: {text}")
                 done = f"{desk.show(n)} is approved and locked."
         except (limits.ConfigError, runs.Refused) as e:
