@@ -325,9 +325,10 @@ def pause(program: str, runs) -> str:
 
 
 def subject(k, words: str, evidence) -> str:
-    """The key of a matter that the keeper wrote: the pause it is about, when its evidence names every Run that made it; else only its words."""
-    return next((pause(program, runs) for program, runs in gates.failed_in_a_row(k).items()
-                 if {f"a-{n:04d}" for n in runs} <= set(evidence)), f"agent:{words}")
+    """The key of a matter that the keeper wrote: the one pause it is about, when its evidence names every Run that made it; else only its words."""
+    about = [pause(program, runs) for program, runs in gates.failed_in_a_row(k).items()
+             if {f"a-{n:04d}" for n in runs} <= set(evidence)]
+    return about[0] if len(about) == 1 else f"agent:{words}"
 
 
 def open_escalations(k) -> list[dict]:

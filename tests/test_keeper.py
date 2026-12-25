@@ -296,6 +296,13 @@ class Unpause(Case):
         self.assertEqual(list(gates.failure_streak(self.kernel(), 1)), ["fake"], "paused again, by another Run")
         self.assertNotIn(1, up())
 
+    def test_a_matter_about_two_pauses_does_not_go_with_the_first_of_them(self):
+        k, runs = self.paused_by_the_last_of(1), ["a-0001", "a-0002"]
+        with mock.patch.object(gates, "failed_in_a_row", return_value={"fake": [1], "fake-codex": [2]}):
+            keeper.perform(k, act("escalate", "Both programs stand still.", "unsure", runs), "k-test")
+        self.sia_ok("unpause")
+        self.assertIn("Both programs stand still.", self.sia_ok("inbox"))
+
     def test_only_a_failure_streak_pause_can_be_lifted(self):
         self.paused({1: FAILS}, queued=0)
         k, cfg = self.kernel(), self.cfg()
