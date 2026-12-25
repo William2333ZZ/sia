@@ -1,6 +1,6 @@
 {
- "version": 295,
- "commit": "a9ec1b2558ea7a016021b22b363870ea59456226",
+ "version": 297,
+ "commit": "e562a65bd74866ab7e11b90428f894c43757e367",
  "files": {
   "AGENTS.md": "6a26d0e2cfd4ed723a8d58865df42f6276ba67c93319d898ff98f5d77ff85251",
   "CODING_STANDARDS.md": "df6a828d40431dcb4882354f6f15c2c2221737be9d4b3cd76906fb07af30277d",
@@ -21,7 +21,7 @@
   "docs/order-format.md": "5b38786ab248ca0fbc230adaaf4bc7501a7225e7ac1e8b443351082f95b2cef1",
   "docs/target.md": "fea3aad5015d1063f4149556236969e60198d58eab24029bf521cb7c87a86574",
   "sia/__init__.py": "01cfd99b2fc3cc838228b7894698ddf310545b8745944f914c0df0ea2e5298d9",
-  "sia/bootstrap_check.py": "c6650e8cfb2bdacc4f93396ed22488eb520d9abd55f3cc5203317ce3cb82d8dc",
+  "sia/bootstrap_check.py": "5c7b5b769357a7c3a4dae401ede91d340967836c461ae0c0a21da244a18ecde4",
   "sia/change_note.py": "339a4584bd2620889d8678571e426b3dbe3e612e4440ef1c8075d1a86f1a67fb",
   "sia/commands.py": "ee26e5f21654236a051dcbf3396d3cc55aae7de5cc9b60739dd96d7eda26cb72",
   "sia/definition.py": "b1963cbad0c1a7a34c6d35634011ca6c70748158f5b454ee812126661a6bc92c",
@@ -38,13 +38,13 @@
   "sia/domains/hardware-design.json": "f847329920ed30156edeae5d08cc53e82167a0f7152434fb258d19f6aa0b16b6",
   "sia/domains/intake.json": "500bda67592c29ec80062e3cf85d07836b17097668633177528b59306b469411",
   "sia/domains/product-plan.json": "20ddc28f5787b61d579404d22deee480e5db885eca850ba8985074af33a53b74",
-  "sia/kickoff.py": "ddebdcb49e430596655e2649405cf2d791e66e14107afee74030b5cc78bebd05",
+  "sia/kickoff.py": "f5507557d8f9cf2de510a5072e56cf147918658a6fdbc44db304c3dcec4d2514",
   "sia/linedesign.py": "3758b3b2d6bfce9e57f76b83cdfba72b6c1da56ec0e860f931d216c66272b58d",
   "sia/linepackage.py": "5afd82163b2f4d9a280d8f93f1b30ff589e94605dea36e48dcb756a0b548bcd7",
   "sia/lines.py": "ec940d6eaefa21373e45a193eac55ef65934b0b48bc6ea18a489d3e4f6ec6a9f",
   "sia/metrics.py": "0ec0cad60f587dc67bc6f748ee709d51d05d33c08ff5352ab21ae2cb446f7aec",
   "sia/orchestrate.py": "4d294ae9e399c27114b48e384165b0cd621ee75167950ef8b150539d7704c567",
-  "sia/order.py": "f6983c459bc261eb7b607506ea614d54d8727842dd5a33f7d5f2362e6ec51663",
+  "sia/order.py": "7b173ac77f29989361dcbbf02137dd959c5c3c617c3fa0cf0b3a8649cc299644",
   "sia/precheck.py": "10c12e6640f53ef82d09357a1af359743a197f1fa2c2dffddfb8878f3f33ffd1",
   "sia/role.py": "1fff57b51f5c3605e2053ccd1bc2081fcd4cf2df3f0e831d5ed8c66d76546bf0",
   "sia/station.py": "b754a1b4052abeb64c3795d74af79b04a5652b2d9807ccb0040fa2239a28cc03",
@@ -76,12 +76,12 @@
   "sia/tests/test_glossary.py": "67e971db929c4ac94f5d99e244ac738e541293f25f965a1f9ea2fbf83523b28b",
   "sia/tests/test_hardware_line.py": "8e39d8770661849841bae181f6ab8653e153e99696192db345f4edaf8a9ef02b",
   "sia/tests/test_kernel_line_kickoff.py": "5fd9796667cddea4c1d7d3b775d53f3949da5c2d6708d7025958a7e88e51e90e",
-  "sia/tests/test_kickoff.py": "9a493184bcdfaf8731fdb4d46ece936cb333fd825d7aea5d18eec058de4fafe9",
+  "sia/tests/test_kickoff.py": "9897aded9b57fd364ce6e0e5df97f0224b153d634752ace04c80d6366b1a67ef",
   "sia/tests/test_lessons_premise.py": "294ef10021ba161625a299b3e6c159167a46b2e0669df9495fb3eed56e7154f5",
   "sia/tests/test_lessons_squash.py": "88a49c9fe1c7f4e414765a267698527997f165c025341bc5326f3c4453a729d9",
   "sia/tests/test_line_criteria.py": "2252024f619281fb343ec07e0bef100bc78e93425db4f32ef71a7f66caaa98d9",
   "sia/tests/test_line_designer_skill_cap.py": "905962f92388ad300ac910b1c60b48f294706591969898e96805028a6c9db712",
-  "sia/tests/test_line_package.py": "29f24cf8fd0f40b3a4723b60d7b651f2e22975e58e8f559d1ae8c803d31c64fc",
+  "sia/tests/test_line_package.py": "42c9093226e6ba3fe1f333a10440fd419b823ae86f363c18f5d39d838336e7e1",
   "sia/tests/test_linedesign.py": "5d01edeeff5e8541d5c5cde5576f305294aec1d59872a781770799801b71084e",
   "sia/tests/test_lines.py": "4015e075dea5247c9fa16f3e402a4638d8b55ba02a3066a3f1b8586a89524c5c",
   "sia/tests/test_orchestrate_args.py": "46c76516c2456bc939387f0b531f0a003a060d11a3a140ccb2bb3099d22ec943",
@@ -115,6 +115,6 @@
   "sia/ui/tokens.css": "c59beb14ce90a83b7ce16dcd63bd65ff431d9560fe46c5362ac46d9c6fd56292",
   "sia/ui/words.py": "1e4270c741f6b7f7b3c6c48faf1a4807a1df1353bb038c27a6057c7228b4361c",
   "sia/untrusted.py": "8a621490a4901a25811bdcb4239580d3d1505d76d2c1a813113e02e7508e0f34",
-  "sia/workflow.py": "ea9122ab96abe6262ef3c1c0773dadd5438b83ed6bfb36efccf60891f7c46347"
+  "sia/workflow.py": "f811d2be08e4f7f7b63b1b28521fde13a2576e1a66ddf31ddc57413ec66f0be9"
  }
 }
