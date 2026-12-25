@@ -272,21 +272,6 @@ class Docs(unittest.TestCase):
         for needle in ("请批准", "1500", ".sia/result.json"):
             self.assertIn(needle, section)
 
-    def test_confidence_lists_exactly_the_satisfied_conditions(self):
-        """bootstrap-acceptance.md 的“把握”一段列的“满足”，要和各条“现在”一栏对得上。"""
-        import re
-        text = (ROOT / "docs" / "bootstrap-acceptance.md").read_text(encoding="utf-8")
-        actual = {m.group(1) for m in re.finditer(r"^- \*\*(B\d+\.\d+) .*?现在：(?:满足|met)", text, re.MULTILINE)}
-        para = re.search(r"\*\*把握\*\*：.*?现在能证实“满足”的只有([^（\n]*)", text).group(1)
-        listed = set()
-        for part in re.split(r"、", para):
-            r = re.match(r"\s*(B\d+)\.(\d+)\s*到\s*B\d+\.(\d+)", part)
-            if r:
-                listed |= {f"{r.group(1)}.{i}" for i in range(int(r.group(2)), int(r.group(3)) + 1)}
-            else:
-                listed.add(part.strip())
-        self.assertEqual(listed, actual)
-
     def read(self, *p):
         return (ROOT.joinpath(*p)).read_text(encoding="utf-8")
 

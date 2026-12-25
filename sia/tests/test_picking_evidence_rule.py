@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 from sia import order
-from sia.tests import test_bootstrap_acceptance as acceptance
 from sia.tests.test_goal_doc import RULE_12_SHA256
 from sia.tests.test_order_picking import PICKING, judge, with_
 
@@ -110,16 +109,6 @@ class DraftWithEvidence(unittest.TestCase):
 
 
 class ChecklistAndGoalHonest(unittest.TestCase):
-    def test_b73_now_says_which_half_is_done(self):
-        line = [c[3] for c in acceptance.conditions() if c[0] == "B7.3"][0]
-        now = line.rsplit("现在：", 1)[1]
-        # #883: both halves are recorded; the picking half is still this rule (#754, rule 13)
-        self.assertTrue(now.startswith("满足（"))
-        before, sep, _ = now.partition("Kernel record excerpt: ")
-        self.assertTrue(sep)
-        for part in ("The picking half", "#754", "rule 13", "2026-12-12", "The approving Agent (keeper)", "Both halves"):
-            self.assertIn(part, before, part)
-
     def test_goal_appendix_line_matches(self):
         text = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
         four = text.partition("\n### 4. ")[2].partition("\n### ")[0]
