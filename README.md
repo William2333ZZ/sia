@@ -8,15 +8,14 @@ as a change that is reviewed and tested. SIA runs your tests itself before anyth
 SIA is young. It runs on a Mac or on Linux, with nothing to host, and nothing starts before you approve it. Linux is still [experimental](#what-you-need).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
-  <img src="docs/assets/demo-light.webp" width="760" alt="What SIA did with one request, Add a --version flag, step by step. You: Order, approved. An agent: Implement, done in 2 s. Another agent: Review, passed in 2 s. SIA's Kernel: Check, passed in 1 s. SIA's Kernel: Deliver, done in under 1 s.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/line-dark.webp">
+  <img src="docs/assets/line-light.webp" width="760" alt="SIA's page shows the Default Line. Of the last 20 Orders, 17 went straight through, and 3 needed another try. Below that is the last hour. Each station has a row: Implement, Review, Check, Deliver and Finished. Bars show the Orders that passed there. Three are on the Line now, and one of them waits at Review with a question.">
 </picture>
+
+<sub>SIA's own page, with a made-up project and made-up work.</sub>
 
 An **Order** is your written request, and the **Line** is its way through the stations. The **Kernel** is the part of SIA
 that runs the Line, the tests and the merge. Nothing that works at a station can write to it.
-
-<sub>From SIA's page after the demo below. In the demo a script answers in place of a model. The sandboxes, the test run and
-the merge are real.</sub>
 
 ## Try it
 
@@ -35,9 +34,11 @@ sia demo
 You need no account, no Docker and no model, only `git` and [Python 3.10 or newer](#what-you-need). The demo takes less
 than half a minute.
 
-The demo makes a small sample project in a new temporary folder and asks you to approve one request. You then see each
-step pass, the merged change, and the command that removes it all. If you have [Node.js](https://nodejs.org) 22 or
-newer, it offers to open the page above in your browser. That page is
+The demo makes a small sample project in a new temporary folder and asks you to approve one request. You then see it pass
+each station, the merged change, and the command that removes it all. A script answers in place of a model there. The
+sandboxes, the test run and the merge are real.
+
+If you have [Node.js](https://nodejs.org) 22 or newer, the demo offers to open the page above in your browser. That page is
 [SIA console](https://github.com/William2333ZZ/sia-console). SIA downloads it from GitHub the first time and runs it on
 this computer only.
 
@@ -46,9 +47,9 @@ clone, `sh install.sh` installs that copy, and `bin/sia demo` works without inst
 
 ## How it works
 
-The picture above shows an Order that went over its Line. Each station does one thing. **Implement** makes the change,
-**Review** judges it, **Check** runs your tests, and **Deliver** merges the change or opens a pull request. One pass over the
-Line is a **Run**.
+The picture above shows a Line at work. Each row is a station, and a bar is the time that an Order spent there. Each station
+does one thing. **Implement** makes the change, **Review** judges it, **Check** runs your tests, and **Deliver** merges the
+change or opens a pull request. One pass over the Line is a **Run**.
 
 Nobody works there under a name or a role, and you lead no staff. At Implement and Review a coding program does the work,
 Cursor unless you choose another, each time in a sandbox. Check and Deliver are the Kernel's own, and nothing can skip
@@ -76,12 +77,11 @@ You can check each of these in the code.
   [What the sandbox does not stop](SECURITY.md#what-it-does-not-stop) says what helps.
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/back-dark.webp">
-    <img src="docs/assets/back-light.webp" width="615" alt="Three steps of a Run on SIA's page. An agent: Implement, done, 2 visits, 10 s. Another agent: Review, passed, 2 visits, 8 s. SIA's Kernel: Check, passed, 2 visits, 1 s. An arrow from Check back to Implement says: Sent back to Implement once.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sent-back-dark.webp">
+    <img src="docs/assets/sent-back-light.webp" width="460" alt="SIA's page shows the way of one Order through the Line. Implement: 22 min, then 7 min. Review: 8 min, then 6 min. Check: 1 min, then 1 min. It sent the Order back and passed it at the second try. Deliver: 6 s.">
   </picture>
 
-  <sub>A Run on a made-up project, with scripted answers in place of a model. Review had passed the first change. The tests
-  failed, so the Kernel sent it back.</sub>
+  <sub>From the same made-up work. Review had passed the first change. The tests failed, so the Kernel sent it back.</sub>
 
 - **Review judges what it did not make.** It runs in a sandbox of its own and cannot edit the change. In the default Line
   it gets the finished change without the plan, the notes or the commit messages of Implement

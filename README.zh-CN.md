@@ -7,13 +7,13 @@
 SIA 还很年轻。Mac 和 Linux 上都能运行，不用部署任何服务。没有你的批准，什么都不会开始。Linux 支持目前还是[实验性的](#你需要准备什么)。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
-  <img src="docs/assets/demo-light.webp" width="760" alt="SIA 处理一条请求“Add a --version flag”的每一步。你：Order，已批准。一个 agent：Implement，2 秒完成。另一个 agent：Review，2 秒通过。SIA 的 Kernel：Check，1 秒通过。SIA 的 Kernel：Deliver，不到 1 秒完成。">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/line-dark.webp">
+  <img src="docs/assets/line-light.webp" width="760" alt="SIA 网页上的 Default Line。最近 20 条 Order 里，17 条一次走完，3 条返工过。下面是最近一小时：Implement、Review、Check、Deliver 和“已完成”各占一行，横条是经过那里的 Order。现在有三条在 Line 上，其中一条停在 Review，等一个回答。">
 </picture>
 
-**Order** 就是你写下的请求，**Line** 是它依次经过各个工位的那条路。**Kernel** 是 SIA 里负责运行 Line、测试和合并的部分，工位上干活的程序改不了它。
+<sub>这就是 SIA 的网页，图里的项目和工作都是虚构的。</sub>
 
-<sub>这是跑完下面的演示之后，SIA 网页上的一部分。演示里没有调用模型，由脚本给出固定结果。沙箱、测试和合并都是真的。</sub>
+**Order** 就是你写下的请求，**Line** 是它依次经过各个工位的那条路。**Kernel** 是 SIA 里负责运行 Line、测试和合并的部分，工位上干活的程序改不了它。
 
 ## 先试一下
 
@@ -29,13 +29,15 @@ sia demo
 
 不用注册账号，不用 Docker，也不用模型，只要有 `git` 和 [Python 3.10 或更新的版本](#你需要准备什么)。演示不到半分钟就能跑完。
 
-演示会在一个新的临时文件夹里建一个小项目，请你批准一条请求。接着你会看到每一步依次通过，看到合并后的改动，还有一条能把这些全部删掉的命令。如果装了 [Node.js](https://nodejs.org) 22 或更新的版本，它还会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
+演示会在一个新的临时文件夹里建一个小项目，请你批准一条请求。接着你会看到它依次通过每个工位，看到合并后的改动，还有一条能把这些全部删掉的命令。演示里没有调用模型，由脚本给出固定结果。沙箱、测试和合并都是真的。
+
+如果装了 [Node.js](https://nodejs.org) 22 或更新的版本，演示还会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
 
 想先读代码再运行，就把它克隆下来：`git clone --depth 1 https://github.com/William2333ZZ/sia.git`。在克隆下来的文件夹里，`sh install.sh` 安装的就是这一份，`bin/sia demo` 则什么都不用装就能跑。
 
 ## 它怎么工作
 
-上图是一条 Order 在它的 Line 上走过的路。每个工位只做一件事：**Implement** 动手改，**Review** 审查，**Check** 运行你的测试，**Deliver** 合并改动或者开一个 pull request。从头到尾走一遍，叫一次 **Run**。
+上图是一条正在干活的 Line。一行是一个工位，一根横条是一条 Order 在那里待的时间。每个工位只做一件事：**Implement** 动手改，**Review** 审查，**Check** 运行你的测试，**Deliver** 合并改动或者开一个 pull request。从头到尾走一遍，叫一次 **Run**。
 
 工位上没有谁有名字或者头衔，你也不用带一群员工。在 Implement 和 Review 干活的是一个编程程序，不另外选就是 Cursor，每次都在沙箱里。Check 和 Deliver 是 Kernel 自己的工位，谁也跳不过。
 
@@ -52,11 +54,11 @@ sia demo
 - **测试说了算。** 交付之前，Kernel 会亲自运行你的测试命令。命令写在 Kernel 的设置里，所以哪一站、哪条 Order 都改不掉它，也跳不过它（[ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)）。测试用的就是 Review 放行的那些文件。如果这期间你的分支有了新提交，Kernel 会先把它们合进来，对合并后的结果跑测试，通过就交付，不会再审查一遍。不过测试本身是你项目里的文件，Implement 这一站可以改。怎么防，见[沙箱拦不住什么](SECURITY.md#what-it-does-not-stop)。
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/back-dark.webp">
-    <img src="docs/assets/back-light.webp" width="615" alt="SIA 网页上一次 Run 的三个步骤。一个 agent：Implement，经过 2 次，用时 10 秒，完成。另一个 agent：Review，经过 2 次，用时 8 秒，通过。SIA 的 Kernel：Check，经过 2 次，用时 1 秒，通过。一条箭头从 Check 指回 Implement，写着：退回 Implement 一次。">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sent-back-dark.webp">
+    <img src="docs/assets/sent-back-light.webp" width="460" alt="SIA 网页上一条 Order 走过 Line 的过程。Implement：22 分钟，后来又用了 7 分钟。Review：8 分钟，后来又用了 6 分钟。Check：1 分钟，后来又用了 1 分钟，退回过一次，第二次通过。Deliver：6 秒。">
   </picture>
 
-  <sub>一个虚构项目上的一次 Run，由脚本代替模型给出固定结果。第一版改动 Review 放行了，但测试没过，Kernel 把它退了回去。</sub>
+  <sub>还是那份虚构的工作。第一版改动 Review 放行了，但测试没过，Kernel 把它退了回去。</sub>
 
 - **Review 审查的不是自己做的东西。** 它在另一个沙箱里运行，不能修改这份改动。在默认的 Line 里，它拿到的是做好的改动，看不到 Implement 的计划、笔记和提交说明（[kernel/review_copy.py](kernel/review_copy.py)）。如果是修 bug，它还会拿到 Implement 报告的修复前后的输出，并把那项检查重新跑一遍。
 - **干活的 AI 不能推送代码。** 在 `sia start` 建好的环境里，干活的程序手里没有能访问你 GitHub 账号的登录凭证。推送代码的是 Kernel，而且要先通过它自己的检查（[SECURITY.md](SECURITY.md#what-the-sandbox-stops)）。
