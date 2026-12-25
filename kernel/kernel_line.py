@@ -154,6 +154,7 @@ FROZEN = (
     # The decision maker's channel, entry points, delivery records, file locks
     "kernel/decision.py",
     "kernel/inbox.py",  # what a person reads before they decide
+    "kernel/status.py",  # what a person reads to know how SIA stands
     "kernel/triage.py",
     "kernel/cli.py",
     "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
@@ -208,7 +209,7 @@ CORE_GATE = (
     "kernel/supply.py",  # the agent programs: agents, records and plan_usage import it
     "kernel/egress.py",  # the Linux sandbox's way out: launcher imports it
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
-    "kernel/order_moves.py",
+    "kernel/order_moves.py", "kernel/status.py",
     "kernel/dispatch.py",  # the serial serve loop and the decisions both serve loops share
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with

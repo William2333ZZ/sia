@@ -1,0 +1,408 @@
+"""`sia status`: how SIA stands now, on one screen, and one Order or Run.
+
+Homes with fake agents, where the tests type the commands of a person and read what is shown; and homes made up from
+records, for what takes months to happen.
+
+Rerun with one command: bin/test tests.test_status
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import pty
+import struct
+import subprocess
+import termios
+import time
+import unittest
+from datetime import datetime
+
+from kernel import desks, doctor, gates, keeper, runs, status
+from kernel.supervisor import Kernel
+from tests.test_gates import FAILS
+from tests.test_orchestration import LIMITS, SIA
+from tests.test_parallel import Case as ParallelCase
+from tests.test_parallel import impl_writes
+
+CLI = {"kind": "cli"}
+LONG = "Say in the summary of a Run how long each of its agents worked, and why the Run ended as it did"
+CHINESE = "\u628a\u6bcf\u4e00\u6b21\u8fd0\u884c\u7684\u8017\u65f6\u548c\u7ed3\u679c\u90fd\u5199\u8fdb\u6458\u8981\u91cc" * 3
+
+
+def parts(shown: str) -> dict[str, list[str]]:
+    """{a part's heading: its lines}; the sentence at the top is under ""."""
+    out = {}
+    for block in shown.strip().split("\n\n"):
+        head, *lines = block.split("\n")
+        out["" if not out else head] = [x.strip() for x in (lines if out else [head, *lines])]
+    return out
+
+
+# ====================================================================== a home as a person meets it
+
+class AsItHappens(ParallelCase):
+    """The commands of a person in one home, with fake agents."""
+
+    def setup_local(self, implementers: dict, parallel: int = 2) -> None:
+        self.home.setup(implementers, parallel=parallel, decision=CLI)
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "github": {"kind": "local"}}))
+
+    def said(self, *args: str, expect: int = 0) -> str:
+        r = self.home.sia(*args)
+        self.assertEqual((r.returncode, r.stderr), (expect, ""), r.stdout)
+        return r.stdout
+
+    def add(self, title: str) -> None:
+        body = self.home.path / "order.md"
+        body.write_text("It works.")
+        self.said("order", "add", "--title", title, "--body-file", str(body))
+
+    def test_from_a_new_home_to_the_results(self):
+        self.setup_local({1: impl_writes({"sia/one.py": "A = 1\n"}), 2: FAILS, 3: impl_writes({"sia/three.py": "A = 3\n"}, ask="Which colour?")})
+        with self.subTest("nothing is going on: what to do"):
+            shown = parts(self.said("status"))
+            self.assertIn("Nothing is going on. Write an Order with `sia order add ", shown[""][0])
+            self.assertEqual(shown[status.HELD_UP], ["sia serve  SIA is not running. This starts it"])
+            self.assertEqual(len(shown), 3, "a part that has nothing is left out")
+        for title in ("Add a flag", "Break it", "Paint it", "Later"):
+            self.add(title)
+        with self.subTest("an Order that needs a yes"):
+            shown = parts(self.said("status"))
+            self.assertEqual(shown[status.WAITS][0], "sia approve 1  Approve this Order? #1 “Add a flag”")
+            self.assertEqual(shown[""], ["4 things wait for you, no Run is at work, no Order is in line."])
+        self.said("approve", "1", "2", "3")
+        with self.subTest("in line"):
+            shown = parts(self.said("status"))
+            self.assertEqual(shown[status.IN_LINE], ["#1  “Add a flag”", "#2  “Break it”", "#3  “Paint it”"])
+            self.assertEqual(self.said("status", "3"), "#3 “Paint it”: you approved it, and it waits in line behind 2 more.\n")
+        self.serve(expect=3)
+        shown = parts(self.said("status"))
+        with self.subTest("a question, an Order that failed, and one without a yes"):
+            self.assertEqual(shown[""], ["3 things wait for you, no Run is at work, no Order is in line."])
+            self.assertEqual(shown[status.WAITS], [
+                'sia answer 1 "..."  Answer this question about Order #3 “Paint it”? “Which colour?”',
+                "sia approve 2       It failed. Try it again? #2 “Break it”",
+                "sia approve 4       Approve this Order? #4 “Later”"])
+        with self.subTest("what ended"):
+            self.assertRegex(shown[status.ENDED][0] + shown[status.ENDED][1], r"#2  “Break it” +failed, \d min ago")
+            self.assertRegex(shown[status.ENDED][0] + shown[status.ENDED][1], r"#1  “Add a flag” +done, \d min ago")
+        with self.subTest("one Order, one Run"):
+            self.assertIn("- Result: waiting for the decision maker's answer", self.said("status", "3"))
+            self.assertEqual(self.said("status", "3"), self.said("status", "a-0003"))
+            self.assertEqual(self.said("status", "4"), "#4 “Later”: it does not have your yes. `sia approve 4` has it done.\n")
+            self.assertIn("SIA has no record of #9", self.said("status", "9", expect=2))
+            self.assertIn("is no Order and no Run", self.said("status", "nine", expect=2))
+        with self.subTest("the whole record"):
+            whole = self.said("status", "--all")
+            for n in (1, 2, 3):
+                self.assertIn(f"## Run {n} (a-000{n})", whole)
+            self.assertIn("Slots: 0 busy of 2.", whole)
+
+    def test_at_work_then_stopped_then_told_to_go_on(self):
+        self.setup_local({1: impl_writes({"sia/one.py": "A = 1\n"}, sleep=60)})
+        self.add("Add a flag")
+        self.said("approve", "1")
+        proc = self.home.background("serve")
+        self.addCleanup(proc.communicate, timeout=60)
+        self.addCleanup(self.home.sia, "stop")
+        self.home.wait_for(lambda: any(a["agent_pgid"] for a in self.home.attempts()))
+        self.said("pause", "away until Monday")
+        shown = parts(self.said("status"))
+        self.assertEqual(shown[""], ["Nothing waits for you, 1 Run is at work, no Order is in line."])
+        self.assertEqual(shown[status.AT_WORK], ["#1  “Add a flag”  Run 1, at Implement, 1 min"])
+        self.assertEqual(shown[status.HELD_UP], ["sia unpause  You paused new work 1 min ago (away until Monday)"])
+        self.said("stop")
+        shown = parts(self.said("status"))
+        self.assertEqual(shown[status.WAITS], ["sia resume 1  Run 1 is stopped, as you asked: #1 “Add a flag”"])
+        text = self.said("status", "1")
+        self.assertIn("- Note: You stopped it. Everything it ran has ended, and the workspace is kept.", text)
+        self.assertTrue(text.isascii(), text)
+        self.assertIn(runs.STOPPED_REASON, (self.home.kernel / "records" / "summary.md").read_text(), "older Kernels read these words")
+
+    def test_there_is_no_home(self):
+        nowhere = self.home.path / "nowhere"
+        r = subprocess.run([*SIA, "--home", str(nowhere), "status"], capture_output=True, text=True)
+        self.assertIn(f"There is no SIA in {nowhere}. `sia start` sets one up", r.stdout)
+        self.assertFalse(nowhere.exists())
+
+
+# ====================================================================== a home made up from records
+
+class MadeUp(ParallelCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.config()
+        self.k = Kernel(self.home.path)
+
+    def config(self, **more) -> None:
+        self.home.kernel.mkdir(exist_ok=True)
+        (self.home.kernel / "config.json").write_text(json.dumps({
+            "limits": LIMITS, "agent": {"adapter": "fake", "behaviors": {}}, "github": {"kind": "fake"}, "decision_maker": CLI,
+            "parallel_attempts": 2, **more}))
+
+    def run_on(self, n: int, title: str = "Fix the parser", **fields) -> dict:
+        a = {**self.k.runs.create(f"#{n} {title}", {"number": n, "title": title, "body": ""}), **fields}
+        if runs.is_finished(a):
+            self.k.record.event("attempt_ended", a["id"], status=a["status"])
+        self.k.runs.save(a)
+        return a
+
+    def approve(self, *numbers: int, title: str = "Fix the parser") -> None:
+        for n in numbers:
+            desks.sia(self.k).items.lock(n, title, "", "approved")
+            desks.sia(self.k).items.set_approved(n, True)
+
+    def ask(self, a: dict) -> None:
+        try:
+            status.workflow_host.decision_maker(self.k).ask("Which colour?", "", f"{a['id']}:q")
+        except status.decision.Waiting:
+            pass
+
+    def shown(self, columns: int = 0) -> str:
+        return status.screen(self.k, columns)
+
+    def part(self, heading: str) -> list[str]:
+        return parts(self.shown()).get(heading, [])
+
+    def running(self) -> None:
+        """SIA runs, as another process holds its lock."""
+        f = open(self.home.kernel / "supervisor.lock", "a")
+        self.addCleanup(f.close)
+        fcntl.flock(f, fcntl.LOCK_EX)
+
+
+class AtWork(MadeUp):
+    def test_the_station_where_each_order_stands(self):
+        for station, called, fields in (
+                ("starting", {}, {}),
+                ("at Implement", {"role": "implementer"}, {}),
+                ("at Review", {"role": "reviewer"}, {"phase": "work"}),
+                ("at Page-plan", {"role": "implementer", "station": "page-plan"}, {}),  # of a project's own Line
+                ("at Check", {"role": "reviewer"}, {"phase": "verify"}),
+                ("in line for Check", {"role": "reviewer"}, {"phase": "verify", "in_line": True}),
+                ("at Check", {}, {"phase": "project_land", "project": {"name": "my-app"}}),
+                ("at Install", {}, {"phase": "project_land", "project": {"name": "my-app", "pr": 3}})):
+            with self.subTest(station, **fields):
+                a = self.run_on(5, status="running", **fields)
+                if called:
+                    self.k.record.event("call_started", a["id"], **called)
+                self.assertEqual(self.part(status.AT_WORK)[-1].split("  ")[-1], f"Run {a['number']}, {station}, 1 min")
+
+
+class InLine(MadeUp):
+    def test_the_next_three_and_how_many_there_are(self):
+        self.approve(4, 5, 6, 7, 8)
+        self.run_on(4, status="succeeded")   # done; its record keeps the yes
+        self.run_on(5, status="running")
+        desks.put_first(desks.sia(self.k), 8)
+        shown = parts(self.shown())
+        self.assertEqual(shown[""], ["Nothing waits for you, 1 Run is at work, 3 Orders are in line."])
+        self.assertEqual([x.split()[0] for x in shown[status.IN_LINE]], ["#8", "#6", "#7"])
+        self.assertTrue(shown[status.IN_LINE][0].endswith("you put it first"))
+        self.approve(9)
+        self.assertEqual(len(parts(self.shown())["In line (3 of 4)"]), 3)
+
+    def test_an_order_waits_for_the_run_that_proposed_it(self):
+        self.approve(6)
+        desks.sia(self.k).items.set_source(6, self.run_on(5, status="running")["id"])
+        self.assertTrue(self.part(status.IN_LINE)[0].endswith("after Run 1"))
+
+    def test_an_order_done_once_is_in_line_after_a_later_yes(self):
+        self.run_on(4, status="succeeded")
+        self.approve(4)
+        lock = json.loads((f := self.home.kernel / "state" / "items.json").read_text())
+        lock["4"]["lock"]["locked_at"] = datetime.fromtimestamp(time.time() + 60).astimezone().isoformat(timespec="seconds")
+        f.write_text(json.dumps(lock))
+        self.assertEqual(self.part(status.IN_LINE), ["#4  “Fix the parser”"])
+
+    def test_a_run_that_goes_on_without_a_person_does_not_wait_for_one(self):
+        self.running()
+        for kind in ("crash", "seat"):
+            self.run_on(5, status="stopped", stop_kind=kind, reason="It was cut off.")
+        told = self.run_on(6, status="stopped", stop_kind="person", reason=runs.STOPPED_REASON)
+        self.assertEqual(parts(self.shown())[""][0], "1 thing waits for you, no Run is at work, 2 Orders are in line.")
+        status.resuming.request(self.k, [told["id"]])
+        shown = parts(self.shown())
+        self.assertEqual(shown[""][0], "Nothing waits for you, no Run is at work, 3 Orders are in line.")
+        self.assertIn("#6  “Fix the parser”  Run 3 goes on by itself", shown[status.IN_LINE])
+
+    def test_with_one_seat_only_a_person_has_it_go_on(self):
+        self.config(parallel_attempts=1)
+        self.run_on(5, status="stopped", stop_kind="crash", reason="It was cut off.")
+        self.assertEqual(self.part(status.WAITS), [
+            "sia resume 1  Run 1 is stopped (SIA's Kernel process exited by accident): #5 “Fix the parser”"])
+
+
+class Idle(MadeUp):
+    def test_what_gives_sia_work(self):
+        self.running()
+        self.config(github={"kind": "fake", "repo": "you/my-sia"})
+        self.assertIn("Nothing is going on. Open an issue in you/my-sia on GitHub, then say yes", self.shown())
+        self.config(picking={"enabled": True})
+        self.assertIn("Nothing is going on. SIA picks its next work by itself. Open an issue in ", self.shown())
+        self.config(github={"kind": "local"}, projects={"my-app": {"repo": "local/my-app", "branch": "main", "check": ["true"]}})
+        self.assertIn("Write an Order with `sia order add --project my-app --title", " ".join(self.shown().split()))
+
+
+class Waits(MadeUp):
+    def test_the_command_that_settles_each_thing(self):
+        self.ask(self.run_on(5, status="waiting"))
+        a = self.run_on(6, "Faster checks", status="waiting", phase="kernel_waiting")
+        pending = status.kernel_gate.state_dir(self.k) / "pending"
+        pending.mkdir(parents=True)
+        (pending / "one.json").write_text(json.dumps({"run": a["id"], "fingerprint": "f" * 64, "summary": ""}))
+        keeper.escalate(self.k, '#7 "Drop the old check" is yours to decide: too risky for me', "order:7", "k-0001")
+        keeper.escalate(self.k, "The disk is nearly full", "disk", "k-0001")
+        self.run_on(8, "Read the config once", status="limit_reached")
+        self.assertEqual(self.part(status.WAITS), [
+            'sia answer 1 "..."  Answer this question about Order #5 “Fix the parser”? “Which colour?”',
+            "sia approve 7       Approve this Order? #7 “Drop the old check”",
+            "sia keeper read 2   Please look at this: “The disk is nearly full”",
+            "sia kernel-pending  Use this change to the Kernel? #6 “Faster checks”",
+            "sia resume 3        Run 3 reached its limit, so raise the limit first: #8 “Read the config once”"])
+
+
+class HeldUp(MadeUp):
+    def held_up(self) -> str:
+        return " ".join(self.part(status.HELD_UP))
+
+    def test_each_trouble_comes_with_what_to_do(self):
+        self.running()
+        self.assertEqual(self.held_up(), "")
+        a = self.run_on(1, status="running")
+        gates.mark_exhausted(self.k, "fake", a, "used up", time.time() + 90 * 60)
+        self.k.record.event("github_unavailable", None, error="no route")
+        status.login_check.mark_broken(self.k, "fake", a, "401")
+        self.approve(7)
+        items = json.loads((f := self.home.kernel / "state" / "items.json").read_text())
+        items["7"]["lock"]["project"] = "my-app"
+        f.write_text(json.dumps(items))
+        shown = self.held_up()
+        self.assertRegex(shown, r"wait +Fake Claude's plan is used up, or it is rate limited, until (\d\d-\d\d )?\d\d:\d\d")
+        self.assertRegex(shown, r"wait +GitHub does not answer since \d\d:\d\d\. SIA tries again by itself")
+        self.assertRegex(shown, r"sia claude-login +The login of fake Claude does not work")
+        self.assertRegex(shown, r"#7 +It cannot start: The project it points to, my-app, is not registered")
+        self.k.record.event("github_back", None)
+        self.assertNotIn("GitHub", self.held_up())
+
+    def test_an_order_that_the_person_holds(self):
+        self.approve(5, 6)
+        self.run_on(5, status="stopped", stop_kind="person", reason=runs.STOPPED_REASON)
+        for n in (5, 6):
+            desks.sia(self.k).items.hold(n)
+        shown = parts(self.shown())
+        self.assertEqual(shown[""], ["Nothing is going on. Open an issue in the repository of your SIA on GitHub, then say yes with",
+                                     "`sia approve <number>`."])
+        self.assertIn("sia resume 1   You hold #5 “Fix the parser”", shown[status.HELD_UP])
+        self.assertIn("sia approve 6  You hold #6 “Fix the parser”", shown[status.HELD_UP])
+        self.assertEqual(status.one(self.k, "6"), (0, "#6 “Fix the parser”: you hold it. `sia approve 6` has it done."))
+
+    def test_failures_in_a_row(self):
+        for n in range(1, 6):
+            self.run_on(n, status="failed", programs={"implementer": "fake", "reviewer": "fake"})
+        self.assertRegex(self.held_up(), r"sia unpause +SIA paused new work for .*: the last 5 Runs with ")
+
+    def test_a_wrong_config_is_said_with_its_reason(self):
+        self.config(limits={})
+        self.assertRegex(self.held_up(), r"edit config\.json +The resource limits are not all filled in")
+        self.config(keeper={"mode": "loud"})
+        self.assertRegex(self.held_up(), r"edit config\.json +The Kernel config's keeper")
+
+    def test_what_cannot_be_read_is_not_shown_as_nothing(self):
+        self.approve(7)
+        self.run_on(5, status="running")
+        (self.home.kernel / "state" / "items.json").write_text("{")
+        shown = parts(self.shown())
+        self.assertIn("1 Run is at work, it is not known what is in line", shown[""][0])
+        self.assertTrue(shown[status.IN_LINE][0].startswith("Not known: "))
+
+    def test_a_damaged_inbox_still_shows_what_waits(self):
+        self.ask(self.run_on(5, status="waiting"))
+        self.run_on(6, status="stopped", stop_kind="person", reason=runs.STOPPED_REASON)
+        f = self.home.kernel / "channel" / "inbox.json"
+        items = json.loads(f.read_text())
+        items["items"][0].pop("key")
+        f.write_text(json.dumps(items))
+        shown = parts(self.shown())
+        self.assertTrue(shown[""][0].startswith("At least 1 thing waits for you"), shown[""])
+        self.assertIn("sia inbox  Item 1 could not be read", shown[status.WAITS])
+        self.assertRegex(" ".join(shown[status.HELD_UP]), r"sia inbox +Item 1 in .* is damaged")
+
+
+class OneOfThem(MadeUp):
+    def test_a_number_is_an_order_first_and_a_run_where_there_is_no_such_order(self):
+        for n in (5, 1, 1):
+            self.run_on(n, status="failed")
+        code, text = status.one(self.k, "#1")
+        self.assertEqual((code, text.split("\n")[0]), (0, "## Run 3 (a-0003)"))
+        self.assertTrue(text.endswith("Before it, on #1: `sia status a-0002`\n\nRun 1 is about something else: `sia status a-0001`"), text)
+        self.assertEqual(status.one(self.k, "3"), status.one(self.k, "a-0003"))
+        code, text = status.one(self.k, "other#3")
+        self.assertEqual((code, text.split(".")[0]), (2, "No queue is named other"))
+
+
+class OneScreen(MadeUp):
+    """The limit holds in any home: 30 lines of 100 characters, and the width of the terminal."""
+
+    def crowd(self) -> None:
+        a = {**self.k.runs.create("R"), "status": "failed"}
+        for n in range(1, 743):
+            self.k.runs.save({**a, "id": f"a-{n:04}", "number": n, "item": {"number": n, "title": CHINESE if n % 2 else LONG, "body": ""}})
+            self.k.record.event("attempt_ended", f"a-{n:04}", status="failed")
+        for n in range(800, 820):
+            self.run_on(n, LONG, status="running", supervisor_pid=os.getpid())
+        for n in range(820, 840):
+            self.ask(self.run_on(n, CHINESE, status="waiting"))
+        for n in range(840, 860):
+            self.run_on(n, LONG, status="limit_reached")
+        self.approve(*range(900, 930), title=CHINESE)
+        for n in range(930, 940):
+            self.approve(n, title=LONG)
+            desks.sia(self.k).items.hold(n)
+        gates.pause(self.k, "a long reason " * 30)
+        gates.mark_exhausted(self.k, "fake", self.k.runs.get("a-0001"), "used up", time.time() + 3600)
+        keeper.escalate(self.k, "Look at this. " * 30, "x", None)
+        self.config(keeper={"mode": "loud " * 60}, self_resume={"no such setting": 1})
+
+    def test_a_home_with_hundreds_of_runs_and_everything_at_once(self):
+        self.crowd()
+        shown = self.shown()
+        self.assertLessEqual(len(shown.split("\n")), 30)
+        self.assertLessEqual(max(map(len, shown.split("\n"))), 100)
+        self.assertRegex(shown, r"^41 things wait for you, 20 Runs are at work, 30 Orders are in line\.\n")
+        self.assertRegex(shown, r"\nWaits for you \(\d of 41\)\n")
+        self.assertRegex(shown, r"\nAt work \(\d of 20\)\n")
+        self.assertIn("\nIn line (3 of 30)\n", shown)
+        self.assertRegex(shown, r"\nHeld up, and what to do \(\d+ of \d+\)\n  sia unpause")
+        self.assertIn("\nLately", shown)
+        for columns in (40, 72, 100, 250):
+            with self.subTest(columns=columns):
+                lines = self.shown(columns).split("\n")
+                self.assertLessEqual(len(lines), 30)
+                self.assertLessEqual(max(map(status._takes, lines)), min(columns, 100))
+
+    def test_in_a_terminal_a_title_is_cut_where_the_terminal_ends(self):
+        self.running()
+        self.run_on(5, LONG, status="running")
+        ours, its = pty.openpty()
+        self.addCleanup(os.close, ours)
+        fcntl.ioctl(its, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 72, 0, 0))
+        sia = subprocess.Popen([*SIA, "--home", str(self.home.path), "status"], stdout=its)
+        os.close(its)
+        got = b""
+        try:
+            while data := os.read(ours, 65536):
+                got += data
+        except OSError:  # how Linux ends a pseudo-terminal
+            pass
+        self.assertEqual(sia.wait(60), 0)
+        [row] = [x for x in got.decode().replace("\r\n", "\n").split("\n") if "#5" in x]
+        self.assertRegex(row, r"^  #5  “Say in the .*…”  Run 1, starting, 1 min$")
+        self.assertLessEqual(len(row), 72)
+
+
+if __name__ == "__main__":
+    unittest.main()

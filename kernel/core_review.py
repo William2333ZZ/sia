@@ -688,6 +688,15 @@ CHECKLIST = {
                  "Does it still only read the records, and answer nothing? Can one damaged record hide the others?"),
         "tests": ("tests.test_inbox",),
     },
+    "kernel/status.py": {
+        "prevents": "A person knows from one screen what waits for them and what is held up: nothing that needs them is left "
+                    "out without a count, and what could not be read is said and never looks like nothing.",
+        "asks": ("Does each thing that waits still come with the command that settles it, and is that the right one in every home?",
+                 "Is a part that could not be read still told apart from one that has nothing?",
+                 "Does it still only read the records, but for the recovery of Runs whose process died?",
+                 "Are an agent's words still between quote marks that they cannot end (inbox.quoted)?"),
+        "tests": ("tests.test_status",),
+    },
     "kernel/records.py": {
         "prevents": "The delivery record and events are append-only and recorded truly; the Line gate and dispatch gates read from them.",
         "asks": ("Could events be changed, deleted or recorded too few?",

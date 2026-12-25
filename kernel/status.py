@@ -1,0 +1,582 @@
+"""What `sia status` shows (protected Kernel): how SIA stands now, on one screen.
+
+`gather` reads the facts, and `text` writes them, in the order in which a person needs them: what waits for them, what is at
+work, what comes next, what is held up and what to do about it, and what ended last. A part that could not be read says so:
+it never looks like one that has nothing.
+
+`one` tells about one Order or Run. The whole record is `sia status --all` (supervisor.Kernel.status), which the keeper reads.
+An agent's words stand between “ and ”, as in the inbox.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import unicodedata
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from datetime import datetime
+from functools import cached_property
+
+from kernel import (candidate_checks, config, decision, desks, gates, inbox, keeper, kernel_approval, kernel_gate, limits,
+                    login_check, order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, supply,
+                    workflow_host)
+from kernel.records import attempt_text, brief
+
+MOST = 30       # lines in all: what fits on a screen
+WIDE = 100      # columns, also in a wider terminal and in a pipe
+NEXT = LATELY = 3
+UNREADABLE = (limits.ConfigError, decision.Damaged, OSError, ValueError)
+BY_ITSELF = "wait"      # stands where a command would, when SIA goes on without one
+FIX_CONFIG = "edit config.json"
+_LOGGED = tuple(f'"{x}"'.encode() for x in ("attempt_started", "attempt_resumed", "attempt_ended", "call_started",
+                                            "github_unavailable", "github_back", "serve_started", "work_picked"))
+
+
+# ====================================================================== the facts
+
+@dataclass(frozen=True)
+class Row:
+    name: str       # the command that settles it, or the Order or the Run that it is about
+    words: str      # as much of it as there is room for
+    note: str = ""  # always whole
+
+
+@dataclass(frozen=True)
+class Part:
+    rows: tuple[Row, ...] = ()
+    unknown: str = ""   # why the rest could not be read
+
+
+@dataclass(frozen=True)
+class Facts:
+    waiting: Part   # for the person
+    at_work: Part
+    line: Part      # the next one first
+    trouble: Part   # what is held up, and what to do about it
+    lately: Part    # the latest first
+    advice: str     # how to give SIA work
+
+
+def screen(k, columns: int) -> str:
+    if not k.config.file.is_file():
+        return f"There is no SIA in {k.home}. `sia start` sets one up, and `sia --home <folder> status` tells about another one."
+    return text(gather(k), columns)
+
+
+def gather(k) -> Facts:
+    k.runs.recover()
+    home = _Home(k)
+    return Facts(*(_part(read, home) for read in (_waiting, _at_work, _line, _trouble, _lately)), _advice(home))
+
+
+def _part(read: Callable[[_Home], Iterator[Row]], home: _Home) -> Part:
+    rows: list[Row] = []
+    try:
+        for row in read(home):
+            rows.append(row)
+    except UNREADABLE as e:
+        return Part(tuple(rows), _why(e))
+    return Part(tuple(rows))
+
+
+def _why(e: Exception) -> str:
+    return brief(limits.refusal_reason(e) or type(e).__name__, 300)
+
+
+@dataclass
+class _Log:
+    """What only the event log says."""
+    began: dict[str, float] = field(default_factory=dict)   # when each Run last started or went on
+    ended: dict[str, float] = field(default_factory=dict)
+    station: dict[str, str] = field(default_factory=dict)   # where each Run's work stands, until its checks
+    github_away: float | None = None                        # since when SIA cannot reach GitHub
+
+    @classmethod
+    def read(cls, k) -> _Log:
+        log = cls()
+        try:
+            lines = k.record.events_file.read_bytes().splitlines()
+        except FileNotFoundError:
+            return log
+        for line in lines:
+            if any(kind in line[:120] for kind in _LOGGED):
+                try:
+                    log._take(json.loads(line))
+                except (ValueError, KeyError, TypeError):
+                    continue
+        return log
+
+    def _take(self, e: dict) -> None:
+        kind, run, at = e["event"], e.get("attempt"), datetime.fromisoformat(e["time"]).timestamp()
+        if kind in ("attempt_started", "attempt_resumed"):
+            self.began[run] = at
+            self.station.pop(run, None)
+        elif kind == "attempt_ended":
+            self.ended[run] = at
+        elif kind == "call_started":
+            self.station[run] = e.get("station") or _STATIONS.get(e.get("role"), "")
+        elif kind != "github_unavailable":
+            self.github_away = None
+        elif run is None and not e.get("project"):
+            self.github_away = self.github_away or at
+
+
+class _Home:
+    """What several parts need, read once."""
+
+    def __init__(self, k) -> None:
+        self.k, self.raw, self.running = k, k.config.raw(), k.run_lock_held()
+        self.attempts, self.log = k.runs.all(), _Log.read(k)
+        self.on = {desks.where(a): a for a in self.attempts if desks.where(a) and runs.unfinished(a)}
+
+    @property
+    def local(self) -> bool:
+        return (self.raw.get("github") or {}).get("kind") == "local"
+
+    @cached_property
+    def orders(self) -> dict[tuple[str, int], dict]:
+        """The Kernel's record of each Order, in the order of the queues."""
+        return {(d.name, int(n)): rec for d in desks.every(self.k) for n, rec in d.items.load().items()}
+
+    @cached_property
+    def held(self) -> set[tuple[str, int]]:
+        return {at for at, rec in self.orders.items() if rec.get("held")}
+
+    @cached_property
+    def inbox(self):
+        return workflow_host.decision_maker(self.k)
+
+    @cached_property
+    def paused(self) -> list[tuple[dict, resuming.Verdict, bool]]:
+        """The Runs that are stopped part-way, but for those whose Order the person holds: (Run, why, whether it goes on by
+        itself). Only a SIA with several seats carries one on; with one seat a person does (`sia resume`)."""
+        if not any(map(runs.is_pending, self.attempts)):
+            return []
+        verdicts = resuming.verdicts(self.k, self.attempts, {i.get("attempt") for i in self.inbox.open_items()})
+        seats, asked_for = self.raw.get("parallel_attempts", 1) not in (None, 1), resuming.requested(self.k)
+        return [(a, v, v.by_itself and (seats or a["id"] in asked_for)) for a in self.attempts
+                if (v := verdicts.get(a["id"])) and desks.where(a) not in self.held]
+
+
+def _show(at: tuple[str, int]) -> str:
+    return desks.Desk(None, name=at[0]).show(at[1])
+
+
+def _title(a: dict) -> str:
+    return inbox.quoted((desks.order_of(a) or {}).get("title") or a["request"])
+
+
+def _order_title(rec: dict) -> str:
+    return inbox.quoted((rec.get("lock") or {}).get("title") or "")
+
+
+def _about(a: dict) -> str:
+    return " ".join(x for x in (desks.show(a), _title(a)) if x)
+
+
+# ---------------------------------------------------------------- what waits for the person
+
+def _waiting(home: _Home) -> Iterator[Row]:
+    k = home.k
+    asked = inbox.in_short(k, home.inbox)
+    yield from (Row(command, title) for command, title in asked)
+    by_id = {a["id"]: a for a in home.attempts}
+    for p in kernel_approval.pending(kernel_gate.state_dir(k)):
+        yield Row("sia kernel-pending", f"Use this change to the Kernel? {_about(by_id[p['run']]) if p['run'] in by_id else p['run']}")
+    for a, v, by_itself in home.paused:
+        if by_itself or (runs.is_waiting(a) and not v.by_itself):  # what it waits for is above
+            continue
+        yield Row(f"sia resume {a['number']}", f"Run {a['number']} {_stopped(a, v)}: {_about(a)}")
+    if not home.local:
+        return
+    for desk in desks.every(k):
+        proposed = workflow_host.filed_by(k, desk.name)
+        for issue in desk.gh.list_issues():
+            at = desk.name, issue["number"]
+            command = f"sia approve {_show(at).lstrip('#')}"
+            if issue["state"] == "open" and at not in home.on and at not in home.held and issue["number"] not in proposed \
+                    and not home.orders.get(at, {}).get("approved") and command not in dict(asked):
+                asks = "It failed. Try it again?" if order_ops.FAILED_LABEL in issue["labels"] else "Approve this Order?"
+                yield Row(command, f"{asks} {_show(at)} {inbox.quoted(issue['title'])}")
+
+
+def _stopped(a: dict, v: resuming.Verdict) -> str:
+    said = {"answered": "has its answers and can go on", "limit": "reached its limit, so raise the limit first",
+            "person": "is stopped, as you asked", "guard": "is stopped by the guard"}
+    return said.get(v.cause) or (f"is stopped ({resuming.CAUSE_PLAIN[v.cause]})" if v.cause in resuming.CAUSE_PLAIN else
+                                 f"is stopped (`sia status {a['id']}` says why)")
+
+
+# ---------------------------------------------------------------- at work, in line, ended
+
+_STATIONS = {"implementer": "Implement", "reviewer": "Review"}  # of SIA's own Line; the log names those of another one
+
+
+def _at_work(home: _Home) -> Iterator[Row]:
+    for a in home.attempts:
+        if runs.in_work(a):
+            began, order = home.log.began.get(a["id"]), desks.show(a)
+            yield Row(order or f"Run {a['number']}", _title(a), ", ".join(x for x in (
+                f"Run {a['number']}" if order else "", _stands_at(a, home.log.station.get(a["id"], "")), _since(began) if began else "") if x))
+
+
+def _stands_at(a: dict, station: str) -> str:
+    phase = a.get("phase") or "work"
+    if phase == "work":
+        return f"at {station[0].upper()}{station[1:]}" if station else "starting"
+    if a.get("in_line"):
+        return "in line for Check"
+    if phase in ("kernel_waiting", "done") or (a.get("project") or {}).get("pr"):
+        return "at Install"
+    return "at Check"
+
+
+def _line(home: _Home) -> Iterator[Row]:
+    for a, _, by_itself in home.paused:
+        if by_itself:
+            yield Row(desks.show(a) or f"Run {a['number']}", _title(a), f"Run {a['number']} goes on by itself")
+    waits = []
+    for i, desk in enumerate(desks.every(home.k)):
+        firsts, proposed = desk.items.firsts(), workflow_host.filed_by(home.k, desk.name)
+        for at in _approved(home, desk.name):
+            if not _undispatched(home, at):
+                state, source = order_queue.source_state(home.k, at[1], home.orders[at], proposed)
+                note = f"after Run {source['number']}" if state == "waiting" else "you put it first" if at[1] in firsts else ""
+                waits.append(((-firsts.get(at[1], 0.0), i, at[1]), Row(_show(at), _order_title(home.orders[at]), note)))
+    yield from (row for _, row in sorted(waits, key=lambda x: x[0]))
+
+
+def _approved(home: _Home, queue: str) -> Iterator[tuple[str, int]]:
+    """The Orders in this queue that have the person's yes and still have to be done. The record of one that is done keeps
+    the yes: only a later one has it done again."""
+    done = {desks.where(a): a["id"] for a in home.attempts if desks.where(a) and runs.is_succeeded(a)}
+    for at, rec in home.orders.items():
+        if at[0] == queue and rec.get("approved") and rec.get("lock") and at not in home.on:
+            if at not in done or resuming.when(rec["lock"].get("locked_at")) > home.log.ended.get(done[at], float("inf")):
+                yield at
+
+
+def _undispatched(home: _Home, at: tuple[str, int]) -> str:
+    """Why SIA would not take this approved Order: its project or the Line that the project uses is not there."""
+    return desks.project_problem(home.k, {"project": home.orders[at]["lock"].get("project")})
+
+
+def _lately(home: _Home) -> Iterator[Row]:
+    ended = [a for a in home.attempts if runs.is_finished(a) and not runs.unfinished(a) and a.get("kind") != picking.KIND]
+    for a in sorted(ended, key=lambda a: (home.log.ended.get(a["id"], 0.0), a["number"]), reverse=True)[:LATELY]:
+        how = "done" if runs.is_succeeded(a) else "failed" if runs.is_failed(a) else "given up"
+        pr, at = not home.local and (a.get("project") or {}).get("pr"), home.log.ended.get(a["id"])
+        yield Row(desks.show(a) or f"Run {a['number']}", _title(a), ", ".join(
+            x for x in (how, f"PR #{pr}" if pr and runs.is_succeeded(a) else "", _ago(at) if at else "") if x))
+
+
+# ---------------------------------------------------------------- what is held up
+
+def _trouble(home: _Home) -> Iterator[Row]:
+    for read in (_pause, _not_running, _guard, _held_programs, _login, _github, _damage, _not_dispatched, _settings, _held_orders,
+                 _behind):
+        try:
+            yield from (Row(r.name, r.words[0].upper() + r.words[1:]) for r in read(home))
+        except UNREADABLE as e:
+            yield Row("sia doctor", f"SIA cannot read its own records: {_why(e)}")
+
+
+def _pause(home: _Home) -> Iterator[Row]:
+    if was := gates.person_pause(home.k):
+        since, why = resuming.when(was["since"]), was["why"].rstrip(".")
+        yield Row("sia unpause", f"You paused new work{f' {_ago(since)}' if since < float('inf') else ''}{f' ({why})' if why else ''}")
+
+
+def _not_running(home: _Home) -> Iterator[Row]:
+    k, away = home.k, home.log.github_away
+    try:
+        config.check(k.config.file)
+    except limits.ConfigError as e:
+        yield Row(FIX_CONFIG, limits.refusal_reason(e))
+        return
+    if unread := k.config.why_unread():
+        yield Row(FIX_CONFIG, f"{k.config.UNREAD}. {unread}")
+    try:
+        if not away and not any(map(runs.in_work, home.attempts)):  # it may ask GitHub
+            k.config.startable(k)
+    except limits.ConfigError as e:
+        yield Row("sia doctor", limits.refusal_reason(e))
+        return
+    if not home.running:
+        yield Row("sia serve", f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
+
+
+def _guard(home: _Home) -> Iterator[Row]:
+    if resuming.guard_halted(home.k):
+        yield Row("the guard", f"It is stopped. To have it watch SIA again: `python3 {home.k.kernel_dir / 'guard'} resume --home {home.k.home}`")
+
+
+def _held_programs(home: _Home) -> Iterator[Row]:
+    try:
+        closed = gates.paused(home.k, home.k.config.checked(), picking.gate(home.k, home.attempts))
+    except limits.ConfigError:  # said above
+        return
+    for g in closed.values():
+        # The Kernel's reason for this one repeats an agent's words, unmarked.
+        why = "its last rounds proposed nothing that passes. `sia status --all` says why" if g.kind == "picking-empty" else g.why
+        what = g.what or f"new work for {supply.program(g.program).plain}"
+        if g.until:
+            yield Row(BY_ITSELF, f"{supply.program(g.program).plain}'s plan is used up, or it is rate limited, until {_clock(g.until)}")
+        else:
+            yield Row(FIX_CONFIG if g.kind == "picking-config" else "sia unpause", f"SIA paused {what}: {why}. {g.recover}")
+
+
+def _login(home: _Home) -> Iterator[Row]:
+    for name in sorted(login_check.broken(home.k)):
+        p = supply.program(name)
+        yield Row(f"sia {p.login}" if p.login else "sia doctor", f"The login of {p.plain} does not work")
+
+
+def _github(home: _Home) -> Iterator[Row]:
+    if home.running and home.log.github_away:
+        yield Row(BY_ITSELF, f"GitHub does not answer since {_clock(home.log.github_away)}. SIA tries again by itself")
+    for desk in desks.own_queues(home.k):
+        if seen := project_queues.trouble(desk):
+            yield Row(BY_ITSELF, f"The Orders of {desk.name} cannot be read since {_clock(seen['since'])}: {seen.get('why')}")
+
+
+def _not_dispatched(home: _Home) -> Iterator[Row]:
+    held_by: dict[str, list[str]] = {}
+    for desk in desks.every(home.k):
+        for at in _approved(home, desk.name):
+            if why := _undispatched(home, at):
+                held_by.setdefault(why, []).append(_show(at))
+    for why, orders in held_by.items():
+        yield Row(orders[0], (f"{len(orders)} Orders cannot start: " if len(orders) > 1 else "It cannot start: ") + why)
+    if gone := projects.orphans(home.k):
+        yield Row("sia project add", f"Approved, but their project's queue is not there any more: {', '.join(gone)}")
+
+
+def _settings(home: _Home) -> Iterator[Row]:
+    raw = home.raw
+    wrong = projects.registry(raw)[1]
+    asked = keeper.settings(raw)
+    for why in (f"projects is written wrong: {wrong}" if wrong else "", resuming.settings(raw)[1], kernel_gate.settings(raw)[1],
+                asked[1], keeper.cannot_run(home.k) if asked[0].mode != "off" else "",
+                *(f"remote_checks.{name} is written wrong: {why}" for name, why in candidate_checks.remote_checks(raw)[1].items())):
+        if why:
+            yield Row(FIX_CONFIG, why)
+    if kernel_gate.settings_in_force(home.k).enabled and (closed := kernel_gate.gate_state(home.k)["closed"]):
+        yield Row(f"sia {kernel_gate.REOPEN}", kernel_gate.closed_text(closed))
+
+
+def _damage(home: _Home) -> Iterator[Row]:
+    try:
+        waiting = home.inbox.waiting()
+    except limits.ConfigError:  # said where the inbox is shown
+        return
+    if damage := next((why for i in waiting if (why := home.inbox.damage(i))), ""):
+        yield Row("sia inbox", damage)
+
+
+def _held_orders(home: _Home) -> Iterator[Row]:
+    for at in sorted(home.held):
+        a = home.on.get(at)
+        yield Row(f"sia resume {a['number']}" if a else f"sia approve {_show(at).lstrip('#')}",
+                  f"You hold {_show(at)} {_title(a) if a else _order_title(home.orders[at])}")
+
+
+def _behind(home: _Home) -> Iterator[Row]:
+    if left := sum(len(desks.todo_list(d)) for d in desks.every(home.k)):
+        yield Row(BY_ITSELF, f"Comments, labels and closed Orders not yet written to GitHub: {left}. SIA tries again by itself")
+    if left := publish.pending_text(home.k):
+        yield Row("sia publish", left)
+
+
+# ---------------------------------------------------------------- when nothing is going on
+
+def _advice(home: _Home) -> str:
+    names, own = list(projects.registry(home.raw)[0]), ""
+    if picking.settings(home.raw)[0].enabled and picking.gate(home.k, home.attempts) is None:
+        own = ("SIA picks no work by itself now (`sia status --all` says why). " if picking.why_idle(home.k, home.attempts) else
+               "SIA picks its next work by itself. ")
+    if home.local:
+        of = f" --project {names[0] if len(names) == 1 else '<project>'}" if names else ""
+        order = f'Write an Order with `sia order add{of} --title "<title>" --body-file <file>`'
+    else:
+        order = f"Open an issue in {(home.raw.get('github') or {}).get('repo') or 'the repository of your SIA'} on GitHub"
+    return f"{own}{order}, then say yes with `sia approve <number>`."
+
+
+# ====================================================================== the text
+
+def text(facts: Facts, columns: int = 0) -> str:
+    """columns: how wide the terminal is; 0 for a pipe or a file."""
+    wide = min(columns or WIDE, WIDE)
+    last = _wrapped("More: `sia status <Order or Run>` tells about one, `sia status --all` about everything.", wide)
+    head = _wrapped(_sentence(facts), wide, 5)
+    parts = {title: _rows(part, wide, 3 if title == HELD_UP else 1) for title, part in (
+        (WAITS, facts.waiting), (AT_WORK, facts.at_work), (IN_LINE, facts.line), (HELD_UP, facts.trouble), (ENDED, facts.lately))}
+    parts = {title: rows for title, rows in parts.items() if rows}
+    room = MOST - len(head) - len(last) - 1 - 2 * len(parts)
+    shown = {title: parts[title][:most] for title, most in ((IN_LINE, NEXT), (ENDED, LATELY)) if title in parts}
+    room -= sum(len(row) for rows in shown.values() for row in rows)
+    shown |= _shared({title: rows for title, rows in parts.items() if title not in shown}, room)
+    lines = list(head)
+    for title, rows in parts.items():
+        some, more = shown[title], len(rows) - len(shown[title])
+        lines += ["", title + (f" ({len(some)} of {len(rows)})" if more else ""), *(line for row in some for line in row)]
+    return "\n".join([*lines, "", *last])
+
+
+WAITS, AT_WORK, IN_LINE = "Waits for you", "At work", "In line"
+HELD_UP, ENDED = "Held up, and what to do", "Lately"
+
+
+def _shared(parts: dict[str, list[list[str]]], room: int) -> dict[str, list[list[str]]]:
+    """The first rows of each part, as many as there is room for: each part gets one in turn."""
+    shown: dict[str, list[list[str]]] = {title: [] for title in parts}
+    going = list(parts)
+    while going:
+        for title in list(going):
+            left = parts[title][len(shown[title]):]
+            if not left or len(left[0]) > room:
+                going.remove(title)
+                continue
+            shown[title].append(left[0])
+            room -= len(left[0])
+    return shown
+
+
+def _sentence(facts: Facts) -> str:
+    counted = (facts.waiting, facts.at_work, facts.line)
+    if not any(p.rows or p.unknown for p in counted):
+        return f"Nothing is going on. {facts.advice}".strip()
+    said = [("at least " if part.unknown else "") + (one if len(part.rows) == 1 else many.format(len(part.rows))) if part.rows else
+            unknown if part.unknown else none
+            for part, unknown, none, one, many in zip(
+                counted, ("it is not known what waits for you", "it is not known what is at work", "it is not known what is in line"),
+                ("nothing waits for you", "no Run is at work", "no Order is in line"),
+                ("1 thing waits for you", "1 Run is at work", "1 Order is in line"),
+                ("{} things wait for you", "{} Runs are at work", "{} Orders are in line"))]
+    return f"{said[0][0].upper()}{said[0][1:]}, {said[1]}, {said[2]}."
+
+
+def _rows(part: Part, wide: int, most: int) -> list[list[str]]:
+    """Each row in lines. Commands and words stand in columns; a row's words take at most this many lines."""
+    name_wide = max((_takes(r.name) for r in part.rows[:MOST]), default=0)
+    note_wide = max((_takes(r.note) for r in part.rows[:MOST]), default=0)
+    room = max(wide - name_wide - 4 - (note_wide + 2 if note_wide else 0), _takes("“…”"))
+    laid = [(r, _wrapped(_clean(r.words), room, most)) for r in part.rows]
+    words_wide = max((_looks(x) for _, lines in laid[:MOST] for x in lines), default=0)
+    out = []
+    for r, lines in laid:
+        first = f"  {r.name}{' ' * (name_wide - _takes(r.name))}  {lines[0]}"
+        out.append([(first + " " * (words_wide - _looks(lines[0]) + 2) + r.note if r.note else first).rstrip(),
+                    *(" " * (name_wide + 4) + x for x in lines[1:])])
+    return out + [[f"  {'And more' if out else 'Not known'}: {x}"] for x in _wrapped(_clean(part.unknown), wide - 13, 1) if x]
+
+
+def _clean(words: str) -> str:
+    return inbox.seen(" ".join(words.split()))
+
+
+def _takes(words: str) -> int:
+    """The columns that these words take at most: whatever is not ASCII counts double, as in the inbox."""
+    return sum(1 if c.isascii() else 2 for c in words)
+
+
+def _looks(words: str) -> int:
+    """The columns that they take in most terminals, for what stands below each other."""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in words)
+
+
+def _fit(words: str, room: int) -> int:
+    """How many of these characters there is room for."""
+    for i, c in enumerate(words):
+        room -= _takes(c)
+        if room < 0:
+            return i
+    return len(words)
+
+
+def _wrapped(words: str, room: int, most: int = MOST) -> list[str]:
+    """In lines of this width, at most so many: what is left over is cut. A command between ` and ` stays in one line if it can."""
+    lines: list[str] = []
+    while (end := _fit(words, room)) < len(words):
+        if len(lines) == most - 1:
+            cut = words[:_fit(words, room - _takes("…”"))].rstrip()
+            return [*lines, cut + "…" + "”" * (cut.count("“") > cut.count("”"))]
+        blanks = [i for i in range(1, end + 1) if words[i] == " "]
+        blank = max((i for i in blanks if words.count("`", 0, i) % 2 == 0), default=max(blanks, default=0))
+        lines.append(words[:blank or end])
+        words = words[blank or end:].lstrip()
+    return [*lines, words]
+
+
+def _clock(at: float) -> str:
+    then = datetime.fromtimestamp(at)
+    return then.strftime("%H:%M" if then.date() == datetime.now().date() else "%m-%d %H:%M")
+
+
+def _minutes(at: float) -> str:
+    """"12 min", for a time in the last hour."""
+    gone = (time.time() - at) / 60
+    return f"{max(int(gone), 1)} min" if gone < 60 else ""
+
+
+def _since(at: float) -> str:
+    return _minutes(at) or f"since {_clock(at)}"
+
+
+def _ago(at: float) -> str:
+    return f"{near} ago" if (near := _minutes(at)) else f"at {_clock(at)}"
+
+
+# ====================================================================== one Order or Run
+
+def one(k, which: str) -> tuple[int, str]:
+    """An Order as its number is written everywhere (12, my-app#3), and the last Run on it. A Run by its name (a-0012), or by
+    its number when no Run worked on an Order of that number."""
+    k.runs.recover()
+    home = _Home(k)
+    if (a := next((a for a in home.attempts if a["id"] == which), None)) is not None:
+        return runs.EXIT_OK, _run_text(a)
+    try:
+        at = desks.parse(which)
+    except ValueError:
+        return runs.EXIT_REFUSED, f"{which} is no Order and no Run. Write an Order as 12 or my-app#3, and a Run as a-0012."
+    on_it = [a for a in home.attempts if desks.where(a) == at]
+    same_number = next((a for a in home.attempts if at[0] == desks.SIA and a["number"] == at[1]), None)
+    if on_it:
+        more = [f"Before it, on {_show(at)}: " + ", ".join(f"`sia status {a['id']}`" for a in on_it[:-1])] if on_it[1:] else []
+        if same_number is not None and same_number not in on_it:
+            more.append(f"Run {at[1]} is about something else: `sia status {same_number['id']}`")
+        return runs.EXIT_OK, "\n\n".join([_run_text(on_it[-1]), *more])
+    try:
+        stands = _stands(home, at)
+    except UNREADABLE as e:
+        return runs.EXIT_REFUSED, _why(e)
+    if stands or same_number is not None:
+        return runs.EXIT_OK, "\n\n".join([*([_run_text(same_number)] if same_number is not None else []), *([stands] if stands else [])])
+    return runs.EXIT_REFUSED, (f"SIA has no record of {_show(at)}: no Run worked on it, and you did not approve it. "
+                               f"`sia approve {_show(at).lstrip('#')}` has SIA do it, if it is an open Order.")
+
+
+def _run_text(a: dict) -> str:
+    return attempt_text({**a, "reason": resuming.reason_text(a)})
+
+
+def _stands(home: _Home, at: tuple[str, int]) -> str:
+    """Where an Order stands that no Run worked on yet; "" when this machine has no record of it."""
+    desk, rec, order = desks.named(home.k, at[0]), home.orders.get(at, {}), _show(at)
+    issue = desk.gh.get_issue(at[1]) if home.local else None
+    if not rec and issue is None:
+        return ""
+    title, yes = inbox.quoted(issue["title"]) if issue else _order_title(rec), f"`sia approve {order.lstrip('#')}`"
+    if issue and issue["state"] != "open":
+        return f"{order} {title}: it is closed. `sia order back {order.lstrip('#')}` opens it again."
+    if rec.get("held"):
+        return f"{order} {title}: you hold it. {yes} has it done."
+    if not rec.get("approved"):
+        return f"{order} {title}: it does not have your yes. {yes} has it done."
+    if why := _undispatched(home, at):
+        return f"{order} {title}: you approved it, but it cannot start. {why}."
+    before = next((i for i, row in enumerate(_line(home)) if row.name == order), 0)
+    return f"{order} {title}: you approved it, and it waits in line" + (f" behind {before} more." if before else ", next.")
