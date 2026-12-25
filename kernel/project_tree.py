@@ -317,14 +317,18 @@ def not_a_checkout(k, p: Project, named: str) -> str:
         if not commit:
             return f"{whose} has no commit yet, so nothing shows that both are one project"
         commits.append(commit)
-    return "" if history(k, p, folder, *commits) else unrelated(p, folder)
+    return "" if history(k, p, folder, *commits) else unrelated(k, p, folder)
 
 
-def unrelated(p: Project, folder: Path) -> str:
+def unrelated(k, p: Project, folder: Path) -> str:
     """What to say of a folder when history() finds nothing that it shares with SIA's copy of p."""
-    if git(git_dir(folder), "rev-parse", "--is-shallow-repository") == "true\n":
+    if _ends(git_dir(folder)):
         return (f"{folder} is a shallow clone, without the project's older commits, so nothing shows whether it is {p.name}. "
                 f"Fetch them with `git -C {shlex.quote(str(folder))} fetch --unshallow` and do this again")
+    if _start(k, p, folder):
+        return (f"SIA's copy of {p.name} does not have the project's older commits, and {folder} has none of the newer ones, "
+                "so nothing shows whether both are one project. If they are, fetch the newer ones with "
+                f"`git -C {shlex.quote(str(folder))} fetch` and do this again")
     return f"{folder} shares no commit with SIA's copy of {p.name}, so it looks like another project"
 
 
@@ -346,22 +350,21 @@ def history(k, p: Project, src: Path, head: str, tip: str) -> str:
     two repositories know: "one" when one commit comes from the other; "parted" when both only start from the same ones,
     as one project does whose two copies went on, and two projects made from one template; "" when they share none."""
     own, copy = git_dir(src), local_copy(k, p.name)
-    ends = _ends(own) + ("" if has_older(k, p, src) else _ends(copy))
-    with _objects_of(own, copy, ends=ends) as both:  # neither repository need have the other's commit
+    with _objects_of(own, copy, ends=_ends(own) + _start(k, p, src)) as both:  # neither repository need have the other's commit
         for said, ask in (("one", ("--is-ancestor", tip, head)), ("one", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
             if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
                 return said
     return ""
 
 
-def has_older(k, p: Project, src: Path) -> bool:
-    """Whether the directory src has commits from before SIA's copy of p starts: that came from a shallow clone, and the person
-    fetched the rest later."""
-    ends = _ends(local_copy(k, p.name)).split()
-    if not ends:
-        return False
+def _start(k, p: Project, src: Path) -> str:
+    """Where SIA's copy of p starts, as _ends() says it, when it lacks the project's older commits and the directory src does not
+    have them either; else ""."""
+    if not (ends := _ends(local_copy(k, p.name))):
+        return ""
     with _objects_of(git_dir(src)) as objects:
-        return git(objects, "rev-list", "--quiet", "--no-walk", *(f"{commit}^@" for commit in ends), ok=(0, 128))[0] == 0
+        older = [f"{commit}^@" for commit in ends.split()]
+        return "" if git(objects, "rev-list", "--quiet", "--no-walk", *older, ok=(0, 128))[0] == 0 else ends
 
 
 def brings_older(k, p: Project, src: Path, head: str, tip: str) -> bool:
