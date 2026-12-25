@@ -74,6 +74,11 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def exactly_now() -> str:
+    """For two words of a person that may fall within one second: the later one counts."""
+    return datetime.now().astimezone().isoformat()
+
+
 def usd(amount) -> str:
     return f"${Decimal(str(amount)):.2f}"
 

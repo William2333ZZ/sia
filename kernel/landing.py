@@ -19,7 +19,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from kernel import runs, step
+from kernel import desks, runs, step
 from kernel.records import attempt_text
 
 # How many times a Run is handed back to the implementer (merge conflicts, checks that fail after a merge, a candidate
@@ -136,6 +136,8 @@ def drive(k, a: dict, cfg, team) -> tuple[int, str]:
 
     def go() -> tuple[int, str]:
         while True:
+            if desks.held(k, a):  # also once a no to the Order came while this Run was handed out
+                return settle(k, a, line, Parked(runs.Paused.stopped()))
             with ExitStack() as turn:
                 out = line.advance(k, a, cfg, team, turn)
                 if not isinstance(out, Again):

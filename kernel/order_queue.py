@@ -164,7 +164,7 @@ def done_here(desk: desks.Desk, n: int, rec: dict) -> bool:
     has not taken the close."""
     if any(t["op"] == "close" and desk.number(t) == n for t in desks.todo_list(desk)):
         return True
-    last = next((a for a in reversed(desk.k.runs.all()) if desks.where(a) == (desk.name, n)), None)
+    last = order_ops.last_run(desk, n)
     return bool(last and rec.get("approved") and runs.is_succeeded(last)
                 and not _approved_after_end(desk.k, rec, last["id"]))
 

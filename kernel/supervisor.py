@@ -48,7 +48,7 @@ from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_
                     resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
-from kernel.records import Record, attempt_text, brief, summary_text
+from kernel.records import Record, attempt_text, brief, exactly_now, summary_text
 
 STOP_ACK_SECONDS = 8  # how long the stop command waits for the supervisor to confirm; with the grace to end processes, 10 seconds at most
 
@@ -298,6 +298,7 @@ class Kernel:
         The number is the triage record's; for a project's own queue you can also write my-app#3, meaning its latest
         item decided directly and not yet overruled. If it approved: withdraw the approval and remove ready-for-agent;
         if it did not: approve and lock. Both leave a comment on the Order."""
+        said = exactly_now()  # before the first look at GitHub, which can take long
         text = (text or "").strip()
         try:
             dm = workflow_host.decision_maker(self)
@@ -338,7 +339,8 @@ class Kernel:
                     raise runs.Refused(f"{desk.show(n)} is in {desk.repo}, but project {desk.name}'s queue is not there now. Not overruled.")
                 if issue is None or issue["state"] != "open":
                     raise runs.Refused(f"Not overruled: {order_ops.order_problem(desk, n, issue)}")
-                order_ops.approve_and_lock(desk, n, "the decision maker overruled the triage agent's rejection", rec["attempt"], note=text)
+                order_ops.approve_and_lock(desk, n, "the decision maker overruled the triage agent's rejection", rec["attempt"], note=text,
+                                           said=said)
                 gh.comment(n, f"The decision maker overruled: approved (the triage agent had not approved it). Reason: {text}")
                 done = f"{desk.show(n)} is approved and locked."
         except (limits.ConfigError, runs.Refused) as e:
@@ -349,6 +351,7 @@ class Kernel:
 
     def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
         """The decision maker answers a question (kind="answer"), or approves / rejects a request ("accept" / "reject")."""
+        said = exactly_now()  # before the first look at GitHub, which can take long
         try:
             if self.config.checked().parallel_attempts == 1:
                 # In parallel the run lock is not taken: other Runs go on, and the answer only changes the decision maker's inbox (which has its own lock).
@@ -357,6 +360,9 @@ class Kernel:
             item = next((i for i in dm.open_items() if i["number"] == number), None)
             asker = next((a for a in self.runs.all() if item and a["id"] == item.get("attempt")), None)
             labels = self._refuse_if_lost(dm, item, asker, kind) if asker else None
+            desk, order = desks.sia(self), picking.order_asked(item) if item and kind == "accept" else None
+            if order and not desk.items.takes_yes(order, said):
+                raise runs.Refused(f"Not recorded: {desks.taken_back(desk, order)}.")
             reply = dm.reply(number, kind, text, labels)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)

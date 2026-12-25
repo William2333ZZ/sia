@@ -557,7 +557,7 @@ class Pool:
             self.github_error, self.github_fails = "", 0
             self.next_look = time.monotonic() + ITEM_POLL_SECONDS
         item = self.queues.next(doing, seated, item)
-        if gates.person_pause(k):  # after the look, which can take long: a pause that came meanwhile counts too
+        if k.stop_requested() or gates.person_pause(k):  # one that came during the look, which can take long, counts too
             return False
         if item is None and not self.github_error and room.new_seat(seats.SIA, closed) is not None:
             # The queue is empty and a slot is free: start a picking Run if it is time, which takes a slot too (kernel/picking.py, ADR-0024).

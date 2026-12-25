@@ -145,6 +145,13 @@ def merge_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, note:
     k.record.event("kernel_pr_merged", a["id"], pr=line["pr"])
 
 
+def merged(k, a: dict) -> bool:
+    """Whether base_branch has this Run's change, also when its process was gone before it recorded that."""
+    line = a["kernel_line"]
+    return bool(line.get("merged") or
+                line.get("pr") and (desks.sia(k).gh.get_pr(line["pr"]) or {}).get("state") == "merged")
+
+
 def close_pr(k, a: dict, why: str) -> None:
     line = a.get("kernel_line", {})
     if not line.get("pr") or line.get("merged"):
