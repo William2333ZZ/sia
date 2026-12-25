@@ -277,9 +277,14 @@ def _trouble(home: _Home) -> Iterator[Row]:
     for read in (_pause, _not_running, _guard, _held_programs, _login, _github, _damage, _not_dispatched, _settings, _held_orders,
                  _behind):
         try:
-            yield from (Row(r.name, r.words[0].upper() + r.words[1:]) for r in read(home))
+            yield from (Row(r.name, _begins(r.words)) for r in read(home))
         except UNREADABLE as e:
             yield Row("sia doctor", f"SIA cannot read its own records: {_why(e)}")
+
+
+def _begins(words: str) -> str:
+    """As a sentence begins. A name that it begins with, such as one of a setting, stays as it is."""
+    return words[:1].upper() + words[1:] if words.partition(" ")[0].isalpha() else words
 
 
 def _pause(home: _Home) -> Iterator[Row]:

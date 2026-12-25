@@ -310,6 +310,8 @@ class HeldUp(MadeUp):
         self.assertRegex(self.held_up(), r"edit config\.json +The resource limits are not all filled in")
         self.config(keeper={"mode": "loud"})
         self.assertRegex(self.held_up(), r"edit config\.json +The Kernel config's keeper")
+        self.config(kernel_line={"enabled": True, "scope": "all", "approver": "checks"})
+        self.assertRegex(self.held_up(), r'edit config\.json +kernel_line\.approver "checks" cannot go with ')
 
     def test_what_cannot_be_read_is_not_shown_as_nothing(self):
         self.approve(7)
