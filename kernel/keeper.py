@@ -93,7 +93,7 @@ from pathlib import Path
 from kernel import (agents, calls, desks, filelock, gates, kernel_flow, kernels, launcher, login_check, order_drafts,
                     order_ops, picking, plan_usage, projects, resuming, runs, step, supply, workflow_host)
 from kernel.limits import ConfigError
-from kernel.records import STATUS_PLAIN, KeyTwice, attempt_text, brief, duration, now, once, run_heading
+from kernel.records import STATUS_PLAIN, KeyTwice, attempt_text, brief, duration, follow, now, once, run_heading
 
 REPO = Path(__file__).resolve().parent.parent
 POLICY_FILE = Path(__file__).with_name("keeper_policy.md")
@@ -1101,11 +1101,11 @@ def _run_outcome(a: dict, installed: dict) -> str:
 
 def _succeeded_since(k, program: str, at: str) -> bool:
     """Whether this program had a successful Run (one that swapped in a new version) after at."""
-    ended, installed = gates.ended_runs(k)
+    log = follow(k, gates.Ended)
     by_id = {a["id"]: a for a in k.runs.all()}
-    return any(runs.is_succeeded(e) and e.get("attempt") in installed and str(e.get("time", "")) > at
+    return any(runs.is_succeeded(e) and e.get("attempt") in log.installed and str(e.get("time", "")) > at
                and ((by_id.get(e.get("attempt")) or {}).get("programs") or {}).get("implementer") == program
-               for e in ended)
+               for e in log.ends)
 
 
 def _project_of(labels, rec: dict) -> str | None:

@@ -67,7 +67,7 @@ from pathlib import Path
 from kernel import (agents, calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
                     projects, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
-from kernel.records import STATUS_PLAIN, brief, now
+from kernel.records import STATUS_PLAIN, Follower, brief, follow, now
 
 KIND = gates.PICKING
 OP = "intake_orders"
@@ -320,16 +320,26 @@ LIFTS = (("an Order approved", "approved", 1), ("an Order closed", "open", -1),
 
 def _inputs(k, issues: list[dict], approvals: dict) -> dict:
     """Picking's inputs as read now, by the names in LIFTS. The goal repository's is read apart (_goal_said)."""
-    def count(f: Path, *marks: str) -> int:
-        try:
-            return sum(any(m in line for m in marks) for line in f.read_text(errors="replace").splitlines())
-        except OSError:
-            return 0
+    try:
+        log = (k.kernel_dir / "channel" / "decision-log.jsonl").read_text(errors="replace")
+    except OSError:
+        log = ""
     open_ = [i["number"] for i in issues if i["state"] == "open"]
     return {"open": open_, "approved": [n for n in open_ if approvals.get(str(n), {}).get("approved")],
-            "installed": count(k.kernel_dir / "records" / "events.jsonl",
-                               '"event": "version_installed"', '"event": "kernel_switched"'),
-            "answers": count(k.kernel_dir / "channel" / "decision-log.jsonl", '_answered"')}
+            "installed": follow(k, _Installed).count,
+            "answers": sum('_answered"' in line for line in log.splitlines())}
+
+
+class _Installed(Follower):
+    """How many versions of SIA and of the Kernel were swapped in."""
+
+    KINDS = ("version_installed", "kernel_switched")
+
+    def forget(self) -> None:
+        self.count = 0
+
+    def take(self, e: dict) -> None:
+        self.count += 1
 
 
 def _goal_said(repo: str, issues: list[dict] | None) -> list[str] | None:
