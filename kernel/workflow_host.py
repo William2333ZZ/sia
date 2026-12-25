@@ -25,8 +25,8 @@ The orchestration protocol extends locked Order #12 (the Kernel checks every fie
 trusted):
   input   {"mode": "work", "request", "item": an Order or null, "history": [...]}
   output  {"next": {"role", "prompt", "step"}} | {"kernel": {"op", "step", ...}} | {"done": {"ok", "summary"}}
-Each history entry: an agent call {"step", "role", "ok", "output", "result"(.sia/result.json), "question"?,
-"answer"?}; a Kernel operation {"step", "kernel": op, "ok", "data", "output"}.
+Each history entry: an agent call {"step", "role", "ok", "output", "result"(.sia/result.json, else the JSON object that
+is its whole reply), "question"?, "answer"?}; a Kernel operation {"step", "kernel": op, "ok", "data", "output"}.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ QUESTION_FILE = "question.md"  # both in the instance area's .sia/
 RESULT_FILE = "result.json"
 
 MAX_TEXT = 200_000
+FENCED = re.compile(r"```\w*\n(.*)\n```", re.S)
 
 # ADR-0008's division of work: a skill started by a slash command goes only to this side. It lives in the Kernel, so
 # SIA cannot change it: otherwise SIA could have the implementer start code-review itself, and review would be
@@ -229,7 +230,19 @@ def _take(zone: Path, name: str) -> str | None:
     return None if data is None else data.decode("utf-8", "replace")
 
 
-def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path) -> dict:
+def _object(text: str | None) -> dict | None:
+    """The JSON object this whole text is, in a code fence or not; None for any other text."""
+    text = (text or "").strip()
+    if fenced := FENCED.fullmatch(text):
+        text = fenced[1]
+    try:
+        found = json.loads(text)
+    except (ValueError, RecursionError):  # broken or very deeply nested JSON counts as not written
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path, reply: str) -> dict:
     """Read the agent's structured verdict and question; for a question, get the answer through the decision
     channel. Returns the fields to merge into history."""
     c = runs.ctx(a)
@@ -237,12 +250,12 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
     if not launcher.SESSION_ID.fullmatch(session or ""):
         session = ""  # it goes into a command line and a file name: a wrong form counts as none (a new session next)
     extra: dict = {"session": session, "state_dir": str(state_dir)}
-    raw = _take(zone, RESULT_FILE)
-    try:
-        result = json.loads(raw) if raw else None
-    except (ValueError, RecursionError):  # broken or very deeply nested JSON counts as not written
-        result = None
-    extra["result"] = result if isinstance(result, dict) else None
+    extra["result"] = _object(_take(zone, RESULT_FILE))
+    if extra["result"] is None and ending == "ok":
+        # Asked to write {"done": ...}, a program may answer with exactly that (live a-0736): that is its answer too.
+        extra["result"] = _object(reply[:MAX_TEXT])
+        if extra["result"] is not None:
+            k.record.event("result_in_reply", a["id"], role=role, session=session)
     question = _take(zone, QUESTION_FILE)
     if ending != "ok" or not (question or "").strip():
         return extra
