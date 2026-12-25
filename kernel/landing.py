@@ -76,7 +76,7 @@ def _nothing(k, a: dict, ending: runs.Paused) -> None:
     pass
 
 
-def _unclaimed(k, a: dict) -> bool:
+def _no(k, a: dict) -> bool:
     return False
 
 
@@ -91,7 +91,8 @@ class Line:
     prepare: Callable[[Any, dict, Any], None]           # (k, a, cfg): the new Run's workspace
     advance: Callable[[Any, dict, Any, Any, ExitStack], Outcome]  # (k, a, cfg, team, turn): from its phase on
     rejected: Callable[[Any, dict, str], str]           # clean up a refused candidate; returns the Run's reason
-    claims: Callable[[Any, dict], bool] = _unclaimed     # is this new Run the Line's? SIA's own takes the rest
+    landed: Callable[[Any, dict], bool]                 # is its change in? For a Run whose process ended before it said so
+    claims: Callable[[Any, dict], bool] = _no           # is this new Run the Line's? SIA's own takes the rest
     interrupted: Callable[[dict], runs.Paused | None] = _uninterrupted  # its process died part-way: how it pauses
     parked: Callable[[Any, dict, runs.Paused], None] = _nothing  # once a pause is written
     around: Callable[[Any, dict, Callable[[], tuple[int, str]]], tuple[int, str]] = _plain  # wraps driving a Run

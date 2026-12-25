@@ -39,10 +39,12 @@ import os
 import signal
 import time
 from pathlib import Path
+from typing import Callable
 
 from kernel import (agents, config, decision, dispatch, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking, projects,
+from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking,
+                    project_flow, projects,
                     resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
@@ -457,20 +459,29 @@ class Kernel:
             a = self.runs.pending(number, one=True)
         except runs.Refused as e:
             return runs.EXIT_REFUSED, str(e)
+        left = self.give_up(a, "The decision maker abandoned this Run (`sia abandon`).",
+                            "The decision maker chose to abandon this Run. The workspace is kept as it is.")
+        return runs.EXIT_OK, attempt_text(a) + left
+
+    def give_up(self, a: dict, why: str, reason: str) -> str:
+        """Abandon a Run that is stopped part-way: `why` goes on its pull request, `reason` in its record. Returns what
+        there is to say besides."""
         self.record.event("abandon_requested", a["id"])
         # Record it as abandoned first, then withdraw the inbox items: in parallel the dispatcher would carry it on on
         # seeing "all inbox items answered" (ADR-0016).
-        publish.closed(self, a, "The decision maker abandoned this Run (`sia abandon`).")
-        self.runs.end_segment(a, runs.Finished.abandoned("The decision maker chose to abandon this Run. The workspace is kept as it is."))
+        publish.closed(self, a, why)
+        if a.get("kind") == projects.KIND:
+            project_flow.close_pr(self, a, why)
+        self.runs.end_segment(a, runs.Finished.abandoned(reason))
         if a.get("kind") == picking.KIND:  # what a picking round asked still counts (picking.catch_up)
-            return runs.EXIT_OK, attempt_text(a) + picking.still_asked(a)
+            return picking.still_asked(a)
         try:
             workflow_host.decision_maker(self).withdraw(a["id"])
         except limits.ConfigError:
             pass  # abandon even with a broken decision-maker channel; no channel means no inbox items
         except decision.Damaged as e:  # the Run is abandoned: say so first
-            return runs.EXIT_OK, f"{attempt_text(a)}\n\n{e}"
-        return runs.EXIT_OK, attempt_text(a)
+            return f"\n\n{e}"
+        return ""
 
     def stop(self) -> tuple[int, str]:
         """Stop every Run in progress (in parallel there can be more than one, ADR-0016)."""
@@ -482,15 +493,27 @@ class Kernel:
             self.record.event("stop_requested", a["id"])
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
         self.stop_switch.write_text(" ".join(a["id"] for a in running))
+        if not self._see_stopped(running, runs.is_running):
+            self.stop_switch.unlink(missing_ok=True)
+        return runs.EXIT_OK, "\n\n".join(attempt_text(self.runs.get(a["id"])) for a in running)
+
+    def stop_run(self, a: dict) -> dict:
+        """Stop this one Run, whose Order the person holds: that is what its supervisor stops for (stop_requested).
+        Nothing is left for the others, the service or the guard. Returns the Run as it is then."""
+        self.record.event("stop_requested", a["id"])
+        self._see_stopped([a], runs.in_work)
+        return self.runs.get(a["id"])
+
+    def _see_stopped(self, asked: list[dict], going: Callable[[dict], bool]) -> bool:
+        """Wait for the supervisors of these Runs to stop them. False: one did not in time, and the Kernel ended it."""
         deadline = time.monotonic() + STOP_ACK_SECONDS
         while time.monotonic() < deadline:
-            running = [self.runs.get(a["id"]) for a in running]
-            if all(not runs.is_running(a) for a in running):
-                return runs.EXIT_OK, "\n\n".join(attempt_text(a) for a in running)
+            if not any(going(self.runs.get(a["id"])) for a in asked):
+                return True
             time.sleep(sandbox_run.POLL_SECONDS)
         # The supervisor did not answer in time: the Kernel ends the agent process groups itself and wraps up as stopped.
-        for a in running:
-            if not runs.is_running(a):
+        for a in (self.runs.get(a["id"]) for a in asked):
+            if not going(a):
                 continue
             self.kill_run(a)
             if runs.pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
@@ -501,8 +524,7 @@ class Kernel:
                     pass
             # A person's stop reason: written in Chinese while a Kernel older than ADR-0038 can be rolled back to (resuming.PERSON_STOP).
             self.runs.end_segment(a, runs.Paused.stopped("决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"))
-        self.stop_switch.unlink(missing_ok=True)
-        return runs.EXIT_OK, "\n\n".join(attempt_text(self.runs.get(a["id"])) for a in running)
+        return False
 
     def _stop_idle_serve(self) -> tuple[int, str]:
         """With no Run in progress, the stop is for the dispatcher that waits resident for new work (in parallel, #39)."""

@@ -1179,6 +1179,11 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
     return 0, (out.getvalue().strip() + f"\nIf `sia serve` is running, {tail}; if not, run `sia resume {a['number']}`.")
 
 
-LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims,
+def _landed(k, a: dict) -> bool:
+    installed = a["kernel_line"].get("installed")
+    return bool(installed) and kernels.current(k) == installed
+
+
+LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims,
                     interrupted=_interrupted)
 ops.for_line(KIND, "review_copy", ops.Op(_op_review_copy, in_check=True, timed=True))
