@@ -192,7 +192,7 @@ def _play(root: Path, yes: bool) -> bool:
     with events:
         _run(root, *sia, "serve", "--until-idle", meanwhile=follow)
     if left:
-        _run(root, *sia, "status")  # it says in demo.log why the Run did not end in a merge
+        _run(root, *sia, "status", "--all")  # it says in demo.log why the Run did not end in a merge
         raise Failed
     _run(root, *git, "pull", "-q", "--ff-only", str(home / "kernel" / "state" / "projects" / APP / "local.git"), "main")
     diff = subprocess.run([*git, "diff", "ORIG_HEAD", "HEAD"], env=_env(root), capture_output=True, text=True, check=True)

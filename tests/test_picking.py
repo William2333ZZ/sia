@@ -111,7 +111,7 @@ class Case(unittest.TestCase):
         return r
 
     def status(self) -> str:
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 

@@ -9,7 +9,10 @@
     sia --home <home> stop  Stop the Run in progress (run it from another terminal)
     sia --home <home> resume [N]  Resume a Run stopped partway (still the same Run; its usage adds up)
     sia --home <home> abandon [N]  Abandon a Run stopped partway (the workspace is kept)
-    sia --home <home> status  A plain summary of the delivery record
+    sia --home <home> status  How SIA stands now, on one screen: what waits for you, what is at work, what comes next, what is
+        held up and what to do about it
+    sia --home <home> status <Order or Run>  One of them (12, my-app#3 or a-0012)
+    sia --home <home> status --all  The whole record: every Run, the queue, the programs and how much of your plan is used
     sia --home <home> approve <number>... [--note "<note>"]  You approve and lock Orders (issues on GitHub); the note becomes
         part of the text that the agents work from
     sia --home <home> order drop <number> ["<reason>"]  SIA does not do it: work on it stops, and it is closed as not planned
@@ -59,7 +62,7 @@ import sys
 from pathlib import Path
 
 from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, publish, version_flow
-from kernel import console, demo, doctor, model_login, runs, service, sia_switch, start, supply
+from kernel import console, demo, doctor, model_login, runs, service, sia_switch, start, status, supply
 from kernel.supervisor import Kernel
 
 
@@ -107,6 +110,11 @@ class _Version(argparse.Action):
         parser.exit()
 
 
+def _columns() -> int:
+    """How wide the terminal is; 0 for a pipe or a file."""
+    return (os.get_terminal_size(sys.stdout.fileno()).columns or 80) if sys.stdout.isatty() else 0
+
+
 def main(argv: list[str]) -> int:
     try:
         return _main(argv)
@@ -151,8 +159,11 @@ def _main(argv: list[str]) -> int:
     sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
         "--no-login-check", action="store_true", help="leave out the agent programs' live login check (a tiny call)")
     sub.add_parser("run", help="start a Run").add_argument("request", help="the improvement request, in one sentence")
-    for name in ("stop", "status", "publish"):
+    for name in ("stop", "publish"):
         sub.add_parser(name)
+    st = sub.add_parser("status", help="how SIA stands now, on one screen").add_mutually_exclusive_group()
+    st.add_argument("which", nargs="?", help="only this Order (12, my-app#3) or this Run (a-0012)")
+    st.add_argument("--all", action="store_true", help="the whole record: every Run, the queue, the programs and plan usage")
     # With parallel Runs, serve stays up like a job queue: an empty queue waits for new approvals (#39); --until-idle still stops when done.
     sub.add_parser("serve").add_argument("--until-idle", action="store_true",
                                          help="stop when nothing is left to do or in progress (always so when the parallel count is 1)")
@@ -333,7 +344,11 @@ def _main(argv: list[str]) -> int:
     elif args.cmd in ("answer", "accept", "reject"):
         code, report = kernel.reply(args.number, args.cmd, args.text)
     elif args.cmd == "inbox":
-        code, report = kernel.inbox(args.json, (os.get_terminal_size(sys.stdout.fileno()).columns or 80) if sys.stdout.isatty() else 0)
+        code, report = kernel.inbox(args.json, _columns())
+    elif args.cmd == "status" and args.which:
+        code, report = status.one(kernel, args.which)
+    elif args.cmd == "status" and not args.all:
+        code, report = 0, status.screen(kernel, _columns())
     else:
         # `sia stop`: with the guard installed, leave the "stopped" mark first and then stop, so the guard does not take
         # the stop for a crash and roll back or restart. This order is cautious: if stop fails, the mark stays. Say so then.

@@ -297,7 +297,8 @@ LAYERS = {
     "inbox": (5, ("keeper", "picking", "triage")),  # not in the table: what `sia inbox` says about their records
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "status")),
+    "status": (6, ()),  # not in the table: what `sia status` shows
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`
     "start": (6, ("doctor", "supervisor")),  # not in the table: `sia start`

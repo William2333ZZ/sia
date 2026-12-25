@@ -186,7 +186,7 @@ class Running(OnLinux):
                 self.setUp()
                 self.go(line=line)
                 self.assertEqual(self.home.attempts(), [])
-                self.assertIn(said, self.home.sia("status").stdout)
+                self.assertIn(said, self.home.sia("status", "--all").stdout)
 
     def test_without_a_line_nothing_changes(self):
         self.go(line=None, check="test -f app.txt")
@@ -279,7 +279,7 @@ class OwnLine(OnLinux):
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertEqual([a["project"]["name"] for a in self.home.attempts()], ["front"])
-        self.assertIn("Project back's Line forms is not installed yet", self.home.sia("status").stdout)
+        self.assertIn("Project back's Line forms is not installed yet", self.home.sia("status", "--all").stdout)
 
     def test_setting_and_clearing_a_project_line(self):
         self.two_projects()

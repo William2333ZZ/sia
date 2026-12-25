@@ -276,7 +276,7 @@ class Doctor(Case):
         self.assertEqual(out.count(why), 1, out)
         self.assertIn(f"note  {why}", out)
         self.assertIn("the Kernel Line is off for now", out)
-        code, out, _ = self.sia("--home", str(self.home), "status")
+        code, out, _ = self.sia("--home", str(self.home), "status", "--all")
         self.assertEqual(out.count(why), 1, out)
 
     def test_no_config_is_named_with_the_command_that_makes_one(self):

@@ -103,7 +103,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `start [--agent claude-code] [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order from request to merged result, with scripted agents, in a new temporary folder; takes no `--home` |
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer. With no home named it shows `~/sia-home` |
-| `status` | Runs, the queue, paused programs, projects and plan usage, in plain words |
+| `status` | [How SIA stands](#how-sia-stands) now, on one screen |
+| `status <Order or Run>`, `status --all` | One Order (`12`, `my-app#3`) or one Run (`a-0012`); the whole record: every Run, the queue, programs, projects and plan usage |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item, then `resume` |
 | `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The local queue |
@@ -171,6 +172,38 @@ quote marks (“ ”); only `triage` holds nothing else and has none.
 - `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
 
+### How SIA stands
+
+`sia status` takes at most 30 lines, however many Runs a home has:
+
+```
+2 things wait for you, 1 Run is at work, 4 Orders are in line.
+
+Waits for you
+  sia answer 1 "..."  Answer this question about Order #12 “Fix the parser”? “Which colour?”
+  sia resume 4        Run 4 reached its limit, so raise the limit first: #8 “Speed up the search”
+
+At work
+  #14  “Add a --json flag”  Run 6, at Review, 12 min
+
+In line (3 of 4)
+  #17  “Write the reasons into the summary”  you put it first
+  #15  “Say how long a Run took”
+  #16  “Sort the list by date”
+
+Held up, and what to do
+  sia unpause  You paused new work 5 min ago (away until Monday)
+
+Lately
+  #11  “Add a --version flag”          done, 41 min ago
+
+More: `sia status <Order or Run>` tells about one, `sia status --all` about everything.
+```
+
+- On the left is the command that settles a thing, or the Order it is about. `wait` means that SIA goes on by itself.
+- `(3 of 4)` says that there are more than fit. A part that has nothing is left out, and one that SIA cannot read says so.
+- It does not read the issues on GitHub, so one that you did not approve is not in it. An Order of the local queue is.
+
 ### Repair a damaged record
 
 The message names the file, the item and what is missing or wrong in it.
@@ -217,9 +250,9 @@ nothing, and neither does one of the keeper or of the triage agent. That lasts u
 Order is closed and somebody opens it again on GitHub.
 
 If GitHub does not answer, SIA still keeps its hands off the Order. It says what is not done yet, and the same command
-again does the rest. `sia status` names the Orders you hold or put first, and your pause. For a program that reads the
-records: `held` and `first` in the Order's entry in `items.json` hold the time, and so does `no`, your last hold, drop or
-back while you have not said yes since. `kernel/state/paused.json` is there while your pause lasts.
+again does the rest. `sia status` shows the Orders you hold, those you put first, and your pause. For a program that reads
+the records: `held` and `first` in the Order's entry in `items.json` hold the time, and so does `no`, your last hold, drop
+or back while you have not said yes since. `kernel/state/paused.json` is there while your pause lasts.
 
 With `parallel_attempts` 1, `sia serve` ends when you stop its Run. While you hold that Run, SIA starts nothing else.
 
@@ -409,7 +442,7 @@ config error, so a running `sia serve` keeps the config it last read and **the m
 says the config is wrong, and SIA does not start with it.
 
 If the endpoint turns the request down (a mistyped model name, an unpaid account, a request too long for the model), no
-Order is judged and `sia status` says why. The keeper tries three times, waiting longer and sending fewer Orders each
+Order is judged and `sia status --all` says why. The keeper tries three times, waiting longer and sending fewer Orders each
 time (10, 3, then 1), then tells you in `sia inbox` and stops. It starts again, at the next interval, when you correct
 `cursor.models.keeper` or `cursor.base_url`, when another Order is waiting, or when you decide or close the first one
 waiting. It cannot see that you paid an account: after that, use one of these.
