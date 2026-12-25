@@ -76,6 +76,8 @@ On `master` since 0.2.0:
 - What an Order copies in from another document is quoted, so that a heading in it no longer passes for one of the Order's.
 - The keeper, too, reads a proposed Order once. Before, it was given both copies, so many an Order was longer than what it
   reads and went to you for that alone.
+- When the keeper leaves a proposed Order to you, the inbox says why: its own reason, or the Kernel's. Before, it went on
+  naming what had stopped the Order when SIA proposed it.
 - An Order that is turned down, by you in the inbox or by SIA itself, is now closed on GitHub as not
   planned, no longer as completed.
 - An Order labelled `kernel-line` is refused at once while the Kernel Line is off. Before, an ordinary Run worked on it

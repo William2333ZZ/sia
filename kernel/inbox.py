@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import groupby
 
@@ -36,6 +36,7 @@ MIN_COLUMNS = 10    # no terminal is narrower
 MIN_FOLDED = 4      # lines far from any change; fewer are printed as well
 BY_AGENT = "The text with a border was written by AI, not by the Kernel."
 ONLY_ONCE = f"{order_drafts.LEFT_OUT} `sia inbox --json` has it."
+JUDGE = "The keeper, which judges Orders for SIA,"
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 # What a yes to an Order that changes the Kernel leads to, as the Kernel config has the Kernel Line now (kernel_gate.Settings).
 STARTS_ONLY = "That yes only starts the work: the finished change needs another approval before SIA uses it (`sia kernel-pending` shows it)."
@@ -77,6 +78,7 @@ _REASONS = (
     (re.compile(r"^it mentions the Kernel \((.*)\): auto-approval "),
      "It mentions the Kernel ({0}), and such an Order needs somebody's judgement."),
     (re.compile(rf"{_HANDED_UP}it takes the ['\"]?(.*?)['\"]? Line \("), "It goes to the {0} Line, not to the default one."),
+    (re.compile(rf"{_HANDED_UP}Too long: over the (\d+) characters"), "It is longer than the {0} characters that the keeper can see."),
 )
 _SCREENED = re.compile(rf"{_HANDED_UP}[Tt]he Kernel judged by content that (?:this Order|it) involves: (.*?)(?:; a person must approve it)?$")
 _PICKING_ASKS = {
@@ -90,6 +92,7 @@ _PICKING_ASKS = {
 class Home:
     """What is true of the items in this home and not in every one."""
     keeper_may: frozenset = frozenset()     # the numbers of those that the keeper may still answer
+    keeper_left: Mapping[int, tuple[bool, str]] = field(default_factory=dict)  # why it answered others not (keeper.left_to_a_person)
     first: str = ""                         # what comes before an answer to picking is carried out
     kernel_change: str = STARTS_ONLY        # what a yes to an Order that changes the Kernel leads to
     goes_on: Callable[[str], str] = str     # who carries the Run of this name on when it has its answers
@@ -206,7 +209,8 @@ def in_a_list(item) -> tuple[int, str, str, str, str]:
 
 def _gather(k, dm) -> dict:
     """All that the inbox shows. An item or a matter has a title, a Line, and what stands below it, Lines too."""
-    past, here, waiting = keeper.approved_past_screen(k), _home(k, dm), dm.waiting()
+    given = keeper.order_verdicts(k)
+    past, here, waiting = keeper.approved_past_screen(given), _home(k, dm, given), dm.waiting()
     return {"items": _each(waiting, lambda i: _item(k, i, here), lambda i: _lost_item(i, dm.damage(i))),
             "held_up": next((why for i in waiting if (why := dm.damage(i))), ""),
             "decided": _each(dm.decided()[-10:], _decided, _lost_decision),
@@ -214,16 +218,17 @@ def _gather(k, dm) -> dict:
             "approved_past_screen": _each(past[-10:], _past_screen, _lost_approval), "past_screen_total": len(past)}
 
 
-def _home(k, dm) -> Home:
+def _home(k, dm, verdicts: list[dict]) -> Home:
     raw = k.config.raw()
     line = kernel_gate.settings(raw)[0]
     try:
         may = keeper.may_answer(k, dm.open_items())
     except Exception:  # a damaged record stops a round of the keeper in the same place
         may = ()
-    return Home(frozenset(may), KEPT if raw.get("parallel_attempts", 1) in (None, 1) else "",
-                LINE_IS_OFF if not line.enabled else CHECKS_DECIDE if line.approver == "checks" else STARTS_ONLY,
-                lambda run: step.goes_on(k, f"once {run} has all its answers"))
+    return Home(keeper_may=frozenset(may), keeper_left=keeper.left_to_a_person(verdicts),
+                first=KEPT if raw.get("parallel_attempts", 1) in (None, 1) else "",
+                kernel_change=LINE_IS_OFF if not line.enabled else CHECKS_DECIDE if line.approver == "checks" else STARTS_ONLY,
+                goes_on=lambda run: step.goes_on(k, f"once {run} has all its answers"))
 
 
 def _each(of: list, make, lost) -> list[dict]:
@@ -364,10 +369,9 @@ def matter(x: dict, here: Home = Home()) -> list[Line]:
     if x["key"].startswith("order:") and (m := _HANDED_ORDER.fullmatch(words)):
         n, name, why = m.groups()
         changes_kernel = not by_keeper and bool(_CHANGES_KERNEL.search(why))
-        judge = "Why you are asked: The keeper, which judges Orders for SIA,"
         return [Line(f"Approve this Order? {_named(f'#{n}', name)}"),
-                *([Line(f"{judge} leaves this one to you. Its reason:"), *theirs(why)] if by_keeper else
-                  [Line(f"{judge} did not decide this one. {_reason(why)}")]),
+                *([Line(f"Why you are asked: {JUDGE} leaves this one to you. Its reason:"), *theirs(why)] if by_keeper else
+                  [Line(f"Why you are asked: {JUDGE} did not decide this one. {_reason(why)}")]),
                 Line(f"If you accept (sia approve {n}): the Order's text is fixed as it is then, and SIA works on it when its turn comes."
                      + (f" {here.kernel_change}" if changes_kernel else "")),
                 Line(f"If you reject (sia order drop {n}): nothing is built."),
@@ -403,12 +407,21 @@ def _proposed(item: dict, run: dict | None, here: Home) -> Shown:
         return [Line(f"The whole Order. {BY_AGENT}"), *lines, *([Line(""), Line("SIA's note on that round:"), *theirs(note)] if note else [])]
     return Shown(
         f"Approve this Order{' to change the Kernel' if changes_kernel else ''}? {_named(line[1], _whole_title(line[2], draft))}",
-        " ".join([f"SIA chose this as its next work in {_run_name(item)}.", _reason(why, draft),
-                  "The keeper, which judges Orders for SIA, may approve or close it before you answer." if item["number"] in here.keeper_may
-                  else "Only a person can approve this one.", *(["SIA's note on that round is at the end."] if note else [])]),
+        " ".join([f"SIA chose this as its next work in {_run_name(item)}.", _who_decides(item["number"], why, draft, here),
+                  *(["SIA's note on that round is at the end."] if note else [])]),
         (f"If you accept: {here.first}{FIXED}{f' {here.kernel_change}' if changes_kernel else ''}",
          f"If you reject: {here.first}the Order is closed and nothing is built. SIA reads your reason when it next looks for work."),
         whole(theirs(body)), once=None if once is None else whole([*theirs(once), Line(ONLY_ONCE)]))
+
+
+def _who_decides(number: int, why: str, draft: dict | None, here: Home) -> str:
+    """Why a person is asked about a proposed Order. why: what stopped it when it was proposed; once the keeper had it, what
+    came of that counts instead."""
+    if number in here.keeper_left:
+        by_keeper, said = here.keeper_left[number]
+        return f"{JUDGE} leaves this one to you. Its reason: {_said(said)}" if by_keeper else f"{JUDGE} did not decide this one. {_reason(said, draft)}"
+    return f"{_reason(why, draft)} " + (f"{JUDGE} may approve or close it before you answer." if number in here.keeper_may
+                                        else "Only a person can approve this one.")
 
 
 def _follow_up(item: dict, run: dict | None, here: Home) -> Shown:

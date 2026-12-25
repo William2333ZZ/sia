@@ -351,10 +351,21 @@ def open_escalations(k) -> list[dict]:
     return [x for x in waits if not over(x)]
 
 
-def approved_past_screen(k) -> list[dict]:
-    """The verdicts by which the keeper approved an Order past word screen hits (keeper.screen "agent", ADR-0040)."""
-    return [e for e in _events(k, ("order_verdict",)) if e.get("verdict") == "approve" and e.get("outcome") == "done"
-            and e.get("screen")]
+def order_verdicts(k) -> list[dict]:
+    """What came of each Order that a round judged, oldest first."""
+    return _events(k, ("order_verdict",))
+
+
+def approved_past_screen(given: list[dict]) -> list[dict]:
+    """Those of these verdicts by which the keeper approved an Order past word screen hits (keeper.screen "agent", ADR-0040)."""
+    return [e for e in given if e.get("verdict") == "approve" and e.get("outcome") == "done" and e.get("screen")]
+
+
+def left_to_a_person(given: list[dict]) -> dict[int, tuple[bool, str]]:
+    """The Orders in the inbox that these verdicts left to a person, by their item numbers: whether the reason is the
+    keeper's own (else it is the Kernel's), and the reason."""
+    return {e["item"]: (e.get("by") == KIND, e.get("why") or e.get("reason") or "") for e in given
+            if e.get("verdict") == "person" and e.get("outcome") == "done" and type(e.get("item")) is int}
 
 
 def mark_read(k, which: str) -> tuple[int, str]:
@@ -1953,7 +1964,7 @@ def reconcile_orders(k) -> None:
         return
     desk, dm = desks.sia(k), _dm(k)
     open_items = {i["number"] for i in (dm.open_items() if dm is not None else [])}
-    logged = {(e.get("round"), e.get("target")): e for e in _events(k, ("order_verdict",))}
+    logged = {(e.get("round"), e.get("target")): e for e in order_verdicts(k)}
     for n, r in sorted(pending.items()):
         v, item, round_id = r.get("verdict"), r.get("item"), r.get("round")
         if (round_id, n) in logged:  # the outcome reached the delivery records, the state was not updated in time
@@ -2180,7 +2191,7 @@ def waved(k) -> list[dict]:
     """Word screen hits the keeper judged mentions on Orders whose final verdict was not person (keeper.screen agent):
     what it let through, oldest first, each with its round, Order, final verdict and time."""
     return [{**r, "round": e.get("round"), "target": e.get("target"), "verdict": e.get("verdict"), "time": e.get("time", "")}
-            for e in _events(k, ("order_verdict",)) if e.get("verdict") != "person"
+            for e in order_verdicts(k) if e.get("verdict") != "person"
             for r in e.get("screen") or () if r.get("answer") == "mention"]
 
 
@@ -2269,7 +2280,7 @@ def order_agreement(k, e: dict, later: dict) -> str:
 
 def _order_report(k, later: dict) -> list[str]:
     """The part of `sia keeper report` about approving Orders (ADR-0032)."""
-    verdicts = _events(k, ("order_verdict",))
+    verdicts = order_verdicts(k)
     if not verdicts:
         return []
 

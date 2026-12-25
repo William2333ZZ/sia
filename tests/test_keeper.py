@@ -979,6 +979,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(self.verdicts(), [(1, "person", "done")])
         self.assertIn("Too long", self.why_of(1))
         self.assertEqual(self.home.approved(), set())
+        self.assertIn("did not decide this one. It is longer than the 20000 characters that the keeper can see.\n", self.sia_ok("inbox"))
 
     def test_a_draft_that_is_too_long_only_because_it_stands_there_twice_is_judged(self):
         """The request has the Order twice, the second time for SIA's programs (order_drafts.body)."""
@@ -1000,6 +1001,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         given = self.materials()
         self.assertIn("mark-only-in-the-draft", given)
         self.assertNotIn(keeper.order_drafts.LEFT_OUT, given)
+        self.assertIn("leaves this one to you. Its reason: “the draft says more than the text”\n", self.sia_ok("inbox"))
 
     def test_no_order_body_is_in_inbox_md_and_a_person_only_ones_is_nowhere_in_the_materials(self):
         self.picked(test_picking.order("把新版本推送到 GitHub 并打 tag", acceptance=["MARK-PERSON-ONLY 通过"]),
