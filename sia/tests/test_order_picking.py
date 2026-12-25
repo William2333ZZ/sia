@@ -272,7 +272,7 @@ class Docs(unittest.TestCase):
         """bootstrap-acceptance.md 的“把握”一段列的“满足”，要和各条“现在”一栏对得上。"""
         import re
         text = (ROOT / "docs" / "bootstrap-acceptance.md").read_text(encoding="utf-8")
-        actual = {m.group(1) for m in re.finditer(r"^- \*\*(B\d+\.\d+) .*?现在：满足", text, re.MULTILINE)}
+        actual = {m.group(1) for m in re.finditer(r"^- \*\*(B\d+\.\d+) .*?现在：(?:满足|met)", text, re.MULTILINE)}
         para = re.search(r"\*\*把握\*\*：.*?现在能证实“满足”的只有([^（\n]*)", text).group(1)
         listed = set()
         for part in re.split(r"、", para):
