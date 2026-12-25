@@ -1185,7 +1185,7 @@ def edited(item: dict, issue: dict, note: str = "") -> bool:
     body by a try that was cut off, is no change."""
     from kernel import keeper
     seen = keeper.screened_body(item.get("content", ""), issue["number"], issue["title"])
-    return seen is None or issue["body"] not in (seen, desks.with_note(seen, note))
+    return seen is None or desks.without_note(issue["body"], note) not in (seen, seen.rstrip())
 
 
 def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str, said: str, read: str | None = None) -> None:

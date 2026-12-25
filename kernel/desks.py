@@ -498,30 +498,32 @@ def take_up(k, a: dict) -> None:
         of_run(k, a).items.set_approved(where(a)[1], True)
 
 
-NOTE_SECTION = "## 决定方批准时的说明"
-NOTE_SECTION_EN = "## Note from the approval"  # read from now on, written later (ADR-0038)
+NOTE_SECTION = "## Note from the approval"
+_SAYS = "wrote this when approving the Order. Where it narrows the scope or adds facts, this section counts."
+_OLD_SECTION, _OLD_SAYS = "## 决定方批准时的说明", "批准这张单时写的；收窄范围、补充事实都以这一节为准。"
+
+# The section of a note, by who gave it. The first form is written, and each is read, as older Kernels wrote the others (ADR-0038).
+BY_PERSON = (f"{NOTE_SECTION}\n\n{{note}}\n\n(The decision maker {_SAYS})", f"{_OLD_SECTION}\n\n{{note}}\n\n（决定方{_OLD_SAYS}）")
+BY_SIA = (f"{NOTE_SECTION}\n\n{{note}}\n\n(SIA {_SAYS})",
+          *(f"{_OLD_SECTION}\n\n{{note}}\n\n（{name}（代决定方）{_OLD_SAYS}）" for name in ("SIA", "分诊 Agent")))
 
 
-# Who gave the note, as its section says: the first name is written, and each is read, as an older Kernel wrote the others.
-BY_PERSON, BY_SIA = ("决定方",), ("SIA（代决定方）", "分诊 Agent（代决定方）")
+def _sections(note: str, by: tuple[str, ...]) -> list[str]:
+    note = (note or "").strip()
+    return [form.format(note=note) for form in by] if note else []
 
 
 def with_note(body: str, note: str, by: tuple[str, ...] = BY_PERSON) -> str:
     """Append the note from the approval, as written, in a section at the end of the body. With no note, or with the
     section already there (on a redo), return the body as is."""
-    note = (note or "").strip()
-    if not note:
-        return body
-    sections = [f"{NOTE_SECTION}\n\n{note}\n\n（{name}批准这张单时写的；收窄范围、补充事实都以这一节为准。）" for name in by]
-    if any(s in body for s in sections) or f"{NOTE_SECTION_EN}\n\n{note}\n\n" in body:
-        return body
-    return f"{body.rstrip()}\n\n{sections[0]}"
+    sections = _sections(note, by)
+    return body if not sections or any(s in body for s in sections) else f"{body.rstrip()}\n\n{sections[0]}"
 
 
-def without_note(body: str, note: str, by: tuple[str, ...]) -> str:
+def without_note(body: str, note: str, by: tuple[str, ...] = BY_PERSON) -> str:
     """The body as it was before with_note, when it ends with this very section."""
-    for name in by:
-        body = body.removesuffix(with_note("", note, (name,)))
+    for s in _sections(note, by):
+        body = body.removesuffix(f"\n\n{s}")
     return body
 
 

@@ -904,7 +904,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertIn("A person decides this one", orders)
         self.assertIn("outside project", orders)
         self.assertEqual(orders.count("The picking round's own note (a-0001):\n\n> 越过 p0 的 #61：它在等别的 Run"), 1)
-        self.assertIn("\n> ## order 草稿原文", orders, "the Order's whole text is in a quote block (the normalized copy)")
+        self.assertIn("\n> ## order draft (original)", orders, "the Order's whole text is in a quote block (the normalized copy)")
         # The body locked after approval is the screened copy: the keeper's reason does not go into it (the implementer works from the body).
         lock = desks.Items(self.home.kernel).get(1)["lock"]
         self.assertTrue(lock["body"].rstrip().endswith("```"), "the body still ends with the draft as written, nothing added")

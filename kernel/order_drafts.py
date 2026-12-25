@@ -196,9 +196,10 @@ def body(order: dict, attempt_id: str) -> str:
     return "\n".join(parts)
 
 
-# The heading above the draft in an Order's body. The keeper finds the draft by it (keeper.draft_in). Written in
-# Chinese for now; the English form is read from now on (ADR-0038).
-DRAFT_HEADING, DRAFT_HEADING_EN = "## Order 草稿原文", "## Order draft (original)"
+# The heading above the draft in an Order's body. The keeper finds the draft by it (keeper.draft_in). Older Orders have
+# the Chinese one. Every release reads both, so the English one can be written (ADR-0038).
+DRAFT_HEADING = "## Order draft (original)"
+DRAFT_HEADINGS = (DRAFT_HEADING, "## Order 草稿原文")
 
 
 # ---------------------------------------------------------------- does a person have to approve

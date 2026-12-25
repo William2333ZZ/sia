@@ -1206,7 +1206,7 @@ def order_problem(item: dict, words: bool = True) -> str:
     return f"The Kernel judged by content that it involves: {', '.join(kinds)}" if kinds else order_drafts.off_line(order)
 
 
-_DRAFT_AT = re.compile("(?:" + "|".join(map(re.escape, (order_drafts.DRAFT_HEADING, order_drafts.DRAFT_HEADING_EN)))
+_DRAFT_AT = re.compile("(?:" + "|".join(map(re.escape, order_drafts.DRAFT_HEADINGS))
                        + ")\n```json\n")
 
 
