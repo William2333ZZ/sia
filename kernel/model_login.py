@@ -164,8 +164,10 @@ def _clear_keys(k, program: str, new: Path) -> None:
             return new.unlink(missing_ok=True)
         named |= {os.path.realpath(s["key_file"]) for s in sections
                   if isinstance(s, dict) and isinstance(s.get("key_file"), str)}
-    for file in (*new.parent.glob(f"{program}-key*"), *new.parent.glob(f".{program}-key*")):
-        if os.path.realpath(file) not in named:
+    name = rf"{program}-key-[0-9a-f]{{8}}"  # sign_in's, and save_secret's before it is whole
+    given = re.compile(rf"{name}|\.{name}\.[0-9]+\.tmp")
+    for file in new.parent.iterdir():  # any other name is a file that a person put here
+        if given.fullmatch(file.name) and os.path.realpath(file) not in named:
             file.unlink(missing_ok=True)
 
 

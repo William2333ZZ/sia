@@ -175,18 +175,19 @@ class Asking(Case):
         theirs.chmod(0o600)
         self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         first = self.stored
-        for left in ("cursor-key", "cursor-key.new", "claude-token"):  # two that a stopped one left, and one of another login's
-            (self.credentials / left).write_text("zz-an-older-key\n")
+        put_there = {"cursor-key", "cursor-key.txt", "cursor-key-backup", "claude-token"}  # by a person, or by another login
+        for name in (*put_there, "cursor-key-0123abcd", ".cursor-key-0123abcd.77.tmp"):  # the last two: a killed one's
+            (self.credentials / name).write_text("zz-an-older-key\n")
         self.login(*self.answers())
         self.assertNotEqual(self.stored, first)
-        self.assertEqual({x.name for x in self.credentials.iterdir()}, {self.stored.name, "claude-token"})
+        self.assertEqual({x.name for x in self.credentials.iterdir()}, {self.stored.name, *put_there})
         last = self.stored
         self.change(key_file=str(theirs))
         raw = {**self.raw(), "opencode": {"key_file": str(last)}}  # one key, and another program that uses its file
         self.config.write_text(json.dumps(raw))
         code, out = self.login(*self.answers())
         self.assertEqual((code, theirs.read_text(), self.stored.read_text()), (runs.EXIT_OK, KEY + "\n", KEY + "\n"), out)
-        self.assertEqual({x.name for x in self.credentials.iterdir()}, {self.stored.name, last.name, "claude-token"})
+        self.assertEqual({x.name for x in self.credentials.iterdir()}, {self.stored.name, last.name, *put_there})
 
     def test_stopped_at_the_switch_the_home_has_all_of_the_old_or_all_of_the_new(self):
         self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
