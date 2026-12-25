@@ -118,7 +118,9 @@ def why_not_approvable(desk: desks.Desk, n: int, issue: dict | None) -> str:
 
 def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
     """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like my-app#3.
-    note: becomes part of the locked text of each."""
+    note: becomes part of the locked text of each. Returns whether all are approved, and what to say. One that the
+    person took back while this works is left out, because that word came later."""
+    said = exactly_now()  # before the first look at GitHub, which can take long
     chosen = []
     for text in numbers:
         name, n = desks.parse(text)
@@ -128,12 +130,17 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
             return False, f"Not approved: {why_not}" + (
                 "" if issue else " To do what someone else asked, open an Order of your own that says it clearly, and approve that one.")
         chosen.append((desk, n, issue))
-    lines = []
+    ok, lines = True, []
     for desk, n, issue in chosen:
         desk.gh.remove_label(n, FAILED_LABEL)
-        approve_and_lock(desk, n, "approved by the decision maker", None, note=note, said=exactly_now())
+        try:
+            approve_and_lock(desk, n, "approved by the decision maker", None, note=note, said=said)
+        except desks.TakenBack as e:
+            ok = False
+            lines.append(f"Not approved: {e}.")
+            continue
         lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" in {desk.repo}."))
-    return True, "\n".join(lines)
+    return ok, "\n".join(lines)
 
 
 def _as_shown(desk: desks.Desk, n: int, issue: dict) -> str:

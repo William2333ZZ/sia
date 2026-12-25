@@ -374,6 +374,30 @@ class LaterWord(Case):
         with self.assertRaises(desks.TakenBack):
             order_ops.approve_and_lock(desks.sia(Kernel(self.home.path)), 1, "a yes", None, said=before)
 
+    def test_a_no_while_approve_looks_at_github(self):
+        """The person began `sia approve 1 2` first, and took #2 back, or #1, before GitHub answered it."""
+        for of_the_two in (2, 1):
+            with self.subTest(taken_back=of_the_two):
+                self.setUp()
+                self.home.setup({1: writes(1)}, parallel=2)
+                for title in ("one", "two"):
+                    self.home.gh.create_issue(title, "Acceptance: done.")
+                k, get, waits = Kernel(self.home.path), FakeGitHub.get_issue, [of_the_two]
+
+                def held_first(gh, n):
+                    issue = get(gh, n)
+                    if n == 2 and waits:
+                        self.order("hold", waits.pop())
+                    return issue
+                with mock.patch.object(FakeGitHub, "get_issue", held_first):
+                    code, out = k.approve(["1", "2"])
+                self.assertEqual((code, waits), (2, []), out)
+                self.assertIn(f"#{3 - of_the_two} approved and locked.", out)
+                self.assertIn(f"Not approved: the decision maker took #{of_the_two} back after that yes. `sia approve {of_the_two}`", out)
+                self.assertEqual([n for n in (1, 2) if self.record(n).get("approved")], [3 - of_the_two])
+                self.serve()
+                self.assertEqual([desks.where(a) for a in self.home.attempts()], [("sia", 3 - of_the_two)])
+
     def test_a_kernel_from_before_hold_leaves_the_word_beside_its_approval(self):
         self.home.setup({1: writes(1)}, parallel=2)
         self.approve(1)

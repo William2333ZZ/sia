@@ -298,6 +298,7 @@ class Kernel:
         The number is the triage record's; for a project's own queue you can also write my-app#3, meaning its latest
         item decided directly and not yet overruled. If it approved: withdraw the approval and remove ready-for-agent;
         if it did not: approve and lock. Both leave a comment on the Order."""
+        said = exactly_now()  # before the first look at GitHub, which can take long
         text = (text or "").strip()
         try:
             dm = workflow_host.decision_maker(self)
@@ -339,7 +340,7 @@ class Kernel:
                 if issue is None or issue["state"] != "open":
                     raise runs.Refused(f"Not overruled: {order_ops.order_problem(desk, n, issue)}")
                 order_ops.approve_and_lock(desk, n, "the decision maker overruled the triage agent's rejection", rec["attempt"], note=text,
-                                           said=exactly_now())
+                                           said=said)
                 gh.comment(n, f"The decision maker overruled: approved (the triage agent had not approved it). Reason: {text}")
                 done = f"{desk.show(n)} is approved and locked."
         except (limits.ConfigError, runs.Refused) as e:
