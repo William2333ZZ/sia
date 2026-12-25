@@ -237,7 +237,7 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
         evidence["core_review"] = True
         line["tier"] = "core"
     else:
-        kernel_checks.not_run(a, "core_review", "the change touches no core file")
+        kernel_checks.not_run(a, "core_review", _core_review_skipped(st, base, cand))
     claim = review_copy.change_note(a)
     try:
         summary = kernel_summary.write(base, cand, run=a["id"], evidence=evidence, claim=claim, home=str(k.home),
@@ -259,6 +259,21 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
         return landing.Parked(runs.Paused.for_github(
             f"The candidate is waiting for approval, but the PR on GitHub did not open: {e}. Run `sia resume` to try again."))
     return None
+
+
+def _core_review_skipped(st: kernel_gate.Settings, base: Path, cand: Path) -> str:
+    """Why core_review did not run: under scope all no change gets a second review (a person approves instead), so
+    say which core files the change touches, or that it touches none; in the other scope none is touched."""
+    if st.scope != "all":
+        return "the change touches no core file"
+    try:
+        touched = kernel_line.touched_core(base, cand, kernel_line.load_rules(base))
+    except kernel_line.RulesError:
+        touched = []
+    if touched:
+        return ('with kernel_line.scope "all" no change gets a second review; this one touches core files: '
+                + ", ".join(kernel_line.show(rel) for rel in touched))
+    return 'with kernel_line.scope "all" no change gets a second review; this one touches no core file'
 
 
 def _gate(k, a: dict, base: Path, cand: Path) -> list[str]:
