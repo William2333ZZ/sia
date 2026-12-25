@@ -253,7 +253,7 @@ class HandedBack(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
         self.assertIn("changed files under .github/", a["reason"])
-        self.assertIn("handed back to the implementer once already", a["reason"])
+        self.assertIn("sent back to Implement once already", a["reason"])
         self.assertTrue(self.home.events("project_shape_handed_back"))
         self.assertEqual(sorted(self.files_on_main()), ["README.md"])
 

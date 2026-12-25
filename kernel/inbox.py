@@ -155,8 +155,8 @@ def in_short(k, dm) -> list[tuple[str, str]]:
     got = _gather(k, dm)
     items = [("sia inbox" if got["held_up"] or i["damaged"] else f'sia answer {i["number"]} "..."' if i["kind"] == "question" else
               f"sia accept {i['number']}", i["title"].words) for i in got["items"]]
-    orders = [re.fullmatch(r"order:(\d+)", str(x.get("key"))) for x in keeper.open_escalations(k)]
-    return items + [(f"sia approve {order[1]}" if order else f"sia keeper read {x['number']}", x["title"].words)
+    orders = map(keeper.order_of, keeper.open_escalations(k))
+    return items + [(f"sia approve {order}" if order else f"sia keeper read {x['number']}", x["title"].words)
                     for order, x in zip(orders, got["handed_up"])]
 
 
@@ -302,7 +302,7 @@ def _items_printed(items: list[dict], decided: list[dict], held_up: str) -> list
             parts[-1].append(Line(f'Answer: sia answer {n} "your answer"' if asked else
                                   f'Accept: sia accept {n} ["note"]; reject: sia reject {n} "reason"'))
     if decided:
-        parts.append([Line(f"Decided by SIA's triage without asking you (the latest {len(decided)}; if you disagree, change it: "
+        parts.append([Line(f"SIA decided these without asking you (the latest {len(decided)}; if you disagree, change one: "
                            'sia overrule <number> "reason"):'),
                       *(Line(f"[triage {r['number']}] {r['order'] + ' ' if r['order'] else ''}{r['decision']}: {r['about']}"
                              + (f" (Run {r['run']}; {r['rule']})" if r["run"] else "")) for r in decided)])

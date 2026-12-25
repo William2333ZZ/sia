@@ -502,16 +502,27 @@ NOTE_SECTION = "## 决定方批准时的说明"
 NOTE_SECTION_EN = "## Note from the approval"  # read from now on, written later (ADR-0038)
 
 
-def with_note(body: str, note: str, by: str = "决定方") -> str:
+# Who gave the note, as its section says: the first name is written, and each is read, as an older Kernel wrote the others.
+BY_PERSON, BY_SIA = ("决定方",), ("SIA（代决定方）", "分诊 Agent（代决定方）")
+
+
+def with_note(body: str, note: str, by: tuple[str, ...] = BY_PERSON) -> str:
     """Append the note from the approval, as written, in a section at the end of the body. With no note, or with the
     section already there (on a redo), return the body as is."""
     note = (note or "").strip()
     if not note:
         return body
-    section = f"{NOTE_SECTION}\n\n{note}\n\n（{by}批准这张单时写的；收窄范围、补充事实都以这一节为准。）"
-    if section in body or f"{NOTE_SECTION_EN}\n\n{note}\n\n" in body:
+    sections = [f"{NOTE_SECTION}\n\n{note}\n\n（{name}批准这张单时写的；收窄范围、补充事实都以这一节为准。）" for name in by]
+    if any(s in body for s in sections) or f"{NOTE_SECTION_EN}\n\n{note}\n\n" in body:
         return body
-    return f"{body.rstrip()}\n\n{section}"
+    return f"{body.rstrip()}\n\n{sections[0]}"
+
+
+def without_note(body: str, note: str, by: tuple[str, ...]) -> str:
+    """The body as it was before with_note, when it ends with this very section."""
+    for name in by:
+        body = body.removesuffix(with_note("", note, (name,)))
+    return body
 
 
 class ItemChanged(ConfigError):
@@ -550,11 +561,11 @@ def lock_problem(desk: Desk, n: int) -> str:
     item = desk.items.get(n)
     lock = item.get("lock")
     if not item.get("approved") or not lock:
-        return f"Order {desk.show(n)} is not approved and locked by the decision maker yet, so the implementer does not start."
+        return f"Order {desk.show(n)} is not approved and locked by the decision maker yet, so the work does not start."
     issue = gh.get_issue(n)
     if issue is None or issue["body"] != lock["body"] or issue["title"] != lock["title"]:
         return (f"Order {desk.show(n)} was changed after it was locked, with no reason given and no new approval from the decision "
-                "maker. The implementer does not start, and this Order ends as failed.")
+                "maker. The work does not start, and this Order ends as failed.")
     return ""
 
 
@@ -590,6 +601,19 @@ def todo_add(desk: Desk, entry: dict, error: Exception) -> None:
     with filelock.rewriting(desk.todo_file, lambda: todo_list(desk)) as todo:
         todo.append({**entry, "error": brief(str(error), 300)})
     desk.k.record.event("github_todo_added", entry.get("attempt"), **{x: y for x, y in entry.items() if x != "attempt"})
+
+
+def closed_among(k, orders: set[int]) -> set[int]:
+    """Which of SIA's own Orders are closed on GitHub now: one listing, and a look at each Order it left out, as a listing
+    alone is no evidence (ADR-0036). Empty when GitHub does not answer: the next look finds them."""
+    if not orders:
+        return set()
+    try:
+        gh = Desk(k, retry=False).gh
+        return {n for n in orders - {i["number"] for i in gh.list_issues() if i["state"] == "open"}
+                if (gh.get_issue(n) or {}).get("state") == "closed"}
+    except ConfigError:
+        return set()
 
 
 def catch_up(desk: Desk) -> int:

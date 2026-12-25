@@ -322,8 +322,8 @@ def from_config(raw: dict, kernel_dir: Path) -> DecisionMaker:
                               "Write one tier for each of two kinds: {\"labels\": tier, \"questions\": tier} "
                               "(labels: approve follow-up Orders or not; questions: questions in the middle of a Run; "
                               "follow-up Orders of outside projects get their own \"projects\": tier, off when not written). "
-                              "A tier is \"off\" (no triage agent), \"shadow\" (it only advises; you decide) or "
-                              "\"on\" (its decision takes effect, except escalations).")
+                              "A tier is \"off\" (SIA gives no first opinion), \"shadow\" (it says what it would "
+                              "decide; you decide) or \"on\" (it decides by itself, except what always goes to you).")
         return CommandLineDecisionMaker(kernel_dir)
     if kind == "fake":
         return FakeDecisionMaker(spec, kernel_dir)

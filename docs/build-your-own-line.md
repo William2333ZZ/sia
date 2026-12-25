@@ -175,6 +175,6 @@ Start with `sia status`, then the Run's last events in `$SIA_HOME/kernel/records
 - **A Run times out in its first Station.** The Order is too big; split it before raising the timeout.
 - **The check keeps sending work back.** Read the end of its output in the hand-back. If the environment is
   wrong, fix the config or the command; the implementer cannot.
-- **The Run fails because the copy to push does not match the one the reviewer reviewed.** Add the `review_copy` gate before
+- **The Run fails because the copy to push is not the one that passed Review.** Add the `review_copy` gate before
   the review.
 - **Orders are approved but nothing starts.** `sia status` names the cause, such as a Line that is not installed.

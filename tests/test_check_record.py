@@ -244,7 +244,7 @@ class NoCoreReview(unittest.TestCase):
         for left, family, block, said in (
                 (99, ("codex", ""), "", "no core reviews left"),
                 (0, (None, "same"), "", "there is no third"),
-                (0, (None, "one"), "", "has only one program"),
+                (0, (None, "one"), "", "names only one program"),
                 (0, ("codex", ""), "These existing checks pass on the old Kernel and fail on the candidate: x", "did not go to review")):
             a = {"id": "a-0001", "workspace": "/x/a-0001", "active_seconds": 0.0, "kernel_line": {"fingerprint": "f" * 64, "base": "k"}}
             rec = kernel_checks.begin(a, "core_review")

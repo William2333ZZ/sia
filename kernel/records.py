@@ -58,7 +58,14 @@ def sentence_around(text: str, start: int, end: int, limit: int = 160) -> str:
     return s
 
 
-ROLE_PLAIN = {"implementer": "implementer", "reviewer": "reviewer", "triage": "triage agent", "keeper": "keeper"}
+STATIONS = {"implementer": "implement", "reviewer": "review", "core-review": "core review"}  # where a call in a role works
+
+
+def station(a: dict, call: dict) -> str:
+    """The station where a call of this Run works, as a person reads it: its Line's own name for it, else the usual one."""
+    name = call.get("station") or ("pick" if "picking" in a else STATIONS.get(call["role"], call["role"]))
+    return name[:1].upper() + name[1:]
+
 
 OUTCOME_PLAIN = {
     "ok": "done",
@@ -220,7 +227,7 @@ def summary_text(attempts: list[dict]) -> str:
     calls = sum(len(a["calls"]) for a in attempts)
     seconds = sum(float(a.get("active_seconds") or 0) for a in attempts)
     parts = ["# SIA delivery record: plain summary", "",
-             f"{len(attempts)} Runs in all, {calls} agent calls in all, {duration(seconds)} of real running time. "
+             f"{len(attempts)} Runs in all, {calls} calls of a program, {duration(seconds)} of real running time. "
              "Every event is in events.jsonl in the same folder.", ""]
     running = [a for a in attempts if runs.is_running(a)]
     if len(running) > 1:  # several Runs at once (ADR-0016)
@@ -311,17 +318,17 @@ def attempt_text(a: dict) -> str:
         lines += usage_lines(a)
         counted = [c["pstack_reads"] for c in a["calls"] if isinstance(c.get("pstack_reads"), int)]
         if counted:  # calls of programs whose tool calls the Kernel reads (agents.claude_tool_calls_under)
-            lines.append(f"- agent tool calls that named a pstack file: {sum(counted)}")
+            lines.append(f"- Tool calls that named a pstack file: {sum(counted)}")
         closed = [c["pstack_unreadable"] for c in a["calls"] if c.get("pstack_unreadable")]
         if closed:
-            lines.append(f"- WARNING: agent calls that could not be shown to read the pstack guide they were told to: "
+            lines.append(f"- WARNING: calls that could not be shown to read the pstack guide they were told to: "
                          f"{len(closed)} ({closed[-1]})")
-        lines.append(f"- Agents were called {len(a['calls'])} times:")
+        lines.append(f"- A program was called {len(a['calls'])} times, at these stations:")
         by_program = program_usage(a)
         for i, c in enumerate(a["calls"], 1):
             program = c.get("program", "")
             named = program and (len(by_program) > 1 or not supply.program(program).dollars)  # with only Claude, not written, as before
-            who = ROLE_PLAIN.get(c["role"], c["role"]) + (f" ({supply.program(program).plain})" if named else "")
+            who = station(a, c) + (f" ({supply.program(program).plain})" if named else "")
             spent = f"took {duration(c['seconds'])}"
             tokens = plan_usage.call_tokens(c)
             if tokens:
@@ -329,7 +336,7 @@ def attempt_text(a: dict) -> str:
             lines.append(f"  {i}. {who}: {OUTCOME_PLAIN[c['outcome']]}, {spent}"
                          + (f", model {c['model']}" if c.get("model") else ""))
     else:
-        lines.append("- No agent has been called yet.")
+        lines.append("- No program has been called yet.")
     lines.append(f"- Workspace kept at: {a['workspace']}")
     if a.get("log_dir"):
         lines.append(f"- Process log (each run's full output, tool calls included) at: {a['log_dir']}")

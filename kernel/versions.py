@@ -59,7 +59,7 @@ def copy_plain(source: Path, dest: Path, what: str = "work copy") -> None:
     if odd:
         shutil.rmtree(dest)
         shown = ", ".join(kernel_line.show(rel) for rel in sorted(odd)[:5]) + (f", {len(odd)} in all" if len(odd) > 5 else "")
-        raise NotPlain(f"The {what} holds symbolic links (or pipes or other things that are not plain files): {shown}. The reviewer "
+        raise NotPlain(f"The {what} holds symbolic links (or pipes or other things that are not plain files): {shown}. Review "
                        "sees a link, but the version would get what it points to. The two do not match, so the Kernel refuses it. Use plain files")
     for d, _, _ in os.walk(dest, topdown=False):
         if d != str(dest) and not os.listdir(d):

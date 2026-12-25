@@ -170,7 +170,7 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
         elif ev.get("type") == "system" and ev.get("subtype") == "init" and not session:
             session = str(ev.get("session_id") or "")
     if final is None:
-        return CallOutcome(False, None, f"The agent gave no result (it exited with code {exit_code}).", session)
+        return CallOutcome(False, None, f"The program gave no result (it exited with code {exit_code}).", session)
     cost = final.get("total_cost_usd", 0)
     cost = cost if isinstance(cost, Decimal) else Decimal(str(cost or 0))
     ok = exit_code == 0 and not final.get("is_error", False)
@@ -1013,7 +1013,7 @@ def opencode_problem(settings: OpenCode, read: tuple[Path, ...], sia_home: Path)
     in_home = sia_home in key.parents and sia_home / "kernel" not in key.parents
     if os.path.realpath(key) != str(key) or in_home or any(x == key or x in key.parents for x in visible):
         return (f"The model key file {key} is in the wrong place: it must not go through a symbolic link or be in a folder "
-                "the agents can read (in the SIA home folder only under kernel/)")
+                "that the sandbox shows to a program (in the SIA home folder only under kernel/)")
     try:
         read_key(key)
     except ConfigError as e:
@@ -1167,8 +1167,8 @@ def mcode_problem(settings: Mcode, sia_home: Path) -> str:
     if not mcode_logged_in(data):
         return f"SIA's own MiniMax Code login is not in {data} yet"
     if not mcode_native_delete(data):
-        return (f"{data}/config.yaml does not set permission.nativeDelete: true; without it MiniMax Code sends every "
-                "delete of an agent to a .Trash in the instance's home that the Kernel cannot remove")
+        return (f"{data}/config.yaml does not set permission.nativeDelete: true; without it MiniMax Code moves "
+                "what a Run deletes into a .Trash in the sandbox that the Kernel cannot remove")
     return ""
 
 
@@ -1363,7 +1363,7 @@ def cursor_problem(settings: Cursor, sia_home: Path) -> str:
     if os.path.realpath(key) != str(key) or not launcher.hidden(str(key)) or in_home or any(
             p.copy == key or p.copy in key.parents for p in launcher.PLUGINS.values()):
         return (f"The model key file {key} is in the wrong place: it must not go through a symbolic link or be in a folder "
-                "the agents can read (in the SIA home folder only under kernel/)")
+                "that the sandbox shows to a program (in the SIA home folder only under kernel/)")
     try:
         read_key(key)
     except ConfigError as e:
@@ -2490,21 +2490,21 @@ class Team:
             other = OTHER.get(program)
             if program in exhausted and other in self.adapters and other not in exhausted:
                 pair[role] = other
-                notes.append(f"The {_plain_role(role)} was set to use {supply.program(program).plain}, which is paused from new "
-                             f"work; this Run uses {supply.program(other).plain} instead")
+                notes.append(f"{supply.program(program).plain}, set for {_station(role)}, is paused from new work; this Run uses "
+                             f"{supply.program(other).plain} there instead")
         a.update(slot=index, programs=pair)
         return notes
 
     def adapter_for(self, a: dict, role: str) -> Adapter:
         program = (a.get("programs") or {}).get(role) or self.slots[0][role]  # an old Run has no programs
         if program not in self.adapters:
-            raise ConfigError(f"This Run's {_plain_role(role)} uses {supply.program(program).plain}, but the Kernel config no "
-                              "longer has it. Add it back to the agent config, or abandon this Run.")
+            raise ConfigError(f"This Run uses {supply.program(program).plain} for {_station(role)}, but the Kernel config no "
+                              "longer has it. Add it back under agent, or abandon this Run.")
         return self.adapters[program]
 
 
-def _plain_role(role: str) -> str:
-    return "implementer" if role == "implementer" else "reviewer"
+def _station(role: str) -> str:
+    return "Implement" if role == "implementer" else "Review"
 
 
 def _adapter(kind, behaviors: dict, opencode=None, mcode=None) -> Adapter:
@@ -2522,7 +2522,7 @@ def _adapter(kind, behaviors: dict, opencode=None, mcode=None) -> Adapter:
         return FakeOpenCodeAdapter(behaviors)
     if kind == "mcode":
         return McodeAdapter(mcode_settings(mcode))
-    raise ConfigError(f"SIA did not start: the Kernel config names an agent adapter (program) {kind!r} that it does not know"
+    raise ConfigError(f"SIA did not start: the Kernel config names a program under agent, {kind!r}, that it does not know"
                       " (only \"claude-code\", \"codex\", \"opencode\", \"mcode\", or for tests \"fake\", \"fake-codex\", "
                       "\"fake-opencode\").")
 
@@ -2537,7 +2537,7 @@ def from_config(agent) -> Team:
                 isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES)
                 and ("agency" not in x or (isinstance(x["agency"], str) and x["agency"])) for x in slots):
             raise ConfigError("SIA did not start: the Kernel config's agent.slots must be a list of slots, each naming the program "
-                              "for both roles, for example [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}].")
+                              "for Implement (implementer) and for Review (reviewer), for example [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}].")
     else:
         kind = agent.get("adapter")
         slots = [{r: kind for r in ROLES}]

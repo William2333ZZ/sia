@@ -62,6 +62,8 @@ from kernel.limits import ConfigError
 from kernel.records import brief, now, sentence_around
 
 MODES = ("off", "shadow", "on")
+MODE_PLAIN = {"off": "SIA says nothing, and you decide", "shadow": "SIA says what it would decide, and you decide",
+              "on": "SIA decides by itself, except what always goes to you"}
 CATEGORY = {"approval": "labels", "question": "questions"}  # the kind in a record -> the category in the config
 
 
@@ -89,8 +91,8 @@ def issue_text(rec: dict) -> str:
 
 
 def status_line(k) -> str:
-    """One line in `sia status`: which mode outside projects' follow-up Orders have with the triage agent, and which
-    it decided directly. An empty string when projects is off."""
+    """One line in `sia status`: who decides on outside projects' follow-up Orders, and which SIA decided by itself. An
+    empty string when projects is off."""
     try:
         dm = workflow_host.decision_maker(k)
     except ConfigError:
@@ -99,16 +101,16 @@ def status_line(k) -> str:
         return ""
     names = ", ".join(d.name for d in desks.own_queues(k)) or "no project has its own queue now"
     live = dm.modes["projects"] == "on" and dm.modes["labels"] == "on"
-    line = f"Follow-up Orders of outside projects ({names}): the triage agent is in {dm.modes['projects']} mode; " + (
-        "its decisions take effect directly, except what is fixed to escalate. " if live else
-        "suggestions only; you decide. " if dm.modes["projects"] == "shadow" else
-        f"but SIA's own follow-up Orders (labels) are in {dm.modes['labels']} mode, so you still decide. ")
+    line = f"Follow-up Orders of outside projects ({names}): " + (
+        "SIA decides on them by itself, except what always goes to you. " if live else
+        "SIA gives its first opinion, and you decide. " if dm.modes["projects"] == "shadow" else
+        f"you still decide, because triage of SIA's own (labels) is {dm.modes['labels']}. ")
     bare = [d.name for d in desks.own_queues(k) if not dm.project_goal(d.name)]
     if bare:
         line += "You decide for those with no goal yet: " + ", ".join(bare) + f" (write one with `sia project goal {bare[0]} \"...\"`). "
     auto = [r for r in dm.records() if r.get("project") and (r.get("final") or {}).get("by") == "triage"]
     if auto:
-        line += f"It decided {len(auto)} directly; the latest: " + ", ".join(
+        line += f"SIA decided {len(auto)} by itself; the latest: " + ", ".join(
             f"[triage {r['number']}] {issue_text(r)} {DECISION_PLAIN[r['final']['decision']]}"
             + (" (you overruled it)" if r.get("overruled") else "") for r in auto[-5:]) + "."
     return line
@@ -314,19 +316,19 @@ def parse_answer(text: str, kind: str, policy: str) -> tuple[dict | None, str]:
     returns (None, the reason in plain words), and it always goes to a person."""
     decisions, rules_lines, reasons = _fields(text, "决定"), _fields(text, "规则"), _fields(text, "理由")
     if not decisions or not rules_lines or not reasons:
-        return None, "the triage agent's answer is not in the fixed three-line form (decision / rules / reason)"
+        return None, "the answer is not in the fixed three-line form (decision / rules / reason)"
     decision, rules, reason = decisions[0], rules_lines[0], reasons[0]
     named, cited = _cited(rules_lines)
     if not named:
-        return None, "the triage agent's answer cites no rule letter"
+        return None, "the answer cites no rule letter"
     unknown = sorted(cited - policy_rules(policy))
     if unknown:
-        return None, f"the triage agent cites rules that are not in the decision rules: {', '.join(unknown)}"
+        return None, f"the answer cites rules that are not in the decision rules: {', '.join(unknown)}"
     out = {"rule": rules, "reason": reason, "decision_text": decision}
     differ = list(dict.fromkeys(" ".join(d.split()) for d in decisions))
     if len({d.casefold() for d in differ}) > 1:  # which one it meant is not the Kernel's guess: a person decides
         return {**out, "decision": "escalate", "decision_text": " | ".join(differ),
-                "note": f"the triage agent wrote {len(differ)} different decision lines ({' | '.join(differ)}); "
+                "note": f"the answer has {len(differ)} different decision lines ({' | '.join(differ)}); "
                         "the Kernel passes it to a person"}, ""
     if _says(decision, "missing"):  # handled as escalate; counted apart from "unsure"
         return {**out, "decision": "escalate", "missing": re.split(r"[:：]", decision, maxsplit=1)[-1].strip() or decision,
@@ -340,17 +342,17 @@ def parse_answer(text: str, kind: str, policy: str) -> tuple[dict | None, str]:
     if _says(decision, "merge"):
         m = re.search(r"#\s*(\d+)", decision)
         if not m:
-            return None, "the triage agent says \"merge\" but does not say into which Order (#number)"
+            return None, "the answer says \"merge\" but not into which Order (#number)"
         return {**out, "decision": "merge", "into": int(m.group(1)), "note": reason}, ""
     if _says(decision, "close"):
         return {**out, "decision": "reject", "reject_kind": "close", "note": reason}, ""
     if _says(decision, "later"):
         m = re.search(r"#\s*(\d+)", decision)
         if not m:
-            return None, "the triage agent says \"wait\" but does not say which Order it waits for (#number)"
+            return None, "the answer says \"wait\" but not for which Order (#number)"
         return {**out, "decision": "reject", "reject_kind": "later", "wait_for": int(m.group(1)),
                 "note": reason}, ""
-    return None, f"the triage agent's decision \"{brief(decision, 40)}\" is not one of the allowed kinds"
+    return None, f"the decision \"{brief(decision, 40)}\" is not one of the allowed kinds"
 
 
 MARK = "[triage]"
@@ -468,13 +470,13 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         cap = self.spec.get("max_per_run", DEFAULT_MAX_PER_RUN)
         used = sum(1 for i in self.records() if i.get("attempt") == aid and "raw" in i)
         if used >= cap:
-            entry["problem"] = f"this Run has already had the triage agent answer {cap}, the cap (decision_maker.max_per_run)"
+            entry["problem"] = f"SIA already gave {cap} in this Run, the cap (decision_maker.max_per_run)"
         elif self.triage is None or attempt is None:
-            entry["problem"] = "the Kernel cannot call the triage agent here"
+            entry["problem"] = "the Kernel cannot get one here"
         else:
             raw, policy, problem = self.triage(attempt, kind, matter)
             if raw is None:
-                entry["problem"] = problem or "the triage agent did not write answer.md"
+                entry["problem"] = problem or "no answer came back"
             else:
                 entry["raw"] = brief(raw, 2000)
                 d, problem = parse_answer(raw, kind, policy)
@@ -499,9 +501,9 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
     def _note(self, rec: dict) -> str:
         p = rec.get("proposal")
         if not p:
-            return f"The triage agent gave no usable decision: {rec.get('problem', '')}"
+            return f"SIA has no usable opinion: {rec.get('problem', '')}"
         why = f" (Kernel: {rec['human_only']})" if rec.get("human_only") else ""
-        return f"Triage agent's suggestion: {p['decision_text']}; {p['rule']}; reason: {p['reason']}{why}"
+        return f"SIA would say: {p['decision_text']}; {p['rule']}; reason: {p['reason']}{why}"
 
     def ask(self, question: str, context: str, key: str, attempt: dict | None = None,
             screen: str = "", matter: str = "") -> str:
@@ -562,23 +564,23 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
     # ------------------------------------------------------------ For people
 
     def decided(self) -> list[dict]:
-        """The matters the triage agent decided itself and nobody overruled."""
+        """The matters that SIA decided by itself and nobody overruled."""
         return [r for r in self.records() if (r.get("final") or {}).get("by") == "triage" and not r.get("overruled")]
 
     def stats_text(self) -> str:
         recs = self.records()
         labels = [r for r in recs if r["kind"] == "approval"]
         questions = [r for r in recs if r["kind"] == "question"]
-        lines = [f"Triage agent: approving follow-up Orders (labels) is in {self.modes['labels']} mode; "
-                 f"questions in the middle of a Run (questions) are in {self.modes['questions']} mode. Agreement "
-                 "rates are counted per kind."]
+        def heading(what: str, kind: str) -> list[str]:
+            return ["", f"{what} ({kind} is \"{self.modes[kind]}\": {MODE_PLAIN[self.modes[kind]]}):"]
+        lines = ["How often SIA's first opinion agreed with your decision, counted for each kind of matter."]
         if self.modes["projects"] == "off":
-            lines += ["", f"Approving follow-up Orders (labels):"] + self._stats_labels(labels)
+            lines += heading("Follow-up Orders", "labels") + self._stats_labels(labels)
         else:  # projects' approval records have no SIA number
-            lines += ["", f"Approving follow-up Orders (labels), SIA's own:"] + self._stats_labels([r for r in labels if r.get("issue")])
-            lines += ["", f"Approving follow-up Orders, outside projects' (projects, now in {self.modes['projects']} mode):"] \
+            lines += heading("SIA's own follow-up Orders", "labels") + self._stats_labels([r for r in labels if r.get("issue")])
+            lines += heading("Outside projects' follow-up Orders", "projects") \
                 + self._stats_labels([r for r in labels if not r.get("issue")])
-        lines += ["", f"Questions in the middle of a Run (questions):"] + self._stats_questions(questions)
+        lines += heading("Questions in the middle of a Run", "questions") + self._stats_questions(questions)
         return "\n".join(lines)
 
     @staticmethod
@@ -591,10 +593,15 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         return up, missing, bad, auto
 
     @staticmethod
+    def _other_line(up: list, missing: list, bad: list) -> str:
+        return (f"- SIA left {len(up)} to you, lacked something to decide {len(missing)}, and had no usable opinion on "
+                f"{len(bad)}. ")
+
+    @staticmethod
     def _missing_lines(missing: list[dict]) -> list[str]:
         if not missing:
             return []
-        return ["  Said material is missing (what is missing):"] + [
+        return ["  What was missing:"] + [
             f"  [triage {r['number']}] {issue_text(r) + ' ' if issue_text(r) else ''}"
             f"{brief(r['proposal']['missing'], 120)}" for r in missing[-10:]]
 
@@ -608,17 +615,14 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         up, missing, bad, auto = self._counts(recs)
         rate = f" (agreement {len(same) * 100 // len(compared)}%)" if compared else ""
         rate += f" ({len(fixed)} of them corrected by you)" if fixed else ""
-        lines = [f"- {len(recs)} in all; of the {len(compared)} where it gave a decision and you answered too, {len(same)} "
-                 f"agree with you{rate}, "
-                 f"{len(differ)} do not;",
-                 f"- it escalated {len(up)}; said material is missing for {len(missing)}; gave no usable decision for "
-                 f"{len(bad)}; "
-                 f"decided {len(auto)} directly."]
+        lines = [f"- {len(recs)} in all. Of the {len(compared)} where SIA would have decided and you did, {len(same)} "
+                 f"agree with you{rate} and {len(differ)} do not.",
+                 self._other_line(up, missing, bad) + f"It decided {len(auto)} by itself."]
         if differ:
             lines.append("  Disagreements:")
             for r in differ:
                 lines.append(f"  [triage {r['number']}] {issue_text(r) + ' ' if issue_text(r) else ''}"
-                             f"it: {r['proposal']['decision_text']} ({r['proposal']['rule']}); "
+                             f"SIA: {r['proposal']['decision_text']} ({r['proposal']['rule']}); "
                              f"you: {DECISION_PLAIN[r['final']['decision']]}"
                              + (f" ({brief(r['final']['note'], 100)})" if r['final'].get('note') else "")
                              + self._corrected_text(r))
@@ -664,16 +668,14 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         up, missing, bad, auto = self._counts(recs)
         asked = [r for r in recs if (r.get("final") or {}).get("by") == "human"]
         answered = [r for r in asked if r.get("proposal") and r["proposal"]["decision"] == "answer"]
-        lines = [f"- {len(recs)} in all; {len(answered)} where it gave its own answer and you answered too (answers are "
-                 "not compared automatically; see the comparison below);",
-                 f"- it escalated {len(up)}; said material is missing for {len(missing)}; gave no usable decision for "
-                 f"{len(bad)}; "
-                 f"answered {len(auto)} directly."]
+        lines = [f"- {len(recs)} in all. SIA had an answer of its own for {len(answered)} that you answered. Nothing compares "
+                 "the two by itself: read them below.",
+                 self._other_line(up, missing, bad) + f"It answered {len(auto)} by itself."]
         if asked:
             lines.append("  Comparison (the latest 10):")
             for r in asked[-10:]:
                 mine = r["proposal"]["decision_text"] if r.get("proposal") else f"(no usable answer: {r.get('problem', '')})"
-                lines.append(f"  [triage {r['number']}] it: {brief(mine, 100)}; you: {brief(r['final']['note'], 100)}"
+                lines.append(f"  [triage {r['number']}] SIA: {brief(mine, 100)}; you: {brief(r['final']['note'], 100)}"
                              + (f"; you corrected it to {'agreeing' if r['corrected']['agree'] else 'not agreeing'}" if r.get("corrected") else ""))
         return lines + self._missing_lines(missing) + self._hits_lines(recs)
 

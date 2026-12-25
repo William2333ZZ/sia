@@ -337,12 +337,12 @@ class PstackReadsAreCounted(unittest.TestCase):
                                              {**call, "role": "reviewer", "pstack_reads": 1}, {**call, "role": "reviewer"}]}
         with mock.patch.object(records, "usage_lines", lambda a: []):
             text = records.attempt_text(a)
-        self.assertIn("agent tool calls that named a pstack file: 3", text)
+        self.assertIn("Tool calls that named a pstack file: 3", text)
         self.assertNotIn("WARNING", text)
         a["calls"][1]["pstack_unreadable"] = "Operation not permitted: /x"
         with mock.patch.object(records, "usage_lines", lambda a: []):
             text = records.attempt_text(a)
-        self.assertIn("- WARNING: agent calls that could not be shown to read the pstack guide they were told to: 1 "
+        self.assertIn("- WARNING: calls that could not be shown to read the pstack guide they were told to: 1 "
                       "(Operation not permitted: /x)", text)
 
 

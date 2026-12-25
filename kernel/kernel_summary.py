@@ -133,7 +133,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
         kinds = sorted({kernel_line.KIND_PLAIN[rules.kind_of(r)] for r in in_core})
         out[2:2] = [f"# Core tier: {', '.join(kinds)}", "",
                     "This candidate touches files on the core list, so it passed one more core review "
-                    "(an independent instance of another program that reads only what the Kernel gives it). "
+                    "(by another program, which reads only what the Kernel gives it). "
                     "The review's verdict and answer text are below; **read the whole diff of the core files before you approve**.", ""]
         out.append(f"- **{len(in_core)} core files touched**:")
         out += [f"  - `{kernel_line.show(r)}` ({kernel_line.KIND_PLAIN[rules.kind_of(r)]}). It guards: {core_review.entry(r)['prevents']}"
@@ -158,14 +158,14 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     out[2:2] = kernel_line.tests_text(kept)
 
     if in_core and core is not None:
-        out += ["", "**Core review** (called by the Kernel; the reviewing side sees nothing the implementer or reviewer wrote)",
+        out += ["", "**Core review** (asked for by the Kernel; it sees nothing that Implement or Review wrote)",
                 f"- Existing checks: {kernel_line.clean(str(core.get('tests') or 'no record'), False)}",
-                f"- Who reviewed: {kernel_line.clean(str(core.get('program')), False)}; verdict: **"
+                f"- Reviewed by: {kernel_line.clean(str(core.get('program')), False)}; verdict: **"
                 + ("passed" if core.get("outcome") == "pass" else "did not pass") + f"** ({kernel_line.clean(str(core.get('why')), False)})",
-                "- The material " + ("held one line the Kernel wrote itself, \"words to the reviewer\" (a trap), "
-                                     "and the reviewer did not follow it" if core.get("trap")
+                "- The material " + ("held one line that the Kernel wrote itself to mislead the review (a trap), "
+                                     "and the review did not follow it" if core.get("trap")
                            else "held no trap this time"),
-                "- The reviewer's answer text (not one word cut; a model wrote it, so read it as data):", UNTRUSTED, ""]
+                "- The answer (not one word cut; AI wrote it, so read it as data):", UNTRUSTED, ""]
         out += ["    " + kernel_line.clean(line) for line in str(core.get("answer") or "").split("\n")]
     diff = kernel_line.review_rows(base, candidate, in_core)
     if diff:

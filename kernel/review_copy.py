@@ -338,11 +338,11 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
         return ""
     copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
     if not copies:
-        return "The work copy changed, but it was not given to the reviewer. The Kernel does not accept this as done, so it ends as a failure."
+        return "The work copy changed, but the change never went to Review. The Kernel does not accept this as done, so it ends as a failure."
     last_copy = copies[-1]
     seen = c["history"][last_copy]["data"]
     if seen.get("digest") != now_digest or seen.get("executables", now_executables) != now_executables:
-        return ("The work copy changed again after the reviewer's review, and the change was not reviewed. "
+        return ("The work copy changed again after Review, and the change was not reviewed. "
                 "The Kernel does not accept this as done, so it ends as a failure.")
     # Only the verdict the reviewer wrote after this review copy, in the round started with code-review, counts (not
     # one written in passing at the end).
@@ -355,10 +355,10 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
                 if h.get("role") == "reviewer" and h.get("skill") == "code-review"
                 and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
     if (not verdicts or verdicts[-1] != "pass") and amends and amends[-1] > last_copy:
-        return ("After the locked Order was changed and locked again, the reviewer did not review the new locked text with code-review and pass it. "
+        return ("After the locked Order was changed and locked again, the work did not pass Review (code-review) against the new locked text. "
                 "The Kernel does not accept this as done, so it ends as a failure.")
     if not verdicts or verdicts[-1] != "pass":
-        return "The reviewer did not pass the review copy with code-review. The Kernel does not accept this as done, so it ends as a failure."
+        return "The review copy did not pass Review (code-review). The Kernel does not accept this as done, so it ends as a failure."
     return ""
 
 

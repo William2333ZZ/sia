@@ -232,7 +232,7 @@ class ProposedOrder(Case):
         self.propose(why=f"the Kernel judged by content that this Order involves: {', '.join(kinds)}; a person must approve it")
         why = self.shown()[0]["text"].split("\n")[0]
         self.assertTrue(why.isascii(), why)
-        for name in ("deleting data", "money or accounts", "credentials", "an answer that an agent guessed and nobody confirmed"):
+        for name in ("deleting data", "money or accounts", "credentials", "an answer that AI guessed and nobody confirmed"):
             self.assertIn(name, why)
 
     def test_a_reason_nobody_put_in_plain_words_is_shown_as_recorded(self):
@@ -596,7 +596,7 @@ class HandedUp(Case):
                            f"{order_drafts.INFERRED}", "order:5", "kernel")
         title, why, accept, *_ = text.split("\n")
         self.assertEqual(title, "Approve this Order? #5 “Say 'hi' twice”")
-        self.assertIn("an answer that an agent guessed and nobody confirmed", why)
+        self.assertIn("an answer that AI guessed and nobody confirmed", why)
         self.assertIn("sia approve 5", accept)
 
     def test_the_keepers_reason_is_marked_as_its_own(self):
