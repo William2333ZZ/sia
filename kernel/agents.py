@@ -161,7 +161,7 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
     for line in stdout.splitlines():
         try:
             ev = json.loads(line, parse_float=Decimal)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # not JSON, or a number or a nesting without an end
             continue
         if not isinstance(ev, dict):
             continue
@@ -245,7 +245,7 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
     for line in stdout.splitlines():
         try:
             ev = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # not JSON, or a number or a nesting without an end
             continue
         if not isinstance(ev, dict):
             continue
@@ -387,7 +387,7 @@ def claude_tool_calls_under(stdout: str, root: Path) -> int:
             continue
         try:
             ev = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # not JSON, or a number or a nesting without an end
             continue
         content = (ev.get("message") or {}).get("content") if isinstance(ev, dict) and ev.get("type") == "assistant" \
             else None
@@ -754,7 +754,7 @@ def launch_claude(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal 
     for line in proc.stdout.splitlines():
         try:
             events.append(json.loads(line))
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # not JSON, or a number or a nesting without an end
             pass
     finals = [e for e in events if e.get("type") == "result"]
     result = dict(finals[-1]) if finals else {"is_error": True, "result": None}

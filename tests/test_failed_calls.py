@@ -374,6 +374,18 @@ def tries(first: int, last: int, why: str = "workspace routing discovery failed"
     return [{"type": "error", "message": f"Reconnecting... {n}/5 ({why})"} for n in range(first, last + 1)]
 
 
+class OddOutput(unittest.TestCase):
+    def test_a_line_that_no_program_should_print_ends_no_call_that_went_through(self):
+        claude = {"type": "result", "is_error": False, "result": "done", "session_id": "s", "total_cost_usd": 0}
+        codex = ({"type": "thread.started", "thread_id": "s"}, {"type": "item.completed", "item": {"type": "agent_message", "text": "done"}}, {"type": "turn.completed"})
+        for odd in ("[" * 1_000_000, "1" * 5000, '{"tool_use": ' + "[" * 1_000_000, "{"):
+            for read, lines in ((agents.parse_claude_json, (claude,)), (agents.parse_codex_json, codex)):
+                with self.subTest(read=read.__name__, odd=odd[:20]):
+                    out = read("\n".join([odd, *map(json.dumps, lines), odd]), 0)
+                    self.assertEqual((out.ok, out.output, out.session_id), (True, "done", "s"))
+            self.assertEqual(agents.claude_tool_calls_under(f"{odd}\n", Path("/w")), 0)
+
+
 class CodexWords(unittest.TestCase):
     """Codex counts its tries to reach its service. Only a call that ended on the last of them is the service's fault."""
     FAILED = {"type": "turn.failed", "error": {"message": "workspace routing discovery failed"}}
