@@ -154,6 +154,7 @@ FROZEN = (
     # The decision maker's channel, entry points, delivery records, file locks
     "kernel/decision.py",
     "kernel/inbox.py",  # what a person reads before they decide
+    "kernel/order_changes.py",  # and what a change does to an Order, as they read it there
     "kernel/status.py",  # what a person reads to know how SIA stands
     "kernel/triage.py",
     "kernel/cli.py",
@@ -185,11 +186,11 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 66 of the 78 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
+# Size now: 67 of the 79 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
-# doctor.py, demo.py, start.py, questions.py, status.py and model_login.py (only kernel/cli.py reaches them; listed with
+# console.py, doctor.py, demo.py, start.py, questions.py, status.py and model_login.py (only kernel/cli.py reaches them; listed with
 # the gate, as the entry is, and model_login.py with the credentials).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
@@ -211,6 +212,7 @@ CORE_GATE = (
     "kernel/egress.py",  # the Linux sandbox's way out: launcher imports it
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/order_moves.py",
+    "kernel/order_changes.py",  # what a change does to an Order: inbox imports it
     "kernel/dispatch.py",  # the serial serve loop and the decisions both serve loops share
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with
