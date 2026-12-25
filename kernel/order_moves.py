@@ -53,7 +53,7 @@ def stands(desk: desks.Desk, n: int) -> tuple[At, dict | None]:
         return (At.DONE if order_ops.done(desk, n, issue) else At.DROPPED), None
     if rec["approved"]:
         return At.LINE, None
-    return (At.FAILED if order_ops.FAILED_LABEL in issue["labels"] else At.OPEN), None
+    return (At.FAILED if order_ops.failed(rec, issue) else At.OPEN), None
 
 
 def _goes_on(k, a: dict) -> bool:
@@ -74,7 +74,8 @@ def _halt(desk: desks.Desk, n: int, a: dict | None) -> dict | None:
 
 
 def _ending(a: dict) -> str:
-    return brief(a["reason"].partition("\n")[0], 300)
+    said = brief(a["reason"].partition("\n")[0], 300)
+    return said if said.endswith((".", "!", "?", "\u3002", "\u2026")) else f"{said}."
 
 
 def _drop(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]:
@@ -126,6 +127,8 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
         return runs.EXIT_OK, f"SIA does not work on {shown} until you say so: `sia approve {arg}`.{left}"
     run = f"Run {a['number']}"
     if not runs.is_pending(a):
+        if not runs.is_succeeded(a):
+            desk.items.fail(n)  # while it is held: its worker, which says so too, cannot tell this from a drop afterwards
         desk.items.let_go(n)
         return (runs.EXIT_REFUSED if runs.is_succeeded(a) else runs.EXIT_OK), \
             (f"{run} ended before it could be stopped, and {shown} is done. {_ending(a)}" if runs.is_succeeded(a) else

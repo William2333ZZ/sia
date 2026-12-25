@@ -205,8 +205,9 @@ def _without_yes(home: _Home) -> Iterator[tuple[tuple[str, int], str, bool]]:
         proposed = workflow_host.filed_by(home.k, desk.name)
         for issue in desk.gh.list_issues():
             at = desk.name, issue["number"]
-            if issue["state"] == "open" and issue["number"] not in proposed and not home.orders.get(at, {}).get("approved"):
-                yield at, inbox.quoted(issue["title"]), order_ops.FAILED_LABEL in issue["labels"]
+            rec = home.orders.get(at, {})
+            if issue["state"] == "open" and issue["number"] not in proposed and not rec.get("approved"):
+                yield at, inbox.quoted(issue["title"]), order_ops.failed(rec, issue)
 
 
 def _stopped(a: dict, v: resuming.Verdict) -> str:

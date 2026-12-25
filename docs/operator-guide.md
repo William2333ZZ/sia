@@ -285,7 +285,8 @@ Order is closed and somebody opens it again on GitHub.
 If GitHub does not answer, SIA still keeps its hands off the Order. It says what is not done yet, and the same command
 again does the rest. `sia status` shows the Orders you hold, those you put first, and your pause. For a program that reads
 the records: `held` and `first` in the Order's entry in `items.json` hold the time, and so does `no`, your last hold, drop
-or back while you have not said yes since. `failed` there says that the Order's last Run did not do it.
+or back while you have not said yes since. `failed` there says that the Order's last Run did not do it. The label `sia-failed` on
+GitHub tells people the same. It can come late, and SIA never goes by it against your yes.
 `kernel/state/paused.json` is there while your pause lasts.
 
 With `parallel_attempts` 1, `sia serve` ends when you stop its Run. While you hold that Run, SIA starts nothing else.

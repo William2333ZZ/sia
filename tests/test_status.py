@@ -338,16 +338,55 @@ class Waits(MadeUp):
         order_queue.settle_item(self.k, self.run_on(n, status="failed"), "")
         self.assertEqual(self.part(status.WAITS), [])
 
-    def test_a_yes_counts_although_github_missed_the_label_of_the_failure_before_it(self):
-        sia = desks.sia(self.k)
-        n = sia.gh.create_issue("Drop the old check", "")
+    def test_a_yes_counts_whenever_github_gets_the_label_of_the_failure_before_it(self):
+        sia, gh = desks.sia(self.k), github_channel.FakeGitHub
+
+        def yes_then(real, *before):
+            """The GitHub call `real`, with these done right before it, once."""
+            left = list(before)
+
+            def call(*args):
+                while left:
+                    left.pop()()
+                return real(*args)
+            return call
+
+        for when in ("before the yes", "after the yes", "while SIA adds it", "while the person says yes"):
+            with self.subTest(when), mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0, 0, 0)):
+                n = sia.gh.create_issue("Drop the old check", "")
+                self.approve(n)
+                a, yes = self.run_on(n, status="failed"), lambda: order_ops.approve(self.k, [n])
+                if when.startswith(("after", "while the person")):  # GitHub misses it, so it is on the to-do list
+                    sia.gh.fail_next("add_label", 4)
+                with mock.patch.object(gh, "add_label", yes_then(gh.add_label, *([yes] if when == "while SIA adds it" else []))):
+                    order_queue.settle_item(self.k, a, "")
+                if when != "while SIA adds it":
+                    self.assertEqual(self.part(status.WAITS), [f"sia approve {n}  It failed. Try it again? #{n} \u201cFix the parser\u201d"])
+                    taken_off = gh.remove_label
+
+                    def then_the_label_comes(*args):
+                        taken_off(*args)
+                        desks.catch_up(sia)
+                    with mock.patch.object(gh, "remove_label", then_the_label_comes if when.startswith("while") else taken_off):
+                        yes()
+                self.assertEqual(desks.catch_up(sia), 0)
+                self.assertEqual(sia.gh.get_issue(n)["labels"].count(order_ops.FAILED_LABEL), when != "before the yes")
+                self.assertEqual(order_queue.take_next(sia)["number"], n)
+                self.assertNotIn(order_ops.FAILED_LABEL, sia.gh.get_issue(n)["labels"])
+                sia.gh.close(n, "")
+
+    def test_an_order_waits_that_failed_by_itself_while_the_person_held_it(self):
+        n = desks.sia(self.k).gh.create_issue("Drop the old check", "")
         self.approve(n)
-        sia.gh.fail_next("add_label", 1)
-        order_queue.settle_item(self.k, self.run_on(n, status="failed"), "")
+        a = self.run_on(n, status="running")
+
+        def fails(run):
+            self.k.runs.end_segment(run, runs.Finished.failed("The checks failed."))
+            return run
+        with mock.patch.object(order_moves, "_halt", lambda desk, n, a: fails(a)):
+            self.assertIn("ended before it could be stopped, without doing", order_moves.command(self.k, "hold", n)[1])
+        order_queue.settle_item(self.k, self.k.runs.get(a["id"]), "")
         self.assertEqual(self.part(status.WAITS), [f"sia approve {n}  It failed. Try it again? #{n} \u201cFix the parser\u201d"])
-        order_ops.approve(self.k, [n])
-        self.assertEqual(desks.catch_up(sia), 0)
-        self.assertEqual(order_queue.take_next(sia)["number"], n)
 
     def test_an_order_that_sia_proposed_stands_there_once(self):
         self.config(github={"kind": "local"})

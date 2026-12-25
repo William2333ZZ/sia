@@ -438,7 +438,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
             state = f"Run {doing[n]['number']} is working on it ({STATUS_PLAIN.get(doing[n]['status'], doing[n]['status'])})"
         elif approvals.get(str(n), {}).get("approved"):
             state = "approved, queued"
-        elif order_ops.FAILED_LABEL in i["labels"]:
+        elif order_ops.failed(approvals.get(str(n), {}), i):
             state = "failed last time, waiting for the decision-maker"
         else:
             state = "not approved yet"
@@ -1283,14 +1283,14 @@ def _draft_answered(k, desk, a: dict, r: dict, dm, closed: set[int]) -> bool:
         return True
     else:
         try:
-            failed = ok and order_ops.FAILED_LABEL in issue["labels"]
+            failed = ok and order_ops.failed(desk.items.get(n), issue)
             if ok and by_keeper and (failed or runs.is_abandoned(a)):
                 raise desks.ItemChanged(f"#{n} failed before, and whether to do it again is a person's call" if failed else
                                         f"A person abandoned the round that proposed #{n}, so the keeper's approval does not count")
             if ok and not by_keeper and edited(item, issue, note):
                 raise desks.ItemChanged
             if failed:
-                desk.gh.remove_label(n, order_ops.FAILED_LABEL)  # as `sia approve` does: with it the Order is never dispatched
+                desk.gh.remove_label(n, order_ops.FAILED_LABEL)  # as `sia approve` does
             _apply_verdict(k, desk, a, r, ok, note, item["answered_at"],
                            keeper.item_digest(issue) if ok and not by_keeper else None)
         except desks.ItemChanged as e:  # not locked or dispatched: the decision maker is asked again, with the current text

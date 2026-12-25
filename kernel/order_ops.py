@@ -19,6 +19,13 @@ LONGEST_ORDER = 60_000  # characters. GitHub takes 65,536, and a note from the d
 TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfix")
 
 
+def failed(rec: dict, issue: dict) -> bool:
+    """Whether the last Run on an Order failed and the person has not said yes since. SIA's record of it (desks.Items)
+    decides. The label on GitHub tells people. It can come late or never, so SIA goes by it only for a failure that the
+    record does not know, and never against a yes."""
+    return bool(rec.get("failed")) or not rec.get("approved") and FAILED_LABEL in (issue.get("labels") or ())
+
+
 def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, note: str = "",
                      by: tuple[str, ...] = desks.BY_PERSON,
                      expect: str | None = None, screened: str | None = None, said: str | None = None) -> None:

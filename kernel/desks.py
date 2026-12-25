@@ -441,10 +441,11 @@ class Items:
 
     def fail(self, n: int) -> None:
         """The Run on Order n ended without doing it, so the approval is over. The Order waits for the person, but for one
-        that they dropped meanwhile: they took it back, and nothing holds it any more."""
+        that they dropped meanwhile: they took it back, nothing holds it any more, and nobody has said that it failed."""
         with filelock.hold(self.lock_file):
             rec = self.get(n)
-            self._change(n, approved=False, first=None, failed=None if rec.get("no") and not rec.get("held") else True)
+            dropped = rec.get("no") and not rec.get("held") and not rec.get("failed")
+            self._change(n, approved=False, first=None, failed=None if dropped else True)
 
     def see_failed(self, n: int, seen: dict) -> None:
         """GitHub says that Order n failed and is open, and its record, read before that look (seen), does not say so. A
@@ -646,8 +647,6 @@ def catch_up(desk: Desk) -> int:
         left = []
         for t in todo:
             n = desk.number(t)
-            if t.get("while_failed") and not desk.items.get(n).get("failed"):
-                continue  # the person decided on the Order since: with this label SIA would never take it again
             try:
                 gh = desk.gh
                 issue = gh.get_issue(n)
