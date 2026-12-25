@@ -199,7 +199,7 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
         # booked, not passed to the Workflow; on resume this step is redone.
         entry = {"step": nxt.get("step", ""), "role": role, "ok": ending == "ok",
                  "output": result.output, "skill": workflow_host.skill_of(prompt) or nxt.get("_skill", ""), **station}
-        entry.update(workflow_host.after_call(k, a, role, ending, result.session_id, inst_dir, result.output))
+        entry.update(workflow_host.after_call(k, a, role, ending, result.session_id, inst_dir, prompt, result.output))
         runs.ctx(a)["history"].append(entry)
     k.runs.save(a)
     k.record.event("call_finished", a["id"], role=role, outcome=ending,

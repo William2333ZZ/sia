@@ -231,18 +231,26 @@ def _take(zone: Path, name: str) -> str | None:
 
 
 def _object(text: str | None) -> dict | None:
-    """The JSON object this whole text is, in a code fence or not; None for any other text."""
+    """The JSON object this whole text is, in a code fence or not; None for any other text. Half of a character, which
+    JSON can hold and no file can, becomes a "?"."""
     text = (text or "").strip()
     if fenced := FENCED.fullmatch(text):
         text = fenced[1]
     try:
-        found = json.loads(text)
+        found = json.loads(json.dumps(json.loads(text), ensure_ascii=False).encode("utf-8", "replace"))
     except (ValueError, RecursionError):  # broken or very deeply nested JSON counts as not written
         return None
     return found if isinstance(found, dict) else None
 
 
-def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path, reply: str) -> dict:
+def _asked_for(prompt: str, reply: str) -> dict | None:
+    """The answer that a whole reply is, when it holds something the prompt names, such as "done". Anything else is no next
+    step, and a program that only ever says {"status": "working"} would go on until the Run's limits."""
+    found = _object(reply) if len(reply) <= MAX_TEXT else None
+    return found if found and found.keys() & set(re.findall(r"\w+", prompt, re.A)) else None
+
+
+def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path, prompt: str, reply: str) -> dict:
     """Read the agent's structured verdict and question; for a question, get the answer through the decision
     channel. Returns the fields to merge into history."""
     c = runs.ctx(a)
@@ -251,15 +259,16 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
         session = ""  # it goes into a command line and a file name: a wrong form counts as none (a new session next)
     extra: dict = {"session": session, "state_dir": str(state_dir)}
     extra["result"] = _object(_take(zone, RESULT_FILE))
-    if extra["result"] is None and ending == "ok":
-        # Asked to write {"done": ...}, a program may answer with exactly that (live a-0736): that is its answer too.
-        extra["result"] = _object(reply[:MAX_TEXT])
-        if extra["result"] is not None:
-            k.record.event("result_in_reply", a["id"], role=role, session=session)
-    question = _take(zone, QUESTION_FILE)
-    if ending != "ok" or not (question or "").strip():
+    question = (_take(zone, QUESTION_FILE) or "").strip()
+    if ending != "ok":
         return extra
-    extra["question"] = question.strip()
+    if not question:
+        # Asked to write {"done": ...}, a program may reply with exactly that (live a-0736): that is its answer too.
+        if extra["result"] is None and (said := _asked_for(prompt, reply)):
+            extra["result"] = said
+            k.record.event("result_in_reply", a["id"], role=role, session=session)
+        return extra
+    extra["question"] = question
     k.record.event("question_asked", a["id"], role=role, session=session, question=brief(question, 500))
     return extra  # pending_resume fetches the answer (the decision maker may answer only later)
 
