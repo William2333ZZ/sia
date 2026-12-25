@@ -16,6 +16,7 @@ import argparse
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
 
 from kernel import agents, desks, doctor, kernels, launcher, limits, login_check, model_login, onboard, project_tree
@@ -114,9 +115,9 @@ class Guide:
             raise Stopped(runs.EXIT_REFUSED, "This machine lacks something SIA needs. Nothing was changed.")
         if self.folder:
             try:
-                startable(self.folder)
+                startable(self.folder, Kernel(self.home) if self.there() else None)
             except ValueError as e:
-                self.folder = self.folder if self.folder.is_dir() else None
+                self.folder = None if isinstance(e, AnotherFolder) else self.folder
                 raise Stopped(runs.EXIT_REFUSED, f"{e}", "Nothing was changed.") from None
 
     def make_home(self) -> None:
@@ -204,7 +205,8 @@ class Guide:
         if (k.config.raw().get("github") or {}).get("kind") != "local":
             raise Stopped(runs.EXIT_REFUSED, "This home takes its Orders from GitHub, and this command connects only a "
                                              "folder on this machine.", "Connect a GitHub repository with:",
-                          f'  {doctor.sia(self.home, "project", "onboard")} <owner>/<repo> --check "<test command>"')
+                          f'  {doctor.sia(self.home, "project", "onboard")} <owner>/<repo> --check "<test command>"'
+                          + (f" --folder {shlex.quote(str(self.folder))}" if self.folder else ""))
         there = projects.registered(k)
         if self.folder is None and there:
             self.project = list(there.values())[-1]
@@ -220,21 +222,32 @@ class Guide:
         if self.folder is None:
             say(*about)
             about = []
-            self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x)))))
+            self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x))), k))
         try:
             plan = self.look(k, about)
-        except onboard.Refused as e:
-            raise Stopped(runs.EXIT_REFUSED, f"Not connected: {e}.") from None
+        except (onboard.Refused, limits.ConfigError) as e:
+            raise Stopped(runs.EXIT_REFUSED, f"Not connected: {str(e).rstrip('.')}.") from None
         self.project, self.alone = plan.p, self.by_hand(plan.p.name)
         notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note]
-        if not plan.changes:
-            return say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
-        say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:",
-            *(f"  {onboard.told(s, True)}" for s in plan.steps if s.change), *notes)
-        agree("  Connect it? [y/n] ", "Not connected.")
+        changes = [f"  {onboard.told(s, True)}" for s in plan.steps if s.change]
+        if plan.connected:
+            say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
+            if not changes:
+                return
+            if not (sys.stdin and sys.stdin.isatty()):  # not needed to go on, so nothing stops here
+                return say("  SIA's page can list the git worktrees you make there, once SIA knows that the folder is yours:",
+                           f"  {doctor.sia(self.home, 'project', 'folder', plan.p.name, str(self.folder))}")
+            say(*changes)
+            if not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
+                return
+        else:
+            say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:", *changes, *notes)
+            agree("  Connect it? [y/n] ", "Not connected.")
         code, text = onboard.connect(k, plan)
         if code != runs.EXIT_OK:
             raise Stopped(code, text)
+        if plan.connected:
+            return
         say(f"  Connected as {plan.p.name}.")
         try:
             say("", f"  Now SIA tries `{plan.p.check_text}` once, in the sandbox, on its copy. This uses none of your plan.",
@@ -364,10 +377,19 @@ def _caps(raw: dict) -> str:
     return " or ".join([f"{raw['limits']['per_attempt_minutes']} minutes", *dollars, *tokens])
 
 
-def startable(folder: Path) -> Path:
-    """A project folder SIA can start from; ValueError with what to do for anything else."""
+class AnotherFolder(ValueError):
+    """Nothing done in this folder makes SIA start from it: another one has to be named."""
+
+
+def startable(folder: Path, k: Kernel | None) -> Path:
+    """A project folder SIA can start from; ValueError with what to do for anything else. k: None while there is no home yet."""
     if not folder.is_dir():
-        raise ValueError(f"There is no folder {folder}.")
+        raise AnotherFolder(f"There is no folder {folder}.")
+    try:
+        if why := project_tree.agents_folder(k, folder):
+            raise AnotherFolder(f"{why}.")
+    except limits.ConfigError as e:
+        raise ValueError(f"Cannot read {folder}: {e}") from None
     try:
         onboard.head_of(folder)
     except onboard.Refused as e:

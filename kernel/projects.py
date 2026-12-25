@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from pathlib import Path
 
 from kernel import config, desks, line_packages, project_queues, project_tree, runs
 from kernel.limits import ConfigError
@@ -199,8 +200,8 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
         with k.config.rewrite() as raw:
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
             before = projects.get(name) if isinstance(projects.get(name), dict) else {}
-            projects[name] = {"repo": repo, "branch": branch, "check": argv,
-                              **{key: before[key] for key in ("queue", "goal", "line") if key in before}}
+            stay = ("queue", "goal", "line", *(["folder"] if before.get("repo") == repo else []))
+            projects[name] = {"repo": repo, "branch": branch, "check": argv, **{key: before[key] for key in stay if key in before}}
             _, problem = registry({"projects": projects})
             if problem:
                 raise config.Unchanged(problem)
@@ -279,6 +280,37 @@ def set_line(k, name: str, line: str | None) -> tuple[bool, str]:
                   + (f" Line {default}. " if default else " Line that comes with SIA. ") + "Runs going on keep the copy from their start.")
 
 
+def folder_of(entry: dict) -> str | None:
+    """Where the person's own checkout of a project is on this machine, as its registration `entry` says. SIA's page reads
+    it there to list the git worktrees they made. The Kernel works on its own copy and never in that folder, so registry()
+    leaves it out: no Project has it, and a wrong one stops nothing."""
+    folder = entry.get("folder")
+    return folder if isinstance(folder, str) else None
+
+
+def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
+    """The decision maker's `sia project folder <name> [<folder>]`: which folder is their own checkout of this project.
+    Without a folder SIA forgets it."""
+    path, reg = None if folder is None else Path(folder).resolve(), registered(k)
+    try:
+        if folder is not None and name in reg and (why := project_tree.not_a_checkout(k, reg[name], folder)):
+            return False, f"Nothing changed: {why}."
+        with k.config.rewrite() as raw:
+            _registered_in(raw, name)
+            was = folder_of(raw["projects"][name])
+            if path:
+                raw["projects"][name]["folder"] = str(path)
+            else:
+                raw["projects"][name].pop("folder", None)
+    except (config.Unchanged, ConfigError) as e:
+        return False, f"Nothing changed: {str(e).rstrip('.')}."
+    k.record.event("project_folder_set", None, project=name, folder=str(path) if path else None)
+    if path:
+        return True, f"SIA knows {path} as your own folder of {name}, so that its page lists your git worktrees. Nothing else uses it."
+    return True, (f"SIA forgot your own folder of {name}, {was}. The folder itself stays as it is." if was else
+                  f"SIA knows no folder of yours for {name}. To name one: `sia project folder {name} <your folder>`.")
+
+
 def own_queue_problem(k, p: project_tree.Project) -> str:
     """Why p's Orders can't be filed in p's own repo now (ADR-0027); "" when they can."""
     try:
@@ -339,14 +371,16 @@ def _branch_hint(k, p: project_tree.Project) -> str:
 
 
 def list_text(k) -> str:
-    reg, problem = registry(k.config.raw())
+    raw = k.config.raw()
+    reg, problem = registry(raw)
     if problem:
         return f"projects in the Kernel config is written wrong: {problem}. No project Order is dispatched."
     if not reg:
         return "No outside project is registered yet (`sia project add <name> <owner/repo> --check \"<command>\"`)."
     return "Registered outside projects:\n" + "\n".join(
         f"- {p.name}: branch {p.branch} of {p.repo}, check command `{p.check_text}`, Order label {LABEL_PREFIX}{p.name}; goal: "
-        + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p) + _local_repo(k, p)
+        + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
+        + "; your own folder: " + (folder_of(raw["projects"][p.name]) or "not known (`sia project folder`)") + _local_repo(k, p)
         for p in reg.values())
 
 

@@ -57,6 +57,7 @@ WHERE, MINUTES, A_RUN, A_DAY = "Where?", "Minutes", "tokens a Run may use", "tok
 SERVICE, NAMED, SECRET = "The service's base URL", "The model's name", "The API key, or"
 FOLDER, NAME, TEST, CONNECT = "Which folder?", "A short name", "Which command", "Connect it?"
 SAME = "Is it the same project?"
+OWN = "Do that?"  # keep where their folder is, for a project connected before SIA kept it
 HOME = (WHERE, MINUTES, SERVICE, NAMED, SECRET, A_RUN, A_DAY)  # what a new home asks for
 QUESTIONS = (*HOME, FOLDER, TEST, CONNECT)
 DOLLARS, SIGN_IN, CODE = "Dollars", "Sign in now?", "paste the code: "  # with --agent claude-code, in place of the model's
@@ -157,7 +158,8 @@ class FromNothing(Case):
 
         raw = self.raw()
         stored, = (self.home / "kernel/credentials").iterdir()
-        self.assertEqual(raw.pop("projects")["my-app"]["check"], [sys.executable, "-m", "unittest"])
+        self.assertEqual(raw.pop("projects"), {"my-app": {"repo": "local/my-app", "branch": "main", "folder": str(self.app),
+                                                          "check": [sys.executable, "-m", "unittest"]}})
         self.assertEqual(raw.pop("cursor"), {
             "base_url": self.service.address, "key_file": str(stored), "model": MODEL,
             "limits": {"per_call": 20_000_000, "per_run": 20_000_000, "per_day": 100_000_000}})
@@ -386,6 +388,27 @@ class WhatIsMissing(Case):
         code, out = self.start("start", "no git", answers=[(WHERE, "n")])
         self.assertEqual(code, runs.EXIT_PAUSED, out)
 
+    def test_a_folder_that_agents_write_is_not_the_persons(self):
+        impl, away, link = self.person / "another home/work/a-0001/impl", self.person / "away", self.person / "link"
+        shutil.copytree(self.app, impl)
+        (self.person / "another home/kernel").mkdir()
+        (self.person / "another home/kernel/config.json").write_text("{}")
+        self.git(impl, "worktree", "add", "-q", str(away))
+        link.symlink_to(impl)
+        for folder in (impl, away, link):
+            code, out = self.start("start", str(folder))
+            self.assertEqual((code, self.asked(out)), (runs.EXIT_REFUSED, []), out)
+            self.assertIn("is where SIA's agents work. Name your own folder of the project.\nNothing was changed", out)
+            self.assertEqual(self.to_go_on(out), ["start"])
+        code, out = self.start(answers=[*self.answered(*HOME), (FOLDER, str(impl)), ("agents work. Name your own", str(away)),
+                                        ("agents work. Name your own", "n")])
+        self.assertEqual((code, "projects" in self.raw()), (runs.EXIT_PAUSED, False), out)
+        impl.parents[2].rename(self.person / "data")  # of no home now, but where this one keeps MiniMax Code's data
+        (self.home / "kernel/config.json").write_text(json.dumps({**self.raw(), "mcode": {"data_dir": str(self.person / "data")}}))
+        code, out = self.start("start", str(self.person / "data/work/a-0001/impl"))
+        self.assertEqual(code, runs.EXIT_REFUSED, out)
+        self.assertIn("is where SIA's agents work", out)
+
     def test_a_failing_doctor_stops_it_at_the_first_failure_with_the_fix(self):
         self.program.write_text(f"#!{sys.executable}\nraise SystemExit('Error: its runtime is damaged')\n")
         code, out = self.start(answers=self.answered(*HOME))
@@ -482,6 +505,39 @@ class AnExistingHome(Case):
         code, out = self.start("start", str(self.app))
         self.assertNotIn("bring the two together", out)
 
+    def test_a_folder_whose_history_git_cannot_read_is_refused(self):
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        for name in ("two.txt", "three.txt"):
+            self.commit(self.app, name)
+        two = self.git(self.app, "rev-parse", "HEAD~1")
+        (self.app / ".git/objects" / two[:2] / two[2:]).unlink()
+        code, out = self.start("start", str(self.app))
+        self.assertEqual(code, runs.EXIT_REFUSED, out)
+        self.assertRegex(out, f"Not connected: .*Could not read {two}")
+
+    def test_a_project_connected_before_sia_kept_their_folder_is_asked_for_it_once(self):
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        now = self.raw()
+        before = json.loads(json.dumps(now))
+        self.assertEqual(before["projects"]["my-app"].pop("folder"), str(self.app))
+        (self.home / "kernel/config.json").write_text(json.dumps(before))
+        for nobody in ("< /dev/null", "<&-"):
+            p = subprocess.run(["sh", "-c", f'exec "$@" {nobody}', "sh", *SIA, "start", str(self.app)], env=self.env,
+                               capture_output=True, text=True)
+            self.assertEqual((p.returncode, self.raw()), (runs.EXIT_OK, before), p.stdout + p.stderr)
+            self.assertIn("6. Your first Order", p.stdout, "it is not needed, so nothing stops where nobody can be asked")
+            self.assertNotIn("Will do", p.stdout)
+        subprocess.run([*SIA, *self.printed(p.stdout, "folder is yours")], env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.raw(), now)
+        (self.home / "kernel/config.json").write_text(json.dumps(before))
+        for answer, kept in (("n", before), ("y", now)):
+            code, out = self.start("start", str(self.app), answers=[(OWN, answer)])
+            self.assertEqual((code, self.raw()), (runs.EXIT_OK, kept), out)
+            self.assertIn("Already on SIA, as my-app", out)
+            self.assertIn("6. Your first Order", out, "either answer goes on")
+            self.assertNotIn("Now SIA tries", out)
+        self.assertNotIn(OWN, self.start("start", str(self.app))[1])
+
     def test_whether_a_folder_that_parted_from_the_copy_is_the_same_project_is_asked(self):
         theirs = self.person / "from one template/my app"
         self.git(self.person, "clone", "-q", str(self.app), str(theirs))
@@ -550,6 +606,7 @@ class AnExistingHome(Case):
         code, out = self.start("start", str(self.app))
         self.assertEqual((code, self.asked(out)), (runs.EXIT_REFUSED, []), out)
         self.assertIn("project onboard <owner>/<repo>", out)
+        self.assertIn(f"--folder {shlex.quote(str(self.app))}", out)
 
     def test_a_home_on_a_kernel_without_this_command_says_so(self):
         store = self.home / "kernel" / "kernels"

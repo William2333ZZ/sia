@@ -218,6 +218,11 @@ class Kernel:
                 return runs.EXIT_REFUSED, "Not changed: write `sia project line <name> <Line>` (without a Line it goes back to the home's default)."
             ok, text = projects.set_line(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "folder":
+            if not name:
+                return runs.EXIT_REFUSED, "Not changed: write `sia project folder <name> <your folder>` (without a folder SIA forgets it)."
+            ok, text = projects.set_folder(self, name, repo)
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return runs.EXIT_REFUSED, "Not registered: write `sia project add <name> <owner/repo> --check \"<command>\"`."
         ok, text = projects.add(self, name, repo, check, branch or "main")

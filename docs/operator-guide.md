@@ -88,6 +88,9 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   print the two `git` commands that bring them together. A second folder with the same name whose history parted from
   the copy can be the same project or another one: `sia start` asks, and `sia project onboard` refuses and says how to
   go on in both cases.
+- SIA's page also lists the git worktrees that you made yourself, once SIA knows your own folder of the project. That is the
+  folder you connect. For a repository on GitHub, add `--folder ~/code/my-app` to `sia project onboard`, or say it at any
+  time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.
 - The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
   files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
   happens only when it exits 0.
@@ -108,7 +111,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `run "<request>"` | One Run on SIA itself, without an Order |
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
 | `unpause` | Resume new work for a program paused after repeated failures |
-| `project onboard`, `add`, `list`, `queue`, `goal`, `line` | Register and configure projects |
+| `project onboard`, `add`, `list`, `queue`, `goal`, `line`, `folder` | Register and configure projects |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |

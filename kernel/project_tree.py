@@ -85,7 +85,7 @@ _ISOLATE = ("-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/nu
 def _env(index: Path | None) -> dict[str, str]:
     env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
     env.update(publish.IDENTITY, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
-               GIT_ATTR_NOSYSTEM="1")
+               GIT_ATTR_NOSYSTEM="1", GIT_NO_LAZY_FETCH="1")
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     return env
@@ -103,7 +103,7 @@ def git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = No
                            timeout=publish.GIT_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         raise ConfigError(f"git {publish.verb(args)} did not finish within {publish.GIT_TIMEOUT_SECONDS} seconds"
-                          " (most likely it cannot reach GitHub).") from None
+                          + (" (most likely it cannot reach GitHub)." if network else ".")) from None
     if p.returncode not in ok:
         raise ConfigError(f"git {publish.verb(args)} failed: {p.stderr.decode(errors='replace').strip()[-300:]}")
     return (p.returncode, p.stdout) if ok != (0,) else (p.stdout if binary else p.stdout.decode(errors="surrogateescape"))
@@ -213,7 +213,9 @@ def seed_branch(k, p: Project, src: Path, commit: str) -> None:
     git(repo, "config", SOURCE, str(src))
 
 
-SOURCE = "sia.source"  # in the config of the Kernel's local repo: the directory it started from (seed_branch)
+# In the config of the Kernel's local repo: the directory it started from (seed_branch). It never changes; which folder is the
+# person's own now is projects.folder_of.
+SOURCE = "sia.source"
 
 
 def started_from(k, p: Project, src: Path) -> bool:
@@ -221,6 +223,95 @@ def started_from(k, p: Project, src: Path) -> bool:
     before this was kept."""
     said = git(local_copy(k, p.name), "config", "--get", SOURCE, ok=(0, 1, 128))[1]
     return said.decode(errors="surrogateescape") == f"{src}\n"
+
+
+def git_dir(folder: Path) -> Path:
+    """What git is told to read a person's folder: a bare repository has no .git in it."""
+    return folder / ".git" if (folder / ".git").exists() else folder
+
+
+def agents_folder(k, folder: Path) -> str:
+    """Why a folder that a person named is not one of their own: SIA's agents write there, or in the repository it belongs to.
+    "" for any other. Asked before git reads anything in the folder: git starts programs that a repository names, as the person.
+    It finds a person's mistake, not every trick: agents can make a link in their repository lead elsewhere while SIA looks. That
+    no program of theirs starts from here is up to _ISOLATE. k: None while there is no home yet."""
+    if _agents_write(k, folder):
+        return f"{folder} is where SIA's agents work. Name your own folder of the project"
+    # A git worktree's own part is always in the repository that it was made from. The --git-common-dir is what a file there says.
+    code, at = git(git_dir(folder), "rev-parse", "--absolute-git-dir", ok=(0, 128))  # git starts nothing for this answer
+    if code == 0 and _agents_write(k, Path(os.fsdecode(at).removesuffix("\n"))):
+        return f"The repository of {folder} is where SIA's agents work. Name your own folder of the project"
+    return ""
+
+
+def _agents_write(k, path: Path) -> bool:
+    """Whether it is in a folder that agents write in: one of a SIA home, this one or another, or the login folder of a program
+    that may write all of it. This home can keep its own anywhere. What has kernel/config.json is a home, and no agent can make
+    or hide that file."""
+    real = Path(os.path.realpath(path))
+    whole = [s.family for s in launcher.SECRETS.values() if s.tree]
+    names = ("work", "run", "commands", *(f"{program}-login" for program in whole))
+    here = [*(k.home / name for name in names), *map(k.login_dir, whole)] if k else []
+
+    def theirs(x: Path) -> bool:
+        of_a_home = [x.parent / name for name in names] if os.path.isfile(x.parent / "kernel" / "config.json") else []
+        return any(_same_folder(x, y) for y in (*here, *of_a_home))
+    return any(theirs(x) for x in (real, *real.parents))
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    """Whether both paths lead to one folder. The words do not say it: a disk of a Mac takes WORK for work and either way to
+    write an accent, and shows itself a second time under /System/Volumes/Data."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them is not there
+        return False
+
+
+# How a remote on GitHub is written: https, ssh, and ssh through the port of https. Any other form, such as a host that
+# only the person's ssh config knows, is not guessed at.
+GITHUB_URL = re.compile(r"(?:https://(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?github\.com:/?|"
+                        r"ssh://(?:[^/@]+@)?(?:github\.com|ssh\.github\.com:443)/)([^/]+/[^/]+?)(?:\.git)?/?", re.I)
+
+
+def not_a_checkout(k, p: Project, named: str) -> str:
+    """Why the folder a person named is not their own checkout of p, in plain words; "" when it is. On GitHub one of its remotes
+    has to be p's repo; a project on the local queue has to share commits with SIA's copy."""
+    if not named:  # as a path it would be the folder the command is typed in
+        return "The folder is empty text, as a shell variable that is not set gives it"
+    folder = Path(named).resolve()
+    if not os.path.isdir(folder):
+        return f"There is no folder {folder}"
+    if why := agents_folder(k, folder):
+        return why
+    own = git_dir(folder)
+    if git(own, "rev-parse", "--git-dir", ok=(0, 128))[0]:
+        return f"{folder} is not a git repository. Name the folder that has .git in it"
+    if (k.config.raw().get("github") or {}).get("kind") != "local":
+        said = git(own, "config", "-z", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1))[1].decode(errors="replace")
+        remotes = [x.split("\n", 1) for x in said.split("\0") if "\n" in x]
+        if any((m := GITHUB_URL.fullmatch(url)) and m[1].lower() == p.repo.lower() for _, url in remotes):
+            return ""
+        names = listed(key[len("remote."):-len(".url")] for key, _ in remotes)
+        return ((f"No remote of {folder} ({names})" if names else f"{folder} has no remote that")
+                + f" is {p.repo} on GitHub. If the folder is a checkout of it all the same, add one: "
+                f"`git -C {shlex.quote(str(folder))} remote add github https://github.com/{p.repo}.git`")
+    commits = []
+    for whose, repo, ref in ((str(folder), own, "HEAD"),
+                             (f"SIA's copy of {p.name}", local_copy(k, p.name), f"refs/heads/{p.branch}")):
+        commit = git(repo, "rev-parse", "-q", "--verify", ref, ok=(0, 1, 128))[1].decode().strip()  # history() says whether it is there
+        if not commit:
+            return f"{whose} has no commit yet, so nothing shows that both are one project"
+        commits.append(commit)
+    return "" if history(k, p, folder, *commits) else unrelated(p, folder)
+
+
+def unrelated(p: Project, folder: Path) -> str:
+    """What to say of a folder when history() finds nothing that it shares with SIA's copy of p."""
+    if git(git_dir(folder), "rev-parse", "--is-shallow-repository") == "true\n":
+        return (f"{folder} is a shallow clone, without the project's older commits, so nothing shows whether it is {p.name}. "
+                f"Fetch them with `git -C {shlex.quote(str(folder))} fetch --unshallow` and do this again")
+    return f"{folder} shares no commit with SIA's copy of {p.name}, so it looks like another project"
 
 
 def ignored(top: Path, folder: Path) -> bool:
@@ -241,18 +332,20 @@ def history(k, p: Project, src: Path, head: str, tip: str) -> str:
     two repositories know: "one" when one commit comes from the other; "parted" when both only start from the same ones,
     as one project does whose two copies went on, and two projects made from one template; "" when they share none."""
     remote = channel(k, p).look_remote()
-    own = src / ".git" if (src / ".git").exists() else src
-    asks = [(own, tip, head)] + ([(Path(remote[0]), head, tip)] if remote else [])  # (repository, older, newer)
-    if any(git(repo, "merge-base", "--is-ancestor", older, newer, ok=(0, 1, 128))[0] == 0
-           for repo, older, newer in asks):
-        return "one"
-    # Neither repository need have the other's commit, so an empty one that reads the objects of both says.
+    # Neither repository need have the other's commit, so an empty one that reads the objects of both says, and that knows at
+    # which commits a shallow one ends. The person's own is not asked about a commit it may lack: a partial clone would fetch it.
     with tempfile.TemporaryDirectory(prefix="sia-both-") as tmp:
         both = Path(tmp)
         git(both, "init", "-q", "--bare")
-        objects = {git(repo, "rev-parse", "--git-path", "objects") for repo, _, _ in asks}
-        (both / "objects" / "info" / "alternates").write_text("".join(objects))
-        return "parted" if git(both, "merge-base", head, tip, ok=(0, 1, 128))[0] == 0 else ""
+        kept = [git(repo, "rev-parse", "--git-path", "objects", "--git-path", "shallow").split("\n")
+                for repo in (git_dir(src), *([Path(remote[0])] if remote else []))]
+        (both / "objects" / "info" / "alternates").write_text("".join(f"{objects}\n" for objects, *_ in kept))
+        if ends := "".join(Path(shallow).read_text() for _, shallow, *_ in kept if os.path.isfile(shallow)):
+            (both / "shallow").write_text(ends)
+        for said, ask in (("one", ("--is-ancestor", tip, head)), ("one", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
+            if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
+                return said
+    return ""
 
 
 def reachable(k, a: dict) -> bool:
