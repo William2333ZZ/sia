@@ -62,7 +62,8 @@ On `master` since 0.2.0:
   name the station (Implement, Review, Check, Deliver) and the program that did the work, and say "SIA" for what SIA decided
   by itself. Commands, options, config keys and labels keep their names.
 - An Order that the keeper left to you is off `sia status` and `sia inbox` once you approve it, take it back or close it on
-  GitHub. Before, it went on asking for your yes until you ran `sia keeper read`.
+  GitHub, and what the keeper said about a pause is off them once that pause is over. Before, both went on asking until you ran
+  `sia keeper read`.
 - On macOS, Cursor's file tools work in the sandbox. Before, they refused every write, and Cursor changed each file through
   its shell.
 - Your home keeps its versions. To move one to the version a release starts from, run
