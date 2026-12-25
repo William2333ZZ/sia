@@ -275,7 +275,7 @@ class Asking(Case):
         self.config.write_text(json.dumps(raw))
         code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         self.assertEqual(code, runs.EXIT_OK, out)
-        self.assertIn("But no agent of this home is Cursor", out)
+        self.assertIn("But Cursor works at no station of this home", out)
 
     def test_a_redirect_is_named_and_not_followed(self):
         other = model_service.Service(self)

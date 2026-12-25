@@ -178,7 +178,7 @@ class ProposedOrder(Case):
         def keepers(**more) -> set[int]:
             (self.home / "kernel" / "config.json").write_text(json.dumps({**whole, **more}))
             why = {int(i["order"][1:]): i["text"].split("\n")[0] for i in self.shown()}
-            may = {n for n, x in why.items() if "The keeper, an agent that judges Orders for SIA, may approve or close it before you answer." in x}
+            may = {n for n, x in why.items() if "The keeper, which judges Orders for SIA, may approve or close it before you answer." in x}
             self.assertEqual({n for n, x in why.items() if "Only a person can approve this one." in x}, set(why) - may)
             return may
         self.assertEqual(keepers(keeper=KEEPER), {1, 2})
@@ -206,7 +206,7 @@ class ProposedOrder(Case):
             self.assertEqual(len(promises), 1 if item["kind"] == "question" else 2)
             for x in promises:
                 self.assertRegex(x, r"^If you \w+: your answer is kept until SIA works on several Runs at a time \(parallel_attempts is 1 in this home "
-                                    r"now\)\. Then (the|#8) ")
+                                    r"now\)\. Then (the|#8|SIA) ")
             self.assertEqual(item["text"].count("is kept"), len(promises))
 
     def test_a_title_that_stops_before_the_end_says_so(self):
@@ -224,15 +224,15 @@ class ProposedOrder(Case):
         self.propose(2, own="This round found nothing else to do.")
         without, with_note = (i["text"] for i in self.shown())
         self.assertNotIn("own note", without)
-        self.assertIn("The picking agent's own note is at the end.", with_note.split("\n")[0])
-        self.assertTrue(with_note.endswith("\n\nThe picking agent's own note on that round:\n│ This round found nothing else to do."))
+        self.assertIn("SIA's note on that round is at the end.", with_note.split("\n")[0])
+        self.assertTrue(with_note.endswith("\n\nSIA's note on that round:\n│ This round found nothing else to do."))
 
     def test_every_reason_of_the_screen_has_an_english_name(self):
         kinds = [*order_drafts.KIND_EN, order_drafts.KERNEL, order_drafts.DISGUISE, order_drafts.INFERRED]
         self.propose(why=f"the Kernel judged by content that this Order involves: {', '.join(kinds)}; a person must approve it")
         why = self.shown()[0]["text"].split("\n")[0]
         self.assertTrue(why.isascii(), why)
-        for name in ("deleting data", "money or accounts", "credentials", "an answer that an agent guessed and nobody confirmed"):
+        for name in ("deleting data", "money or accounts", "credentials", "an answer that AI guessed and nobody confirmed"):
             self.assertIn(name, why)
 
     def test_a_reason_nobody_put_in_plain_words_is_shown_as_recorded(self):
@@ -596,7 +596,7 @@ class HandedUp(Case):
                            f"{order_drafts.INFERRED}", "order:5", "kernel")
         title, why, accept, *_ = text.split("\n")
         self.assertEqual(title, "Approve this Order? #5 “Say 'hi' twice”")
-        self.assertIn("an answer that an agent guessed and nobody confirmed", why)
+        self.assertIn("an answer that AI guessed and nobody confirmed", why)
         self.assertIn("sia approve 5", accept)
 
     def test_the_keepers_reason_is_marked_as_its_own(self):
@@ -804,9 +804,9 @@ class ADamagedRecordStopsEveryDecision(Case):
         k, sia = self.sia_home()
         k.runs.save({**k.runs.create("R"), "status": "stopped", "stop_kind": "crash", "reason": "It was cut off."})
         self.ask_again_and_reject()
-        self.assertNotIn("damaged", sia("status")[1])
+        self.assertNotIn("damaged", sia("status", "--all")[1])
         self.damage(lambda i: i.pop("status"))
-        code, out = sia("status")
+        code, out = sia("status", "--all")
         self.assertEqual(code, 0, out)
         self.assertIn(f"Self-resume: Run 1 cannot carry on by itself now. {self.said('Item 1', 'missing or wrong: status')}", out)
         self.assertIn("## Run 1 (a-0001)", out)
@@ -1004,7 +1004,7 @@ class WhatAnAnswerDoes(test_picking.Case):
         self.round_(test_picking.order("Add a --name option to hello"), test_picking.order("Add a check for the sorting"))
         one, two = self.items()
         self.says(one, "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it",
-                  "the Order is closed and nothing is built. The picking agent reads your reason.")
+                  "the Order is closed and nothing is built. SIA reads your reason when it next looks for work.")
         body = self.gh.get_issue(1)["body"]
         self.dm.reply(one["number"], "accept", "only in English")
         self.dm.reply(two["number"], "reject", "too big for now")
@@ -1037,7 +1037,7 @@ class WhatAnAnswerDoes(test_picking.Case):
             self.round_(done_by=claims)
             one, two = self.items()
             self.says(one, "the Kernel checks its records again. If they still allow it, it closes #1 as not planned, with a note that #3 did it.",
-                      "#1 stays open, and the picking agent does not raise it again.")
+                      "#1 stays open, and SIA does not raise it again.")
             self.dm.reply(one["number"], "accept", "")
             self.dm.reply(two["number"], "reject", "not done")
             picking.catch_up(self.k, desks.sia(self.k), self.dm)
@@ -1051,7 +1051,7 @@ class WhatAnAnswerDoes(test_picking.Case):
     def test_a_question_of_picking(self):
         self.round_(needs_decision=[{"question": "which colour comes first", "options": ["blue", "red"]}])
         [item] = self.items()
-        self.assertIn("\nIf you answer: the picking agent reads your words in its next round. The answer alone starts no work.\n", item["text"])
+        self.assertIn("\nIf you answer: SIA reads your words when it next looks for work. The answer alone starts no work.\n", item["text"])
         self.dm.reply(item["number"], "answer", "blue comes first")
         picking.catch_up(self.k, desks.sia(self.k), self.dm)
         self.assertEqual((self.home.approved(), self.home.issues()), (set(), {}))
@@ -1062,7 +1062,7 @@ class WhatAnAnswerDoes(test_picking.Case):
             self.a, _, n = self.run_on_an_order(self.k)
             item, told = self.after({"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}, kind, words)
             self.says(item, "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it",
-                      f"the Order stays open and nobody works on it. The agents of Run {self.a['number']} read your reason.")
+                      f"the Order stays open and nobody works on it. Your reason goes to Run {self.a['number']}.")
             self.assertIn(words, told["output"])
             self.assertEqual((told["data"]["applied"], self.gh.get_issue(n)["state"]), (kind == "accept", "open"))
             if kind == "accept":
@@ -1077,7 +1077,7 @@ class WhatAnAnswerDoes(test_picking.Case):
             item, told = self.after({"op": "submit_tickets", "parent": spec, "tickets": [
                 {"key": "a", "title": "first", "body": "do a"}, {"key": "b", "title": "second", "body": "do b"}]}, kind, "my words")
             self.says(item, "the text of each Order here is fixed as it stands, and SIA works on it when its turn comes.",
-                      f"none of these Orders starts. The agents of Run {self.a['number']} read your reason.")
+                      f"none of these Orders starts. Your reason goes to Run {self.a['number']}.")
             made = set(told["data"]["issues"].values())
             self.assertEqual(self.home.approved() - before, made if kind == "accept" else set())
             self.assertEqual([self.lock(n) for n in sorted(made)], [f"Part of #{spec}\n\ndo {x}" if kind == "accept" else None for x in "ab"])
@@ -1087,8 +1087,8 @@ class WhatAnAnswerDoes(test_picking.Case):
         for kind in ("accept", "reject"):
             self.a, order, _ = self.run_on_an_order(self.k)
             item, told = self.after({"op": "submit_spec", "spec": {"title": "A greeting", "body": "the plan"}}, kind, "my words")
-            self.says(item, "the spec's text is fixed as it stands here, and the agent works from it.",
-                      "the spec is not approved. The agent reads your reason.")
+            self.says(item, f"the spec's text is fixed as it stands here, and Run {self.a['number']} works from it.",
+                      f"the spec is not approved. Your reason goes to Run {self.a['number']}.")
             lock = desks.Items(self.home.kernel).get(told["data"]["issue"]).get("lock")
             self.assertEqual((lock or {}).get("body", "").endswith("the plan"), kind == "accept")
             self.assertEqual(told["ok"], kind == "accept")
@@ -1101,7 +1101,7 @@ class WhatAnAnswerDoes(test_picking.Case):
             self.assertEqual(desks.order_of(self.a)["number"], n)
             item, told = self.after({"op": "amend", "issue": n, "body": "new body", "reason": "it was wrong"}, kind, "my words")
             self.says(item, "the new text replaces the old one, with your note if you add one, and the work is reviewed against it.",
-                      "the Order stays as it was. The agent reads your reason.")
+                      f"the Order stays as it was. Your reason goes to Run {self.a['number']}.")
             self.assertIn("my words", told["output"])
             if kind == "accept":
                 self.assertTrue(self.lock(n).startswith("new body") and "my words" in self.lock(n))
@@ -1117,7 +1117,7 @@ class WhatAnAnswerDoes(test_picking.Case):
             workflow_host._ask(self.k, a, "Which colour?")
         self.k.runs.save(a)
         [item] = self.items()
-        self.assertIn("\nIf you answer: the agent reads your words and works on with them.\n", item["text"])
+        self.assertIn(f"\nIf you answer: Run {a['number']} goes on with your words.\n", item["text"])
         self.dm.reply(item["number"], "answer", "blue")
         self.assertEqual(workflow_host._ask(self.k, a, "Which colour?"), "blue")
 
@@ -1127,7 +1127,7 @@ class WhatAnAnswerDoes(test_picking.Case):
             keeper.escalate(self.k, f'#{n} "Add a flag" is yours to decide: I am not sure.', f"order:{n}", "k-0001")
         text = json.loads(self.k.inbox(as_json=True)[1])["handed_up"][0]["text"]
         self.assertIn("\nIf you accept (sia approve 1): the Order's text is fixed as it is then, and SIA works on it", text)
-        self.assertIn("\nIf you reject (close it on GitHub): nothing is built.", text)
+        self.assertIn("\nIf you reject (sia order drop 1): nothing is built.", text)
         self.gh.edit_body(1, "body as it is then")
         self.gh.close(2, "")
         self.assertEqual([self.k.approve(["1"])[0], self.k.approve(["2"])[0]], [0, 2])

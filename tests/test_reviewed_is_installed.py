@@ -30,7 +30,8 @@ class Reviewed(unittest.TestCase):
         (self.ws / "review").mkdir()
         (self.ws / "impl" / "sia" / "a.py").write_text("x = 1\n")
         self.events = []
-        self.k = types.SimpleNamespace(kernel_dir=self.root / "kernel", runs=types.SimpleNamespace(save=lambda a: None),
+        self.k = types.SimpleNamespace(kernel_dir=self.root / "kernel", works_on=lambda a: None,
+                                       runs=types.SimpleNamespace(save=lambda a: None),
                                        record=types.SimpleNamespace(
             event=lambda *a, **f: self.events.append((a, f))))
         self.a = {"id": "a-0001", "workspace": str(self.ws), "item": {"number": 1}, "kind": "sia", "history": []}
@@ -96,7 +97,7 @@ class Reviewed(unittest.TestCase):
         (self.ws / "impl" / "sia" / "a.py").write_text("x = 1\n")
         self.assertEqual(review_copy.done_gate(self.k, self.a), "")
         (self.ws / "impl" / "sia" / "a.py").chmod(0o755)
-        self.assertIn("it was not given to the reviewer", review_copy.done_gate(self.k, self.a))
+        self.assertIn("the change never went to Review", review_copy.done_gate(self.k, self.a))
 
     def kernel_line(self):
         """A Kernel Line Run reaches the frozen candidate (kernel_flow._verify): return (the frozen candidate, the reason it was

@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 from kernel import config, doctor, kernels, launcher, runs, start
 
 URL = "https://github.com/William2333ZZ/sia-console.git"
-COMMIT = "34fb144f80b6bccfe00a3c2fe7fd40683952869b"  # docs/operator-guide.md, Releases, says when to move it
+COMMIT = "6c03595b5147a7ec557186bdc3fa877d21f4f9d6"  # docs/operator-guide.md, Releases, says when to move it
 FOLDER = launcher.HOME / ".sia-open"  # the page as downloaded, and for each home the lock of its page
 OLDEST_NODE = 22
 DOWNLOAD_SECONDS = 60
@@ -59,7 +59,7 @@ def options(p: argparse.ArgumentParser) -> None:
     p.add_argument("folder", nargs="?", metavar="HOME", help=f"the SIA home (without it SIA_HOME, else {start.SUGGESTED})")
     p.add_argument("--home", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     p.add_argument("--port", default="0", help="give the page this port at each start. Without it each start has an address of "
-                                               "its own, which is safer: no page that an agent left on it can be in your browser")
+                                               "its own, which is safer: no page that a Run left on it can be in your browser")
     p.add_argument("--no-browser", action="store_true", help="leave the browser closed; the link is printed either way")
     p.add_argument("--console", metavar="FOLDER", help="run the copy of SIA console in this folder of yours, unchecked, "
                                                       "instead of the one SIA downloads")

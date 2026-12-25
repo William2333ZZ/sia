@@ -82,7 +82,6 @@ CHINESE_LINES = {
     "kernel/merge.py": 4,
     "kernel/onboard.py": 3,
     "kernel/order_drafts.py": 184,
-    "kernel/order_ops.py": 2,
     "kernel/own_commands.py": 6,
     "kernel/picking.py": 10,
     "kernel/project_flow.py": 4,

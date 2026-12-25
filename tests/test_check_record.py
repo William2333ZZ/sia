@@ -244,7 +244,7 @@ class NoCoreReview(unittest.TestCase):
         for left, family, block, said in (
                 (99, ("codex", ""), "", "no core reviews left"),
                 (0, (None, "same"), "", "there is no third"),
-                (0, (None, "one"), "", "has only one program"),
+                (0, (None, "one"), "", "names only one program"),
                 (0, ("codex", ""), "These existing checks pass on the old Kernel and fail on the candidate: x", "did not go to review")):
             a = {"id": "a-0001", "workspace": "/x/a-0001", "active_seconds": 0.0, "kernel_line": {"fingerprint": "f" * 64, "base": "k"}}
             rec = kernel_checks.begin(a, "core_review")
@@ -284,7 +284,7 @@ class Screen(unittest.TestCase):
         d = self.home / "kernel"
         self.k = SimpleNamespace(home=self.home, kernel_dir=d, state_dir=d / "state" / "attempts",
                                  record=SimpleNamespace(event=lambda *a, **kw: None))
-        self.k.runs = runs.RunStore(self.k, lambda a: None, lambda k, a: None)
+        self.k.runs = runs.RunStore(self.k, lambda a: None, lambda k, a: None, lambda a: False)
         self.k.state_dir.mkdir(parents=True)
         self.save()
         kernel_approval.submit(kernel_gate.state_dir(self.k), run="a-0001", fingerprint=self.FP, summary="the summary", evidence={})

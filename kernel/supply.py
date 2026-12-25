@@ -89,7 +89,7 @@ LOGINS = {p.login: p.name for p in PROGRAMS.values() if p.login and not p.fake} 
 def program(name: str) -> Program:
     """agents.from_config refuses a config naming any other program, so an unknown name here is a bug: it raises."""
     if name not in PROGRAMS:
-        raise LookupError(f"{name!r} is no agent program the Kernel knows (kernel/supply.py PROGRAMS: "
+        raise LookupError(f"{name!r} is no program the Kernel knows (kernel/supply.py PROGRAMS: "
                           f"{', '.join(PROGRAMS)})")
     return PROGRAMS[name]
 

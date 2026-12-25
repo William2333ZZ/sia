@@ -38,8 +38,8 @@ BAD = (sys.executable, "-c", f"""import sys; sys.path.insert(0, {str(REPO)!r})
 from kernel import cli, demo
 demo.CHANGED["test_version.py"] = demo.CHANGED["test_version.py"].replace('"1.0"', '"2.0"')
 sys.exit(cli.main(sys.argv[1:]))""")
-STAGES = ("The implementer changed the code", "The reviewer, a separate agent", "The Kernel ran the project's tests",
-          "The Kernel merged it into main")
+STAGES = ("The Implement station changed the code", "The Review station got that exact copy",
+          "The Check station ran the project's tests", "The Deliver station merged it into main")
 CONNECTS = {"asyncio", "ftplib", "http", "imaplib", "poplib", "smtplib", "socket", "socketserver", "ssl", "urllib",
             "xmlrpc"}
 
@@ -100,8 +100,7 @@ class Completes(Case):
     def test_one_command_takes_an_order_to_a_merged_change_and_says_how_to_remove_it(self):
         code, out = self.sia("demo", "--yes")
         self.assertEqual(code, runs.EXIT_OK, out)
-        self.assertIn("scripted", out)
-        self.assertIn("no model runs", out)
+        self.assertIn("No AI works in this demo. The change and its review come from a script", out)
         self.assertEqual(sorted(STAGES, key=out.index), list(STAGES))
         self.assertIn('+VERSION = "1.0"', out)
         self.assertRegex(out, r"\n  \S*python\S* .*bin/sia'? start\n")

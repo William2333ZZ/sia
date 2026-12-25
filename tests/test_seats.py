@@ -102,7 +102,7 @@ class EachOnItsOwnSeat(Case):
         self.assertFalse(self.overlap(one, two))
         self.assertFalse(self.overlap(three, four))
         self.assertEqual(runs[one]["programs"], FAKE, "no agency mixed into the programs")
-        self.assertIn("Seats: SIA 1 (slots with no agency or with sia; projects with no seat use them too), front 1.", self.home.sia("status").stdout)
+        self.assertIn("Seats: SIA 1 (slots with no agency or with sia; projects with no seat use them too), front 1.", self.home.sia("status", "--all").stdout)
 
     def test_a_project_without_seats_uses_the_common_pool(self):
         self.front({1: impl_writes({"app.txt": "one\n"}), 2: impl_writes({"sia/two.py": "X = 2\n"})},
@@ -111,7 +111,7 @@ class EachOnItsOwnSeat(Case):
         self.serve()
         self.assertEqual({n: (a["status"], a["slot"]) for n, a in self.runs().items()},
                          {one: ("succeeded", 0), two: ("succeeded", 0)})
-        self.assertIn("nobody 1 (this project is not registered; left empty)", self.home.sia("status").stdout)
+        self.assertIn("nobody 1 (this project is not registered; left empty)", self.home.sia("status", "--all").stdout)
 
     def test_a_run_stopped_half_way_comes_back_on_its_agencys_seat(self):
         self.front({1: impl_writes({"app.txt": "one\n"}, ask="Which color?"), 2: impl_writes({"list.txt": "two\n"})})
@@ -235,17 +235,17 @@ class BrokenWhileServing(Case):
         if broken == "{{":  # when it cannot even be read, `sia approve` refuses by itself: only check that the dispatcher lives and says so clearly
             time.sleep(3)
             self.assertIsNone(p.poll())
-            self.assertIn("The Kernel config has an error now", self.home.sia("status").stdout)
+            self.assertIn("The Kernel config has an error now", self.home.sia("status", "--all").stdout)
             return
         one = self.item("approved after the config broke")
         self.home.wait_for(lambda: self.runs().get(one, {}).get("status") == "succeeded", 90)
-        self.assertIn("The Kernel config has an error now", self.home.sia("status").stdout)
+        self.assertIn("The Kernel config has an error now", self.home.sia("status", "--all").stdout)
         self.assertEqual(len(self.home.events("config_reload_failed")), 1)
         f.write_text(good)
         self.home.wait_for(lambda: self.home.events("config_reloaded"))
         two = self.item("approved after the config was fixed")
         self.home.wait_for(lambda: self.runs().get(two, {}).get("status") == "succeeded", 90)
-        self.assertNotIn("The Kernel config has an error now", self.home.sia("status").stdout)
+        self.assertNotIn("The Kernel config has an error now", self.home.sia("status", "--all").stdout)
         self.home.sia("stop")
         out, err = p.communicate(timeout=60)
         self.assertNotIn("Traceback", out + err)
@@ -366,7 +366,7 @@ class WhenNothingNewCanStart(Case):
         time.sleep(1.5)
         self.assertEqual(len(self.home.events("kernel_switch_waiting")), 1)
         self.assertEqual(self.home.events("dispatcher_reexec"), [])
-        self.assertIn("A Kernel switch waits for the fix too", self.home.sia("status").stdout)
+        self.assertIn("A Kernel switch waits for the fix too", self.home.sia("status", "--all").stdout)
         f.write_text(good)
         self.home.wait_for(lambda: self.home.events("dispatcher_reexec"))
         self.stop(p)
@@ -546,7 +546,7 @@ class ShrinkingUnderARun(Case):
 
 class Choosing(unittest.TestCase):
     def room(self, slots: list[dict], *attempts: dict, live=(), capacity: int | None = None):
-        k = SimpleNamespace(runs=SimpleNamespace(all=lambda: list(attempts)))
+        k = SimpleNamespace(runs=SimpleNamespace(current=lambda also: list(attempts)))
         return seats.room(k, SimpleNamespace(parallel_attempts=capacity or len(slots)),
                           agents.from_config({"slots": slots}), set(live), set())
 
@@ -614,8 +614,8 @@ class SittingDown(unittest.TestCase):
         self.runs = [{"id": "a-0001", "status": "stopped", "slot": 0, "programs": FAKE, "item": {"number": 1}},
                      {"id": "a-0002", "status": "stopped", "slot": 0, "programs": FAKE, "item": {"number": 2}}]
         self.k = SimpleNamespace(kernel_dir=Path(d.name), runs=SimpleNamespace(
-                                     all=lambda: json.loads(json.dumps(self.runs)),
-                                     get=lambda i: next(a for a in self.k.runs.all() if a["id"] == i),
+                                     current=lambda also: json.loads(json.dumps(self.runs)),
+                                     get=lambda i: next(a for a in self.k.runs.current(()) if a["id"] == i),
                                      save=self.saved.append), record=SimpleNamespace(event=lambda *a, **b: None))
         self.room = seats.room(self.k, SimpleNamespace(parallel_attempts=2),
                                agents.from_config({"slots": [FAKE, FRONT]}), set(), set())

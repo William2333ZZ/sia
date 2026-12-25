@@ -289,7 +289,7 @@ class RecordsAndHousekeeping(Case):
         # The candidate checks the Kernel ran left a record too.
         self.assertEqual(len([f for f in files if f.endswith("-checks.out")]), 1)
         self.assertIn("001-orchestrator.out", files)
-        self.assertIn(str(logs), self.sia("status", expect=0))
+        self.assertIn(str(logs), self.sia("status", "--all", expect=0))
 
     def test_a_call_that_overshoots_its_budget_is_charged_in_full_and_flagged(self):
         # A sub-agent of the real Claude Code can make one call go past --max-budget-usd (measured in #15); the fake agent
@@ -304,7 +304,7 @@ class RecordsAndHousekeeping(Case):
         a = self.home.attempts()[0]
         self.assertEqual((a["status"], a["spent_usd"]), ("limit_reached", "6.0"))
         # The overrun is recorded as is in internal records and events; the report writes no dollars (#38)
-        self.assertNotIn("$", self.sia("status", expect=0))
+        self.assertNotIn("$", self.sia("status", "--all", expect=0))
 
     def test_approve_works_while_sia_is_running(self):
         # Approving works while SIA runs too (#39): the approval record has its own file lock and need not wait for the run lock.

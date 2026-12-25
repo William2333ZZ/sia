@@ -18,7 +18,7 @@ from kernel.records import brief
 
 def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
     """The next Order that can be done: approved, locked, still open, never failed, and every Order blocking it is
-    closed; the lowest number wins.
+    closed; one the person put first wins (the latest of them), then the lowest number.
     taken: Orders a Run is already doing (or that stopped halfway); not taken again (in parallel, ADR-0016).
     seated(project name or None): whether that Agency has a free seat now; skipped if not (ADR-0027). Not given:
     not checked."""
@@ -30,11 +30,13 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
     # Only on what GitHub says about that issue itself: a listing that left it out is no evidence (ADR-0036).
     open_numbers = {i["number"] for i in issues if i["state"] == "open"}
     for n, rec in items.items():
-        if rec.get("approved") and int(n) not in open_numbers and int(n) not in taken and (why := _over(gh, int(n))):
+        if (rec.get("approved") or rec.get("held")) and int(n) not in open_numbers and int(n) not in taken \
+                and (why := _over(gh, int(n))):
             store.set_approved(int(n), False)
+            store.let_go(int(n))
             k.record.event("approval_cleared", None, **desk.ref(int(n)), why=why)
-    filed = workflow_host.filed_by(k, desk.name)
-    for issue in issues:
+    filed, firsts = workflow_host.filed_by(k, desk.name), store.firsts()
+    for issue in sorted(issues, key=lambda i: turn(firsts, i["number"])):
         if issue["number"] in taken:
             continue
         rec = items.get(str(issue["number"]), {})
@@ -65,6 +67,17 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
             out.update(desk=desk.name, repo=desk.repo)
         return out
     return None
+
+
+def turn(firsts: dict[int, float], n: int) -> tuple[float, int]:
+    """Orders sorted by this are in the order in which they are taken."""
+    return -firsts.get(n, 0.0), n
+
+
+def front(k, item: dict | None) -> float:
+    """The next Orders of all queues are compared by this, the greatest first: when the person put it there, 0.0 if they
+    did not, -1.0 for no Order."""
+    return desks.of_order(k, item).items.firsts().get(item["number"], 0.0) if item else -1.0
 
 
 def _tell_once(desk: desks.Desk, n: int, why: str) -> None:
@@ -146,8 +159,18 @@ def source_holds(desk: desks.Desk, n: int, rec: dict, filed: dict | None = None)
 STATUS_PLAIN_SHORT = {"failed": "failed", "abandoned": "was abandoned"}
 
 
+def done_here(desk: desks.Desk, n: int, rec: dict) -> bool:
+    """Order n (rec: its record) is done, whether or not its issue is closed yet: its Run ended a moment ago, or GitHub
+    has not taken the close."""
+    if any(t["op"] == "close" and desk.number(t) == n for t in desks.todo_list(desk)):
+        return True
+    last = order_ops.last_run(desk, n)
+    return bool(last and rec.get("approved") and runs.is_succeeded(last)
+                and not _approved_after_end(desk.k, rec, last["id"]))
+
+
 def _approved_after_end(k, rec: dict, attempt_id: str) -> bool:
-    """This Order's approval (lock) came after its source Run ended. Unknown counts as "no" (withdrawn as usual)."""
+    """This Order's approval (lock) came after this Run ended. Unknown counts as "no" (withdrawn as usual)."""
     locked = (rec.get("lock") or {}).get("locked_at") or ""
     ended = ""
     f = k.kernel_dir / "records" / "events.jsonl"

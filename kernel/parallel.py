@@ -25,7 +25,6 @@ work one Run at a time as before (kernel/dispatch.serve, kernel/supervisor.Kerne
 
 from __future__ import annotations
 
-import json
 import os
 import signal
 import subprocess
@@ -35,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kernel import (agents, desks, dispatch, filelock, gates, keeper, kernel_flow, kernels, landing, limits,
+from kernel import (agents, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
                     login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text, brief
 
@@ -128,23 +127,34 @@ def _beat(k) -> None:
         pass  # a heartbeat that cannot be written must not bring dispatch down
 
 
+def _to_resume(k, dm, number: int | None) -> list[dict]:
+    """The Run of this number; without one, every Run that can resume, except those the person holds. runs.Refused
+    when there is none."""
+    paused = [k.runs.pending(number)] if number is not None else [a for a in k.runs.all() if runs.is_pending(a)]
+    if not paused:
+        raise runs.Refused("No Run is stopped part-way now. There is nothing to resume or abandon.")
+    chosen = [a for a in paused if number is not None or not desks.held(k, a)]
+    if not chosen:
+        raise runs.Refused("You hold every Run that is stopped part-way ("
+                           + ", ".join(f"Run {a['number']}" for a in paused) + "). `sia resume <number>` goes on with one.")
+    ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
+    if not ready:
+        a = chosen[0]
+        raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(dm.open_items(a['id']))} items. "
+                           "Read and answer them with `sia inbox` first, then resume.")
+    return ready
+
+
 def resume(k, cfg, number: int | None) -> tuple[int, str]:
     """Resume Runs stopped part-way: with a number, only that Run; without one, every Run that can resume (at most
     parallel_attempts at once). The caller holds the run lock."""
     try:
         dm = workflow_host.decision_maker(k)
-        chosen = [k.runs.pending(number)] if number is not None else \
-            [a for a in k.runs.all() if runs.is_pending(a)]
-        if not chosen:
-            raise runs.Refused("No Run is stopped part-way now. There is nothing to resume or abandon.")
-        ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
-        if not ready:
-            a = chosen[0]
-            raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(dm.open_items(a['id']))} items. "
-                            "Read and answer them with `sia inbox` first, then resume.")
+        ready = _to_resume(k, dm, number)
     except (limits.ConfigError, runs.Refused) as e:
         return runs.EXIT_REFUSED, str(e)
     for a in ready:  # a `sia resume` the decision maker typed (with SIA not running): the same event as one typed while it runs
+        desks.take_up(k, a)
         k.record.event("resume_requested", a["id"], by="decision_maker")
     out = Pool.open(k, cfg, None, dm, resume=[a["id"] for a in ready]).run()
     InUse.over(k)
@@ -190,12 +200,12 @@ class Pool:
     @classmethod
     def open(cls, k, cfg, desk, dm, resume: list[str], resident: bool = False) -> Pool:
         k.catch_stop_signals()
-        if not any(runs.is_running(a) for a in k.runs.all()):
+        if not any(runs.is_running(a) for a in k.runs.current()):
             k.stop_switch.unlink(missing_ok=True)  # a stop no one took up before does not apply to this one
         # Supervisors still running that the last dispatcher left when it exited by accident: adopt them; they keep
         # their slots, which are refilled when they finish (#39).
         k.runs.recover()
-        adopted = {a["id"]: a["supervisor_pid"] for a in k.runs.all() if runs.is_running(a)}
+        adopted = {a["id"]: a["supervisor_pid"] for a in k.runs.current() if runs.is_running(a)}
         if adopted:
             k.record.event("workers_adopted", None, attempts=sorted(adopted))
         return cls(k, desk, dm, resume, resident, cfg, conf=InUse(k, cfg), queues=project_queues.Queues(k),
@@ -370,13 +380,14 @@ class Pool:
                 proc.stdout.close()
 
     def count_seats(self) -> list[dict]:
-        """This round's seats (and workers an earlier dispatcher started that took over just now). Returns the Runs."""
+        """This round's seats (and workers an earlier dispatcher started that took over just now). Returns the Runs that
+        may carry on."""
         k = self.k
         if self.team.assigned:
             for aid, pid in seats.strays(k, {*self.workers, *self.adopted}).items():
                 self.adopted[aid] = pid
                 self.touched.append(aid)
-        attempts = k.runs.all()
+        attempts = k.runs.current(also=self.resume)
         self.room = seats.room(k, self.cfg, self.team, self.workers, self.adopted)
         if self.team.assigned:
             if len(self.room.runs) < self.held:
@@ -420,16 +431,17 @@ class Pool:
             self.queues.refresh()
             if self.queues.collect():
                 self.next_look = 0.0  # a project has an Order that can be done
-        stamp = [f.stat().st_mtime_ns if f.exists() else None
-                 for f in (d.items.file for d in (desks.sia(k), *self.queues.desks.values()))]
-        if stamp != self.seen_approvals:  # the decision maker approved a new Order while SIA runs (#39)
+        stamp = [gates.person_pause(k), *(d.items.stamp() for d in (desks.sia(k), *self.queues.desks.values()))]
+        if stamp != self.seen_approvals:  # while SIA runs, the person approved or moved an Order (#39), or ended their pause
             self.seen_approvals, self.next_look = stamp, 0.0
+            self.queues.forget()
         look = time.monotonic() >= self.next_look
         if look:
             publish.flush(k)  # what was not sent earlier because GitHub was unreachable is resent at intervals while resident
             desks.catch_up(desks.sia(k))  # GitHub writes left undone at the end (closes, labels): retried until done (ADR-0021)
             if desk is not None:
                 picking.catch_up(k, desk, self.dm)  # picking's Order drafts in the decision maker's inbox: act on the answered ones (ADR-0024)
+                self.keeping.settle_closed()
                 kernel_flow.catch_up(k, self.dm)  # withdraw Kernel candidates no one waits for; pass the guard's alerts to the decision maker (ADR-0023)
         return look
 
@@ -451,10 +463,10 @@ class Pool:
             if login_ok:
                 self.login_told = False
             if restored:
-                dm.report("The agents' login works again. SIA dispatches again, and work that stopped for the login carries on by itself.")
+                dm.report("The login works again. SIA dispatches again, and work that stopped for the login carries on by itself.")
             can_spawn = login_ok
             if login_ok:  # Runs that stopped for the login: carry on once it works (the same Run, the same session)
-                for a in k.runs.all():
+                for a in k.runs.current():
                     if runs.is_stopped(a) and a.get("stop_kind") == "login" \
                             and a["id"] not in self.workers and a["id"] not in self.adopted:
                         seat = room.resume_seat(a)
@@ -471,7 +483,7 @@ class Pool:
             if seat is None:
                 continue
             if self.launch(aid, "resume", seat):
-                _take_request(self.k, aid)
+                resuming.withdraw(self.k, aid)
 
     def resume_paused(self, can_spawn: bool) -> tuple[dict, bool]:
         """Runs paused for the plan, a seat, or a cause that passed, carry on; the dispatch gates are read and
@@ -479,7 +491,7 @@ class Pool:
         k, dm, room = self.k, self.dm, self.room
         # Runs stopped at a plan limit (#38): carry on at the reset time (the same Run, the same session); still at the
         # limit, they stop and wait again. Runs started before dispatch went by seat: carry on once there is a seat (ADR-0027).
-        for a in k.runs.all():
+        for a in k.runs.current():
             wait = a.get("plan_wait") or {}
             if runs.is_stopped(a) and a.get("stop_kind") in ("plan", "seat") and wait.get("until", 0) <= time.time() \
                     and a["id"] not in self.workers and a["id"] not in self.adopted:
@@ -499,8 +511,8 @@ class Pool:
         # Runs stopped because the Kernel process was gone, the system ended it, or GitHub was unreachable: once the
         # cause has passed and carrying on cannot make it worse, carry on by themselves (the same Run, the same
         # session), with a cap on the count. Whether and when is decided only by resuming.decide (ADR-0033).
-        busy = {*self.workers, *self.adopted, *_requests(k)}
-        for a, v in self.resumer.verdicts(k.runs.all(), busy, can_spawn, closed):
+        busy = {*self.workers, *self.adopted, *resuming.requested(k)}
+        for a, v in self.resumer.verdicts(k.runs.current(), busy, can_spawn, closed):
             if v.used_up:
                 self.resumer.hand_over(a, v, dm)
             if not v.resume or room.full:
@@ -546,8 +558,9 @@ class Pool:
                 dm.report("GitHub can be reached again. SIA dispatches again.")
             self.github_error, self.github_fails = "", 0
             self.next_look = time.monotonic() + ITEM_POLL_SECONDS
-        if item is None:
-            item = self.queues.next(doing, seated)
+        item = self.queues.next(doing, seated, item)
+        if k.stop_requested() or gates.person_pause(k):  # one that came during the look, which can take long, counts too
+            return False
         if item is None and not self.github_error and room.new_seat(seats.SIA, closed) is not None:
             # The queue is empty and a slot is free: start a picking Run if it is time, which takes a slot too (kernel/picking.py, ADR-0024).
             a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
@@ -558,9 +571,10 @@ class Pool:
                 self.next_look = 0.0
         if item is not None:
             a = dispatch.begin(k, cfg, item)
-            kernels.stamp(k, a)
-            started = self.launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
-                or _wait_for_a_seat(k, a["id"])
+            if a is not None:
+                kernels.stamp(k, a)
+                started = self.launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
+                    or _wait_for_a_seat(k, a["id"])
             self.next_look = 0.0  # there may be free slots left: look at the next Order
         return started
 
@@ -707,40 +721,16 @@ def _wait_for_a_seat(k, attempt_id: str) -> bool:
     return False
 
 
-def _requests_file(k) -> Path:
-    return k.kernel_dir / "state" / "resume-requests.json"
-
-
-def _requests(k) -> list[str]:
-    try:
-        data = json.loads(_requests_file(k).read_text())
-    except (OSError, ValueError):
-        return []
-    return [x for x in data if isinstance(x, str)] if isinstance(data, list) else []
-
-
-def _take_request(k, attempt_id: str) -> None:
-    with filelock.rewriting(_requests_file(k), lambda: _requests(k)) as waiting:
-        waiting[:] = [x for x in waiting if x != attempt_id]
-
-
 def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[int, str]:
     """`sia resume [number]` while SIA runs: no second dispatcher; the Runs to resume are handed to the running dispatcher (each takes a slot)."""
     try:
-        chosen = [k.runs.pending(number)] if number is not None else \
-            [a for a in k.runs.all() if runs.is_pending(a)]
-        if not chosen:
-            raise runs.Refused("No Run is stopped part-way now. There is nothing to resume.")
-        dm = workflow_host.decision_maker(k)
-        ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
-        if not ready:
-            a = chosen[0]
-            raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(dm.open_items(a['id']))} items. "
-                            "Read and answer them with `sia inbox` first, then resume.")
+        ready = _to_resume(k, workflow_host.decision_maker(k), number)
     except (limits.ConfigError, runs.Refused) as e:
         return runs.EXIT_REFUSED, str(e)
-    with filelock.rewriting(_requests_file(k), lambda: _requests(k)) as waiting:
-        waiting += [a["id"] for a in ready if a["id"] not in waiting]
+    if by == "decision_maker":  # first: the Run reads whether it is held as soon as it goes on
+        for a in ready:
+            desks.take_up(k, a)
+    resuming.request(k, [a["id"] for a in ready])
     for a in ready:
         k.record.event("resume_requested", a["id"], by=by)
     names = ", ".join(f"Run {a['number']}" for a in ready)
@@ -750,11 +740,11 @@ def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[i
 
 def _resumable(k, cfg, workers: dict, adopted: dict) -> list[str]:
     """Runs the decision maker asked to resume while SIA runs (in the order asked)."""
-    attempts = {a["id"]: a for a in k.runs.all()}
-    out = [aid for aid in _requests(k) if aid in attempts and runs.is_pending(attempts[aid])]
-    for aid in _requests(k):  # ones that need no resume any more (done, abandoned) are dropped from the requests
+    attempts = {a["id"]: a for a in k.runs.current()}
+    out = [aid for aid in resuming.requested(k) if aid in attempts and runs.is_pending(attempts[aid])]
+    for aid in resuming.requested(k):  # ones that need no resume any more (done, abandoned) are dropped from the requests
         if aid not in out:
-            _take_request(k, aid)
+            resuming.withdraw(k, aid)
     return [aid for aid in out if aid not in workers and aid not in adopted]
 
 
@@ -815,7 +805,7 @@ def _idle_report(k, dm, touched: list[str]) -> None:
     mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
     done = [desks.where(a) for a in mine if desks.where(a) and runs.is_succeeded(a)]
     failed = [desks.where(a) for a in mine if desks.where(a) and runs.is_failed(a)]
-    lines = ["The queue is empty and every slot is free. SIA stays and waits for new work: approve it with "
+    lines = [gates.pause_text(k) or "The queue is empty and every slot is free. SIA stays and waits for new work: approve it with "
              "`sia approve <number>`, and a free slot takes it at once."]
     if done:
         lines.append("Done since the last idle: " + order_queue.names(done))
@@ -837,7 +827,7 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
     elif stopped:
         lines.append("Stopped: SIA has stopped, and no Run is stopped part-way.")
     elif serving:
-        lines.append("No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`).")
+        lines.append(dispatch.nothing_to_do(k))
     if done:
         lines.append("Done this round: " + order_queue.names(done))
     if failed:

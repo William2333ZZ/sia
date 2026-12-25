@@ -40,7 +40,7 @@ class HandedBack(Case):
         a = self.run_with(impl_writes({"other.txt": "x\n"}))
         self.assertEqual(a["status"], "failed")
         self.assertIn("failed", a["reason"])
-        self.assertIn("handed back to the implementer 2 times", a["reason"])
+        self.assertIn("sent back to Implement 2 times", a["reason"])
         self.assertEqual(len(self.home.events("project_check_handed_back")), 2)
         self.assertEqual(sorted(self.files_on_main()), ["README.md"])
 

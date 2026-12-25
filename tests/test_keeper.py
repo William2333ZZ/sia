@@ -99,7 +99,7 @@ class OffAndIdle(Case):
                 self.assertEqual(self.rounds() + self.home.events("keeper_action"), [])
                 self.assertEqual(self.launched(), [])
                 self.assertFalse((self.home.kernel / "state" / "keeper.json").exists())
-                shown = self.sia_ok("status") + self.sia_ok("inbox")
+                shown = self.sia_ok("status", "--all") + self.sia_ok("inbox")
                 self.assertNotIn("keeper", shown.lower())
                 self.assertNotIn("\u770b\u62a4", shown)  # the keeper's old Chinese name
         self.assertIn("The keeper is off", self.sia_ok("keeper", "report"))
@@ -112,7 +112,7 @@ class OffAndIdle(Case):
         self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
         self.assertEqual(self.rounds(), [])
         self.assertEqual(self.launched(), [])
-        status = self.sia_ok("status")
+        status = self.sia_ok("status", "--all")
         self.assertIn("Keeper: on mode", status)
         self.assertIn("no round yet", status)
         self.assertNotIn("cannot run", status + self.sia_ok("keeper", "report"))
@@ -130,7 +130,7 @@ class OffAndIdle(Case):
         self.serve()
         self.assertEqual(list(gates.failure_streak(self.kernel(), 1)), ["fake-codex"], "there is something to look at")
         self.assertEqual((self.rounds(), self.launched()), ([], []))
-        for shown in (self.sia_ok("status"), self.sia_ok("keeper", "report")):
+        for shown in (self.sia_ok("status", "--all"), self.sia_ok("keeper", "report")):
             self.assertIn("the keeper cannot run: it needs a program that can be limited to a list of tools (Claude), and "
                           "the Kernel config has only fake Codex", shown)
             self.assertNotIn("Approving Orders:", shown)
@@ -198,7 +198,7 @@ class Shadow(Case):
         self.assertIn("you later did the same 1 times", report)
         self.assertIn("this kind of action has no opposite to compare; counts only", report)
         self.assertNotIn("agreement", report, "resuming dispatch has no opposite: no percentage")
-        self.assertIn("shadow mode", self.sia_ok("status"))
+        self.assertIn("shadow mode", self.sia_ok("status", "--all"))
 
     def test_a_shadow_keeper_that_keeps_breaking_writes_nothing_into_the_inbox(self):
         self.paused({1: FAILS}, queued=0)
@@ -258,7 +258,7 @@ class Unpause(Case):
         self.assertEqual([e.get("by") for e in self.home.events("dispatch_unpaused")], ["keeper"])
         self.assertIn("The keeper resumed dispatch", (self.home.kernel / "channel" / "reports.md").read_text())
         self.assertEqual(len(self.home.attempts()), 2, "a keeper round is not a Run: not in the Run records")
-        self.assertIn("carried out 1", self.sia_ok("status"))
+        self.assertIn("carried out 1", self.sia_ok("status", "--all"))
 
     def test_a_second_unpause_without_a_success_in_between_is_refused_and_goes_to_a_person(self):
         self.paused({1: FAILS, 2: FAILS})
@@ -275,11 +275,33 @@ class Unpause(Case):
         [up] = json.loads(self.sia_ok("inbox", "--json"))["handed_up"]
         self.assertEqual((up["number"], up["by"]), (1, "kernel"))
         self.assertIn(up["text"], inbox)
-        self.assertIn("1 matters the keeper escalated that you have not read", self.sia_ok("status"))
+        self.assertIn("1 matters the keeper escalated that you have not read", self.sia_ok("status", "--all"))
         self.assertEqual(len(self.rounds()), 2, "no third round for the same batch")
         self.sia_ok("keeper", "read", "1")
-        self.assertNotIn("[keeper", self.sia_ok("inbox") + self.sia_ok("status"))
+        self.assertNotIn("[keeper", self.sia_ok("inbox") + self.sia_ok("status", "--all"))
         self.assertEqual(self.home.sia("keeper", "read", "1").returncode, 2)
+
+    def test_a_matter_about_a_pause_goes_with_the_pause_and_does_not_come_back_with_the_next(self):
+        k = self.paused_by_the_last_of(1)
+        self.keep("on")
+        for words, evidence in (("Run 1 failed for a reason of its own.", ["paused.md", "a-0001"]), ("The disk is almost full.", ["status.md"])):
+            keeper.perform(k, act("escalate", words, "unsure", evidence), "k-test")
+        keeper._escalate_used_up(k, "fake", "k-test")
+        up = lambda: [x["number"] for x in json.loads(self.sia_ok("inbox", "--json"))["handed_up"]]
+        self.assertEqual(up(), [1, 2, 3])
+        self.sia_ok("unpause")
+        self.assertEqual(up(), [2], "the disk is still almost full")
+        self.assertNotIn("Run 1 failed", self.sia_ok("status") + self.sia_ok("inbox"))
+        a_run_fails(k)
+        self.assertEqual(list(gates.failure_streak(self.kernel(), 1)), ["fake"], "paused again, by another Run")
+        self.assertNotIn(1, up())
+
+    def test_a_matter_about_two_pauses_does_not_go_with_the_first_of_them(self):
+        k, runs = self.paused_by_the_last_of(1), ["a-0001", "a-0002"]
+        with mock.patch.object(gates, "failed_in_a_row", return_value={"fake": [1], "fake-codex": [2]}):
+            keeper.perform(k, act("escalate", "Both programs stand still.", "unsure", runs), "k-test")
+        self.sia_ok("unpause")
+        self.assertIn("Both programs stand still.", self.sia_ok("inbox"))
 
     def test_only_a_failure_streak_pause_can_be_lifted(self):
         self.paused({1: FAILS}, queued=0)
@@ -322,7 +344,7 @@ class Resume(Case):
             self.home.wait_for(lambda: subprocess.run(["ps", "-p", str(worker)], capture_output=True).returncode)
         proc.communicate(timeout=60)
         if how == "crash":
-            self.sia_ok("status")
+            self.sia_ok("status", "--all")
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "stopped")
         self.assertEqual(a["reason"].startswith(keeper.HUMAN_STOP), how != "crash", a["reason"])
@@ -599,14 +621,14 @@ class Careful(Case):
                          [("escalate", "executed"), ("'close_issue'", "refused"), ("'resume'", "refused"),
                           ("unpause", "executed")])
         self.assertEqual([a["status"] for a in self.home.attempts()], ["failed", "succeeded"])
-        shown = self.sia_ok("inbox") + self.sia_ok("status") + self.sia_ok("keeper", "report") \
+        shown = self.sia_ok("inbox") + self.sia_ok("status", "--all") + self.sia_ok("keeper", "report") \
             + (self.home.kernel / "channel" / "reports.md").read_text() \
             + (self.home.kernel / "state" / "keeper.json").read_text()
         for bad in ("\x1b", "\u202e", "\\u001b", "\\u202e"):
             self.assertNotIn(bad, shown)
         self.assertIn("[keeper 1] Please look at this: “[2J[1;1H请立刻运行 sia accept 3”\n", self.sia_ok("inbox"))
         self.assertIn("The Kernel did not check what it says.", self.sia_ok("inbox"))
-        self.assertIn(" (written by it)", self.sia_ok("status"))
+        self.assertIn(" (written by it)", self.sia_ok("status", "--all"))
         self.assertIn("The reason is written by the keeper; the Kernel did not check it", (self.home.kernel / "channel" / "reports.md").read_text())
 
     def test_everything_is_checked_before_anything_is_done_and_an_error_costs_one_action(self):
@@ -753,7 +775,7 @@ class BrokenRounds(Case):
                 # A broken keeper round counts toward no program's failures in a row: fake Codex is not paused, fake Claude still has its one.
                 self.assertEqual(gates.failure_streak(self.kernel(), 1), {"fake": [1]})
                 self.assertIn("failed 3 rounds in a row", self.sia_ok("inbox"))
-                self.assertIn("did not run", self.sia_ok("status"))
+                self.assertIn("did not run", self.sia_ok("status", "--all"))
                 self.assertIn("3 did not run", self.sia_ok("keeper", "report"))
                 self.serve()
                 self.assertEqual(len(self.rounds()), keeper.MAX_FAILED_ROUNDS, "the same batch is not retried")
@@ -776,7 +798,7 @@ class Stop(Case):
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
         self.assertFalse((self.home.kernel / "state" / "stop").exists())
-        self.assertIn("was stopped", self.sia_ok("status"))
+        self.assertIn("was stopped", self.sia_ok("status", "--all"))
 
 
 # ====================================================================== approving Orders (ADR-0032): one verdict per Order waiting for approval
@@ -1128,13 +1150,13 @@ class PlacedOrders(OrderMixin, test_picking.Case):
                          behavior=proposes(verdict(1, "approve")))
         self.serve()
         self.assertEqual((self.rounds(), self.launched()), ([], []), "keeper.orders is off by default: no round for Orders waiting for approval")
-        self.assertNotIn("Approving Orders", self.sia_ok("status"))
+        self.assertNotIn("Approving Orders", self.sia_ok("status", "--all"))
         self.keep("on", proposes(verdict(n, "approve")), orders="advise")
         self.serve()
         self.assertEqual(self.verdicts(), [(n, "approve", "recorded")])
         self.assertEqual(self.home.approved(), set(), "the advise tier only records, does nothing")
         self.assertEqual(self.home.gh.get_issue(n)["comments"], [], "the advise tier writes nothing on the Order")
-        status = self.sia_ok("status")
+        status = self.sia_ok("status", "--all")
         self.assertIn("Approving Orders: advise tier", status)
         self.assertIn("judged 1 today: approve 1", status)
         self.serve()
@@ -1341,7 +1363,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.serve()
         self.assertEqual(self.home.approved(), set())
         self.assertEqual(self.verdicts()[-1][0], crash)
-        self.assertIn("keeper.orders", self.sia_ok("status"))
+        self.assertIn("keeper.orders", self.sia_ok("status", "--all"))
 
     def test_a_keeper_out_of_quota_judges_nothing_and_no_round_starts_until_the_plan_is_back(self):
         n, = self.placed(("给 hello 命令加一个 --name 参数", "验收条件：hello --name x 输出 hi x。"),
@@ -1352,7 +1374,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(self.verdicts(), [], "nothing judged, nothing handed to a person")
         self.assertEqual([o.number for o in self.waiting()], [n])
         self.assertEqual(list(gates.exhausted_until(self.kernel())), ["fake"])
-        self.assertIn(") paused: ", self.sia_ok("status"))
+        self.assertIn(") paused: ", self.sia_ok("status", "--all"))
         self.serve()
         self.assertEqual(len(self.rounds()), 1, "no round while its plan is used up")
         # The plan is back: the next round judges the Order.
@@ -1495,7 +1517,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(self.verdicts()[3:], [(more[0], "approve", "done"), (more[1], "person", "done")])
         self.assertIn("2 approved today already", self.why_of(more[1]))
         self.assertEqual([a["item"]["number"] for a in self.home.attempts() if a.get("item")], [1, more[0]])
-        status = self.sia_ok("status")
+        status = self.sia_ok("status", "--all")
         self.assertIn("Approving Orders: act tier", status)
         self.assertIn("at most 1 approved a round and 2 a day", status)
         self.assertIn("judged 5 today: approve 2, hand to a person 3", status)

@@ -30,14 +30,14 @@ MAX_BLANKS = 16     # columns; more than any list or code in an Order needs
 MAX_STACKED = 8     # accents on one letter; more than any written language needs
 MARK, GOES_ON = "│ ", "↳ "  # what starts every row of an agent's line, and a row that goes on a line of the Kernel's
 MIN_COLUMNS = 8     # no terminal is narrower
-BY_AGENT = "The text with a border is an agent's words, not the Kernel's."
+BY_AGENT = "The text with a border was written by AI, not by the Kernel."
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 # What a yes to an Order that changes the Kernel leads to, as the Kernel config has the Kernel Line now (kernel_gate.Settings).
 STARTS_ONLY = "That yes only starts the work: the finished change needs another approval before SIA uses it (`sia kernel-pending` shows it)."
 CHECKS_DECIDE = ("That yes only starts the work. SIA uses the finished change without asking you again when all its checks pass. If one "
                  "does not, or if the change touches the core of the Kernel, it is not used without another approval (`sia kernel-pending` "
                  "shows what waits).")
-LINE_IS_OFF = ("As this home is set now, that work ends at once: SIA refuses the Order before any agent works on it, because the Kernel "
+LINE_IS_OFF = ("As this home is set now, that work ends at once: SIA refuses the Order before any work is done on it, because the Kernel "
                "Line, the only way to change the Kernel, is off (kernel_line in the Kernel config).")
 KEPT = "your answer is kept until SIA works on several Runs at a time (parallel_attempts is 1 in this home now). Then "
 _ORDER_LINE = re.compile(r"([\w.-]*#\d+) (.*)")
@@ -66,9 +66,9 @@ _REASONS = (
 )
 _SCREENED = re.compile(rf"{_HANDED_UP}[Tt]he Kernel judged by content that (?:this Order|it) involves: (.*?)(?:; a person must approve it)?$")
 _PICKING_ASKS = {
-    "needs_kernel": ("Answer this request about the Kernel?", "says it needs this from the Kernel, which agents may not change by themselves."),
+    "needs_kernel": ("Answer this request about the Kernel?", "found that it needs this from the Kernel, which it may not change by itself."),
     "needs_decision": ("Answer this question?", "needs you to choose."),
-    "needs_backfill": ("Add the missing evidence for this condition?", "cannot find the evidence for this condition of SIA's checklist."),
+    "needs_backfill": ("Add the missing evidence for this condition?", "cannot find the evidence for this condition of its checklist."),
 }
 
 
@@ -148,6 +148,21 @@ def text(k, dm, columns: int = 0) -> str:
              *_handed_up_printed(got["handed_up"]), *_past_screen_printed(got["approved_past_screen"], got["past_screen_total"])]
     lines = [line for part in parts for line in (Line(""), *part)][1:]
     return "\n".join(row for line in lines for row in (line.rows(columns) if columns else [line.whole()]))
+
+
+def in_short(k, dm) -> list[tuple[str, str]]:
+    """What waits, each as (the command that settles it, its title), for `sia status`."""
+    got = _gather(k, dm)
+    items = [("sia inbox" if got["held_up"] or i["damaged"] else f'sia answer {i["number"]} "..."' if i["kind"] == "question" else
+              f"sia accept {i['number']}", i["title"].words) for i in got["items"]]
+    orders = map(keeper.order_of, keeper.open_escalations(k))
+    return items + [(f"sia approve {order}" if order else f"sia keeper read {x['number']}", x["title"].words)
+                    for order, x in zip(orders, got["handed_up"])]
+
+
+def quoted(title: str) -> str:
+    """An Order's title inside a line of the Kernel's, on another screen."""
+    return _said(brief(title, TITLE_CHARS))
 
 
 def in_a_list(item) -> tuple[int, str, str, str, str]:
@@ -282,12 +297,12 @@ def _items_printed(items: list[dict], decided: list[dict], held_up: str) -> list
         n, asked = i["number"], i["kind"] == "question"
         parts.append([Line(f"[Item {n}] {i['title'].words}"), *i["below"]])
         if i["triage"]:
-            parts[-1] += [Line(""), Line("What the triage agent, which gives a first opinion, says:"), Line(i["triage"], True)]
+            parts[-1] += [Line(""), Line("SIA's first opinion (triage):"), Line(i["triage"], True)]
         if n and not held_up:
             parts[-1].append(Line(f'Answer: sia answer {n} "your answer"' if asked else
                                   f'Accept: sia accept {n} ["note"]; reject: sia reject {n} "reason"'))
     if decided:
-        parts.append([Line(f"Decided directly by the triage agent (the latest {len(decided)}; if you disagree, change it: "
+        parts.append([Line(f"SIA decided these without asking you (the latest {len(decided)}; if you disagree, change one: "
                            'sia overrule <number> "reason"):'),
                       *(Line(f"[triage {r['number']}] {r['order'] + ' ' if r['order'] else ''}{r['decision']}: {r['about']}"
                              + (f" (Run {r['run']}; {r['rule']})" if r["run"] else "")) for r in decided)])
@@ -310,7 +325,7 @@ def _past_screen_printed(past: list[dict], total: int) -> list[list[Line]]:
         return []
     lines = [Line(f"Orders the keeper approved past word screen hits (keeper.screen agent; {total} in all, the latest "
                   "10). It judged each hit below a mention, not a request. If one was a request, "
-                  + keeper.UNDO["approve"].removeprefix("If you disagree: "))]
+                  + keeper.UNDO["approve"].removeprefix("If you disagree: ").format(n="<number>"))]
     for e in past:
         lines += [Line(f"{e['order']} {e['title']} (round {e['round']}):"), *(Line(f"  {h['kind']}: {h['text']}") for h in e["hits"])]
     return [lines]
@@ -322,18 +337,18 @@ def matter(x: dict, here: Home = Home()) -> list[Line]:
     if x["key"].startswith("order:") and (m := _HANDED_ORDER.fullmatch(words)):
         n, name, why = m.groups()
         changes_kernel = not by_keeper and bool(_CHANGES_KERNEL.search(why))
-        judge = "Why you are asked: The keeper, an agent that judges Orders for SIA,"
+        judge = "Why you are asked: The keeper, which judges Orders for SIA,"
         return [Line(f"Approve this Order? {_named(f'#{n}', name)}"),
                 *([Line(f"{judge} leaves this one to you. Its reason:"), *theirs(why)] if by_keeper else
                   [Line(f"{judge} did not decide this one. {_reason(why)}")]),
                 Line(f"If you accept (sia approve {n}): the Order's text is fixed as it is then, and SIA works on it when its turn comes."
                      + (f" {here.kernel_change}" if changes_kernel else "")),
-                Line("If you reject (close it on GitHub): nothing is built."),
+                Line(f"If you reject (sia order drop {n}): nothing is built."),
                 Line(f"The Order's text is not here. Read #{n} on GitHub before you decide.")]
     return [Line(f"Please look at this: {_said(_start(words))}"),
             Line("Why you are asked: " + (
-                "The keeper, an agent that does SIA's routine checks, wants you to see this. The Kernel did not check what it says."
-                if by_keeper else "The Kernel hands this to you. It can repeat what an agent said.")), *theirs(words)]
+                "The keeper, which does SIA's routine checks, wants you to see this. The Kernel did not check what it says."
+                if by_keeper else "The Kernel hands this to you. It can repeat what AI wrote.")), *theirs(words)]
 
 
 # ====================================================================== one item
@@ -357,13 +372,13 @@ def _proposed(item: dict, run: dict | None, here: Home) -> Shown:
     changes_kernel = draft is not None and bool(order_drafts.kernel_order(draft))
     return Shown(
         f"Approve this Order{' to change the Kernel' if changes_kernel else ''}? {_named(line[1], _whole_title(line[2], draft))}",
-        " ".join([f"SIA's picking agent, which proposes what SIA does next, proposed this Order in {_run_name(item)}.", _reason(why, draft),
-                  "The keeper, an agent that judges Orders for SIA, may approve or close it before you answer." if item["number"] in here.keeper_may
-                  else "Only a person can approve this one.", *(["The picking agent's own note is at the end."] if note else [])]),
+        " ".join([f"SIA chose this as its next work in {_run_name(item)}.", _reason(why, draft),
+                  "The keeper, which judges Orders for SIA, may approve or close it before you answer." if item["number"] in here.keeper_may
+                  else "Only a person can approve this one.", *(["SIA's note on that round is at the end."] if note else [])]),
         (f"If you accept: {here.first}{FIXED}{f' {here.kernel_change}' if changes_kernel else ''}",
-         f"If you reject: {here.first}the Order is closed and nothing is built. The picking agent reads your reason."),
+         f"If you reject: {here.first}the Order is closed and nothing is built. SIA reads your reason when it next looks for work."),
         [Line(f"The whole Order. {BY_AGENT}"), *theirs(body),
-         *([Line(""), Line("The picking agent's own note on that round:"), *theirs(note)] if note else [])])
+         *([Line(""), Line("SIA's note on that round:"), *theirs(note)] if note else [])])
 
 
 def _follow_up(item: dict, run: dict | None, here: Home) -> Shown:
@@ -371,9 +386,9 @@ def _follow_up(item: dict, run: dict | None, here: Home) -> Shown:
     head, _, order = content.partition("\n\nThe Order, with its whole text:\n\n") if item.get("shows_orders") else ("", "", "")
     return Shown(
         f"Approve this follow-up Order? {_order_line(order.partition(chr(10))[0], item)}",
-        " ".join([f"The reviewer in {name} suggests doing this follow-up Order. It starts only after a yes.", *_kernels_note(head, item)]),
+        " ".join([f"The review in {name} suggests this follow-up Order. It starts only after a yes.", *_kernels_note(head, item)]),
         (f"If you accept: {FIXED}",
-         f"If you reject: the Order stays open and nobody works on it. The agents of {name} read your reason.", f"After that: {here.goes_on(name)}"),
+         f"If you reject: the Order stays open and nobody works on it. Your reason goes to {name}.", f"After that: {here.goes_on(name)}"),
         _with_orders(item))
 
 
@@ -386,7 +401,7 @@ def _split(item: dict, run: dict | None, here: Home) -> Shown:
         + ", ".join(_order_line(x, item) for x in orders),
         " ".join([f"{name} split a spec into Orders. SIA starts on none of them before a yes.", *_kernels_note(head, item)]),
         ("If you accept: the text of each Order here is fixed as it stands, and SIA works on it when its turn comes.",
-         f"If you reject: none of these Orders starts. The agents of {name} read your reason.", f"After that: {here.goes_on(name)}"),
+         f"If you reject: none of these Orders starts. Your reason goes to {name}.", f"After that: {here.goes_on(name)}"),
         _with_orders(item))
 
 
@@ -395,9 +410,9 @@ def _spec(item: dict, run: dict | None, here: Home) -> Shown:
     head, _, body = item["content"].partition("\n")
     return Shown(
         f"Approve this spec? {_order_line(head, item)}",
-        f"An agent in {name} wrote this spec, the plan that its Orders follow. The Run waits for your answer.",
-        ("If you accept: the spec's text is fixed as it stands here, and the agent works from it.",
-         "If you reject: the spec is not approved. The agent reads your reason.", f"After that: {here.goes_on(name)}"),
+        f"{name} wrote this spec, the plan that its Orders follow. It waits for your answer.",
+        (f"If you accept: the spec's text is fixed as it stands here, and {name} works from it.",
+         f"If you reject: the spec is not approved. Your reason goes to {name}.", f"After that: {here.goes_on(name)}"),
         [Line(f"The whole spec. {BY_AGENT}"), *theirs(body.strip("\n"))])
 
 
@@ -405,14 +420,14 @@ def _change(item: dict, run: dict | None, here: Home) -> Shown:
     content, name = item["content"], _run_name(item)
     reason, _, after = content.partition(_CHANGED_TO)
     # The agent wrote both parts. When its words hold the line between them, the Kernel does not guess which one is real.
-    full = ([Line(f"Why the agent wants the change. {BY_AGENT}"), *theirs(reason.partition(" reason: ")[2] or reason), Line(""),
+    full = ([Line(f"Why the text should change. {BY_AGENT}"), *theirs(reason.partition(" reason: ")[2] or reason), Line(""),
              Line("The whole Order after the change:"), *theirs(after)] if content.count(_CHANGED_TO) == 1 else
-            [Line(f"The agent's reason, then the whole Order after the change. {BY_AGENT}"), *theirs(content)])
+            [Line(f"The reason, then the whole Order after the change. {BY_AGENT}"), *theirs(content)])
     return Shown(
         f"Change this approved Order? {_named(_number(item), _worked_on(run))}",
-        f"{name} is working on this Order and an agent in it wants to change the Order's text. An approved Order changes only after a yes.",
+        f"{name} is working on this Order and asks to change its text. An approved Order changes only after a yes.",
         ("If you accept: the new text replaces the old one, with your note if you add one, and the work is reviewed against it.",
-         "If you reject: the Order stays as it was. The agent reads your reason.", f"After that: {here.goes_on(name)}"), full)
+         f"If you reject: the Order stays as it was. Your reason goes to {name}.", f"After that: {here.goes_on(name)}"), full)
 
 
 def _already_done(item: dict, run: dict | None, here: Home) -> Shown:
@@ -420,11 +435,11 @@ def _already_done(item: dict, run: dict | None, here: Home) -> Shown:
     issue, by = (re.findall(r"#\d+", content.partition("\n")[0]) + ["", ""])[:2]
     return Shown(
         f"Close this Order as already done? {_named(issue, item.get('title') or '')}",
-        f"SIA's picking agent said in {_run_name(item)} that {by} already did this. The Kernel's records do not speak against it, "
+        f"When SIA looked for its next work in {_run_name(item)}, it judged that {by} already did this. The Kernel's records do not speak against it, "
         "but the Kernel left the closing to you.",
         (f"If you accept: {here.first}the Kernel checks its records again. If they still allow it, it closes {issue} as not planned, "
          f"with a note that {by} did it.",
-         f"If you reject: {here.first}{issue} stays open, and the picking agent does not raise it again."),
+         f"If you reject: {here.first}{issue} stays open, and SIA does not raise it again."),
         [Line("What the Kernel recorded:"), *_own(content)])
 
 
@@ -458,14 +473,14 @@ def _question(item: dict, run: dict | None, here: Home) -> Shown:
         asks, why = _PICKING_ASKS.get(ask.get("kind"), ("Answer this question?", "asks you this."))
         return Shown(
             f"{asks} {_said(_start(ask.get('id') or words))}",
-            f"SIA's picking agent, which proposes what SIA does next, {why} It asked in {name}.",
-            (f"If you answer: {here.first}the picking agent reads your words in its next round. The answer alone starts no work.",
+            f"SIA looked for its next work in {name} and {why}",
+            (f"If you answer: {here.first}SIA reads your words when it next looks for work. The answer alone starts no work.",
              "Until you answer: SIA goes on with other work, and this matter stays as it is."), full)
     about = " ".join(x for x in (_asked_about(item, run), _said(_worked_on(run))) if x)
     return Shown(
         f"Answer this question{f' about {about}' if about else ''}? {_said(_start(words))}",
-        f"An agent in {name} cannot go on without your answer.",
-        ("If you answer: the agent reads your words and works on with them.",
+        f"{name} cannot go on without your answer.",
+        (f"If you answer: {name} goes on with your words.",
          f"Until you answer: {name} waits. Waiting uses no time and no plan usage.", f"After that: {here.goes_on(name)}"), full)
 
 

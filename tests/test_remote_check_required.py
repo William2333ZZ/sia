@@ -56,7 +56,7 @@ class Projects(ProjectCase):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertIn("app.txt", self.files_on_main())
         self.assertIn("- Remote check linux: 过, tree ", self.body(a))
-        self.assertIn("Remote check linux: latest", self.home.sia("status").stdout)
+        self.assertIn("Remote check linux: latest", self.home.sia("status", "--all").stdout)
         self.assertEqual(self.far.leftovers(), [])
 
     def test_not_passed_goes_back_is_fixed_reviewed_and_merged(self):
@@ -76,7 +76,7 @@ class Projects(ProjectCase):
         a = self.go()
         self.assertEqual(a["status"], "failed")
         self.assertIn("Remote check linux failed", a["reason"])
-        self.assertIn("handed back to the implementer 2 times", a["reason"])
+        self.assertIn("sent back to Implement 2 times", a["reason"])
         self.assertNotIn("app.txt", self.files_on_main())
 
     def test_unreachable_waits_and_can_be_resumed(self):
@@ -127,7 +127,7 @@ $G update-ref refs/heads/main $c"""])
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(self.results(), [])
         self.assertNotIn("Remote check", self.body(a))
-        self.assertIn("names a project in required_for that is not registered: back", self.home.sia("status").stdout)
+        self.assertIn("names a project in required_for that is not registered: back", self.home.sia("status", "--all").stdout)
 
 
 class Remembered(unittest.TestCase):

@@ -77,7 +77,7 @@ class ResumedSessionsAreChargedOnce(Case):
         text = attempt_text(a)
         # Dollar figures stay in the internal record for reference; the report for people speaks of plan usage (#38).
         self.assertNotIn("$", text)
-        self.assertIn("1. implementer: done, took", text)
+        self.assertIn("1. Implement: done, took", text)
         self.assertNotIn(OLD_COST_NOTE, text)
         # This version's cost in the version list is the new method's figure too.
         installed = self.home.events("version_installed")
@@ -164,7 +164,7 @@ class OldHomesKeepWorking(Case):
 
     def test_status_reads_old_attempts_and_says_the_cost_is_high(self):
         self.make_old()
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertEqual(r.returncode, 0, r.stderr)
         # An old home still reads; the dollar figure (high, from the old method) stays in the internal record and is no longer shown to people (#38).
         self.assertIn("## Run 1 (a-0001)", r.stdout)
@@ -178,7 +178,7 @@ class OldHomesKeepWorking(Case):
         old, new = self.home.attempts()[:2]
         self.assertEqual(old["spent_usd"], "9.99")
         self.assertEqual(new["cost_basis"], "per_call")
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertNotIn(OLD_COST_NOTE, status)  # dollars are no longer shown, so the old method's note is not needed either (#38)
         self.assertIn("## Run 2 (a-0002)", status)
 

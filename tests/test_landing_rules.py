@@ -60,7 +60,7 @@ class FollowUpsWaitForTheirSource(Case):
         self.home.sia("approve", "2")
         a1 = self.home.attempts()[0]
         if a1["status"] == "running" or a1.get("phase") != "done":
-            self.assertIn("#2 (waits for Run 1)", self.home.sia("status").stdout)
+            self.assertIn("#2 (waits for Run 1)", self.home.sia("status", "--all").stdout)
         out, err = p.communicate(timeout=300)
         self.assertNotIn("Traceback", out + err)
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
@@ -131,7 +131,7 @@ class FollowUpsApprovedByAccept(Case):
         rec = desks.Items(k.kernel_dir).get(n)
         self.assertNotIn("source", rec)
         self.assertEqual(order_queue.source_state(k, n, rec)[0], "waiting")
-        self.assertIn(f"#{n} (waits for Run {a['number']})", self.home.sia("status").stdout)
+        self.assertIn(f"#{n} (waits for Run {a['number']})", self.home.sia("status", "--all").stdout)
         # Approved by the decision maker after that Run failed: done knowingly, so the approval is not withdrawn.
         k.runs.end_segment(a, runs.Finished.failed("test"))
         time.sleep(1.1)
@@ -168,7 +168,7 @@ class KernelFilesAreHandedBack(Case):
         self.serve()
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
-        self.assertIn("handed back to the implementer once already, and it still touched them", a["reason"])
+        self.assertIn("sent back to Implement once already, and it still touched them", a["reason"])
 
 
 # ====================================================================== both sides see the decision maker's answers
@@ -218,9 +218,9 @@ class ClosedIssuesLeaveTheQueue(Case):
         n = self.approve(1)[0]
         extra = self.home.file_and_approve(title="closed by hand")
         self.home.gh.close(extra, "the decision maker closed it by hand")
-        self.assertIn(f"#{extra}", self.home.sia("status").stdout)
+        self.assertIn(f"#{extra}", self.home.sia("status", "--all").stdout)
         self.serve()
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertNotIn(f"#{extra}", status.split("\n\n")[1] if "\n\n" in status else status)
         self.assertTrue(any(e["issue"] == extra for e in self.home.events("approval_cleared")))
         self.assertEqual([a["item"]["number"] for a in self.home.attempts()], [n])

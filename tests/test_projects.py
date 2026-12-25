@@ -87,7 +87,7 @@ class DefaultOff(Case):
         self.assertNotIn("project", a)
         self.assertNotIn("kind", a)
         self.assertFalse((self.home.kernel / "state" / "projects").exists())
-        self.assertNotIn("Outside projects", self.home.sia("status").stdout)
+        self.assertNotIn("Outside projects", self.home.sia("status", "--all").stdout)
         self.assertNotIn("project", workflow_host.orchestrator_input(a))
 
     def test_orchestrator_input_of_a_project_run_has_the_fixed_shape(self):
@@ -132,7 +132,7 @@ class Registry(Case):
         self.serve()
         self.assertEqual(self.home.attempts(), [])
         self.assertIn("Approved Orders that point to unregistered projects are not dispatched: #1 (points to "
-                      "nobody)", self.home.sia("status").stdout)
+                      "nobody)", self.home.sia("status", "--all").stdout)
 
 
 class Delivered(Case):
@@ -168,7 +168,7 @@ class Delivered(Case):
         self.assertIn("Check command `sh -c 'test -f app.txt'`", prs[0]["body"])
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         self.assertFalse(any(e["event"].startswith("self_check") for e in self.home.events()))
-        self.assertIn("Belongs to an external project: front (someone/sia-front)", self.home.sia("status").stdout)
+        self.assertIn("Belongs to an external project: front (someone/sia-front)", self.home.sia("status", "--all").stdout)
 
     def test_with_merge_projects_false_the_pull_request_waits_for_a_person(self):
         from kernel import gates, supervisor
@@ -253,7 +253,7 @@ class HandedBack(Case):
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
         self.assertIn("changed files under .github/", a["reason"])
-        self.assertIn("handed back to the implementer once already", a["reason"])
+        self.assertIn("sent back to Implement once already", a["reason"])
         self.assertTrue(self.home.events("project_shape_handed_back"))
         self.assertEqual(sorted(self.files_on_main()), ["README.md"])
 
@@ -760,7 +760,7 @@ class Robust(Case):
 
     def test_a_run_killed_while_waiting_for_the_landing_lock_can_be_resumed(self):
         self.kill_while_waiting_to_land()
-        self.home.sia("status")
+        self.home.sia("status", "--all")
         self.assert_resumes()
 
     def test_a_run_killed_between_review_and_landing_can_be_resumed(self):
@@ -769,7 +769,7 @@ class Robust(Case):
         # The work segment just finished and waiting for the lock has not started: the record says "succeeded".
         a["status"] = "succeeded"
         f.write_text(json.dumps(a, ensure_ascii=False))
-        self.home.sia("status")
+        self.home.sia("status", "--all")
         self.assert_resumes()
 
     # ---- round 2, 4: a registered branch that does not exist is not an empty repo

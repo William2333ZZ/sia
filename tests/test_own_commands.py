@@ -79,7 +79,7 @@ class OwnCommandsCase(unittest.TestCase):
         return [e for e in self.home.events() if e["event"] == "own_command"]
 
     def assert_kernel_commands_still_work(self) -> None:
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("No Runs yet", r.stdout)
         r = self.home.sia("--help")

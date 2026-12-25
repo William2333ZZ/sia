@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -57,7 +58,14 @@ def sentence_around(text: str, start: int, end: int, limit: int = 160) -> str:
     return s
 
 
-ROLE_PLAIN = {"implementer": "implementer", "reviewer": "reviewer", "triage": "triage agent", "keeper": "keeper"}
+STATIONS = {"implementer": "implement", "reviewer": "review", "core-review": "core review"}  # where a call in a role works
+
+
+def station(a: dict, call: dict) -> str:
+    """The station where a call of this Run works, as a person reads it: its Line's own name for it, else the usual one."""
+    name = call.get("station") or ("pick" if "picking" in a else STATIONS.get(call["role"], call["role"]))
+    return name[:1].upper() + name[1:]
+
 
 OUTCOME_PLAIN = {
     "ok": "done",
@@ -72,6 +80,11 @@ OUTCOME_PLAIN = {
 
 def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def exactly_now() -> str:
+    """For two words of a person that may fall within one second: the later one counts."""
+    return datetime.now().astimezone().isoformat()
 
 
 def usd(amount) -> str:
@@ -122,10 +135,14 @@ def brief(text: str, limit: int = 200) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+def events_file(kernel_dir: Path) -> Path:
+    return kernel_dir / "records" / "events.jsonl"
+
+
 class Record:
     def __init__(self, kernel_dir: Path) -> None:
         self.dir = kernel_dir / "records"
-        self.events_file = self.dir / "events.jsonl"
+        self.events_file = events_file(kernel_dir)
         self.summary_file = self.dir / "summary.md"
 
     def event(self, kind: str, attempt: str | None = None, **details) -> None:
@@ -143,12 +160,74 @@ class Record:
         filelock.replace_text(self.summary_file, summary_text(attempts))
 
 
+class Follower:
+    """What the events say about one matter, kept up to date: the whole log is read once, then only what was added.
+    A subclass names the KINDS of events it goes by and takes them one by one."""
+
+    KINDS: tuple[str, ...] = ()
+
+    def __init__(self, file: Path) -> None:
+        self.file, self._lock = file, threading.Lock()  # projects' queues are read on threads of their own
+        self._marks = tuple(f'"{kind}"'.encode() for kind in self.KINDS)
+        self.changes = 0  # another number than before once there is something new to know
+        self._start_over()
+
+    def _start_over(self) -> None:
+        self._end, self._last = 0, b""  # where the last whole line ends, and that line
+        self.changes += 1
+        self.forget()
+
+    def forget(self) -> None:
+        """Know nothing: no event was taken yet, or another log is in this one's place."""
+        raise NotImplementedError
+
+    def take(self, e: dict) -> None:
+        raise NotImplementedError
+
+    def read(self):
+        """Take the events that were added since the last time. A line still being written waits for the next."""
+        with self._lock:
+            try:
+                with open(self.file, "rb") as f:
+                    f.seek(self._end - len(self._last))
+                    data = f.read()
+                    if not data.startswith(self._last):  # not the log read so far: a home was restored
+                        self._start_over()
+                        f.seek(0)
+                        data = f.read()
+            except FileNotFoundError:
+                self._start_over()
+                return self
+            start, end = len(self._last), data.rfind(b"\n") + 1
+            if end > start:
+                self._end += end - start
+                self._last = data[data.rfind(b"\n", 0, end - 1) + 1:end]
+            for line in data[start:end].split(b"\n"):
+                if any(mark in line for mark in self._marks):
+                    try:
+                        e = json.loads(line.decode(errors="replace"))
+                    except ValueError:
+                        continue
+                    if isinstance(e, dict) and e.get("event") in self.KINDS:
+                        self.changes += 1
+                        self.take(e)
+            return self
+
+
+def follow(k, what: type[Follower]):
+    """This process's `what`, up to the last event. Everyone who asks gets the same one: read it, do not change it."""
+    followed = k.__dict__.setdefault("followed", {})
+    if what not in followed:
+        followed.setdefault(what, what(events_file(k.kernel_dir)))
+    return followed[what].read()
+
+
 def summary_text(attempts: list[dict]) -> str:
     from kernel import runs
     calls = sum(len(a["calls"]) for a in attempts)
     seconds = sum(float(a.get("active_seconds") or 0) for a in attempts)
     parts = ["# SIA delivery record: plain summary", "",
-             f"{len(attempts)} Runs in all, {calls} agent calls in all, {duration(seconds)} of real running time. "
+             f"{len(attempts)} Runs in all, {calls} calls of a program, {duration(seconds)} of real running time. "
              "Every event is in events.jsonl in the same folder.", ""]
     running = [a for a in attempts if runs.is_running(a)]
     if len(running) > 1:  # several Runs at once (ADR-0016)
@@ -239,17 +318,17 @@ def attempt_text(a: dict) -> str:
         lines += usage_lines(a)
         counted = [c["pstack_reads"] for c in a["calls"] if isinstance(c.get("pstack_reads"), int)]
         if counted:  # calls of programs whose tool calls the Kernel reads (agents.claude_tool_calls_under)
-            lines.append(f"- agent tool calls that named a pstack file: {sum(counted)}")
+            lines.append(f"- Tool calls that named a pstack file: {sum(counted)}")
         closed = [c["pstack_unreadable"] for c in a["calls"] if c.get("pstack_unreadable")]
         if closed:
-            lines.append(f"- WARNING: agent calls that could not be shown to read the pstack guide they were told to: "
+            lines.append(f"- WARNING: calls that could not be shown to read the pstack guide they were told to: "
                          f"{len(closed)} ({closed[-1]})")
-        lines.append(f"- Agents were called {len(a['calls'])} times:")
+        lines.append(f"- A program was called {len(a['calls'])} times, at these stations:")
         by_program = program_usage(a)
         for i, c in enumerate(a["calls"], 1):
             program = c.get("program", "")
             named = program and (len(by_program) > 1 or not supply.program(program).dollars)  # with only Claude, not written, as before
-            who = ROLE_PLAIN.get(c["role"], c["role"]) + (f" ({supply.program(program).plain})" if named else "")
+            who = station(a, c) + (f" ({supply.program(program).plain})" if named else "")
             spent = f"took {duration(c['seconds'])}"
             tokens = plan_usage.call_tokens(c)
             if tokens:
@@ -257,7 +336,7 @@ def attempt_text(a: dict) -> str:
             lines.append(f"  {i}. {who}: {OUTCOME_PLAIN[c['outcome']]}, {spent}"
                          + (f", model {c['model']}" if c.get("model") else ""))
     else:
-        lines.append("- No agent has been called yet.")
+        lines.append("- No program has been called yet.")
     lines.append(f"- Workspace kept at: {a['workspace']}")
     if a.get("log_dir"):
         lines.append(f"- Process log (each run's full output, tool calls included) at: {a['log_dir']}")

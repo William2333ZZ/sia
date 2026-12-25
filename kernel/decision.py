@@ -130,6 +130,11 @@ class FakeDecisionMaker(_Channel):
         raise ConfigError("The fake decision maker is in use. It answers on the spot: there is no inbox item to answer.")
 
 
+# {an inbox file: (which writing of it, its open items as JSON)}. An inbox keeps every item it ever had, and the
+# dispatcher asks for the open ones several times a second.
+_open: dict[Path, tuple] = {}
+
+
 class CommandLineDecisionMaker(_Channel):
     """The real decision maker: inbox items live in kernel/channel/inbox.json (only the Kernel writes it); the decision maker answers with `sia` commands."""
 
@@ -212,8 +217,10 @@ class CommandLineDecisionMaker(_Channel):
         return next((i for i in self._load()["items"] if i["key"] == key), None)
 
     def open_items(self, attempt: str | None = None) -> list[dict]:
-        return [i for i in self._load()["items"]
-                if i["status"] == "open" and (attempt is None or i.get("attempt") == attempt)]
+        at = filelock.stamp(self.file)
+        if at is None or _open.get(self.file, (None,))[0] != at:
+            _open[self.file] = at, json.dumps([i for i in self._load()["items"] if i["status"] == "open"])
+        return [i for i in json.loads(_open[self.file][1]) if attempt is None or i.get("attempt") == attempt]
 
     def copies(self, item: dict) -> list[dict]:
         """The open items that ask the decision maker the same as this one, itself included."""
@@ -315,8 +322,8 @@ def from_config(raw: dict, kernel_dir: Path) -> DecisionMaker:
                               "Write one tier for each of two kinds: {\"labels\": tier, \"questions\": tier} "
                               "(labels: approve follow-up Orders or not; questions: questions in the middle of a Run; "
                               "follow-up Orders of outside projects get their own \"projects\": tier, off when not written). "
-                              "A tier is \"off\" (no triage agent), \"shadow\" (it only advises; you decide) or "
-                              "\"on\" (its decision takes effect, except escalations).")
+                              "A tier is \"off\" (SIA gives no first opinion), \"shadow\" (it says what it would "
+                              "decide; you decide) or \"on\" (it decides by itself, except what always goes to you).")
         return CommandLineDecisionMaker(kernel_dir)
     if kind == "fake":
         return FakeDecisionMaker(spec, kernel_dir)

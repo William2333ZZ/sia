@@ -144,8 +144,8 @@ class IndependentItems(Case):
         self.approve(2)
         proc = self.home.background("serve", "--until-idle")
         self.addCleanup(proc.kill)
-        self.home.wait_for(lambda: "2 Runs are in progress at once" in self.home.sia("status").stdout)
-        text = self.home.sia("status").stdout
+        self.home.wait_for(lambda: "2 Runs are in progress at once" in self.home.sia("status", "--all").stdout)
+        text = self.home.sia("status", "--all").stdout
         self.assertIn("Run 1 (working)", text)
         self.assertIn("- Reached: working", text)
         proc.wait(timeout=300)
@@ -238,7 +238,7 @@ class MovedOthersLines(Case):
         self.serve()
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
         self.assertEqual((by_item[1]["status"], by_item[2]["status"]), ("succeeded", "failed"))
-        self.assertIn("the reviewer did not confirm", by_item[2]["reason"])
+        self.assertIn("Review did not confirm it", by_item[2]["reason"])
         self.assertEqual(self.home.running_files()["sia/shared.py"], "A = 1\nB = 1\n")
         self.assertFalse(self.home.events("overwrite_accepted"))
 
@@ -296,7 +296,7 @@ class MergedChecksFail(Case):
         self.assertEqual(len(mine), 1)
         self.assertEqual(sorted(p["state"] for p in prs), ["merged", "merged"])
         comments = "\n".join(mine[0]["comments"])
-        for words in ("The reviewer's verdict: pass", "Handed back to the implementer for rework (hand-back 1)", "The candidate was updated", "Self-change check: passed"):
+        for words in ("The Review station passed it (code-review)", "Sent back to the Implement station (time 1)", "The candidate was updated", "Self-change check: passed"):
             self.assertIn(words, comments)
         self.assertIn(f"#{by_item[2]['item']['number']}", mine[0]["body"])
 
@@ -314,7 +314,7 @@ class WaitingDoesNotBlockOthers(Case):
         self.home.wait_for(lambda: "[Item 1]" in self.home.sia("inbox").stdout)
         inbox = self.home.sia("inbox").stdout
         asker = next(a for a in self.home.attempts() if a["item"]["number"] == 1)
-        self.assertIn(f"An agent in Run {asker['number']} ", inbox)
+        self.assertIn(f"Run {asker['number']} cannot go on without your answer.", inbox)
         other = next(a for a in self.home.attempts() if a["item"]["number"] == 2)
         self.assertEqual(other["status"], "running")  # one waits, the other goes on
         r = self.home.sia("answer", "1", "No need")
@@ -435,7 +435,7 @@ class LaunchedSeedAndOldHomes(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.home.store().current(), 2)
 
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertEqual(r.returncode, 0)
         self.assertIn("## Run 1 (a-0001)", r.stdout)
         self.home.setup({n: impl_writes({f"sia/new{n}.py": "NEW = 1\n"}, sleep=1) for n in (2, 3)},

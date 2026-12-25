@@ -9,15 +9,18 @@ from __future__ import annotations
 
 from kernel import decision, desks, runs, triage, workflow_host
 from kernel.limits import ConfigError
+from kernel.records import exactly_now
 
 
 READY = "ready-for-agent"
 FAILED_LABEL = "sia-failed"
+TAKEN_BACK = "taken back"  # the memo of a yes that came to nothing (desks.TakenBack); other memos hold a sentence
 TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfix")
 
 
-def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, note: str = "", by: str = "决定方",
-                     expect: str | None = None, screened: str | None = None) -> None:
+def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, note: str = "",
+                     by: tuple[str, ...] = desks.BY_PERSON,
+                     expect: str | None = None, screened: str | None = None, said: str | None = None) -> None:
     """The decision maker has approved: lock the current text, record it as approved, label it ready-for-agent.
     A note written with the approval goes first into a last section of the body, "the note from the approval", and
     then the body is locked: the implementer and the reviewer read only the locked body, never the Order's comments
@@ -26,12 +29,16 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
     given it is checked: if what is fetched now is not that copy, raise ItemChanged and lock nothing. What is locked
     is always the copy that was screened.
     screened: the same kind of fingerprint, for the copy the inbox item showed or the triage agent read; also allowed
-    on an Order with a project label (a changed label locks nothing either)."""
+    on an Order with a project label (a changed label locks nothing either).
+    said: when the person said this yes; None when it is not their own. On an Order they took back, only a yes they
+    gave since counts: with any other raise TakenBack and lock nothing."""
     k, gh = desk.k, desk.gh
     issue = gh.get_issue(n)
     why_not = desk.why_not_writable() or desks.wrong_queue(desk, issue)
     if why_not:
         raise ConfigError(f"{desk.show(n)} not approved: {why_not}.")
+    if not desk.items.takes_yes(n, said):
+        raise desks.TakenBack(desks.taken_back(desk, n))
     if expect is not None:
         from kernel import keeper
         if issue is None or keeper.item_digest(issue) != expect or keeper.project_labels(issue):
@@ -39,7 +46,7 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
     if screened is not None and issue is not None:
         from kernel import keeper
         # A try that was cut off may have written the approval's own note into the body already: that is no change.
-        without_note = {**issue, "body": issue["body"].removesuffix(desks.with_note("", note, by))}
+        without_note = {**issue, "body": desks.without_note(issue["body"], note, by)}
         if screened not in (keeper.item_digest(issue), keeper.item_digest(without_note)):
             raise desks.ItemChanged(f"The title, body or project label of {desk.show(n)} changed after its approval was asked for. The Kernel did not lock it")
     if issue is None:
@@ -47,8 +54,9 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
     body = desks.with_note(issue["body"], note, by)
     if body != issue["body"]:
         gh.edit_body(n, body)
-    version = desk.items.lock(n, issue["title"], body, why, desk.project_of(issue.get("labels")))
-    desk.items.set_approved(n, True)
+    version = desk.items.approve(n, issue["title"], body, why, desk.project_of(issue.get("labels")), said)
+    if version is None:  # taken back since the look above
+        raise desks.TakenBack(desks.taken_back(desk, n))
     k.record.event("item_locked", attempt, **desk.ref(n), version=version, reason=why)
     workflow_host.warn_kernel_reach(desk, attempt, n, body, "locking", issue.get("labels"))
     desks.put(desk, attempt, "add_label", n, label=READY)
@@ -72,9 +80,38 @@ def order_problem(desk: desks.Desk, n: int, issue: dict | None) -> str:
         return (f"{desk.show(n)} does not exist, or was not opened by a trusted account"
                 " (only the repository owner and the accounts in the Kernel config's github.trusted_authors count, ADR-0036).")
     if issue["state"] != "open":
-        return f"{desk.show(n)} is closed. Reopen it on GitHub first."
+        return (f"{desk.show(n)} is done and closed. To change it, open a new Order." if done(desk, n, issue) else
+                f"{desk.show(n)} is closed. `sia order back {desk.show(n).lstrip('#')}` opens it again.")
     why = desks.wrong_queue(desk, issue)
     return f"{desk.show(n)}: {why}." if why else ""
+
+
+def done(desk: desks.Desk, n: int, issue: dict) -> bool:
+    """Whether SIA did this closed Order, which its last Run says. "Completed" alone does not: Kernels from before
+    `sia order` closed the Orders that were turned down that way too, and so may the person."""
+    last = last_run(desk, n)
+    return issue.get("state_reason") == "completed" and last is not None and runs.is_succeeded(last)
+
+
+def last_run(desk: desks.Desk, n: int) -> dict | None:
+    """The last Run on Order n; None when there was none."""
+    return next((a for a in reversed(desk.k.runs.all()) if desks.where(a) == (desk.name, n)), None)
+
+
+def run_on(desk: desks.Desk, n: int) -> dict | None:
+    """The Run that has not ended on Order n; None when there is none."""
+    return next((a for a in reversed(desk.k.runs.all()) if desks.where(a) == (desk.name, n) and runs.unfinished(a)), None)
+
+
+def _run_in_the_way(desk: desks.Desk, n: int, note: str) -> str:
+    """Why approving Order n again does nothing for the Run on it; "" when no Run is in the way."""
+    held = desk.items.held(n)
+    a = run_on(desk, n) if held or note else None
+    if a is None:
+        return ""
+    return (f"you hold {desk.show(n)}, and Run {a['number']} on it is kept part-way. `sia resume {a['number']}` goes on with it."
+            if held else
+            f"Run {a['number']} works on {desk.show(n)} already, from the text as you approved it, so a note would not reach it.")
 
 
 def why_not_approvable(desk: desks.Desk, n: int, issue: dict | None) -> str:
@@ -85,23 +122,31 @@ def why_not_approvable(desk: desks.Desk, n: int, issue: dict | None) -> str:
     return f"{desk.show(n)}: {why}." if why else ""
 
 
-def approve(k, numbers: list) -> tuple[bool, str]:
-    """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like my-app#3."""
+def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
+    """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like my-app#3.
+    note: becomes part of the locked text of each. Returns whether all are approved, and what to say. One that the
+    person took back while this works is left out, because that word came later."""
+    said = exactly_now()  # before the first look at GitHub, which can take long
     chosen = []
     for text in numbers:
         name, n = desks.parse(text)
         desk = desks.named(k, name)
         issue = desk.gh.get_issue(n)
-        if why_not := why_not_approvable(desk, n, issue):
+        if why_not := why_not_approvable(desk, n, issue) or _run_in_the_way(desk, n, note):
             return False, f"Not approved: {why_not}" + (
                 "" if issue else " To do what someone else asked, open an Order of your own that says it clearly, and approve that one.")
         chosen.append((desk, n, issue))
-    lines = []
+    ok, lines = True, []
     for desk, n, issue in chosen:
         desk.gh.remove_label(n, FAILED_LABEL)
-        approve_and_lock(desk, n, "approved by the decision maker", None)
+        try:
+            approve_and_lock(desk, n, "approved by the decision maker", None, note=note, said=said)
+        except desks.TakenBack as e:
+            ok = False
+            lines.append(f"Not approved: {e}.")
+            continue
         lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" in {desk.repo}."))
-    return True, "\n".join(lines)
+    return ok, "\n".join(lines)
 
 
 def _as_shown(desk: desks.Desk, n: int, issue: dict) -> str:
@@ -115,15 +160,17 @@ def _approve_as_shown(k, a: dict, desk: desks.Desk, orders: dict[str, int], ask,
     body or project label changed since is asked about again, as it is then, as often as it takes; the others stay approved.
     orders: {what its memos are called: its number}. ask(issues, again, changed) puts them to the decision maker, with
     `again` added to the item's key and `changed`, why they are asked about again: (approved, note). lock(n, note, again,
-    the fingerprint of what was asked about) locks one. Returns (all approved, the last note, those turned down)."""
+    the fingerprint of what was asked about) locks one. Returns (all approved, the last note, those turned down). One
+    that the person took back after their yes counts as turned down."""
     from kernel import keeper
+    back: list[int] = []
     again = changed = nth = ""  # nth goes before the name of an Order, which an agent chose: no two memos are called the same
     while True:
         issues = {n: desk.gh.get_issue(n) or {} for n in orders.values()}
         seen = {of: workflow_host.once(k, a, f"screened{nth}{of}", lambda: keeper.item_digest(issues[n])) for of, n in orders.items()}
         ok, note = ask(issues, again, changed)
         if not ok:
-            return False, note, list(orders.values())
+            return False, note, [*back, *orders.values()]
 
         def why_changed(of: str, n: int) -> str:
             try:
@@ -131,12 +178,23 @@ def _approve_as_shown(k, a: dict, desk: desks.Desk, orders: dict[str, int], ask,
             except desks.ItemChanged as e:
                 k.record.event("order_changed_after_screening", a["id"], **desk.ref(n))
                 return str(e)
+            except desks.TakenBack as e:
+                k.record.event("order_answer_left", a["id"], **desk.ref(n), approved=True, why=str(e))
+                return TAKEN_BACK
             return ""
         why = {of: workflow_host.once(k, a, f"changed{nth}{of}", lambda: why_changed(of, n)) for of, n in orders.items()}
-        orders = {of: n for of, n in orders.items() if why[of]}
+        back += [n for of, n in orders.items() if why[of] == TAKEN_BACK]
+        orders = {of: n for of, n in orders.items() if why[of] not in ("", TAKEN_BACK)}
         if not orders:
-            return True, note, []
-        again, nth, changed = again + ":changed", str(int(nth or 1) + 1), ". ".join(filter(None, why.values()))
+            return not back, note, back
+        again, nth, changed = again + ":changed", str(int(nth or 1) + 1), ". ".join(why[of] for of in orders)
+
+
+def _when_said(dm, key: str) -> str | None:
+    """When the person said yes to this inbox item; None when the triage agent did. Without an inbox they answer on the spot."""
+    if hasattr(dm, "decided_by") and dm.decided_by(key) == "triage":
+        return None
+    return (dm.item(key) or {}).get("answered_at") or exactly_now()
 
 
 def _own_project(a: dict) -> tuple[str | None, tuple[str, ...]]:
@@ -222,7 +280,8 @@ def op_submit_tickets(k, a, op):
         return ok, note
 
     def lock(n: int, note: str, again: str, seen: str) -> None:
-        approve_and_lock(desk, n, "the decision maker approved the Orders", a["id"], screened=seen)
+        approve_and_lock(desk, n, "the decision maker approved the Orders", a["id"], screened=seen,
+                         said=_when_said(dm, workflow_host.key(a, "tickets") + again))
 
     ok, note, refused = _approve_as_shown(k, a, desk, {f":{key}": n for key, n in keys.items()}, ask, lock)
     listing = ", ".join(f"#{keys[key]} {title}" for key, title, _, _ in plan if ok or keys[key] in refused)
@@ -279,8 +338,8 @@ def op_file_issue(k, a, op):
         desk.items.set_source(n, a["id"])  # not dispatched until this Run ends (is swapped in) (#100)
         warn = workflow_host.kernel_reach(workflow_host.text(op, "body")) if desk.is_sia and desk.project_of(labels) is None else ""
         if warn:
-            workflow_host.once(k, a, "reach", lambda: desks.put(desk, a["id"], "comment", n, body=f"Kernel note: {warn}. SIA's instances cannot change "
-                                                          "or read these. Decision maker, please look before you approve "
+            workflow_host.once(k, a, "reach", lambda: desks.put(desk, a["id"], "comment", n, body=f"Kernel note: {warn}. The programs that work for SIA cannot "
+                                                          "change or read these. Decision maker, please look before you approve "
                                                           "(only a note: the Kernel does not change this Order)."))
             workflow_host.warn_kernel_reach(desk, a["id"], n, workflow_host.text(op, "body"), "filing a follow-up Order", labels)
     return True, {"issue": n}, f"Filed #{n}. It waits for triage."
@@ -299,7 +358,11 @@ def op_suggest_label(k, a, op):
         raise workflow_host.OpError(f"#{n} does not exist")
     if label == READY and (why := desks.wrong_queue(desk, issue)):  # what cannot be approved is not put to the decision maker
         raise workflow_host.OpError(f"{desk.show(n)} cannot be approved: {why}")
-    workflow_host.once(k, a, "comment", lambda: desks.put(desk, a["id"], "comment", n, body=f"The reviewer's triage suggestion: {label}. {note}"))
+    if label == READY and desk.items.held(n) and workflow_host.decision_maker(k).item(workflow_host.key(a, "label")) is None:
+        # Once the person was asked, their answer decides: a yes that they gave after the hold counts.
+        raise workflow_host.OpError(f"{desk.show(n)} cannot be approved: the decision maker holds it")
+    said = f"The review in Run {a['number']} suggests the label {label}." + (f" It says, written by AI: {note}" if note else "")
+    workflow_host.once(k, a, "comment", lambda: desks.put(desk, a["id"], "comment", n, body=said))
     applied, dm_note = True, ""
     if label == READY:
         # While the first gate holds, ready-for-agent needs the decision maker's approval (or the triage agent's on its behalf, ADR-0022).
@@ -327,9 +390,9 @@ def op_suggest_label(k, a, op):
                 landscape,
                 "The facts above are the Kernel's; what the suggestion says about its source or other facts does not count."])
             escalate = changed or ("The Order to approve was not filed by this Run: a person decides" if not mine else
-                        f"The reviewer's suggestion says it changes Kernel files ({', '.join(touched[:5])}): a person decides" if touched else "")
+                        f"The suggestion says that it changes Kernel files ({', '.join(touched[:5])}): a person decides" if touched else "")
             ok, dm_note = dm.approve(
-                decision.LABEL_APPROVAL, f"{desk.show(n)}, as the reviewer suggests it:\n{triage.quoted(note)}" + (f"\nKernel note: {reach}" if reach else "")
+                decision.LABEL_APPROVAL, f"{desk.show(n)}, as the review suggests it:\n{triage.quoted(note)}" + (f"\nKernel note: {reach}" if reach else "")
                 + (f"\nAsked again: {changed}." if changed else "") + f"\n\nThe Order, with its whole text:\n\n{_as_shown(desk, n, issue)}",
                 key, shows_orders=True, attempt=a, issue=desk.issue(n), escalate=escalate,
                 screen=f"{issue.get('title', '')}\n{note}" + ("" if desk.is_sia else f"\n{issue.get('body') or ''}"),
@@ -341,9 +404,9 @@ def op_suggest_label(k, a, op):
             return ok, dm_note
 
         def lock(n: int, dm_note: str, again: str, seen: str) -> None:
-            by_triage = hasattr(dm, "decided_by") and dm.decided_by(workflow_host.key(a, "label") + again) == "triage"
-            approve_and_lock(desk, n, "the decision maker approved the triage suggestion", a["id"], note=dm_note,
-                             by="分诊 Agent（代决定方）" if by_triage else "决定方", screened=seen)
+            said = _when_said(dm, workflow_host.key(a, "label") + again)
+            approve_and_lock(desk, n, f"{'the decision maker' if said else 'SIA'} approved what the review suggested", a["id"],
+                             note=dm_note, by=desks.BY_PERSON if said else desks.BY_SIA, screened=seen, said=said)
 
         applied, dm_note, _ = _approve_as_shown(k, a, desk, {"": n}, ask, lock)
     else:
@@ -355,7 +418,7 @@ def op_suggest_label(k, a, op):
 
 def _settle_rejected(k, a: dict, n: int, key: str) -> None:
     """The Kernel carries out what the triage agent decided by itself, "reject and close" and "merge into #N" (the decision
-    maker can still overrule; reopen by hand then). Merge: append this Order's body as written to #N (if #N was locked,
+    maker can still overrule; open it again first, `sia order back`). Merge: append this Order's body as written to #N (if #N was locked,
     lock it again with the appended text), then close this one with a note."""
     dm = workflow_host.decision_maker(k)
     rec = dm.record_for(key) if hasattr(dm, "record_for") else None
@@ -365,13 +428,13 @@ def _settle_rejected(k, a: dict, n: int, key: str) -> None:
     desk = desks.of_run(k, a)
     gh = desk.gh
     if p.get("reject_kind") == "close":
-        workflow_host.once(k, a, "close", lambda: gh.close(n, ""))
+        workflow_host.once(k, a, "close", lambda: gh.close(n, "", not_planned=True))
     elif p.get("decision") == "merge":
         into = p["into"]
 
         def merge() -> bool:
             target, mine = gh.get_issue(into), gh.get_issue(n) or {}
-            body = f"{target['body']}\n\n---\nMerged from #{n} (triage agent, {p.get('rule', '')}): {mine.get('title', '')}\n\n" \
+            body = f"{target['body']}\n\n---\nMerged from #{n} (SIA decided it, {p.get('rule', '')}): {mine.get('title', '')}\n\n" \
                    f"{mine.get('body', '')}"
             gh.edit_body(into, body)
             if desk.items.get(into).get("lock"):
@@ -379,7 +442,8 @@ def _settle_rejected(k, a: dict, n: int, key: str) -> None:
                 k.record.event("item_locked", a["id"], **desk.ref(into), version=version, reason=f"merged from #{n}")
             return True
         workflow_host.once(k, a, "merge", merge)
-        workflow_host.once(k, a, "close", lambda: desks.close(desk, n, f"Merged into #{into} (the triage agent's decision).", a["id"]))
+        workflow_host.once(k, a, "close", lambda: desks.close(desk, n, f"SIA merged this Order into #{into}, for the decision maker.", a["id"],
+                                                                    not_planned=True))
         k.record.event("item_merged", a["id"], **desks.tag(a, {"issue": n, "into": into}))
 
 

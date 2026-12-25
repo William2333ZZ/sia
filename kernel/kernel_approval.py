@@ -82,7 +82,7 @@ def mode_from(raw: dict) -> tuple[str, str]:
     if isinstance(section, dict) and isinstance(value, str) and value in MODES:
         return value, ""
     return DEFAULT_MODE, (f"the Kernel config sets kernel_line's approver to {value!r}; it may only be "
-                          + " / ".join(MODES) + ". Treated as coordinator for now (the decision maker's agent must approve on purpose)")
+                          + " / ".join(MODES) + ". Treated as coordinator for now (the decision maker must approve on purpose)")
 
 
 KERNEL_META = ".sia-kernel.json"  # the label the Kernel store puts on each copy (written by kernels.install_tree); not part of the Kernel
@@ -361,13 +361,13 @@ def decide(d: Path, run: str, fp: str, mode: str, evidence: dict | None = None, 
             _append(d, {"kind": "verdict", "run": run, "fingerprint": fp, "verdict": "approve", "by": "checks",
                         "evidence": evidence, "note": "all checks passed; under the checks tier this counts as approval"})
             return Decision(True, False, "checks", note + "all checks passed; under the checks tier this counts as approval")
-        return Decision(False, True, None, note + "back to the coordinator tier, waiting for the decision maker's agent to approve: "
+        return Decision(False, True, None, note + "back to the coordinator tier, waiting for the decision maker to approve: "
                         "these checks are missing or failed: "
                         + ", ".join(f"{EVIDENCE_PLAIN[n]} ({n})" for n in lacking))
     if mode == "shadow" and not any(r.get("kind") == "shadow" and r.get("run") == run and r.get("fingerprint") == fp
                                     for r in records(d)):
         _append(d, {"kind": "shadow", "run": run, "fingerprint": fp, "would_approve": ok, "lacking": lacking})
-    return Decision(False, True, None, note + "waiting for the decision maker's agent to approve")
+    return Decision(False, True, None, note + "waiting for the decision maker to approve")
 
 
 def agreement(d: Path) -> dict:

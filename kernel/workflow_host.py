@@ -25,8 +25,8 @@ The orchestration protocol extends locked Order #12 (the Kernel checks every fie
 trusted):
   input   {"mode": "work", "request", "item": an Order or null, "history": [...]}
   output  {"next": {"role", "prompt", "step"}} | {"kernel": {"op", "step", ...}} | {"done": {"ok", "summary"}}
-Each history entry: an agent call {"step", "role", "ok", "output", "result"(.sia/result.json), "question"?,
-"answer"?}; a Kernel operation {"step", "kernel": op, "ok", "data", "output"}.
+Each history entry: an agent call {"step", "role", "ok", "output", "result"(.sia/result.json, else the JSON object that
+is its whole reply), "question"?, "answer"?}; a Kernel operation {"step", "kernel": op, "ok", "data", "output"}.
 """
 
 from __future__ import annotations
@@ -41,13 +41,14 @@ from pathlib import Path
 
 from kernel import calls, decision, desks, github_channel, launcher, line_packages, ownership, runs, sandbox_run
 from kernel.limits import ConfigError
-from kernel.records import STATUS_PLAIN, brief
+from kernel.records import STATUS_PLAIN, Follower, brief, follow
 
 
 QUESTION_FILE = "question.md"  # both in the instance area's .sia/
 RESULT_FILE = "result.json"
 
 MAX_TEXT = 200_000
+FENCED = re.compile(r"```\w*\n(.*)\n```", re.S)
 
 # ADR-0008's division of work: a skill started by a slash command goes only to this side. It lives in the Kernel, so
 # SIA cannot change it: otherwise SIA could have the implementer start code-review itself, and review would be
@@ -229,7 +230,27 @@ def _take(zone: Path, name: str) -> str | None:
     return None if data is None else data.decode("utf-8", "replace")
 
 
-def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path) -> dict:
+def _object(text: str | None) -> dict | None:
+    """The JSON object this whole text is, in a code fence or not; None for any other text. Half of a character, which
+    JSON can hold and no file can, becomes a "?"."""
+    text = (text or "").strip()
+    if fenced := FENCED.fullmatch(text):
+        text = fenced[1]
+    try:
+        found = json.loads(json.dumps(json.loads(text), ensure_ascii=False).encode("utf-8", "replace"))
+    except (ValueError, RecursionError):  # broken or very deeply nested JSON counts as not written
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _asked_for(prompt: str, reply: str) -> dict | None:
+    """The answer that a whole reply is, when it holds something the prompt names, such as "done". Anything else is no next
+    step, and a program that only ever says {"status": "working"} would go on until the Run's limits."""
+    found = _object(reply) if len(reply) <= MAX_TEXT else None
+    return found if found and found.keys() & set(re.findall(r"\w+", prompt, re.A)) else None
+
+
+def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path, prompt: str, reply: str) -> dict:
     """Read the agent's structured verdict and question; for a question, get the answer through the decision
     channel. Returns the fields to merge into history."""
     c = runs.ctx(a)
@@ -237,16 +258,18 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
     if not launcher.SESSION_ID.fullmatch(session or ""):
         session = ""  # it goes into a command line and a file name: a wrong form counts as none (a new session next)
     extra: dict = {"session": session, "state_dir": str(state_dir)}
-    raw = _take(zone, RESULT_FILE)
-    try:
-        result = json.loads(raw) if raw else None
-    except (ValueError, RecursionError):  # broken or very deeply nested JSON counts as not written
-        result = None
-    extra["result"] = result if isinstance(result, dict) else None
-    question = _take(zone, QUESTION_FILE)
-    if ending != "ok" or not (question or "").strip():
+    extra["result"] = _object(_take(zone, RESULT_FILE))
+    question = (_take(zone, QUESTION_FILE) or "").strip()
+    if ending != "ok":
         return extra
-    extra["question"] = question.strip()
+    if not question:
+        # Asked to write {"done": ...}, a program may reply with exactly that (live a-0736): that is its answer too.
+        if extra["result"] is None and (said := _asked_for(prompt, reply)):
+            extra["result"] = said
+            k.record.event("result_in_reply", a["id"], role=role, session=session)
+        return extra
+    # It goes on once it has its answer, and may judge otherwise then: what it wrote until now is no result yet.
+    extra["result"], extra["question"] = None, question
     k.record.event("question_asked", a["id"], role=role, session=session, question=brief(question, 500))
     return extra  # pending_resume fetches the answer (the decision maker may answer only later)
 
@@ -477,9 +500,8 @@ def trace(k, a: dict, n: int, key: str, what: str, ok: bool | None, note: str) -
     verdict = "" if ok is None else ("approved" if ok else "not approved")
     if who == "triage":
         p = (dm.record_for(key) or {}).get("proposal") or {}
-        text = (f"Triage agent's decision (for the decision maker) on \"{what}\": "
-                f"{p.get('decision_text', verdict)}\n"
-                f"Rules: {p.get('rule', '')}\nReason: {p.get('reason', '')}\n"
+        text = (f"SIA decided on \"{what}\" without asking the decision maker: {p.get('decision_text', verdict)}\n"
+                f"Rules: {p.get('rule', '')}\nReason, written by AI: {p.get('reason', '')}\n"
                 "(If you disagree, change it with `sia overrule`.)")
     else:
         text = (f"The decision maker's decision on \"{what}\": {verdict or 'answer'}\n"
@@ -533,28 +555,26 @@ def duplicate_of(k, a: dict) -> dict | None:
                  and o["number"] < a["number"] and runs.unfinished(o)), None)
 
 
+class Filed(Follower):
+    """Which Run filed which Order: the file_issue operations that succeeded."""
+
+    KINDS = ("kernel_op",)
+
+    def forget(self) -> None:
+        self.orders: list[tuple[str, int, str]] = []  # (queue, number, Run)
+
+    def take(self, e: dict) -> None:
+        data = e.get("data")
+        if e.get("op") != "file_issue" or not e.get("ok") or not isinstance(data, dict) or not e.get("attempt"):
+            return
+        if isinstance(data.get("issue"), int):
+            self.orders.append((desks.SIA, data["issue"], e["attempt"]))
+        queue, _, n = str(data.get("ref") or "").rpartition("#")
+        if n.isdigit():
+            self.orders.append((queue, int(n), e["attempt"]))
+
+
 def filed_by(k, name: str = desks.SIA) -> dict[int, str]:
-    """{issue number on this desk: the Run that filed it}, from the file_issue operations that succeeded in the
-    delivery record. Kernels older than #100 (and Runs that started and finished on an old Kernel) did not record the
-    source when filing follow-ups; this fills it in."""
-    out: dict[int, str] = {}
-    f = k.kernel_dir / "records" / "events.jsonl"
-    if not f.is_file():
-        return out
-    for line in f.read_text(errors="replace").splitlines():
-        if '"file_issue"' not in line:
-            continue
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        data = e.get("data") if isinstance(e, dict) else None
-        if e.get("event") != "kernel_op" or e.get("op") != "file_issue" or not e.get("ok") \
-                or not isinstance(data, dict) or not e.get("attempt"):
-            continue
-        ref = str(data.get("ref") or "")
-        if name == desks.SIA and isinstance(data.get("issue"), int):
-            out[data["issue"]] = e["attempt"]
-        elif ref.startswith(f"{name}#"):
-            out[int(ref.rsplit("#", 1)[1])] = e["attempt"]
-    return out
+    """{issue number on this desk: the Run that filed it}, from the delivery record. Kernels older than #100 (and Runs
+    that started and finished on an old Kernel) did not record the source when filing follow-ups; this fills it in."""
+    return {n: run for queue, n, run in follow(k, Filed).orders if queue == name}

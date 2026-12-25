@@ -85,6 +85,17 @@ CHECKLIST = {
         "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored",
                   "tests.test_trusted_authors"),
     },
+    "kernel/order_moves.py": {
+        "prevents": "What a person takes back stays taken back: once they drop or hold an Order, SIA neither starts nor goes "
+                    "on with it, on this machine first, whatever GitHub does after; only that Order's Run is stopped, and "
+                    "an Order whose change is in is never closed as not planned.",
+        "asks": ("Do _drop and _hold still write the person's word into the Order's record before anything else, and can "
+                 "each move still be run again after it failed halfway?",
+                 "Can anything but the person's commands reach command() (a Kernel operation, the keeper, triage)?",
+                 "Does _drop still look, once the Run is stopped, whether its change is in, before it closes the Order?",
+                 "Does each place an Order can stand at still have its answer for each move in MOVES?"),
+        "tests": ("tests.test_order_moves",),
+    },
     "kernel/dispatch.py": {
         "prevents": "An Order has at most one unfinished Run at a time; a dispatched Order that is done is still "
                     "closed or marked failed; dispatching one at a time stops after failures in a row.",
@@ -676,6 +687,15 @@ CHECKLIST = {
                  "Is what it says of a yes, of a no and of who may answer true in every home?",
                  "Does it still only read the records, and answer nothing? Can one damaged record hide the others?"),
         "tests": ("tests.test_inbox",),
+    },
+    "kernel/status.py": {
+        "prevents": "A person knows from one screen what waits for them and what is held up: nothing that needs them is left "
+                    "out without a count, and what could not be read is said and never looks like nothing.",
+        "asks": ("Does each thing that waits still come with the command that settles it, and is that the right one in every home?",
+                 "Is a part that could not be read still told apart from one that has nothing?",
+                 "Does it still only read the records, but for the recovery of Runs whose process died?",
+                 "Are an agent's words still between quote marks that they cannot end (inbox.quoted)?"),
+        "tests": ("tests.test_status",),
     },
     "kernel/records.py": {
         "prevents": "The delivery record and events are append-only and recorded truly; the Line gate and dispatch gates read from them.",

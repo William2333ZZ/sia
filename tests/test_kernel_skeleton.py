@@ -147,7 +147,7 @@ class LimitsAreRequired(KernelTestCase):
         self.home.config.write_text(json.dumps(cfg))
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("agent adapter", r.stdout)
+        self.assertIn("names a program under agent", r.stdout)
 
     def test_no_config_at_all_lists_all_three_and_has_no_defaults(self):
         r = self.home.sia("run", "给 SIA 加一条命令")
@@ -200,7 +200,7 @@ class LimitsStopTheAttempt(KernelTestCase):
         self.home.write_config({**LIMITS, "total_usd": 0.5})
         self.assertEqual(self.home.sia("run", "第一条").returncode, 0)
         self.assertEqual(self.home.sia("run", "第二条").returncode, 0)
-        self.assertIn("total_usd is gone", self.home.sia("status").stdout)
+        self.assertIn("total_usd is gone", self.home.sia("status", "--all").stdout)
 
     def test_duration_limit_stops_a_slow_agent(self):
         # Time limit 2 seconds; the call timeout is 60 seconds (far above it), so only the time limit can stop it.
@@ -349,7 +349,7 @@ class StopResumeAbandon(KernelTestCase):
         self.assertIn("abandon_requested", [e["event"] for e in self.home.events()])
         self.assertTrue((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl").exists())
         self.assertTrue((self.home.workspace("a-0001") / "review" / ".sia" / "fake-calls.jsonl").exists())
-        self.assertIn("- Result: abandoned", self.home.sia("status").stdout)
+        self.assertIn("- Result: abandoned", self.home.sia("status", "--all").stdout)
         # After abandon you cannot resume; you can start a new Run.
         self.assertEqual(self.home.sia("resume").returncode, 2)
 
@@ -474,7 +474,7 @@ class DeliveryRecord(KernelTestCase):
         for text in ("会失败的一条", "会超支的一条", "会成功的一条", "failed", "abandoned", "done",
                      "## Run 1 (a-0001)", "## Run 2 (a-0002)", "## Run 3 (a-0003)", "implementer", "reviewer"):
             self.assertIn(text, summary)
-        self.assertEqual(self.home.sia("status").stdout.strip(), summary.strip() + "\n\n" + kernels.about())
+        self.assertEqual(self.home.sia("status", "--all").stdout.strip(), summary.strip() + "\n\n" + kernels.about())
 
     def test_refused_start_is_recorded_too(self):
         self.home.write_config({"per_attempt_usd": 1})

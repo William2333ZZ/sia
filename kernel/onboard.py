@@ -412,7 +412,7 @@ def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | No
             f"- How to file it: {how}.",
             "- One Order does one thing (one page or one feature). The body says: which thing, and where it is in the "
             "source; the absolute paths and commit ids of reference material; "
-            "acceptance items, one visible result each; what not to do. The implementer and the reviewer see only the body locked at approval.",
+            "acceptance items, one visible result each; what not to do. Every station works from the body that you approved, and from nothing said elsewhere.",
             f"- The Kernel runs the check command `{p.check_text}` in the sandbox, and merges into {p.branch} of {p.repo} only when the exit code is 0"
             + (f"; this Order uses Line {line}." if line else "."),
             *(["- Whether the Line package is written right is checked only when a Run starts and reads it. To check it before the first Order, "

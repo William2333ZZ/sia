@@ -231,7 +231,7 @@ def set_goal(k, name: str, goal: str) -> tuple[bool, str]:
     except config.Unchanged as e:
         return False, f"Nothing changed: {e}."
     k.record.event("project_goal_set", None, project=name, goal=goal.strip())
-    return True, f"{name}'s goal is recorded. The triage agent reads it when it judges this project's next Orders."
+    return True, f"{name}'s goal is recorded. SIA goes by it when it gives its first opinion on this project's next Orders."
 
 
 def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
@@ -397,6 +397,14 @@ def _local_repo(k, p: project_tree.Project) -> str:
     return f"; the repo is on this machine at {project_tree.channel(k, p).git_remote()[0]}"
 
 
+def orphans(k) -> list[str]:
+    """Approved Orders in the queue of a repository where no registered project has its queue now."""
+    here = {d.items.file for d in desks.own_queues(k)}
+    return [f"{f.parents[3].name}#{n} ({f.parents[1].name}/{f.parent.name})"
+            for f in sorted((k.kernel_dir / "state" / "projects").glob("*/queue/*/*/" + desks.sia(k).items.file.name))
+            if f not in here for n, rec in json.loads(f.read_text()).items() if rec.get("approved")]
+
+
 def status_line(k) -> str:
     """One line in `sia status`: which projects are registered; approved Orders that point to unregistered projects
     are not dispatched. An empty string with no projects written and no such Order."""
@@ -406,20 +414,17 @@ def status_line(k) -> str:
         name = (rec.get("lock") or {}).get("project")
         if rec.get("approved") and name is not None and (problem or name not in reg):
             blocked.append(f"#{n} (points to {name})")
-    here = {d.items.file: d for d in desks.own_queues(k)}
-    orphans = [f"{f.parents[3].name}#{n} ({f.parents[1].name}/{f.parent.name})"
-               for f in sorted((k.kernel_dir / "state" / "projects").glob("*/queue/*/*/" + desks.sia(k).items.file.name))
-               if f not in here for n, rec in json.loads(f.read_text()).items() if rec.get("approved")]
-    down = [x for d in here.values() if (x := project_queues.trouble_text(d))]
+    lost = orphans(k)
+    down = [x for d in desks.own_queues(k) if (x := project_queues.trouble_text(d))]
     down += [x + "." for x in (line_problem(k), *(line_problem(k, p.name) for p in reg.values() if p.line)) if x]
-    if not reg and not problem and not blocked and not orphans:
+    if not reg and not problem and not blocked and not lost:
         return "\n".join(down)
     line = (f"projects in the Kernel config is written wrong: {problem}." if problem else
             "Outside projects: " + (", ".join(f"{p.name} ({p.repo})" for p in reg.values()) or "none registered") + ".")
     if blocked:
         line += (" Approved Orders that point to unregistered projects are not dispatched: " + ", ".join(blocked)
                  + " (dispatched by themselves after `sia project add`).")
-    if orphans:
-        line += (" Approved, but that project's queue is no longer in that repo, so not dispatched: " + ", ".join(orphans)
+    if lost:
+        line += (" Approved, but that project's queue is no longer in that repo, so not dispatched: " + ", ".join(lost)
                  + " (dispatched by themselves after `sia project add` or `sia project queue <name> own` points them back).")
     return "\n".join([line, *down])

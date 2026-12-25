@@ -35,7 +35,7 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
-from kernel import (agents, calls, candidate_checks, core_review, filelock, gates, kernel_approval, kernel_box, kernel_checks,
+from kernel import (agents, calls, candidate_checks, core_review, desks, filelock, gates, kernel_approval, kernel_box, kernel_checks,
                     kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
                     review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
@@ -679,12 +679,12 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     if name is None and why == "same":
         return unasked(landing.Rejected(
             "This change touches core files, so another program must do the core review; "
-            "but this Run's implementer and reviewer already use two programs, "
-            "and there is no third. Do this Order again on a seat where implementer and reviewer use the same program"))
+            "but this Run already uses two programs, one at Implement and one at Review, "
+            "and there is no third. Do this Order again on a seat that has one program for both"))
     if name is None:
         return unasked(landing.Parked(runs.Paused.stopped(
             "This change touches core files, so another program must do the core review, "
-            "but the agent in the Kernel config has only one program. "
+            "but the Kernel config names only one program under agent. "
             "The Kernel will not fall back to the same program: decision maker, add a seat of another "
             "program (for example Codex) in agent.slots, log in, then `sia resume`")))
     # A gate only an outage closed does not hold the review: a Run the outage stopped goes on past it (ADR-0033), and
@@ -740,7 +740,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
                 return stop(ending)
             if result is not None and result.stop is not None:
                 # the reviewer's plan, login or model service, not the candidate: wait, review it later
-                return park(step.supplier_pause(k, a, "core reviewer", name, result))
+                return park(step.supplier_pause(k, a, "Core review", name, result))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
                            outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,
@@ -751,7 +751,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
         kernel_box.remove(ws)
     a["active_seconds"] = spent + time.monotonic() - start
     outcome = "pass" if scored.outcome == "pass" else "fail"
-    why = scored.why if scored.outcome != "malformed" else f"the reviewer gave no answer that qualifies ({scored.why})"
+    why = scored.why if scored.outcome != "malformed" else f"the review gave no answer that qualifies ({scored.why})"
     noted = kernel_approval.note_core_review(
         d, run=a["id"], fingerprint=fp, outcome=outcome, why=why, files=core, program=name,
         session=result.session_id if result else None, answer=answer or "", tests=tests_report, materials=digest,
@@ -914,6 +914,8 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
     except kernels.SwitchRefused as e:
         return landing.Rejected(f"{e}; not swapped")
     stored = kernels.path_of(k, kid)
+    if desks.held(k, a) and not line.get("merged"):  # the last look before the change is in
+        return landing.Parked(runs.Paused.stopped())
     try:
         kernel_pr.merge_pr(k, a, st, base, stored, verdict.note)
     except ConfigError as e:
@@ -1024,8 +1026,9 @@ def catch_up(k, dm) -> None:
     handing in the candidate and opening the PR (a-0362 was withdrawn at exactly that moment)."""
     try:
         d = kernel_gate.state_dir(k)
-        by_id = {a["id"]: a for a in k.runs.all() if a.get("kind") == KIND}
-        for p in kernel_approval.pending(d):
+        waiting = kernel_approval.pending(d)
+        by_id = {a["id"]: a for a in k.runs.current(also={p["run"] for p in waiting}) if a.get("kind") == KIND}
+        for p in waiting:
             a = by_id.get(p["run"])
             if a is None or runs.unfinished(a):
                 continue
@@ -1179,6 +1182,12 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
     return 0, (out.getvalue().strip() + f"\nIf `sia serve` is running, {tail}; if not, run `sia resume {a['number']}`.")
 
 
-LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims,
+def _landed(k, a: dict) -> bool:
+    """A merged change is in, also while this home does not run it yet: a resume switches to it."""
+    installed = a["kernel_line"].get("installed")
+    return bool(installed) and installed == kernels.current(k) or kernel_pr.merged(k, a)
+
+
+LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims,
                     interrupted=_interrupted)
 ops.for_line(KIND, "review_copy", ops.Op(_op_review_copy, in_check=True, timed=True))

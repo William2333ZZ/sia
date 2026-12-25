@@ -436,7 +436,7 @@ class CarriesOn(CodexCase):
         self.assertEqual((a["status"], a["stop_kind"], len(a["calls"])), ("stopped", "model", 4), a["reason"])
         self.assertIn("The model service of fake Codex", a["reason"])
         self.assertEqual(len(self.home.events("self_resume_gave_up")), 1)
-        self.assertIn("the Kernel has resumed it 3 times by itself", self.home.sia("status").stdout)
+        self.assertIn("the Kernel has resumed it 3 times by itself", self.home.sia("status", "--all").stdout)
 
 
 DOWN = {"unserved": True}
@@ -463,7 +463,7 @@ class Outage(GatesCase):
         self.serve(expect=3)
         self.assertEqual([(a["stop_kind"], len(a["calls"])) for a in self.home.attempts()], [("model", 4)] * 2)
         self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["failures"])
-        self.assertIn("SIA paused new work for fake Codex", self.home.sia("status").stdout)
+        self.assertIn("SIA paused new work for fake Codex", self.home.sia("status", "--all").stdout)
         # The service is back. The two Runs used up their own tries, so a person resumes them; nobody types `sia unpause`.
         self.home.setup({n: impl_writes({f"sia/f{n}.py": f"N = {n}\n"}) for n in orders}, parallel=2)
         self.config(pause_after_failures=2)

@@ -91,6 +91,9 @@ class GitHubChannel(Protocol):
         after the close is a CommentLost. not_planned closes it as not planned instead of completed, so it never
         reads as done work."""
 
+    def reopen(self, number: int) -> None:
+        """Open a closed issue again."""
+
     def visibility(self) -> dict:
         """{"private": whether the repository is private, "issues": whether issues are turned on}."""
 
@@ -360,6 +363,13 @@ class FakeGitHub:
                      state_reason="not_planned" if not_planned else "completed")
         if comment:
             self._say(data, issue, comment)
+        self._write(data)
+
+    @_serialized
+    def reopen(self, number):
+        data = self._load()
+        self._write_fails(data, "reopen")
+        self._issue(data, number).update(state="open", closed_at=None, state_reason="reopened")
         self._write(data)
 
     # ---- PR (branches live in the bare repository fake-github.git, made by a push as on the real GitHub)
@@ -665,6 +675,9 @@ class GhGitHub:
         self._run("issue", "close", str(int(number)), *(("--reason", "not planned") if not_planned else ()))
         _comment_after_close(self, number, comment)
 
+    def reopen(self, number):
+        self._run("issue", "reopen", str(int(number)))
+
     # ---- PR
     def look_remote(self):
         return self.git_remote()
@@ -733,7 +746,7 @@ class Retrying:
     operation passes through as is."""
 
     READS = ("get_issue", "list_issues", "find_pr", "get_pr", "read_file", "labels")
-    WRITES = ("add_label", "remove_label", "comment")
+    WRITES = ("add_label", "remove_label", "comment", "reopen")
 
     def __init__(self, inner) -> None:
         self.inner = inner

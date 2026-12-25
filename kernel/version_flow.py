@@ -125,7 +125,7 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
             # It touched a Kernel file: hand it back to the implementer first (the shared hand-back cap); refuse only
             # if it still does after one hand-back.
             if a.get("kernel_files_handed_back") or a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
-                return landing.Rejected(owned + (" (handed back to the implementer once already, and it still touched them)"
+                return landing.Rejected(owned + (" (sent back to Implement once already, and it still touched them)"
                                                  if a.get("kernel_files_handed_back") else ""))
             kernel.record.event("kernel_files_handed_back", a["id"], reason=brief(owned, 300))
             a["kernel_files_handed_back"] = True
@@ -140,7 +140,7 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
         if st.same_as(candidate, a["base_version"]) and hand_backs(a):
             # After a merge conflict was handed back, none of this Run's own changes are left: the Order was not done,
             # so it must not show as a success (ADR-0016).
-            return landing.Rejected("After the merge conflict was handed back to the implementer, none of this Run's own "
+            return landing.Rejected("After the merge conflict was sent back to Implement, none of this Run's own "
                                     "changes are left. The Order was not done")
         if st.same_as(candidate, a["base_version"]):
             shutil.rmtree(candidate.parent)
@@ -158,14 +158,17 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
                 kernel.record.event("overwrite_confirmed", a["id"], paths=sorted(pending), note=brief(check, 300))
         note = review_copy.change_note(a)
         if not note:
-            return landing.Rejected(f"No change note: the reviewer did not write {CHANGE_NOTE} in the review area (or left it empty), "
-                                    "and its verdict carries none. "
+            return landing.Rejected(f"No change note: the Review station left none in its {CHANGE_NOTE}, and its verdict carries none. "
                                     "The Kernel refuses to swap in a candidate with no change note")
         a.update(phase="verify", change_note=note, work_calls=len(a["calls"]))
         rounds = hand_backs(a)
-        publish.candidate(kernel, a, f"The candidate the reviewer reviewed again after the implementer's rework (hand-back {rounds})" if rounds
-                          else "The reviewer passed it; it queues for the swap", reworked=bool(rounds))
+        publish.candidate(kernel, a, f"It was sent back to Implement (time {rounds}) and passed Review again" if rounds
+                          else "It passed Review and queues for the swap", reworked=bool(rounds))
         kernel.runs.save(a)
+    if a["phase"] == "check" and (number := _version_of(kernel, a)):  # its process was gone right after the swap
+        _installed(kernel, a, number)
+        publish.flush(kernel)
+        return landing.Recorded()
     if a["phase"] not in ("verify", "check"):
         return landing.Stuck()
     # merge -> candidate checks -> self-change check -> swap: one Run at a time goes through this; the rest queue in
@@ -210,7 +213,7 @@ def _land(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
         if _hand_back_after_merge(kernel, a, why):
             return landing.Again()
         return landing.Rejected(why)
-    publish.note(kernel, a, "Self-change check: passed (the new version called agents as usual and finished the Kernel's standard self-change task).")
+    publish.note(kernel, a, "Self-change check: passed (the new version called its programs as usual and finished the Kernel's standard self-change task).")
     return _install_in_turn(kernel, a, turn)
 
 
@@ -293,6 +296,14 @@ def _install_in_turn(kernel, a: dict, turn: ExitStack) -> landing.Outcome:
         kernel.record.event("overwrite_accepted", a["id"], paths=sorted(lost))
     number = st.install(candidate, a["change_note"], a["spent_usd"], a["id"], a["base_version"],
                         self_check=not a.get("inert"))
+    _installed(kernel, a, number)
+    installing.close()
+    publish.flush(kernel)  # publish after leaving the swap lock, so a slow GitHub does not block other Runs' swaps
+    return landing.Recorded()
+
+
+def _installed(kernel, a: dict, number: int) -> None:
+    """Version `number` is this Run's: record that, and the Run's end."""
     a["phase"] = "done"
     kernel.record.event("version_installed", a["id"], version=number, parent=a["base_version"],
                         cost_usd=a["spent_usd"], change_note=a["change_note"])
@@ -300,9 +311,6 @@ def _install_in_turn(kernel, a: dict, turn: ExitStack) -> landing.Outcome:
     kernel.runs.end_segment(a, runs.Finished.succeeded(f"{done}. Swapped in version {number}. Change note: {brief(a['change_note'])}"
                                                        + _check_calls(a).replace(" (", "\n(", 1)))
     publish.installed(kernel, a, number, send=False)
-    installing.close()
-    publish.flush(kernel)  # publish after leaving the swap lock, so a slow GitHub does not block other Runs' swaps
-    return landing.Recorded()
 
 
 def _catch_up(kernel, a: dict) -> landing.Outcome | None:
@@ -345,7 +353,7 @@ def _catch_up(kernel, a: dict) -> landing.Outcome | None:
     if a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
         shutil.rmtree(merged)
         return landing.Rejected(f"It does not merge with the new current version ({', '.join(conflicts[:10])}). "
-                                f"It was handed back to the implementer {landing.MAX_HAND_BACKS} times, and is not handed back again")
+                                f"It was sent back to Implement {landing.MAX_HAND_BACKS} times, and is not sent back again")
     listed = "\n".join(f"- {p}" + _deleted_note(st, p, old, current) for p in conflicts)
     # Also check other Runs' swapped-in lines now (only a first check before the conflicts are solved), and list them
     # together, to solve both kinds in one round:
@@ -427,8 +435,8 @@ def _overwrite_found(kernel, a: dict, st, candidate: Path, current: int, lost: d
     if a.get("overwrite_rounds", 0) >= MAX_OVERWRITE_HAND_BACKS:  # its own count, not used up by merge conflicts
         return landing.Rejected("This candidate would overwrite changes other Runs swapped in ("
                                 + ", ".join(paths[:10]) + (" and more" if len(paths) > 10 else "")
-                                + f"). It was handed back to the implementer {MAX_OVERWRITE_HAND_BACKS} times for this, "
-                                  "the reviewer did not confirm, and it is not handed back again")
+                                + f"). It was sent back to Implement {MAX_OVERWRITE_HAND_BACKS} times for this, "
+                                  "Review did not confirm it, and it is not sent back again")
     count = sum(len(v) for v in lost.values())
     listed = _lost_listing(lost)
     kernel.record.event("overwrite_handed_back", a["id"], version=current, paths=paths, lines=count)
@@ -472,7 +480,7 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
     solves it, the reviewer reviews it). The baseline is the new current version, so the review copy holds all this
     Run's changes."""
     rounds = hand_backs(a) + 1
-    publish.note(kernel, a, f"Handed back to the implementer for rework (hand-back {rounds}). The Kernel's note to the implementer:\n\n{note}")
+    publish.note(kernel, a, f"Sent back to the Implement station (time {rounds}), with this note from the Kernel:\n\n{note}")
     ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
     counter = "overwrite_rounds" if kind == "overwrite" else "merge_rounds"
     a[counter] = a.get(counter, 0) + 1
@@ -572,7 +580,7 @@ def _check_calls(a: dict) -> str:
     if total < first:
         return ""
     which = f"call {first}" if total == first else f"calls {first}-{total}"
-    return f" (of the agent calls listed below, {which}: the self-change check's task; their usage counts in this Run)"
+    return f" (of the calls listed below, {which}: the self-change check's task; their usage counts in this Run)"
 
 
 _read_note = filelock.read_note
@@ -623,4 +631,14 @@ def rollback(kernel, target: str) -> tuple[int, str]:
                         f"The next Run starts from a fresh copy of version {number}.")
 
 
-LINE = landing.Line(kind=None, prepare=prepare, advance=advance, rejected=_rejected)
+def _version_of(kernel, a: dict) -> int | None:
+    """The version this Run swapped in; None when it did not."""
+    st = store(kernel)
+    return next((n for n in reversed(st.numbers()) if st.meta(n).get("attempt") == a["id"]), None)
+
+
+def _landed(kernel, a: dict) -> bool:
+    return _version_of(kernel, a) is not None
+
+
+LINE = landing.Line(kind=None, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed)

@@ -70,7 +70,7 @@ class Case(GatesCase):
         return [(e["cause"], e.get("count")) for e in self.home.events("self_resumed")]
 
     def status(self) -> str:
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         return r.stdout
 
@@ -105,7 +105,7 @@ class Crash(Case):
 
     def test_resumes_are_spaced_out_capped_per_run_and_then_handed_to_a_person_once(self):
         self.interrupted("crash")
-        self.home.sia("status")  # records the stop
+        self.home.sia("status", "--all")  # records the stop
         # It was carried on automatically a moment ago and died again: the next one waits a while.
         self.record(self_resumed=[{"at": time.time(), "cause": "crash"}])
         self.serve(expect=3)
@@ -493,6 +493,7 @@ class Decide(unittest.TestCase):
             (run(stop_kind="seat"), {}, ("later", "seat")),
             (run(stop_kind="login"), {"can_start": False}, ("later", "login")),
             (run(stop_kind="plan", plan_wait={"until": 0}), {"person": frozenset({"a-0001"})}, ("later", "plan")),
+            (run(stop_kind="person"), {"requested": frozenset({"a-0001"})}, ("later", "seat")),
             (run(stop_kind="crash"), {}, ("now", "crash")),
             (run(stop_kind="service", reason=STOPPED_REASON), {}, ("now", "service")),
             (run(stop_kind="model"), {}, ("now", "model")),
@@ -576,7 +577,7 @@ class EventLog(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="sia-resume-"))
         self.log = self.dir / "events.jsonl"
-        self.history = resuming.History(SimpleNamespace(record=SimpleNamespace(events_file=self.log)))
+        self.history = resuming.History(self.log)
 
     def tearDown(self) -> None:
         import shutil

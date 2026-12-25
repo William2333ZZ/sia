@@ -103,7 +103,7 @@ class RecordedPerCall(Case):
         self.assertEqual(work[0]["quota"]["after"]["windows"]["seven_day"]["used_percent"], 40.0)
         self.assertEqual(work[1]["quota"]["before"]["windows"]["seven_day"]["used_percent"], 40.0)
         self.assertEqual(work[0]["tokens"], {"input": 100, "cache_read": 1000, "cache_write": 50, "output": 20})
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertIn("Plan usage (whole account): Claude ", status)
         self.assertIn("seven-day window 41% used", status)
         self.assertIn("five-hour window 12% used", status)
@@ -119,7 +119,7 @@ class ReadingsDecideNothing(Case):
         self.approve(2)
         self.serve()
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded", "succeeded"])
-        self.assertIn("seven-day window 99% used", self.home.sia("status").stdout)
+        self.assertIn("seven-day window 99% used", self.home.sia("status", "--all").stdout)
 
 
 class PerAttemptCap(Case):
@@ -169,7 +169,7 @@ class CodexReadings(Case):
         self.assertEqual(codex[0]["quota"]["after"]["windows"]["seven_day"]["used_percent"], 69.0)
         self.assertEqual(codex[0]["quota"]["after"]["windows"]["five_hour"]["used_percent"], 5.0)
         self.assertEqual(codex[0]["tokens"]["cache_read"], 200)
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertIn("Plan usage (whole account): Codex ", status)
         self.assertIn("seven-day window 69% used", status)
 

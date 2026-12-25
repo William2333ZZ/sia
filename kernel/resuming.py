@@ -15,14 +15,15 @@ only code that knows.
 from __future__ import annotations
 
 import json
-import os
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Mapping
 
-from kernel import agents, decision, desks, kernel_flow, plan_usage, project_tree, runs, supply, workflow_host
+from kernel import agents, decision, desks, filelock, kernel_flow, plan_usage, project_tree, runs, supply, workflow_host
 from kernel.limits import ConfigError
+from kernel.records import Follower, follow
 
 # Every reason the Kernel writes for a person's stop starts with this (runs.STOPPED_REASON and the stop that
 # timed out). A SIGTERM stop keeps that reason but is marked `stop_kind: service`.
@@ -36,6 +37,19 @@ def person_reason(reason) -> bool:
     """Whether a stop reason is a person's stop, in either language."""
     text = str(reason or "")
     return text.startswith(PERSON_STOP) or text.lower().startswith(PERSON_STOP_EN)
+
+
+def reason_text(a: dict) -> str:
+    """A Run's reason as a person reads it now: the record keeps the words that older Kernels know a person's stop by."""
+    reason = a.get("reason") or ""
+    if not reason.startswith(PERSON_STOP):
+        return reason
+    who = {"service": "The system ended SIA (a restart of its service, or a shutdown).",
+           "guard": "The guard's emergency stop ended it."}.get(a.get("stop_kind"), "You stopped it.")
+    how = ("Everything it ran has ended" if reason == runs.STOPPED_REASON else
+           "It did not answer in time, so SIA ended everything it ran")
+    return f"{who} {how}, and the workspace is kept."
+
 
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
@@ -113,6 +127,7 @@ class Now:
     asked: frozenset = frozenset()           # Runs with open decision-maker items
     holding: frozenset = frozenset()         # Kernel Line Runs held for an approval or the guard (ADR-0023)
     person: frozenset = frozenset()          # Runs a person stopped with `sia stop` after they last started
+    requested: frozenset = frozenset()       # Runs somebody had go on (`sia resume`), which wait for a free seat
     rolled_back: frozenset = frozenset()     # Runs that had started when the guard last rolled the Kernel back
     halted: bool = False                     # the guard's "stopped" mark is there (`guard stop`, ADR-0023)
     gone: frozenset = frozenset()            # Runs whose missing model the Kernel config still asks for
@@ -142,6 +157,8 @@ def decide(a: dict, now: Now) -> Verdict:
         if rid in now.asked or rid in now.holding:
             return Verdict("person", "waiting", "it waits for the decision maker's answer or approval; once answered, the Kernel carries it on by itself")
         return Verdict("now", "answered", CAUSE_PLAIN["answered"])
+    if rid in now.requested:
+        return Verdict("later", "seat", CAUSE_PLAIN["seat"])
     if runs.is_limit_reached(a):
         return Verdict("person", "limit", "it reached its limit. A person raises the limit first, then runs `sia resume`")
     if not runs.is_stopped(a):
@@ -242,45 +259,17 @@ def ended_by_guard(k, a: dict) -> bool:
     return written <= resumed + 1  # guard times have one-second resolution
 
 
-class History:
-    """What the event log says about stops: read whole the first time, then only what was appended."""
+class History(Follower):
+    """What the event log says about stops."""
 
-    MARKS = (b'"attempt_started"', b'"attempt_resumed"', b'"stop_requested"', b'"guard_rolled_back"')
+    KINDS = ("attempt_started", "attempt_resumed", "stop_requested", "guard_rolled_back")
 
-    def __init__(self, k) -> None:
-        self.file = k.record.events_file
-        self._reset()
-
-    def _reset(self) -> None:
-        self.offset = 0
+    def forget(self) -> None:
         self.started: set[str] = set()           # Runs that have started at least once
         self.person: set[str] = set()            # a person stopped it (`sia stop`) after it last started
         self.rolled: set[str] = set()            # the guard rolled the Kernel back after it last started
 
-    def read(self) -> History:
-        try:
-            with open(self.file, "rb") as f:
-                size = os.fstat(f.fileno()).st_size
-                if size < self.offset:  # the log was replaced: read it again from the start
-                    self._reset()
-                f.seek(self.offset)
-                data = f.read(size - self.offset)
-        except OSError:
-            return self
-        end = data.rfind(b"\n") + 1  # a line still being written is read next time
-        self.offset += end
-        for line in data[:end].splitlines():
-            if not any(m in line for m in self.MARKS):
-                continue
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(e, dict):
-                self._take(e)
-        return self
-
-    def _take(self, e: dict) -> None:
+    def take(self, e: dict) -> None:
         kind, rid = e.get("event"), e.get("attempt")
         if kind in ("attempt_started", "attempt_resumed") and rid:
             self.started.add(rid)
@@ -301,35 +290,60 @@ def _paused(attempts) -> list[dict]:
     return [a for a in attempts if runs.is_pending(a)]
 
 
-def _now(k, history: History, paused: list[dict], asked, can_start: bool, closed, github) -> Now:
+def _now(k, paused: list[dict], asked, can_start: bool, closed, github) -> Now:
     raw = k.config.raw()
     s, _ = settings(raw)
     gone = frozenset(a["id"] for a in paused if a.get("gone_model") and agents.still_gone(raw, a["gone_model"]))
-    person, rolled = history.read().stopped_by([a["id"] for a in paused])
+    person, rolled = follow(k, History).stopped_by([a["id"] for a in paused])
     holding = {a["id"] for a in paused if runs.is_waiting(a) and kernel_flow.holding(k, a)}
     failing = frozenset(p for p in closed if closed[p].kind == "failures")
     return Now(time.time(), s, can_start, frozenset(closed), failing, frozenset(asked), frozenset(holding),
-               frozenset(person), frozenset(rolled), guard_halted(k), gone, dict(github))
+               frozenset(person), frozenset(requested(k)), frozenset(rolled), guard_halted(k), gone, dict(github))
 
 
 def verdicts(k, attempts: list[dict], asked) -> dict[str, Verdict]:
-    """Every paused Run's verdict, for a one-off look (`sia status`, the keeper). Reads the whole event log.
+    """Every paused Run's verdict, for a one-off look (`sia status`, the keeper).
     Whether a worker would start and whether GitHub answers are not checked: they only move a Run between
     "now" and "later", never to a person."""
     paused = _paused(attempts)
     if not paused:
         return {}
-    now = _now(k, History(k), paused, set(asked), True, (), {})
+    now = _now(k, paused, set(asked), True, (), {})
     return {a["id"]: decide(a, now) for a in paused}
+
+
+# ====================================================================== `sia resume` while SIA runs
+
+def _requests_file(k) -> Path:
+    return k.kernel_dir / "state" / "resume-requests.json"
+
+
+def requested(k) -> list[str]:
+    """The Runs somebody had go on, in the order asked. Each waits for a free seat."""
+    try:
+        data = json.loads(_requests_file(k).read_text())
+    except (OSError, ValueError):
+        return []
+    return [x for x in data if isinstance(x, str)] if isinstance(data, list) else []
+
+
+def request(k, attempt_ids: list[str]) -> None:
+    with filelock.rewriting(_requests_file(k), lambda: requested(k)) as waiting:
+        waiting += [x for x in attempt_ids if x not in waiting]
+
+
+def withdraw(k, attempt_id: str) -> None:
+    with filelock.rewriting(_requests_file(k), lambda: requested(k)) as waiting:
+        waiting[:] = [x for x in waiting if x != attempt_id]
 
 
 # ====================================================================== the dispatcher's side
 
 class Resumer:
-    """What the dispatcher keeps between rounds: the event log read so far and the last GitHub probes."""
+    """What the dispatcher keeps between rounds: the last GitHub probes."""
 
     def __init__(self, k) -> None:
-        self.k, self.history = k, History(k)
+        self.k = k
         self.probed: dict[str, tuple[float, bool]] = {}  # probe_key -> (monotonic time, answered)
 
     def verdicts(self, attempts: list[dict], busy, can_start: bool, closed) -> list[tuple[dict, Verdict]]:
@@ -340,7 +354,7 @@ class Resumer:
                   and a["id"] not in busy]
         if not paused:
             return []
-        now = _now(self.k, self.history, paused, set(), can_start, closed, self._answers())
+        now = _now(self.k, paused, set(), can_start, closed, self._answers())
         out = [(a, decide(a, now)) for a in paused]
         unsure = [a for a, v in out if v.when == "check"]
         if unsure:

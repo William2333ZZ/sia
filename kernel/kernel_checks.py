@@ -50,7 +50,7 @@ BEFORE = (  # before approval (kernel_flow._verify)
     Check("ownership", "the same rule for the Kernel's side: a file of SIA's own part is refused", inside="gate"),
     Check("gate", "the static gate: only files the Kernel Line may change, within its size and visibility limits"),
     Check("tests_kept", "no existing test is gone, newly skipped, emptied or weakened; if one is, the approver decides"),
-    Check("core_review", "a second agent's review; only for a change that touches core files"),
+    Check("core_review", "a second review, by another program; only for a change that touches core files"),
 )
 AFTER = (  # after approval and before the swap (checks, and kernel_flow._remote_gate)
     Check("roundtrip", "the old Kernel, the candidate and the old Kernel again each do one Run in the same home"),

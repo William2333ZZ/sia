@@ -175,7 +175,7 @@ class OnlyWhenNamed(Asked, test_picking.Case):
         self.placed(NAME, orders="act")
         self.seat(CURSOR, MCODE)
         self.assertEqual((self.round(), self.sent, self.launched()), ([], [], []))
-        for shown in (self.sia_ok("status"), self.sia_ok("keeper", "report")):
+        for shown in (self.sia_ok("status", "--all"), self.sia_ok("keeper", "report")):
             self.assertIn("the keeper cannot run", shown)
             self.assertIn("cursor.models.keeper", shown)
             self.assertIn("the default model is never used for this", shown)
@@ -189,7 +189,7 @@ class OnlyWhenNamed(Asked, test_picking.Case):
         self.seat(MCODE)
         self.assertEqual((self.round(), self.sent), ([], []))
         self.assertIn("the keeper cannot run: it needs a program that can be limited to a list of tools (Claude), and the "
-                      "Kernel config has only MiniMax Code; no round yet.", self.sia_ok("status"))
+                      "Kernel config has only MiniMax Code; no round yet.", self.sia_ok("status", "--all"))
 
     def test_a_home_with_a_program_that_can_be_limited_still_runs_an_instance(self):
         self.placed(NAME, behavior=test_keeper.proposes(verdict(1)), orders="advise")
@@ -276,7 +276,7 @@ class TheRequest(Asked, test_picking.Case):
                     self.assertIn("The keeper's verdict on this Order", self.said_on(n))
                     if where == "a reason":
                         self.assertIn("[key] here", self.said_on(n))
-        for shown in (self.sia_ok("status"), self.sia_ok("inbox"), self.sia_ok("keeper", "report"),
+        for shown in (self.sia_ok("status", "--all"), self.sia_ok("inbox"), self.sia_ok("keeper", "report"),
                       *("\n".join(i["comments"]) for i in self.home.gh.list_issues())):
             self.assertNotIn(self.key, shown)
         held = [f for f in self.home.path.rglob("*") if f.is_file() and f.name != "model.key"
@@ -356,7 +356,7 @@ class TheAnswer(Asked, test_picking.Case):
                 self.assertIn("nothing was judged this round", got["why"])
                 self.assertIn("cursor.base_url and the model names", got["why"])
                 self.assertIn(words, got["why"])
-                self.assertIn("did not run: The model's endpoint turned the request down (HTTP ", self.sia_ok("status"))
+                self.assertIn("did not run: The model's endpoint turned the request down (HTTP ", self.sia_ok("status", "--all"))
         self.assertIn(f"HTTP 404: {INSIDE}", next(r["why"] for r in self.rounds() if "404" in r["why"]))
         self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()], self.said_on(n)), ([], [n], ""))
 
@@ -393,7 +393,7 @@ class TheAnswer(Asked, test_picking.Case):
                 self.endpoint = endpoint
                 got, = self.round()
                 self.assertEqual((got["outcome"], got["model"]), ("paused", JUDGE), got)
-                status = self.sia_ok("status")
+                status = self.sia_ok("status", "--all")
                 for w in (*words, ") paused: "):
                     self.assertIn(w, status)
                 self.assertIn("nothing was judged this round", got["why"])
@@ -546,15 +546,15 @@ class ComingBack(Asked, test_picking.Case):
 class WhoJudged(Asked, test_picking.Case):
     def test_status_and_report_name_the_model_of_each_round_so_two_judges_can_be_compared(self):
         self.placed(NAME, SHOUT, orders="advise")
-        self.assertIn(f"the model that judges is {JUDGE}", self.sia_ok("status"))
+        self.assertIn(f"the model that judges is {JUDGE}", self.sia_ok("status", "--all"))
         self.endpoint = says(verdict(1), verdict(2, "person", SHOUT[1]))
         self.round()
-        self.assertIn(f"by {JUDGE}) made 2 proposals", self.sia_ok("status"))
+        self.assertIn(f"by {JUDGE}) made 2 proposals", self.sia_ok("status", "--all"))
         self.judge, third = "judge-model-2", self.home.gh.create_issue("Add a --quiet flag", "Done when: hello --quiet prints nothing.")
         self.keep("on", orders="advise")
         self.endpoint = says(verdict(third, quote="hello --quiet prints nothing"))
         self.round()
-        status, _ = self.sia_ok("status"), self.sia_ok("approve", "1")
+        status, _ = self.sia_ok("status", "--all"), self.sia_ok("approve", "1")
         self.assertIn("the model that judges is judge-model-2", status)
         self.assertIn("by judge-model-2) made 1 proposals", status)
         self.home.gh.close(third, "not needed", not_planned=True)
@@ -601,7 +601,7 @@ class ARealDispatcher(Asked, test_picking.Case):
         self.serve()
         got, = self.rounds()
         self.assertEqual((got["outcome"], got["program"], got["model"]), ("paused", "cursor", JUDGE), got)
-        self.assertIn("ConnectionRefusedError", self.sia_ok("status"))
+        self.assertIn("ConnectionRefusedError", self.sia_ok("status", "--all"))
         self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()]), ([], [n]))
 
 

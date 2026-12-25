@@ -23,6 +23,9 @@ to a person; no decision here uses them.
 SIA's own picking (ADR-0024) stopping to wait for a person is a gate here too, named "picking" rather than a program.
 kernel/picking.py decides whether it stops; how the decision maker is told and how it reopens (`sia unpause`) are the
 same as for the two gates above. It holds back no slot.
+
+`sia pause` is the person's own pause of new work, for every program (`person_pause`). It is no Gate: a Gate also holds
+back Runs that would carry on by themselves, and this one leaves everything in work alone.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ import time
 from dataclasses import dataclass
 
 from kernel import agents, filelock, limits, plan_usage, supply
-from kernel.records import brief, now
+from kernel.records import Follower, brief, follow, now
 
 DEFAULT_PAUSE_AFTER_FAILURES = 5
 # The gate of SIA picking its own work (kernel/picking.py, whose Runs carry the same kind).
@@ -66,8 +69,9 @@ def _load(k) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _cleared(k) -> dict:
-    return _load(k).get("cleared", {})
+def cleared_at(k, name: str) -> str:
+    """When gate name was last reopened, by the state (clear). "" if it never was."""
+    return _load(k).get("cleared", {}).get(name, "")
 
 
 def _update(k, key: str, change) -> None:
@@ -77,15 +81,15 @@ def _update(k, key: str, change) -> None:
 
 def ended_before_clear(k, name: str) -> set[str]:
     """Runs that ended before the decision maker last reopened gate name: they no longer count after the reopening."""
-    unpaused: dict[str, int] = {}
-    ended = ended_runs(k, unpaused)[0]
-    if name in unpaused:
+    log = follow(k, Ended)
+    ended = [(i, e) for i, e in enumerate(log.ends) if e["event"] == "attempt_ended"]
+    if name in log.reopened:
         # As in failure_streak, the order in the record decides, not the time: times are to the second, and a
         # reopening and the next end can fall in the same second (#779)
-        return {e.get("attempt") for e in ended[:unpaused[name]]}
+        return {e.get("attempt") for i, e in ended if i < log.reopened[name]}
     # No reopening event for this gate in the record (only the time in the state): go by the time, as before
-    at = _cleared(k).get(name, "")
-    return {e.get("attempt") for e in ended if str(e.get("time", "")) <= at} if at else set()
+    at = cleared_at(k, name)
+    return {e.get("attempt") for _, e in ended if str(e.get("time", "")) <= at} if at else set()
 
 
 def clear(k, programs: list[str]) -> None:
@@ -108,32 +112,24 @@ def announce(k, closed: dict) -> tuple[list[Gate], list[str]]:
     return new, reopened
 
 
-def ended_runs(k, unpaused: dict[str, int] | None = None, unserved: bool = False) -> tuple[list[dict], set[str]]:
-    """End events in the delivery record in order, and the Runs whose version was swapped in. With unserved, the
-    pauses for a model service that was not there are among them.
+class Ended(Follower):
+    """The Runs that ended, and what a count of them goes by, in the order of the record."""
 
-    With unpaused given, also fill in {program: how many end events came before its last reopening}: entries of
-    ended with a lower index were all recorded before that reopening."""
-    ended, installed = [], set()
-    f = k.kernel_dir / "records" / "events.jsonl"
-    if not f.is_file():
-        return ended, installed
-    kinds = ('"attempt_ended"', '"version_installed"', '"dispatch_unpaused"', *(('"attempt_paused"',) if unserved else ()))
-    for line in f.read_text(errors="replace").splitlines():
-        if not any(kind in line for kind in kinds):
-            continue
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if e.get("event") == "attempt_ended" or (
-                unserved and e.get("event") == "attempt_paused" and e.get("stop_kind") in ("model", "model_gone")):
-            ended.append(e)
-        elif e.get("event") == "version_installed":
-            installed.add(e.get("attempt"))
-        elif e.get("event") == "dispatch_unpaused" and unpaused is not None and isinstance(e.get("program"), str):
-            unpaused[e["program"]] = len(ended)
-    return ended, installed
+    KINDS = ("attempt_ended", "attempt_paused", "version_installed", "dispatch_unpaused")
+
+    def forget(self) -> None:
+        self.ends: list[dict] = []  # attempt_ended, and each attempt_paused for a model service that was not there
+        self.installed: set[str] = set()  # the Runs whose version was swapped in
+        self.reopened: dict[str, int] = {}  # {gate: how many of ends came before its last reopening}
+
+    def take(self, e: dict) -> None:
+        kind = e["event"]
+        if kind == "attempt_ended" or (kind == "attempt_paused" and e.get("stop_kind") in ("model", "model_gone")):
+            self.ends.append(e)
+        elif kind == "version_installed":
+            self.installed.add(e.get("attempt"))
+        elif kind == "dispatch_unpaused" and isinstance(e.get("program"), str):
+            self.reopened[e["program"]] = len(self.ends)
 
 
 def _gone(k, a: dict) -> dict | None:
@@ -145,26 +141,30 @@ def _gone(k, a: dict) -> dict | None:
 def failure_streak(k, n: int, attempts: list[dict] | None = None, unserved: bool = True) -> dict[str, list[int]]:
     """{program: numbers of the Runs that failed in a row}, listing only programs whose last n counted Runs all failed
     or, with unserved, are paused because their model service was not there; or one of those since the last success
-    because its model is gone. A Run counts by the last of these it recorded."""
-    attempts = k.runs.all() if attempts is None else attempts
+    because its model is gone. A Run counts by the last of these it recorded. attempts: every Run, when the caller has
+    them; without, they are read only when a record changed."""
+    if attempts is None:
+        return k.runs.kept(("failure_streak", n, unserved), (follow(k, Ended).changes, k.config.raw()),
+                           lambda: failure_streak(k, n, k.runs.all(), unserved))
     by_id = {a["id"]: a for a in attempts}
-    unpaused: dict[str, int] = {}
-    ended, installed = ended_runs(k, unpaused, unserved)
+    log = follow(k, Ended)
     runs: dict[str, dict[str, tuple[bool, int]]] = {}
-    for i, e in enumerate(ended):
+    for i, e in enumerate(log.ends):
+        if e["event"] == "attempt_paused" and not unserved:
+            continue
         a = by_id.get(e.get("attempt")) or {}
         # The reviewer's model may be the one that is gone: that program is held, not the implementer's.
         program = (a.get("gone_model") or {}).get("program") or (a.get("programs") or {}).get("implementer")
         # Before or after the reopening: the order in the record decides, not the time. Times are to the second,
         # and a reopening and the next failure can fall in the same second (#766).
         # Only the dispatch_unpaused event counts as the unpause, not gates.json's time (#775, see clear).
-        if not program or i < unpaused.get(program, 0):
+        if not program or i < log.reopened.get(program, 0):
             continue
         status, seq = e.get("status"), runs.setdefault(program, {})
         seq.pop(a["id"], None)
         if status in ("failed", "stopped") and not e.get("refused_by"):
             seq[a["id"]] = (False, a["number"])
-        elif status == "succeeded" and (a["id"] in installed or (a.get("project") or {}).get("pr")):
+        elif status == "succeeded" and (a["id"] in log.installed or (a.get("project") or {}).get("pr")):
             # A new version swapped in, or an external project's Run delivered its pull request, merged or left open
             # for a person (ADR-0025, merge_projects): both count as success
             seq[a["id"]] = (True, a["number"])
@@ -192,13 +192,18 @@ def exhausted_until(k) -> dict[str, float]:
             if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
 
 
-def paused_programs(k) -> set[str]:
-    """Programs the dispatch gates hold back (limit hit, failed in a row): new Runs are not put on their slots."""
+def failed_in_a_row(k) -> dict[str, list[int]]:
+    """failure_streak, as many in a row as the Kernel config says, or as it would say if it can be read again."""
     try:
         n = k.config.checked().pause_after_failures
     except limits.ConfigError:
         n = DEFAULT_PAUSE_AFTER_FAILURES
-    return set(exhausted_until(k)) | set(failure_streak(k, n))
+    return failure_streak(k, n)
+
+
+def paused_programs(k) -> set[str]:
+    """Programs the dispatch gates hold back (limit hit, failed in a row): new Runs are not put on their slots."""
+    return set(exhausted_until(k)) | set(failed_in_a_row(k))
 
 
 def _quota_marks(k) -> dict:
@@ -238,6 +243,51 @@ def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig) -> tuple[ag
     return (agents.Unready(why, fix="raise plan_limits in the Kernel config first"), program) if why else None
 
 
+# ---------------------------------------------------------------- the person's own pause
+
+def _pause_file(k):
+    return k.kernel_dir / "state" / "paused.json"
+
+
+def person_pause(k) -> dict | None:
+    """{"since", "why"} while `sia pause` lasts. A file that cannot be read is a pause too."""
+    try:
+        data = json.loads(_pause_file(k).read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        data = {}
+    return {key: str(data.get(key) or "") if isinstance(data, dict) else "" for key in ("since", "why")}
+
+
+def pause(k, why: str) -> None:
+    """Asked for again, it keeps its start and takes the new reason, if there is one."""
+    was = person_pause(k) or {}
+    _pause_file(k).parent.mkdir(parents=True, exist_ok=True)
+    filelock.replace_text(_pause_file(k), json.dumps({"since": was.get("since") or now(), "why": why or was.get("why", "")},
+                                                     ensure_ascii=False))
+    k.record.event("new_work_paused", None, why=why)
+
+
+def end_pause(k) -> bool:
+    """Whether there was a pause to end."""
+    if person_pause(k) is None:
+        return False
+    _pause_file(k).unlink(missing_ok=True)
+    k.record.event("new_work_unpaused", None)
+    return True
+
+
+def pause_text(k) -> str:
+    """"" when the person has not paused new work."""
+    was = person_pause(k)
+    if was is None:
+        return ""
+    since, why = was["since"][:16].replace("T", " "), was["why"].rstrip(".")
+    return (f"You paused new work{f' at {since}' if since else ''}{f' ({why})' if why else ''}: SIA starts nothing new. "
+            "`sia unpause` ends it.")
+
+
 # ---------------------------------------------------------------- the dispatch gates
 
 def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
@@ -247,7 +297,17 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
         out[program] = Gate(program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
                             f"It reopens by itself at about {_when(until)}, and work that stopped for it carries on then", until)
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
-    attempts = k.runs.all()
+    rests_on = follow(k, Ended).changes, k.config.raw()
+    for program, g in k.runs.kept(("failures", n), rests_on, lambda: _failures(k, n)).items():
+        out.setdefault(program, g)
+    if picking_gate is not None:
+        out[picking_gate.program] = picking_gate
+    return out
+
+
+def _failures(k, n: int) -> dict[str, Gate]:
+    """{program: its gate}, for the programs whose Runs failed in a row."""
+    out, attempts = {}, k.runs.all()
     failing = failure_streak(k, n, attempts)
     without_outages = failure_streak(k, n, attempts, unserved=False) if failing else {}
     for program, numbers in failing.items():
@@ -258,9 +318,7 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
             why = f"the model {gone['model']} is not there, as its endpoint itself answered (Run {numbers[-1]})"
             recover = (f"{gone['fix']}, and it reopens by itself. If the endpoint offers this model again, run `sia resume "
                        f"{numbers[-1]}`, and `sia unpause` to reopen it before that Run is done")
-        out.setdefault(program, Gate(program, "failures", why, recover, None, outage=program not in without_outages))
-    if picking_gate is not None:
-        out[picking_gate.program] = picking_gate
+        out[program] = Gate(program, "failures", why, recover, None, outage=program not in without_outages)
     return out
 
 
