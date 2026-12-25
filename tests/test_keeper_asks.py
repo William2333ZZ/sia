@@ -175,7 +175,7 @@ class OnlyWhenNamed(Asked, test_picking.Case):
         self.placed(NAME, orders="act")
         self.seat(CURSOR, MCODE)
         self.assertEqual((self.round(), self.sent, self.launched()), ([], [], []))
-        for shown in (self.sia_ok("status"), self.sia_ok("keeper", "report")):
+        for shown in (self.sia_ok("status", "--all"), self.sia_ok("keeper", "report")):
             self.assertIn("the keeper cannot run", shown)
             self.assertIn("cursor.models.keeper", shown)
             self.assertIn("the default model is never used for this", shown)
@@ -189,7 +189,7 @@ class OnlyWhenNamed(Asked, test_picking.Case):
         self.seat(MCODE)
         self.assertEqual((self.round(), self.sent), ([], []))
         self.assertIn("the keeper cannot run: it needs a program that can be limited to a list of tools (Claude), and the "
-                      "Kernel config has only MiniMax Code; no round yet.", self.sia_ok("status"))
+                      "Kernel config has only MiniMax Code; no round yet.", self.sia_ok("status", "--all"))
 
     def test_a_home_with_a_program_that_can_be_limited_still_runs_an_instance(self):
         self.placed(NAME, behavior=test_keeper.proposes(verdict(1)), orders="advise")
@@ -276,7 +276,7 @@ class TheRequest(Asked, test_picking.Case):
                     self.assertIn("The keeper's verdict on this Order", self.said_on(n))
                     if where == "a reason":
                         self.assertIn("[key] here", self.said_on(n))
-        for shown in (self.sia_ok("status"), self.sia_ok("inbox"), self.sia_ok("keeper", "report"),
+        for shown in (self.sia_ok("status", "--all"), self.sia_ok("inbox"), self.sia_ok("keeper", "report"),
                       *("\n".join(i["comments"]) for i in self.home.gh.list_issues())):
             self.assertNotIn(self.key, shown)
         held = [f for f in self.home.path.rglob("*") if f.is_file() and f.name != "model.key"
@@ -343,9 +343,11 @@ class TheAnswer(Asked, test_picking.Case):
     def test_a_request_the_endpoint_turns_down_uses_up_no_order_and_is_not_sent_without_end(self):
         n, = self.placed(NAME, orders="act")
         whole = json.dumps(chat(json.dumps([verdict(n)])))
+        gone = {"error": {"code": "model_not_found", "message": f"No available channel for model {JUDGE}"}}
         setup = {**{f"HTTP {s}": turned_down(s, n) for s in (400, 402, 403, 404, 408, 413)},
-                 "it points elsewhere": raw(whole, 302, Location="https://elsewhere.example"),
-                 "or is compressed": raw(whole, **{"Content-Encoding": "gzip"})}
+                 "HTTP 503": says(gone, status=503),
+                 "redirects to another one": raw(whole, 302, Location="https://elsewhere.example"),
+                 "sends its answers compressed": raw(whole, **{"Content-Encoding": "gzip"})}
         for words, self.endpoint in setup.items():
             with self.subTest(words):
                 self.again()
@@ -354,7 +356,7 @@ class TheAnswer(Asked, test_picking.Case):
                 self.assertIn("nothing was judged this round", got["why"])
                 self.assertIn("cursor.base_url and the model names", got["why"])
                 self.assertIn(words, got["why"])
-                self.assertIn("did not run: The model's endpoint turned the request down (HTTP ", self.sia_ok("status"))
+                self.assertIn("did not run: The model's endpoint turned the request down (HTTP ", self.sia_ok("status", "--all"))
         self.assertIn(f"HTTP 404: {INSIDE}", next(r["why"] for r in self.rounds() if "404" in r["why"]))
         self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()], self.said_on(n)), ([], [n], ""))
 
@@ -391,7 +393,7 @@ class TheAnswer(Asked, test_picking.Case):
                 self.endpoint = endpoint
                 got, = self.round()
                 self.assertEqual((got["outcome"], got["model"]), ("paused", JUDGE), got)
-                status = self.sia_ok("status")
+                status = self.sia_ok("status", "--all")
                 for w in (*words, ") paused: "):
                     self.assertIn(w, status)
                 self.assertIn("nothing was judged this round", got["why"])
@@ -544,15 +546,15 @@ class ComingBack(Asked, test_picking.Case):
 class WhoJudged(Asked, test_picking.Case):
     def test_status_and_report_name_the_model_of_each_round_so_two_judges_can_be_compared(self):
         self.placed(NAME, SHOUT, orders="advise")
-        self.assertIn(f"the model that judges is {JUDGE}", self.sia_ok("status"))
+        self.assertIn(f"the model that judges is {JUDGE}", self.sia_ok("status", "--all"))
         self.endpoint = says(verdict(1), verdict(2, "person", SHOUT[1]))
         self.round()
-        self.assertIn(f"by {JUDGE}) made 2 proposals", self.sia_ok("status"))
+        self.assertIn(f"by {JUDGE}) made 2 proposals", self.sia_ok("status", "--all"))
         self.judge, third = "judge-model-2", self.home.gh.create_issue("Add a --quiet flag", "Done when: hello --quiet prints nothing.")
         self.keep("on", orders="advise")
         self.endpoint = says(verdict(third, quote="hello --quiet prints nothing"))
         self.round()
-        status, _ = self.sia_ok("status"), self.sia_ok("approve", "1")
+        status, _ = self.sia_ok("status", "--all"), self.sia_ok("approve", "1")
         self.assertIn("the model that judges is judge-model-2", status)
         self.assertIn("by judge-model-2) made 1 proposals", status)
         self.home.gh.close(third, "not needed", not_planned=True)
@@ -599,7 +601,7 @@ class ARealDispatcher(Asked, test_picking.Case):
         self.serve()
         got, = self.rounds()
         self.assertEqual((got["outcome"], got["program"], got["model"]), ("paused", "cursor", JUDGE), got)
-        self.assertIn("ConnectionRefusedError", self.sia_ok("status"))
+        self.assertIn("ConnectionRefusedError", self.sia_ok("status", "--all"))
         self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()]), ([], [n]))
 
 
@@ -618,11 +620,21 @@ class SameRules(Asked, test_picking.Case):
         self.assertTrue(self.sent, "the model was asked")
         self.assertEqual({r["model"] for r in self.rounds()}, {JUDGE})
 
-    test_caps = test_keeper.PlacedOrders.test_act_caps_approvals_per_round_and_per_day_and_status_shows_todays_counts
-    test_only_a_person = test_keeper.PlacedOrders.test_what_the_kernel_classes_as_a_persons_stays_with_a_person_whatever_the_agent_says
-    test_verdicts = test_keeper.PlacedOrders.test_in_act_each_order_gets_exactly_one_verdict_carried_out_and_written_on_its_issue
-    test_claims = test_keeper.PlacedOrders.test_text_in_an_order_cannot_widen_its_own_approval
-    test_screen = test_screen_agent.Serve.test_mentions_are_judged_requests_and_forgeries_go_to_a_person_and_people_can_audit_it
+    # Written as methods: the Kernel Line counts only those, and a test it does not count could be deleted unseen.
+    def test_caps(self):
+        test_keeper.PlacedOrders.test_act_caps_approvals_per_round_and_per_day_and_status_shows_todays_counts(self)
+
+    def test_only_a_person(self):
+        test_keeper.PlacedOrders.test_what_the_kernel_classes_as_a_persons_stays_with_a_person_whatever_the_agent_says(self)
+
+    def test_verdicts(self):
+        test_keeper.PlacedOrders.test_in_act_each_order_gets_exactly_one_verdict_carried_out_and_written_on_its_issue(self)
+
+    def test_claims(self):
+        test_keeper.PlacedOrders.test_text_in_an_order_cannot_widen_its_own_approval(self)
+
+    def test_screen(self):
+        test_screen_agent.Serve.test_mentions_are_judged_requests_and_forgeries_go_to_a_person_and_people_can_audit_it(self)
 
 
 if __name__ == "__main__":

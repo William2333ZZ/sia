@@ -56,17 +56,17 @@ class Projects(ProjectCase):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertIn("app.txt", self.files_on_main())
         self.assertIn("- Remote check linux: 过, tree ", self.body(a))
-        self.assertIn("Remote check linux: latest", self.home.sia("status").stdout)
+        self.assertIn("Remote check linux: latest", self.home.sia("status", "--all").stdout)
         self.assertEqual(self.far.leftovers(), [])
 
     def test_not_passed_goes_back_is_fixed_reviewed_and_merged(self):
         self.prepare(["sh", "-c", "echo missing fixed; test -f fixed"],
-                     {**impl_writes({"app.txt": "x\n"}), "when_prompt": {"远程检查 linux": {"turns": [
+                     {**impl_writes({"app.txt": "x\n"}), "when_prompt": {"the remote check linux": {"turns": [
                          {"write_files": {"fixed": "x\n"}, "commit": "add it", "result": {"handoff": "review"}},
                          {"result": {"done": "done"}}]}}})
         a = self.go()
         self.assertEqual((a["status"], a["merge_rounds"]), ("succeeded", 1), a["reason"])
-        self.assertIn("内核跑远程检查 linux没过", a["merge_note"])
+        self.assertIn("The Kernel ran the remote check linux on your work, and it did not pass", a["merge_note"])
         self.assertIn("│ missing fixed", a["merge_note"])
         self.assertGreaterEqual(sum(c["role"] == "reviewer" for c in a["calls"]), 2)
         self.assertEqual(self.results(), [cc.FAILED, cc.PASSED])
@@ -127,7 +127,7 @@ $G update-ref refs/heads/main $c"""])
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(self.results(), [])
         self.assertNotIn("Remote check", self.body(a))
-        self.assertIn("names a project in required_for that is not registered: back", self.home.sia("status").stdout)
+        self.assertIn("names a project in required_for that is not registered: back", self.home.sia("status", "--all").stdout)
 
 
 class Remembered(unittest.TestCase):

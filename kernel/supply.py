@@ -35,6 +35,8 @@ class Program:
     opens_paths: bool = False
     login: str = ""  # the `sia` command that stores SIA's own login for it, if there is one
     install: str = ""  # how a person installs it where `known` looks first
+    a_run_gb: int = 0  # what a Run of ten calls keeps on the disk until it ends, beside its workspace
+    whose: str = ""  # said next to that, when the name alone would lead a person to another program
     # Linux: the hosts its instances may reach through the Kernel's egress relay (kernel/egress.py, ADR-0039), by name,
     # over TLS on port 443 only. The one list of them: nothing else opens a way out of the Linux sandbox. Empty: none.
     egress: tuple[str, ...] = ()
@@ -57,20 +59,31 @@ _MCODE = Program("mcode", "mcode", "MiniMax Code", "MiniMax", False, linux=NO, l
                  settings="mcode", login="mcode-login",
                  install="see https://agent.minimax.cn/docs/cli/quick-start, and install it outside /Users, /Volumes "
                          "and the temp folders, where the sandbox can read it")
-# Cursor's own agent (cursor-agent), run headless on macOS: its model requests go through the Kernel's gateway to
-# MiniMax, and the Kernel config's "cursor" names the endpoint and the file that holds the key.
-_CURSOR = Program("cursor", "cursor", "Cursor", "MiniMax", False, linux=NO, limits_tools=False,
-                  settings="cursor", command="cursor-agent", known=("~/.local/bin/cursor-agent",),
-                  install="curl https://cursor.com/install -fsS | bash")
+# Cursor's own agent (cursor-agent), run headless: its model requests go through the Kernel's gateway to the endpoint the
+# Kernel config's "cursor" names, with the key from the file it names. The program is the unified build, one native file
+# called agent-host, which cursor-agent links to. Cursor's older command line has the name cursor-agent too, but it is a
+# script with its own Node.js, takes other options and asks for a Cursor login, so agent-host is looked for first.
+# On Linux, measured 2026-12-25 (grok 2.0.25, Ubuntu 22.04, bubblewrap 0.6.1): tests/test_live_cursor.py passes in the
+# sandbox as it is.
+_CURSOR = Program("cursor", "cursor", "Cursor", "Cursor", False, linux=YES, limits_tools=False,
+                  settings="cursor", login="cursor-login", command="cursor-agent",
+                  known=("~/.local/bin/agent-host", "~/.local/bin/cursor-agent"),
+                  install="curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+                  a_run_gb=4,  # measured: 373 MB a call on macOS, 409 MB on Linux (ADR-0043)
+                  whose="This program comes from x.ai and calls itself grok. The Cursor program that cursor.com installs is "
+                        "another one, and SIA cannot use it.")
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE, _MCODE, _CURSOR,
     replace(_CLAUDE, name="fake", plain="fake Claude", linux=YES, fake=True, egress=()),
     replace(_CODEX, name="fake-codex", plain="fake Codex", linux=YES, fake=True),
-    replace(_OPENCODE, name="fake-opencode", plain="fake OpenCode", settings="", fake=True),
+    replace(_OPENCODE, name="fake-opencode", plain="fake OpenCode", settings="", fake=True, opens_paths=True),
 )}
 SETTINGS = tuple(sorted({p.settings for p in PROGRAMS.values() if p.settings}))
-FIRST = _CLAUDE.name  # the program `sia init` puts in a new home's one slot
+# The programs `sia init` and `sia start` can put in a new home's one slot; the first one unless the person names another.
+STARTERS = (_CURSOR.name, _CLAUDE.name)
+FIRST = STARTERS[0]
+LOGINS = {p.login: p.name for p in PROGRAMS.values() if p.login and not p.fake}  # the `sia` command: whose login it stores
 
 
 def program(name: str) -> Program:

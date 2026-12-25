@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -74,6 +75,11 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def exactly_now() -> str:
+    """For two words of a person that may fall within one second: the later one counts."""
+    return datetime.now().astimezone().isoformat()
+
+
 def usd(amount) -> str:
     return f"${Decimal(str(amount)):.2f}"
 
@@ -122,10 +128,14 @@ def brief(text: str, limit: int = 200) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+def events_file(kernel_dir: Path) -> Path:
+    return kernel_dir / "records" / "events.jsonl"
+
+
 class Record:
     def __init__(self, kernel_dir: Path) -> None:
         self.dir = kernel_dir / "records"
-        self.events_file = self.dir / "events.jsonl"
+        self.events_file = events_file(kernel_dir)
         self.summary_file = self.dir / "summary.md"
 
     def event(self, kind: str, attempt: str | None = None, **details) -> None:
@@ -141,6 +151,68 @@ class Record:
     def write_summary(self, attempts: list[dict]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         filelock.replace_text(self.summary_file, summary_text(attempts))
+
+
+class Follower:
+    """What the events say about one matter, kept up to date: the whole log is read once, then only what was added.
+    A subclass names the KINDS of events it goes by and takes them one by one."""
+
+    KINDS: tuple[str, ...] = ()
+
+    def __init__(self, file: Path) -> None:
+        self.file, self._lock = file, threading.Lock()  # projects' queues are read on threads of their own
+        self._marks = tuple(f'"{kind}"'.encode() for kind in self.KINDS)
+        self.changes = 0  # another number than before once there is something new to know
+        self._start_over()
+
+    def _start_over(self) -> None:
+        self._end, self._last = 0, b""  # where the last whole line ends, and that line
+        self.changes += 1
+        self.forget()
+
+    def forget(self) -> None:
+        """Know nothing: no event was taken yet, or another log is in this one's place."""
+        raise NotImplementedError
+
+    def take(self, e: dict) -> None:
+        raise NotImplementedError
+
+    def read(self):
+        """Take the events that were added since the last time. A line still being written waits for the next."""
+        with self._lock:
+            try:
+                with open(self.file, "rb") as f:
+                    f.seek(self._end - len(self._last))
+                    data = f.read()
+                    if not data.startswith(self._last):  # not the log read so far: a home was restored
+                        self._start_over()
+                        f.seek(0)
+                        data = f.read()
+            except FileNotFoundError:
+                self._start_over()
+                return self
+            start, end = len(self._last), data.rfind(b"\n") + 1
+            if end > start:
+                self._end += end - start
+                self._last = data[data.rfind(b"\n", 0, end - 1) + 1:end]
+            for line in data[start:end].split(b"\n"):
+                if any(mark in line for mark in self._marks):
+                    try:
+                        e = json.loads(line.decode(errors="replace"))
+                    except ValueError:
+                        continue
+                    if isinstance(e, dict) and e.get("event") in self.KINDS:
+                        self.changes += 1
+                        self.take(e)
+            return self
+
+
+def follow(k, what: type[Follower]):
+    """This process's `what`, up to the last event. Everyone who asks gets the same one: read it, do not change it."""
+    followed = k.__dict__.setdefault("followed", {})
+    if what not in followed:
+        followed.setdefault(what, what(events_file(k.kernel_dir)))
+    return followed[what].read()
 
 
 def summary_text(attempts: list[dict]) -> str:

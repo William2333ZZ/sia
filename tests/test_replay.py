@@ -6,7 +6,8 @@ question mid-way and goes on after the answer, then two in order, then picking, 
 time, a blocked program swapped for another. Three: serving all along, with `sia resume`, a config change and one
 program blocked mid-way.
 Compared with tests/fixtures/replay_*.json, all recorded on master b3aa653 (before 1b). Only a Kernel change meant to
-change default behavior may re-record them (the English slices of ADR-0038 changed only the recorded lock reasons):
+change default behavior may re-record them (the English slices of ADR-0038 changed only the recorded lock reasons;
+cleaning an ended Run's state folders added only the Run key state_programs):
 
     SIA_RECORD_REPLAY=1 python3 -m unittest tests.test_replay
 """

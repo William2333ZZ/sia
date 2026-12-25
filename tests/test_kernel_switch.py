@@ -324,13 +324,13 @@ class CommandsRunOnTheCurrentKernel(Case):
         self.home.sia("serve", "--until-idle", timeout=300)
         r = self.switch("v4", "--repo", str(self.repo))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        r = self.home.sia("status")  # the entry is this code (REPO/bin/sia), not the fourth Kernel
+        r = self.home.sia("status", "--all")  # the entry is this code (REPO/bin/sia), not the fourth Kernel
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("(fourth Kernel) The total cost limit total_usd is gone", r.stdout)
         # The switch itself still runs through the entry: if the new Kernel is broken, you can still switch back.
         r = self.switch("--back")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("第四份内核", self.home.sia("status").stdout)
+        self.assertNotIn("第四份内核", self.home.sia("status", "--all").stdout)
 
 
 if __name__ == "__main__":

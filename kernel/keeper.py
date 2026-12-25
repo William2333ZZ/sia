@@ -93,7 +93,7 @@ from pathlib import Path
 from kernel import (agents, calls, desks, filelock, gates, kernel_flow, kernels, launcher, login_check, order_drafts,
                     order_ops, picking, plan_usage, projects, resuming, runs, step, supply, workflow_host)
 from kernel.limits import ConfigError
-from kernel.records import STATUS_PLAIN, KeyTwice, attempt_text, brief, duration, now, once, run_heading
+from kernel.records import STATUS_PLAIN, KeyTwice, attempt_text, brief, duration, follow, now, once, run_heading
 
 REPO = Path(__file__).resolve().parent.parent
 POLICY_FILE = Path(__file__).with_name("keeper_policy.md")
@@ -317,35 +317,10 @@ def open_escalations(k) -> list[dict]:
     return [x for x in _load(k).get("escalations") or [] if isinstance(x, dict) and x.get("status") == "open"]
 
 
-def inbox_text(k) -> str:
-    """The last part of `sia inbox`: matters the keeper (or the Kernel on its behalf) escalated and nobody has read. Nothing when none."""
-    items = open_escalations(k)
-    if not items:
-        return ""
-    lines = [f"Matters the keeper escalated to you ({len(items)}, please look):"]
-    for x in items:
-        who = f"what follows is {WRITTEN_BY_AGENT}" if x.get("by") == KIND else "the Kernel"
-        lines.append(f"[keeper {x['number']}] {x.get('at', '')} {who}: {clean(x['text'], 1000)}")
-    lines.append("When read: sia keeper read <number> (or sia keeper read all)")
-    return "\n".join(lines)
-
-
-def waved_text(k) -> str:
-    """The part of `sia inbox` that shows what the keeper approved past word screen hits (keeper.screen "agent",
-    ADR-0040): the latest 10 such Orders, each hit's category and the sentence it judged a mention, and how to undo
-    one. Nothing when there are none."""
-    let = [e for e in _events(k, ("order_verdict",)) if e.get("verdict") == "approve" and e.get("outcome") == "done"
-           and e.get("screen")]
-    if not let:
-        return ""
-    lines = [f"Orders the keeper approved past word screen hits (keeper.screen agent; {len(let)} in all, the latest "
-             "10). It judged each hit below a mention, not a request. If one was a request, "
-             + UNDO["approve"].removeprefix("If you disagree: ")]
-    for e in let[-10:]:
-        lines.append(f"#{e.get('target')} {said(e.get('title', ''), 80)} (round {e.get('round')}):")
-        lines += [f"  {order_drafts.KIND_EN.get(r.get('category'), '?')}: {said(r.get('sentence', ''), 160)}"
-                  for r in e["screen"]]
-    return "\n".join(lines)
+def approved_past_screen(k) -> list[dict]:
+    """The verdicts by which the keeper approved an Order past word screen hits (keeper.screen "agent", ADR-0040)."""
+    return [e for e in _events(k, ("order_verdict",)) if e.get("verdict") == "approve" and e.get("outcome") == "done"
+            and e.get("screen")]
 
 
 def mark_read(k, which: str) -> tuple[int, str]:
@@ -382,20 +357,12 @@ class Look:
                       + [f"order:first:{n}" for n in self.orders[:1]])
 
 
-def _resume_requests(k) -> set[str]:
-    try:
-        data = json.loads((k.kernel_dir / "state" / "resume-requests.json").read_text())
-    except (OSError, ValueError):
-        return set()
-    return {x for x in data if isinstance(x, str)} if isinstance(data, list) else set()
-
-
 KERNEL_LINE_ONLY_PEOPLE = "Kernel Line (ADR-0023) matters are all left to people"
 
 
 def on_kernel_line(a: dict) -> bool:
     """Whether this Run is a Kernel Line Run: the Kernel recorded that kind when it routed it, or its Order is labelled
-    kernel-line (with the Kernel Line off, an Order with that label goes through an ordinary Run, and still not to the keeper)."""
+    kernel-line."""
     labels = (a.get("item") or {}).get("labels")
     return a.get("kind") == kernel_flow.KIND or kernel_flow.LABEL in (labels if isinstance(labels, (list, tuple)) else ())
 
@@ -419,19 +386,20 @@ def resume_problem(a: dict, verdict: resuming.Verdict | None, taken=(), halted: 
     return verdict.why
 
 
-def _facts(k, busy=()) -> dict:
+def _facts(k, busy=(), attempts: list[dict] | None = None) -> dict:
+    """attempts: every Run, unless the caller has the ones it needs."""
     dm = _dm(k)
     items = dm.open_items() if dm is not None else []
-    attempts = k.runs.all()
+    attempts = k.runs.all() if attempts is None else attempts
     asked = {i.get("attempt") for i in items}
     return {"attempts": attempts, "items": items, "asked": asked, "verdicts": resuming.verdicts(k, attempts, asked),
-            "taken": set(busy) | _resume_requests(k), "halted": resuming.guard_halted(k)}
+            "taken": {*busy, *resuming.requested(k)}, "halted": resuming.guard_halted(k)}
 
 
 def look(k, cfg, busy=(), facts: dict | None = None, orders=()) -> Look:
     """orders: numbers of the Orders waiting for approval (computed by waiting_orders, which reads GitHub; the caller fetches them)."""
-    f = facts or _facts(k, busy)
-    paused = gates.failure_streak(k, cfg.pause_after_failures, f["attempts"])
+    f = facts or _facts(k, busy, k.runs.current())  # only a paused Run is resumable
+    paused = gates.failure_streak(k, cfg.pause_after_failures, facts and facts["attempts"])
     resumable = tuple(a["id"] for a in f["attempts"] if a["id"] in f["verdicts"]
                       and not resume_problem(a, f["verdicts"][a["id"]], f["taken"], f["halted"]))
     return Look(paused, resumable, tuple(orders))
@@ -441,6 +409,18 @@ def _judgeable(k, items: list[dict]) -> list[dict]:
     """The inbox items the keeper may answer: not those of a round a person abandoned, which only a person answers."""
     abandoned = {a["id"] for a in k.runs.all() if runs.is_abandoned(a)}
     return [i for i in items if i.get("attempt") not in abandoned]
+
+
+def may_answer(k, items: list[dict]) -> set[int]:
+    """The numbers of these inbox items that a round may still answer, by the rules a round goes by (waiting_orders), as this
+    home is set now and while GitHub has the Orders as they were proposed. Rounds run only in a parallel `sia serve`."""
+    raw = k.config.raw()
+    s = settings(raw)[0]
+    if s.order_tier != "act" or raw.get("parallel_attempts", 1) in (None, 1) or cannot_run(k):
+        return set()
+    issues = {n: {"number": n, "title": parts[0].removeprefix(f"#{n} "), "body": parts[3], "labels": [], "state": "open"} for i in items
+              if _is_order(i) and (n := order_issue(i)) and (parts := picking.order_ask_parts(i.get("content", "")))}
+    return {o.item for o in waiting_orders(k, items, list(issues.values()), s.screen, most=None) if not o.person} if issues else set()
 
 
 def _is_order(item: dict) -> bool:
@@ -519,9 +499,13 @@ def born_at(pid) -> str:
         return ""
 
 
-def same_process(pid, born) -> bool:
-    """Whether pid is still the process recorded."""
-    return isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and bool(born) and born_at(pid) == born
+def same_process(pid, born, unsure: bool = False) -> bool:
+    """Whether pid is still the process recorded. unsure: the answer when ps does not say since when the one there runs:
+    it can be too slow or fail to start."""
+    if not (isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and born):
+        return False
+    since = born_at(pid)
+    return since == born if since else unsure
 
 
 def _kill_group(pgid, born=None) -> None:
@@ -655,8 +639,9 @@ class Watch:
         return "running"
 
     def _orders(self, s: Settings) -> tuple:
-        """Numbers of all the Orders waiting for approval. Reads GitHub: at most once every ORDER_POLL_SECONDS; when it cannot, there are none for now."""
-        if s.order_tier == "off":
+        """Numbers of all the Orders waiting for approval. Reads GitHub: at most once every ORDER_POLL_SECONDS; when it cannot,
+        there are none for now. None either while the person has paused new work."""
+        if s.order_tier == "off" or gates.person_pause(self.k):
             return ()
         if self.orders_at is None or time.monotonic() - self.orders_at >= ORDER_POLL_SECONDS:
             self.orders_at = time.monotonic()
@@ -744,7 +729,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
             _update(self.k, change)
 
     k = Kernel(Path(home))
-    k.runs = RoundRuns(k, k.runs.interrupted)
+    k.runs = RoundRuns(k, k.runs.interrupted, k.runs.ended, k.runs.seated)
     k.worker = True  # the dispatcher clears the stop switch; this only reads it
     k.catch_stop_signals()
     with filelock.hold(_state_file(k).with_suffix(".lock")):  # wait for the dispatcher to record this round
@@ -777,7 +762,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     busy = [x for x in given.get("busy") or [] if isinstance(x, str)]
     facts = _facts(k, busy)
     orders, known = (), None
-    if s.order_tier != "off":
+    if s.order_tier != "off" and not gates.person_pause(k):
         try:
             reconcile_orders(k)  # first settle the verdicts the last round did not record an outcome for (the daily cap counts what was really approved)
             issues = desks.sia(k).gh.list_issues()
@@ -844,6 +829,8 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     proposals, problem = read_proposals(ws / "review")
     if proposals is None:
         return failed(problem)
+    if orders and gates.person_pause(k):
+        return "paused", "The decision maker paused new work meanwhile, so nothing was judged this round", extra
     extra["counts"] = apply(k, cfg, s, round_id, proposals, orders, known)
     _kernel_escalations(k, cfg, s, round_id)
     return "ok", "", extra
@@ -1119,11 +1106,11 @@ def _run_outcome(a: dict, installed: dict) -> str:
 
 def _succeeded_since(k, program: str, at: str) -> bool:
     """Whether this program had a successful Run (one that swapped in a new version) after at."""
-    ended, installed = gates.ended_runs(k)
+    log = follow(k, gates.Ended)
     by_id = {a["id"]: a for a in k.runs.all()}
-    return any(runs.is_succeeded(e) and e.get("attempt") in installed and str(e.get("time", "")) > at
+    return any(runs.is_succeeded(e) and e.get("attempt") in log.installed and str(e.get("time", "")) > at
                and ((by_id.get(e.get("attempt")) or {}).get("programs") or {}).get("implementer") == program
-               for e in ended)
+               for e in log.ends)
 
 
 def _project_of(labels, rec: dict) -> str | None:
@@ -1387,15 +1374,9 @@ def project_labels(issue: dict) -> list[str]:
 
 
 def screened_body(content: str, n: int, title: str) -> str | None:
-    """The body inside the inbox copy (picking writes it: a first line "#N title", a "why you are asked to approve"
-    line, maybe a line with picking's note, a blank line, then the whole body). None if it does not start that way."""
-    lines = str(content).split("\n")
-    if len(lines) < 3 or lines[0] != f"#{n} {title}" or not lines[1].startswith((picking.WHY_ASKED, picking.WHY_ASKED_EN)):
-        return None
-    at = 3 if lines[2].startswith((picking.OWN_NOTE, picking.OWN_NOTE_EN)) else 2
-    if len(lines) <= at or lines[at] != "":
-        return None
-    return "\n".join(lines[at + 1:])
+    """The body inside the inbox copy (picking.order_ask_parts); None if that is not a copy of Order #n with this title."""
+    parts = picking.order_ask_parts(content)
+    return parts[3] if parts and parts[0] == f"#{n} {title}" else None
 
 
 def _draft_problem(item: dict, issue: dict, rec: dict, words: bool = True) -> str:
@@ -1468,7 +1449,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
     for issue in sorted(issues, key=lambda i: i["number"]):
         n = issue["number"]
         rec = approvals.get(str(n))
-        if issue["state"] != "open" or str(n) in decided:
+        if issue["state"] != "open" or str(n) in decided or (rec or {}).get("no"):
             continue
         item = drafts.get(n)
         if item is None and (set(issue.get("labels") or ()) & set(RUN_MADE) or n in filed or rec is not None):
@@ -1732,10 +1713,10 @@ def screen_problem(o: Order, p: dict) -> str:
     return ""
 
 
-UNDO = {"approve": "If you disagree: close this Order before work starts; once started, stop it with `sia stop` or abandon it with `sia abandon`.",
-        "decline": "If you disagree: reopen this Order, then `sia approve {n}`.",
-        "duplicate": "If you disagree: reopen this Order, then `sia approve {n}`.",
-        "person": "Please decide: to approve, `sia approve {n}`; if it is not to be done, close it."}
+UNDO = {"approve": "If you disagree: `sia order drop {n}`, also when work on it has started.",
+        "decline": "If you disagree: `sia order back {n}`, then `sia approve {n}`.",
+        "duplicate": "If you disagree: `sia order back {n}`, then `sia approve {n}`.",
+        "person": "Please decide: to approve, `sia approve {n}`; if it is not to be done, `sia order drop {n}`."}
 
 
 def verdict_comment(o: Order, verdict: str, of, why: str, p: dict | None, round_id: str) -> str:
@@ -1783,8 +1764,8 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
     if issue is None or issue["state"] != "open":
         return verdict, why or "It is already closed; the Kernel did not touch it", "skipped"
     rec = desk.items.get(n)
-    if o.item is None and (rec.get("approved") or rec.get("lock")):
-        return verdict, why or "Someone approved it while it was judged; the Kernel did not touch it", "skipped"
+    if rec.get("no") or o.item is None and (rec.get("approved") or rec.get("lock")):
+        return verdict, why or "Someone decided on it while it was judged; the Kernel did not touch it", "skipped"
     item = None
     if o.item is not None:
         item = next((i for i in _judgeable(k, dm.open_items() if dm is not None else []) if i["number"] == o.item), None)
@@ -1808,12 +1789,12 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
             _update(k, lambda st: (st.get("screened") or {}).pop(key, None))
             raise
     if verdict in ("decline", "duplicate"):
-        desks.close(desk, n, text, None)
+        desks.close(desk, n, text, None, not_planned=True)
         if item is not None:
             dm.reply(o.item, "reject", f"The keeper's verdict: {VERDICT_PLAIN[verdict]} (round {round_id}); see the comment on #{n}")
         if verdict == "duplicate":
             _comment(desk, of, f"{MARK}#{n} is the same matter as this one: the keeper judged it a duplicate and it is closed (round {round_id}). "
-                               f"If you disagree, reopen #{n}.")
+                               f"If you disagree: `sia order back {n}`.")
     else:
         _comment(desk, n, text)
     if verdict == "person" and item is None:  # picking's Orders already wait for a person in the inbox
@@ -1857,6 +1838,8 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
                       of=of, key=str(_item_key(k, o.item)) if o.item is not None else None)
             try:
                 verdict, why, outcome = settle_order(k, o, verdict, of, why, p, round_id)
+            except desks.TakenBack as e:
+                outcome, why = "skipped", str(e)
             except Exception as e:
                 outcome, why = "failed", f"The Kernel did not get it done ({e.__class__.__name__}: {brief(str(e), 200)})"
                 _carefully("escalating", escalate, k, f"The verdict on #{o.number} \"{o.title}\" was not carried out: {why}. Please decide.",
@@ -2342,8 +2325,9 @@ def report_text(k) -> str:
     if bad:
         lines += ["", f"Rounds that did not run (the latest 5):"] + [f"  [{r.get('round')}] {brief(r.get('why', ''), 160)}"
                                                   for r in bad[-5:]]
-    held = inbox_text(k)
-    return "\n".join(lines + (["", held] if held else []))
+    if held := open_escalations(k):
+        lines += ["", f"Matters handed up to you that you have not read: {len(held)}. They are in `sia inbox`."]
+    return "\n".join(lines)
 
 
 def command(k, what: str, number: str | None) -> tuple[int, str]:

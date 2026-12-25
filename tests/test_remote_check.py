@@ -285,7 +285,7 @@ class Asked(ProjectCase):
         last = ask()
         self.assertFalse(last["ok"])
         self.assertIn("at most 3", last["output"])
-        self.assertIn("Remote check quick: latest", self.home.sia("status").stdout)
+        self.assertIn("Remote check quick: latest", self.home.sia("status", "--all").stdout)
 
 
 if __name__ == "__main__":

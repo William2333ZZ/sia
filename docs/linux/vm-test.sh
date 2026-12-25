@@ -175,7 +175,7 @@ row 7 "a Run end to end with the stand-in agents" python3 -m unittest tests.test
 row 8 "sia service install, status, uninstall under systemctl --user" bash -c '
 set -e
 H=$(mktemp -d "$HOME/sia-row8-XXXX")
-python3 bin/sia init "$H/home" --usd 1 --minutes 10 >/dev/null
+python3 bin/sia init "$H/home" --agent claude-code --usd 1 --minutes 10 >/dev/null
 H="$H/home"
 python3 bin/sia --home "$H" service install
 python3 bin/sia --home "$H" service status
@@ -215,7 +215,7 @@ if [ "$LIVE" = 1 ]; then
   echo "== live: Claude Code through the relay, with a token minted here only"
   H="$WORK/live-home"
   # add --proxy http://HOST:PORT to init if this VM reaches the internet only through an HTTP proxy
-  python3 bin/sia init "$H" --usd 1 --minutes 10
+  python3 bin/sia init "$H" --agent claude-code --usd 1 --minutes 10
   python3 - "$H" <<'EOF'
 import json, sys
 from pathlib import Path

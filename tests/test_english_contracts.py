@@ -52,7 +52,7 @@ class StoppedByAPerson(unittest.TestCase):
     def store(self, tmp: Path, *, service: bool):
         k = SimpleNamespace(kernel_dir=tmp, state_dir=tmp / "state", stopped_by_service=lambda: service,
                             record=SimpleNamespace(event=lambda *a, **kw: None, write_summary=lambda *a: None))
-        return runs.RunStore(k, lambda a: None)
+        return runs.RunStore(k, lambda a: None, lambda k, a: None, lambda a: False)
 
     def test_a_persons_stop_is_written_with_its_kind_over_any_left_from_before(self):
         for left in (None, "service", "crash", "github", "plan"):
@@ -259,7 +259,9 @@ class FakeAgentReadsBoth(unittest.TestCase):
         behavior = {"skills": {"mattpocock-skills:code-review": [{"say": "reviewed"}]}, "items": {"7": {"say": "seven"}}}
         for prompt, said in (("请使用技能 mattpocock-skills:code-review：先读", "reviewed"),
                              ("Use skill mattpocock-skills:code-review: read it first", "reviewed"),
-                             ("工作项 #7《x》", "seven"), ("Order #7: x", "seven"), ("see Order #7 later", "Fake")):
+                             ("工作项 #7《x》", "seven"), ("Order #7: x", "seven"), ("see Order #7 later", "Fake"),
+                             ('Goal: deliver Order #7 "x" in the repo', "seven"),
+                             ("the change from A to HEAD, against Order #7 below.", "seven")):
             with self.subTest(prompt):
                 _, out = self.run_fake(behavior, prompt)
                 self.assertIn(said, out)

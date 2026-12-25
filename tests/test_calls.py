@@ -10,9 +10,12 @@ One command to rerun: python3 -m unittest tests.test_calls -v
 from __future__ import annotations
 
 import contextlib
+import http.client
+import http.server
 import json
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -187,6 +190,83 @@ class WhatAStopHolds(Case):
         self.assertEqual((gates.exhausted_until(self.k), login_check.broken(self.k)), ({}, {}))
         with self.assertRaises(TypeError):
             step.hold(self.k, self.a, "codex", types.SimpleNamespace(stop=object(), output=""))
+
+
+
+class AQuestionToAServiceThatDoesNotPlayFair(unittest.TestCase):
+    """calls.ask over a real connection, to a service on this machine that ends its answer by closing."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name).resolve()
+        (self.d / "key").write_text("zz-test-key-0123456789abcdef\n")
+        (self.d / "key").chmod(0o600)
+        self.gone, test = threading.Event(), self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.end_headers()
+                try:
+                    test.answer(self.wfile)
+                except OSError:
+                    test.gone.set()
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.config = {"cursor": {"base_url": f"https://127.0.0.1:{server.server_port}", "key_file": str(self.d / "key"),
+                                  "limits": {"per_call": 10 ** 9, "per_run": 10 ** 9, "per_day": 10 ** 9}}}
+        plain = mock.patch.object(http.client, "HTTPSConnection", lambda host, port, timeout, context:
+                                  http.client.HTTPConnection(host, port, timeout=timeout))
+        plain.start()
+        self.addCleanup(plain.stop)
+
+    def ask(self, seconds: float):
+        k = types.SimpleNamespace(kernel_dir=self.d / "kernel", config=types.SimpleNamespace(raw=lambda: self.config),
+                                  stop_requested=lambda: False)
+        return calls.ask(k, {"id": "a-1", "log_dir": str(self.d / "log")}, "cursor", "implementer", "m",
+                         [{"role": "user", "content": "one word"}], seconds)
+
+    def pours(self, size: int, pause: float) -> None:
+        def answer(wfile) -> None:
+            while True:
+                wfile.write(b"x" * size)
+                time.sleep(pause)
+        self.answer = answer
+
+    def test_an_answer_without_an_end_is_read_only_so_far(self):
+        self.pours(65536, 0)
+        with mock.patch.object(calls, "ANSWER_MAX", 1 << 20):
+            ending, out = self.ask(20)
+        self.assertEqual((ending, out.output), ("error", "its answer is longer than the 1 MB that SIA reads"))
+        self.assertTrue(self.gone.wait(5), "it is still being read")
+
+    def test_nothing_more_is_read_once_the_time_is_up(self):
+        for size, pause in ((1, 0.02), (4096, 0.002)):
+            with self.subTest(size=size):
+                self.gone.clear()
+                self.pours(size, pause)
+                ending, out = self.ask(1)
+                self.assertEqual((ending, out.output), ("error", "it did not answer in time"))
+                self.assertTrue(self.gone.wait(5), "it is still being read")
+
+    def test_the_tokens_it_reports_cannot_fill_the_day(self):
+        def answers(**usage) -> None:
+            said = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}], "usage": usage}
+            self.answer = lambda wfile: wfile.write(json.dumps(said).encode())
+        answers(prompt_tokens=12, completion_tokens=5_001, completion_tokens_details={"reasoning_tokens": 5_000})
+        ending, out = self.ask(20)
+        self.assertEqual((ending, agents.spent(out.tokens)), ("ok", 5_013))
+        answers(prompt_tokens=10 ** 12, completion_tokens=10 ** 12)
+        ending, out = self.ask(20)
+        self.assertEqual(ending, "ok")
+        self.assertLess(agents.spent(out.tokens), 500_000)
 
 
 if __name__ == "__main__":

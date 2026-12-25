@@ -7,13 +7,19 @@ recovering Runs whose process died, finding paused Runs, and the exit codes the 
 
 `k.runs` is the store of one home. It keeps the Kernel handle for what still lives there: the stop switch and
 signals that tell a service stop from a person's, the guard's mark, and the leftover-process cleanup recovery does.
-It is given `interrupted` (landing.interrupted): how a Run whose process died part-way through landing is paused.
+It is given `interrupted` (landing.interrupted): how a Run whose process died part-way through landing is paused;
+`ended` (calls.clean_ended): what is done once a Run has its result, last of all; and `seated` (seats.perhaps_seated):
+whether a supervisor may sit, or be about to, in a Run's seat.
+
+Almost every Run in a home is over, and the dispatcher asks several times a second. So what it asks is `current` (all
+but the Runs at rest) and `kept` (an answer that holds until a record changes): neither reads a Run at rest again.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -43,10 +49,12 @@ class Paused:
     reason: str
     stop_kind: str = ""  # "": nothing named the cause; a person decides
     plan_wait: dict | None = None  # {"program", "until"}: only with stop_kind "plan"
+    gone_model: dict | None = None  # agents.Gone as a dict: only with stop_kind "model_gone"
 
     def __post_init__(self) -> None:
         if self.status not in PENDING or (self.stop_kind and self.status != "stopped") \
-                or (self.plan_wait is None) == (self.stop_kind == "plan"):
+                or (self.plan_wait is None) == (self.stop_kind == "plan") \
+                or (self.gone_model is None) == (self.stop_kind == "model_gone"):
             raise ValueError(f"not a pause: {self!r}")
 
     @classmethod
@@ -87,6 +95,12 @@ class Paused:
     def for_model(cls, reason: str) -> Paused:
         """An agent program's model service was not there: carried on by itself, a limited number of times (ADR-0033)."""
         return cls("stopped", reason, "model")
+
+    @classmethod
+    def for_gone_model(cls, reason: str, gone: dict) -> Paused:
+        """An agent program's model endpoint does not have the model: carried on by itself once the Kernel config asks
+        for another or at another address (ADR-0033)."""
+        return cls("stopped", reason, "model_gone", gone_model=gone)
 
     @classmethod
     def crashed(cls, reason: str) -> Paused:
@@ -209,16 +223,92 @@ def unfinished(a: dict) -> bool:
     return not (a["status"] == "succeeded" and a.get("phase", "done") == "done")
 
 
+def in_work(a: dict) -> bool:
+    """A process is on this Run now, or should be: running, or landing."""
+    return unfinished(a) and not is_pending(a)
+
+
+# A folder's time as young as this may be the time of its next change too: file systems keep it to 2 s at the coarsest.
+YOUNG_NS = 2 * 10**9
+# A file that was written in place, by hand, leaves its folder's time as it was: it is found this many seconds later.
+EVERY_FILE_SECONDS = 5
+
+
 class RunStore:
-    def __init__(self, k, interrupted: Callable[[dict], Paused | None]) -> None:
+    def __init__(self, k, interrupted: Callable[[dict], Paused | None], ended: Callable[..., None],
+                 seated: Callable[[dict], bool]) -> None:
         self.k = k
         self.interrupted = interrupted
+        self.ended = ended
+        self.seated = seated
+        self._files: dict[str, tuple] = {}  # each Run's file, and which writing of it was there at the last look
+        self._awake: set[str] = set()  # those of _files that were not read, or not found at rest, since they were written
+        self._changes = 0  # how many looks found another writing of a file, a new file, or one gone
+        self._folder = (None, 0.0)  # the folder's time at the last look, and until when it stands for every file's
+        self._kept: dict = {}
 
     def all(self) -> list[dict]:
         if not self.k.state_dir.exists():
             return []
         out = [json.loads(p.read_text()) for p in self.k.state_dir.glob("*.json")]
         return sorted(out, key=lambda a: a["number"])
+
+    def current(self, also=()) -> list[dict]:
+        """The Runs that are not at rest, as all() gives them. At rest: over, with no supervisor in its seat any more
+        (one may still be closing the Order). `also`: the ids of Runs to give at rest too."""
+        self._look()
+        also, out = {f"{x}.json" for x in also}, []
+        for name in self._awake | (also & self._files.keys()):
+            try:
+                with open(self.k.state_dir / name, encoding="utf-8") as f:
+                    read, a = filelock.identity(os.fstat(f.fileno())), json.load(f)
+            except FileNotFoundError:
+                continue  # gone since the look
+            if not unfinished(a) and not self.seated(a):
+                if read == self._files[name]:  # else it was written since the look, and the next one finds that
+                    self._awake.discard(name)
+                if name not in also:
+                    continue
+            out.append(a)
+        return sorted(out, key=lambda a: a["number"])
+
+    def kept(self, what, rests_on, work_out: Callable):
+        """work_out(), and the same answer again until a Run's record changes, or rests_on: all else it goes by.
+        Everyone who asks gets the same one: read it, do not change it."""
+        now = self.changes(), rests_on  # before the work: a change meanwhile makes it anew
+        if what not in self._kept or self._kept[what][0] != now:
+            self._kept[what] = now, work_out()
+        return self._kept[what][1]
+
+    def changes(self) -> int:
+        """Another number than before once any Run's record has changed."""
+        self._look()
+        return self._changes
+
+    def _look(self) -> None:
+        """Find the files that were written since the last look. Each writing puts a new file into the folder
+        (filelock.replace_text), which changes the folder's own time: while that is the same, no file is looked at."""
+        began = time.time_ns()
+        try:
+            at = os.stat(self.k.state_dir).st_mtime_ns  # before the files: a writing meanwhile shows in the next look
+        except FileNotFoundError:
+            at = None
+        if at == self._folder[0] and time.monotonic() < self._folder[1]:
+            return
+        files = {}
+        if at is not None:
+            with os.scandir(self.k.state_dir) as entries:
+                for entry in entries:
+                    if entry.name.endswith(".json"):
+                        try:
+                            files[entry.name] = filelock.identity(entry.stat())
+                        except FileNotFoundError:
+                            pass
+        if files != self._files:
+            self._awake = {name for name, st in files.items() if name in self._awake or st != self._files.get(name)}
+            self._files, self._changes = files, self._changes + 1
+        old = at is None or began - at > YOUNG_NS
+        self._folder = at, time.monotonic() + EVERY_FILE_SECONDS if old else 0.0
 
     def get(self, attempt_id: str) -> dict:
         return json.loads((self.k.state_dir / f"{attempt_id}.json").read_text())
@@ -257,11 +347,14 @@ class RunStore:
         one with more segments to come (more: the version flow goes on, see kernel/version_flow.py) records segment_ended."""
         from kernel import resuming
         status, reason, paused = ending.status, ending.reason, isinstance(ending, Paused)
+        a.pop("gone_model", None)  # kept while the Run tries again: only another ending says it is over (gates.failure_streak)
         if paused and ending.stop_kind:
             a["stop_kind"] = ending.stop_kind
             a.pop("plan_wait", None)  # one left when a Run paused for its plan could not start again
             if ending.plan_wait is not None:
                 a["plan_wait"] = dict(ending.plan_wait)
+            if ending.gone_model is not None:
+                a["gone_model"] = dict(ending.gone_model)
         # With more segments to come this process goes on (the version flow): record it, so other processes see it is alive.
         owner = os.getpid() if (more and not paused) else None
         if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k.stopped_by_service():
@@ -283,11 +376,13 @@ class RunStore:
         self.k.record.event(kind, a["id"], status=status, reason=reason, phase=a.get("phase"),
                             spent_usd=a["spent_usd"], active_seconds=round(a["active_seconds"], 2), **cause)
         self.k.record.write_summary(self.all())
+        if kind == "attempt_ended":
+            self.ended(self.k, a)
 
     def recover(self) -> None:
         """When a supervisor process exits by accident, its "running" Runs are treated as stopped: end the processes left, keep the workspace.
         A Run its Line says was interrupted part-way through landing is paused the Line's way (`interrupted`)."""
-        for a in self.all():
+        for a in self.current():
             paused = self.interrupted(a)
             if paused is not None and not pid_alive(a.get("supervisor_pid")):
                 # The Kernel process is gone: the dispatcher resumes it by itself (ADR-0033)

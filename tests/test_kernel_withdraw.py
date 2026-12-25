@@ -26,7 +26,7 @@ class Withdraw(unittest.TestCase):
         (self.root / "records").mkdir()
         (self.root / "records" / "events.jsonl").write_text("")
         self.events, self.runs = [], []
-        self.k = SimpleNamespace(kernel_dir=self.root, runs=SimpleNamespace(all=lambda: self.runs),
+        self.k = SimpleNamespace(kernel_dir=self.root, runs=SimpleNamespace(current=lambda also: self.runs),
                                  record=SimpleNamespace(event=lambda name, run, **kw: self.events.append((name, run, kw))))
         self.dm = SimpleNamespace(report=lambda text: None)
         self.d = kernel_gate.state_dir(self.k)

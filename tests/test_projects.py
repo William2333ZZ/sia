@@ -24,7 +24,7 @@ from unittest import mock
 
 from kernel import config, desks, order_ops, project_flow, project_tree, projects, review_copy, runs, workflow_host
 from kernel.github_channel import FakeGitHub
-from tests.test_parallel import Case as ParallelCase, impl_writes
+from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_says
 
 CHECK = "sh -c 'test -f app.txt'"
 
@@ -32,7 +32,8 @@ CHECK = "sh -c 'test -f app.txt'"
 def git(cwd: Path, *args: str) -> str:
     env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
            "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": "/dev/null"}
-    return subprocess.run(["git", "-c", "init.defaultBranch=main", *args], cwd=cwd, env=env, check=True,
+    # maintenance.auto: a commit starts it in the background, and it still writes in .git after a test has looked there
+    return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "maintenance.auto=false", *args], cwd=cwd, env=env, check=True,
                           capture_output=True, text=True).stdout
 
 
@@ -86,7 +87,7 @@ class DefaultOff(Case):
         self.assertNotIn("project", a)
         self.assertNotIn("kind", a)
         self.assertFalse((self.home.kernel / "state" / "projects").exists())
-        self.assertNotIn("Outside projects", self.home.sia("status").stdout)
+        self.assertNotIn("Outside projects", self.home.sia("status", "--all").stdout)
         self.assertNotIn("project", workflow_host.orchestrator_input(a))
 
     def test_orchestrator_input_of_a_project_run_has_the_fixed_shape(self):
@@ -131,7 +132,7 @@ class Registry(Case):
         self.serve()
         self.assertEqual(self.home.attempts(), [])
         self.assertIn("Approved Orders that point to unregistered projects are not dispatched: #1 (points to "
-                      "nobody)", self.home.sia("status").stdout)
+                      "nobody)", self.home.sia("status", "--all").stdout)
 
 
 class Delivered(Case):
@@ -167,11 +168,11 @@ class Delivered(Case):
         self.assertIn("Check command `sh -c 'test -f app.txt'`", prs[0]["body"])
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         self.assertFalse(any(e["event"].startswith("self_check") for e in self.home.events()))
-        self.assertIn("Belongs to an external project: front (someone/sia-front)", self.home.sia("status").stdout)
+        self.assertIn("Belongs to an external project: front (someone/sia-front)", self.home.sia("status", "--all").stdout)
 
     def test_with_merge_projects_false_the_pull_request_waits_for_a_person(self):
         from kernel import gates, supervisor
-        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=1)
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, {1: reviewer_says("The note in the verdict.")}, parallel=1)
         f = self.home.kernel / "config.json"
         f.write_text(json.dumps({**json.loads(f.read_text()), "merge_projects": False}))
         self.seed({"README.md": "front end\n"})
@@ -186,6 +187,7 @@ class Delivered(Case):
                               .read_text())["prs"].values())
         self.assertEqual([(p["head"], p["state"]) for p in prs], [(f"sia/{a['id']}", "open")])
         self.assertIn("a person merges it", prs[0]["body"])
+        self.assertTrue(prs[0]["body"].startswith("The note in the verdict."), prs[0]["body"])
         self.assertEqual(self.files_on_main(), {"README.md": "front end\n"}, "main stays as it was")
         self.assertEqual(gates.failure_streak(supervisor.Kernel(self.home.path), 1), {})
 
@@ -257,7 +259,7 @@ class HandedBack(Case):
 
     def test_after_the_hand_back_the_fixed_candidate_lands(self):
         wrong = impl_writes({"app.txt": "x\n", ".github/workflows/ci.yml": "on: push\n"})
-        wrong["when_prompt"] = {"候选里有不许有的东西": {"turns": [
+        wrong["when_prompt"] = {"not allowed in a delivery": {"turns": [
             {"delete_files": [".github/workflows/ci.yml"], "commit": "take it out", "result": {"handoff": "review"}},
             {"result": {"done": "done"}}]}}
         self.home.setup({1: wrong}, parallel=2)
@@ -758,7 +760,7 @@ class Robust(Case):
 
     def test_a_run_killed_while_waiting_for_the_landing_lock_can_be_resumed(self):
         self.kill_while_waiting_to_land()
-        self.home.sia("status")
+        self.home.sia("status", "--all")
         self.assert_resumes()
 
     def test_a_run_killed_between_review_and_landing_can_be_resumed(self):
@@ -767,7 +769,7 @@ class Robust(Case):
         # The work segment just finished and waiting for the lock has not started: the record says "succeeded".
         a["status"] = "succeeded"
         f.write_text(json.dumps(a, ensure_ascii=False))
-        self.home.sia("status")
+        self.home.sia("status", "--all")
         self.assert_resumes()
 
     # ---- round 2, 4: a registered branch that does not exist is not an empty repo
@@ -1073,7 +1075,7 @@ class SameProjectInParallel(Case):
 
     def test_a_conflict_is_handed_back_and_then_lands(self):
         two = impl_writes({"app.txt": "two\n"}, sleep=5)
-        two["when_prompt"] = {"合并冲突": {"turns": [
+        two["when_prompt"] = {"Kernel note: merge conflict": {"turns": [
             {"write_files": {"app.txt": "one and two\n"}, "commit": "resolve the conflict", "result": {"handoff": "review"}},
             {"result": {"done": "done"}}]}}
         self.home.setup({1: impl_writes({"app.txt": "one\n"}, sleep=0.5), 2: two}, parallel=2)

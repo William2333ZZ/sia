@@ -27,12 +27,14 @@ in kernel/gates.py and kernel/login_check.py.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import email.utils
 import http.client
 import json
 import os
 import re
+import shlex
 import socket
 import socketserver
 import ssl
@@ -72,7 +74,7 @@ class CallOutcome:
     quota: dict | None = None
     # What the Kernel needs to know without knowing the supplier (the adapter's outcome and calls.call set them):
     # what stopped a call that was not the work's fault, and the program's plan reading after the call.
-    stop: Quota | Login | Cap | Unavailable | None = None
+    stop: Quota | Login | Cap | Unavailable | Gone | None = None
     # What a person can do about a failed call, in plain words, when its cause is known; "" when it is not.
     fix: str = ""
     # The program itself said what ended the call, and it was not its model service: the gateway's count of answers
@@ -122,6 +124,19 @@ class Cap:
 class Unavailable:
     """The program's model service did not serve it until the program gave up: carry on by itself, a limited number of
     times (ADR-0033). It ends as "error", a word every Kernel this one may be rolled back to can read in a record."""
+    ending = "error"
+
+
+@dataclass(frozen=True)
+class Gone:
+    """The program's model endpoint answered that it does not have the model this call asks for (says_gone): the service
+    is up, and only another model or address helps, or the endpoint offering it again. As a dict it is the Run's record
+    of it (runs.Paused.for_gone_model), which still_gone reads."""
+    program: str   # the gateway program, whose section of the Kernel config names the model and the address
+    role: str
+    model: str
+    base_url: str
+    fix: str       # what a person changes, in plain words
     ending = "error"
 
 
@@ -666,12 +681,18 @@ def codex_home(inst: launcher.Instance) -> Path:
     return inst.home / launcher.SECRETS[CODEX_LOGIN].at
 
 
+# Where each program family keeps its conversations: a path under the instance's home. A Run that has ended keeps only
+# this of the home (calls.clean_ended). None: MiniMax Code keeps them in its own data directory (mcode.data_dir).
+SESSIONS = {"claude-code": ".claude/projects", "codex": ".codex/sessions", "opencode": ".local/share/opencode",
+            "cursor": ".grok/agent-host/sessions", "mcode": None}
+
+
 def _claude_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     """What resuming a Claude Code session keeps: that session's record (.claude/projects/<work folder>/<id>.jsonl and
     the folder of the same name). Everything else (settings and memory files the instance changed, the auto memory
     memory/ under projects included) is cleared as usual."""
     sid = launcher.checked_session_id(resume)
-    projects = inst.home / ".claude/projects"
+    projects = inst.home / SESSIONS["claude-code"]
     if not projects.is_dir() or any(p.is_symlink() for p in (inst.home, projects.parent, projects)):
         return []
     return [p for d in projects.iterdir() if d.is_dir() and not d.is_symlink()
@@ -686,7 +707,7 @@ def _codex_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     home = codex_home(inst)
     if not home.is_dir() or any(p.is_symlink() for p in (inst.home, home)):
         return []
-    sessions = home / "sessions"
+    sessions = inst.home / SESSIONS["codex"]
     keep = [p for p in sessions.rglob(f"*{sid}*") if p.is_file() and not p.is_symlink()] \
         if sessions.is_dir() and not sessions.is_symlink() else []
     keep += [p for p in home.glob("state*.sqlite*") if p.is_file() and not p.is_symlink()]
@@ -698,7 +719,7 @@ def _opencode_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     elsewhere and are cleared as usual."""
     launcher.checked_session_id(resume)
     chain = [inst.home]
-    for name in (".local", "share", "opencode"):
+    for name in Path(SESSIONS["opencode"]).parts:
         chain.append(chain[-1] / name)
     return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
 
@@ -1208,7 +1229,7 @@ class McodeAdapter:
         return None
 
 
-# ====================================================================== Cursor (cursor-agent), headless on macOS
+# ====================================================================== Cursor (cursor-agent), headless
 # It holds no login: its model requests go through the Kernel's gateway to the OpenAI-compatible endpoint cursor.base_url
 # names, which the Kernel reaches with the real key. The instance's config.toml names the gateway's address inside the
 # sandbox, a key that is none and the model this role asks for (cursor.models for the role, else cursor.model, which is
@@ -1253,14 +1274,22 @@ def _cursor_model_name(name, where: str) -> str:
     return name
 
 
+class NoModel(ConfigError):
+    """A seat uses this program, and the Kernel config has no section that says which model it works with."""
+
+    def __init__(self, program: str) -> None:
+        p = supply.program(program)
+        super().__init__(f"SIA did not start: a seat uses {p.plain}, but the Kernel config has no \"{p.settings}\" section "
+                         f"to say which model it works with. `sia {p.login}` asks for it.")
+        self.program = program
+
+
 def cursor_settings(raw) -> Cursor:
     """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Where the key file is and whether it
     can be read is for cursor_problem to check before work starts. cursor.models, when written, names the model of a role
     (the roles MODELS knows); a role it leaves out uses cursor.model, except the keeper (asked_model)."""
     if not isinstance(raw, dict):
-        raise ConfigError("SIA did not start: a seat uses Cursor, but the Kernel config has no \"cursor\" section. Write: "
-                          "{\"base_url\": \"https://...\", \"key_file\": \"/absolute/path\", "
-                          "\"limits\": {\"per_call\": 1, \"per_run\": 1, \"per_day\": 1}}.")
+        raise NoModel("cursor")
     _base_url(raw.get("base_url"), "cursor.base_url")
     if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
         raise ConfigError("SIA did not start: the Kernel config's cursor.key_file must be the absolute path of the file that "
@@ -1283,9 +1312,17 @@ def cursor_settings(raw) -> Cursor:
     return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model, models)
 
 
+def asked_for(settings: OpenCode | Cursor, role: str) -> tuple[str, str]:
+    """The model this role's calls ask the endpoint for, and the Kernel config's setting that names it."""
+    models = getattr(settings, "models", {})
+    if role in models:
+        return models[role], f"{settings.section}.models.{role}"
+    return settings.model, f"{settings.section}.model"
+
+
 def cursor_model_for(settings: Cursor, role: str) -> str:
     """The model this call asks the endpoint for: the role's entry in cursor.models, else cursor.model."""
-    return settings.models.get(role, settings.model)
+    return asked_for(settings, role)[0]
 
 
 def asked_model(adapter: Adapter, role: str) -> str | None:
@@ -1498,7 +1535,7 @@ def _cursor_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     the prompt history alone, and without the folder -r finds no session; measured 2026-12-16). The rest is cleared."""
     launcher.checked_session_id(resume)
     chain = [inst.home]
-    for name in (".grok", "agent-host", "sessions"):
+    for name in Path(SESSIONS["cursor"]).parts:
         chain.append(chain[-1] / name)
     return [chain[-1]] if all(p.is_dir() and not p.is_symlink() for p in chain) else []
 
@@ -1531,7 +1568,7 @@ class CursorAdapter:
         if missing := not_installed(self.name):
             return missing
         why = cursor_problem(self.settings, k.home)
-        return Unready(why, fix=cursor_what_to_do().strip()) if why else None
+        return Unready(why, fix=cursor_what_to_do(k).strip()) if why else None
 
     def capped(self, k, run: str) -> Unready | None:
         cap, why = token_gate(self.settings, k.kernel_dir, run)
@@ -1544,12 +1581,23 @@ class CursorAdapter:
 GATEWAY_SETTINGS = {"opencode": opencode_settings, "cursor": cursor_settings}
 
 
-def gateway(kernel_dir: Path, run: str, config: dict, program: str) -> Gateway:
+def gateway(kernel_dir: Path, run: str, config: dict, program: str, role: str = "", model: str = "") -> Gateway:
     """The model gateway of one call whose launch relays, with the settings of the relaying program in force now (config):
-    a cap raised during a Run counts from its next call. Raises ConfigError when it cannot be set up."""
+    a cap raised during a Run counts from its next call. role and model: whose call it is and the model it asks for.
+    Raises ConfigError when it cannot be set up."""
     if program not in GATEWAY_SETTINGS:
         raise ConfigError(f"SIA did not start the call: {program} relays to the model gateway, which has no settings for it.")
-    return Gateway(GATEWAY_SETTINGS[program](config.get(program)), kernel_dir, run)
+    return Gateway(GATEWAY_SETTINGS[program](config.get(program)), kernel_dir, run, role, model)
+
+
+def still_gone(config: dict, gone: dict) -> bool:
+    """Whether the Kernel config still asks the same address for the model a Run found gone (Gone, as a dict): asking
+    again would end the same. A section that cannot be read has not been put right."""
+    try:
+        settings = GATEWAY_SETTINGS[gone["program"]](config.get(gone["program"]))
+    except ConfigError:
+        return True
+    return (asked_for(settings, gone["role"])[0], settings.base_url) == (gone["model"], gone["base_url"])
 
 
 # ====================================================================== the model gateway (ADR-0030)
@@ -1560,6 +1608,7 @@ def gateway(kernel_dir: Path, run: str, config: dict, program: str) -> Gateway:
 # passing requests once a cap is reached.
 
 GATEWAY_SOCKET = launcher.GATEWAY_SOCKET
+SOCKET_PATH_MAX = 100  # bytes; macOS takes 104 and Linux 108
 # Runs in the sandbox: listens on the port, joins it to the socket, then starts the command after it; it exits when the
 # command exits, with the same exit code.
 GATEWAY_BOOT = """
@@ -1622,6 +1671,10 @@ MAX_HEADERS = 32 * 1024
 MAX_BODY = 64 * 1024 * 1024
 UPSTREAM_TIMEOUT_SECONDS = 600
 STOP_WAIT_SECONDS = 5
+# Tokens that a request can use without a byte of them in it or in its answer: a conversation the service kept, a picture
+# it fetched, reasoning it does not show. No model reads or writes more than this at once. An honest count is never cut.
+UNSEEN_TOKENS = 2_000_000
+LINE_MAX = 1024 * 1024  # bytes of one line of an answer that _Scrub holds back
 AFTER_CAP_SECONDS = 5  # time left for the program to wrap up after a cap; OpenCode retries a 429 forever: no waiting
 KEEP_RUNS = 300
 # The upstream's own quota refusal (#715, ADR-0035): this many 429s with no success between, the first and the last
@@ -1635,7 +1688,9 @@ REFUSAL_WAIT = (60, 86400)
 # and a per-minute rate limit can outlast ten seconds: an hour would idle all OpenCode work for a passing limit.
 # A quota that is really used up pauses again after ten minutes, at the cost of three requests.
 REFUSAL_FALLBACK_SECONDS = 600
-REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body read for its reset time, in memory only
+REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body that is read and passed on
+MODEL_GONE = "model_not_found"  # the code of an endpoint's error when it does not have the model asked for
+GONE_IN_A_ROW = 2  # such answers that end the call: the first, and one repeat in case it was a slip
 # Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
 # s / sec / seconds, or ms / millis / milliseconds (the number is then milliseconds). retry_after, retry_in,
 # resets_in, reset_after are a time from now; resets_at, reset_at, reset_time are a point in time.
@@ -1726,6 +1781,9 @@ def _field_time(named: re.Match, value, now: float) -> float | None:
     return n if named["at"] else now + n
 
 
+KEY = re.compile(rb"[!-~]{8,4096}")
+
+
 def read_key(path: Path) -> str:
     """Read the model key. No error ever carries its content."""
     try:
@@ -1739,7 +1797,7 @@ def read_key(path: Path) -> str:
         raw = os.read(fd, 8192).strip()
     finally:
         os.close(fd)
-    if not re.fullmatch(rb"[!-~]{8,4096}", raw):
+    if not KEY.fullmatch(raw):
         raise ConfigError(f"The model key file {path} does not hold what looks like a key (one line, no spaces).")
     return raw.decode("ascii")
 
@@ -1799,10 +1857,11 @@ def cursor_login_problem(k) -> str:
     return cursor_problem(settings, k.home)
 
 
-def cursor_what_to_do() -> str:
-    """What a person does when cursor cannot start: its key lives in a file, and SIA never keeps the key."""
-    return ("Check the Kernel config's cursor section: cursor.key_file must be the absolute path of the file that "
-            "holds the model key, and cursor.base_url the endpoint's address. SIA does not keep the key.\n")
+def cursor_what_to_do(k) -> str:
+    """What a person does when cursor cannot start: its login is the endpoint, the model and the key of its section."""
+    return (f"Run `sia --home {shlex.quote(str(k.home))} cursor-login` in a terminal: it asks for the service's base URL, the "
+            "model and the key again, and tries them. Or correct them in the Kernel config: cursor.base_url, cursor.model "
+            "and the file that cursor.key_file names.\n")
 
 
 RELAY_LOGIN = {Cursor.section: (cursor_login_problem, cursor_what_to_do)}
@@ -1814,7 +1873,7 @@ def relay_login(k, program: str, what: str) -> str | None:
     pair = RELAY_LOGIN.get(supply.program(program).settings)
     if pair is None:
         return None
-    return pair[0](k) if what == "problem" else pair[1]()
+    return pair[0](k) if what == "problem" else pair[1](k)
 
 
 def _usage_line(read, name: str, kernel_dir: Path, raw) -> str:
@@ -1901,6 +1960,20 @@ def spent(t: dict) -> int:
     return t["input"] + t["cache_read"] + t["cache_write"] + t["output"]
 
 
+def _json_object(body: bytes) -> dict:
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def says_gone(body: bytes) -> bool:
+    """Whether an endpoint's answer says it does not have the model: by its error's code, never by its words."""
+    error = _json_object(body).get("error")
+    return isinstance(error, dict) and error.get("code") == MODEL_GONE
+
+
 class _UsageReader:
     """Finds the usage in a response as it passes: a stream line by line, anything else once it is all in. Of several,
     it takes the largest."""
@@ -1938,24 +2011,82 @@ class _UsageReader:
             self.best = found
 
 
-class _Scrub:
-    """Replaces the key in the bytes passing through; it finds the key even when it is split between two chunks."""
-
-    def __init__(self, key: str) -> None:
-        self.key, self.rest = key.encode(), b""
-
-    def feed(self, chunk: bytes) -> bytes:
-        data = (self.rest + chunk).replace(self.key, b"[key]")
-        n = next((n for n in range(min(len(data), len(self.key) - 1), 0, -1) if self.key.startswith(data[-n:])), 0)
-        self.rest = data[len(data) - n:]
-        return data[:len(data) - n]
-
-
 def keyless(key: str, body: bytes) -> bytes:
-    """body, a whole reply in JSON, without the key however JSON spells it, also in JSON inside one of its strings: as it
-    is, with escaped slashes, or in \\u escapes. _Scrub finds only the first."""
+    """body, whole lines of JSON, without the key however JSON spells it, also in JSON inside one of its strings: as it
+    is, with escaped slashes, or in \\u escapes."""
+    if b"\\" not in body:
+        return body.replace(key.encode(), b"[key]")
     spelled = "".join(rf"(?:\\*{re.escape(c)}|\\+u(?i:{ord(c):04x}))" for c in key)
     return re.sub(rf"(?<!\\){spelled}".encode(), b"[key]", body)
+
+
+class _Scrub:
+    """Takes the key out of the bytes passing through (keyless), however they are cut. JSON has no line break inside a
+    text, so a line is passed on once it is whole, which is also the first moment a reader of a stream can use it. Of a
+    line without an end only the last part is held back: more than the longest way to spell the key."""
+
+    def __init__(self, key: str) -> None:
+        self.key, self.held, self.most = key, bytearray(), 64 * len(key)
+
+    def feed(self, chunk: bytes) -> bytes:
+        whole = chunk.rfind(b"\n") + 1
+        if whole:
+            out = keyless(self.key, bytes(self.held) + chunk[:whole])
+            self.held = bytearray(chunk[whole:])
+            return out
+        self.held += chunk
+        if len(self.held) <= LINE_MAX + self.most:
+            return b""
+        data = keyless(self.key, bytes(self.held))
+        self.held = bytearray(data[-self.most:])
+        return data[:-self.most]
+
+    def end(self) -> bytes:
+        return keyless(self.key, bytes(self.held))
+
+
+LEFT_OUT = "[its words are left out: they show a part of the model key]"
+# What moves a terminal's cursor or colours its text: ANSI control sequences, whole.
+_ESCAPES = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?|\x1b.", re.S)
+
+
+def service_words(text: str, key: str) -> str:
+    """What a model service said, or a program that worked with it: fit for a terminal and for a record. On one line,
+    without a sign that prints nothing (a terminal's codes, one that turns the writing around), and LEFT_OUT in its place
+    when it shows a part of the key. Every such text that leaves a call comes through here."""
+    text = _ESCAPES.sub("", str(text)[:REFUSAL_BODY_BYTES])
+    text = " ".join("".join(c if c.isprintable() else " " if c.isspace() else "" for c in text).split())
+    return LEFT_OUT if text and _shows_key(text, key) else text
+
+
+def _shows_key(text: str, key: str) -> bool:
+    """Whether letters and digits of the key stand in text, whatever is between them: six in a row anywhere, or its first
+    or last four in one word, which is how a service shows a key that it masks."""
+    def bare(x: str) -> str:
+        return "".join(c for c in x if c.isalnum()).casefold()
+    whole, said = bare(key), bare(text)
+    return any(whole[i:i + 6] in said for i in range(max(1, len(whole) - 5))) \
+        or any(end in bare(word) for word in text.split() for end in (whole[:4], whole[-4:]))
+
+
+def _turned_down(body: bytes, key: str) -> bytes:
+    """The body of an answer that is no success, as the agent and its log get it: the service's own, unless a text in it
+    shows a part of the key. Then only the error's code stays, which says what went wrong."""
+    body = keyless(key, body)
+    try:
+        todo, texts = [json.loads(body)], []
+        while todo:
+            x = todo.pop()
+            todo += [*x, *x.values()] if isinstance(x, dict) else x if isinstance(x, list) else []
+            texts += [x] if isinstance(x, str) else []
+    except (ValueError, RecursionError):
+        texts = [body.decode("utf-8", "replace")]
+    if not any(service_words(x, key) == LEFT_OUT for x in texts):
+        return body
+    error = _json_object(body).get("error")
+    code = error.get("code") if isinstance(error, dict) else None
+    kept = {"code": code} if isinstance(code, str) and service_words(code, key) == code else {}
+    return json.dumps({"error": {"message": LEFT_OUT, **kept}}).encode()
 
 
 @dataclass
@@ -1971,6 +2102,11 @@ def _refusal(status: int, text: str) -> Reply:
     return Reply(status, "application/json", iter([body]), lambda: None)
 
 
+# The gateway's own words for an answer that it does not pass on.
+POINTS_ELSEWHERE = ("The service's address redirects to another one, which SIA does not follow. Its settings have to name "
+                    "the final address")
+COMPRESSED = "The service sends its answers compressed, though SIA asks for them plain, so SIA cannot read them"
+
 # Sends upstream: (path, headers, body) -> (status, response headers, the response body in chunks)
 Send = Callable[[str, dict, bytes], "tuple[int, dict, Iterator[bytes]]"]
 
@@ -1979,8 +2115,8 @@ class Gateway:
     """The model gateway of one call. handle touches no socket: given a request and a function that sends upstream, it
     returns the response."""
 
-    def __init__(self, settings: OpenCode, kernel_dir: Path, run: str) -> None:
-        self.settings, self.kernel_dir, self.run = settings, kernel_dir, run
+    def __init__(self, settings: OpenCode, kernel_dir: Path, run: str, role: str = "", model: str = "") -> None:
+        self.settings, self.kernel_dir, self.run, self.role, self.model = settings, kernel_dir, run, role, model
         self.key = read_key(settings.key_file)
         self.ledger = TokenLedger(kernel_dir)
         self.ledger.used(run)  # a broken record is reported before the program starts
@@ -1991,9 +2127,11 @@ class Gateway:
         self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
         # Answers of 500 and up, or no connection at all, since the service last answered anything else; and the last one.
         self.unserved, self.unserved_last = 0, ""
+        self.gone = 0  # answers in a row that the endpoint does not have this call's model
+        self.unseen = UNSEEN_TOKENS
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
-        self._busy, self._conns = 0, set()
+        self._busy, self._socks = 0, set()  # connections upstream
 
     # ---- one request
 
@@ -2015,19 +2153,23 @@ class Gateway:
                     self.unserved, self.unserved_last = self.unserved + 1, f"could not be reached ({type(e).__name__})"
             return _refusal(502, f"Cannot reach the model gateway ({type(e).__name__})")
         got = {k.lower(): v for k, v in got.items()}
-        if 300 <= status < 400 or got.get("content-encoding", "identity").lower() != "identity":
-            return _refusal(502, "SIA does not pass on the model gateway's answer (it points elsewhere, or is compressed)")
+        if 300 <= status < 400:
+            return _refusal(502, POINTS_ELSEWHERE)
+        if got.get("content-encoding", "identity").lower() != "identity":
+            return _refusal(502, COMPRESSED)
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
         reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
-        head = bytearray()  # the start of a 429's body, read for its reset time only: never kept or written
+        head = bytearray()  # the start of the answer, read for a 429's reset time and an error's code only: never kept or written
 
         def relay() -> Iterator[bytes]:
             for chunk in chunks:
                 reader.feed(chunk)
-                if status == 429:
-                    head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
-                yield scrub.feed(chunk)
-            yield scrub.rest
+                head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
+                if status < 300:
+                    yield scrub.feed(chunk)
+                elif len(head) >= REFUSAL_BODY_BYTES:
+                    break
+            yield scrub.end() if status < 300 else _turned_down(bytes(head), self.key)
 
         charged: list[int] = []
 
@@ -2035,17 +2177,27 @@ class Gateway:
             if charged:
                 return
             charged.append(1)
-            self._heard(status, got, bytes(head))
+            self._heard(status, got, bytes(head), body)
             if status < 300:  # what the gateway turned down does not count
-                self._charge(reader.end() or _estimate(len(body), reader.size))
+                self._charge(_possible(reader.end(), len(body), reader.size, self.unseen) or _estimate(len(body), reader.size))
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
 
-    def _heard(self, status: int, headers: dict, body: bytes) -> None:
-        """One answer from upstream. A success ends a streak of 429s; other failures neither count nor end it.
-        REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up: the call ends (cut) and the Run
-        waits until refused_until. Only the status, the count and that time are kept."""
+    def _heard(self, status: int, headers: dict, body: bytes, asked: bytes) -> None:
+        """One answer from upstream to the request asked. A success ends a streak of 429s; other failures neither count
+        nor end it. REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up: the call ends (cut) and
+        the Run waits until refused_until. Only the status, the count and that time are kept.
+        An answer that the model is not there comes from a service that is, whatever its status. It counts only of the
+        model this call asks for: the agent can ask for any other itself."""
         with self._lock:
-            self.unserved, self.unserved_last = (self.unserved + 1, f"answered HTTP {status}") if status >= 500 else (0, "")
+            absent = says_gone(body)
+            self.unserved, self.unserved_last = (self.unserved + 1, f"answered HTTP {status}") \
+                if status >= 500 and not absent else (0, "")
+            if not absent:
+                self.gone = 0
+            elif _json_object(asked).get("model") == self.model:
+                self.gone += 1
+                if not self.hit:
+                    self.hit_text = f"The endpoint answered HTTP {status} with the error code {MODEL_GONE} for the model {self.model}"
             if status < 300:
                 self.streak = 0
             if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
@@ -2093,12 +2245,13 @@ class Gateway:
 
     def cut(self) -> bool:
         """A cap was reached a while ago: time to end this call.
-        The upstream refusing for quota ends it at once: OpenCode would only retry."""
-        return self.refused_until is not None or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
+        The upstream refusing for quota, or not having the model, ends it at once: the program would only retry."""
+        return self.refused_until is not None or self.gone >= GONE_IN_A_ROW or (bool(self.hit) and time.monotonic() - self.hit_at >= AFTER_CAP_SECONDS)
 
-    def ended_by(self) -> Quota | Cap | Login | Unavailable | None:
+    def ended_by(self) -> Quota | Cap | Login | Gone | Unavailable | None:
         """What of the gateway's stops the call: its cap for the call or the Run, its daily cap (try again tomorrow), the
-        upstream's quota refusal (try again when it said), or a refused model key (a login problem): hit_text says which.
+        upstream's quota refusal (try again when it said), a refused model key (a login problem), or an endpoint that does
+        not have the model: hit_text says which.
         Else a service that was not there for the program's last request: not_served says so. That one cuts nothing: the
         program retries for as long as it does, and it counts only when the call then failed and the program named no
         cause of its own. A request the agent makes itself (curl to this port) cannot be told from the program's: both
@@ -2111,6 +2264,11 @@ class Gateway:
             return Quota(tomorrow())
         if self.refused_until is not None:
             return Quota(self.refused_until)
+        if self.gone:
+            section = self.settings.section
+            return Gone(section, self.role, self.model, self.settings.base_url,
+                        f"In the Kernel config, name a model the endpoint offers in {asked_for(self.settings, self.role)[1]}, "
+                        f"or change {section}.base_url")
         return Unavailable() if self.unserved else None
 
     def not_served(self, out: CallOutcome) -> CallOutcome:
@@ -2122,8 +2280,8 @@ class Gateway:
     # ---- the socket side
 
     def start(self, path: Path) -> None:
-        if len(str(path).encode()) > 100:
-            raise ConfigError(f"The model gateway cannot start: the path {path} is too long (at most 100 bytes). "
+        if len(str(path).encode()) > SOCKET_PATH_MAX:
+            raise ConfigError(f"The model gateway cannot start: the path {path} is too long (at most {SOCKET_PATH_MAX} bytes). "
                               "Move the SIA home folder higher up.")
         self.server = _GatewayServer(str(path), _GatewayRequest)
         os.chmod(path, 0o600)
@@ -2136,11 +2294,9 @@ class Gateway:
         if self.server is not None:  # none when the Kernel itself asks (calls.ask)
             self.server.shutdown()
             self.server.server_close()
-        for conn in list(self._conns):
-            try:
-                conn.sock.shutdown(socket.SHUT_RDWR)
-            except (OSError, AttributeError):
-                pass
+        for sock in list(self._socks):
+            with contextlib.suppress(OSError):
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)  # ssl's own would have the reader fail in another way
         with self._idle:
             self._idle.wait_for(lambda: self._busy == 0, STOP_WAIT_SECONDS)
 
@@ -2149,23 +2305,27 @@ class Gateway:
         u = _base_url(self.settings.base_url, f"{self.settings.section}.base_url")
         conn = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=UPSTREAM_TIMEOUT_SECONDS,
                                            context=ssl.create_default_context())
-        self._conns.add(conn)
+        sock = None
         try:
+            conn.connect()
+            sock = conn.sock  # conn forgets it when the service says it will close after its answer
+            self._socks.add(sock)
             if self.closed:
                 raise OSError("closed")
             conn.request("POST", u.path.rstrip("/") + path, body, headers)
             r = conn.getresponse()
         except BaseException:
-            self._conns.discard(conn)
+            self._socks.discard(sock)
             conn.close()
             raise
 
         def chunks() -> Iterator[bytes]:
             try:
-                while data := r.read1(65536):
+                while not self.closed and (data := r.read1(65536)):  # what already arrived is still there after a stop
                     yield data
             finally:
-                self._conns.discard(conn)
+                self._socks.discard(sock)
+                r.close()
                 conn.close()
         return r.status, dict(r.getheaders()), chunks()
 
@@ -2173,6 +2333,17 @@ class Gateway:
         with self._idle:
             self._busy += n
             self._idle.notify_all()
+
+
+def _possible(reported: dict | None, asked: int, answered: int, unseen: int) -> dict | None:
+    """The usage a service reported, and no more than one request of asked bytes, answered in answered bytes, can have
+    used: a token is a byte or more, and unseen is what may be in neither."""
+    if reported is None:
+        return None
+    cached = min(reported["cache_read"], asked + unseen)
+    out = min(reported["output"], answered + unseen)
+    return {**reported, "cache_read": cached, "input": min(reported["input"], asked + unseen - cached), "output": out,
+            "reasoning": min(reported["reasoning"], out)}
 
 
 def _estimate(asked: int, answered: int) -> dict:

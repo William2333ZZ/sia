@@ -7,6 +7,10 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
 
 - The Kernel runs as you, outside any sandbox. It holds the limits, the records, the version store and every
   push and merge. It is the code in `kernel/`, `bin/` and `guard/`.
+- The page that `sia open` shows is SIA console, a separate program that also runs as you, outside any sandbox. SIA
+  runs only the one commit named in its own code, and checks every file of it at each start. Agents cannot write its
+  folder, `~/.sia-open`, or change which commit it is. A copy you name with `--console` is not checked. The page does
+  what you can, so it answers only a browser that has its link: a new key and a new address at each start.
 - Agents run inside an operating-system sandbox that the Kernel builds for each call: `sandbox-exec` on macOS,
   bubblewrap (`bwrap`) on Linux.
 - You, the owner, write the Kernel config, `$SIA_HOME/kernel/config.json`. Agents cannot reach it. Nothing an
@@ -27,6 +31,11 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
   seats do not include Claude Code they never hold it: instances there read no keychain.
 - Driving other programs: Apple events, opening apps, most system services and signals to processes outside
   the agent's own sandbox are denied on macOS.
+- Your terminals. No agent, project check or new test of a changed Kernel can open a terminal of yours to read what you
+  type, write on its screen or change it. The other checks of a changed Kernel run outside the sandbox, after you
+  approved the change. Up to release 0.2.0 this was open on macOS. On Linux the sandbox has its own devices.
+- Mounting. Nothing in the sandbox can lay a disk or file system over a folder of yours, or take one away. Up to
+  release 0.2.0 this was open on macOS too, and such a mount could hide the Kernel store.
 - Reaching this machine's own services. On macOS every local address is closed except the proxy's port and any
   proxy port you name in `program_env`, and so are IPv6 and unix sockets other than DNS. On Linux the sandbox
   has no network at all, and the Kernel relays only the model requests.
@@ -43,7 +52,16 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
   and any secret an agent can read, can leave the machine.
 - **A proxy that reaches back in.** The sandbox closes this machine's own addresses, but if your proxy forwards to
   them, agents reach local services through it. `sia doctor` reports it. The fix is on the proxy: make it refuse
-  loopback and private destinations.
+  loopback and private destinations. Until then, a service of yours that asks for no password is open to agents. SIA's
+  page asks for the key in its link: without it an agent gets the empty page. The one other port of SIA's own is the
+  model relay of a call to OpenCode or Cursor. It asks for nothing on macOS, so whoever reaches it, an agent of
+  another Run or any program of yours, can spend that call's model tokens up to its caps. It adds your model key to
+  what it sends to the model service, never gives the key out, and starts nothing.
+- **An agent can listen on a port (macOS).** It can answer on any free port of this machine, on every address, and
+  look like a service of yours that is off just then. A web page it puts there can stay in your browser for that
+  address after the agent is gone. So `sia open` takes a new address each time. A fixed `--port` gives that up: if you
+  open or reload the address while the page is off and an agent answers there, the agent's page can get your next link
+  and act as you. Close the tab of a page that has ended.
 - **Logins in reach.** Without `sia claude-login`, agents on macOS read your login keychain when a seat uses
   Claude Code, which also holds the `gh` token, so they can push, merge and do anything else your GitHub account
   can. SIA then refuses Runs for projects, and for its own queue when GitHub reports it public or `github.public`
@@ -68,8 +86,8 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
   a diff and a summary partly written by the agent under review. An approved bad Kernel runs as you, outside
   the sandbox. The guard rolls back a Kernel that does not come up, not one that comes up and misbehaves.
 - **Spend can overshoot.** One agent call can run past the Run's spend cap before the Kernel stops it.
-- **Linux is unproven.** The Linux sandbox was built and unit-tested on macOS with Linux mocked. It has not run
-  on a real Linux machine; `docs/linux/vm-test.sh` is the test that would prove it.
+- **Linux is little proven.** The Linux sandbox's own tests pass on one real machine (Ubuntu 22.04). The whole matrix,
+  `docs/linux/vm-test.sh`, has not run on any.
 
 ## Where it is enforced
 

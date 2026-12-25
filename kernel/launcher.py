@@ -909,6 +909,18 @@ def _check_layout(inst: Instance, protected: tuple[Path, ...], launch: Launch = 
                 raise ValueError(f"The allowed path {allowed} overlaps the Kernel location {prot}")
 
 
+# No terminal of this machine opens in the sandbox: not a person's windows, not the terminal SIA was started from or signs
+# in through, not a serial line. Whoever opens a terminal gets what is typed there, can put text on its screen and can
+# change its settings, and macOS lets every program of the same person open it. A program in the sandbox cannot make a
+# terminal of its own either (/dev/ptmx), so no rule has to tell its own from another's. Both sandboxes have this rule
+# (build_profile, kernel_box.box_profile); it comes after their allowances, so it wins.
+NO_TERMINALS = '(deny file-read* file-write* file-ioctl (regex #"^/dev/(tty|pty|cu[.]|uart[.]|ptmx$|console$)"))'
+
+# Nothing is mounted or unmounted in the sandbox. A mount asks for no right to write: whoever owns a folder may cover it, so
+# without this rule an instance could hide the Kernel store under another file system, or unmount a person's disk.
+NO_MOUNTS = "(deny file-mount file-mount-update file-unmount)"
+
+
 def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> str:
     """Build the SBPL sandbox rules for this instance. protected: the Kernel storage places the caller names, used only
     for the overlap check. launch: what this launch also needs (names in GRANTS, SECRETS); PLAIN for a process that
@@ -934,6 +946,12 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         "(allow default)",
         # ---- read
         "(deny file-read* " + " ".join(f"(subpath {q(r)})" for r in READ_DENY_ROOTS) + ")",
+        # Cursor's file tools never write a few folders of the machine, one of them in /tmp, and look up where each one is first. When
+        # that is forbidden (EPERM) they refuse every write (measured 2026-12-25 on cursor-agent 2.0.21), so an instance had to change
+        # each file through its shell. A folder that is not there is no problem for them. This stays a deny, with another error, and
+        # opens nothing. It stands before the next rule, which lets a home below /tmp be reached.
+        *(['(deny file-read-metadata (with errno ENOENT) (literal "/private/tmp"))']
+          if launch.relay and inst.program == "cursor" else []),
         "(allow file-read-metadata " + " ".join(f"(literal {q(p)})" for p in metadata_paths) + ")",
         "(allow file-read* " + " ".join(rd) + ")",
         f"(allow file-read* (subpath {q(str(inst.attempt_dir))}) (subpath {q(str(inst.state_dir))}))",
@@ -941,10 +959,12 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         "(deny file-write*)",
         f"(allow file-write* (subpath {q(str(inst.write_zone))}) (subpath {q(str(inst.state_dir))}))",
         *([f"(deny file-write* {' '.join(f'(literal {q(str(p))})' for p in fixed)})"] if fixed else []),
-        # Writing is allowed on a few device files: commands need them to drop output into /dev/null, use the terminal,
-        # and pass pipes through /dev/fd; they are not storage, and nothing written to them stays.
-        '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty")'
-        ' (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/fd/"))',
+        # Writing is allowed on a few device files: commands need them to drop output into /dev/null and pass pipes
+        # through /dev/fd; they are not storage, and nothing written to them stays.
+        '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")'
+        ' (regex #"^/dev/fd/"))',
+        NO_TERMINALS,
+        NO_MOUNTS,
         # ---- close the ways to make a process outside the sandbox act for it
         "(deny appleevent-send)",
         "(deny lsopen)",
@@ -1416,24 +1436,30 @@ def _files_removed(fd: int) -> list[str]:
     return [entry for entry, is_dir in listed if is_dir]
 
 
-def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = ()) -> None:
+def _clear(d: int, keep: set[tuple[str, ...]], at: tuple[str, ...] = (), stayed: list[str] | None = None) -> None:
     """Remove everything in the directory d except the kept paths (parts under the state directory) and the
-    directories on the way to them. A link is removed itself; a directory is entered only through _at."""
+    directories on the way to them. A link is removed itself; a directory is entered only through _at.
+    stayed: when given, what cannot be removed is added to it, with why, and the rest still goes; else that raises."""
     for name in os.listdir(d):
         here = (*at, name)
         if here in keep:
             continue
-        is_dir = stat.S_ISDIR(os.stat(name, dir_fd=d, follow_symlinks=False).st_mode)
-        if is_dir and any(k[:len(here)] == here for k in keep):
-            sub = _at(d, (name,), make=False)
-            try:
-                _clear(sub, keep, here)
-            finally:
-                os.close(sub)
-        elif is_dir:
-            _remove_tree(d, name)
-        else:
-            _unlink(d, name)
+        try:
+            is_dir = stat.S_ISDIR(os.stat(name, dir_fd=d, follow_symlinks=False).st_mode)
+            if is_dir and any(k[:len(here)] == here for k in keep):
+                sub = _at(d, (name,), make=False)
+                try:
+                    _clear(sub, keep, here, stayed)
+                finally:
+                    os.close(sub)
+            elif is_dir:
+                _remove_tree(d, name)
+            else:
+                _unlink(d, name)
+        except (OSError, ValueError) as e:
+            if stayed is None:
+                raise
+            stayed.append(f"{'/'.join(here)!r}: {e}")
 
 
 def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Launch = PLAIN) -> None:
@@ -1500,6 +1526,21 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
                 _put(root, f"{home}/{login.at}/{name}", link=inst.login_dir / name)
     finally:
         os.close(root)
+
+
+def clear_ended(state_dir: Path, keep: str | None) -> list[str]:
+    """Clear the state folder of a call that nobody resumes any more, except `keep`, a path under its home ("." is the
+    whole home, None nothing). Returns what could not be removed, with why."""
+    try:
+        state = os.open(state_dir, _DIRECTORY)
+    except OSError as e:  # the instance may write the folder itself too, and left a link in its place
+        return [str(e)]
+    stayed: list[str] = []
+    try:
+        _clear(state, set() if keep is None else {("home", *Path(keep).parts)}, stayed=stayed)
+    finally:
+        os.close(state)
+    return stayed
 
 
 ADOPTED = "adopted"
@@ -1813,11 +1854,11 @@ READ_CHECK = ("import os, sys\n"
 READ_CHECK_SECONDS = 10
 
 
-def unreadable(inst: Instance, launch: Launch, file: Path, protected: tuple[Path, ...] = ()) -> str:
+def unreadable(inst: Instance, launch: Launch, file: Path, protected: tuple[Path, ...], program: str) -> str:
     """Why the program of this launch cannot read file in its sandbox, or "" when it can: one short command under the
     same rules (about 30 ms) opens the file, and resolves its path first unless the program is known to open paths as
     they are (supply.Program.opens_paths). It cannot tell what limits the program sets on itself."""
-    first = () if supply.program(inst.program).opens_paths else ("resolve",)
+    first = () if supply.program(program).opens_paths else ("resolve",)
     try:
         p = run_sandboxed(inst, [sys.executable, "-I", "-S", "-c", READ_CHECK, str(file), *first], protected,
                           timeout=READ_CHECK_SECONDS, launch=replace(launch, stdin=None, egress=False))

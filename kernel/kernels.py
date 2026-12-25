@@ -16,6 +16,7 @@ that changes the format in a way an old one cannot read must add one,
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -31,11 +32,16 @@ from kernel import filelock, runs
 STATE_FORMAT = 1
 # The release this Kernel is. CHANGELOG.md's newest heading and the README's newest release say the same
 # (tests.test_release).
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 RUNNING_ROOT = Path(os.path.realpath(Path(__file__).parent.parent))  # which tree this process's code comes from
 FORMAT_RE = re.compile(r"^STATE_FORMAT = (\d+)$", re.M)
 # When the dispatcher moves to a new Kernel it restarts itself with its original command line (kernel/cli.py records it at start).
 ARGV: list[str] = []
+# What GitHub fills in when it makes an archive (.gitattributes): the commit, its tree, its branches and tags. The file as
+# git has it is the second line; install.sh leaves the third in the folder it makes.
+STAMP = "kernel/archived/commit"
+UNFILLED = b"$Format:%H %T %D$\n"
+INSTALLED = ".made-by-the-sia-installer"
 
 
 class SwitchRefused(Exception):
@@ -92,7 +98,7 @@ def about() -> str:
         tagged, commit = label.get("ref") == f"v{VERSION}" and not label.get("dirty"), label.get("commit")
         where = f"Kernel {RUNNING_ROOT.name}, in the Kernel store at {RUNNING_ROOT.parent}"
     else:
-        tagged, commit = _checkout()
+        tagged, commit = _archive() or _checkout()
         where = f"Kernel code at {RUNNING_ROOT}, outside the Kernel store"
     number = VERSION if tagged else f"{VERSION}+{commit[:8] if isinstance(commit, str) and commit else 'unreleased'}"
     return f"SIA {number} ({where})"
@@ -108,6 +114,53 @@ def entry() -> Path:
         return own
     theirs = Path(repo or RUNNING_ROOT) / "bin" / "sia"
     return theirs if theirs.is_file() else own
+
+
+def archived(root: Path) -> tuple[str, str, str] | None:
+    """For code from a GitHub archive, which has no git, as install.sh puts it in place: its commit, that commit's tree,
+    and the name it is stored under. None for a checkout: git knows there."""
+    try:
+        m = re.match(r"([0-9a-f]{40}) ([0-9a-f]{40}) ?(.*)", (root / STAMP).read_text())
+    except OSError:
+        return None
+    if not m or (root / ".git").exists():
+        return None
+    return m[1], m[2], f"v{VERSION}" if f"tag: v{VERSION}" in m[3].split(", ") else VERSION
+
+
+def edited(root: Path) -> str:
+    """git's id of the files of such code when they are no longer the ones of its commit, else empty."""
+    now = tree_id(root, (INSTALLED, "__pycache__"), {root / STAMP: UNFILLED}).hex()
+    return "" if now == archived(root)[1] else now
+
+
+def tree_id(folder: Path, skip: tuple[str, ...] = (), content_of: dict[Path, bytes] = {}) -> bytes:
+    """git's id of the files in folder, worked out from their content alone. content_of: what counts as a file's content
+    in place of what it holds."""
+    found = []
+    for p in folder.iterdir():
+        name, folder_mark = os.fsencode(p.name), b""
+        if p.name in (".DS_Store", *skip):  # Finder leaves the first in a folder somebody opened
+            continue
+        if p.is_symlink():
+            mode, content = b"120000", git_id(b"blob", os.fsencode(os.readlink(p)))
+        elif p.is_dir():
+            mode, content, folder_mark = b"40000", tree_id(p, skip, content_of), b"/"  # git sorts it as if its name ended so
+        else:
+            mode = b"100755" if p.stat().st_mode & 0o100 else b"100644"
+            content = git_id(b"blob", content_of[p] if p in content_of else p.read_bytes())
+        found.append((name + folder_mark, mode + b" " + name + b"\0" + content))
+    return git_id(b"tree", b"".join(entry for _, entry in sorted(found)))
+
+
+def git_id(kind: bytes, content: bytes) -> bytes:
+    return hashlib.sha1(b"%s %d\0" % (kind, len(content)) + content).digest()
+
+
+def _archive() -> tuple[bool, str] | None:
+    """_checkout for code from an archive: whether it is the release's tag, unedited, and its commit."""
+    known = archived(RUNNING_ROOT)
+    return known and (known[2] == f"v{VERSION}" and not edited(RUNNING_ROOT), known[0])
 
 
 def _checkout() -> tuple[bool, str | None]:
@@ -213,25 +266,51 @@ def git_root(path: Path) -> Path | None:
 
 def _store_running(k) -> str:
     """On the first switch, store the running copy first (it is "the previous one"; Runs started before #88 count as its)."""
-    repo = git_root(RUNNING_ROOT)
-    if repo is None:
+    if known := archived(RUNNING_ROOT):
+        sha, _, name = known
+        repo, edit = RUNNING_ROOT, edited(RUNNING_ROOT)
+        dirty = f"-dirty-{edit[:8]}" if edit else ""  # each edit is a Kernel of its own
+    elif repo := git_root(RUNNING_ROOT):
+        sha = _git(repo, "rev-parse", "HEAD")
+        dirty = "-dirty" if _git(repo, "status", "--porcelain", "--untracked-files=no") else ""
+        name = _git(repo, "describe", "--tags", "--always", "HEAD")
+    else:
         raise SwitchRefused("the running Kernel did not start from a git repo and is not in the Kernel store, so the Kernel cannot tell which copy it is.")
-    sha = _git(repo, "rev-parse", "HEAD")
-    dirty = bool(_git(repo, "status", "--porcelain", "--untracked-files=no"))
-    name = _git(repo, "describe", "--tags", "--always", "HEAD")
-    kid = f"{_safe(name)}-{sha[:8]}" + ("-dirty" if dirty else "")
+    kid = f"{_safe(name)}-{sha[:8]}{dirty}"
 
     def fill(tmp: Path) -> None:
         ignore = shutil.ignore_patterns(".git", "__pycache__", "*.pyc")
         for p in RUNNING_ROOT.iterdir():
-            if p.name in (".git",):
+            if p.name in (".git", INSTALLED):
                 continue
             (shutil.copytree(p, tmp / p.name, ignore=ignore, symlinks=True) if p.is_dir()
              else shutil.copy2(p, tmp / p.name))
-    return install_tree(k, kid, fill, {"ref": name, "commit": sha, "dirty": dirty, "repo": str(repo)})
+    return install_tree(k, kid, fill, {"ref": name, "commit": sha, "dirty": bool(dirty), "repo": str(repo)})
+
+
+def _keep_running(k, repo: str | None = None) -> None:
+    """The home's Kernel is the running copy, stored, unless the home has one already."""
+    if not current(k):
+        kid = _store_running(k)
+        save_state(k, {"current": kid, "previous": None, "base": kid, "repo": state_repo(k, repo, kid)})
+
+
+def keep_installed(k) -> bool:
+    """Before a home starts work on an SIA that install.sh put in place: the home gets that Kernel as its own. The next
+    install replaces the whole folder, and work must not go on with half its code from there; only `sia switch-kernel`
+    gives the home another Kernel, so a home where another SIA is at work now keeps that one. Whether the home has just
+    got it."""
+    if current(k) or not archived(RUNNING_ROOT) or not k.config.real.is_file() or k.run_lock_held():
+        return False
+    with filelock.hold(store(k).parent / "kernels.lock"):
+        _keep_running(k)
+    return True
 
 
 def _store_ref(k, repo: Path, ref: str) -> str:
+    if archived(repo):
+        raise SwitchRefused(f"{repo} holds one version only, with no git to get {ref} from. Install the version you want, then "
+                            "run `sia switch-kernel` with no version. Or name a clone with --repo.")
     sha = _git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     kid = f"{_safe(ref)}-{sha[:8]}"
 
@@ -359,11 +438,8 @@ def switch(k, ref: str | None, back: bool = False, repo: str | None = None, good
 
 def _switch(k, ref, back, repo, good=False, anyway=False) -> tuple[int, str]:
     store(k).mkdir(parents=True, exist_ok=True)
+    _keep_running(k, repo)
     st = state(k)
-    if not st.get("current"):
-        base = _store_running(k)
-        st = {"current": base, "previous": None, "base": base, "repo": state_repo(k, repo, base)}
-        save_state(k, st)
     old = st["current"]
     if good:
         try:
@@ -378,6 +454,9 @@ def _switch(k, ref, back, repo, good=False, anyway=False) -> tuple[int, str]:
         target = st.get("previous")
         if not target or not path_of(k, target):
             raise SwitchRefused("there is no previous Kernel to go back to.")
+    elif not (ref or repo or running_id(k)) and archived(RUNNING_ROOT):  # the SIA installed now
+        target = _store_running(k)
+        st["repo"] = str(RUNNING_ROOT)
     else:
         if not ref:
             raise SwitchRefused("say which version to switch to, for example `sia switch-kernel seed-launch-7`.")
@@ -496,9 +575,11 @@ def hand_over(argv: list[str]) -> None:
     if known.cmd is None and version_of(target) is None:  # a Kernel before 0.1.0 has no --version: the entry answers
         print(f"{about()}\nThis home's current Kernel, {cur}, is older than 0.1.0 and has no version number.")
         sys.exit(0)
-    if known.cmd == "start" and not (target / "kernel" / "start.py").is_file():
-        print(f"This home's current Kernel, {cur}, is older than `sia start`. Switch the home to a newer Kernel first "
-              "(`sia switch-kernel <version>`), or use its own `sia doctor` and `sia project onboard`.")
+    came_with = {"start": "start.py", "open": "console.py"}.get(known.cmd)
+    if came_with and not (target / "kernel" / came_with).is_file():
+        print(f"This home's current Kernel, {cur}, is older than `sia {known.cmd}`. Switch the home to a newer Kernel first "
+              f"(`sia switch-kernel{'' if archived(RUNNING_ROOT) else ' <version>'}`)" + (", or use its own `sia doctor` and `sia project onboard`."
+                                                   if known.cmd == "start" else "."))
         sys.exit(runs.EXIT_REFUSED)
     sys.stdout.flush()
     sys.stderr.flush()

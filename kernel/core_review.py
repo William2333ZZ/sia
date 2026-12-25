@@ -85,6 +85,17 @@ CHECKLIST = {
         "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored",
                   "tests.test_trusted_authors"),
     },
+    "kernel/order_moves.py": {
+        "prevents": "What a person takes back stays taken back: once they drop or hold an Order, SIA neither starts nor goes "
+                    "on with it, on this machine first, whatever GitHub does after; only that Order's Run is stopped, and "
+                    "an Order whose change is in is never closed as not planned.",
+        "asks": ("Do _drop and _hold still write the person's word into the Order's record before anything else, and can "
+                 "each move still be run again after it failed halfway?",
+                 "Can anything but the person's commands reach command() (a Kernel operation, the keeper, triage)?",
+                 "Does _drop still look, once the Run is stopped, whether its change is in, before it closes the Order?",
+                 "Does each place an Order can stand at still have its answer for each move in MOVES?"),
+        "tests": ("tests.test_order_moves",),
+    },
     "kernel/dispatch.py": {
         "prevents": "An Order has at most one unfinished Run at a time; a dispatched Order that is done is still "
                     "closed or marked failed; dispatching one at a time stops after failures in a row.",
@@ -132,6 +143,11 @@ CHECKLIST = {
                  "Is the stored copy byte for byte the one the reviewer reviewed?"),
         "tests": ("tests.test_version_store",),
     },
+    "kernel/seed.json": {
+        "prevents": "A new home starts from a version SIA made and ran, and from no other file.",
+        "asks": ("Did `bin/seed take` write it, with the files it lists, from a commit of sia-live?",),
+        "tests": ("tests.test_seed_project", "tests.test_seed_tool"),
+    },
     "kernel/version_flow.py": {
         "prevents": "A candidate must pass the fixed checks and the self-change check before the swap; a candidate "
                     "that touches Kernel paths is refused; the swap is done in one step and can be rolled back.",
@@ -161,6 +177,8 @@ CHECKLIST = {
         "prevents": "An instance can only write its own area, cannot read the Kernel store or credentials, cannot "
                     "reach the network beyond what is allowed, and cannot touch processes outside the sandbox.",
         "asks": ("Do the sandbox rules let through one more writable or readable place, or one more system service?",
+                 "Do both sandboxes still open no terminal and allow no mount (NO_TERMINALS, NO_MOUNTS), with no later "
+                 "rule that takes it back?",
                  "Does the instance's environment carry any more credentials?",
                  "Are there fewer places the outer sandbox (kernel_box borrows READ_DENY_ROOTS, q and ancestors "
                  "from here) cannot read or write?",
@@ -244,9 +262,11 @@ CHECKLIST = {
     "kernel/doctor.py": {
         "prevents": "`sia init` and `sia doctor` create nothing on GitHub and change no login; init writes one file, "
                     "a Kernel config with caps the person chose, only in a home that has no Kernel; doctor only reads.",
-        "asks": ("Does doctor now write, delete or start anything beyond the login check (login_check.check, in a "
-                 "throwaway folder), gh's account name (github_channel.gh_account) and launcher's probes?",
-                 "Does init still refuse a home that has a Kernel, and write no limit the person did not give?",
+        "asks": ("Does doctor now write, delete or start anything beyond the login check (login_check.check or "
+                 "model_login.check, in a throwaway folder), gh's account name (github_channel.gh_account) and launcher's "
+                 "probes?",
+                 "Does init still refuse a home that has a Kernel, and write no limit the person did not give? (Where the "
+                 "agent reports no dollars, the dollar cap it writes binds nothing: supply.Program.dollars.)",
                  "Can anything doctor prints hold a token or a password (a proxy URL is checked before it is shown)?"),
         "tests": ("tests.test_doctor", "tests.test_oldest_python"),
     },
@@ -262,13 +282,45 @@ CHECKLIST = {
     "kernel/start.py": {
         "prevents": "`sia start` changes nothing without an answer typed at a terminal: it picks no cap, overwrites no "
                     "home, handles no password, approves and runs no Order, and turns nothing on.",
-        "asks": ("Does each step still use the code of its own command (doctor.make_home, login_check.sign_in, "
+        "asks": ("Does each step still use the code of its own command (doctor.make_home, model_login.sign_in, "
                  "onboard.look and connect), with no config written or login stored here?",
-                 "Does it still ask for both caps with no default, and connect only the plan the person saw and agreed to?",
+                 "Does it still ask with no default for each cap that can bind, and connect only the plan the person saw "
+                 "and agreed to?",
                  "With no terminal, or on n, can anything still be left half done?",
                  "Is a folder still taken for a home only when it holds a Kernel config, so that no login lands in a "
                  "clone of SIA?"),
         "tests": ("tests.test_start", "tests.test_onboard", "tests.test_doctor"),
+    },
+    "kernel/questions.py": {
+        "prevents": "Nothing goes on without an answer typed at a terminal, and a secret is neither shown while it is "
+                    "typed nor said back.",
+        "asks": ("Without a terminal, or on n, does ask still stop before parse sees an answer?",
+                 "Does unseen still stop where the terminal cannot hide what is typed, instead of showing it?"),
+        "tests": ("tests.test_start", "tests.test_model_login"),
+    },
+    "kernel/model_login.py": {
+        "prevents": "The model key goes from the person's terminal or file into kernel/credentials/ and into the gateway's "
+                    "request, and nowhere else: no agent, record, text or command line gets it.",
+        "asks": ("Can any text printed here, or an error raised here, hold the key or a part of it, also when the service "
+                 "or the key's own file is what said it?",
+                 "Is the program's section still written only after the model answered, in one write that names a key file of "
+                 "its own with exactly the key that was tried, readable by its owner alone from the first byte?",
+                 "Does it still write no address, model or limit that the person did not give?",
+                 "Does check still go through calls.call with the sandbox and the gateway of a Run, and leave nothing in "
+                 "run/?"),
+        "tests": ("tests.test_model_login", "tests.test_start"),
+    },
+    "kernel/console.py": {
+        "prevents": "`sia open` runs one commit of SIA console and nothing else, checked byte for byte at every start, "
+                    "from a folder no agent can write; only the person can name another copy, for that one time.",
+        "asks": ("Is COMMIT still a full hash written in this file, and can any setting, home, Order or Line now change "
+                 "it, URL or FOLDER?",
+                 "Is the copy still checked against COMMIT before every start, and after every download?",
+                 "Is a page still found by the lock of its home, never by who answers on a port?",
+                 "Is the page's link still kept from agents: in no command line on macOS, no log, and no file outside FOLDER? "
+                 "Does a start without --port still take a new port?",
+                 "Is FOLDER still outside every home and every place a sandbox lets an agent write?"),
+        "tests": ("tests.test_open", "tests.test_isolation", "tests.test_demo"),
     },
     "kernel/own_commands.py": {
         "prevents": "Commands SIA writes itself run only in the sandbox and get only read-only query data.",
@@ -621,8 +673,29 @@ CHECKLIST = {
         "prevents": "Something a person must decide only counts once a person answers it through the decision "
                     "maker's channel; an instance cannot answer for a person.",
         "asks": ("Is there a path by which a pending question counts as answered without a person? Are approval "
-                 "records still written truly?",),
-        "tests": ("tests.test_approval_notes",),
+                 "records still written truly?",
+                 "Does a damaged record still stop all that finds, answers or obeys an item (Damaged), and does only the "
+                 "showing go on (waiting)?"),
+        "tests": ("tests.test_approval_notes", "tests.test_inbox"),
+    },
+    "kernel/inbox.py": {
+        "prevents": "A person decides on what the inbox shows: all of what is asked, with an agent's words marked, so that "
+                    "none passes for the Kernel's or for another item, and what a yes and a no really do.",
+        "asks": ("Is any part of a request left out, or cut without a word of it and the whole of it below?",
+                 "Can an agent's words stand on a line of their own without the mark, on a row of a terminal without it, or "
+                 "in a line of the Kernel's outside its quote marks? Is a line cleaned, cut or read again after it was made?",
+                 "Is what it says of a yes, of a no and of who may answer true in every home?",
+                 "Does it still only read the records, and answer nothing? Can one damaged record hide the others?"),
+        "tests": ("tests.test_inbox",),
+    },
+    "kernel/status.py": {
+        "prevents": "A person knows from one screen what waits for them and what is held up: nothing that needs them is left "
+                    "out without a count, and what could not be read is said and never looks like nothing.",
+        "asks": ("Does each thing that waits still come with the command that settles it, and is that the right one in every home?",
+                 "Is a part that could not be read still told apart from one that has nothing?",
+                 "Does it still only read the records, but for the recovery of Runs whose process died?",
+                 "Are an agent's words still between quote marks that they cannot end (inbox.quoted)?"),
+        "tests": ("tests.test_status",),
     },
     "kernel/records.py": {
         "prevents": "The delivery record and events are append-only and recorded truly; the Line gate and dispatch gates read from them.",
@@ -639,12 +712,37 @@ CHECKLIST = {
                  "instruction or a path?"),
         "tests": ("tests.test_kernel_approval",),
     },
+    "install.sh": {
+        "prevents": "The installer writes only the folder and the command it makes and one line of a start-up file, never over "
+                    "what it did not make, and changes nothing until the new copy has started.",
+        "asks": ("No scope can change it: the gate refuses it before this review. Is it in this change all the same? Then the "
+                 "gate is broken: fail the change.",),
+        "tests": ("tests.test_install", "tests.test_kernel_scope_all"),
+    },
+    ".gitattributes": {
+        "prevents": "What people install is the whole commit, the guard included: git leaves nothing out of the archive.",
+        "asks": ("No scope can change it: the gate refuses it before this review. Is it in this change all the same? Then the "
+                 "gate is broken: fail the change.",),
+        "tests": ("tests.test_install", "tests.test_kernel_scope_all"),
+    },
+    "kernel/archived/": {
+        "prevents": "An installed SIA, which has no git, says truly which commit it is, and whether somebody edited it.",
+        "asks": ("No scope can change it: the gate refuses it before this review. Is it in this change all the same? Then the "
+                 "gate is broken: fail the change.",),
+        "tests": ("tests.test_install", "tests.test_kernel_scope_all"),
+    },
     "docs/adr/": {
         "prevents": "The decision maker's decision records match the actual Kernel; if they were changed, the Kernel "
                     "would not follow and the text would be false.",
         "asks": ("Does the changed text agree with the code in this candidate? Does it describe a rule that still "
                  "holds as already loosened?",),
         "tests": (),
+    },
+    "docs/assets/": {
+        "prevents": "The README's pictures are of the real page, light and dark, and show no private name or path.",
+        "asks": ("No scope can change a picture: the gate refuses it before this review. Is one in this change all the "
+                 "same? Then the gate is broken: fail the change.",),
+        "tests": ("tests.test_docs", "tests.test_kernel_scope_all"),
     },
 }
 # Files on the core list not listed above use this one.

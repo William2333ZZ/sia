@@ -51,7 +51,9 @@ from kernel import ownership
 from kernel.records import brief, sentence_around
 
 MAX_DRAFT_BYTES = 64_000
-TITLE_CHARS = 80
+TITLE_CHARS = 200  # GitHub takes 256
+SHORT_TITLE = 30   # a first sentence shorter than this ("Part 1.") takes the next one along
+SENTENCE_END = re.compile(r"[.!?](?=\s|$)|[\u3002\uff01\uff1f]")
 
 
 def parse(text: str) -> dict | None:
@@ -76,11 +78,19 @@ def _dicts(v) -> list[dict]:
 
 
 def title(order: dict) -> str:
-    """The Order's title. The Order format has no title field, so it is the first line of "deliverable"."""
-    for line in _s(order.get("deliverable")).splitlines():
-        if line.strip():
-            return brief(line, TITLE_CHARS)
-    return ""
+    """The Order's title. The Order format has no title field, so it is the first sentence of "deliverable"."""
+    line = next((x for x in _s(order.get("deliverable")).splitlines() if x.strip()), "")
+    return brief(_first_sentence(" ".join(line.split())), TITLE_CHARS)
+
+
+def same(title: str) -> str:
+    """By this the Kernel knows an Order again that was proposed before. Titles used to be cut after 80 characters."""
+    return _first_sentence(title)[:80]
+
+
+def _first_sentence(line: str) -> str:
+    end = next((m.end() for m in SENTENCE_END.finditer(line) if m.end() >= SHORT_TITLE), len(line))
+    return line[:end].rstrip(".\u3002")
 
 
 SOURCE_FIELD, SOURCE = "source", "picking"  # the source field in the running version's docs/order-format.md
@@ -696,6 +706,9 @@ _SECRET = re.compile(r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat
 # The kinds in English, for agents and people who read the hits (ADR-0038).
 KIND_EN = dict(zip((kind for kind, _ in _SENSITIVE), ("limits or permissions", "credentials", "publishing outside SIA",
                                                        "deleting data", "money or accounts", "repository visibility")))
+# Every reason the screen gives for a person, those above and the ones no single word gives.
+REASON_EN = {**KIND_EN, KERNEL: "the Kernel", DISGUISE: "text that looks disguised",
+             INFERRED: "an answer that an agent guessed and nobody confirmed"}
 
 
 def _texts(v) -> list[str]:

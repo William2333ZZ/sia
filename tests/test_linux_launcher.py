@@ -65,6 +65,9 @@ class Arguments(Linux):
         self.assertNotIn("--tmpfs", own)
         self.assertEqual(argv[argv.index("--") + 1:], launcher.no_core(["echo", "--bind", "/", "/"]))
         self.assertFalse([x for x in own if x.startswith("--share")])
+        # devices, the machine's terminals among them: only the few in a /dev that bubblewrap makes for this sandbox
+        self.assertEqual([own[i + 1] for i, x in enumerate(own) if x == "--dev"], ["/dev"])
+        self.assertFalse([x for x in own if x.startswith("--dev-bind") or x.startswith("/dev/")])
 
     def test_every_command_starts_with_no_core_dump_it_could_raise_again(self):
         # Run outside any sandbox: the boot sets the core limit to 0 soft and hard, hands the command its stdin, the
@@ -274,7 +277,7 @@ class ClaudeCodeOnLinux(Linux):
         self.assertIn("Claude Code on Linux is experimental", said)
         self.assertIn('"linux": {"experimental": ["claude-code"]}', said)
         self.assertEqual(launcher.linux_problem({"claude-code"}, {"experimental": ["claude-code"]}), "")
-        self.assertEqual(launcher.linux_problem({"fake", "opencode"}, None), "")
+        self.assertEqual(launcher.linux_problem({"fake", "opencode", "cursor"}, None), "")
         self.assertIn("Codex does not run on Linux", launcher.linux_problem({"codex"}, {"experimental": ["claude-code"]}))
 
     def test_a_wrong_opt_in_is_refused(self):
@@ -374,9 +377,10 @@ class PromptOnStdin(unittest.TestCase):
         out = self.dir / "001-call.out"
         started = time.monotonic()
         with mock.patch.object(launcher, "SYSTEM", system), \
-                mock.patch.object(launcher, "sandboxed_argv", lambda inst, argv, *rest, **named: list(argv)):
+                mock.patch.object(launcher, "sandboxed_argv", lambda inst, argv, *rest, **named: list(argv)), \
+                open(out, "wb") as copy, open(os.devnull, "wb") as err:
             kind, returncode = sandbox_run._watched(k, {}, inst, launcher.Launch((sys.executable, "-c", code)), stdin,
-                                                    timeout, lambda: 3600, dict(os.environ), (), out)
+                                                    timeout, lambda: 3600, dict(os.environ), (), copy, err)
         return kind, returncode, out.read_text(), time.monotonic() - started
 
     def test_a_program_that_never_reads_still_ends_at_the_stop_switch(self):

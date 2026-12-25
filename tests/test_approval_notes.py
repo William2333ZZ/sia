@@ -92,7 +92,7 @@ class AmendInTheSameRun(OrchCase):
         self.assertEqual(reply["data"]["note"], SAID)
         mine = "\n".join(p for c in self.home.calls() if c["role"] == "implementer" for p in c["session_prompts"])
         self.assertIn(SAID, mine)  # the instance that asked got the decision maker's words
-        self.assertIn("用 code-review 重新审查审查副本并给出判定", mine)
+        self.assertIn("reviews the review copy again with code-review", mine)
         theirs = "\n".join(p for c in self.home.calls() if c["role"] == "reviewer" for p in c["session_prompts"])
         self.assertIn(SAID, theirs)  # the reviewer reviews against the newly locked body (with the note)
         self.assertEqual(a["status"], "succeeded", a.get("reason"))

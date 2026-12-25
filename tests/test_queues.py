@@ -157,7 +157,7 @@ class SameNumberTwoQueues(Case):
     def test_what_is_waiting_shows_in_the_status(self):
         self.own({})
         self.front_item()
-        out = self.home.sia("status").stdout
+        out = self.home.sia("status", "--all").stdout
         self.assertIn("front's queue (someone/sia-front): approved and queued, 1: front#1", out)
         self.assertIn("No Orders are queued", out)
 
@@ -333,7 +333,7 @@ class ProjectsInTrouble(Case):
         self.home.sia("project", "queue", "front", "sia")
         self.serve()
         self.assertEqual(self.home.attempts(), [])
-        self.assertIn("front#1", self.home.sia("status").stdout)
+        self.assertIn("front#1", self.home.sia("status", "--all").stdout)
         self.home.sia("project", "queue", "front", "own")
         self.serve()
         self.assertEqual(self.places(), [(("front", 1), "succeeded")])
@@ -406,10 +406,10 @@ class Slow(Case):
             for _ in range(3):
                 project_queues.look(desks.for_dispatch(k, "front", "someone/sia-front"))
         self.assertEqual((said("queue cannot be read ("), len(self.home.events("github_unavailable"))), (1, 1))
-        self.assertIn("front's queue cannot be read since", self.home.sia("status").stdout)
+        self.assertIn("front's queue cannot be read since", self.home.sia("status", "--all").stdout)
         self.assertTrue(project_queues.look(d)[1])
         self.assertEqual((said("can be read again"), len(self.home.events("project_queue_back"))), (1, 1))
-        self.assertNotIn("front's queue cannot be read since", self.home.sia("status").stdout)
+        self.assertNotIn("front's queue cannot be read since", self.home.sia("status", "--all").stdout)
 
     def test_what_was_seen_is_checked_again_before_it_is_dispatched(self):
         self.own({})
@@ -525,7 +525,7 @@ class MovingOver(Case):
         self.edited(repo="someone/else")
         self.serve()
         self.assertEqual(self.home.attempts(), [])
-        self.assertIn("front#1 (someone/sia-front)", self.home.sia("status").stdout)
+        self.assertIn("front#1 (someone/sia-front)", self.home.sia("status", "--all").stdout)
         self.edited(repo="Someone/SIA-front")
         self.serve()
         self.assertEqual(self.places(), [(("front", 1), "succeeded")])
@@ -564,8 +564,8 @@ class TriageOnlySuggests(Case):
             self.assertEqual(dm.ask("用哪个？", "", "a-0002:work:1:question", attempt={"id": "a-0002"}), "行")
 
 
-def old_kernel() -> Path | None:
-    p = subprocess.run(["git", "-C", str(REPO), "archive", BEFORE], capture_output=True)
+def old_kernel(commit: str = BEFORE) -> Path | None:
+    p = subprocess.run(["git", "-C", str(REPO), "archive", commit], capture_output=True)
     if p.returncode != 0:
         return None
     d = Path(tempfile.mkdtemp(prefix="sia-old-kernel-"))

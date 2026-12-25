@@ -79,7 +79,7 @@ class OwnCommandsCase(unittest.TestCase):
         return [e for e in self.home.events() if e["event"] == "own_command"]
 
     def assert_kernel_commands_still_work(self) -> None:
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("No Runs yet", r.stdout)
         r = self.home.sia("--help")
@@ -100,7 +100,7 @@ class SeedEntry(OwnCommandsCase):
     def test_unknown_command_in_the_seed_version_is_explained_plainly(self):
         versions.VersionStore(self.home.path / "kernel").bootstrap(lambda d: ownership.build_seed(d))
         r = self.home.sia("no-such-command", "argument")
-        self.assert_plain(r, 2, "There is no command \"no-such-command\"", "sia --help")
+        self.assert_plain(r, 2, "no-such-command", "sia --help")  # the words around them are the seed's own
         self.assertEqual(self.command_events()[-1]["outcome"], "finished")
         self.assert_kernel_commands_still_work()
 
@@ -308,13 +308,11 @@ class Documented(unittest.TestCase):
 
     def test_instances_are_told_where_commands_go_and_where_data_comes_from(self):
         text = (REPO / "CODING_STANDARDS.md").read_text()
-        for words in ("sia/commands.py", "COMMANDS", 'data["versions"]', "sia/tests/test_commands.py",
-                      self.ADR):
+        for words in ("sia/commands.py", "COMMANDS", 'data["versions"]', "sia/tests/test_commands.py", "ADR-0015"):
             self.assertIn(words, text)
 
     def test_the_seed_ships_the_entry_and_a_check_that_covers_it(self):
-        seeded = {str(p.relative_to(REPO)) for rel in ownership.SEED_PATHS for p in [REPO / rel]
-                  for p in ([p] if p.is_file() else p.rglob("*"))}
+        seeded = ownership.seed_files()
         self.assertIn("sia/commands.py", seeded)
         self.assertIn("sia/tests/test_commands.py", seeded)
 

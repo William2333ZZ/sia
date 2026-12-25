@@ -15,7 +15,7 @@ which docs each scope may change.
 
 ## ADR-0004, ADR-0007. The Kernel holds the bottom lines
 
-The Kernel is `kernel/`, `bin/`, `guard/`, `tests/`, `.github/` and the files in `ownership.KERNEL_VISIBLE`.
+The Kernel is `kernel/`, `bin/`, `guard/`, `tests/`, `.github/`, `docs/assets/` and the files in `ownership.KERNEL_VISIBLE`.
 It holds the limits, the stop switch, the records, the version store, the checks and every merge.
 Everything else is SIA's own part, which Runs may change.
 A system that changes itself must not be able to change the rules that judge it.
@@ -85,7 +85,7 @@ Enforced by `kernel/candidate_checks.py`, `kernel/boundaries.py` and `tests/test
 ## ADR-0014. Each path has one owner; the version store is the truth
 
 Every tracked path is either the Kernel's (`kernel/ownership.py`) or seed of SIA's own part
-(`ownership.SEED_PATHS`). For SIA's own part the version store in the home is the truth, and GitHub is a mirror.
+(`ownership.seed_files`, ADR-0045). For SIA's own part the version store in the home is the truth, and GitHub is a mirror.
 Before a swap the Kernel runs `python3 -m unittest discover -s sia -t .` on the candidate, timed by
 `checks_timeout_seconds` (default 600 seconds).
 Two owners of one path would let a Run rewrite the Kernel's text.
@@ -132,8 +132,12 @@ Enforced by `kernel/publish.py` and `tests/test_publish.py`.
 Kernel copies live in `<home>/kernel/kernels/`. `sia switch-kernel` rolls over when `kernels.STATE_FORMAT` is
 unchanged and drains running Runs when it changed; `--back` returns to the previous copy.
 A Kernel can change without stopping work.
+An SIA that `install.sh` put in place has no git and is replaced whole by the next install. So a home gets that Kernel as
+its own copy before it starts work, and keeps it until `sia switch-kernel`, which without a version takes the SIA
+installed now. The commit that such an SIA names is the one GitHub wrote into its archive (`kernel/archived/commit`), with
+the id of its tree: files that do not give that id were edited, and each such copy is stored as `-dirty` under an id of its own, never as the release.
 A change that an older Kernel cannot read must raise `STATE_FORMAT`.
-Enforced by `kernel/kernels.py` and `tests/test_kernel_switch.py`.
+Enforced by `kernel/kernels.py`, `tests/test_kernel_switch.py` and `tests/test_install.py`.
 
 ## ADR-0020, ADR-0021. Plan usage, not dollars; gates, not a total budget
 
@@ -144,7 +148,9 @@ People see calls, time, tokens and plan windows, never dollars. Each Run is capp
 up, until the reset.
 The owner pays for a plan, not by the token, and normal work should never meet a gate.
 A Run paused because its model service was not there (ADR-0033) counts like a failed one, once however often it tries,
-so an outage does not run through the queue.
+so an outage does not run through the queue. One paused because its model is gone (ADR-0033) closes the gate alone, for
+the program whose model it is: the next Run would end the same. The gate opens when a Run succeeds, on `sia unpause`, or
+when the Kernel config asks for another model or at another address.
 The failure-streak gate pauses new dispatch only. A Run that succeeds breaks the streak and reopens it too. A
 used-up quota also pauses a running Run before its next call to that program, until the reset. `total_usd` and
 `stop_at_percent` are ignored.
@@ -228,6 +234,9 @@ Enforced by `kernel/desks.py`, `kernel/seats.py`, `tests/test_desks.py`, `tests/
 
 On Linux agents run under `bwrap`. `"github": {"kind": "local"}` with `sia order add` is a queue with no
 GitHub. OpenCode runs on Linux with its model key outside the sandbox, in a Kernel gateway that counts tokens.
+A service is not trusted with the key it holds or with the count. The gateway takes the key out of an answer in every
+spelling of JSON. A refusal that shows a part of the key, as a masked one does, passes on its code only, and all its words
+reach a record or a terminal through `agents.service_words`. A count above what one request can use is cut to that.
 `sia line install` copies a Line package: plain files only, at most 5 MB.
 A Line should run on a server with no GitHub login and no model key inside the sandbox.
 Nothing in a Line package sets limits, sandbox reach or the check command.
@@ -256,6 +265,11 @@ Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, a
 otherwise each would wait for the other. The core review (ADR-0023) likewise asks its program when only such pauses
 closed that gate. A serial `sia serve` stops at any of these pauses, and the reason says to run
 `sia resume`.
+A model that is gone (`agents.Gone`) is no outage: the endpoint answered, with the error code `model_not_found` and any
+HTTP status, for the model the call asks for. Only that code is read, never the words. The gateway ends the call at the
+second such answer in a row, or the program does at the first. No timer carries such a Run on, because waiting changes
+nothing: it goes on by itself once the Kernel config asks for another model or at another address, and otherwise on
+`sia resume <number>`. Picking does not wait on it.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped
 Run that needs a program no slot in the config uses.
@@ -387,13 +401,19 @@ Enforced by `kernel/launcher.py` (`GATEWAY_PORT`, `GATEWAY_SOCKET`, `cursor_port
 
 ## ADR-0043. Cursor is an agent program with no login of its own
 
-A seat may name `cursor`, Cursor's own agent (`cursor-agent`) run headless, as its implementer or reviewer (macOS only).
+A seat may name `cursor`, Cursor's own agent (`cursor-agent`) run headless, as its implementer or reviewer.
 It is a supplier of its own in `kernel/supply.py`: its command line and result are read in `kernel/agents.py`, its
 sandbox rules in `kernel/launcher.py`, and the rest of the Kernel asks `supply.program(name)` as it does for the others.
+It ran on macOS only until 2026-12-25. On that day `tests/test_live_cursor.py` passed on a real Linux machine (Ubuntu
+22.04, bubblewrap 0.6.1, grok 2.0.25) with no change to the sandbox: `agent-host` is one static native file, so the mount of
+that one file is enough, and its background service, its port and the gateway's socket lie in the sandbox's own namespaces.
+The same day `cursor.com/install` was found to install Cursor's older command line, a script that has the name
+`cursor-agent` too but takes other options and wants a Cursor login. So `supply.py` names the installer of the unified
+build, and `agent-host` is looked for before `cursor-agent`.
 Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (cursor-agent's grok 2.0.21):
 
-- it holds no login. Its model is MiniMax-M4, or the one `cursor.model` names in the Kernel config, through the Kernel's
-  gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
+- it holds no login. Its model is the one `cursor.model` names in the Kernel config (MiniMax-M4 in a config that leaves it
+  out, as the first ones did), through the Kernel's gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
   itself. `cursor.models` may name a model of its own for each role the Kernel knows (`implementer`, `reviewer`,
   `triage`, `keeper`). A call in a role named there asks for that model, and a role left out falls back to
   `cursor.model` (MiniMax-M4 when that is left out too), except the keeper, which then does not run (ADR-0026). The name goes into the instance's `config.toml` as it is and
@@ -405,8 +425,9 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   runs on Linux alone, where the gateway's port lies in the sandbox's own network;
 - its state is the instance's own `GROK_HOME`, and the `config.toml` in it is written by the Kernel before each call,
   with the gateway's address inside the sandbox and a key that is none. OpenCode's settings go in as an environment
-  variable instead. After one call `GROK_HOME` held about 14 MB, 13 MB of it `bundled`. The next call unpacks it again,
-  because the Kernel wipes the home first;
+  variable instead. After one call `GROK_HOME` holds the program's unpacked `runtime` too, and an
+  instance's state 373 MB on macOS (grok 2.0.21) and 409 MB on Linux (2.0.25), measured 2026-12-25. The next call unpacks
+  it again, because the Kernel wipes the home first;
 - the Kernel's pstack copy reaches it as a plugin of its own, not as a flag: cursor-agent has no `--plugin-dir`, so before
   each call the Kernel stages that copy under `GROK_HOME/.grok/installed-plugins/<folder>/`, writes the `registry.json`
   that names the folder a local plugin, and enables it in the `config.toml` (`[plugins] enabled = ["pstack"]`). Claude
@@ -440,10 +461,85 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 - its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
   cursor alone gets one more sandbox rule, for that folder. Neither of the others needs one.
 
+Since 2026-12-25 it is the program of a new home, for both roles (`supply.FIRST`): it needs no account of its maker, works
+with whatever model the person has a key for, and runs on macOS and Linux with nothing loosened. The product names no
+service and no model. `sia cursor-login` asks for both, for the key and for the token limits, and writes the section only
+after the model has answered one question through the gateway. Each key gets a file of its own, and the one write of the
+config that names it is the switch: stopped at any moment, or with two logins at once, a home has all of the old settings
+or all of the new, and a key that was tried. `sia doctor` first asks each named model itself and then has the program ask
+in the sandbox, so what fails only the second time is the program, and the fix it names is one that can help.
+`--agent claude-code` makes a home with Claude Code instead.
+A home that is there keeps its programs. On the Linux machine named above, the same day, a new home went from `sia start`
+to a merged first Order this way, with the real program and a scripted model.
+
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
 `cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `OWN_PSTACK`, `CursorAdapter`, `GATEWAY_SETTINGS`,
-`cursor_prompt`, `CURSOR_PREAMBLE`),
+`cursor_prompt`, `CURSOR_PREAMBLE`), `kernel/model_login.py`,
 `kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
 (`load_limits`), `tests/added/test_cursor.py`, `tests/test_prompt_prereqs.py` and `tests/test_startable.py`.
+
+## ADR-0044. `sia open` runs one pinned commit of the console
+
+`sia open` downloads SIA console, a program from a repository of its own, and runs it as the person, outside every
+sandbox. It answers the inbox for the person (`sia accept`, `sia answer`), and its chat starts their own Claude Code.
+Code there can do all that the person can, so who chooses it matters:
+
+- The Kernel names one commit by its full hash, `COMMIT` in `kernel/console.py`. A branch or a tag can be moved by
+  whoever holds the console's repository; a commit cannot. It arrives by plain git over https from the public
+  repository. A new one arrives only with a new Kernel, by a pull request whose author read what changed.
+- What came is judged by its content, not by where it came from or by what git reports. The Kernel works out git's own
+  ids from the files and compares them with `COMMIT`: a file changed, added, lost, or replaced by a link gives another
+  id. It does so after a download and before every start. A copy that fails is never run. It is downloaded again once,
+  and when that fails too the command ends.
+- These ids are SHA-1. Nobody is known to be able to make a second content for a hash that already exists, which is what
+  replacing a pinned commit takes. Two contents with one hash can be made by whoever writes both, and the console's
+  author could already put anything in the commit itself. Reading it before it is pinned is what covers that.
+- The copy is in `~/.sia-open`, outside every home. The sandbox denies an agent every write outside its own two
+  folders, and on macOS every read of the person's home folder too. No setting, Order, Line or command of SIA's own
+  can name another commit, address or folder. `kernel/console.py` is in `kernel_line.WAY_BACK`, so no Run can change
+  that file. It is no way back, but a rollback would not undo what a bad page did. With `kernel_line.scope` `all`,
+  which is off by default, a Run can still propose changes to other files that `sia open` goes through, such as
+  `kernel/cli.py`. The approver of that Kernel change is what stands there.
+- A request from this computer is not yet the person's. On macOS an agent reaches the page through a proxy that
+  forwards to this machine, and `Origin` is only a header. So the page answers without a key only with its empty
+  shell, and the key is in the link, after `#`, which a browser sends to nobody. The link goes to the terminal, to the
+  browser and to a file in `~/.sia-open` that only the person can read. On macOS it is in no command line, because an
+  agent there can read those of every program: the default browser gets it through `osascript`, one named in `BROWSER`
+  through that file. On Linux it is in the browser's command line, which agents cannot see there, but other accounts
+  of the computer can.
+- An agent on macOS may also listen on a port. A page that it leaves on an address stays in the browser as a service
+  worker, and would get the next link opened there. So every start takes a random free port. `--port` keeps one, and
+  says what that costs. A cookie would not do for the key: a browser sends it to every port of the machine.
+- A home's page holds a lock on a file in that folder, which has its link, for as long as it lives. A second `sia open`
+  goes by that, never by who answers on a port. A page somebody started by hand has no such lock, so another starts
+  beside it, on another port.
+- The page listens on 127.0.0.1 only. It keeps the chat for each home apart. For a home in the temporary folder, such
+  as the demo's, `sia open` has it kept beside that home, so removing the demo removes that too. The copy of the page
+  and the small lock file stay in `~/.sia-open`.
+
+`--console <folder>` runs a copy the person names, unchecked: their own program, their own choice, for that one time.
+What the pin does not hold: a mistake in the pinned commit, a Node.js or git on the person's `PATH` that is not what it
+says, or another program of theirs that changes a file between the check and the start.
+What the key does not hold: whoever is given the link, and an agent's page left open in the browser that prepares many
+addresses ahead and has the luck that the next start takes one of them.
+Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_show`), the console's own tests of its key,
+`kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_isolation.py`,
+`tests/test_kernel_scope_all.py` and `tests/test_release.py`.
+
+## ADR-0045. A new home starts from a version SIA made
+
+`master` carries a copy of one version of SIA's own part, the seed, and `kernel/seed.json` names the version and each
+file's sha256. `bin/seed take` writes both from the mirror branch, without what is about that home's owner: papers, goal,
+decisions, quoted words, and the numbers and place of the owner's Orders. It holds the list of what it takes out, and it
+stops when a version no longer says one of them. `ownership.NEW_HOME_FILES` are written for a new home instead.
+Before this the seed was a first version kept by hand, and it stayed 288 versions behind: a project's own Line was
+ignored and picking could not run. The first copy was exact, and it told a stranger's agents to look for their Orders in
+the maintainer's repository. A copy in the repository works offline and from any checkout, and a reviewer can
+read what changed; fetching the version during setup would do neither.
+A change may not edit the seed by hand, let a release go out with an old or partly copied one unless a person names that
+version, let text about one owner into it, or let the seed reach a home that has versions. The Kernel Line may not change
+the list (`WAY_BACK`).
+Enforced by `bin/seed`, `tests/clean_home.py`, `tests/test_seed_project.py`, `tests/test_seed_tool.py` and
+`tests/test_fresh_home.py`.

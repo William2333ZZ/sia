@@ -19,7 +19,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from kernel.github_channel import FakeGitHub
+from kernel.supervisor import Kernel
 from tests.test_landing_rules import Case as LandingCase, reviewer_files_issue
 from tests.test_parallel import impl_writes, reviewer_note
 
@@ -90,7 +93,12 @@ class Shadow(Case):
         self.follow_up("shadow", answers())
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "waiting")  # the decision maker still decides
-        self.assertIn("-> Triage agent's suggestion: 批准; 规则 A; reason: 范围小、验收清楚。", self.inbox())
+        self.assertIn("\n│ Triage agent's suggestion: 批准; 规则 A; reason: 范围小、验收清楚。", self.inbox())
+        [item] = json.loads(self.home.sia("inbox", "--json").stdout)["items"]
+        self.assertEqual(item["order"], "#2")
+        self.assertIn(f"\n│ {item['triage']}\n", self.inbox())
+        self.assertIn("The Order, with its whole text:\n\n#2 ", item["text"])
+        self.assertIn(item["text"], self.inbox())
         self.assertEqual(len(self.triage_calls()), 1)  # usage counted on this Run
         self.assertFalse((Path(a["workspace"]) / "impl" / "answer.md").exists())  # cannot write the work copy
         r = self.home.sia("accept", str(self.open_number()), "agreed, small and clear")
@@ -116,7 +124,7 @@ class Shadow(Case):
         self.triage("shadow", answers(decision="add one short comment line", rules="规则 G", reason="a small thing"))
         self.approve(1)
         self.home.sia("serve", "--until-idle", timeout=300)
-        self.assertIn("-> Triage agent's suggestion: add one short comment line; 规则 G", self.inbox())
+        self.assertIn("\n│ Triage agent's suggestion: add one short comment line; 规则 G", self.inbox())
         self.home.sia("answer", str(self.open_number()), "not needed")
         self.serve()
         self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
@@ -137,20 +145,39 @@ class On(Case):
         comments = "\n".join(self.home.gh.get_issue(2)["comments"])
         self.assertIn("Triage agent's decision (for the decision maker) on \"label #2 ready-for-agent\": 批准", comments)
         self.assertIn("Rules: 规则 A", comments)
-        self.assertIn("[triage 1] 批准", self.inbox())
+        self.assertIn("[triage 1] #2 “批准”: “", self.inbox())
 
-    def test_overrule(self):
+    def turned_down(self) -> None:
+        """The triage agent turns down #2, a follow-up of Run 1."""
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})},
                         reviewers={1: suggests_ready(1)}, parallel=2)
         self.triage("on", answers(decision="不批准并攒着（等 #1）", rules="规则 A、规则 G", reason="too small"))
         self.approve(1)
         self.serve()
+
+    def test_overrule(self):
+        self.turned_down()
         self.assertFalse(self.items().get("2", {}).get("approved"))
         r = self.home.sia("overrule", "1", "this one is needed now")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.items()["2"]["approved"])
         self.assertIn("The decision maker overruled: approved", "\n".join(self.home.gh.get_issue(2)["comments"]))
         self.assertNotEqual(self.home.sia("overrule", "1", "change again").returncode, 0)
+
+    def test_a_hold_while_an_overrule_looks_at_github_is_the_later_word(self):
+        self.turned_down()
+        get, waits = FakeGitHub.get_issue, [2]
+
+        def held_first(gh, n):
+            issue = get(gh, n)
+            if waits:
+                self.assertEqual(self.home.sia("order", "hold", str(waits.pop())).returncode, 0)
+            return issue
+        with mock.patch.object(FakeGitHub, "get_issue", held_first):
+            code, out = Kernel(self.home.path).overrule(1, "this one is needed now")
+        self.assertEqual((code, waits), (2, []), out)
+        self.assertIn("took #2 back after that yes", out)
+        self.assertFalse(self.items()["2"]["approved"])
 
     def test_close_closes_the_issue(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})},

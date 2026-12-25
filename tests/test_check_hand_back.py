@@ -24,7 +24,7 @@ class HandedBack(Case):
         return a
 
     def wrong_then(self, fixed):
-        return {**impl_writes({"other.txt": "x\n"}), "when_prompt": {"内核说明：检查没过": {"turns": fixed}}}
+        return {**impl_writes({"other.txt": "x\n"}), "when_prompt": {"Kernel note: a check failed": {"turns": fixed}}}
 
     def test_it_goes_back_with_the_output_and_lands_when_fixed(self):
         a = self.run_with(self.wrong_then([
@@ -48,7 +48,7 @@ class HandedBack(Case):
         note = {"change-note.md": "What changed: x."}
         a = self.run_with(
             self.wrong_then([{"write_files": {"app.txt": "x\n"}, "commit": "add it", "result": {"done": "done"}}]),
-            reviewer={**reviewer_note(1), "when_prompt": {"内核说明：检查没过": {
+            reviewer={**reviewer_note(1), "when_prompt": {"Kernel note: a check failed": {
                 "turns": [{"result": {"verdict": "fail", "report": "no good"}, "write_files": note}]}}})
         self.assertNotEqual(a["status"], "succeeded")
         self.assertEqual(sorted(self.files_on_main()), ["README.md"])
@@ -61,7 +61,7 @@ class Quoted(unittest.TestCase):
         self.assertNotIn("\x1b", text)
         self.assertTrue(text.endswith("│ last line"))
         self.assertLess(len(text), 7000)
-        self.assertEqual(project_flow._quoted(""), "│ （没有输出）")
+        self.assertEqual(project_flow._quoted(""), "│ (no output)")
 
 
 if __name__ == "__main__":

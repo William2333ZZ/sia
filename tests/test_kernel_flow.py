@@ -17,10 +17,13 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from kernel import gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, kernel_summary, picking
+from kernel import (desks, gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, kernel_summary,
+                    landing, picking)
+from kernel.supervisor import Kernel
 from tests.test_kernel_switch import GIT
-from tests.test_parallel import REPO, SIA, Home, impl_writes
+from tests.test_parallel import REPO, SIA, Home, impl_writes, reviewer_says
 
 ADDED = ("import unittest\n\nfrom kernel import query\n\n\nclass Added(unittest.TestCase):\n"
          "    def test_query_is_there(self):\n        self.assertTrue(hasattr(query, 'versions'))\n")
@@ -52,10 +55,11 @@ class Case(unittest.TestCase):
         self.home = Home()
         self.addCleanup(self.home.cleanup)
 
-    def start(self, files: dict, line: dict | None = {}, guard: bool = True, title: str = "add a check to the Kernel") -> int:
-        """Make the home, store the Kernel, push master to the fake GitHub, then file an Order labelled kernel-line and approve it."""
+    def start(self, files: dict, line: dict | None = {}, guard: bool = True, title: str = "add a check to the Kernel",
+              labels: tuple = ("kernel-line",), reviewers: dict | None = None) -> int:
+        """Make the home, store the Kernel, push master to the fake GitHub, then file an Order (labelled kernel-line) and approve it."""
         if files is not None:
-            self.home.setup({1: impl_writes(files)}, parallel=2)
+            self.home.setup({1: impl_writes(files)}, reviewers, parallel=2)
         if line is not None:
             cfg = json.loads((self.home.kernel / "config.json").read_text())
             cfg["kernel_line"] = {"enabled": True, "suite_names": QUICK, **line}
@@ -67,7 +71,7 @@ class Case(unittest.TestCase):
                        check=True)
         if guard:
             self.guard_beats()
-        n = self.home.gh.create_issue(title, "Acceptance: one more test file.", labels=("kernel-line",))
+        n = self.home.gh.create_issue(title, "Acceptance: one more test file.", labels=labels)
         r = self.home.sia("approve", str(n))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return n
@@ -102,7 +106,7 @@ class Case(unittest.TestCase):
 
 class ApprovedChangeIsSwitchedIn(Case):
     def test_from_labelled_item_to_running_kernel_and_only_after_a_fingerprint_approval(self):
-        n = self.start({"tests/added/test_added.py": ADDED}, guard=False)
+        n = self.start({"tests/added/test_added.py": ADDED}, guard=False, reviewers={1: reviewer_says("The note in the verdict.")})
         self.serve()
         a = self.run_()
         self.assertEqual((a["kind"], a["status"], a["phase"]), ("kernel", "waiting", "kernel_waiting"), a["reason"])
@@ -113,6 +117,7 @@ class ApprovedChangeIsSwitchedIn(Case):
         # The summary: the fingerprint, what changed, only a part ran so it does not count, the PR is open
         text = self.home.sia("kernel-pending").stdout
         self.assertIn(fp[:12], text)
+        self.assertIn("The note in the verdict.", text)
         self.assertIn("added 1 files: `tests/added/test_added.py`", text)
         self.assertIn("there and back again: runs only after approval and before the swap", text)
         self.assertEqual(self.home.events("kernel_checks_started"), [])  # before approval not one line of the candidate's code ran
@@ -513,7 +518,6 @@ class RolledBackByTheGuard(Case):
         self.assertEqual(self.home.sia("reopen-kernel-line").returncode, 0)
         self.assertNotIn("Kernel Line is closed", self.home.sia("kernel-pending").stdout)  # the same mark does not close the Line again
 
-
     def test_the_line_closes_and_that_fingerprint_is_never_switched_in_again(self):
         self.home.setup({n: impl_writes({"tests/added/test_added.py": ADDED}) for n in (1, 2, 3)}, parallel=2)
         self.start(None)
@@ -602,6 +606,36 @@ class MergedButNotRecorded(Case):
         self.assertTrue(a["kernel_line"]["merged"])
 
 
+class TakenBack(Case):
+    """The person holds or drops the Order of an approved change (kernel/order_moves.py)."""
+
+    def approved(self) -> dict:
+        self.start({"tests/added/test_added.py": ADDED})
+        self.serve()
+        a = self.run_()
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", a["kernel_line"]["fingerprint"][:12]).returncode, 0)
+        return a
+
+    def test_a_merged_change_is_in_although_this_home_does_not_run_it_yet(self):
+        a = self.approved()
+        self.home.gh.merge_pr(a["kernel_line"]["pr"], a["kernel_line"]["head"], "title", "body")  # and its process was gone
+        f = self.home.kernel / "state" / "attempts" / "a-0001.json"
+        f.write_text(json.dumps({**a, "status": "stopped", "stop_kind": "crash"}, ensure_ascii=False))
+        r = self.home.sia("order", "drop", "1")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("the change of Run 1 is in already. `sia resume 1` finishes the Order", r.stdout)
+        self.assertEqual(self.home.gh.get_issue(1)["state"], "open")
+
+    def test_a_hold_after_the_checks_comes_before_the_merge(self):
+        self.approved()
+        k = Kernel(self.home.path)
+        with mock.patch.object(kernel_flow, "_remote_gate", lambda *_: desks.sia(k).items.hold(1)):
+            landing.drive(k, k.runs.get("a-0001"), *k.config.startable(k))
+        a = self.run_()
+        self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "person"), a["reason"])
+        self.assertEqual((self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], self.current()), ("open", self.base))
+
+
 class DiedOnTheWayToApproval(Case):
     """The process driving the Run died after the work segment was recorded as succeeded and before the Run
     paused to wait for approval. The candidate had already been handed to "waiting for approval"."""
@@ -660,17 +694,20 @@ class DiedOnTheWayToApproval(Case):
 
 
 class OffByDefault(Case):
-    def test_without_the_switch_a_labelled_item_is_an_ordinary_run(self):
-        self.start({"sia/extra.py": "X = 1\n"}, line=None)
-        self.serve()
-        a = self.run_()
-        self.assertNotIn("kind", a)
-        self.assertEqual(a["status"], "succeeded", a["reason"])
-        self.assertEqual(self.current(), self.base)
-        self.assertEqual(self.home.sia("kernel-pending").stdout.strip(), "No Kernel change is waiting for approval.")
+    def test_with_the_line_off_its_order_is_refused_before_any_agent_works(self):
+        for line, says in ((None, "To turn it on, set kernel_line.enabled"), ({"enabled": "yes"}, "must be true or false")):
+            with self.subTest(line):
+                home = self.home = Home()
+                self.addCleanup(home.cleanup)
+                self.start({"tests/added/test_added.py": ADDED}, line=line, guard=False)
+                self.serve()
+                a = self.run_()
+                self.assertEqual((a["status"], a["calls"]), ("failed", []), a["reason"])  # nothing was asked of an agent
+                self.assertIn("only the Kernel Line may change the Kernel", a["reason"])
+                self.assertIn(says, a["reason"])
 
     def test_without_the_switch_touching_the_kernel_is_refused_as_before(self):
-        self.start({"kernel/query.py": "X = 1\n"}, line=None)
+        self.start({"kernel/query.py": "X = 1\n"}, line=None, labels=())
         self.serve()
         a = self.run_()
         self.assertEqual(a["status"], "failed")

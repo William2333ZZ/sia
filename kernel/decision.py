@@ -35,11 +35,23 @@ from kernel.limits import ConfigError
 from kernel.records import brief, now
 
 DEFAULT_ANSWER = "Use your judgement: take the simplest option, the easiest to undo."  # handed to the agent as the answer
+# What an inbox item asks to approve when a yes locks whole Orders. The item holds their text ("shows_orders"); one
+# recorded before it did says that it does not.
+ORDERS, LABEL_APPROVAL = "Orders", "label the Order ready-for-agent"
+SPEC, CHANGE = "spec", "change to a locked Order"  # the other two approvals a Run may ask for (kernel/order_ops.py)
+TEXT_NOT_SHOWN = ("(The text of the Orders is not shown here: this was asked before the inbox held it. Read each Order where it "
+                  "is kept before you approve: a yes locks it with the text it has then.)")
+REPAIR = "docs/operator-guide.md, Repair a damaged record,"
 REPLY_KINDS = {"answer": "question", "accept": "approval", "reject": "approval"}
 
 
 class Waiting(Exception):
     """Waiting for the decision maker's answer; str() is the plain-words note for people."""
+
+
+class Damaged(Exception):
+    """A record of the inbox is damaged; str() says which one, for a person. Not a ConfigError: some callers go on after
+    one of those as if there were no inbox, and this record may hold a person's no."""
 
 
 class _Channel:
@@ -56,6 +68,16 @@ class _Channel:
         with open(self.channel / "reports.md", "a") as f:
             f.write(f"\n## {now()}\n\n{text}\n")
         self._log(kind="report", text=text)
+
+    no_inbox = ""  # why there is no inbox to show (kernel/inbox.py); "" when there is one
+
+    def waiting(self) -> list:
+        """What the inbox shows; nothing without one."""
+        return []
+
+    def decided(self) -> list[dict]:
+        """What an agent decided in the decision maker's place; nothing without a triage agent."""
+        return []
 
 
 class FakeDecisionMaker(_Channel):
@@ -98,14 +120,19 @@ class FakeDecisionMaker(_Channel):
     def withdraw(self, attempt: str, number: int | None = None) -> None:
         pass  # the fake decision maker answers on the spot: no inbox item to withdraw
 
-    def inbox_text(self) -> str:
-        return "The fake decision maker is in use (Kernel config \"decision_maker\": {\"kind\": \"fake\"}). It answers on the spot: there are no inbox items."
+    no_inbox = ("The fake decision maker is in use (Kernel config \"decision_maker\": {\"kind\": \"fake\"}). "
+                "It answers on the spot: there are no inbox items.")
 
     def item(self, key: str) -> dict | None:
         return None  # it has no inbox
 
     def reply(self, number: int, kind: str, text: str, labels: list[str] | None = None) -> str:
         raise ConfigError("The fake decision maker is in use. It answers on the spot: there is no inbox item to answer.")
+
+
+# {an inbox file: (which writing of it, its open items as JSON)}. An inbox keeps every item it ever had, and the
+# dispatcher asks for the open ones several times a second.
+_open: dict[Path, tuple] = {}
 
 
 class CommandLineDecisionMaker(_Channel):
@@ -116,12 +143,33 @@ class CommandLineDecisionMaker(_Channel):
         self.file = self.channel / "inbox.json"
         self.lock_file = self.channel / "inbox.lock"
 
-    def _load(self) -> dict:
+    def _read(self) -> dict:
         return json.loads(self.file.read_text()) if self.file.exists() else {"next": 1, "items": []}
+
+    def _load(self) -> dict:
+        """The records, for all that finds, answers, withdraws or obeys an item. A damaged one stops that (Damaged)."""
+        data = self._read()
+        for i in data["items"]:
+            if why := self.damage(i):
+                raise Damaged(why)
+        return data
 
     def _write(self, data: dict) -> None:
         self.channel.mkdir(parents=True, exist_ok=True)
         filelock.replace_text(self.file, json.dumps(data, ensure_ascii=False, indent=1))
+
+    def damage(self, record) -> str:
+        """What a damaged record holds up and what to do, in plain words; "" when it is whole."""
+        if readable(record):
+            return ""
+        n = record.get("number") if isinstance(record, dict) else None
+        what = f"missing or wrong: {', '.join(wrong_fields(record))}" if isinstance(record, dict) else "it is no record"
+        return (f"{f'Item {n}' if type(n) is int else 'An item without a number'} in {self.file} is damaged ({what}): no answer is taken or "
+                f"used until that record is repaired. Do not take it out of the file; {REPAIR} says how to repair it.")
+
+    def waiting(self) -> list:
+        """What the inbox shows, and nothing else goes by: the open items, and every damaged record as it is."""
+        return [i for i in self._read()["items"] if self.damage(i) or i["status"] == "open"]
 
     def _settled(self, key: str, kind: str, fields: dict) -> dict | None:
         """The inbox item for key, if it is answered. If not: record one (not again if it exists), then raise Waiting."""
@@ -141,16 +189,22 @@ class CommandLineDecisionMaker(_Channel):
             self._write(data)
             self._log(kind=f"{kind}_waiting", number=item["number"], **fields)
         verb = "an answer" if kind == "question" else "an approval"
-        raise Waiting(f"SIA is waiting for {verb} from the decision maker on item {item['number']}: {brief(_headline(item), 120)}")
+        headline = item.get("question") or f"{item.get('what')}: {item.get('content', '')}"
+        raise Waiting(f"SIA is waiting for {verb} from the decision maker on item {item['number']}: {brief(headline, 120)}")
 
     def ask(self, question: str, context: str, key: str, **_) -> str:
         item = self._settled(key, "question", {"question": question, "context": context,
                                                 "attempt": key.split(":")[0]})
         return item["answer"]
 
-    def approve(self, what: str, content: str, key: str, issue: int | None = None, **_) -> tuple[bool, str]:
+    def approve(self, what: str, content: str, key: str, issue: int | None = None, ref: str = "",
+                shows_orders: bool = False, title: str = "", **_) -> tuple[bool, str]:
+        """shows_orders: the content holds the title and text of every Order a yes locks. title: the Order's, when the
+        content does not say it."""
         item = self._settled(key, "approval", {"what": what, "content": content, "attempt": key.split(":")[0],
-                                               "issue": issue})
+                                               "issue": issue, **({"ref": ref} if ref else {}),
+                                               **({"shows_orders": True} if shows_orders else {}),
+                                               **({"title": title} if title else {})})
         return bool(item["approved"]), item.get("note", "")
 
     def decided_by(self, key: str) -> str | None:
@@ -163,8 +217,10 @@ class CommandLineDecisionMaker(_Channel):
         return next((i for i in self._load()["items"] if i["key"] == key), None)
 
     def open_items(self, attempt: str | None = None) -> list[dict]:
-        return [i for i in self._load()["items"]
-                if i["status"] == "open" and (attempt is None or i.get("attempt") == attempt)]
+        at = filelock.stamp(self.file)
+        if at is None or _open.get(self.file, (None,))[0] != at:
+            _open[self.file] = at, json.dumps([i for i in self._load()["items"] if i["status"] == "open"])
+        return [i for i in json.loads(_open[self.file][1]) if attempt is None or i.get("attempt") == attempt]
 
     def copies(self, item: dict) -> list[dict]:
         """The open items that ask the decision maker the same as this one, itself included."""
@@ -186,21 +242,6 @@ class CommandLineDecisionMaker(_Channel):
             i.update(status="withdrawn", withdrawn_at=now())
         self._write(data)
         self._log(kind="withdrawn", attempt=attempt, numbers=[i["number"] for i in gone])
-
-    def inbox_text(self) -> str:
-        items = self.open_items()
-        if not items:
-            return "Nothing is waiting for your answer or approval."
-        lines = [f"{len(items)} items wait for you:", ""]
-        for i in items:
-            if i["kind"] == "question":
-                lines += [f"[Item {i['number']}] Question ({i.get('context', '')}; Run {i.get('attempt')})",
-                          i["question"], f"Answer: sia answer {i['number']} \"your answer\"", ""]
-            else:
-                lines += [f"[Item {i['number']}] Please approve: {i['what']} (Run {i.get('attempt')})",
-                          i["content"],
-                          f"Approve: sia accept {i['number']} [\"note\"]; reject: sia reject {i['number']} \"reason\"", ""]
-        return "\n".join(lines).rstrip()
 
     def reply(self, number: int, kind: str, text: str, labels: list[str] | None = None) -> str:
         """The decision maker's reply. kind: answer (answer a question), accept / reject (approve / do not approve).
@@ -236,15 +277,36 @@ class CommandLineDecisionMaker(_Channel):
         return f"Item {number} {said}." + "".join(f" Item {n} asked the same, so it gets the same answer." for n in others)
 
 
+def is_number(n) -> bool:
+    """What an item can be called by. A program such as the console reads no larger whole number."""
+    return type(n) is int and 0 <= n < 2 ** 53
+
+
+# The fields that finding, answering and obeying an item go by, and when each one is whole.
+_FIELDS = {
+    "number": lambda i: is_number(i.get("number")),
+    "key": lambda i: isinstance(i.get("key"), str),
+    "kind": lambda i: i.get("kind") in ("question", "approval"),
+    "status": lambda i: i.get("status") in ("open", "answered", "withdrawn"),
+    "answer": lambda i: (i.get("kind"), i.get("status")) != ("question", "answered") or isinstance(i.get("answer"), str),
+    "approved": lambda i: (i.get("kind"), i.get("status")) != ("approval", "answered") or isinstance(i.get("approved"), bool),
+}
+
+
+def wrong_fields(record: dict) -> list[str]:
+    return [name for name, whole in _FIELDS.items() if not whole(record)]
+
+
+def readable(record) -> bool:
+    """A whole record: nothing in it is damaged."""
+    return isinstance(record, dict) and not wrong_fields(record)
+
+
 def _copies(data: dict, item: dict) -> list[dict]:
     """The open items with the same words from the same Run, `item` included. An item answered earlier is not one: a
     Run may ask the same again after a no, and that is a new request."""
     same = ("attempt", "kind", "what", "content", "question")
     return [i for i in data["items"] if i["status"] == "open" and all(i.get(f) == item.get(f) for f in same)]
-
-
-def _headline(item: dict) -> str:
-    return item.get("question") or f"{item.get('what')}: {item.get('content', '')}"
 
 
 DecisionMaker = FakeDecisionMaker | CommandLineDecisionMaker

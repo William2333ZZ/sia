@@ -101,6 +101,7 @@ class PassedReviewThenApproval(Case):
         self.assertIn("the reviewer did not follow it", text)
         self.assertIn("1. 防得住：看了改动的那几行，核对还在。", text)
         self.assertIn("added_by_a_run", text)
+        self.assertRegex(text, r"(?m)^- core_review: passed \(\S+ to \S+\)$")
         # After approval as usual: the checks outside the sandbox, the swap
         fp = a["kernel_line"]["fingerprint"]
         self.assertEqual(self.home.sia("approve-kernel", "a-0001", fp[:12], "read it all").returncode, 0)
@@ -239,6 +240,7 @@ class ReviewerCallNotStarted(unittest.TestCase):
         if refuse == "argv":
             adapter.launch = mock.Mock(side_effect=ConfigError("the skill copy was changed in the middle of this Run"))
         else:  # it relays, and the config in force has no "opencode" section: the gateway cannot be set up
+            adapter.settings = types.SimpleNamespace(section="opencode", model="m")
             adapter.launch = mock.Mock(return_value=launcher.Launch(("true",), relay=True))
         with mock.patch.object(sandbox_run, "run", side_effect=AssertionError("nothing may start")):
             return kernel_flow._ask_reviewer(self.k, self.a, self.cfg, adapter, self.ws, lambda: 60.0)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -23,9 +24,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import cli, config, doctor, github_channel, kernels, launcher
+from kernel import claude_login, cli, config, doctor, github_channel, kernels, launcher
 
 REPO = Path(__file__).resolve().parent.parent
+CURSOR = {"base_url": "https://models.example.com/v1", "key_file": "/nowhere/key", "model": "a-model",
+          "limits": {"per_call": 1, "per_run": 1, "per_day": 1}}  # what `sia cursor-login` adds
 
 
 def tree(root: Path) -> dict[str, bytes]:
@@ -69,7 +72,7 @@ class StandInProxy:
 
 class Case(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")  # a home's path may only be so long (model_login.no_room)
         self.addCleanup(tmp.cleanup)
         self.d = Path(os.path.realpath(tmp.name))
         self.home = self.d / "sia-home"
@@ -91,23 +94,29 @@ class Case(unittest.TestCase):
 
 class Init(Case):
     def test_a_new_home_gets_a_valid_config_and_the_next_commands(self):
-        code, out, _ = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
-        self.assertEqual(code, 0)
-        self.assertEqual(list(tree(self.home)), ["kernel", "kernel/config.json"])
-        config.check(self.home / "kernel" / "config.json")
-        raw = self.raw()
-        self.assertEqual(raw["limits"], {"per_attempt_usd": 5, "per_attempt_minutes": 60})
-        self.assertEqual(raw["network"], {"proxy": None})
-        self.assertEqual(raw["github"], {"kind": "local"})
-        self.assertEqual(raw["agent"], {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]})
-        entry = f"python3 {REPO / 'bin' / 'sia'} --home {self.home}"
-        for line in (f"{entry} doctor", f"1. {entry} claude-login", f"2. {entry} project onboard <your project folder>",
-                     f"3. {entry} serve"):
-            self.assertIn(line, out)
+        for agent, login, argv in (("cursor", "cursor-login", ()),
+                                   ("claude-code", "claude-login", ("--agent", "claude-code", "--usd", "5"))):
+            with self.subTest(agent=agent):
+                shutil.rmtree(self.home, ignore_errors=True)
+                code, out, _ = self.sia("init", str(self.home), "--minutes", "60", *argv)
+                self.assertEqual(code, 0)
+                self.assertEqual(list(tree(self.home)), ["kernel", "kernel/config.json"])
+                raw = self.raw()
+                self.assertEqual(raw["limits"], {"per_attempt_usd": 5, "per_attempt_minutes": 60})
+                self.assertEqual(raw["network"], {"proxy": None})
+                self.assertEqual(raw["github"], {"kind": "local"})
+                self.assertEqual(raw["agent"], {"slots": [{"implementer": agent, "reviewer": agent}]})
+                entry = f"python3 {REPO / 'bin' / 'sia'} --home {self.home}"
+                for line in (f"1. {entry} {login}", f"2. {entry} doctor", f"3. {entry} project onboard <your project folder>",
+                             f"4. {entry} serve"):
+                    self.assertIn(line, out)
+                if agent == "cursor":
+                    self.rewrite(cursor=CURSOR)
+                config.check(self.home / "kernel" / "config.json")
 
     def test_a_new_home_starts_on_the_most_careful_settings(self):
         from kernel import desks, kernel_gate, keeper, limits, picking, triage
-        self.assertEqual(self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")[0], 0)
+        self.assertEqual(self.sia("init", str(self.home), "--minutes", "60")[0], 0)
         raw = self.raw()
         self.assertIs(limits.load(self.home / "kernel" / "config.json").merge_projects, False)
         self.assertEqual(keeper.settings(raw), (keeper.Settings(mode="off", orders="off"), ""))
@@ -118,7 +127,7 @@ class Init(Case):
         self.assertFalse(desks._declared_public(SimpleNamespace(config=SimpleNamespace(raw=lambda: raw))))
 
     def test_a_proxy_is_checked_and_written(self):
-        code, _, err = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60", "--proxy", "socks5://x:1")
+        code, _, err = self.sia("init", str(self.home), "--minutes", "60", "--proxy", "socks5://x:1")
         self.assertEqual(code, 2)
         self.assertIn("--proxy", err)
         self.assertFalse(self.home.exists())
@@ -126,12 +135,12 @@ class Init(Case):
                               "--proxy", "http://127.0.0.1:7890")
         self.assertEqual(code, 0)
         self.assertEqual(self.raw()["network"], {"proxy": "http://127.0.0.1:7890"})
-        self.assertEqual(self.raw()["limits"]["per_attempt_usd"], 2.5)
+        self.assertEqual(self.raw()["limits"], {"per_attempt_usd": 2.5, "per_attempt_minutes": 30})
 
     def test_a_home_with_a_kernel_is_left_alone(self):
         (self.home / "kernel").mkdir(parents=True)
         (self.home / "kernel" / "config.json").write_text("{}")
-        code, out, err = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
+        code, out, err = self.sia("init", str(self.home), "--minutes", "60")
         self.assertEqual((code, out), (2, ""))
         self.assertIn("nothing was written", err)
         self.assertEqual((self.home / "kernel" / "config.json").read_text(), "{}")
@@ -139,7 +148,7 @@ class Init(Case):
     def test_no_home_is_made_inside_a_git_repository(self):
         subprocess.run(["git", "init", "-q", str(self.d / "app")], check=True)
         for home in (self.d / "app", self.d / "app" / ".sia" / "home"):
-            code, _, err = self.sia("init", str(home), "--usd", "5", "--minutes", "60")
+            code, _, err = self.sia("init", str(home), "--minutes", "60")
             self.assertEqual(code, 2)
             self.assertIn(f"inside the git repository {self.d / 'app'}", err)
         self.assertEqual([x.name for x in (self.d / "app").iterdir()], [".git"])
@@ -151,22 +160,26 @@ class Init(Case):
             with self.subTest(rules=rules):
                 (self.d / ".gitignore").write_text(rules)
                 home = self.d / "a b" / "sia-home"
-                self.assertEqual(self.sia("init", str(home), "--usd", "5", "--minutes", "60")[0], 0 if whole else 2)
+                self.assertEqual(self.sia("init", str(home), "--minutes", "60")[0], 0 if whole else 2)
                 self.assertEqual(home.exists(), whole)
                 shutil.rmtree(home.parent, ignore_errors=True)
 
     def test_a_kernel_folder_without_a_config_is_said_to_need_one(self):
         (self.home / "kernel" / "records").mkdir(parents=True)
-        code, _, err = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
+        code, _, err = self.sia("init", str(self.home), "--minutes", "60")
         self.assertEqual(code, 2)
         self.assertIn("If it was a home, put that file back", err)
 
     def test_the_caps_are_the_persons_own(self):
-        for argv in (["--usd", "5"], ["--minutes", "60"], ["--usd", "0", "--minutes", "60"],
-                     ["--usd", "nan", "--minutes", "60"]):
-            with self.subTest(argv=argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+        for argv, why in ((["--usd", "5"], "--minutes"), (["--minutes", "0"], "must be more than 0"),
+                          (["--minutes", "nan"], "must be more than 0"), (["--minutes", "lots"], "'lots' is not a number")):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
                 cli.main(["init", str(self.home), *argv])
+            self.assertIn(why, err.getvalue())
             self.assertFalse(self.home.exists())
+        code, _, err = self.sia("init", str(self.home), "--minutes", "60", "--agent", "claude-code")
+        self.assertEqual((code, self.home.exists()), (2, False))
+        self.assertIn("add --usd N", err)
 
     def test_with_home_first_it_says_the_form(self):
         code, out, _ = self.sia("--home", str(self.home), "init")
@@ -186,10 +199,36 @@ class PrintedCommands(Case):
             self.assertEqual(shlex.split(doctor.sia(self.home, "start"))[1:],
                              [str(clone / "bin" / "sia"), "--home", str(self.home), "start"])
 
+    def test_they_say_sia_only_where_that_word_starts_this_very_sia_with_this_python(self):
+        path = self.d / "bin"
+        path.mkdir()
+        python, command, other = path / "python3", path / "sia", self.d / "other"
+        python.symlink_to(sys.executable)
+        command.symlink_to(kernels.entry())
+        other.write_text("#!/bin/sh\n")
+        other.chmod(0o755)
+
+        def says() -> list[str]:
+            with mock.patch.dict(os.environ, PATH=str(path)):
+                return shlex.split(doctor.sia(self.home, "start"))
+        rest = ["--home", str(self.home), "start"]
+        self.assertEqual(says(), ["sia", *rest])
+        python.unlink()
+        python.symlink_to(other)
+        self.assertEqual(says(), [sys.executable, str(kernels.entry()), *rest], "`sia` would start with another Python")
+        python.unlink()
+        python.symlink_to(sys.executable)
+        command.unlink()
+        command.symlink_to(other)
+        self.assertEqual(says(), ["python3", str(kernels.entry()), *rest], "`sia` is another program")
+        command.unlink()
+        self.assertEqual(says(), ["python3", str(kernels.entry()), *rest])
+
 
 class Doctor(Case):
     def make(self, **changes) -> None:
-        self.assertEqual(self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")[0], 0)
+        """A home of Claude Code's, whose login check a test can stand in for; the other agent's is tests/test_model_login."""
+        self.assertEqual(self.sia("init", str(self.home), "--agent", "claude-code", "--usd", "5", "--minutes", "60")[0], 0)
         self.rewrite(**changes)
 
     def doctor(self) -> tuple[int, str]:
@@ -218,6 +257,16 @@ class Doctor(Case):
                      "is complete", "GB free", "Nothing required is missing."):
             self.assertIn(line, out)
 
+    def test_the_room_it_asks_for_is_what_a_run_of_the_homes_programs_takes(self):
+        self.make()
+        for program, free, says in (("fake", 3, "ok  "), ("fake", 1, "FAIL"), ("cursor", 1, "FAIL"), ("cursor", 5, "note"), ("cursor", 7, "ok  ")):
+            self.rewrite(agent={"slots": [{"implementer": program, "reviewer": program}]})
+            with self.subTest(program=program, free=free), \
+                    mock.patch.object(shutil, "disk_usage", lambda path, gb=free: SimpleNamespace(free=gb << 30)):
+                _, out = self.doctor()
+                self.assertIn(f"  {says}  {free}.0 GB free where the home is", out)
+                self.assertEqual("Free at least 6 GB" in out, program == "cursor" and free < 6, out)
+
     def test_a_kernel_line_setting_that_turns_the_line_off_is_said_by_doctor_and_status(self):
         self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]},
                   kernel_line={"enabled": True, "scope": "all", "approver": "checks"})
@@ -227,14 +276,14 @@ class Doctor(Case):
         self.assertEqual(out.count(why), 1, out)
         self.assertIn(f"note  {why}", out)
         self.assertIn("the Kernel Line is off for now", out)
-        code, out, _ = self.sia("--home", str(self.home), "status")
+        code, out, _ = self.sia("--home", str(self.home), "status", "--all")
         self.assertEqual(out.count(why), 1, out)
 
     def test_no_config_is_named_with_the_command_that_makes_one(self):
         code, out = self.doctor()
         self.assertEqual(code, 1)
         self.assertIn(f"FAIL  no Kernel config at {self.home / 'kernel' / 'config.json'}", out)
-        self.assertIn(f"init {self.home} --usd 5 --minutes 60", out)
+        self.assertIn(f"init {self.home} --minutes 60\n", out)
         self.assertFalse(self.home.exists())
 
     def test_a_config_without_the_network_line_and_a_proxy_that_does_not_answer(self):
@@ -274,7 +323,8 @@ class Doctor(Case):
         def login(k, program, root=None):
             asked.append(program)
             return ""
-        self.make()
+        self.make(linux={"experimental": ["claude-code"]})  # there it also works only with a token of SIA's own
+        claude_login.save_token(self.home / "kernel", b"sk-ant-oat01-" + b"made-up-" * 5)
         raw = self.raw()
         del raw["network"]
         (self.home / "kernel" / "config.json").write_text(json.dumps(raw))
@@ -298,7 +348,7 @@ class Doctor(Case):
         env = {k: v for k, v in os.environ.items() if k not in doctor.SHELL_PROXY}
         env.update(ALL_PROXY="socks5://someone:hunter2@127.0.0.1:7891", https_proxy="http://127.0.0.1:7890")
         with mock.patch.dict(os.environ, env, clear=True):
-            code, out, _ = self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
+            code, out, _ = self.sia("init", str(self.home), "--minutes", "60")
             self.assertEqual(code, 0)
             self.assertIn("Your shell sets ALL_PROXY, https_proxy, which SIA does not use: this config connects "
                           "directly.", out)
@@ -334,14 +384,16 @@ class OnAStrangersMachine(Case):
         empty.mkdir()
         env = {"HOME": str(empty), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"}
         sia = [sys.executable, str(REPO / "bin" / "sia")]
-        p = subprocess.run([*sia, "init", str(self.home), "--usd", "5", "--minutes", "60"], env=env,
+        p = subprocess.run([*sia, "init", str(self.home), "--minutes", "60"], env=env,
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         p = subprocess.run([*sia, "--home", str(self.home), "doctor"], env=env, capture_output=True, text=True,
                            timeout=120)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertIn(f"Claude Code is not installed (looked in {empty}/.local/bin/claude, PATH (/usr/bin:/bin))",
-                      p.stdout)
+        self.assertIn(f"Cursor is not installed (looked in {empty}/.local/bin/agent-host, {empty}/.local/bin/cursor-agent, "
+                      "PATH (/usr/bin:/bin))", p.stdout)
+        self.assertRegex(p.stdout, "Cursor, which this home's agents are, has no model to work with yet\n        fix: Say which: "
+                                   f".*{re.escape(f'--home {self.home} cursor-login')}\n")
         self.assertNotIn("Traceback", p.stdout + p.stderr)
 
 

@@ -129,10 +129,13 @@ class Checklist(unittest.TestCase):
     GENERIC = {"kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py",
                "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py",
                "kernel/cli.py", "kernel/__main__.py", "kernel/__init__.py", "bin/", ".github/",
-               "kernel/resuming.py"}
+               "kernel/resuming.py",
+               # of the credentials and guard kinds, which this test did not read before 2026-12-25
+               "kernel/claude_login.py", "kernel/login_check.py", "kernel/onboard.py", "kernel/service.py", "guard/"}
 
     def test_a_new_core_file_has_its_own_checklist_entry(self):
-        generic = {r for r in kernel_line.CORE_GATE if core_review.entry(r) is core_review.DEFAULT}
+        listed = (*kernel_line.CORE_GATE, *kernel_line.CORE_CREDENTIALS, *kernel_line.CORE_GUARD)
+        generic = {r for r in listed if core_review.entry(r) is core_review.DEFAULT}
         self.assertEqual(generic - self.GENERIC, set(),
                          "these core files need their own entry in core_review.CHECKLIST, with pinned tests")
         self.assertEqual(self.GENERIC - generic, set(), "these now have an entry: remove them from GENERIC")
@@ -420,8 +423,9 @@ class TrustedBase(unittest.TestCase):
         base = reachable(self.ROOTS, self.REPO) | set(self.DYNAMIC)
         kernel = {f.relative_to(self.REPO).as_posix() for f in self.REPO.glob("kernel/*.py")}
         outside = sorted(kernel - base)
-        want = ["kernel/demo.py", "kernel/doctor.py", "kernel/fake_agent.py", "kernel/own_commands.py", "kernel/query.py",
-                "kernel/service.py", "kernel/sia_switch.py", "kernel/start.py"]
+        want = ["kernel/console.py", "kernel/demo.py", "kernel/doctor.py", "kernel/fake_agent.py", "kernel/model_login.py",
+                "kernel/own_commands.py", "kernel/query.py", "kernel/questions.py", "kernel/service.py", "kernel/sia_switch.py",
+                "kernel/start.py", "kernel/status.py"]
         self.assertEqual(outside, want)
         ordinary = sorted(f for f in kernel if RULES.kind_of(f) == "core")
         self.assertEqual(ordinary, ["kernel/own_commands.py"])

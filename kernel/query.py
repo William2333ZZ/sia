@@ -20,8 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass as _dataclass
 from pathlib import Path as _Path
 
-from kernel import (agents as _agents, decision as _decision, limits as _limits, plan_usage as _plan, runs as _runs,
-                    supply as _supply, versions as _versions)
+from kernel import (agents as _agents, decision as _decision, inbox as _inbox, limits as _limits, plan_usage as _plan,
+                    runs as _runs, supply as _supply, versions as _versions)
 from kernel.records import ROLE_PLAIN as _ROLE, STATUS_PLAIN as _STATUS, brief as _brief, phase_plain as _phase
 
 
@@ -82,7 +82,7 @@ class QuestionInfo:
     number: int     # the decision maker's inbox item number (`sia answer <number>` uses it)
     run: str        # the Run that asked
     kind: str       # question (answer it) or approval (approve it)
-    text: str       # the question or what to approve (at most 300 characters)
+    text: str       # the question, or the approval's title in `sia inbox` (at most 300 characters)
     asked_at: str
 
 
@@ -138,9 +138,11 @@ def progress(home) -> Progress:
     if state.is_dir():
         for f in sorted(state.glob("a-*.json")):
             try:
-                attempts.append(_json.loads(f.read_text()))
+                a = _json.loads(f.read_text())
             except (OSError, ValueError):
                 continue
+            if isinstance(a, dict) and isinstance(a.get("number"), int):  # a damaged record holds up none of the others
+                attempts.append(a)
     attempts.sort(key=lambda a: a["number"])
 
     started, ended, calling = {}, {}, {}
@@ -161,18 +163,23 @@ def progress(home) -> Progress:
             elif kind in ("call_finished", "attempt_paused", "attempt_ended"):
                 calling.pop(aid, None)
 
-    runs = []
+    runs, read = [], []
     for a in attempts:
-        item = a.get("item") or {}
-        running = _runs.is_running(a)
-        runs.append(RunInfo(
-            a["number"], a["id"], item.get("number"), _brief(str(a.get("request", "")), 200), a["status"],
-            _STATUS.get(a["status"], a["status"]), _phase(a) if not _runs.is_finished(a)
-            else _STATUS.get(a["status"], a["status"]),
-            _ROLE.get(calling.get(a["id"], ""), "") if running else "", a.get("slot"),
-            tuple(sorted((a.get("programs") or {}).items())), started.get(a["id"], ""),
-            "" if running or _runs.is_pending(a) else ended.get(a["id"], ""),
-            f"{a['order']['desk']}#{a['order']['number']}" if a.get("order") else ""))
+        try:
+            item = a.get("item") or {}
+            running = _runs.is_running(a)
+            runs.append(RunInfo(
+                a["number"], a["id"], item.get("number"), _brief(str(a.get("request", "")), 200), a["status"],
+                _STATUS.get(a["status"], a["status"]), _phase(a) if not _runs.is_finished(a)
+                else _STATUS.get(a["status"], a["status"]),
+                _ROLE.get(calling.get(a["id"], ""), "") if running else "", a.get("slot"),
+                tuple(sorted((a.get("programs") or {}).items())), started.get(a["id"], ""),
+                "" if running or _runs.is_pending(a) else ended.get(a["id"], ""),
+                f"{a['order']['desk']}#{a['order']['number']}" if a.get("order") else ""))
+        except (AttributeError, KeyError, TypeError):
+            continue
+        read.append(a)
+    attempts = read
 
     try:
         raw = _json.loads((kernel_dir / "config.json").read_text())
@@ -180,13 +187,10 @@ def progress(home) -> Progress:
         raw = {}
     raw = raw if isinstance(raw, dict) else {}
     try:
-        open_items = _decision.from_config(raw, kernel_dir).open_items()
+        waiting = _decision.from_config(raw, kernel_dir).waiting()
     except Exception:  # no decision maker channel configured: no inbox items
-        open_items = []
-    questions = tuple(QuestionInfo(int(i["number"]), str(i.get("attempt", "")), str(i.get("kind", "")),
-                                   _brief(str(i.get("question") or f"{i.get('what', '')}: {i.get('content', '')}"), 300),
-                                   str(i.get("asked_at", "")))
-                      for i in open_items)
+        waiting = []
+    questions = tuple(QuestionInfo(*_inbox.in_a_list(i)) for i in waiting)
 
     capacity = raw.get("parallel_attempts", 1)
     capacity = capacity if isinstance(capacity, int) and not isinstance(capacity, bool) and capacity >= 1 else 1

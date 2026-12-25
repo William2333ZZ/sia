@@ -70,7 +70,7 @@ class Case(GatesCase):
         return [(e["cause"], e.get("count")) for e in self.home.events("self_resumed")]
 
     def status(self) -> str:
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         return r.stdout
 
@@ -105,7 +105,7 @@ class Crash(Case):
 
     def test_resumes_are_spaced_out_capped_per_run_and_then_handed_to_a_person_once(self):
         self.interrupted("crash")
-        self.home.sia("status")  # records the stop
+        self.home.sia("status", "--all")  # records the stop
         # It was carried on automatically a moment ago and died again: the next one waits a while.
         self.record(self_resumed=[{"at": time.time(), "cause": "crash"}])
         self.serve(expect=3)
@@ -493,6 +493,7 @@ class Decide(unittest.TestCase):
             (run(stop_kind="seat"), {}, ("later", "seat")),
             (run(stop_kind="login"), {"can_start": False}, ("later", "login")),
             (run(stop_kind="plan", plan_wait={"until": 0}), {"person": frozenset({"a-0001"})}, ("later", "plan")),
+            (run(stop_kind="person"), {"requested": frozenset({"a-0001"})}, ("later", "seat")),
             (run(stop_kind="crash"), {}, ("now", "crash")),
             (run(stop_kind="service", reason=STOPPED_REASON), {}, ("now", "service")),
             (run(stop_kind="model"), {}, ("now", "model")),
@@ -509,6 +510,8 @@ class Decide(unittest.TestCase):
             (run(stop_kind="model", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})}, ("later", "model")),
             (run(stop_kind="model", programs={"implementer": "codex"}),
              {"closed": frozenset({"codex"}), "failing": frozenset({"codex"})}, ("now", "model")),  # its success opens that gate
+            (run(stop_kind="model_gone", programs={"implementer": "codex"}),
+             {"closed": frozenset({"codex"}), "failing": frozenset({"codex"})}, ("now", "model_gone")),  # the setup changed
             (run(stop_kind="crash"), {"halted": True}, ("later", "crash")),  # nothing while the guard's mark is there
         ]
         for a, now, want in rows:
@@ -529,6 +532,8 @@ class Decide(unittest.TestCase):
             (run(reason="SIA 的内核进程意外退出"), {}, ("person", "other")),  # stopped before stops were marked
             (run(reason="这次改动碰了核心文件，要由另一家程序来做核心复审"), {}, ("person", "other")),
             (run(stop_kind="crash"), {"settings": Settings(enabled=False)}, ("person", "crash")),
+            (run(stop_kind="model_gone", gone_model={"model": "m", "fix": "Name another"}), {"gone": frozenset({"a-0001"})},
+             ("person", "model_gone")),  # the config still asks for that model: no timer brings it back
             (run(status="running"), {}, ("person", "other")),
         ]
         for a, now, want in rows:
@@ -572,7 +577,7 @@ class EventLog(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="sia-resume-"))
         self.log = self.dir / "events.jsonl"
-        self.history = resuming.History(SimpleNamespace(record=SimpleNamespace(events_file=self.log)))
+        self.history = resuming.History(self.log)
 
     def tearDown(self) -> None:
         import shutil

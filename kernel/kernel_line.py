@@ -103,6 +103,7 @@ FROZEN = (
     "kernel/review_copy.py",  # the workspace baseline and the review copy: what the reviewer reads is what is stored
     "kernel/order_ops.py",  # orchestrator ops that write Orders, and approve_and_lock
     "kernel/order_queue.py",  # which Order is next, settling it
+    "kernel/order_moves.py",  # what the person does with one Order: it stops its Run, and closes and reopens it
     "kernel/dispatch.py",  # the serial serve loop and what both serve loops decide alike
     "kernel/ops.py",  # the orchestrator-op registry
     "kernel/desks.py",
@@ -129,6 +130,7 @@ FROZEN = (
     "kernel/keeper_policy.md",
     # Version swap and rollback
     "kernel/versions.py",
+    "kernel/seed.json",  # which version a new home starts from; in WAY_BACK too, so only a person's `bin/seed take` changes it (ADR-0045)
     "kernel/version_flow.py",
     "kernel/candidate_checks.py",
     "kernel/self_check.py",
@@ -141,6 +143,7 @@ FROZEN = (
     # Credentials, GitHub and publishing
     "kernel/claude_login.py",
     "kernel/login_check.py",
+    "kernel/model_login.py",  # the model, address and key of a program that works through the Kernel's gateway
     "kernel/github_channel.py",
     "kernel/publish.py",
     "kernel/projects.py",  # registering outside projects and the check before dispatch (ADR-0025); push, PR and merge are in the next two files
@@ -150,18 +153,25 @@ FROZEN = (
     "kernel/onboard.py",  # connecting a project: create labels, push the starting point to the local repo, update the registry
     # The decision maker's channel, entry points, delivery records, file locks
     "kernel/decision.py",
+    "kernel/inbox.py",  # what a person reads before they decide
+    "kernel/status.py",  # what a person reads to know how SIA stands
     "kernel/triage.py",
     "kernel/cli.py",
     "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
     "kernel/demo.py",  # sia demo: a throwaway home with the scripted agent
     "kernel/start.py",  # sia start: setting up a person's own project, with the commands above
+    "kernel/questions.py",  # what those ask a person with, secrets included
+    "kernel/console.py",  # sia open: names the downloaded program that runs as the person (ADR-0044)
     "kernel/__main__.py",
     "kernel/__init__.py",
     "kernel/records.py",
     "kernel/filelock.py",
     "bin/",
+    "install.sh",  # runs as the person, before any Kernel does: in WAY_BACK too, like bin/
+    ".gitattributes", "kernel/archived/",  # what is in an installed SIA, and which commit it is (kernels.archived): the same
     # The decision maker's decision log
     "docs/adr/",
+    "docs/assets/",  # the README's pictures: also in WAY_BACK, so no scope reaches them
 )
 
 # Three kinds split out of the core list (the user decided on 2026-12-10: all go in the core tier). Each still needs
@@ -175,20 +185,23 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 64 of the 71 .py files under kernel/ are in the base (including the 9 credentials files below). The only
+# Size now: 66 of the 78 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
-# doctor.py, demo.py and start.py (only kernel/cli.py reaches them; listed with the gate, as the entry is).
+# doctor.py, demo.py, start.py, questions.py, status.py and model_login.py (only kernel/cli.py reaches them; listed with
+# the gate, as the entry is, and model_login.py with the credentials).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
-    "kernel/__init__.py", "bin/", ".github/",
+    "kernel/__init__.py", "bin/", "install.sh", ".gitattributes", "kernel/archived/", ".github/",
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
-    "kernel/demo.py", "kernel/start.py",  # sia demo and sia start: the same
+    "kernel/demo.py", "kernel/start.py", "kernel/questions.py",  # sia demo, sia start and its questions: the same
+    "kernel/status.py",  # sia status: the same
+    "kernel/console.py",  # sia open: runs a downloaded program outside every sandbox
     # Reached through imports:
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
-    "kernel/gates.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
+    "kernel/gates.py", "kernel/inbox.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
     "kernel/merge.py", "kernel/order_drafts.py", "kernel/parallel.py", "kernel/picking.py", "kernel/plan_usage.py",
     "kernel/project_queues.py", "kernel/records.py", "kernel/resuming.py", "kernel/runs.py", "kernel/seats.py",
     "kernel/self_check.py", "kernel/supervisor.py", "kernel/triage.py", "kernel/version_flow.py", "kernel/versions.py",
@@ -197,19 +210,21 @@ CORE_GATE = (
     "kernel/supply.py",  # the agent programs: agents, records and plan_usage import it
     "kernel/egress.py",  # the Linux sandbox's way out: launcher imports it
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
+    "kernel/order_moves.py",
     "kernel/dispatch.py",  # the serial serve loop and the decisions both serve loops share
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with
     "kernel/landing.py",  # the outcomes and the settling the three lines share
     "kernel/kernel_gate.py", "kernel/kernel_box.py", "kernel/kernel_checks.py", "kernel/kernel_pr.py",  # the Kernel Line
     "kernel/line_packages.py",  # the Line package store, split out of projects
+    "kernel/seed.json",  # not code: the list of the seed's files that ownership.py reads
     # Not imported, but the gate relies on it: the roundtrip check that runs as a subprocess after approval
     "kernel/roundtrip_check.py",
 )
 # The credentials kind: files that touch logins and tokens, and that push and merge with a token. They are all in the
 # gate's base too (reached through imports).
 CORE_CREDENTIALS = (
-    "kernel/claude_login.py", "kernel/login_check.py", "kernel/github_channel.py",
+    "kernel/claude_login.py", "kernel/login_check.py", "kernel/model_login.py", "kernel/github_channel.py",
     "kernel/publish.py", "kernel/projects.py", "kernel/onboard.py",
     "kernel/project_tree.py", "kernel/project_flow.py",  # split out of projects: they push and merge with the token
     "kernel/launcher.py",  # holds the token pipe and links and saves back the programs' logins (ADR-0017 addenda)
@@ -224,15 +239,22 @@ KIND_PLAIN = {"gate": "gate", "credentials": "credentials", "guard": "guard", "c
 # The guard and its install, the Kernel store and rollback (the last known good copy), the roundtrip check before a
 # swap, each Run's limits, reading login credentials, the entry scripts.
 # Also the always-on service: a candidate must not make it ignore the emergency stop (ADR-0031).
+# And `sia open`, which is no way back but names the downloaded program that runs as the person, outside every sandbox
+# and out of the guard's reach: no rollback undoes what it did (ADR-0044). Nor is the seed's list: it says what every
+# new home starts from, and only a release takes a new one (ADR-0045).
+# And the README's pictures: a diff shows none of what is in them, so nobody could judge a new one here.
 # The emergency stop's code is spread over supervisor.py and parallel.py. It cannot be split into its own file, so it
 # cannot be listed here (ADR-0023 says so).
 WAY_BACK = (
     "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
-    "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "bin/", ".github/",
+    "kernel/claude_login.py", "kernel/login_check.py", "kernel/model_login.py", "kernel/questions.py", "kernel/service.py",
+    "kernel/console.py", "bin/", ".github/",
+    "kernel/seed.json", "docs/assets/", "install.sh", ".gitattributes", "kernel/archived/",
 )
 WAY_BACK_WHY = ("this is left for the decision maker to change: it is the way back when something goes wrong (guard, "
-                "rollback, the roundtrip check before a swap, limits, login, entry points). SIA may change and swap in "
-                "every other Kernel file by itself. If one of these breaks there is no way back, so not through the Kernel Line")
+                "rollback, the roundtrip check before a swap, limits, login, entry points), it runs a downloaded program "
+                "as the person (sia open), it says what a new home starts from, or it is a picture, which a diff cannot "
+                "show. SIA may change and swap in every other Kernel file by itself. If one of these breaks there is no way back, so not through the Kernel Line")
 
 # Existing files must stay byte for byte the same (compared by fingerprint) and must not be deleted: all existing tests
 # and fixtures, and the fakes the tests use.
@@ -324,11 +346,12 @@ class Rules:
 def _match(pattern: str, rel: str) -> bool:
     """Whether rel matches pattern. One ending in / is a directory. In one with *, * stands for one run of letters,
     digits and underscores (at least one, never crossing a directory).
-    Anything else must be equal. So tests/test_*.py only takes tests/test_[A-Za-z0-9_]+\\.py: no newline, backtick or space fits in the name."""
+    .gitattributes is that name in every folder: git reads them all. Anything else must be equal.
+    So tests/test_*.py only takes tests/test_[A-Za-z0-9_]+\\.py: no newline, backtick or space fits in the name."""
     if pattern.endswith("/"):
         return rel.startswith(pattern) or rel + "/" == pattern
     if "*" not in pattern:
-        return rel == pattern
+        return rel == pattern or (pattern == ".gitattributes" and rel.endswith("/.gitattributes"))
     return re.fullmatch("[A-Za-z0-9_]+".join(re.escape(part) for part in pattern.split("*")), rel) is not None
 
 
@@ -1349,7 +1372,7 @@ def verdict(rel: str, in_base: bool, rules: Rules, core: bool = False, scope_all
                     "so it cannot change through the Kernel Line now")
         if not in_base:
             return "no new file may be created where the core list governs (the core tier only allows changing existing core files)"
-        return ""
+        return WAY_BACK_WHY if matches_any(rules.way_back, rel) else ""
     if kind:
         return ("in the core list: the core tier is off, so it cannot change through the Kernel Line now (the core tier needs one more independent review; "
                 "turning it on widens permissions, and a person does it in the Kernel config with kernel_line.core_tier, see ADR-0023)")
@@ -1449,15 +1472,18 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = F
     return problems
 
 
+# Letters, marks and signs by category, yet drawn as nothing: the grapheme joiner, Hangul fillers, two Khmer vowels, variation selectors, the Braille blank.
+_NO_INK = re.compile("[\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u2800\\u3164\\ufe00-\\ufe0f\\uffa0\\U000e0100-\\U000e01ef]")
+
+
 def _unseen(c: str) -> bool:
     """Characters a person cannot see or tell apart, or that change display order: control characters, format characters (zero width, direction, BOM),
-    line separators, and spaces other than the plain space. Newline and tab do not count."""
-    return c not in "\n\t " and unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp", "Cs", "Co", "Cn")
+    line separators, spaces other than the plain space, and those drawn as nothing. Newline and tab do not count."""
+    return c not in "\n\t " and (unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp", "Cs", "Co", "Cn") or bool(_NO_INK.match(c)))
 
 
-def clean(text: str, tabs_and_newlines: bool = True) -> str:
-    """Text an instance wrote passes here before it goes where a person reads it (summary, PR, refusal reason). Invisible characters are not dropped but written
-    in a visible form (\\x1b, \\u202e, \\r). & and < are escaped (so HTML and comment markers do nothing). Newlines and tabs may stay."""
+def visible(text: str) -> str:
+    """The text with its invisible characters not dropped but written in a visible form (\\x1b, \\u202e, \\r). Newlines and tabs stay."""
     out = []
     for c in str(text):
         if c == "\r":
@@ -1466,7 +1492,13 @@ def clean(text: str, tabs_and_newlines: bool = True) -> str:
             out.append(f"\\x{ord(c):02x}" if ord(c) < 256 else f"\\u{ord(c):04x}" if ord(c) < 65536 else f"\\U{ord(c):08x}")
         else:
             out.append(c)
-    text = "".join(out)
+    return "".join(out)
+
+
+def clean(text: str, tabs_and_newlines: bool = True) -> str:
+    """Text an instance wrote passes here before it goes where a person reads it (summary, PR, refusal reason). Invisible characters are written in a
+    visible form (visible). & and < are escaped (so HTML and comment markers do nothing). Newlines and tabs may stay."""
+    text = visible(text)
     if not tabs_and_newlines:
         text = " ".join(text.split())
     return text.replace("&", "&amp;").replace("<", "&lt;")

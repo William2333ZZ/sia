@@ -12,10 +12,12 @@ their instance from `new_instance` and book their cost and call record on the Ru
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import http.client
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -80,7 +82,27 @@ def new_instance(k, a: dict, role: str, program: str | None = None, workspace: P
         launcher.prepare_state(inst, (k.kernel_dir,))
         return inst
     state.mkdir(parents=True, exist_ok=True)
+    a.setdefault("state_programs", {})[state.name] = program  # whose conversation the folder holds, for clean_ended
     return dataclasses.replace(inst, program=program, login_dir=k.login_dir(program))
+
+
+def clean_ended(k, a: dict) -> None:
+    """A Run that has ended resumes no session. So each of its state folders under run/<Run>/ keeps its agent's
+    conversation (agents.SESSIONS) and loses the rest, which a call makes anew: program copies, caches, temp files, the
+    Workflow's code. A folder whose program the Run does not name (no agent ran in it, or an older Kernel made it)
+    keeps its whole home. The Run has its result by now: what stayed is recorded, and nothing is raised."""
+    run_dir, stayed = k.home / "run" / a["id"], []
+    try:
+        if not re.fullmatch(r"a-[0-9]+", a["id"]) or run_dir.is_symlink():  # ".." or a link would clear another folder
+            raise ValueError(f"{run_dir} is not a Run's own folder")
+        for state in sorted(p for p in run_dir.glob("*") if p.is_dir()):
+            keep = agents.SESSIONS.get(a.get("state_programs", {}).get(state.name), ".")
+            stayed += [f"{state.name}: {why}" for why in launcher.clear_ended(state, keep)]
+    except Exception as e:  # noqa: BLE001 -- whatever an agent left there must not change the Run or stop the dispatcher
+        stayed.append(repr(e))
+    if stayed:
+        with contextlib.suppress(Exception):
+            k.record.event("state_not_cleaned", a["id"], count=len(stayed), stayed=[brief(x) for x in stayed[:20]])
 
 
 def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
@@ -128,13 +150,14 @@ def with_paths(prompt: str, inst: launcher.Instance) -> str:
     return prompt.replace(PSTACK, str(agents.pstack_dir(inst)))
 
 
-def closed_guide(k, inst: launcher.Instance, launch: launcher.Launch) -> str:
+def closed_guide(k, inst: launcher.Instance, launch: launcher.Launch, program: str) -> str:
     """Why the pstack guide this agent is told to read could not be read in its sandbox, or "" when it was, or it is
-    told none. Checked before every call: agents carried on without the guide and only their own words said so."""
+    told none. program: the one that really runs (Adapter.name), which may be a fake of inst.program. Checked before
+    every call: agents carried on without the guide and only their own words said so."""
     guides = agents.pstack_dir(inst) / "skills/poteto-mode"
     if not any(str(guides) in text for text in (*launch.argv, launch.stdin or "")):
         return ""
-    return launcher.unreadable(inst, launch, guides / "worker.md", (k.kernel_dir,))
+    return launcher.unreadable(inst, launch, guides / "worker.md", (k.kernel_dir,), program)
 
 
 def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: str, budget: Decimal,
@@ -150,8 +173,9 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
-    (outcome.stop), which is not the work's fault. A model service that was not there is such a stop too, and ends as
-    error (agents.Unavailable): ask outcome.stop, not the ending, whether to pause. A Kernel ending always stands: a
+    (outcome.stop), which is not the work's fault. A model service that was not there is such a stop too, and so is one
+    that does not have the model; both end as error (agents.Unavailable, agents.Gone): ask outcome.stop, not the ending,
+    whether to pause. A Kernel ending always stands: a
     stop the program reports on a call the Kernel ended is dropped. The program's plan reading after the call is saved
     (#38), with the one before it in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError
     when the model gateway could not be set up."""
@@ -161,10 +185,11 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
         raise NotStarted(str(e)) from e
     launch = dataclasses.replace(launch, agent=True, stdin=launch.stdin and with_paths(launch.stdin, inst))
     launcher.prepare_state(inst, (k.kernel_dir,), launch)
-    if closed := closed_guide(k, inst, launch):  # said, not stopped: the agent still has its Order
+    if closed := closed_guide(k, inst, launch, adapter.name):  # said, not stopped: the agent still has its Order
         k.record.event("pstack_unreadable", a["id"], role=inst.role, program=inst.program, why=closed)
     before = plan_usage.latest(k.kernel_dir).get(inst.program)
-    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name) if launch.relay else None
+    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name, inst.role,
+                        agents.asked_for(adapter.settings, inst.role)[0]) if launch.relay else None
     kept: dict = {}
     kind, stdout, code = sandbox_run.run(k, a, inst, launch, launch.stdin, cfg.call_timeout_seconds, time_left, label,
                                          relay=gw, keep=kept)
@@ -175,6 +200,9 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     out = dataclasses.replace(adapter.outcome(inst, stdout, code, kept.get("stderr", "")), pstack_unreadable=closed)
     if gw is not None:  # the call went through the Kernel's model gateway: count what it counted, sub-agents included
         out = dataclasses.replace(out, tokens=dict(gw.tokens))
+        if not out.ok:  # what the service said may be in it
+            out = dataclasses.replace(out, output=agents.service_words(out.output, gw.key),
+                                      error=agents.service_words(out.error, gw.key))
         ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that
         if ended and (kind == "quota" or (kind == "finished" and not out.ok)):
             if not isinstance(ended, agents.Unavailable):
@@ -196,6 +224,10 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     return ("ok" if out.ok else "error") if kind == "finished" else kind, out
 
 
+ANSWER_MAX = 8 * 1024 * 1024  # bytes of one answer to a question of the Kernel's own
+REASONING_MAX = 200_000  # tokens it may cost beyond what was sent and came: all else in such a question is plain text
+
+
 def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         timeout: float) -> tuple[str, agents.CallOutcome]:
     """Put messages to model in one request through program's model gateway: (ending, outcome), as `call` says them.
@@ -206,8 +238,10 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
     no reply at all, with a stop: no work was done that could be at fault. That is what the gateway says (a cap, a refused
     key), else Unavailable: HTTP 429 or 500 and above, no connection, or nothing within timeout seconds.
     It ends as refused, an ending `call` does not have, when the endpoint turned the request down as it is set up: any
-    other status of 300 and above (no such model, no such address, not paid for, not allowed, a redirect, too long)."""
-    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program)
+    other status of 300 and above (no such address, not paid for, not allowed, a redirect, too long), or no such model
+    by any status (agents.Gone)."""
+    gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program, role, model)
+    gw.unseen = REASONING_MAX
     body = json.dumps({"model": model, "messages": messages}).encode()
     came, late, refused = [], [], False
 
@@ -215,8 +249,13 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         gw.serving(1)
         try:
             reply = gw.handle("POST", "/chat/completions", body, gw.upstream)
+            said = bytearray()
             try:
-                came.append((reply.status, b"".join(reply.chunks)))
+                for chunk in reply.chunks:
+                    said += chunk
+                    if len(said) > ANSWER_MAX:
+                        break
+                came.append((reply.status, bytes(said)))
             finally:
                 reply.done()
         except TimeoutError:
@@ -240,15 +279,19 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         out = agents.CallOutcome(False, None, "it did not answer in time", stop=agents.Unavailable())
     elif not came:
         out = agents.CallOutcome(False, None, "the connection was lost inside the model's answer")
+    elif len(came[0][1]) > ANSWER_MAX:
+        out = agents.CallOutcome(False, None, f"its answer is longer than the {ANSWER_MAX >> 20} MB that SIA reads")
     else:
         (code, said), log = came[0], Path(a["log_dir"])
-        said = agents.keyless(gw.key, said)
         log.mkdir(parents=True, exist_ok=True)
         (log / f"001-{role}.out").write_bytes(said)
         out = agents.chat_answer(code, said)
-        if not out.ok and (stop := gw.ended_by() or (agents.Unavailable() if gw.refused else None)):
+        out = out if out.ok else dataclasses.replace(out, error=agents.service_words(out.error, gw.key))
+        stop = gw.ended_by() or (agents.Unavailable() if gw.refused else None)
+        gone = isinstance(stop, agents.Gone)
+        if not out.ok and stop and not gone:
             out = dataclasses.replace(out, stop=stop, output=gw.hit_text or out.output)
-        elif code >= 300:
+        elif code >= 300 or gone:
             refused, out = True, dataclasses.replace(out, fix=f"Check {agents.endpoint_settings(gw.settings.section)}.")
     out = dataclasses.replace(out, model=model, tokens=dict(gw.tokens), output=out.output if out.ok else wiped(out.output))
     return out.stop.ending if out.stop else "refused" if refused else "ok" if out.ok else "error", out

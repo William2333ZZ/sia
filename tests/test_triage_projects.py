@@ -60,11 +60,14 @@ class On(Case):
         self.assertEqual(self.wrong_places({2}), [])
         log = json.dumps([e for e in self.home.decision_log() if e.get("event") == "triage_proposed"])
         self.assertIn("front#2", log)
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertIn("Follow-up Orders of outside projects (front): the triage agent is in on mode; its decisions take "
                       "effect directly", status)
         self.assertIn("[triage 1] front#2 approve", status)
-        self.assertIn("[triage 1] front#2 批准", self.inbox())
+        self.assertIn("[triage 1] front#2 “批准”: ", self.inbox())
+        box = json.loads(self.home.sia("inbox", "--json").stdout)
+        self.assertEqual((box["items"], [(d["number"], d["order"], d["decision"], d["run"]) for d in box["decided"]]),
+                         ([], [(1, "front#2", f"“{rec['proposal']['decision_text']}”", rec["attempt"])]))
         stats = self.home.sia("triage").stdout
         self.assertIn("outside projects' (projects, now in on mode)", stats)
 
@@ -88,7 +91,7 @@ class On(Case):
         [e] = [e for e in self.home.events() if e["event"] == "triage_overruled"]
         self.assertEqual((e["ref"], e.get("issue")), ("front#2", None))
         self.assertNotEqual(self.home.sia("overrule", "front#2", "change again").returncode, 0)
-        self.assertIn("you overruled it", self.home.sia("status").stdout)
+        self.assertIn("you overruled it", self.home.sia("status", "--all").stdout)
         self.assertEqual(n, 1)
 
     def test_overrule_takes_the_approval_back_even_when_the_repository_went_public(self):
@@ -214,7 +217,7 @@ class EditedWhileTriageRuns(TriageCase):
         self.assertNotIn("ready-for-agent", self.home.gh.get_issue(2)["labels"])
         [e] = [e for e in self.home.events() if e["event"] == "order_changed_after_screening"]
         self.assertEqual(e["issue"], 2)
-        self.assertIn("changed after the triage agent read it", self.inbox())
+        self.assertIn("changed after its approval was asked for", self.inbox())
         # Approved by a person who saw the current copy: locked as usual.
         self.assertEqual(self.home.sia("accept", str(self.open_number()), "fine").returncode, 0)
         self.home.sia("serve", "--until-idle", timeout=300)
@@ -249,7 +252,7 @@ class Goal(Case):
         self.follow_up(ON, expect=3, goal="")
         [rec] = self.records()
         self.assertIn("has no goal yet", rec["human_only"])
-        self.assertIn("sia project goal front", self.home.sia("status").stdout)
+        self.assertIn("sia project goal front", self.home.sia("status", "--all").stdout)
 
     def test_the_triage_agent_reads_the_projects_goal_and_not_sias(self):
         self.follow_up(ON)
@@ -275,8 +278,9 @@ class NotOn(Case):
         [rec] = self.records()
         self.assertIsNone(rec.get("final"))
         self.assertEqual(rec["ref"], "front#2")
+        self.assertEqual([i["order"] for i in json.loads(self.home.sia("inbox", "--json").stdout)["items"]], ["front#2"])
         self.assertFalse(self.front_items().get("2", {}).get("approved"))
-        self.assertIn("suggestions only", self.home.sia("status").stdout)
+        self.assertIn("suggestions only", self.home.sia("status", "--all").stdout)
         self.triage(ON, answers())  # switched to on while waiting for a person: this one is still a person's
         self.serve(expect=3)
         self.assertIsNone(self.records()[0].get("final"))
@@ -292,7 +296,7 @@ class NotOn(Case):
         [rec] = self.records()
         self.assertEqual(rec["human_only"], "a matter of the front project: a person always decides")
         self.assertEqual(set(rec) & {"project", "repo", "ref"}, set())
-        self.assertNotIn("Follow-up Orders of outside projects (front)", self.home.sia("status").stdout)
+        self.assertNotIn("Follow-up Orders of outside projects (front)", self.home.sia("status", "--all").stdout)
         self.assertNotIn("outside projects", self.home.sia("triage").stdout)
 
 

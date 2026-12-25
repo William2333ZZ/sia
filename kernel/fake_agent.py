@@ -176,9 +176,9 @@ def choose(behavior, opts):
             raise SystemExit("Fake agent: cannot find the session to resume " + resume)
         answering = bool(sess.pop("pending", None))
     else:
-        # An old seed writes the Chinese Order reference anywhere (the roundtrip check runs it); English is "Order #N"
-        # at a line start.
-        m = re.search(r"工作项 #(\d+)|(?im:^order #(\d+))", opts.get("-p", ""))
+        # An old seed writes the Chinese Order reference anywhere (the roundtrip check runs it). English is "Order #N" at a
+        # line start, or the two sentences of sia/kickoff.py that hand over the work.
+        m = re.search(r"工作项 #(\d+)|(?im:^order #|deliver Order #|against Order #)(\d+)", opts.get("-p", ""))
         sess = {"id": "ses_" + uuid.uuid4().hex[:26] if OPENCODE else str(uuid.uuid4()), "prompts": [],
                 "item": (m.group(1) or m.group(2)) if m else None}
     if not answering:

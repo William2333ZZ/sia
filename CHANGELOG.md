@@ -1,5 +1,96 @@
 # Changelog
 
+On `master` since 0.2.0:
+
+- **Security:** on macOS, a program in the sandbox could open your terminals. While it held one open it could take what
+  you typed there and write on its screen. Now it reaches no terminal at all.
+- **Security:** on macOS, a program in the sandbox could mount a file system over a folder of yours that it may not write.
+  Now it can neither mount nor unmount.
+- **Security:** what a model service says can no longer move your terminal's cursor, and its words are left out when they
+  show a part of your key. The key is now also taken out of an answer that spells it in `\uXXXX` escapes.
+- **Security:** a model service can no longer fill the day's tokens by reporting a count that no request can reach, nor
+  keep SIA reading an answer without an end.
+- A new home's agents are Cursor's, on macOS and Linux. `sia start` asks for the model they work with: a service's base
+  URL, a model's name, an API key and two token limits. It asks the model for one word before it stores anything.
+  `sia cursor-login` does that step alone. For Claude Code, use `sia start --agent claude-code` or
+  `sia init --agent claude-code`. A home you have keeps its agents.
+- `sia doctor` has Cursor and OpenCode answer one word in the sandbox, and tries each model that the config names. Its fix depends
+  on what is at fault: the settings, the service, the day's limit or the program. It had only read Cursor's settings, and
+  had called OpenCode not installed. Where Cursor works it now notes less than 6 GB of free space.
+- `sia init` needs `--usd` only for an agent that reports dollars.
+- Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
+- The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
+  now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
+- `sia open` shows a home in your browser with one command. It downloads SIA console the first time, checks that it is
+  the one this SIA was made for, and runs it on this computer only. The page answers only who has the link it prints,
+  which is new at each start. It needs Node.js 22 or newer.
+- `sia demo` offers to show its result there, and `sia start` names the command.
+- SIA can know which folder on your computer is your own checkout of a project, so that its page lists the git worktrees you
+  made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
+  `sia project onboard ... --folder <folder>`. SIA only shows it. It takes no folder that its agents write, such as the one
+  of a Run, neither here nor as the project you connect.
+- A shallow clone (`git clone --depth 1`) or a partial one (`--filter=blob:none`) can be connected. Before, the first Order in
+  a shallow one stopped with "Cannot fetch branch", and a partial one was not connected. If a project of yours stopped that
+  way, delete SIA's copy of it (`sia project list` shows where it is), connect the folder again and run `sia resume`.
+- An Order that SIA proposes has its whole first sentence as its title. Before, the title stopped after 80 characters, often
+  in the middle of a word.
+- One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
+  SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
+  version, moves a home to the SIA that is installed.
+- The demo and the Linux sandbox's tests passed on a real Ubuntu 22.04 server. Linux stays experimental.
+- A new home starts from version 289 of SIA's own part. Before, it started from the first one. So a project's own Line
+  runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
+  newest version.
+- You can change your mind about one Order: `sia order drop` stops its work and closes it, `sia order hold` takes your yes
+  back and keeps the work, `sia order back` opens a dropped one again, and `sia order first` puts one at the front.
+  `sia pause` starts nothing new until `sia unpause`, and `sia approve --note` adds a note to the text the agents get.
+  See [Change your mind](docs/operator-guide.md#change-your-mind).
+- `sia status` fits on one screen: what waits for you, what is at work, what comes next, what is held up and what to do
+  about it, and the last results, at most 30 lines. `sia status 12` tells about one Order, `sia status a-0012` about one
+  Run. The whole record, which it printed before, is `sia status --all`: change a script that reads it.
+- An Order that is turned down, by you in the inbox or by the keeper or the triage agent, is now closed on GitHub as not
+  planned, no longer as completed.
+- An Order labelled `kernel-line` is refused at once while the Kernel Line is off. Before, an ordinary Run worked on it
+  and could not finish it.
+- While nothing happens, SIA takes next to no processor time, however many Runs a home holds. Before, it read all of them
+  several times a second: with 700 Runs that was more than half of one core, all day.
+- What a station answers counts, whether its program writes it into `.sia/result.json` or gives it as its whole reply. Before,
+  a Run failed at its last step when Cursor only replied, and its finished work was lost.
+- What SIA asks you says which Run asks, what a yes and a no do, and what happens next. It no longer speaks of agents with
+  roles, such as "the picking agent".
+- On macOS, Cursor's file tools work in the sandbox. Before, they refused every write, and Cursor changed each file through
+  its shell.
+- Your home keeps its versions. To move one to the version a release starts from, run
+  `sia switch-sia <tag> --repo .` in your clone. That drops the changes SIA made to its own part in your home;
+  `sia switch-sia --back` returns.
+
+## 0.2.0 (2026-12-22)
+
+See SIA work before you set anything up, then put it on your own project with one command.
+
+New:
+
+- `sia demo` takes a sample Order to a merged change in about 10 seconds, with no account and no model.
+- `sia start <project folder>` is the guided setup: it checks the machine, makes a home, signs in, connects the project
+  and tries its tests. It asks before it changes anything.
+- [SIA console](https://github.com/William2333ZZ/sia-console), a separate page on your own computer, opens on any home.
+  It reads `sia inbox --json`, also new.
+- MiniMax Code and Cursor can fill a seat (macOS only). The keeper can ask a model at your endpoint instead of running
+  Claude Code; it stays off until you name that model.
+
+Fixed:
+
+- An approval covers only the text the inbox showed. An Order that changed since is asked about again, and characters
+  that nobody can see are written out.
+- An answer in the inbox takes effect or is refused at once. Only a person can let a failed Order run again.
+- **Security:** on macOS, a sandbox rule whose own path had a letter outside ASCII, such as é or a Chinese character, did not hold.
+- A failed agent call says its real reason. SIA waits when the model service is down, and names a model that is gone.
+- A Run that dies each time it starts is given up. `sia status` says why SIA is idle.
+- Agents can read the pstack guide that they are told to follow.
+
+To upgrade from 0.1.0: `git fetch --tags`, then `sia switch-kernel v0.2.0 --repo .` in your clone. The config and the
+records keep their format. Linux is still experimental and has not run on a real Linux machine.
+
 ## 0.1.0 (2026-12-14)
 
 The first numbered release: what someone new needs to install SIA, check it and upgrade it.

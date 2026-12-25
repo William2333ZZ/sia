@@ -73,10 +73,10 @@ class Config(unittest.TestCase):
                 self.assertIn('"words" or "agent"', problem)
 
     def test_sia_init_keeps_the_words(self):
-        home = Path(tempfile.mkdtemp()) / "home"
+        home = Path(tempfile.mkdtemp(dir="/tmp")) / "home"  # a home's path may only be so long (model_login.no_room)
         self.addCleanup(shutil.rmtree, home.parent, True)
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(cli.main(["init", str(home), "--usd", "5", "--minutes", "60"]), 0)
+            self.assertEqual(cli.main(["init", str(home), "--minutes", "60"]), 0)
         self.assertEqual(keeper.settings(json.loads((home / "kernel" / "config.json").read_text()))[0].screen, "words")
 
 
@@ -334,15 +334,16 @@ class Serve(OrderMixin, test_picking.Case):
         report = self.sia_ok("keeper", "report")
         self.assertIn("Word screen hits the keeper judged mentions", report)
         self.assertIn("money or accounts", report)
-        self.assertIn("judged mentions today", self.sia_ok("status"))
+        self.assertIn("judged mentions today", self.sia_ok("status", "--all"))
         inbox = self.sia_ok("inbox")
         section = inbox[inbox.index("Orders the keeper approved past word screen hits"):]
-        self.assertIn("close this Order before work starts", section)
-        self.assertIn("`sia stop`", section)
+        self.assertIn("`sia order drop <number>`, also when work on it has started", section)
         self.assertIn("#1 ", section)
-        self.assertIn("money or accounts: \u300c", section)
+        self.assertIn("money or accounts: \u201c", section)
         self.assertNotIn("#2 ", section)
         self.assertNotIn("#4 ", section, "an Order with no hits is not listed")
+        [past] = json.loads(self.sia_ok("inbox", "--json"))["approved_past_screen"]
+        self.assertEqual((past["order"], [h["kind"] for h in past["hits"]]), ("#1", ["money or accounts"] * len(record["screen"])))
         self.assertEqual(self.home.approved() & {2, 3}, set())
         self.assertIn("Screen:", self.kickoff())
 

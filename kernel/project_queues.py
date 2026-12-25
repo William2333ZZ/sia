@@ -21,6 +21,7 @@ from kernel import desks, filelock, order_queue, workflow_host
 from kernel.records import brief
 
 WAIT_SECONDS = 2  # the dispatch loop waits at most this long for a project's queue
+FIRST_SECONDS = 10  # and, once, this much longer for the one where the person put an Order first
 RETRY_SECONDS = 30  # read one that just failed again after this long
 FRESH_SECONDS = 60  # Orders seen count only for this long, then read again
 TELL_AFTER_SECONDS = 60  # tell the decision maker only after trouble lasts this long: GitHub often drops briefly
@@ -113,6 +114,7 @@ class Queues:
         self._looking: dict[str, _Look] = {}
         self._found: dict[str, tuple[float, dict]] = {}
         self._after: dict[str, float] = {}  # ones that just failed: read again only at this moment
+        self._awaited: dict[str, float] = {}  # when the person put the Order first that the loop waited longer for
 
     def refresh(self) -> None:
         """Follow the current registration; reuse desks whose registration did not change."""
@@ -141,26 +143,46 @@ class Queues:
                 new = True
         return new
 
+    def forget(self) -> None:
+        """An Order was approved or moved, so what was found may not be the next one any more."""
+        self._found.clear()
+
     def _start(self, desk: desks.Desk, taken: set[int], want: bool) -> bool:
         if desk.name in self._looking or time.monotonic() < self._after.get(desk.name, 0):
             return False
         self._looking[desk.name] = _Look(desk, taken, want)
         return True
 
-    def next(self, doing: list[dict], seated=None) -> dict | None:
-        """A project's next Order, by project name order. doing: Runs not ended yet; seated(project name): whether it
-        has a free seat now."""
-        mine = [d for d in self.desks.values() if seated is None or seated(d.name)]
+    def next(self, doing: list[dict], seated=None, item: dict | None = None) -> dict | None:
+        """The next Order, given SIA's own next one (item): the one the person put first last, else SIA's, else a
+        project's by name. doing: Runs not ended yet; seated(project name): whether it has a free seat now."""
+        now = order_queue.front(self.k, item)
+        mine = [d for d in self.desks.values() if (seated is None or seated(d.name)) and d.items.latest_first() > now]
         deadline = time.monotonic() + WAIT_SECONDS
         for x in [self._looking[d.name] for d in mine
                   if not self._fresh(d) and self._start(d, desks.on(d, doing), True)]:
             x.thread.join(max(0.0, deadline - time.monotonic()))
+        self._await_first(mine)
         self.collect()
         for d in mine:
-            item = self._found.pop(d.name)[1] if self._fresh(d) else None
-            if item is not None and self._still(d, item, doing):
-                return item
-        return None
+            if self._fresh(d) and not self._still(d, self._found[d.name][1], doing):
+                del self._found[d.name]
+        item = max([item, *(self._found[d.name][1] for d in mine if self._fresh(d))],
+                   key=lambda i: order_queue.front(self.k, i))
+        if item and "desk" in item:
+            del self._found[item["desk"]]
+        return item
+
+    def _await_first(self, mine: list[desks.Desk]) -> None:
+        """Without this a project that answers slowly loses the place at the front to one that answers at once. Only
+        once for each place given, so an Order there that cannot start yet does not slow the others down."""
+        desk = max(mine, key=lambda d: d.items.latest_first(), default=None)
+        since = desk.items.latest_first() if desk else 0.0
+        if since and desk.name in self._looking and self._awaited.get(desk.name) != since:
+            self._awaited[desk.name] = since
+            thread, deadline = self._looking[desk.name].thread, time.monotonic() + FIRST_SECONDS
+            while thread.is_alive() and time.monotonic() < deadline and not self.k.stop_requested():
+                thread.join(0.2)
 
     def _fresh(self, desk: desks.Desk) -> bool:
         return time.monotonic() - self._found.get(desk.name, (-1e9, None))[0] < FRESH_SECONDS

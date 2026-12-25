@@ -1,9 +1,10 @@
 """Why an agent call failed, and what the Kernel does about it.
 
 The causes are the ones in the live records of 9 to 22 December 2026, and the words are the ones the programs printed
-then, shortened: a model service that answers HTTP 503 (a-0690), Cursor's turn cap (a-0657), a port in use (a-0660,
-a-0662) and Codex that cannot reach its service (a-0145 to a-0433, 15 calls). No model and no network: the model
-gateway is the Kernel's own with its upstream call patched, and the program is a stand-in.
+then, shortened: a model service that answers HTTP 503 (a-0690), a model its endpoint stopped offering (three Runs on
+22 December), Cursor's turn cap (a-0657), a port in use (a-0660, a-0662) and Codex that cannot reach its service (a-0145
+to a-0433, 15 calls). No model and no network: the model gateway is the Kernel's own with its upstream call patched, and
+the program is a stand-in.
 
 One command to rerun: python3 -m unittest tests.test_failed_calls -v
 """
@@ -22,10 +23,10 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, calls, launcher, records, resuming, runs, sandbox_run, step, supervisor
+from kernel import agents, calls, gates, launcher, records, resuming, runs, sandbox_run, step, supervisor
 from tests.test_codex import CROSS, Case as CodexCase
 from tests.test_gates import Case as GatesCase
-from tests.test_orchestration import implementer_ok
+from tests.test_orchestration import LIMITS, implementer_ok
 from tests.test_parallel import impl_writes
 
 SID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -34,6 +35,9 @@ NOTE = "Opened on minimax-m4: this session's model wasn't recorded.\n"  # printe
 INIT = {"type": "system", "subtype": "init", "session_id": SID, "model": "minimax-m4", "permissionMode": "default"}
 NO_CHANNEL = ("API error (status 503 Service Unavailable): new_api_error: No available channel for model some-model "
               "under group some-group (distributor) (request id: 20261222)")
+MODEL = "some-model"
+GONE = {"error": {"code": "model_not_found", "message": "No available channel for model some-model under group some-group "
+                                                        "(distributor) (request id: 20261222)"}}
 # The endings a Kernel from before this change can read in a call's record: it may be rolled back to.
 KNOWN_ENDINGS = {"ok", "error", "timeout", "stopped", "time_limit", "quota", "login"}
 
@@ -60,28 +64,37 @@ class CursorCall(unittest.TestCase):
         key = d / "key"
         key.write_text(KEY + "\n")
         key.chmod(0o600)
-        cursor = {"base_url": "https://models.invalid/v1", "key_file": str(key),
+        cursor = {"base_url": "https://models.invalid/v1", "key_file": str(key), "models": {"implementer": MODEL},
                   "limits": {"per_call": 10**6, "per_run": 10**6, "per_day": 10**6}}
-        (d / "home" / "kernel" / "config.json").write_text(json.dumps({"cursor": cursor, "parallel_attempts": 2}))
+        seat = {"implementer": "cursor", "reviewer": "cursor"}
+        (d / "home" / "kernel" / "config.json").write_text(json.dumps(
+            {"cursor": cursor, "parallel_attempts": 2, "limits": LIMITS, "agent": {"slots": [seat]},
+             "github": {"kind": "fake"}, "decision_maker": {"kind": "fake"}, "network": {"proxy": None}}))
         self.k = supervisor.Kernel(d / "home")
         self.adapter = agents.CursorAdapter(agents.cursor_settings(cursor))
         self.a = {"id": "a-0001", "number": 1, "programs": {"implementer": "cursor", "reviewer": "cursor"},
                   "spent_usd": "0", "calls": [], "history": [], "workspace": str(d / "work")}
         self.cfg = types.SimpleNamespace(call_timeout_seconds=60, limits=types.SimpleNamespace(per_attempt_seconds=3600))
-        self.upstream: list = []  # what the model's endpoint answers: a status, or the error of a failed connection
+        # What the model's endpoint answers: a status, a status and what it says, or the error of a failed connection.
+        self.upstream: list = []
+        self.asked = MODEL
         self.printed, self.stderr, self.code = [INIT], "", 1
 
     def asks(self, launch, gw, keep) -> tuple[str, str, int]:
-        """Like cursor-agent: ask the model through the gateway once per planned answer, print, and exit."""
+        """Like cursor-agent: ask the model through the gateway once per planned answer, until the Kernel ends the call;
+        print, and exit."""
         def send(path, headers, body):
             answer = self.upstream.pop(0)
             if isinstance(answer, Exception):
                 raise answer
-            return answer, {"Content-Type": "application/json"}, iter([b'{"usage":{"prompt_tokens":3}}'])
+            status, said = answer if isinstance(answer, tuple) else (answer, {"usage": {"prompt_tokens": 3}})
+            return status, {"Content-Type": "application/json"}, iter([json.dumps(said).encode()])
         while self.upstream:
-            reply = gw.handle("POST", "/chat/completions", b"{}", send)
+            reply = gw.handle("POST", "/chat/completions", json.dumps({"model": self.asked}).encode(), send)
             b"".join(reply.chunks)
             reply.done()
+            if self.time_left() <= 0:
+                return "time_limit", "\n".join(json.dumps(e) for e in self.printed) + "\n", -15
         keep["stderr"] = self.stderr
         return "finished", "\n".join(json.dumps(e) for e in self.printed) + "\n", self.code
 
@@ -94,6 +107,7 @@ class CursorCall(unittest.TestCase):
             return gateways[0]
 
         def sandboxed(k, a, inst, launch, stdin, timeout, time_left, label, keep=None):
+            self.time_left = time_left
             return process(launch, gateways[0], keep)
         with mock.patch.object(sandbox_run, "_sandboxed", sandboxed), mock.patch.object(agents, "gateway", gateway):
             kind, result, seconds, state = calls.call_agent(
@@ -132,6 +146,102 @@ class CursorCall(unittest.TestCase):
                 self.assertEqual(verdict.when, "now", verdict.why)
                 self.assertEqual(self.a["history"], [], "the step is done again when the Run carries on")
                 self.assertIn(self.a["calls"][-1]["outcome"], KNOWN_ENDINGS)
+
+    def gone(self, answers: list) -> runs.Paused:
+        """The Run is paused because its model is gone; the reason says so and what to change."""
+        self.a.update(history=[], calls=[])
+        self.upstream = list(answers)
+        end = self.end()
+        self.assertIsInstance(end, runs.Paused, end)
+        for words in ("implementer", "Cursor", f"The model {MODEL}", "itself answered", "no outage", "did not go wrong",
+                      "cursor.models.implementer", "cursor.base_url", "`sia resume 1`"):
+            self.assertIn(words, end.reason)
+        for words in ("was not available", KEY, "models.invalid", "some-group", "\n"):
+            self.assertNotIn(words, end.reason)
+        self.assertEqual(self.a["history"], [], "the step is done again when the Run carries on")
+        self.assertIn(self.a["calls"][-1]["outcome"], KNOWN_ENDINGS)
+        return end
+
+    def test_a_model_the_endpoint_does_not_have_ends_the_call_after_one_repeat_whatever_the_status(self):
+        self.stderr = NOTE + api_error(NO_CHANNEL, 503)
+        for status in (503, 404, 400, 200):
+            with self.subTest(status=status):
+                self.assertIn(f"HTTP {status}", self.gone([200, *[(status, GONE)] * 46]).reason)
+                self.assertEqual(len(self.upstream), 44, "the first such answer, and one repeat")
+
+    def test_a_program_that_gives_up_at_the_first_such_answer_did_not_fail(self):
+        self.stderr = api_error("API error (status 404 Not Found): model_not_found: some-model", 404)
+        self.gone([(404, GONE)])
+
+    def test_only_the_code_says_the_model_is_gone_and_only_of_the_model_this_call_asks_for(self):
+        words = {"error": {"code": "get_channel_failed", "message": "model_not_found: No available channel for model some-model"}}
+        for name, asked, answers in (("the words alone", MODEL, [(503, words)] * 5), ("a text", MODEL, [(503, "model_not_found")] * 5),
+                                     ("the agent asked for another model, then the service went down", "another", [(503, GONE)] * 4 + [503])):
+            with self.subTest(name):
+                self.asked, self.upstream = asked, list(answers)
+                self.assertEqual(self.end().stop_kind, "model")
+                self.assertEqual(self.upstream, [], "retried as before")
+        self.upstream = [(404, GONE)]  # and the service that said so of another model is up
+        self.failed()
+
+    def test_a_model_that_is_there_at_the_repeat_ends_nothing(self):
+        self.printed, self.code = [INIT, {"type": "result", "is_error": False, "result": "done", "session_id": SID}], 0
+        self.upstream = [(503, GONE), 200, (503, GONE), 200]
+        self.assertIsNone(self.end())
+        self.assertEqual(self.upstream, [])
+
+    def config(self, **cursor) -> None:
+        f = self.k.kernel_dir / "config.json"
+        raw = json.loads(f.read_text())
+        f.write_text(json.dumps({**raw, "cursor": {**raw["cursor"], **cursor}}))
+
+    def held(self) -> dict:
+        return gates.paused(self.k, types.SimpleNamespace(pause_after_failures=5), None)
+
+    def verdict(self) -> resuming.Verdict:
+        return resuming.verdicts(self.k, self.k.runs.all(), set())["a-0001"]
+
+    def test_a_run_whose_model_is_gone_waits_for_the_setup_to_change_and_holds_its_program_meanwhile(self):
+        self.a = {**self.k.runs.create("an Order"), "workspace": self.a["workspace"], "programs": self.a["programs"]}
+        self.k.runs.end_segment(self.a, self.gone([(503, GONE)] * 5))
+        self.assertEqual(self.verdict().when, "person", "no timer carries it on")
+        self.assertIn("cursor", self.held(), "one such Run is enough: the next would end the same")
+        said = self.k.status()[1]
+        for words in ("SIA paused new work for Cursor", f"the model {MODEL}", "itself answered", "cursor.models.implementer",
+                      "cursor.base_url", "sia resume 1", "sia unpause"):
+            self.assertIn(words, said)
+        self.assertNotIn("was not available", said)
+        self.config(models={"implementer": MODEL, "reviewer": "another"})
+        self.assertEqual((self.verdict().when, list(self.held())), ("person", ["cursor"]), "not the model that is gone")
+        for name, change in (("the model", {"models": {"implementer": "another"}}), ("the address", {"base_url": "https://other.invalid/v1"})):
+            with self.subTest(name):
+                was = (self.k.kernel_dir / "config.json").read_text()
+                self.config(**change)
+                self.assertEqual((self.verdict().when, self.held()), ("now", {}))
+                (self.k.kernel_dir / "config.json").write_text(was)
+        self.k.unpause()
+        self.assertEqual((self.verdict().when, self.held()), ("person", {}), "a person opens dispatch; the Run stays")
+
+    def test_a_setup_changed_while_the_call_was_running_carries_the_run_on_at_once(self):
+        self.a = {**self.k.runs.create("an Order"), "workspace": self.a["workspace"], "programs": self.a["programs"]}
+        self.config(models={"implementer": "another"})  # the call asks for the model it was started with
+        self.k.runs.end_segment(self.a, self.gone([(503, GONE)] * 5))
+        self.assertEqual((self.verdict().when, self.held()), ("now", {}))
+
+    def test_a_program_whose_model_is_gone_gets_work_again_once_a_run_succeeds(self):
+        """Another program implements here: the one whose model is gone is held, and only that one."""
+        self.a = {**self.k.runs.create("an Order"), "workspace": self.a["workspace"], "programs": self.a["programs"]}
+        end = self.gone([(503, GONE)] * 5)
+        self.a["programs"] = {"implementer": "codex", "reviewer": "cursor"}
+        self.k.runs.end_segment(self.a, end)
+        other = {**self.k.runs.create("another"), "programs": {"implementer": "cursor", "reviewer": "cursor"}}
+        self.k.runs.end_segment(other, runs.Finished.failed("its tests fail"))
+        self.assertEqual(list(self.held()), ["cursor"], "a failure does not say the model is back")
+        self.k.runs.resumed(self.a)
+        self.assertIn("cursor", self.held(), "nor does another try, until it has worked")
+        self.k.record.event("version_installed", self.a["id"])
+        self.k.runs.end_segment(self.a, runs.Finished.succeeded("done"))
+        self.assertEqual(self.held(), {})
 
     def test_a_service_that_answered_again_is_not_why_the_call_failed(self):
         for last in (200, 404):  # 404: it is there, and says it has no such model
@@ -203,6 +313,19 @@ class CursorCall(unittest.TestCase):
             self.upstream, self.stderr = [400], "Error: " + "x" * (agents.CURSOR_REPORT_MAX - room) + f" {secret}\n"
             self.end()
             self.assertNotIn("sk-", self.k.record.events_file.read_text() + json.dumps(self.a), room)
+
+    def test_what_a_service_says_reaches_a_record_plain_and_without_a_part_of_its_key(self):
+        for status, end in ((400, runs.Finished), (503, runs.Paused)):
+            for said, told in ((f"Incorrect API key: {KEY[:5]}****{KEY[-4:]}", "its words are left out"),
+                               ("no \x1b]0;title\x07plan\x1b[2J \u202ehere\x07", "no plan here")):
+                with self.subTest(status=status, said=said):
+                    self.upstream, self.stderr = [status], api_error(said, status)
+                    ended = self.end()
+                    self.assertIsInstance(ended, end)
+                    self.assertIn(told, ended.reason)
+                    kept = self.k.record.events_file.read_text() + json.dumps(self.a, ensure_ascii=False) + ended.reason
+                    self.assertNotIn(KEY[-4:], kept)
+                    self.assertNotRegex(kept, "\\\\u001b|\\\\u0007|\u202e|\x1b")
 
     def test_mcodes_reason_is_wiped_before_it_is_cut(self):
         why = "x" * (agents.MCODE_FAILURE_MAX - 9) + " sk-abcdefghijklmnop1234"
@@ -313,7 +436,7 @@ class CarriesOn(CodexCase):
         self.assertEqual((a["status"], a["stop_kind"], len(a["calls"])), ("stopped", "model", 4), a["reason"])
         self.assertIn("The model service of fake Codex", a["reason"])
         self.assertEqual(len(self.home.events("self_resume_gave_up")), 1)
-        self.assertIn("the Kernel has resumed it 3 times by itself", self.home.sia("status").stdout)
+        self.assertIn("the Kernel has resumed it 3 times by itself", self.home.sia("status", "--all").stdout)
 
 
 DOWN = {"unserved": True}
@@ -340,7 +463,7 @@ class Outage(GatesCase):
         self.serve(expect=3)
         self.assertEqual([(a["stop_kind"], len(a["calls"])) for a in self.home.attempts()], [("model", 4)] * 2)
         self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["failures"])
-        self.assertIn("SIA paused new work for fake Codex", self.home.sia("status").stdout)
+        self.assertIn("SIA paused new work for fake Codex", self.home.sia("status", "--all").stdout)
         # The service is back. The two Runs used up their own tries, so a person resumes them; nobody types `sia unpause`.
         self.home.setup({n: impl_writes({f"sia/f{n}.py": f"N = {n}\n"}) for n in orders}, parallel=2)
         self.config(pause_after_failures=2)
@@ -361,6 +484,41 @@ class Outage(GatesCase):
         ev = [e["event"] for e in self.home.events() if e["event"] in ("dispatch_paused", "dispatch_resumed", "dispatch_unpaused")]
         self.assertEqual(ev[:2], ["dispatch_paused", "dispatch_resumed"], "closed by the outage, opened by the first success")
         self.assertNotIn("dispatch_unpaused", ev)
+
+
+class GoneModel(GatesCase):
+    """A Run on Cursor's seat is paused because its model is gone, and more Orders wait: a fake works on the other seat."""
+
+    def write(self, **sections) -> None:
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), **sections}, ensure_ascii=False))
+
+    def test_other_seats_go_on_and_the_run_carries_on_by_itself_once_the_setup_changes(self):
+        self.home.setup({n: impl_writes({f"sia/f{n}.py": f"N = {n}\n"}) for n in (1, 2)}, parallel=2)
+        key, program = self.home.kernel / "model.key", self.home.path / "cursor-agent"
+        key.write_text(KEY + "\n")
+        key.chmod(0o600)
+        program.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 60)  # no program: a call that starts it fails at once
+        program.chmod(0o755)
+        cursor = {"base_url": "https://127.0.0.1:1/v1", "key_file": str(key), "model": MODEL,
+                  "limits": {"per_call": 10**6, "per_run": 10**6, "per_day": 10**6}}
+        behaviors = json.loads((self.home.kernel / "config.json").read_text())["agent"]["behaviors"]
+        self.write(cursor=cursor, network={"proxy": None}, tools={"cursor": str(program)}, agent={"behaviors": behaviors, "slots": [
+            {"implementer": "cursor", "reviewer": "cursor"}, {"implementer": "fake", "reviewer": "fake"}]})
+        k = supervisor.Kernel(self.home.path)
+        a = {**k.runs.create("an Order"), "programs": {"implementer": "cursor", "reviewer": "cursor"}}
+        k.runs.end_segment(a, runs.Paused.for_gone_model("its model is gone", {
+            "program": "cursor", "role": "implementer", "model": MODEL, "base_url": cursor["base_url"], "fix": "Change cursor.model"}))
+        self.approve(2)
+        self.serve(expect=3)
+        self.assertEqual([(x["status"], x["programs"]["implementer"]) for x in self.home.attempts()],
+                         [("stopped", "cursor"), ("succeeded", "fake"), ("succeeded", "fake")])
+        self.assertEqual([(e["program"], e["gate"]) for e in self.home.events("dispatch_paused")], [("cursor", "failures")])
+        self.assertEqual(self.home.events("self_resumed"), [])
+        self.write(cursor={**cursor, "model": "another"})
+        self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")], [("model_gone", 1)])
+        self.assertEqual([e["program"] for e in self.home.events("dispatch_resumed")], ["cursor"])
 
 
 if __name__ == "__main__":

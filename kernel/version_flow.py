@@ -7,7 +7,8 @@ A Run has four segments. The segment is kept in the Run state's phase, so a stop
    success", the Kernel copies the work copy into a candidate, outside the current version.
    - It touched a file the Kernel owns: the swap is refused.
    - It is the same as the current version: there is no candidate, and the current version stays.
-   - The review area has no change note (change-note.md; blank does not count): the swap is refused, with no checks.
+   - The reviewer gave no change note, in change-note.md or in its passing verdict (blank does not count): the swap is
+     refused, with no checks.
 2. verify (deterministic checks, cheap, first): the Kernel's structure checks, and all the candidate's own checks
    run in the sandbox (kernel/candidate_checks.py). A fail refuses the swap.
 3. check (the self-change check, costs plan usage, last): in another workspace (work/<Run>-check), the candidate's own
@@ -39,7 +40,7 @@ import os
 import time
 
 from kernel import (candidate_checks, filelock, kernels, landing, merge, ownership, projects, publish, review_copy,
-                    runs, sandbox_run, self_check, step, versions, workflow_host)
+                    runs, sandbox_run, self_check, step, versions)
 from kernel.records import brief
 
 # "Someone else's change is gone" has its own count (lesson of a-0064): even when merge conflicts used up the hand-backs
@@ -56,6 +57,11 @@ def hand_backs(a: dict) -> int:
     by it."""
     return a.get("merge_rounds", 0) + a.get("overwrite_rounds", 0)
 
+# The code of each check in candidate_checks.ORDINARY. This file makes them only through here, so the list is what runs.
+CHECKS = {"ownership": candidate_checks.ownership_problems, "structure": candidate_checks.structure_problems,
+          "own_tests": candidate_checks.run, "self_change": self_check.verify}
+assert tuple(CHECKS) == tuple(c.name for c in candidate_checks.ORDINARY)  # one missing or extra and this module cannot be imported
+
 CHANGE_NOTE = "change-note.md"  # the change note the reviewer writes at the review area's root (spec #1: the reviewer writes it)
 
 
@@ -70,8 +76,7 @@ def prepare(kernel, a: dict, cfg) -> None:
     _recover_interrupted(kernel)
     publish.flush(kernel)  # publish what could not reach GitHub before; a failed publish does not block the start
     st = store(kernel)
-    code_dir = cfg.sia_code_dir or workflow_host.DEFAULT_SIA_CODE_DIR
-    seed = st.bootstrap(lambda dest: ownership.build_seed(dest, code_dir))
+    seed = st.bootstrap(lambda dest: ownership.build_seed(dest, cfg.sia_code_dir))
     if seed:
         kernel.record.event("seed_version_stored", None, version=seed, change_note=versions.SEED_NOTE)
     ws = Path(a["workspace"])
@@ -115,7 +120,7 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
             shutil.rmtree(candidate.parent, ignore_errors=True)
             return landing.Rejected(unseen.rstrip("。."))
         baseline = _kernel_visible(kernel, a)
-        owned = candidate_checks.ownership_problems(candidate, baseline)
+        owned = CHECKS["ownership"](candidate, baseline)
         if owned:
             # It touched a Kernel file: hand it back to the implementer first (the shared hand-back cap); refuse only
             # if it still does after one hand-back.
@@ -151,15 +156,20 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
                 for rel, lines in pending.items():
                     confirmed[rel] = sorted(set(confirmed.get(rel, [])) | set(lines))
                 kernel.record.event("overwrite_confirmed", a["id"], paths=sorted(pending), note=brief(check, 300))
-        note = _read_note(ws, f"review/{CHANGE_NOTE}")
+        note = review_copy.change_note(a)
         if not note:
-            return landing.Rejected(f"No change note: the reviewer did not write {CHANGE_NOTE} in the review area (or left it empty). "
+            return landing.Rejected(f"No change note: the reviewer did not write {CHANGE_NOTE} in the review area (or left it empty), "
+                                    "and its verdict carries none. "
                                     "The Kernel refuses to swap in a candidate with no change note")
         a.update(phase="verify", change_note=note, work_calls=len(a["calls"]))
         rounds = hand_backs(a)
         publish.candidate(kernel, a, f"The candidate the reviewer reviewed again after the implementer's rework (hand-back {rounds})" if rounds
                           else "The reviewer passed it; it queues for the swap", reworked=bool(rounds))
         kernel.runs.save(a)
+    if a["phase"] == "check" and (number := _version_of(kernel, a)):  # its process was gone right after the swap
+        _installed(kernel, a, number)
+        publish.flush(kernel)
+        return landing.Recorded()
     if a["phase"] not in ("verify", "check"):
         return landing.Stuck()
     # merge -> candidate checks -> self-change check -> swap: one Run at a time goes through this; the rest queue in
@@ -198,7 +208,7 @@ def _land(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
     if not runs.is_succeeded(a):
         failure = f"It did not finish: {a['reason']}"
     else:
-        failure = self_check.verify(kernel, a)
+        failure = CHECKS["self_change"](kernel, a)
     if failure:
         why = f"The self-change check failed. The new version did the Kernel's standard self-change task. {failure.rstrip('。.')}" + _check_calls(a)
         if _hand_back_after_merge(kernel, a, why):
@@ -287,6 +297,14 @@ def _install_in_turn(kernel, a: dict, turn: ExitStack) -> landing.Outcome:
         kernel.record.event("overwrite_accepted", a["id"], paths=sorted(lost))
     number = st.install(candidate, a["change_note"], a["spent_usd"], a["id"], a["base_version"],
                         self_check=not a.get("inert"))
+    _installed(kernel, a, number)
+    installing.close()
+    publish.flush(kernel)  # publish after leaving the swap lock, so a slow GitHub does not block other Runs' swaps
+    return landing.Recorded()
+
+
+def _installed(kernel, a: dict, number: int) -> None:
+    """Version `number` is this Run's: record that, and the Run's end."""
     a["phase"] = "done"
     kernel.record.event("version_installed", a["id"], version=number, parent=a["base_version"],
                         cost_usd=a["spent_usd"], change_note=a["change_note"])
@@ -294,9 +312,6 @@ def _install_in_turn(kernel, a: dict, turn: ExitStack) -> landing.Outcome:
     kernel.runs.end_segment(a, runs.Finished.succeeded(f"{done}. Swapped in version {number}. Change note: {brief(a['change_note'])}"
                                                        + _check_calls(a).replace(" (", "\n(", 1)))
     publish.installed(kernel, a, number, send=False)
-    installing.close()
-    publish.flush(kernel)  # publish after leaving the swap lock, so a slow GitHub does not block other Runs' swaps
-    return landing.Recorded()
 
 
 def _catch_up(kernel, a: dict) -> landing.Outcome | None:
@@ -496,7 +511,7 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
     back to the implementer if it was merged. Stopped or at the time limit: stay in this segment (resume reruns it)."""
     candidate = store(kernel).candidates / a["id"] / "tree"
     timeout, failure = candidate_checks.timeout_from(kernel.config.raw())
-    failure = failure or candidate_checks.structure_problems(candidate)
+    failure = failure or CHECKS["structure"](candidate)
     if not failure:
         kernel.clear_stop()  # an earlier stop that nobody took does not apply to this one
         kernel.catch_stop_signals()
@@ -509,7 +524,7 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
             return float(lim.per_attempt_seconds) - (base + time.monotonic() - start)
 
         kind, failure = ("time_limit", "") if time_left() <= 0 else \
-            candidate_checks.run(kernel, a, candidate, timeout, time_left)
+            CHECKS["own_tests"](kernel, a, candidate, timeout, time_left)
         a["active_seconds"] = base + time.monotonic() - start
         kernel.clear_stop()
         if kind == "stopped":
@@ -617,4 +632,14 @@ def rollback(kernel, target: str) -> tuple[int, str]:
                         f"The next Run starts from a fresh copy of version {number}.")
 
 
-LINE = landing.Line(kind=None, prepare=prepare, advance=advance, rejected=_rejected)
+def _version_of(kernel, a: dict) -> int | None:
+    """The version this Run swapped in; None when it did not."""
+    st = store(kernel)
+    return next((n for n in reversed(st.numbers()) if st.meta(n).get("attempt") == a["id"]), None)
+
+
+def _landed(kernel, a: dict) -> bool:
+    return _version_of(kernel, a) is not None
+
+
+LINE = landing.Line(kind=None, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed)

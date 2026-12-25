@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import json
 import re
 import shutil
 from pathlib import Path
@@ -25,7 +26,7 @@ KERNEL_SOURCE = Path(__file__).resolve().parent.parent
 
 # Folders that belong to the Kernel (everything under them).
 # guard/: the guard's source (installed and run outside the Kernel copy, ADR-0023). .github/: code owners and workflows on GitHub.
-KERNEL_DIRS = ("kernel/", "bin/", "tests/", "guard/", ".github/")
+KERNEL_DIRS = ("kernel/", "bin/", "tests/", "guard/", ".github/", "docs/assets/")  # the last: the README's pictures
 
 # Files that belong to the Kernel but that instances must see (read only: a change refuses the swap).
 # These decision records are the direction and Kernel boundary the decision maker and the builder settled; if an
@@ -39,11 +40,16 @@ KERNEL_VISIBLE = (
     "docs/research/lauren-tan-engineering-philosophy.md",
     # The README, the changelog, the security model, the operator, Line and developer guides and the Linux VM test
     # describe or check the Kernel's releases, commands, config and sandbox, so they go with the Kernel.
-    "README.md", "CHANGELOG.md", "SECURITY.md", "docs/linux/vm-test.sh", "docs/operator-guide.md",
+    "README.md", "README.zh-CN.md", "CHANGELOG.md", "SECURITY.md", "docs/linux/vm-test.sh", "docs/operator-guide.md",
     "docs/build-your-own-line.md", "docs/developer-guide.md",
     # The repo's git ignore rules: instances follow them when they use git in the work copy themselves (the Kernel
     # force-adds for the baseline and review copy, so they do not affect it).
     ".gitignore",
+    # What git leaves out of an archive or fills in: a line there could keep the guard out of what people install. git
+    # reads one in every folder, and the deeper one wins, so is_kernel takes the name in every folder.
+    ".gitattributes",
+    # The installer: at the root, where a person who reads it before running it finds it.
+    "install.sh",
     # The license and third-party notices: legal text for the whole repo; instances should not change them.
     "LICENSE", "THIRD_PARTY_NOTICES.md",
 )
@@ -55,9 +61,13 @@ ADR_DIR = "docs/adr/"
 SIA_ADR_FIRST = 1001
 _ADR_NUMBER = re.compile(r"^(\d+)-")
 
-# Which paths the seed version (version 1) takes from the builder's repo. Used once, only when the version store is empty; after that the version store
-# is the truth for SIA's own part. This list plus the Kernel list covers every file under version control in the repo (tests/test_seed_project checks).
-SEED_PATHS = ("sia", "GLOSSARY.md", "CODING_STANDARDS.md", "docs/agents")
+# The seed: SIA's own part as a new home starts with it (version 1). Used once, only when the version store is empty; after
+# that the version store is the truth. It is a copy of a version SIA made and ran, taken with bin/seed, which leaves out
+# what is about that home's owner and writes this list: {"version", "commit", "files": {path: sha256}}. The seed plus the
+# Kernel list covers every file under version control in the repo (tests/test_seed_project checks).
+SEED = Path(__file__).resolve().parent / "seed.json"
+# The seed files written for a new home, not taken from that version: its copies say what that home's owner wants and decided.
+NEW_HOME_FILES = ("docs/goal.md", "docs/bootstrap-acceptance.md", "sia/tests/decision_cases.json")
 
 # Nobody's things: caches, git metadata, instances' work notes, the fake agent's records.
 NOISE = ("__pycache__", "*.pyc", ".git", ".sia", "fake-calls.jsonl", ".DS_Store")
@@ -79,22 +89,26 @@ def adr_number(rel: str) -> int | None:
 def is_kernel(rel: str) -> bool:
     rel = rel.replace("\\", "/")
     n = adr_number(rel)
-    return (rel in KERNEL_VISIBLE or any(rel.startswith(d) or rel + "/" == d for d in KERNEL_DIRS)
+    return (rel in KERNEL_VISIBLE or rel.endswith("/.gitattributes") or any(rel.startswith(d) or rel + "/" == d for d in KERNEL_DIRS)
             or (n is not None and n < SIA_ADR_FIRST))
+
+
+def seed() -> dict:
+    return json.loads(SEED.read_text(encoding="utf-8"))
+
+
+def seed_files() -> list[str]:
+    return sorted({*seed()["files"], *NEW_HOME_FILES})
 
 
 def build_seed(dest: Path, code_dir: Path | None = None) -> None:
     """Build the seed version's file tree in dest. code_dir: another folder to use as sia/ (for test fixtures)."""
-    ignore = shutil.ignore_patterns(*NOISE)
-    for rel in SEED_PATHS:
-        src = KERNEL_SOURCE / rel
-        if rel == "sia" and code_dir is not None:
-            src = Path(code_dir)
-        if src.is_dir():
-            shutil.copytree(src, dest / rel, ignore=ignore)
-        elif src.is_file():
+    for rel in seed_files():
+        if code_dir is None or not rel.startswith("sia/"):
             (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest / rel)
+            shutil.copy2(KERNEL_SOURCE / rel, dest / rel)
+    if code_dir is not None:
+        shutil.copytree(code_dir, dest / "sia", ignore=shutil.ignore_patterns(*NOISE))
 
 
 def _sha(path: Path) -> str:
@@ -143,6 +157,10 @@ def problems(tree: Path, baseline: dict[str, str] | None = None) -> list[str]:
         root = tree / d.rstrip("/")
         if root.exists():
             out.append(f"created {d} (this folder belongs to the Kernel)")
+    for p in sorted(tree.glob("*/**/.gitattributes")):  # the one at the top is in the list above
+        rel = p.relative_to(tree).as_posix()
+        if not rel.startswith(KERNEL_DIRS):
+            out.append(f"created {rel} (this file belongs to the Kernel, in every folder)")
     adr_dir = tree / ADR_DIR
     if adr_dir.is_dir():
         for p in sorted(adr_dir.iterdir()):

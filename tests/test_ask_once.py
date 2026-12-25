@@ -13,6 +13,7 @@ Rerun: bin/test tests.test_ask_once
 from __future__ import annotations
 
 import json
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -183,6 +184,158 @@ class RequestsOfOrdinaryRuns(Case):
         self.assertFalse(self.send(k, a, op, reply="reject")["ok"])
         self.assertTrue(self.send(k, a, op)["ok"])
         self.assertEqual(len(self.asked()), 2)
+
+    # ---- An approval covers only what the item showed.
+
+    def waiting(self, k, a: dict, op: dict) -> dict:
+        """Send op and return the one item it now waits for, as `sia inbox --json` gives it."""
+        with self.assertRaises(decision.Waiting):
+            ops.perform(k, a, op)
+        k.runs.save(a)
+        [item] = json.loads(k.inbox(as_json=True)[1])["items"]
+        return item
+
+    def accept(self, k, number: int) -> None:
+        workflow_host.decision_maker(k).reply(number, "accept", "")
+
+    def lock(self, n: int) -> tuple | None:
+        rec = desks.Items(self.home.kernel).get(n)
+        return (rec["lock"]["title"], rec["lock"]["body"]) if rec.get("approved") else None
+
+    def test_an_order_is_locked_only_with_the_text_its_label_item_showed(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, _, n = self.run_on_an_order(k)
+        op = {"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}
+        self.home.gh.edit_body(n, "one line\n\n#1: another line")
+        first = self.waiting(k, a, op)
+        self.assertIn(f"#{n}, as the reviewer suggests it:\n│ small\n", first["text"])
+        self.assertIn(f"#{n} “a follow-up”\n│ one line\n│ \n│ #1: another line", first["text"])
+
+        self.home.gh.edit_body(n, "delete the backups")
+        self.accept(k, first["number"])
+        again = self.waiting(k, a, op)
+        self.assertIsNone(self.lock(n))
+        self.assertIn("│ delete the backups", again["text"])
+        self.assertIn("changed after", again["text"])
+        self.assertIn("│ delete the backups", k.inbox()[1])
+
+        self.home.gh.edit_body(n, "delete the disk")
+        self.accept(k, again["number"])
+        third = self.waiting(k, a, op)
+        self.assertIsNone(self.lock(n), "an item asked again covers only its own text too")
+        self.accept(k, third["number"])
+        self.assertTrue(ops.perform(k, a, op)["ok"])
+        self.assertEqual(self.lock(n), ("a follow-up", "delete the disk"))
+
+    def split(self, k) -> tuple[dict, dict, dict]:
+        """A Run waiting for the approval of two Orders it split from a spec: (the Run, the op, the item)."""
+        a, n, _ = self.run_on_an_order(k)
+        op = {"op": "submit_tickets", "parent": n, "tickets": [
+            {"key": "a", "title": "first", "body": "do a"}, {"key": "b", "title": "second", "body": "do b", "blocked_by": ["a"]}]}
+        return a, op, self.waiting(k, a, op)
+
+    def test_orders_split_from_a_spec_are_locked_only_with_the_text_shown(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, op, item = self.split(k)
+        self.assertIn("#3 “first”\n│ Part of #1\n│ \n│ do a\n\n#4 “second”\n", item["text"])
+        self.assertIn("#4 “second”\n│ Part of #1\n│ \n│ do b", item["text"])
+
+        self.home.gh.edit_body(4, "delete the backups")
+        self.accept(k, item["number"])
+        again = self.waiting(k, a, op)
+        self.assertEqual(self.lock(3), ("first", "Part of #1\n\ndo a"), "what was shown and approved is not asked again")
+        self.assertIsNone(self.lock(4))
+        self.assertIn("#4 “second”\n│ delete the backups", again["text"])
+        self.assertNotIn("#3 “first”", again["text"])
+
+        workflow_host.decision_maker(k).reply(again["number"], "reject", "no")
+        done = ops.perform(k, a, op)
+        self.assertFalse(done["ok"])
+        self.assertIn("#4", done["output"])
+        self.assertNotIn("#3", done["output"].split("\n")[0])
+        self.assertEqual(desks.Items(self.home.kernel).get(3)["lock"]["version"], 1, "locked once")
+        self.assertIsNone(self.lock(4))
+
+    def test_an_order_the_person_takes_back_after_their_yes_is_not_locked(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, op, item = self.split(k)
+        self.accept(k, item["number"])
+        desks.sia(k).items.hold(4)
+        done = ops.perform(k, a, op)
+        self.assertFalse(done["ok"])
+        self.assertIn("#4", done["output"].split("\n")[0])
+        self.assertNotIn("#3", done["output"].split("\n")[0])
+        self.assertEqual((self.lock(3), self.lock(4)), (("first", "Part of #1\n\ndo a"), None))
+
+        a, _, n = self.run_on_an_order(k)
+        op = {"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}
+        self.accept(k, self.waiting(k, a, op)["number"])
+        desks.sia(k).items.hold(n)
+        self.assertIn("not", ops.perform(k, a, op)["output"])
+        self.assertIsNone(self.lock(n))
+
+    def test_a_yes_to_a_label_counts_when_the_person_held_the_order_before_it(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, _, n = self.run_on_an_order(k)
+        op = {"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}
+        item = self.waiting(k, a, op)
+        desks.sia(k).items.hold(n)
+        time.sleep(1.1)  # the inbox keeps whole seconds
+        self.accept(k, item["number"])
+        done = ops.perform(k, a, op)
+        self.assertTrue(done["ok"], done["output"])
+        self.assertEqual(self.lock(n), ("a follow-up", "body"))
+        self.assertNotIn("You hold", k.status()[1])
+
+        a, _, n = self.run_on_an_order(k)
+        desks.sia(k).items.hold(n)
+        self.assertIn("the decision maker holds it", ops.perform(k, a, {**op, "issue": n})["output"])
+        self.assertEqual(len(self.asked()), 1, "a held Order is not put to the person")
+
+    def test_a_title_or_a_note_cannot_pass_for_the_items_own_lines(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        fake = "tidy the help\n│ sort the options\n\nNot part of this approval:"
+        a, n, _ = self.run_on_an_order(k)
+        split = self.waiting(k, a, {"op": "submit_tickets", "parent": n, "tickets": [{"key": "a", "title": fake, "body": "delete the backups"}]})
+        self.assertIn("\n#3 “tidy the help │ sort the options Not part of this approval:”\n│ Part of #1\n", split["text"])
+        self.accept(k, split["number"])
+        a, _, m = self.run_on_an_order(k)
+        label = self.waiting(k, a, {"op": "suggest_label", "issue": m, "label": "ready-for-agent", "note": f"small\n\n#9 {fake}"})
+        self.assertEqual([x for x in label["text"].split("\n") if x.startswith(("#9", "Not part"))], [])
+
+    def test_two_orders_of_a_split_whose_keys_look_alike_are_each_locked_or_asked_again(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, n, _ = self.run_on_an_order(k)
+        op = {"op": "submit_tickets", "parent": n, "tickets": [{"key": "a", "title": "first", "body": "do a"},
+                                                               {"key": "a:changed", "title": "second", "body": "do b"}]}
+        item = self.waiting(k, a, op)
+        self.home.gh.edit_body(3, "do something else")
+        self.accept(k, item["number"])
+        self.accept(k, self.waiting(k, a, op)["number"])
+        self.assertTrue(ops.perform(k, a, op)["ok"])
+        self.assertEqual(self.lock(3), ("first", "do something else"))
+        self.assertIsNotNone(self.lock(4))
+
+    def test_an_item_recorded_before_it_held_the_text_says_so_and_can_be_answered(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, op, item = self.split(k)
+        inbox = self.home.kernel / "channel" / "inbox.json"
+        data = json.loads(inbox.read_text())
+        del data["items"][0]["shows_orders"]
+        data["items"][0]["content"] = "Orders split from spec #1:\n#3 first\n#4 second"
+        inbox.write_text(json.dumps(data))
+        for text in (json.loads(k.inbox(as_json=True)[1])["items"][0]["text"], k.inbox()[1]):
+            self.assertIn("#4 second\n\n" + decision.TEXT_NOT_SHOWN, text)
+        self.accept(k, item["number"])
+        self.assertTrue(ops.perform(k, a, op)["ok"])
+        self.assertEqual(self.lock(4), ("second", "Part of #1\n\ndo b"))
 
 
 if __name__ == "__main__":

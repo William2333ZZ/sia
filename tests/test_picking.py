@@ -21,7 +21,7 @@ from pathlib import Path
 from kernel import desks, ops, order_drafts, picking, supervisor, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
-from tests.test_orchestration import LIMITS, REPO
+from tests.test_orchestration import LIMITS, REPO, SMALL_WORKFLOW
 from tests.test_parallel import Home as ParallelHome, impl_writes
 
 CODE: Path  # sia/ with order.py; the classes that use it build it in setUpClass with with_code
@@ -34,7 +34,7 @@ def with_code(cls) -> None:
     root = Path(tempfile.mkdtemp(prefix="sia-picking-code-"))
     cls.addClassCleanup(shutil.rmtree, root, ignore_errors=True)
     CODE = root / "sia"
-    shutil.copytree(REPO / "sia", CODE, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(SMALL_WORKFLOW, CODE, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(REPO / "tests" / "fixtures" / "order_checker" / "order.py", CODE / "order.py")
 
 
@@ -111,7 +111,7 @@ class Case(unittest.TestCase):
         return r
 
     def status(self) -> str:
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
@@ -200,12 +200,28 @@ class KernelChecksEveryDraft(Case):
     def test_when_the_check_command_cannot_run_nothing_is_filed_and_the_run_says_so(self):
         # The running version has no sia/order.py (the seed is like that): `python3 -m sia.order` exits 1, not 0 / 3 / 2.
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数")), {"max_empty_rounds": 1},
-                                code_dir=REPO / "sia")
+                                code_dir=SMALL_WORKFLOW)
         self.serve()
         self.assertEqual(self.home.issues(), {})
         a = self.home.picking_runs()[0]
         self.assertEqual(a["status"], "failed")
         self.assertIn("did not run", a["reason"])
+
+    def test_a_title_is_the_whole_first_sentence(self):
+        long = "Let the state cleanup before an agent starts tolerate a folder whose removal the operating system refuses"
+        for deliverable, title in ((f"\n{long}.  The folder stays.\nMore.", long),
+                                   ("Part 1. Read v0.2 of docs/a.md, as it is. Then more.", "Part 1. Read v0.2 of docs/a.md, as it is"),
+                                   ("Fix  the hint.", "Fix the hint"), ("\u4fee\u590d\u3002", "\u4fee\u590d"), ("x" * 300, "x" * 200 + "…"), ("", "")):
+            with self.subTest(deliverable=deliverable):
+                self.assertEqual(order_drafts.title({"deliverable": deliverable}), title)
+
+    def test_a_draft_is_dropped_also_when_the_title_of_the_open_item_was_cut_before(self):
+        line = "Let the state cleanup before an agent starts tolerate a folder whose removal the system refuses. The folder stays."
+        self.home.gh.create_issue(line[:80] + "…", "Proposed before.")
+        self.home.setup_picking(picker(order(line)), {"max_empty_rounds": 1})
+        self.serve()
+        self.assertEqual(len(self.home.issues()), 1)
+        self.assertIn("same title as open Order #1", self.home.events("order_draft_dropped")[0]["reason"])
 
     def test_a_draft_repeating_an_open_item_or_an_earlier_pick_is_dropped(self):
         self.home.gh.create_issue("给 hello 命令加一个 --name 参数", "已经有人提过。")
@@ -1225,6 +1241,14 @@ class WaitingOnRunsInProgress(Case):
         self.assertEqual([a["picking"]["waiting_on"] for a in self.home.picking_runs()], [["a-0001"], [], []])
         planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
         self.assertIn("It needs fake Codex, which no slot in the Kernel config uses now, so do not wait on it", (planning / "in-progress.md").read_text())
+
+    def test_a_run_whose_model_is_gone_does_not_hold_picking_back(self):
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)
+        k = supervisor.Kernel(self.home.path)
+        for kind, waits in (("model", ["a-0001"]), ("model_gone", [])):
+            self.stop("a-0001", stop_kind=kind)
+            self.assertEqual([a["id"] for a in picking.waits_on(k, k.runs.all())], waits, kind)
 
     def test_a_config_whose_program_has_a_section_of_its_own_is_read_whole(self):
         """The live config: its slots use Cursor, whose settings are at the top of the file."""

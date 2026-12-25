@@ -206,7 +206,7 @@ class GitHubDown(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Swapped in version 2", r.stdout)
         self.assertEqual(self.home.prs(), [])
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertIn("not yet published to GitHub", status)
         self.assertIn("sia publish", status)
         # While GitHub is still down, `sia publish` says so, exit status 3.
@@ -223,7 +223,7 @@ class GitHubDown(Case):
         self.assertEqual(pr["state"], "merged")
         self.assertIn("Self-change check: passed", "\n".join(pr["comments"]))
         self.assert_live_is_version(2)
-        self.assertNotIn("not yet published to GitHub", self.home.sia("status").stdout)
+        self.assertNotIn("not yet published to GitHub", self.home.sia("status", "--all").stdout)
 
     def test_a_failure_halfway_resumes_without_opening_a_second_pr(self):
         self.home.configure(GOOD_IMPL)
@@ -283,7 +283,7 @@ class Settings(unittest.TestCase):
              "base_version": 4, "change_note": "the change note"}
         ok, data, output = order_ops.op_open_pr(None, a, {"title": "Add a goodbye command", "body": "the implementer's note"})
         self.assertTrue(ok)
-        self.assertIn("PR 由内核开", output)
+        self.assertIn("The Kernel opens the PR", output)
         self.assertEqual(publish._title(a), "Run 3: Add a goodbye command")
 
         class K:

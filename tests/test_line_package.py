@@ -8,7 +8,7 @@ from pathlib import Path
 
 from kernel import line_packages, projects, supervisor, workflow_host
 from tests.linux_pretend import pretend_linux
-from tests.test_kernel_skeleton import REPO
+from tests.test_orchestration import SMALL_WORKFLOW
 from tests.test_parallel import impl_writes
 from tests.test_projects import Case as ProjectCase
 
@@ -104,7 +104,7 @@ class OnLinux(Case):
 
     def sia_code(self, station="draw") -> Path:
         code = self.home.path / "code" / "sia"
-        shutil.copytree(REPO / "sia", code, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(SMALL_WORKFLOW, code, ignore=shutil.ignore_patterns("__pycache__"))
         (code / "orchestrate.py").rename(code / "real_orchestrate.py")
         (code / "orchestrate.py").write_text(AWARE.replace("{station!r}", repr(station)))
         return code
@@ -153,7 +153,7 @@ class Running(OnLinux):
         self.assertEqual(a["calls"], [])
 
     def test_handed_back_work_still_has_it(self):
-        wrong = {**impl_writes({"other.txt": "x\n"}), "when_prompt": {"内核说明：检查没过": {"turns": [
+        wrong = {**impl_writes({"other.txt": "x\n"}), "when_prompt": {"Kernel note: a check failed": {"turns": [
             {"write_files": {"app.txt": "x\n"}, "commit": "add it", "result": {"handoff": "review"}},
             {"result": {"done": "done"}}]}}}
         self.go(wrong, code=self.sia_code(), goal="Pages that never lie.")
@@ -186,7 +186,7 @@ class Running(OnLinux):
                 self.setUp()
                 self.go(line=line)
                 self.assertEqual(self.home.attempts(), [])
-                self.assertIn(said, self.home.sia("status").stdout)
+                self.assertIn(said, self.home.sia("status", "--all").stdout)
 
     def test_without_a_line_nothing_changes(self):
         self.go(line=None, check="test -f app.txt")
@@ -279,7 +279,7 @@ class OwnLine(OnLinux):
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         self.assertEqual([a["project"]["name"] for a in self.home.attempts()], ["front"])
-        self.assertIn("Project back's Line forms is not installed yet", self.home.sia("status").stdout)
+        self.assertIn("Project back's Line forms is not installed yet", self.home.sia("status", "--all").stdout)
 
     def test_setting_and_clearing_a_project_line(self):
         self.two_projects()

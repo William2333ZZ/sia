@@ -49,6 +49,8 @@ PROCESS_STARTERS = {
                         "and launcher's sandbox; it takes no slot",
     "kernel/demo.py": "when a person runs `sia demo`: git on the sample project it just wrote, and bin/sia on the home it just "
                       "made, both in its own new folder",
+    "kernel/console.py": "when a person runs `sia open`: git for the one pinned commit of SIA console, and node on that commit "
+                         "or on the copy the person names (ADR-0044)",
     "kernel/merge.py": "runs git merge-file only on files the Kernel wrote, in a temporary directory the Kernel made (ADR-0016)",
     "kernel/fake_agent.py": "the fake agent for tests, which itself runs in the sandbox",
     "kernel/github_channel.py": "runs the logged-in gh of this machine outside the sandbox, only on the one repo the Kernel config "
@@ -120,9 +122,10 @@ FINISHED = ("succeeded", "failed", "abandoned")
 RUN_FIELDS = {
     "status": "k.runs.enter_running(a) starts a segment, k.runs.end_segment(a, runs.Paused.… or runs.Finished.…) "
               "ends one",
-    "stop_kind": "k.runs.end_segment(a, runs.Paused.for_plan/for_login/for_seat/for_github/for_model/crashed(…)) sets it, "
-                 "k.runs.resumed(a) clears it",
+    "stop_kind": "k.runs.end_segment(a, runs.Paused.for_plan/for_login/for_seat/for_github/for_model/for_gone_model/"
+                 "crashed(…)) sets it, k.runs.resumed(a) clears it",
     "plan_wait": "k.runs.end_segment(a, runs.Paused.for_plan(…)) sets it, k.runs.resumed(a) clears it",
+    "gone_model": "k.runs.end_segment(a, runs.Paused.for_gone_model(…)) sets it, any other ending clears it",
     "supervisor_pid": "k.runs.enter_running(a) sets it, k.runs.end_segment(a, …) clears it",
 }
 
@@ -268,6 +271,7 @@ LAYERS = {
     "project_queues": (2, (PEERS,)), "order_drafts": (2, (PEERS,)),
     "seats": (2, ("agents", "desks", "gates")),
     "kernel_summary": (2, ()),  # not in the table: the plain-language summary of a Kernel change
+    "questions": (2, ()),  # not in the table: questions to a person at a terminal
     # 3: one agent call, the orchestrator protocol and its ops, one segment's step loop
     "calls": (3, ()), "workflow_host": (3, ("calls",)), "ops": (3, (PEERS,)),
     "review_copy": (3, ("candidate_checks",)), "order_ops": (3, ("desks", "decision")),
@@ -283,17 +287,22 @@ LAYERS = {
     "projects": (4, ("config", "desks")), "line_packages": (4, ()), "project_tree": (4, ("github_channel",)),
     "project_flow": (4, ("landing", "projects", "project_tree", "line_packages")),
     "self_check": (4, ()),  # not in the table: the SIA Line's self check; it imports calls, version_flow names it
+    "model_login": (4, ()),  # not in the table: the model a gateway program works with; it imports calls
     # 5: dispatching Orders, and what runs beside it
     "order_queue": (5, ("desks", "runs")), "dispatch": (5, ("landing", "order_queue", "gates", "seats")),
+    "order_moves": (5, ("order_queue", "picking", "keeper", "resuming")),
     "parallel": (5, ("dispatch", "kernels", "keeper", "picking")),
     "picking": (5, ()), "keeper": (5, ()), "triage": (5, ()), "publish": (5, ()), "kernels": (5, ()),
-    "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
+    "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ("inbox",)),
+    "inbox": (5, ("keeper", "picking", "triage")),  # not in the table: what `sia inbox` says about their records
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "status")),
+    "status": (6, ()),  # not in the table: what `sia status` shows
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
-    "demo": (6, ("doctor",)),  # not in the table: `sia demo`
+    "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`
     "start": (6, ("doctor", "supervisor")),  # not in the table: `sia start`
+    "console": (6, ("doctor", "start")),  # not in the table: `sia open`
     "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel
     "roundtrip_check": (6, ()),  # not in the table: a program of its own (python3 -m kernel.roundtrip_check)
 }
@@ -326,10 +335,10 @@ LAYER_EXCEPTIONS = {
     ("kernel/landing.py", "project_flow"): "L4 -> L4, local import (cycle): lines",
     ("kernel/landing.py", "version_flow"): "L4 -> L4, local import (cycle): lines",
     ("kernel/limits.py", "plan_usage"): "L0 -> L0, local import (cycle): _plan_limits",
-    ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: _check_claude, _blocked_text",
+    ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: what_to_do, _check_claude, _blocked_text",
     ("kernel/login_check.py", "claude_login"): "L2 -> L2, same layer: what_to_do, _check_claude",
     ("kernel/login_check.py", "launcher"): "L2 -> L2, same layer: what_to_do, _check_claude, _check_codex",
-    ("kernel/order_ops.py", "keeper"): "L3 -> L5, local import (cycle): approve_and_lock, op_suggest_label",
+    ("kernel/order_ops.py", "keeper"): "L3 -> L5, local import (cycle): approve_and_lock, _approve_as_shown",
     ("kernel/order_ops.py", "projects"): "L3 -> L4, local import (cycle): _own_project",
     ("kernel/order_ops.py", "triage"): "L3 -> L5, upward: op_suggest_label.ask",
     ("kernel/order_ops.py", "workflow_host"):
@@ -397,7 +406,7 @@ LOCAL_IMPORTS = {
     ("kernel/limits.py", "_plan_limits", "plan_usage"): "plan_usage -> limits",
     ("kernel/order_ops.py", "_own_project", "projects"): "projects -> project_queues -> order_queue -> order_ops",
     ("kernel/order_ops.py", "approve_and_lock", "keeper"): "keeper -> order_ops",
-    ("kernel/order_ops.py", "op_suggest_label", "keeper"): "keeper -> order_ops",
+    ("kernel/order_ops.py", "_approve_as_shown", "keeper"): "keeper -> order_ops",
     ("kernel/parallel.py", "Pool.stop", "supervisor"): "supervisor -> parallel",
     ("kernel/parallel.py", "worker_main", "supervisor"): "supervisor -> parallel",
     ("kernel/picking.py", "_apply_verdict", "keeper"): "keeper -> picking",
@@ -441,7 +450,6 @@ SUPPLIER_MODULES = {
 # supplier module, then lower the count; it only shrinks. What is left names a file, a command or an example, not a
 # decision about who works:
 SUPPLIER_LEAKS = {
-    "kernel/cli.py": 5,          # the `sia claude-login` and `sia mcode-login` commands a person types
     "kernel/demo.py": 1,         # the scripted agent the demo runs, by its name in the Kernel config
     "kernel/core_review.py": 3,  # the test modules each core area's review runs (tests.test_claude_login, test_codex)
     "kernel/kernel_flow.py": 1,  # "for example Codex": an example of another family, in the words a person reads
@@ -657,7 +665,8 @@ GH_READS = {
     "list_issues": {("issue", "list")}, "read_file": {("api", "?")}, "find_pr": {("pr", "list")},
     "get_pr": {("pr", "view")},
 }
-GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("label", "create"),
+GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),
+             ("label", "create"),
              ("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "merge"), ("pr", "close")}
 
 

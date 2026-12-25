@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Follow the README on a clean home, and fail loudly at the first step that does not work as written.
 
-    python3 tests/clean_home.py [--ref HEAD] [--transcript FILE] [--keep]
+    python3 tests/clean_home.py [--ref HEAD] [--transcript FILE] [--keep] [--seed-version N | --old-seed]
 
-In a throwaway folder with an empty HOME, it runs the shell blocks of FOLLOWED, line by line in one bash: clone this
-repository, `sia demo`, `sia start` on a scratch git repository in ~/code/my-app, with a person's answers typed in a
-terminal, add an Order, approve it, serve it to a finished Run, pull the result, upgrade to a second release and go back,
-then set up the home again by hand. It changes only what deviations() lists, and says so in the transcript. Needs
-Python 3.10+, git, bash and a C compiler (cc); no network, no agent login, no plan usage. Not part of the unit tests:
-run it by hand before a release (docs/operator-guide.md, Releases).
+It first refuses a commit whose seed is not the newest version of SIA's own part, or not whole (`bin/seed check`), so no
+release gives a new home an old one unless you name that version.
+
+In a throwaway folder with an empty HOME, it runs the shell blocks of FOLLOWED, line by line in one bash: install SIA,
+`sia demo`, `sia start` on a scratch git repository in ~/code/my-app, with a person's answers typed in a
+terminal, and the commands that `sia start` prints for the first Order: add it, approve it, serve it to a finished Run,
+pull the result. Then it upgrades to a second release and goes back, and sets up the home again by hand. It changes only
+what deviations() lists, and says so in the transcript. Needs Python 3.10+, git, bash, openssl and a C compiler (cc), and
+the network only for the seed; no agent login, no plan usage. Not part of the unit tests: run it by hand before a release
+(docs/operator-guide.md, Releases).
 """
 
 from __future__ import annotations
@@ -27,37 +31,23 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 from kernel import demo  # noqa: E402 - its sample project, Order and scripted work are this check's too
+from tests import model_service  # noqa: E402
 
-FOLLOWED = (("README.md", ("Try it", "Use it on your project", "Your first Order", "Upgrade")),
+FOLLOWED = (("README.md", ("Try it", "Use it on your project")), ("docs/operator-guide.md", ("Upgrade",)),
             ("docs/operator-guide.md", ("Set up by hand",)))
-URL = "https://github.com/William2333ZZ/sia.git"
-FAKE_AGENT = {**demo.AGENT, "adapter": "fake"}  # it stands in for Claude Code, which a new home names
-# Claude Code while SIA is set up: a sign-in that gives a made-up token, and an answer to doctor's login check that is
-# good only when that token reached it. In C, because the sandbox opens an installed program only when it is native.
-CLAUDE = r'''
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+URL = "https://codeload.github.com/William2333ZZ/sia/tar.gz/master"
+FAKE_AGENT = {**demo.AGENT, "adapter": "fake"}  # it stands in for the program that a new home names
+# The agent program while SIA is set up: tests/model_service.py's, which works with the made-up model service there. In C,
+# because the sandbox opens an installed program only when it is native.
+PROGRAM = f"""
 #include <unistd.h>
-#define TOKEN "sk-ant-oat01-made-up-by-clean-home-and-good-for-nothing"
-int main(int n, char **a) {
-    char line[256] = "";
-    const char *fd = getenv("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR");
-    if (n > 1 && !strcmp(a[1], "--version")) return puts("0.0.0 (a stand-in for Claude Code)") < 0;
-    if (n > 1 && !strcmp(a[1], "setup-token")) {
-        printf("Sign in at https://claude.example.invalid/ and paste the code here: ");
-        fflush(stdout);
-        if (!fgets(line, sizeof line, stdin)) return 1;
-        return puts("Long-lived authentication token created\nYour OAuth token:\n" TOKEN) < 0;
-    }
-    int ok = fd && read(atoi(fd), line, sizeof line - 1) > 0 && !strncmp(line, TOKEN, strlen(TOKEN));
-    printf("{\"type\":\"result\",\"is_error\":%s,\"result\":\"%s\"}\n", ok ? "false" : "true", ok ? "ok" : "no login");
-    return !ok;
-}
-'''
-SIGN_IN = [("Sign in now?", "y"), ("paste the code", "made-up")]
-ANSWERS = [("Where?", ""), ("Minutes", "60"), ("Dollars", "5"), *SIGN_IN,
-           ("Which command", "python3 -m unittest"), ("Connect it?", "y")]
+int main(int n, char **a) {{
+    char *v[n + 3];
+    v[0] = {json.dumps(sys.executable)}; v[1] = "-c"; v[2] = {json.dumps(model_service.PROGRAM)};
+    for (int i = 1; i <= n; i++) v[i + 2] = a[i];
+    return execv(v[0], v);
+}}
+"""
 
 
 def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, str]]:
@@ -67,27 +57,34 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
 
     def typed(answers, command: str) -> str:
         return f"{shlex.join([sys.executable, str(REPO / 'tests/at_terminal.py'), json.dumps(answers)])} {command}"
+    model = [("The service's base URL", (t / "address").read_text()), ("The model's name", model_service.MODEL),
+             ("The API key, or", model_service.KEY), ("tokens a Run may use", "20"), ("tokens a day", "100")]
+    answers = [("Where?", ""), ("Minutes", "60"), *model, ("Which command", "python3 -m unittest"), ("Connect it?", "y")]
     return [
-        (re.compile(re.escape(URL)), lambda run: run.replace(URL, (t / "sia.git").as_uri()),
-         f"the clone comes from a copy of this repository with v{old} tagged, not from GitHub"),
-        (re.compile(r"^bin/sia demo$"), lambda run: f"{run} --yes", "nobody is here to approve the demo's Order"),
-        (re.compile(r"^bin/sia start "), lambda run: typed(ANSWERS, run),
-         "the answers are typed in a terminal, and Claude Code is a stand-in: no login, no plan usage"),
-        (re.compile(r"^sia claude-login$"), lambda run: typed(SIGN_IN[1:], run.replace("sia", "bin/sia", 1)),
-         "the sign-in is typed in a terminal, to the same stand-in"),
+        (re.compile(re.escape(URL)),
+         lambda run: "\n".join((f"{me('--archive', t, old, new)}", run.replace(URL, (t / "sia.tar.gz").as_uri()),
+                                'export PATH="$HOME/.local/bin:$PATH"')),
+         f"the archive comes from a copy of this repository, not from GitHub: v{old} the first time, then the next "
+         f"release, v{new}. The export stands for a new terminal, which the installer sets up"),
+        (re.compile(r"^sia demo$"), lambda run: f"{run} --yes", "nobody is here to approve the demo's Order"),
+        (re.compile(r"^sia start "),
+         lambda run: "\n".join((f"{typed(answers, run)} | tee {t / 'start.txt'}",
+                                f"{me('--printed', t, old, new)} > {t / 'order.sh'}", f". {t / 'order.sh'}")),
+         "the answers are typed in a terminal. The agent program and its model are stand-ins: no plan usage. Then the script "
+         "runs the commands it printed, but for `sia open`, which keeps a page open"),
+        (re.compile(r"^sia cursor-login$"), lambda run: typed(model, run),
+         "the answers are typed in a terminal, for the same stand-ins"),
         (re.compile(r"^sia init "), lambda run: f'rm -rf "$SIA_HOME"\n{run}',
          "the home that `sia start` made is deleted first, to set up again by hand"),
         (re.compile(r"--body-file order\.md"),
          lambda run: f"{me('--fake-agent')} \"$SIA_HOME/kernel/config.json\"\n{me('--write', 'order.md')}\n{run}",
          "first the agents become the test suite's fake one (kernel/fake_agent.py), and order.md is written"),
-        (re.compile(r"^sia serve --until-idle$"), lambda run: f"{run}\nsia status | grep '^- Result: done$' >/dev/null",
+        (re.compile(r"^sia serve --until-idle$"), lambda run: f"{run}\nsia status --all | grep '^- Result: done$' >/dev/null",
          "then the Run must be done"),
-        (re.compile(r"^git -C ~/code/my-app pull "),
+        (re.compile(r"^git -C \S+ pull "),
          lambda run: f"{run}\ntest \"$(cd ~/code/my-app && python3 app.py --version)\" = 1.0",
          "then the change must be in ~/code/my-app"),
-        (re.compile(r"^git fetch --tags$"), lambda run: f"{me('--cut', t, old, new)}\n{run}",
-         f"first the next release, v{new}, is cut in the copy of the repository"),
-        (re.compile(r"<tag>"), lambda run: f"{run.replace('<tag>', f'v{new}')}\nWANT={new}", f"<tag> is v{new}"),
+        (re.compile(r"^sia switch-kernel$"), lambda run: f"{run}\nWANT={new}", f"then SIA {new} is expected"),
         (re.compile(r"^sia switch-kernel --back$"), lambda run: f"{run}\nWANT={old}", f"then SIA {old} is expected"),
         (re.compile(r"^sia --version$"),
          lambda run: f"{run}\nsia --version | grep \"^SIA $WANT (Kernel \" >/dev/null",
@@ -114,12 +111,16 @@ def command_lines(text: str, sections) -> list[str]:
     return out
 
 
-def bash_script(lines: list[str], rules) -> tuple[str, list[str]]:
-    """One bash script: each line announced, then run; the first failure names its step and stops."""
-    body = ["set -eo pipefail", "shopt -s expand_aliases",
-            "trap 'code=$?; printf \"\\nFAILED at step %s (exit %s): %s\\n\" \"$N\" \"$code\" \"$STEP\"; "
-            "exit $code' ERR"]
-    used = []
+def printed(t: Path) -> list[str]:
+    """The commands for the first Order, at the end of what `sia start` showed. The last one opens the page."""
+    end = (t / "start.txt").read_text().split("6. Your first Order")[1]
+    *commands, watch = [x.strip() for x in end.splitlines() if x.startswith("    ")]
+    return commands if watch.endswith(" open") else sys.exit(f"clean_home: the last command is not `sia open`: {watch}")
+
+
+def steps(lines: list[str], rules) -> tuple[list[str], list[str]]:
+    """Bash that announces each line, then runs it, and what differs from the lines and why."""
+    body, used = [], []
     for n, line in enumerate(lines, 1):
         run = line
         for pattern, change, why in rules:
@@ -128,7 +129,15 @@ def bash_script(lines: list[str], rules) -> tuple[str, list[str]]:
                 run = change(run)
         body += [f"N={n}; STEP={shlex.quote(line)}", f"printf '\\n[%s] $ %s\\n' {n} {shlex.quote(line)}",
                  *(f"printf '    (script) $ %s\\n' {shlex.quote(x)}" for x in run.splitlines() if x != line), run]
-    return "\n".join(body + ["printf '\\nEvery step worked as written.\\n'"]) + "\n", used
+    return body, used
+
+
+def bash_script(lines: list[str], rules) -> tuple[str, list[str]]:
+    """One bash script of all the steps; the first failure names its step and stops."""
+    body, used = steps(lines, rules)
+    return "\n".join(["set -eo pipefail", "shopt -s expand_aliases",
+                      "trap 'code=$?; printf \"\\nFAILED at step %s (exit %s): %s\\n\" \"$N\" \"$code\" \"$STEP\"; "
+                      "exit $code' ERR", *body, "printf '\\nEvery step worked as written.\\n'"]) + "\n", used
 
 
 def git(*args, cwd: Path | None = None) -> str:
@@ -147,12 +156,12 @@ def bumped(version: str) -> str:
 
 
 def prepare(t: Path, ref: str, old: str) -> Path:
-    """A HOME with Claude Code's stand-in and a scratch project in ~/code/my-app, and a copy of this repository with
+    """A HOME with the agent program's stand-in and a scratch project in ~/code/my-app, and a copy of this repository with
     v<old> at ref."""
     home = t / "home"
-    claude = home / ".local" / "bin" / "claude"
-    claude.parent.mkdir(parents=True)
-    subprocess.run(["cc", "-x", "c", "-", "-o", str(claude)], input=CLAUDE, text=True, check=True)
+    program = home / ".local" / "bin" / "agent-host"
+    program.parent.mkdir(parents=True)
+    subprocess.run(["cc", "-x", "c", "-", "-o", str(program)], input=PROGRAM, text=True, check=True)
     app = home / "code" / "my-app"
     app.mkdir(parents=True)
     for name, text in demo.PROJECT.items():
@@ -163,8 +172,16 @@ def prepare(t: Path, ref: str, old: str) -> Path:
     git("clone", "-q", "--bare", "--no-tags", str(REPO), str(t / "sia.git"))
     git("-C", str(t / "sia.git"), "fetch", "-q", str(REPO), ref)
     git("-C", str(t / "sia.git"), "tag", "-f", f"v{old}", "FETCH_HEAD")
-    git("-C", str(t / "sia.git"), "update-ref", "--no-deref", "HEAD", "FETCH_HEAD")  # what a plain clone checks out
     return home
+
+
+def archive(t: Path, old: str, new: str) -> None:
+    """What GitHub gives for the copy: v<old> the first time, and after that the next release, cut then."""
+    first = not (t / "sia.tar.gz").exists()
+    if not first:
+        cut(t, old, new)
+    git("-C", str(t / "sia.git"), "archive", "--format=tar.gz", "--prefix=sia-master/", "-o", str(t / "sia.tar.gz"),
+        f"v{old if first else new}")
 
 
 def cut(t: Path, old: str, new: str) -> None:
@@ -183,9 +200,13 @@ def main() -> int:
     p.add_argument("--ref", default="HEAD", help="the commit to install as the current release (default HEAD)")
     p.add_argument("--transcript", help="also write everything shown to this file")
     p.add_argument("--keep", action="store_true", help="keep the throwaway folder")
+    seed = p.add_mutually_exclusive_group()
+    seed.add_argument("--seed-version", help="release with this version of SIA's own part, though SIA has made newer ones")
+    seed.add_argument("--old-seed", action="store_true", help="skip the seed's check: a trial, not a release")
     p.add_argument("--fake-agent", help=argparse.SUPPRESS)
     p.add_argument("--write", help=argparse.SUPPRESS)
-    p.add_argument("--cut", nargs=3, help=argparse.SUPPRESS)
+    p.add_argument("--archive", nargs=3, help=argparse.SUPPRESS)
+    p.add_argument("--printed", nargs=3, help=argparse.SUPPRESS)
     a = p.parse_args()
     if a.fake_agent:  # the steps the script adds, run from inside the bash
         cfg = json.loads(Path(a.fake_agent).read_text())
@@ -194,13 +215,27 @@ def main() -> int:
     if a.write:
         Path(a.write).write_text(demo.ORDER)
         return 0
-    if a.cut:
-        cut(Path(a.cut[0]), a.cut[1], a.cut[2])
+    if a.archive:
+        archive(Path(a.archive[0]), a.archive[1], a.archive[2])
         return 0
 
+    if a.printed:
+        t = Path(a.printed[0])
+        body, used = steps(printed(t), deviations(t, *a.printed[1:]))
+        said = "\n".join(["", "What `sia start` printed comes next, with steps of its own. What differs, and why:",
+                          *(f"  - {x}" for x in used)])
+        print("\n".join([f"printf '%s\\n' {shlex.quote(said)}", *body]))
+        return 0
+
+    named = ("--version", a.seed_version) if a.seed_version else ()
+    if not a.old_seed and subprocess.run([sys.executable, str(REPO / "bin" / "seed"), "check", a.ref, *named]).returncode:
+        print("clean_home: FAILED: a release needs the newest seed, or --seed-version with the one it holds", file=sys.stderr)
+        return 1
     old = version_at(a.ref)
     new = bumped(old)
-    t = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-clean-home-")))
+    t = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-clean-home-", dir="/tmp")))  # short, as a home's path has to be
+    model_service.certify(t / "certificate")
+    (t / "address").write_text(model_service.Service(certificate=t / "certificate").address)
     home = prepare(t, a.ref, old)
     rules = deviations(t, old, new)
     lines = [x for file, sections in FOLLOWED  # each as it is now, so an uncommitted break fails too
@@ -209,8 +244,8 @@ def main() -> int:
     (t / "readme.sh").write_text(script)
     (t / "tmp").mkdir()  # the demo's folder goes in it, and away with the rest
     env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "en_US.UTF-8",
-           "TMPDIR": str(t / "tmp"), **{k: os.environ[k] for k in ("USER", "LOGNAME") if k in os.environ}}
-    head = [f"clean_home: {' and '.join(f for f, _ in FOLLOWED)} as in {REPO}, code of "
+           "TMPDIR": str(t / "tmp"), "SSL_CERT_FILE": str(t / "certificate"), **{k: os.environ[k] for k in ("USER", "LOGNAME") if k in os.environ}}
+    head = [f"clean_home: {' and '.join(dict.fromkeys(f for f, _ in FOLLOWED))} as in {REPO}, code of "
             f"{git('-C', str(REPO), 'rev-parse', '--short', a.ref)}, on "
             f"{sys.platform}, Python {sys.version.split()[0]}, {git('--version')}",
             f"throwaway folder {t}; HOME={home}", "", "What differs from what they say, and why:",

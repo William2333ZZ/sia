@@ -24,7 +24,7 @@ from io import BytesIO
 from pathlib import Path
 
 from kernel import limits, query, versions
-from tests.test_orchestration import LIMITS, REPO, SELF_CHECK, SIA, Home as OrchHome
+from tests.test_orchestration import LIMITS, REPO, SELF_CHECK, SIA, SMALL_WORKFLOW, Home as OrchHome
 
 # One implementer script per Order: implement (it may be slowed, so Runs overlap in time) -> hand to review -> wrap up.
 
@@ -44,12 +44,17 @@ def reviewer_note(n: int, sleep: float = 0) -> dict:
                       {"result": {"done": True}}]}
 
 
+def reviewer_says(note: str) -> dict:
+    """A reviewer whose note is only in its verdict: no change-note.md."""
+    return {"turns": [{"result": {"verdict": "pass", "report": "good", "change_note": note}}, {"result": {"done": True}}]}
+
+
 class Home(OrchHome):
     def setup(self, implementers: dict, reviewers: dict | None = None, parallel: int | None = 3,
               limits_: dict | None = None, decision: dict | None = None, code_dir: Path | None = None) -> None:
         """implementers / reviewers: {Order number: script}."""
         reviewers = reviewers or {n: reviewer_note(n) for n in implementers}
-        cfg = {"limits": limits_ or LIMITS, "sia_code_dir": str(code_dir or REPO / "sia"),
+        cfg = {"limits": limits_ or LIMITS, "sia_code_dir": str(code_dir or SMALL_WORKFLOW),
                "agent": {"adapter": "fake", "behaviors": {
                    "implementer": {**SELF_CHECK["implementer"], "items": {str(n): b for n, b in implementers.items()}},
                    "reviewer": {**SELF_CHECK["reviewer"], "items": {str(n): b for n, b in reviewers.items()}}}},
@@ -139,8 +144,8 @@ class IndependentItems(Case):
         self.approve(2)
         proc = self.home.background("serve", "--until-idle")
         self.addCleanup(proc.kill)
-        self.home.wait_for(lambda: "2 Runs are in progress at once" in self.home.sia("status").stdout)
-        text = self.home.sia("status").stdout
+        self.home.wait_for(lambda: "2 Runs are in progress at once" in self.home.sia("status", "--all").stdout)
+        text = self.home.sia("status", "--all").stdout
         self.assertIn("Run 1 (working)", text)
         self.assertIn("- Reached: working", text)
         proc.wait(timeout=300)
@@ -309,7 +314,7 @@ class WaitingDoesNotBlockOthers(Case):
         self.home.wait_for(lambda: "[Item 1]" in self.home.sia("inbox").stdout)
         inbox = self.home.sia("inbox").stdout
         asker = next(a for a in self.home.attempts() if a["item"]["number"] == 1)
-        self.assertIn(f"Run {asker['id']}", inbox)
+        self.assertIn(f"Run {asker['number']} cannot go on without your answer.", inbox)
         other = next(a for a in self.home.attempts() if a["item"]["number"] == 2)
         self.assertEqual(other["status"], "running")  # one waits, the other goes on
         r = self.home.sia("answer", "1", "No need")
@@ -430,7 +435,7 @@ class LaunchedSeedAndOldHomes(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.home.store().current(), 2)
 
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertEqual(r.returncode, 0)
         self.assertIn("## Run 1 (a-0001)", r.stdout)
         self.home.setup({n: impl_writes({f"sia/new{n}.py": "NEW = 1\n"}, sleep=1) for n in (2, 3)},

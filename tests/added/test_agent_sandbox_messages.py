@@ -160,7 +160,7 @@ class StoreLabelHasNoOwnerToFind(unittest.TestCase):
     def test_a_file_owned_twice_is_still_reported(self):
         both, neither = seed.unowned(self.root, ["sia/workflow.py", "kernel/cli.py"])
         self.assertEqual((both, neither), ([], []))
-        with mock.patch.object(seed.ownership, "SEED_PATHS", ("sia", "kernel")):
+        with mock.patch.object(seed.ownership, "seed_files", return_value=["kernel/cli.py"]):
             self.assertEqual(seed.unowned(self.root, ["kernel/cli.py"]), (["kernel/cli.py"], []))
 
 
