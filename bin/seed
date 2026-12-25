@@ -50,7 +50,6 @@ LEFT_OUT = {
         "sia/tests/test_bootstrap_check.py", "sia/tests/test_order_picking.py::test_real_acceptance_file",
         "sia/tests/test_order_picking.py::test_real_goal_items",
         "sia/tests/test_order_picking.py::test_picking_can_cite_new_item_4_and_serve_b7",
-        "sia/tests/test_order_picking.py::test_confidence_lists_exactly_the_satisfied_conditions",
         "sia/tests/test_order_picking.py::test_real_only_read_from_checklist",
         "sia/tests/test_order_picking.py::test_docs_describe_second_class",
         "sia/tests/test_picking_evidence_rule.py::test_rule_12_untouched",
@@ -114,7 +113,7 @@ REWORDED = {
     "sia/tests/test_picking_owner_goal.py": ((r'"#\d+",', ""),),
     "sia/tests/test_picking_evidence_rule.py": (
         (r"(?m)^# #\d+: the keeper half .*\n", ""),
-        (r"from sia\.tests import test_bootstrap_acceptance as acceptance\nfrom sia\.tests\.test_goal_doc import RULE_12_SHA256\n", "")),
+        (r"from sia\.tests\.test_goal_doc import RULE_12_SHA256\n", "")),
     "sia/tests/test_order_picking.py": (
         (r"第三节第 2 条 “An Agent approves[^”]*”", "第三节第 2 条 第二条的原文。"),
         (r"def judge\(o\):\n    return order\.judge\(o, LINES\)\n", PICKING_TESTS_PAGES),

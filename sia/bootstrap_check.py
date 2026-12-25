@@ -24,6 +24,10 @@ NOW = re.compile(r"(?:现在|\bNow)[：:][ \t]*(?:"
                  + "|".join(rf"(?P<s{i}>{zh}|(?i:{en})\b)" for i, (zh, en) in enumerate(STATE_WORDS.values()))
                  + ")")
 VOID_TITLE = re.compile(r"作废|^Void(?:ed)?[ \t]*[:：]", re.I)  # Chinese anywhere in the title; English only as its prefix
+
+
+def is_void_title(title):
+    return bool(VOID_TITLE.search(title))
 AGREEMENT_RATE = re.compile(r"一致率|agreement rate", re.I)
 NUM = r"(\d+)"
 PCT = r"\d+(?:\.\d+)?%"
@@ -235,8 +239,8 @@ check("B1.7")(_b1_7)
 
 
 def parse(text):
-    """未作废的条件：[(编号, 标题)]；标题里有“作废”的跳过。"""
-    return [(m.group(1), m.group(4)) for m in ITEM.finditer(text) if not VOID_TITLE.search(m.group(4))]
+    """未作废的条件：[(编号, 标题)]；标题里含“作废”或以 Void: 开头的跳过。"""
+    return [(m.group(1), m.group(4)) for m in ITEM.finditer(text) if not is_void_title(m.group(4))]
 
 
 def recorded_now(text):
