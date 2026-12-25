@@ -2,22 +2,21 @@
 
 English · [Chinese](README.zh-CN.md)
 
-**Hand over a written request, and come back to a change that is reviewed and tested. One coding agent builds it, a
-second one reviews it, and SIA runs your tests itself before anything is merged.**
+**SIA is a software factory on your own computer. A written request goes in, passes the stations of a Line, and comes out
+as a change that is reviewed and tested. SIA runs your tests itself before anything is merged.**
 
-SIA is young. It runs on your own computer, a Mac or Linux, with nothing to host, and nothing starts before you approve
-it. Linux is still [experimental](#what-you-need).
+SIA is young. It runs on a Mac or on Linux, with nothing to host, and nothing starts before you approve it. Linux is still [experimental](#what-you-need).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
   <img src="docs/assets/demo-light.webp" width="760" alt="What SIA did with one request, Add a --version flag, step by step. You: Order, approved. An agent: Implement, done in 2 s. Another agent: Review, passed in 2 s. SIA's Kernel: Check, passed in 1 s. SIA's Kernel: Deliver, done in under 1 s.">
 </picture>
 
-An **Order** is your written request. The **Kernel** is the part of SIA that runs the agents, the tests and the merge,
-and no agent can write to it.
+An **Order** is your written request, and the **Line** is its way through the stations. The **Kernel** is the part of SIA
+that runs the Line, the tests and the merge. Nothing that works at a station can write to it.
 
-<sub>From SIA's page after the demo below. The demo's two agents only play back a script and call no model. The sandboxes,
-the test run and the merge are real.</sub>
+<sub>From SIA's page after the demo below. In the demo a script answers in place of a model. The sandboxes, the test run and
+the merge are real.</sub>
 
 ## Try it
 
@@ -47,15 +46,20 @@ clone, `sh install.sh` installs that copy, and `bin/sia demo` works without inst
 
 ## How it works
 
-The picture above shows the steps of an Order, its **Line**. One pass through them is a **Run**. The agent that makes
-the change is the implementer, and the agent that judges it is the reviewer.
+The picture above shows an Order that went over its Line. Each station does one thing. **Implement** makes the change,
+**Review** judges it, **Check** runs your tests, and **Deliver** merges the change or opens a pull request. One pass over the
+Line is a **Run**.
 
-- When you approve an Order, SIA locks its text, so the agents work on what you read.
-- An agent that needs a decision from you asks. `sia inbox` shows what is asked and why, and the Run waits for your
-  answer.
-- Work goes back to the implementer when the reviewer or your tests say no, or when it clashes with newer work. The
-  reviewer can send it back at most twice in a row, and the Kernel at most twice in a Run. After that the Run ends as
-  failed, and nothing is delivered.
+Nobody works there under a name or a role, and you lead no staff. At Implement and Review a coding program does the work,
+Cursor unless you choose another, each time in a sandbox. Check and Deliver are the Kernel's own, and nothing can skip
+them.
+
+- When you approve an Order, SIA locks its text, so the stations work from what you read.
+- A station that needs a decision from you stands still and asks. `sia inbox` shows what is asked and why, and the Run
+  waits for your answer.
+- An Order goes back to Implement when Review or your tests say no, or when it clashes with newer work. Review can send it
+  back at most twice in a row, and the Kernel at most twice in a Run. After that the Run ends as failed, and nothing is
+  delivered.
 - For a project on GitHub, the last step opens a pull request and leaves the merge to you.
 - A project can have a Line of its own, for example with a plan before the build. See
   [Build a Line for your project](docs/build-your-own-line.md).
@@ -66,7 +70,7 @@ You can check each of these in the code.
 
 - **Your tests decide.** The Kernel runs your test command itself before it delivers anything. The command is in the
   Kernel's settings, so no agent and no Order can change it or leave it out
-  ([ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)). It runs on the files that the reviewer passed.
+  ([ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)). It runs on the files that Review passed.
   If your branch has moved since, the Kernel merges the newer work in, tests the result and delivers it without a second
   review. The tests are files of your project, and an agent can edit those.
   [What the sandbox does not stop](SECURITY.md#what-it-does-not-stop) says what helps.
@@ -76,13 +80,13 @@ You can check each of these in the code.
     <img src="docs/assets/back-light.webp" width="615" alt="Three steps of a Run on SIA's page. An agent: Implement, done, 2 visits, 10 s. Another agent: Review, passed, 2 visits, 8 s. SIA's Kernel: Check, passed, 2 visits, 1 s. An arrow from Check back to Implement says: Sent back to Implement once.">
   </picture>
 
-  <sub>A Run on a made-up project, with scripted agents. The reviewer had passed the first change. The tests failed, so the
-  Kernel sent it back.</sub>
+  <sub>A Run on a made-up project, with scripted answers in place of a model. Review had passed the first change. The tests
+  failed, so the Kernel sent it back.</sub>
 
-- **No agent reviews its own work.** The reviewer runs in a sandbox of its own and cannot edit the change. In the
-  default Line it gets the finished change without the implementer's plan, notes or commit messages
-  ([kernel/review_copy.py](kernel/review_copy.py)). For a bug fix it also gets the output that the implementer reports
-  from before and after the fix, and runs that check again.
+- **Review judges what it did not make.** It runs in a sandbox of its own and cannot edit the change. In the default Line
+  it gets the finished change without the plan, the notes or the commit messages of Implement
+  ([kernel/review_copy.py](kernel/review_copy.py)). For a bug fix it also gets the output that Implement reports from
+  before and after the fix, and runs that check again.
 - **Agents do not push.** In a home that `sia start` sets up, no agent holds a login that reaches your GitHub account.
   The Kernel pushes, after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
 - **It works on itself, and you can go back.** SIA's prompts and the order of its steps are SIA's own part: code that
@@ -187,8 +191,8 @@ own workflow with people approving in the middle, when you want to steer or take
 should start on a schedule, or when you need Linux for more than an experiment. It does much more than SIA, and far more
 people follow it on GitHub.
 
-**SIA** is for one person who wants to hand over written requests and get back changes that a second agent and the
-project's own tests have passed, with nothing to host.
+**SIA** is for one person who wants to hand over written requests and get back changes that have passed a review and the
+project's own tests, with nothing to host.
 
 | | LoopForge | SIA |
 |---|---|---|

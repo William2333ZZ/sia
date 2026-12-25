@@ -2,18 +2,18 @@
 
 [English](README.md) · 简体中文
 
-**把想要的改动写下来交出去，拿回来的改动已经审查过、测试过。一个编程 agent 动手写，另一个 agent 审查。合并之前，SIA 还会亲自运行你的测试。**
+**SIA 是开在你自己电脑上的一座软件工厂。写好的请求从一头进去，依次经过一条 Line 上的各个工位，从另一头出来的改动已经审查过、测试过。合并之前，SIA 还会亲自运行你的测试。**
 
-SIA 还很年轻。它就在你自己的电脑上运行，Mac 或 Linux 都行，不用部署任何服务。没有你的批准，什么都不会开始。Linux 支持目前还是[实验性的](#你需要准备什么)。
+SIA 还很年轻。Mac 和 Linux 上都能运行，不用部署任何服务。没有你的批准，什么都不会开始。Linux 支持目前还是[实验性的](#你需要准备什么)。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
   <img src="docs/assets/demo-light.webp" width="760" alt="SIA 处理一条请求“Add a --version flag”的每一步。你：Order，已批准。一个 agent：Implement，2 秒完成。另一个 agent：Review，2 秒通过。SIA 的 Kernel：Check，1 秒通过。SIA 的 Kernel：Deliver，不到 1 秒完成。">
 </picture>
 
-**Order** 就是你写下的请求。**Kernel** 是 SIA 里负责运行 agent、测试和合并的部分，任何 agent 都改不了它。
+**Order** 就是你写下的请求，**Line** 是它依次经过各个工位的那条路。**Kernel** 是 SIA 里负责运行 Line、测试和合并的部分，工位上干活的程序改不了它。
 
-<sub>这是跑完下面的演示之后，SIA 网页上的一部分。演示里的两个 agent 只是照脚本给出固定结果，没有调用模型。沙箱、测试和合并都是真的。</sub>
+<sub>这是跑完下面的演示之后，SIA 网页上的一部分。演示里没有调用模型，由脚本给出固定结果。沙箱、测试和合并都是真的。</sub>
 
 ## 先试一下
 
@@ -35,11 +35,13 @@ sia demo
 
 ## 它怎么工作
 
-上图里的这些步骤，合起来叫一条 **Line**。一条 Order 从头到尾走一遍，叫一次 **Run**。动手改代码的 agent 叫实现者，审查改动的 agent 叫审查者。
+上图是一条 Order 在它的 Line 上走过的路。每个工位只做一件事：**Implement** 动手改，**Review** 审查，**Check** 运行你的测试，**Deliver** 合并改动或者开一个 pull request。从头到尾走一遍，叫一次 **Run**。
 
-- 你一批准 Order，SIA 就锁定它的文字，agent 照着做的就是你读过的那一份。
-- agent 遇到要你拿主意的事会来问。用 `sia inbox` 能看到它问什么、为什么问，这次 Run 会等你回答。
-- 审查者不放行、测试没通过，或者和更新的代码冲突，活都会退回给实现者。审查者最多连续退回两次，Kernel 在一次 Run 里最多退回两次。再不过，这次 Run 就以失败结束，什么也不交付。
+工位上没有谁有名字或者头衔，你也不用带一群员工。在 Implement 和 Review 干活的是一个编程程序，不另外选就是 Cursor，每次都在沙箱里。Check 和 Deliver 是 Kernel 自己的工位，谁也跳不过。
+
+- 你一批准 Order，SIA 就锁定它的文字，各个工位照着做的就是你读过的那一份。
+- 工位遇到要你拿主意的事，会停下来问你。用 `sia inbox` 能看到它问什么、为什么问，这次 Run 会等你回答。
+- Review 不放行、测试没通过，或者和更新的代码冲突，Order 都会退回 Implement。Review 最多连续退回两次，Kernel 在一次 Run 里最多退回两次。再不过，这次 Run 就以失败结束，什么也不交付。
 - 如果项目在 GitHub 上，最后一步是开一个 pull request，合不合并由你决定。
 - 项目可以有自己的 Line，比如动手之前先写计划。见[给你的项目做一条 Line](docs/build-your-own-line.md)。
 
@@ -47,16 +49,16 @@ sia demo
 
 下面每一条都能在代码里查到。
 
-- **测试说了算。** 交付之前，Kernel 会亲自运行你的测试命令。命令写在 Kernel 的设置里，所以没有哪个 agent、哪条 Order 能改掉它或跳过它（[ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)）。测试用的就是审查者放行的那些文件。如果这期间你的分支有了新提交，Kernel 会先把它们合进来，对合并后的结果跑测试，通过就交付，不会再审查一遍。不过测试本身是你项目里的文件，agent 可以改。怎么防，见[沙箱拦不住什么](SECURITY.md#what-it-does-not-stop)。
+- **测试说了算。** 交付之前，Kernel 会亲自运行你的测试命令。命令写在 Kernel 的设置里，所以没有哪个 agent、哪条 Order 能改掉它或跳过它（[ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)）。测试用的就是 Review 放行的那些文件。如果这期间你的分支有了新提交，Kernel 会先把它们合进来，对合并后的结果跑测试，通过就交付，不会再审查一遍。不过测试本身是你项目里的文件，agent 可以改。怎么防，见[沙箱拦不住什么](SECURITY.md#what-it-does-not-stop)。
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/back-dark.webp">
     <img src="docs/assets/back-light.webp" width="615" alt="SIA 网页上一次 Run 的三个步骤。一个 agent：Implement，经过 2 次，用时 10 秒，完成。另一个 agent：Review，经过 2 次，用时 8 秒，通过。SIA 的 Kernel：Check，经过 2 次，用时 1 秒，通过。一条箭头从 Check 指回 Implement，写着：退回 Implement 一次。">
   </picture>
 
-  <sub>一个虚构项目上的一次 Run，agent 照脚本给出固定结果。第一版改动审查者放行了，但测试没过，Kernel 把它退了回去。</sub>
+  <sub>一个虚构项目上的一次 Run，由脚本代替模型给出固定结果。第一版改动 Review 放行了，但测试没过，Kernel 把它退了回去。</sub>
 
-- **写代码的 agent 不审查自己的代码。** 审查者在另一个沙箱里运行，不能修改这份改动。在默认的 Line 里，它拿到的是做好的改动，看不到实现者的计划、笔记和提交说明（[kernel/review_copy.py](kernel/review_copy.py)）。如果是修 bug，它还会拿到实现者报告的修复前后的输出，并把那项检查重新跑一遍。
+- **Review 审查的不是自己做的东西。** 它在另一个沙箱里运行，不能修改这份改动。在默认的 Line 里，它拿到的是做好的改动，看不到 Implement 的计划、笔记和提交说明（[kernel/review_copy.py](kernel/review_copy.py)）。如果是修 bug，它还会拿到 Implement 报告的修复前后的输出，并把那项检查重新跑一遍。
 - **agent 不能推送代码。** 在 `sia start` 建好的环境里，没有哪个 agent 拿着能访问你 GitHub 账号的登录凭证。推送代码的是 Kernel，而且要先通过它自己的检查（[SECURITY.md](SECURITY.md#what-the-sandbox-stops)）。
 - **它会改进自己，你随时能退回去。** 提示词和步骤顺序属于 SIA 自己的那部分代码，Run 可以修改它们。这部分每出一个新版本，Kernel 都会先测试，再让它完成一次小改动，证明它还能干活，旧版本也全都留着。`sia rollback <version>` 退回的是 SIA 自己的这部分，不会动你的项目。到 2026 年 12 月 22 日，各次 Run 已经为 SIA 自己合并了 [264 个 pull request](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live)，都在 `sia-live` 分支上。你装好的 SIA，起点就是它这样自己改出来的一个版本。
 - **它能自己找下一件事做，改进的是它自己。** 队列空了，SIA 可以起草一些改进 SIA 的 Order。一开始，它只针对自己的记录里已经出现的毛病起草修复，你也可以给它定一个目标。它不会替你的项目找活。这个功能默认关闭，打开时 `parallel_attempts` 要设为 2 或更大，见[让 SIA 自己找活干](docs/operator-guide.md#let-sia-pick-its-own-work)。打开之后每条 Order 仍然由你批准，除非你把自动批准也打开（[ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)）。
@@ -120,7 +122,7 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 **[LoopForge](https://github.com/Tencent/LoopForge)** 更适合团队，也更适合这样的需要：自己画工作流，在中间安排人来审批；活做到一半时能插话纠正或者接手；让活按时间表自动开始；在 Linux 上正式使用，而不只是试试。它的功能比 SIA 多得多，在 GitHub 上关注它的人也多得多。
 
-**SIA** 适合一个人用：把请求写下来交出去，拿回来的改动已经过了第二个 agent 的审查和项目自己的测试，而且什么服务都不用部署。
+**SIA** 适合一个人用：把请求写下来交出去，拿回来的改动已经过了审查和项目自己的测试，而且什么服务都不用部署。
 
 | | LoopForge | SIA |
 |---|---|---|
