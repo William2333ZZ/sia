@@ -561,11 +561,11 @@ def lock_problem(desk: Desk, n: int) -> str:
     item = desk.items.get(n)
     lock = item.get("lock")
     if not item.get("approved") or not lock:
-        return f"Order {desk.show(n)} is not approved and locked by the decision maker yet, so the implementer does not start."
+        return f"Order {desk.show(n)} is not approved and locked by the decision maker yet, so the work does not start."
     issue = gh.get_issue(n)
     if issue is None or issue["body"] != lock["body"] or issue["title"] != lock["title"]:
         return (f"Order {desk.show(n)} was changed after it was locked, with no reason given and no new approval from the decision "
-                "maker. The implementer does not start, and this Order ends as failed.")
+                "maker. The work does not start, and this Order ends as failed.")
     return ""
 
 

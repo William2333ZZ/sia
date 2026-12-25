@@ -414,7 +414,7 @@ class CompletionNeedsReview(Case):
         self.serve()
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
-        self.assertIn("it was not given to the reviewer", a["reason"])
+        self.assertIn("the change never went to Review", a["reason"])
         self.assertTrue(self.home.events("done_refused"))
 
     def test_changes_after_a_passing_review_are_not_accepted(self):
@@ -423,7 +423,7 @@ class CompletionNeedsReview(Case):
         self.home.config(implementer=impl)
         self.home.file_and_approve()
         self.serve()
-        self.assertIn("changed again after the reviewer", self.home.attempts()[0]["reason"])
+        self.assertIn("changed again after Review", self.home.attempts()[0]["reason"])
 
 
 class KernelHoldsTheLineAgainstAMisbehavingOrchestration(Case):

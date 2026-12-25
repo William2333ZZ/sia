@@ -217,7 +217,7 @@ class NotPassed(Case):
     def test_a_run_that_already_used_both_families_is_refused_not_reviewed_by_one_of_them(self):
         self.begin(writes(GOOD), slots=[{"implementer": "fake", "reviewer": "fake-codex"}])
         a = self.rejected()
-        self.assertIn("on a seat where implementer and reviewer use the same program", a["reason"])
+        self.assertIn("on a seat that has one program for both", a["reason"])
         self.assertEqual(self.reviews(), [])
 
 

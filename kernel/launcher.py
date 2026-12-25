@@ -1066,7 +1066,7 @@ def checked_read(value, sia_home: Path) -> tuple[Path, ...]:
         if home_like or _covers(sia_home, p) or any(_covers(Path(x), p) or _covers(p, Path(x)) for x in NEVER_READ):
             raise ConfigError(f"SIA did not start: sandbox_read in the Kernel config may not name {text}: it is (or holds) "
                               "a home folder, "
-                              "SIA's home, or a login or system runtime place, which agents may not read.")
+                              "SIA's home, or a login or system runtime place, which the sandbox never shows.")
         out.append(p)
     return tuple(out)
 
@@ -1079,8 +1079,8 @@ def python_roots() -> list[Path]:
         if any(_covers(Path(x), p) for x in LINUX_SYSTEM) or p in out:
             continue
         if any(_covers(p, x) for x in (HOME, KERNEL_CODE_DIR)):
-            raise ConfigError(f"SIA did not start: the Python it uses is installed at {p}; showing that to agents "
-                              "would hand them the home folder too. "
+            raise ConfigError(f"SIA did not start: the Python it uses is installed at {p}; showing that in the "
+                              "sandbox would show your home folder too. "
                               "Run SIA with the system python3.")
         out.append(p)
     return out
@@ -1155,7 +1155,7 @@ def no_core(argv: list[str]) -> list[str]:
 
 def require_bwrap() -> None:
     if not os.access(BWRAP, os.X_OK):
-        raise ConfigError(f"SIA did not start: cannot find the sandbox program {BWRAP}. Agents run only in the sandbox; "
+        raise ConfigError(f"SIA did not start: cannot find the sandbox program {BWRAP}. SIA runs AI only in the sandbox; "
                           "install bubblewrap first.")
 
 
@@ -1767,7 +1767,7 @@ def sandbox_fix() -> str:
     if SYSTEM != "linux":
         return "On macOS /usr/bin/sandbox-exec ships with the system."
     if not os.access(BWRAP, os.X_OK):
-        return "Install bubblewrap (Debian and Ubuntu: sudo apt-get install bubblewrap). SIA runs agents only inside it."
+        return "Install bubblewrap (Debian and Ubuntu: sudo apt-get install bubblewrap). SIA runs AI only inside it."
     try:
         restricted = Path(APPARMOR_RULE).read_text().strip() == "1"
     except OSError:
@@ -1775,7 +1775,7 @@ def sandbox_fix() -> str:
     if restricted:
         return APPARMOR_FIX
     return ("bubblewrap needs unprivileged user namespaces. Inside a container (Docker, Podman, most CI) it cannot "
-            "make them and SIA runs no agent outside it: run SIA on the machine itself or in a virtual machine. "
+            "make them and SIA runs no AI outside it: run SIA on the machine itself or in a virtual machine. "
             "Elsewhere, check that user namespaces are on (sysctl user.max_user_namespaces is above 0).")
 
 
@@ -1788,7 +1788,7 @@ def require_sandbox() -> None:
     if BWRAP in _sandbox_started:
         return
     if why := sandbox_problem():
-        raise ConfigError(f"SIA did not start: agents run only in the sandbox, and {why}.\n{sandbox_fix()}")
+        raise ConfigError(f"SIA did not start: it runs AI only in the sandbox, and {why}.\n{sandbox_fix()}")
     _sandbox_started.add(BWRAP)
 
 

@@ -175,7 +175,7 @@ class QuotaFallback(Case):
         self.assertEqual(b["status"], "succeeded")
         self.assertEqual(b["programs"], {"implementer": "fake", "reviewer": "fake"})  # work goes on, on the other program
         notes = self.home.events("programs_assigned")[-1]["notes"]
-        self.assertIn("which is paused from new work; this Run uses fake Claude instead", notes[0])
+        self.assertIn("is paused from new work; this Run uses fake Claude there instead", notes[0])
 
 
 # ====================================================================== command line, reading results, login files

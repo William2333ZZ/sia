@@ -125,7 +125,7 @@ class AmendInTheSameRun(OrchCase):
         a = self.run_amend(impl)
         self.assertTrue(self.home.events("item_locked"))
         self.assertEqual(a["status"], "failed")
-        self.assertIn("After the locked Order was changed and locked again, the reviewer did not review the new locked text with code-review", a["reason"])
+        self.assertIn("After the locked Order was changed and locked again, the work did not pass Review (code-review) against the new locked text", a["reason"])
 
 
 # ====================================================================== #379: a body that needs the Kernel's help: tell the decision maker

@@ -166,8 +166,8 @@ quote marks (“ ”); only `triage` holds nothing else and has none.
   - `approval` says what a yes approves: `order`, `follow_up`, `split`, `spec`, `change`, `already_done` or `other`; null
     for a question.
   - `damaged` is true for a record that could not be read. It can still have its number. Offer no answer for it.
-  - `marked` is true: each line of an agent's in `text` starts with "│ ". Without it, as from an older Kernel, "│ " in
-    a text means nothing, because an agent can write it too.
+  - `marked` is true: each line in `text` that AI wrote starts with "│ ". Without it, as from an older Kernel, "│ " in
+    a text means nothing, because AI can write it too.
 - `decided`: what SIA decided by itself, the latest 10.
 - `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
@@ -345,7 +345,7 @@ installed as a plugin).
   one path: a login does not work when its directory is copied elsewhere. An instance reads and writes that one
   folder (it refreshes its login there, and its sessions, caches and logs live beside it); it never sees your own
   `~/.minimax`. Its `config.yaml` must set `permission: {nativeDelete: true}` (`sia mcode-login` writes it when it
-  makes the directory): otherwise MiniMax Code moves every delete of an agent into a `.Trash` in the instance's home,
+  makes the directory): otherwise MiniMax Code moves what a Run deletes into a `.Trash` in the instance's home,
   which macOS makes undeletable and the Kernel then cannot wipe.
 - **It reports no dollars and no plan usage**: the Run's dollar cap does not bind it; the time cap, the call
   timeout and `plan_limits` do. Every call starts with about 15,000 to 20,000 input tokens of system prompt and
@@ -355,7 +355,7 @@ installed as a plugin).
 
 ## Cursor as the worker
 
-A new home's seat uses `cursor`, Cursor's own agent (`cursor-agent`), as its `implementer` and `reviewer`, on macOS and
+A new home's seat uses `cursor`, Cursor's own program (`cursor-agent`), as its `implementer` and `reviewer`, on macOS and
 Linux. It runs
 headless (`cursor-agent -p`), and the Kernel gives it what it gives the other programs: the sandbox, the prompt, the
 session to resume, and the Kernel's own copies of the skills (the prompts say where the files are, and pstack is loaded
@@ -460,7 +460,7 @@ there as a pull request into a `sia-live` branch.
 - Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
   every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
 - A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
-  put text in front of agents. A project's repository must be private; the Kernel stops before it writes to a
+  put text in front of the AI. A project's repository must be private; the Kernel stops before it writes to a
   public one.
 - The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
   account that can reach only SIA's repositories limits what a mistake can touch.

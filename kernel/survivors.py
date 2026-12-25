@@ -106,7 +106,7 @@ def blind(home: Path) -> str:
     if any(home.is_relative_to(root) for root in launcher.READ_DENY_ROOTS):
         return ""
     return (f"SIA did not start: its home {home} is not inside a place the sandbox denies reading ({', '.join(launcher.READ_DENY_ROOTS)}), "
-            "so the Kernel cannot recognize processes left after an agent ends here, and they could keep changing things after "
+            "so the Kernel cannot recognize processes that a program leaves behind here, and they could keep changing things after "
             "review. Move SIA's home under your home folder.")
 
 
