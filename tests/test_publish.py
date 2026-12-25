@@ -206,7 +206,7 @@ class GitHubDown(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Swapped in version 2", r.stdout)
         self.assertEqual(self.home.prs(), [])
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertIn("not yet published to GitHub", status)
         self.assertIn("sia publish", status)
         # While GitHub is still down, `sia publish` says so, exit status 3.
@@ -223,7 +223,7 @@ class GitHubDown(Case):
         self.assertEqual(pr["state"], "merged")
         self.assertIn("Self-change check: passed", "\n".join(pr["comments"]))
         self.assert_live_is_version(2)
-        self.assertNotIn("not yet published to GitHub", self.home.sia("status").stdout)
+        self.assertNotIn("not yet published to GitHub", self.home.sia("status", "--all").stdout)
 
     def test_a_failure_halfway_resumes_without_opening_a_second_pr(self):
         self.home.configure(GOOD_IMPL)

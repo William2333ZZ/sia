@@ -117,7 +117,7 @@ class FailureStreak(Case):
         three = self.home.file_and_approve(title="third", body="Acceptance: the third.")
         self.serve()
         self.assertEqual(len(self.home.attempts()), 2)
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertIn("SIA paused new work for fake Claude", status)
         self.assertIn(f"the last 1 Runs with fake Claude (Runs {by_item[one]['number']}) all failed", status)
         self.assertIn("sia unpause", status)
@@ -127,7 +127,7 @@ class FailureStreak(Case):
         self.assertIn("reopened", r.stdout)
         self.serve()
         self.assertEqual(self.by_item()[three]["status"], "succeeded")
-        self.assertNotIn("SIA paused", self.home.sia("status").stdout)
+        self.assertNotIn("SIA paused", self.home.sia("status", "--all").stdout)
 
     def test_successes_and_abandoned_runs_break_or_skip_the_count(self):
         from kernel import gates
@@ -287,7 +287,7 @@ class QuotaHit(Case):
         self.serve(expect=3)
         self.assertEqual(len(self.home.attempts()), 1)  # the program that hit the limit gets no new work
         self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["quota"])
-        self.assertIn("reported its plan usage used up", self.home.sia("status").stdout)
+        self.assertIn("reported its plan usage used up", self.home.sia("status", "--all").stdout)
         time.sleep(max(0.0, resets - time.time()) + 0.5)
         self.serve()
         by_item = self.by_item()
@@ -311,12 +311,12 @@ class GitHubWritesCatchUp(Case):
         self.home.gh.fail_next("close", -1)
         self.serve()
         self.assertEqual(self.home.gh.get_issue(two)["state"], "open")
-        self.assertIn("Wrap-up writes not yet done on GitHub: 1", self.home.sia("status").stdout)
+        self.assertIn("Wrap-up writes not yet done on GitHub: 1", self.home.sia("status", "--all").stdout)
         self.home.gh.fail_next("close", 0)
         self.serve()
         self.assertEqual(self.home.gh.get_issue(two)["state"], "closed")
         self.assertTrue(self.home.events("github_todo_done"))
-        self.assertNotIn("Wrap-up writes not yet done", self.home.sia("status").stdout)
+        self.assertNotIn("Wrap-up writes not yet done", self.home.sia("status", "--all").stdout)
 
     def test_a_closing_comment_that_fails_after_the_close_is_left_later_and_the_issue_is_not_closed_again(self):
         """The Kernel closes first and comments after (a failed close must leave no "closed" comment); so a close can

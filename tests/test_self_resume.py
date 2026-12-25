@@ -70,7 +70,7 @@ class Case(GatesCase):
         return [(e["cause"], e.get("count")) for e in self.home.events("self_resumed")]
 
     def status(self) -> str:
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         return r.stdout
 
@@ -105,7 +105,7 @@ class Crash(Case):
 
     def test_resumes_are_spaced_out_capped_per_run_and_then_handed_to_a_person_once(self):
         self.interrupted("crash")
-        self.home.sia("status")  # records the stop
+        self.home.sia("status", "--all")  # records the stop
         # It was carried on automatically a moment ago and died again: the next one waits a while.
         self.record(self_resumed=[{"at": time.time(), "cause": "crash"}])
         self.serve(expect=3)

@@ -144,8 +144,8 @@ class IndependentItems(Case):
         self.approve(2)
         proc = self.home.background("serve", "--until-idle")
         self.addCleanup(proc.kill)
-        self.home.wait_for(lambda: "2 Runs are in progress at once" in self.home.sia("status").stdout)
-        text = self.home.sia("status").stdout
+        self.home.wait_for(lambda: "2 Runs are in progress at once" in self.home.sia("status", "--all").stdout)
+        text = self.home.sia("status", "--all").stdout
         self.assertIn("Run 1 (working)", text)
         self.assertIn("- Reached: working", text)
         proc.wait(timeout=300)
@@ -435,7 +435,7 @@ class LaunchedSeedAndOldHomes(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.home.store().current(), 2)
 
-        r = self.home.sia("status")
+        r = self.home.sia("status", "--all")
         self.assertEqual(r.returncode, 0)
         self.assertIn("## Run 1 (a-0001)", r.stdout)
         self.home.setup({n: impl_writes({f"sia/new{n}.py": "NEW = 1\n"}, sleep=1) for n in (2, 3)},

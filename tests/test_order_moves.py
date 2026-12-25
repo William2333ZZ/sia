@@ -184,7 +184,7 @@ class InWork(Case):
         self.assertEqual(service.held(self.home.path), [], "nothing tells the service or the guard to keep SIA down")
         rec = self.record(1)
         self.assertEqual((rec["approved"], "held" in rec), (False, True))
-        self.assertIn("You hold: #1 (`sia resume 1` goes on with Run 1).", self.said("status"))
+        self.assertIn("You hold: #1 (`sia resume 1` goes on with Run 1).", self.said("status", "--all"))
         with self.subTest("approving it starts nothing twice"):
             self.assertIn("`sia resume 1` goes on with it", self.said("approve", "1", expect=2))
         self.home.wait_for(lambda: self.home.gh.get_issue(2)["state"] == "closed")
@@ -278,7 +278,7 @@ class InWork(Case):
         self.in_work("front#1")
         self.assertIn("front#1 until you say so: `sia resume 1` goes on, `sia order drop front#1`", self.order("hold", "front#1"))
         self.assertIn("held", self.front_items()["1"])
-        self.assertIn("front#1 (`sia resume 1`", self.said("status"))
+        self.assertIn("front#1 (`sia resume 1`", self.said("status", "--all"))
         self.order("drop", "front#1")
         issue = self.project_gh().get_issue(1)
         self.assertEqual((issue["state"], issue["state_reason"]), ("closed", "not_planned"))
@@ -544,7 +544,7 @@ class First(Case):
         self.home.file_and_approve(title="after 4", body="Acceptance: done.", blocked_by=(4,))
         for n in (3, 2, 5):
             self.order("first", n)
-        self.assertIn("You put first: #5, then #2, then #3.", self.said("status"))
+        self.assertIn("You put first: #5, then #2, then #3.", self.said("status", "--all"))
         self.serve()
         self.assertEqual(self.picked(), ["#2", "#3", "#1", "#4", "#5"])
         self.assertNotIn("first", self.record(2), "it has no place in line any more")

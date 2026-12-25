@@ -334,7 +334,7 @@ class Serve(OrderMixin, test_picking.Case):
         report = self.sia_ok("keeper", "report")
         self.assertIn("Word screen hits the keeper judged mentions", report)
         self.assertIn("money or accounts", report)
-        self.assertIn("judged mentions today", self.sia_ok("status"))
+        self.assertIn("judged mentions today", self.sia_ok("status", "--all"))
         inbox = self.sia_ok("inbox")
         section = inbox[inbox.index("Orders the keeper approved past word screen hits"):]
         self.assertIn("`sia order drop <number>`, also when work on it has started", section)

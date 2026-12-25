@@ -38,6 +38,19 @@ def person_reason(reason) -> bool:
     text = str(reason or "")
     return text.startswith(PERSON_STOP) or text.lower().startswith(PERSON_STOP_EN)
 
+
+def reason_text(a: dict) -> str:
+    """A Run's reason as a person reads it now: the record keeps the words that older Kernels know a person's stop by."""
+    reason = a.get("reason") or ""
+    if not reason.startswith(PERSON_STOP):
+        return reason
+    who = {"service": "The system ended SIA (a restart of its service, or a shutdown).",
+           "guard": "The guard's emergency stop ended it."}.get(a.get("stop_kind"), "You stopped it.")
+    how = ("Everything it ran has ended" if reason == runs.STOPPED_REASON else
+           "It did not answer in time, so SIA ended everything it ran")
+    return f"{who} {how}, and the workspace is kept."
+
+
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
 #   they wait for a condition, not a fix, and nothing here changes when or how.
