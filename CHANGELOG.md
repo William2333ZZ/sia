@@ -63,6 +63,7 @@ On `master` since 0.2.0:
   back and keeps the work, `sia order back` opens a dropped one again, and `sia order first` puts one at the front.
   `sia pause` starts nothing new until `sia unpause`, and `sia approve --note` adds a note to the Order's text.
   See [Change your mind](docs/operator-guide.md#change-your-mind).
+- `sia versions` says what each version changed. For nearly all of them it had said "What changed", the heading of the note.
 - `sia status` fits on one screen: what waits for you, what is at work, what comes next, what is held up and what to do
   about it, and the last results, at most 30 lines. `sia status 12` tells about one Order, `sia status a-0012` about one
   Run. The whole record, which it printed before, is `sia status --all`: change a script that reads it.
