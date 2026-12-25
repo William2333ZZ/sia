@@ -293,7 +293,7 @@ class RequestsOfOrdinaryRuns(Case):
         op = {"op": "amend", "issue": n, "body": "a" * 60_001, "reason": "it was wrong"}
         refused = ops.perform(k, a, op)
         self.assertFalse(refused["ok"])
-        self.assertIn("an Order can have 60,000 characters at most", refused["output"])
+        self.assertIn("the changed text of an Order can have 60,000 characters at most", refused["output"])
         self.assertEqual(workflow_host.decision_maker(k).open_items(), [])
         self.waiting(k, a, {**op, "body": "a" * 60_000})
 

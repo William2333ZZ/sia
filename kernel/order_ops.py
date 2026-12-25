@@ -303,7 +303,7 @@ def op_amend(k, a, op):
     if not desk.items.get(n).get("lock"):
         raise workflow_host.OpError(f"#{n} is not locked, so it needs no amend")
     if len(body) > LONGEST_ORDER:  # said before a person is asked for what could not be done
-        raise workflow_host.OpError(f"an Order can have {LONGEST_ORDER:,} characters at most, and the changed text of #{n} has more")
+        raise workflow_host.OpError(f"the changed text of an Order can have {LONGEST_ORDER:,} characters at most, and that of #{n} has more")
     if not isinstance(reason, str) or not reason.strip():
         k.record.event("amend_refused", a["id"], **desk.ref(n), why="no reason given")
         return False, {"issue": n}, f"A change to the locked Order #{n} needs a reason. Without one the Kernel does not ask the decision maker."

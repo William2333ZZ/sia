@@ -53,7 +53,8 @@ class InItsPlace(unittest.TestCase):
     def test_beyond_its_limits_more_goes_out_and_comes_in_and_nothing_is_lost(self):
         old, new = "a\nb. c.\nd\ne", "x\nb. y.\nd\nz"
         self.assertEqual(drawn(compare(old, new)), ["[-a]", "[+x]", "b. [-c.][+y.]", "d", "[-e]", "[+z]"])
-        for limit, shown in (("MAX_ALIKE", ["[-a]", "[+x]", "b. [-c.][+y.]", "d", "[-e]", "[+z]"]), ("MAX_PAIRS", ["[-a]", "[-b. c.]", "[+x]", "[+b. y.]", "d", "[-e]", "[+z]"]),
+        alike = ["[-a]", "[+x]", "b. [-c.][+y.]", "d", "[-e]", "[+z]"]
+        for limit, shown in (("MAX_ALIKE", alike), ("MAX_LOOKS", alike), ("MAX_PAIRS", ["[-a]", "[-b. c.]", "[+x]", "[+b. y.]", "d", "[-e]", "[+z]"]),
                              ("MAX_IN_A_LINE", ["[-a]", "[-b. c.]", "[+x]", "[+b. y.]", "d", "[-e]", "[+z]"])):
             with self.subTest(limit), mock.patch.object(order_changes, limit, 0):
                 self.assertEqual(drawn(compare(old, new)), shown)
@@ -126,7 +127,7 @@ class Far(unittest.TestCase):
         """Such as a heading that may belong to a list, or that stands inside of a comment."""
         changed = ORDER.replace("- It prints.", "- It sings.")
         for open_ in ("  ## Files", "> ## Files", "- ## Files", "1. ## Files", "##Files", "Files\n---", "Files\n=", "Files\n===", "- a\n  -", "> Files\n> ---", "- a\n  ```\n  b\n  ```", "> ~~~\n> b\n> ~~~",
-                      "\t```\n\tb", "```\nb\n      ```\n```", "<!--\n## Files\n-->", "- <details>", "</details>", " <!-- a -->", "> <?a", "$$\n## Files\n$$", "+ # Files", "[a]: /b", "[a\nb]: /c", "So.[^1]", "[^1]: So."):
+                      "\t```\n\tb", "```\nb\n      ```\n```", "<!--\n## Files\n-->", "- <details>", "</details>", " <!-- a -->", "> <?a", "$$\n## Files\n$$", "+ # Files", "[a]: /b", "[a\nb]: /c", "So.[^1]", "[^1]: So.", "\ufeffa"):
             for before, after in ((f"{ORDER}\n{open_}", f"{changed}\n{open_}"), (ORDER, f"{changed}\n{open_}"), (f"{ORDER}\n{open_}", changed)):
                 with self.subTest(open=open_, before=before, after=after):
                     self.assertNotIn(True, [x.far for x in compare(before, after).rows])
@@ -210,6 +211,10 @@ class Whole(unittest.TestCase):
                 change = compare(before, after)
                 self.assertEqual("\n".join(text(change.rows, OUT)).split(), after.split())
             self.assertLess(time.perf_counter() - started, 15, repr(whole[:9]))
+        lines, started = [chr(n) for n in (*range(0x4e00, 0x9fa0), *range(0xac00, 0xd000))], time.perf_counter()
+        change = compare("\n".join(lines), "\n".join(x if n % 2 else "x" for n, x in enumerate(lines)))
+        self.assertEqual(text(change.rows, IN), lines, "every other line changes, and no two are the same")
+        self.assertLess(time.perf_counter() - started, 5)
         [out, in_] = [x for x in compare(rare, rare.replace("line 2000.", "line x.")).rows if not x.stays]
         self.assertEqual((out.text(IN), in_.text(OUT)), ("line 2000.", "line x."), "a long text is compared like a short one")
 

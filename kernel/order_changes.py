@@ -25,6 +25,7 @@ from kernel.order_drafts import DRAFT_HEADINGS
 
 # Beyond these a change is shown without looking for what is alike in it: more goes out and comes in than has to, and nothing is lost.
 MAX_ALIKE = 50_000     # places where a line of the one text is a line of the other, from the first that changes to the last
+MAX_LOOKS = 20_000_000  # lines of the old text there, times those of them that the new one has too: so many it looks at, at most
 MAX_PAIRS = 1_000_000  # lines that go out times lines that come in there
 MAX_IN_A_LINE = 2_500  # sentences of a line that goes out times sentences of one that comes in
 SAME = "Nothing changes: each line stays as it is."
@@ -43,8 +44,9 @@ _BORDER = re.compile(r"```|~~~|\$\$")  # where a code block or a formula begins 
 _TAG = re.compile(r"<[a-zA-Z/!?]")  # of HTML, or a comment
 _REFERS = re.compile(r"\]:|\[\^")  # the address of a link; a footnote, or a word that has one
 # What leaves open which lines stand under which heading: a tag, a comment, a formula or a heading without a blank at the start
-# of a line; a heading or code that belongs to a list, a quote or something indented; and a heading that is underlined.
-_OPEN = re.compile(r"<[a-zA-Z/!?]|\$\$|#{1,6}(?![#\d \t]|$)")
+# of a line, or a byte order mark, which GitHub drops at the start of a text; a heading or code that belongs to a list, a quote or
+# something indented; and a heading that is underlined.
+_OPEN = re.compile(r"<[a-zA-Z/!?]|\$\$|#{1,6}(?![#\d \t]|$)|\ufeff")
 _OPEN_INSIDE = re.compile(r"#{1,6}(?![#\d])|```|~~~")
 _UNDERLINE = re.compile(r"[ \t>]*(?:=+|-+)")
 
@@ -136,7 +138,8 @@ def _blocks(old: list[str], new: list[str]) -> list[tuple[bool, int, int, int, i
     tail = alike(old[head:][::-1], new[head:][::-1])
     a, b = old[head:len(old) - tail], new[head:len(new) - tail]
     there = Counter(b)
-    between = (difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if sum(there[x] for x in a) <= MAX_ALIKE else
+    both = [there[x] for x in a if x in there]
+    between = (difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if sum(both) <= MAX_ALIKE and len(a) * len(both) <= MAX_LOOKS else
                [("replace", 0, len(a), 0, len(b))])
     return [(True, 0, head, 0, head), *((kind == "equal", *(head + x for x in place)) for kind, *place in between),
             (True, len(old) - tail, len(old), len(new) - tail, len(new))]
