@@ -123,6 +123,12 @@ class ProposedOrder(Case):
         self.propose(title=LONG[:80] + "…")
         self.assertEqual(self.shown()[0]["about"], f"Approve this Order? #1080 “{LONG}. …”")
 
+    def test_the_title_and_the_reason_that_a_draft_gives_come_first(self):
+        self.propose(order=draft(title="Let the state cleanup", why="An old folder stops the next Run."))
+        [item] = self.shown()
+        self.assertEqual(item["about"], "Approve this Order? #1080 “Let the state cleanup”")
+        self.assert_in_order(item["text"], "The whole Order.", "│ ## Why\n│ An old folder stops the next Run.", "│ ## Deliverable")
+
     def test_a_title_edited_on_github_is_shown_as_it_is(self):
         self.propose(title="A person's own title")
         self.assertEqual(self.shown()[0]["about"], "Approve this Order? #1080 “A person's own title”")

@@ -65,6 +65,8 @@ On `master` since 0.2.0:
 - An Order that the keeper left to you is off `sia status` and `sia inbox` once you approve it, take it back or close it on
   GitHub, and what the keeper said about a pause is off them once that pause is over. Before, both went on asking until you ran
   `sia keeper read`.
+- What SIA proposes by itself begins with the reason, and has the short title that SIA gives it. Before, the title was the first
+  sentence of a technical text, and the reason stood nowhere.
 - On macOS, Cursor's file tools work in the sandbox. Before, they refused every write, and Cursor changed each file through
   its shell.
 - Your home keeps its versions. To move one to the version a release starts from, run

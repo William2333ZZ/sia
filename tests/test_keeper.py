@@ -848,6 +848,30 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertEqual([keeper.order_issue(i) for i in self.home.inbox()], list(range(1, len(orders) + 1)))
         self.keep("on", **keep)
 
+    def test_a_draft_that_delivers_what_is_done_already_goes_to_a_person_under_any_title(self):
+        line = "Add a --name option to the hello command"
+        draft = test_picking.order(f"{line}. It prints the name.", title="People can say who hello greets")
+        self.home.setup_picking(test_picking.picker(draft), {"max_empty_rounds": 1}, decision=test_picking.CLI,
+                                implementers={1: impl_writes({"sia/hello.py": "X = 1\n"})})
+        self.home.file_and_approve(title=f"{line}.", body="hello --name x prints hi x.")
+        self.serve()
+        self.assertEqual({n: i["state"] for n, i in self.home.issues().items()}, {1: "closed", 2: "open"}, "the first is done, picking proposed the second")
+        self.keep("on", proposes(verdict(2, "approve", evidence=[f"“{line}”"])), orders="act")
+        self.serve()
+        self.assertEqual(self.verdicts(), [(2, "person", "done")])
+        self.assertIn("It has the title of #1, or delivers the same", self.why_of(2))
+        listed = next(x for x in self.materials().splitlines() if x.startswith("- #2 "))
+        self.assertRegex(listed, f"People can say who hello greets.*open, not approved. It delivers .{line}")
+
+    def test_an_order_that_a_person_renamed_is_still_known_by_what_it_delivers(self):
+        line = "Add a --name option to the hello command"
+        self.picked(test_picking.order(f"{line}. It prints the name."), test_picking.order("Say goodbye too."))
+        queue = self.home.gh._load()
+        queue["issues"]["1"]["title"] = "Greeting"
+        self.home.gh._write(queue)
+        known = keeper.known_orders(self.kernel(), self.home.gh.list_issues(), self.kernel().runs.all())
+        self.assertEqual({n: x.names() for n, x in known.items()}, {1: ["Greeting", line], 2: ["Say goodbye too"]})
+
     def test_advise_only_records_the_verdict_and_compares_it_with_what_the_person_did(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"),
                     behavior=proposes(verdict(1, "approve", "范围小、退得回来")), orders="advise")
@@ -1128,8 +1152,8 @@ class VerdictsStandOnEvidence(OrderMixin, test_picking.Case):
         o = keeper.Order(5, "给 hello 加 --name", "验收条件：hello --name x 输出 hi x。", "d", None, "",
                          keeper.order_drafts.normal("#5 给 hello 加 --name\n\n验收条件：hello --name x 输出 hi x。\n"
                                                     "改 sia/hello.py。"), "越过 p0 的 #61：它在等别的 Run")
-        known = {5: ("给 hello 加 --name", "open, not approved"), 7: ("给 hello 加 --loud", "open, not approved"),
-                 9: ("给 hello 加 --shout", "Run 3 (a-0003) delivered it on 2026-12-01")}
+        known = {5: keeper.Known("给 hello 加 --name", "open, not approved"), 7: keeper.Known("给 hello 加 --loud", "open, not approved"),
+                 9: keeper.Known("给 hello 加 --shout", "Run 3 (a-0003) delivered it on 2026-12-01", "The hello command shouts")}
         for item, found in (("「hello --name x 输出 hi x」", True), ("hello --name x 输出 hi x", True),
                             ("验收：“HELLO --NAME X 输出 HI X”", True), ("『验收条件：hello』", True),
                             ("「hello」", False), ("「输出 hi x」", False),            # too short: at least 6 characters (blanks not counted)
@@ -1137,7 +1161,7 @@ class VerdictsStandOnEvidence(OrderMixin, test_picking.Case):
                             ("和 #7 是一件事", True), ("#77", False), ("#5", False),     # its own number does not count
                             ("a-0003 交付了它", True), ("a-0004", False), ("改的是 sia/hello.py", True),
                             ("改的是 sia/world.py", False), ("选活自己说「越过 p0 的 #61」", True),
-                            ("「open, not approved」", False), ("「给 hello 加 --loud」", True)):
+                            ("「open, not approved」", False), ("「给 hello 加 --loud」", True), ("“the hello command shouts”", True)):
             with self.subTest(item=item):
                 self.assertEqual(keeper.grounded(o, [item], known), [item] if found else [])
 
@@ -1398,7 +1422,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.serve()
         self.assertEqual(self.verdicts(), [(same, "person", "done"), (dup, "duplicate", "done"),
                                            (stray, "person", "done")])
-        self.assertIn(f"Same title as #{first}", self.why_of(same))
+        self.assertIn(f"It has the title of #{first}, or delivers the same", self.why_of(same))
         self.assertIn("the Kernel's duplicate check", self.why_of(same))
         self.assertIn("#99 is not another open or recently delivered Order", self.why_of(stray))
         self.assertEqual(self.home.issues()[dup]["state"], "closed")

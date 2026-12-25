@@ -580,10 +580,12 @@ def _reason(why: str, draft: dict | None = None) -> str:
 
 
 def _whole_title(name: str, draft: dict | None) -> str:
-    """Picking makes a title from the first sentence of the deliverable (order_drafts.title); before, it cut the first line
-    at 80 characters. Here the title goes to the end of its sentence, and ends in "…" when the deliverable says more."""
-    lines, start = _lines(str((draft or {}).get("deliverable", ""))), name.removesuffix("…")
-    if not (start and lines and lines[0].startswith(start)):
+    """Where a draft gives no title, picking makes one from the first sentence of the deliverable (order_drafts.names); before,
+    it cut the first line at 80 characters. Here such a title goes to the end of its sentence, and ends in "…" when the
+    deliverable says more."""
+    draft = draft or {}
+    lines, start = _lines(str(draft.get("deliverable", ""))), name.removesuffix("…")
+    if order_drafts.own_title(draft) or not (start and lines and lines[0].startswith(start)):
         return name
     return _sentence(lines[0], len(start), more=len(lines) > 1)
 

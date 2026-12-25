@@ -459,7 +459,8 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   to 22 December, of the calls that ended well, 285 of 1564 Claude Code implementers and 28 of 69 Cursor reviewers wrote
   it again after they first wrote it, and 38 of those implementers changed code after it;
 - its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
-  cursor alone gets one more sandbox rule, for that folder. Neither of the others needs one.
+  cursor alone gets a sandbox rule for that folder. On macOS it gets a second one, which answers that `/private/tmp` is not
+  there: where the look at that folder is forbidden, its file tools refuse every write. The other programs need neither.
 
 Since 2026-12-25 it is the program of a new home, for both roles (`supply.FIRST`): it needs no account of its maker, works
 with whatever model the person has a key for, and runs on macOS and Linux with nothing loosened. The product names no
