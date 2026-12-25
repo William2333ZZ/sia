@@ -106,11 +106,12 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item, then `resume` |
 | `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The local queue |
-| `approve <N>...` | Approve and lock Orders; `<project>#<N>` for a project's own queue |
+| `approve <N>... [--note "<text>"]` | Approve and lock Orders; `<project>#<N>` for a project's own queue. The note becomes part of the text that the agents work from |
+| `order drop <N> ["<why>"]`, `order hold <N>`, `order back <N>`, `order first <N>` | [Change your mind](#change-your-mind) about one Order |
 | `serve [--until-idle]` | Work approved Orders; with `--until-idle`, stop when the queue is empty |
 | `run "<request>"` | One Run on SIA itself, without an Order |
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
-| `unpause` | Resume new work for a program paused after repeated failures |
+| `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
 | `project onboard`, `add`, `list`, `queue`, `goal`, `line`, `folder` | Register and configure projects |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
@@ -191,6 +192,29 @@ The message names the file, the item and what is missing or wrong in it.
 
 If you cannot find the `key`, first abandon the Run that asked, unless it has ended (`sia abandon <number>`; `attempt` names
 it), so that it never asks again. Then write any words there that no other record has.
+
+## Change your mind
+
+These work on GitHub and in the local queue, while `sia serve` runs and while it does not. `<N>` is written as for
+`sia approve`.
+
+- `sia order drop <N>`: SIA does not do this Order. If a Run works on it, that Run stops and is given up; its workspace is
+  kept. The Order is closed as not planned. If the Run's change is in already, SIA says so and does not close the Order.
+- `sia order hold <N>`: you take your yes back. If a Run works on the Order, that Run stops and is kept, and
+  `sia resume <Run>` goes on with it. Otherwise `sia approve <N>` has it done.
+- `sia order back <N>`: a dropped Order is open again and waits for your yes. One that is done stays closed: open a new
+  Order to change it.
+- `sia order first <N>`: SIA takes this approved Order before the others. Of two, the one you named last goes first. It
+  still waits for a seat, and for the Orders that it depends on.
+- `sia pause` starts nothing new: no Order, no picking, and no yes from the keeper to a new Order. What is in work goes
+  on to its end, and you can still answer and approve. It lasts until `sia unpause`, also when SIA starts again.
+
+If GitHub does not answer, SIA still keeps its hands off the Order. It says what is not done yet, and the same command
+again does the rest. `sia status` names the Orders you hold or put first, and your pause. For a program that reads the
+records: `held` and `first` in the Order's entry in `items.json` hold the time, and `kernel/state/paused.json` is there
+while your pause lasts.
+
+With `parallel_attempts` 1, `sia serve` ends when you stop its Run. While you hold that Run, SIA starts nothing else.
 
 ## Keep it running
 

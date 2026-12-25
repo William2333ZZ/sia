@@ -36,6 +36,12 @@ On `master` since 0.2.0:
 - A new home starts from version 289 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
   newest version.
+- You can change your mind about one Order: `sia order drop` stops its work and closes it, `sia order hold` takes your yes
+  back and keeps the work, `sia order back` opens a dropped one again, and `sia order first` puts one at the front.
+  `sia pause` starts nothing new until `sia unpause`, and `sia approve --note` adds a note to the text the agents get.
+  See [Change your mind](docs/operator-guide.md#change-your-mind).
+- An Order that is turned down, by you in the inbox or by the keeper or the triage agent, is now closed on GitHub as not
+  planned, no longer as completed.
 - An Order labelled `kernel-line` is refused at once while the Kernel Line is off. Before, an ordinary Run worked on it
   and could not finish it.
 - Your home keeps its versions. To move one to the version a release starts from, run

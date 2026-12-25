@@ -147,7 +147,8 @@ from there. This is what they do:
 1. The first line tells `sia`, in this terminal, where SIA's own folder is.
 2. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
    agents see only this text and the project.
-3. `sia approve` approves it. Nothing runs before that.
+3. `sia approve` approves it. Nothing runs before that. You can still
+   [change your mind](docs/operator-guide.md#change-your-mind): `sia order drop` stops the work and closes the Order.
 4. `sia serve --until-idle` does the work, and `sia status` says how it went.
 5. `git pull` brings the merged change from SIA's copy into your folder.
 
@@ -172,7 +173,8 @@ and answer its questions. To get a pull request instead, see
   [`merge_projects`](docs/operator-guide.md#config).
 - Off until you turn them on in that file: picking its own work, the keeper and triage agents, which can decide for you,
   and changes to the Kernel itself.
-- `sia stop` stops every Run and keeps its work.
+- `sia stop` stops every Run and keeps its work. `sia order hold` does that for one Order, and with `sia pause` SIA
+  finishes what is in work and starts nothing new.
 
 ## Should you use SIA, LoopForge or a coding agent by itself?
 
@@ -200,7 +202,7 @@ project's own tests have passed, with nothing to host.
 | Your tests | [An agent runs them][lf-steps] in the three built-in coding workflows. You can add [a script step][lf-script] or [a command check][lf-check], which need no agent | The Kernel runs them, before it delivers |
 | Who pushes | An agent. [In a chat][lf-chat], it does so after you allow it, which is [the default][lf-ask]. In the three built-in coding workflows, [after a person accepts the work][lf-steps] | The Kernel. Agents have no GitHub login |
 | Your approval | [At any step][lf-gate] of a workflow | Before the work starts, and on GitHub at the pull request |
-| While it works | [Steer it, pause it, take it over, or rerun it from any step][lf-steer] | Answer an agent's question, or stop every Run and resume it later. No steering, and no rerun from a step |
+| While it works | [Steer it, pause it, take it over, or rerun it from any step][lf-steer] | Answer an agent's question, stop one Run or all of them and resume later, or drop the Order. No steering, and no rerun from a step |
 | On a schedule | [Recurring tasks][lf-schedule] | No |
 | Sandbox | [Docker containers][lf-sandbox], or the operating system's sandbox [on a machine of your own][lf-native] | The operating system's own sandbox |
 | People | [A team][lf-team], with accounts, projects and members | One person, one computer |
