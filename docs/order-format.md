@@ -4,7 +4,7 @@
 
 ## 字段
 
-一份 Order 是一个 JSON 对象，下面九个字段都必须出现（可以是空的），另有三个可选的 `source`、`serves`、`labels`，不能有别的字段。
+一份 Order 是一个 JSON 对象，下面九个字段都必须出现（可以是空的），另有五个可选的 `source`、`serves`、`labels`、`title`、`why`，不能有别的字段。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -20,6 +20,31 @@
 | `source`（可选） | 来源：`requester`（有 Requester 的需求，缺省）或 `picking`（选活 Run 自提）。来源是 `picking` 时，`raw_request` 固定写成“选活 Run 自提：goal.md 第三节第 2 条”（格式固定为“第N节第M条”或“附录第M条”，紧跟在 goal.md 后）并照抄那一条原文，`judge` 检查这个格式。 |
 | `labels`（可选） | 给草稿带的标签，目前只许 `["kernel-line"]`：这张单由 Kernel Line 做，仍要决定方批准才派。选活提这类单的规矩见 [picking-work.md](agents/picking-work.md) 第 11 条。 |
 | `serves`（可选；选活来源必填） | 这张单让 [验收清单](bootstrap-acceptance.md) 里哪个条件变化，一个编号，如 `B2.3`。`judge` 核对编号存在、未作废。与 `raw_request` 里的 goal.md 条号各管各的：条号说属于第三节六条里的哪一条，`serves` 说让哪个条件变化。 |
+| `title`（可选；选活来源必填） | 做完以后对用 SIA 的人好在哪里，一句话。选活来源必须写且非空；写了就查：一行、最多 70 个字、不以句号结尾、不含反引号、`/`、`\`、`_`、`#`、`(`、`)`，句号后面不紧跟字母或数字，不含“实测”。 |
+| `why`（可选；选活来源必填） | 今天哪里不行、对谁不行，记录里有次数就写次数。选活来源必须写且非空；写了就查：一段话（没有换行）、最多 400 个字。 |
+
+### `title` 和 `why` 的例子
+
+`title` 写给做决定的人和读结果的人看：说清做完以后什么变好，不写文件、函数、编号和证据（那些留在 `deliverable` 和 `references` 里）。
+
+好的 `title`（过 `judge`）：
+
+- `SIA starts its work even when an old folder cannot be deleted`
+- `On your own Lines SIA answers in one language`
+
+坏的 `title`（`judge` 会拦下）：
+
+- `Make state cleanup before an agent starts tolerate a folder whose removal the operating system denies with PermissionError` —— 超过 70 个字（`title_too_long`）
+- `Repair the stored mixed-language behaviour on a project's own Line package (see 实测1 and 实测2)` —— 超过 70 个字，含括号和“实测”（`title_too_long`、`title_bad_char`、`title_has_evidence`）
+
+好的 `why`（过 `judge`）：
+
+- `When an old work folder cannot be deleted, the next Run stops before it starts. The person who started it sees no result and has to delete the folder by hand.`
+
+坏的 `why`（`judge` 会拦下）：
+
+- `The Run stops before it starts.
+The person has to delete the folder by hand.` —— 有换行（`why_multiline`）
 
 `order.load(路径)` 从文件读出，缺字段、类型不对时报 `OrderError` 并列出缺什么；`order.check_format(对象)` 只返回问题列表。
 
@@ -32,7 +57,7 @@
 | `no_deliverable` | 没写要交什么。 |
 | `no_acceptance` | 验收条件缺失（空，或只有空白）。 |
 | `pending_question` | `qa` 里还有待答问题。 |
-| `uncopied_reference` | 原话、问答、要交什么、不含什么、验收条件、`line.reason`、`depends_on` 的 `evidence` 里写了 `#编号`，或 `references` 列了某项（`ref` 写 `10` 或 `#10` 都算同一编号），但没有把它的内容抄进 `references`。接单的站读不到那张单。 |
+| `uncopied_reference` | 原话、问答、要交什么、不含什么、验收条件、`title`、`why`、`line.reason`、`depends_on` 的 `evidence` 里写了 `#编号`，或 `references` 列了某项（`ref` 写 `10` 或 `#10` 都算同一编号），但没有把它的内容抄进 `references`。接单的站读不到那张单。 |
 | `dependency_unconfirmed` | 写了前置依赖，但没写明它是否已换上（`landed` 缺失或为 `null`）。 |
 | `dependency_not_landed` | 依赖明确写了还没换上。 |
 | `no_line` | 没选 Line、选的 Line 不存在，或没写理由。 |
@@ -50,6 +75,16 @@
 | `real_only_not_b28` | 来源是 `picking`，`serves` 指向验收清单“只能靠真实运行满足的条件”一节列出的编号，但不是 `B2.8`（第二类单只认 B2.8）。 |
 | `no_picked_reference` | 来源是 `picking`，`serves` 是 `B2.8`（真实运行类条件），但 `references` 里没有带 `#编号` 的引用：第二类单要抄进所取的攒着的工作项。 |
 | `no_priority` | 来源是 `picking`，`serves` 是 `B2.8`，`references` 里有带 `#编号` 的引用，但没有一条的内容以“（p0）”“（p1）”或“（p2）”开头：第二类单要写明所取工作项的优先级。 |
+| `no_title` | 来源是 `picking`，但没写 `title` 或为空。写做完以后对用 SIA 的人好在哪里，一句话。 |
+| `no_why` | 来源是 `picking`，但没写 `why` 或为空。写今天哪里不行、对谁不行，记录里有次数就写次数。 |
+| `title_multiline` | `title` 有换行。写成一行。 |
+| `title_too_long` | `title` 超过 70 个字。删短到 70 个字以内。 |
+| `title_ends_full_stop` | `title` 以句号结尾。去掉结尾的句号。 |
+| `title_bad_char` | `title` 含反引号、`/`、`\`、`_`、`#`、`(`、`)` 之一。用大白话写，文件和编号放进 `deliverable`。 |
+| `title_dot_in_word` | `title` 里句号后面紧跟字母或数字。不要写文件名或版本号。 |
+| `title_has_evidence` | `title` 含“实测”。证据放进 `deliverable` 或 `references`。 |
+| `why_multiline` | `why` 有换行。写成一段话。 |
+| `why_too_long` | `why` 超过 400 个字。删短到 400 个字以内。 |
 | `bad_format` | 字段缺失或类型不对。 |
 
 **`judge` 查不了的：** 对文档和决定的引用（如“按 docs/agents/decision-policy.md 规则 B 办”）有没有抄内容；验收条件是不是“可观察”。（`out_of_scope` 的非空、`serves`、goal.md 原文，选活来源的单现在都由 `judge` 查；来源是 requester 的 `out_of_scope` 格式上仍允许空。）这几条由写草稿的人（选活 Run）负责。

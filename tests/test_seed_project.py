@@ -175,8 +175,7 @@ for name in ["", *sorted(set(re.findall(r"Reason\\((\\w+)", open("sia/order.py")
         left = tuple(r for r in judge(*a, **k).reasons if r.code != gone)
         return order.Judgement(not left, left)
     order.judge = without
-    tests = unittest.defaultTestLoader.loadTestsFromNames(
-        ["sia.tests.test_order_picking", "sia.tests.test_order_kernel_picking", "sia.tests.test_order"])
+    tests = unittest.defaultTestLoader.discover("sia/tests", pattern="test_order*.py", top_level_dir=".")
     if unittest.TextTestRunner(stream=io.StringIO(), failfast=True).run(tests).wasSuccessful() != (name == ""):
         untested.append(name or "the tests fail with every rule there")
 print("untested:", *untested)
