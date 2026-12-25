@@ -74,7 +74,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有（内核，2026-12-10 决定方回填，内核 seed-launch-12）：连续失败暂停、额度用尽自己等并续做、恢复命令 `sia unpause`，都已在内核换上；真实运行里还没触发过。
 - 已有（仓库里的记载，没法在仓库里证实）：`README.md` 写了看护程序（guard）在新 Kernel 试用期里“派活进程起不来或心跳停了，自动换回最近一份好的并告警”，目前只有 macOS 的安装办法；设计记在 ADR-0023。
 - 没有：仓库里没有这些逻辑（`sia/` 里查不到），调度本身在内核。真实运行里还没发生过一次停下并自己恢复（B1.6）。
-- 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：派活进程在系统的服务管理器下运行（launchd，2026-12-11 装上）；2026-12-12 00:27:34 决定方在它空闲时结束了它，同一秒内它自己再起来一次，没有人动手（B5.2）。从 seed-launch-46 起，因为进程崩溃、服务管理器停掉派活进程（SIGTERM）、GitHub 或网络步骤失败而停下的 Run，原因消失后自己续做，每个 Run 最多 3 次；人叫停的（`sia stop`、Ctrl-C、关掉终端、`sia service uninstall`、看护程序停下或退回）不算，等人。这一段有 Kernel 测试。Real occurrences (2026-12-14, Order #883, Kernel record excerpts given by the decision-maker): Runs a-0481 and a-0497, each stopped by a failed GitHub step on 2026-12-12, were resumed by the Kernel five seconds later without a person. The whole factory stopping with a Run in progress and starting again has not happened in a real run, so B5.1 stays unmet（B5.1）。看护程序在位：seed-launch-45 和 seed-launch-46 都过了它的试用期；2026-12-14 在隔离环境（另起的一个 home）里的演练中，新版本的派活进程没有起来，看护程序自己退回到最近一份好的；在正式的 home 上还没有需要退回过；新版本的 Run 失败时它只告警、不退回，设计如此（B5.4）。
+- 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：派活进程在系统的服务管理器下运行（launchd，2026-12-11 装上）；2026-12-12 00:27:34 决定方在它空闲时结束了它，同一秒内它自己再起来一次，没有人动手（B5.2）。从 seed-launch-46 起，因为进程崩溃、服务管理器停掉派活进程（SIGTERM）、GitHub 或网络步骤失败而停下的 Run，原因消失后自己续做，每个 Run 最多 3 次；人叫停的（`sia stop`、Ctrl-C、关掉终端、`sia service uninstall`、看护程序停下或退回）不算，等人。这一段有 Kernel 测试。Real occurrences (2026-12-14, Order #883, Kernel record excerpts given by the decision-maker): Runs a-0481 and a-0497, each stopped by a failed GitHub step on 2026-12-12, were resumed by the Kernel five seconds later without a person. B5.1 is met: on 17 December 2026 at 15:19 the machine was restarted while Run a-0673 was at work; SIA came up by itself at 15:19:55, the Run went on at 15:19:57, stopped once more until GitHub could be reached, went on by itself at 15:21:27, and its change was switched on that evening（B5.1）。看护程序在位：seed-launch-45 和 seed-launch-46 都过了它的试用期；2026-12-14 在隔离环境（另起的一个 home）里的演练中，新版本的派活进程没有起来，看护程序自己退回到最近一份好的；在正式的 home 上还没有需要退回过；新版本的 Run 失败时它只告警、不退回，设计如此（B5.4）。
 - 没有（同上）：开机后没人登录时不会起来（没做）：服务是按用户装的，主人登录时才起来；重启机器还没有试过（B5.3）。Run 做到一半时派活进程被结束、随后那个 Run 自己续做，还只有 Kernel 测试，没有真实发生过。
 
 ### 2. 由 Agent 批准 Order，例外才问主人
@@ -92,7 +92,8 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有：ADR 记了 Kernel 现在的边界和做法（ADR-0007、ADR-0014、ADR-0023）。
 - 没有：这次重做（Run 的状态只有一个主人、三条 Line 共用一个收尾）在仓库里没有设计记录。
 - 已有（内核，2026-12-12 决定方答复，内核 seed-launch-57 起）：重做已完成并在用（B6.1、B6.2）。决定方答复原文：The Kernel redesign (priority 3) is complete and in use since seed-launch-57. 答复只有这一句，没有逐条细节。GOAL.md 说的三条 Line 是 SIA 自己的 Line（改这份仓库，换上成新版本）、项目 Line（把活交付到外部项目的仓库）、Kernel Line（改 Kernel，按指纹批准）。
-- 没有（同上）：重做换上后的复查记录还没有回填（B6.3）；真实运行里三条 Line 各有一个 Run 走同一个收尾的记录还没有回填（B6.4）。内核代码不在这份仓库里。
+- 已有（内核，2026-12-25，清单里 B6.4 的“现在”抄进的记录，仓库里证实不了）：B6.4 is met. Three Runs on the Kernel after the redesign: a-0702 on SIA's own Line (version 289, 22 December 2026), a-0686 on the Kernel Line (17 December) and a-0602 on the console's Line `web` (14 December); one function writes how a Run ends (`end_segment`), all 235 Runs that ended since the redesign have exactly one ending, and one Run was given up by hand on 22 December (a-0632)（B6.4）。
+- 没有（同上）：重做换上后的复查记录还没有回填（B6.3）。内核代码不在这份仓库里。
 
 ### 4. SIA 的 Agent 用 pstack 的技能
 

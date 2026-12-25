@@ -131,8 +131,11 @@ class BootstrapAcceptance(unittest.TestCase):
         satisfied = [c for c in conditions() if c[1] in NEW_GROUPS and self.now(c[0]).startswith(("满足", "met"))]
         self.assertEqual([c[0] for c in satisfied],
                          ["B5.1", "B5.2", "B5.4", "B6.1", "B6.2", "B6.4", "B7.1", "B7.2", "B7.3", "B8.1", "B8.2"])
-        for cid in ("B5.4", "B8.2"):
-            self.assertIn("copied it from the Order word for word", self.now(cid), cid)
+        # #1125: the sentence that named the builder of #901 went with the top pointer; the quoted record stays.
+        for cid, quote in (("B5.4", "2026-12-14T02:24:21+08:00 Kernel bad-dispatcher-bcbf0a78 failed"),
+                           ("B8.2", "2026-12-14T02:43:50+08:00 segment_ended")):
+            self.assertTrue(self.now(cid).startswith("满足（2026-12-14, Order #901）。"), cid)
+            self.assertIn(quote, self.now(cid), cid)
         for cid in ("B5.2", "B6.1", "B6.2", "B7.2", "B8.1"):
             self.assertIn("决定方回填", self.now(cid), cid)
         self.assertIn("read from the Kernel records by the decision-maker", self.now("B7.3"))
@@ -552,7 +555,8 @@ class BootstrapAcceptance(unittest.TestCase):
                      "Excerpt 1 of Order #901", "Excerpt 2 of Order #901", "Excerpt 3 of Order #901"):
             self.assertNotIn(gone, TEXT)
 
-    ORDER_901_POINTER = "The whole excerpt is under the 2026-12-14 Order #901 paragraph near the top of this file"
+    # #1125: the four lines no longer point to the removed Order #901 paragraph at the top of the file.
+    REMOVED_TOP_POINTER = "the 2026-12-14 Order #901 paragraph near the top of this file"
 
     def test_order_901_met(self):
         """#901: B4.3, B5.4 and B8.2 are met; each quotes the record line that carries it and says what is not shown."""
@@ -571,8 +575,9 @@ class BootstrapAcceptance(unittest.TestCase):
         for cid, parts in want.items():
             now = self.now(cid)
             self.assertTrue(now.startswith("满足（2026-12-14, Order #901）。Every part of the how-to-check is in the "), cid)
-            for part in parts + ("What it does not show", self.ORDER_901_POINTER, "could not read"):
+            for part in parts + ("What it does not show",):
                 self.assertIn(part, now, (cid, part))
+            self.assertNotIn(self.REMOVED_TOP_POINTER, now, cid)
         # the 2026-12-12 answers these two lines used to lead with stay at the end, word for word
         for cid, answer in (("B5.4", self.B54_ANSWER_1212), ("B8.2", self.B82_ANSWER_1212)):
             self.assertTrue(self.now(cid).endswith("决定方答复原文：" + answer), cid)
@@ -686,9 +691,12 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertTrue(now.startswith("不满足：its first half is shown many times"), now[:60])
         self.assertIn("reworded by Order #923 to agree with the decision-maker's words of 2026-12-14, Order #908", now)
         self.assertIn("word for word: B4.7 stays unmet. " + self.B47_FIRST_HALF + ".", now)
-        for part in ("bad-dispatcher-bcbf0a78", "B4.6", "Not shown", "What is missing", self.ORDER_901_POINTER,
-                     "could not read", "2026-12-10"):
+        for part in ("bad-dispatcher-bcbf0a78", "B4.6", "Not shown", "What is missing",
+                     "2026-12-10"):
             self.assertIn(part, now, part)
+        self.assertNotIn(self.REMOVED_TOP_POINTER, now)
+        self.assertIn("B4.2 is still not checked", now)
+        self.assertNotIn("B4.2 and B4.6 are still not checked", now)
         live, _, replaced = now.partition("The #901 text this replaces said")
         self.assertTrue(replaced, "the replaced #901 words are kept")
         for words in self.B47_901_WORDS:
@@ -880,6 +888,30 @@ class BootstrapAcceptance(unittest.TestCase):
         for k in ("非空的案例列表", "source_run_status", "blocked_by", "status",
                   "读不到就报不满足（不再按 4 算）"):
             self.assertIn(k, how)
+
+    # #1125: the goal's summary must not tell the old state of B5.1 and B6.4.
+    def test_order_1125_goal_summary_agrees_with_b51_and_b64(self):
+        """#1125: docs/goal.md says B5.1 and B6.4 are met, naming the dates and Runs the list names."""
+        goal = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
+        for cid in ("B5.1", "B6.4"):
+            self.assertTrue(self.now(cid).startswith("met."), cid)
+        b51 = next(ln for ln in goal.splitlines() if "（B5.1）" in ln)
+        for part in ("17 December 2026", "15:19", "a-0673", "15:19:55", "15:19:57", "15:21:27", "B5.1 is met"):
+            self.assertIn(part, b51, part)
+        for old in ("stays unmet", "has not happened"):
+            self.assertNotIn(old, b51, old)
+        b64 = next(ln for ln in goal.splitlines() if "（B6.4）" in ln)
+        for part in ("a-0702", "22 December 2026", "289", "a-0686", "17 December", "a-0602", "`web`",
+                     "14 December", "end_segment", "235", "a-0632", "B6.4 is met"):
+            self.assertIn(part, b64, part)
+        for old in ("还没有回填", "真实运行里三条 Line 各有一个 Run 走同一个收尾的记录还没有回填"):
+            self.assertNotIn(old, b64, old)
+        self.assertNotIn("真实运行里三条 Line 各有一个 Run 走同一个收尾的记录还没有回填", goal)
+
+    def test_order_1125_no_line_points_to_a_missing_top_paragraph(self):
+        """#1125: no line of the list sends the reader to a paragraph near the top of the file."""
+        for word in ("near the top", "top of this file"):
+            self.assertNotIn(word, TEXT, word)
 
 
 if __name__ == "__main__":
