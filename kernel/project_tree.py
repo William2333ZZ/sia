@@ -223,6 +223,11 @@ def started_from(k, p: Project, src: Path) -> bool:
     return said.decode(errors="surrogateescape") == f"{src}\n"
 
 
+def git_dir(folder: Path) -> Path:
+    """What git is told to read a person's folder: a bare repository has no .git in it."""
+    return folder / ".git" if (folder / ".git").exists() else folder
+
+
 def ignored(top: Path, folder: Path) -> bool:
     """Whether the git repository at top ignores the whole of folder, which need not be there yet. Which rules hold depends
     on whether a path is a folder on the disk, so git is asked in a work tree that has it, and the same .gitignore files."""
@@ -241,18 +246,17 @@ def history(k, p: Project, src: Path, head: str, tip: str) -> str:
     two repositories know: "one" when one commit comes from the other; "parted" when both only start from the same ones,
     as one project does whose two copies went on, and two projects made from one template; "" when they share none."""
     remote = channel(k, p).look_remote()
-    own = src / ".git" if (src / ".git").exists() else src
-    asks = [(own, tip, head)] + ([(Path(remote[0]), head, tip)] if remote else [])  # (repository, older, newer)
-    if any(git(repo, "merge-base", "--is-ancestor", older, newer, ok=(0, 1, 128))[0] == 0
-           for repo, older, newer in asks):
-        return "one"
-    # Neither repository need have the other's commit, so an empty one that reads the objects of both says.
+    # Neither repository need have the other's commit, so an empty one that reads the objects of both says. The person's own is
+    # not asked about a commit it may lack: a partial clone would fetch that one.
     with tempfile.TemporaryDirectory(prefix="sia-both-") as tmp:
         both = Path(tmp)
         git(both, "init", "-q", "--bare")
-        objects = {git(repo, "rev-parse", "--git-path", "objects") for repo, _, _ in asks}
+        objects = {git(repo, "rev-parse", "--git-path", "objects") for repo in (git_dir(src), *([Path(remote[0])] if remote else []))}
         (both / "objects" / "info" / "alternates").write_text("".join(objects))
-        return "parted" if git(both, "merge-base", head, tip, ok=(0, 1, 128))[0] == 0 else ""
+        for said, ask in (("one", ("--is-ancestor", tip, head)), ("one", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
+            if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
+                return said
+    return ""
 
 
 def reachable(k, a: dict) -> bool:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
 from pathlib import Path
 
 from tests.linux_pretend import pretend_linux
@@ -49,6 +50,35 @@ class Case(LineCase):
         raw = self.raw()
         raw["agent"]["slots"], raw["parallel_attempts"] = list(slots), len(slots)
         (self.home.kernel / "config.json").write_text(json.dumps(raw, ensure_ascii=False))
+
+    def workdir(self, work: Path, files: dict) -> Path:
+        work.parent.mkdir(parents=True, exist_ok=True)
+        git(self.home.path, "init", "-q", str(work))
+        for rel, text in files.items():
+            (work / rel).write_text(text)
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "what it had")
+        return work
+
+    def trap(self, work: Path):
+        """Makes work a partial clone, and names one program wherever git could start one there or write there. The
+        function returned says what is there now, and that the program has not run."""
+        ran, program = self.home.path / "ran", self.home.path / "program"
+        program.write_text(f"#!/bin/sh\necho \"$0 $*\" >> {shlex.quote(str(ran))}\nexit 1\n")
+        program.chmod(0o755)
+        for hook in ("reference-transaction", "post-index-change", "post-checkout", "pre-auto-gc"):
+            shutil.copy(program, work / ".git/hooks" / hook)
+        for key, value in {"core.fsmonitor": program, "core.sshCommand": program, "core.pager": program, "credential.helper": program,
+                           "filter.x.clean": program, "filter.x.process": program, "filter.x.required": "true", "diff.external": program,
+                           "extensions.partialClone": "far", "remote.far.url": "git@far.invalid:x/y", "remote.far.promisor": "true",
+                           "remote.far.uploadpack": program}.items():
+            git(work, "config", key, str(value))
+        (work / ".gitattributes").write_text("* filter=x\n")
+
+        def now() -> dict:
+            self.assertFalse(ran.exists(), ran.exists() and ran.read_text())
+            return {str(p): (p.lstat().st_mtime_ns, p.lstat().st_ctime_ns, p.lstat().st_size) for p in (work, *work.rglob("*"))}
+        return now
 
 
 class Onboarding(Case):
@@ -246,15 +276,6 @@ class LocalQueue(Case):
         (self.home.kernel / "config.json").write_text(json.dumps(raw, ensure_ascii=False))
         return self.workdir(self.home.path / "front", {"README.md": "front end\n"})
 
-    def workdir(self, work: Path, files: dict) -> Path:
-        work.parent.mkdir(parents=True, exist_ok=True)
-        git(self.home.path, "init", "-q", str(work))
-        for rel, text in files.items():
-            (work / rel).write_text(text)
-        git(work, "add", "-A")
-        git(work, "commit", "-q", "-m", "what it had")
-        return work
-
     def test_looking_makes_nothing_in_the_kernel(self):
         work = self.local_home()
         before = tree(self.home.kernel)
@@ -298,6 +319,18 @@ class LocalQueue(Case):
         pull = re.search(r"`(git -C .+ pull .+)`", out).group(1)             # the same one
         git(self.home.path, *shlex.split(pull)[1:])
         self.assertIn("Nothing changed", self.onboard(str(other), "--check", CHECK))
+
+    def test_connecting_a_directory_again_only_reads_there(self):
+        work, copy = self.local_home(), self.home.kernel / "state/projects/front/local.git"
+        self.onboard(str(work), "--check", CHECK)
+        ahead = self.home.path / "ahead"
+        git(self.home.path, "clone", "-q", "-b", "main", str(copy), str(ahead))
+        git(ahead, "commit", "-q", "--allow-empty", "-m", "a commit that the directory lacks")
+        git(ahead, "push", "-q", str(copy), "HEAD:main")
+        now = self.trap(work)
+        before = now()
+        self.assertIn("SIA's copy of the project is at commit", self.onboard(str(work)))
+        self.assertEqual(now(), before)
 
     def test_a_directory_seeds_the_local_repo_and_the_first_order_lands(self):
         work = self.local_home({1: impl_writes({"app.txt": "home page\n"})})
