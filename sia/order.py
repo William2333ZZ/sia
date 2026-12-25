@@ -174,10 +174,11 @@ def _goal_text_problem(raw: str, items: dict):
 
 
 def acceptance_conditions(text: str | None = None) -> dict:
-    """docs/bootstrap-acceptance.md 里的条件：{编号: 是否作废}。标题（编号后到 ** 之前）含“作废”即作废。"""
+    """docs/bootstrap-acceptance.md 里的条件：{编号: 是否作废}。作废标题的写法与 sia/bootstrap_check.py 同一规则。"""
+    from sia.bootstrap_check import is_void_title
     if text is None:
         text = ACCEPTANCE_PATH.read_text(encoding="utf-8")
-    return {m.group(1): "作废" in m.group(2)
+    return {m.group(1): is_void_title(m.group(2))
             for m in re.finditer(r"^- \*\*(B\d+\.\d+) ([^*]*)\*\*", text, re.MULTILINE)}
 
 

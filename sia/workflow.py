@@ -740,8 +740,7 @@ def _enter(defn, node, item, request, h, arts, st=None) -> dict:
                    ", ".join(f"\"{k}\": \"...\"" for k in node.produces) + "}}。")
     if _data_review(defn, node):
         prompt += ("\n\n你是评审：在 .sia/result.json 里写 {\"verdict\": \"pass\" 或 \"fail\", \"report\": \"评审结论\"}"
-                   "（判定可以先写，产物之后补交）。不通过时 report 要写明具体问题，它会原文交回被退回的一站。\n"
-                   + kickoff.VERDICT_WHY)
+                   "（判定可以先写，产物之后补交）。不通过时 report 要写明具体问题，它会原文交回被退回的一站。")
     return _next(node.role, node.id, prompt, False)
 
 
