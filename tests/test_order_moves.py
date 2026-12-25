@@ -472,6 +472,22 @@ class AnsweredInTheInbox(test_picking.Case):
                 self.serve()
                 self.assertEqual(self.home.gh.get_issue(1)["state_reason"], "completed")
 
+    def test_a_hold_while_accept_looks_at_github(self):
+        self.home.setup_picking(test_picking.picker(test_picking.order("give hello a --name option")), {"max_empty_rounds": 1}, decision=CLI)
+        self.serve()
+        get, waits = FakeGitHub.get_issue, [1]
+
+        def held_first(gh, n):
+            issue = get(gh, n)
+            if waits:
+                self.assertEqual(self.home.sia("order", "hold", str(waits.pop())).returncode, 0)
+                time.sleep(1.1)  # the inbox keeps whole seconds
+            return issue
+        with mock.patch.object(FakeGitHub, "get_issue", held_first):
+            code, out = Kernel(self.home.path).reply(1, "accept", "")
+        self.assertEqual((code, waits), (2, []), out)
+        self.assertIn("Not recorded: the decision maker took #1 back after that yes. `sia approve 1` has it done.", out)
+        self.assertEqual([i["number"] for i in self.home.inbox()], [1], "it still asks")
 
     def test_a_dropped_order_that_is_opened_again_by_hand_waits_for_a_new_yes(self):
         self.home.setup_picking(test_picking.picker(test_picking.order("give hello a --name option")), {"max_empty_rounds": 1},

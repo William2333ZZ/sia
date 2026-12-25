@@ -351,6 +351,7 @@ class Kernel:
 
     def reply(self, number: int, kind: str, text: str) -> tuple[int, str]:
         """The decision maker answers a question (kind="answer"), or approves / rejects a request ("accept" / "reject")."""
+        said = exactly_now()  # before the first look at GitHub, which can take long
         try:
             if self.config.checked().parallel_attempts == 1:
                 # In parallel the run lock is not taken: other Runs go on, and the answer only changes the decision maker's inbox (which has its own lock).
@@ -359,6 +360,9 @@ class Kernel:
             item = next((i for i in dm.open_items() if i["number"] == number), None)
             asker = next((a for a in self.runs.all() if item and a["id"] == item.get("attempt")), None)
             labels = self._refuse_if_lost(dm, item, asker, kind) if asker else None
+            desk, order = desks.sia(self), picking.order_asked(item) if item and kind == "accept" else None
+            if order and not desk.items.takes_yes(order, said):
+                raise runs.Refused(f"Not recorded: {desks.taken_back(desk, order)}.")
             reply = dm.reply(number, kind, text, labels)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
