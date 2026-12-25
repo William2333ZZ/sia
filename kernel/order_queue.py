@@ -29,12 +29,15 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
     # approval, so the queue no longer lists it (#100, one batch).
     # Only on what GitHub says about that issue itself: a listing that left it out is no evidence (ADR-0036).
     open_numbers = {i["number"] for i in issues if i["state"] == "open"}
+    failed = {i["number"] for i in issues if i["state"] == "open" and order_ops.FAILED_LABEL in i["labels"]}
     for n, rec in items.items():
-        if (rec.get("approved") or rec.get("held")) and int(n) not in open_numbers and int(n) not in taken \
-                and (why := _over(gh, int(n))):
-            store.set_approved(int(n), False)
-            store.let_go(int(n))
-            k.record.event("approval_cleared", None, **desk.ref(int(n)), why=why)
+        given = rec.get("approved") or rec.get("held")
+        if (given or rec.get("failed")) and int(n) not in open_numbers and int(n) not in taken and (why := _over(gh, int(n))):
+            store.over(int(n))
+            if given:
+                k.record.event("approval_cleared", None, **desk.ref(int(n)), why=why)
+        elif int(n) in failed and not rec.get("approved") and not rec.get("failed"):
+            store.see_failed(int(n), rec)
     filed, firsts = workflow_host.filed_by(k, desk.name), store.firsts()
     for issue in sorted(issues, key=lambda i: turn(firsts, i["number"])):
         if issue["number"] in taken:
@@ -216,13 +219,13 @@ def settle_item(k, a: dict, text: str) -> str:
             return (f"\n{shown} is done, but GitHub could not close it yet (approval withdrawn; "
                     f"SIA will close it by itself): {e}")
         return f"\nClosed {shown}."
-    desk.items.set_approved(n, False)
+    desk.items.fail(n)
     try:
         desk.gh.add_label(n, order_ops.FAILED_LABEL)
         labelled = ""
     except ConfigError as e:
         k.record.event("settle_failed", a["id"], **desk.ref(n), error=brief(str(e), 300))
-        desks.todo_add(desk, {"op": "add_label", **desk.ref(n), "label": order_ops.FAILED_LABEL, "attempt": a["id"]}, e)
+        desks.todo_add(desk, {"op": "add_label", **desk.ref(n), "label": order_ops.FAILED_LABEL, "attempt": a["id"], "while_failed": True}, e)
         labelled = f" (GitHub could not add the {order_ops.FAILED_LABEL} label yet; SIA will add it by itself)"
     workflow_host.decision_maker(k).report(
         f"{shown} was not done. Its approval is withdrawn; you decide whether to approve it again.{labelled}\n\n{text}")

@@ -19,7 +19,9 @@ import time
 import unittest
 from datetime import datetime
 
-from kernel import desks, doctor, gates, keeper, picking, runs, status
+from unittest import mock
+
+from kernel import desks, doctor, gates, github_channel, keeper, order_moves, order_ops, order_queue, picking, runs, status
 from kernel.supervisor import Kernel
 from tests.test_gates import FAILS
 from tests.test_orchestration import LIMITS, SIA
@@ -100,6 +102,39 @@ class AsItHappens(ParallelCase):
             for n in (1, 2, 3):
                 self.assertIn(f"## Run {n} (a-000{n})", whole)
             self.assertIn("Slots: 0 busy of 2.", whole)
+
+    def test_what_failed_is_shown_while_sia_has_paused_itself_because_of_it(self):
+        for seats in (1, 2):
+            with self.subTest(seats=seats):
+                self.home = type(self.home)()
+                self.addCleanup(self.home.cleanup)
+                self.home.setup({n: FAILS for n in (1, 2)}, parallel=seats, decision=CLI)
+                f = self.home.kernel / "config.json"
+                f.write_text(json.dumps({**json.loads(f.read_text()), "pause_after_failures": 2}))
+                self.approve(2)
+                self.home.sia("serve", "--until-idle", timeout=300)
+                shown = parts(self.said("status"))
+                self.assertIn("SIA paused new work for fake Claude: the last 2 Runs", " ".join(shown[status.HELD_UP]))
+                self.assertEqual(shown[status.WAITS], [
+                    f"sia approve {n}  It failed. Try it again? #{n} \u201cOrder {n - 1}\u201d" for n in (1, 2)])
+
+    def test_an_order_on_github_that_failed_waits_until_somebody_settles_it(self):
+        self.home.setup({n: FAILS for n in (1, 2, 3, 4)}, parallel=2, decision=CLI)
+        self.approve(4)
+        self.serve()
+        waits = lambda: parts(self.said("status")).get(status.WAITS, [])  # noqa: E731
+        again = [f"sia approve {n}  It failed. Try it again? #{n} \u201cOrder {n - 1}\u201d" for n in (1, 2, 3, 4)]
+        self.assertEqual(waits(), again)
+        with self.subTest("the person drops one, holds one and approves one"):
+            self.said("order", "drop", "1")
+            self.said("order", "hold", "2")
+            self.said("approve", "3")
+            self.assertEqual(waits(), again[3:])
+        with self.subTest("somebody closes the last one on GitHub"):
+            self.home.gh.close(4, "Not needed any more")
+            self.said("order", "hold", "3")
+            self.serve()
+            self.assertEqual(waits(), [])
 
     def test_at_work_then_stopped_then_told_to_go_on(self):
         self.setup_local({1: impl_writes({"sia/one.py": "A = 1\n"}, sleep=60)})
@@ -264,6 +299,55 @@ class Waits(MadeUp):
             "sia kernel-pending  Use this change to the Kernel? #6 “Faster checks”",
             "sia resume 3        Run 3 reached its limit, so raise the limit first: #8 “Read the config once”"])
 
+
+    def given_up(self) -> int:
+        """An Order that failed under a Kernel which did not record it. Only its label on GitHub says so."""
+        sia = desks.sia(self.k)
+        n = sia.gh.create_issue("Drop the old check", "")
+        sia.items.lock(n, "Drop the old check", "", "approved")
+        sia.gh.add_label(n, order_ops.FAILED_LABEL)
+        return n
+
+    def test_an_order_that_failed_waits_unless_it_is_taken_care_of(self):
+        waits, held, at_work = (self.given_up() for _ in range(3))
+        self.assertEqual(self.part(status.WAITS), [])
+        order_queue.take_next(desks.sia(self.k))
+        order_moves.command(self.k, "hold", held)
+        self.run_on(at_work, status="running")
+        self.assertEqual(self.part(status.WAITS), [f"sia approve {waits}  It failed. Try it again? #{waits} \u201cDrop the old check\u201d"])
+
+    def test_what_the_person_does_while_sia_looks_at_github_counts(self):
+        listed = github_channel.FakeGitHub.list_issues
+        for move in ("drop", "hold", "approve"):
+            n, left = self.given_up(), [move]
+
+            def listing(gh):
+                seen = listed(gh)
+                if left:
+                    order_ops.approve(self.k, [n]) if left.pop() == "approve" else order_moves.command(self.k, move, n)
+                return seen
+            with self.subTest(move), mock.patch.object(github_channel.FakeGitHub, "list_issues", listing):
+                order_queue.take_next(desks.sia(self.k))
+                self.assertEqual((left, self.part(status.WAITS)), ([], []))
+
+    def test_a_run_that_fails_after_its_order_was_dropped_brings_nothing_back(self):
+        sia = desks.sia(self.k)
+        n = sia.gh.create_issue("Drop the old check", "")
+        self.approve(n)
+        order_moves.command(self.k, "drop", n)
+        order_queue.settle_item(self.k, self.run_on(n, status="failed"), "")
+        self.assertEqual(self.part(status.WAITS), [])
+
+    def test_a_yes_counts_although_github_missed_the_label_of_the_failure_before_it(self):
+        sia = desks.sia(self.k)
+        n = sia.gh.create_issue("Drop the old check", "")
+        self.approve(n)
+        sia.gh.fail_next("add_label", 1)
+        order_queue.settle_item(self.k, self.run_on(n, status="failed"), "")
+        self.assertEqual(self.part(status.WAITS), [f"sia approve {n}  It failed. Try it again? #{n} \u201cFix the parser\u201d"])
+        order_ops.approve(self.k, [n])
+        self.assertEqual(desks.catch_up(sia), 0)
+        self.assertEqual(order_queue.take_next(sia)["number"], n)
 
     def test_an_order_that_sia_proposed_stands_there_once(self):
         self.config(github={"kind": "local"})

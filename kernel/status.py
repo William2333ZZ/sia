@@ -188,18 +188,25 @@ def _waiting(home: _Home) -> Iterator[Row]:
         if by_itself or (runs.is_waiting(a) and not v.by_itself):  # what it waits for is above
             continue
         yield Row(f"sia resume {a['number']}", f"Run {a['number']} {_stopped(a, v)}: {_about(a)}")
-    if not home.local:
-        return
     settled_there = {(desks.SIA, picking.order_asked(i)) for i in home.inbox.open_items()}  # `sia accept` is above
-    for desk in desks.every(k):
-        proposed = workflow_host.filed_by(k, desk.name)
+    for at, title, failed in _without_yes(home):
+        command = f"sia approve {_show(at).lstrip('#')}"
+        if not {at} & {*home.on, *home.held, *settled_there} and command not in dict(asked):
+            yield Row(command, f"{'It failed. Try it again?' if failed else 'Approve this Order?'} {_show(at)} {title}")
+
+
+def _without_yes(home: _Home) -> Iterator[tuple[tuple[str, int], str, bool]]:
+    """The open Orders that need the person's yes: (which one, its title, whether it failed). GitHub is not asked here, and of
+    the Orders there only those that failed are recorded."""
+    if not home.local:
+        yield from ((at, _order_title(rec), True) for at, rec in home.orders.items() if rec.get("failed"))
+        return
+    for desk in desks.every(home.k):
+        proposed = workflow_host.filed_by(home.k, desk.name)
         for issue in desk.gh.list_issues():
             at = desk.name, issue["number"]
-            command = f"sia approve {_show(at).lstrip('#')}"
-            if issue["state"] == "open" and at not in home.on and at not in home.held and issue["number"] not in proposed \
-                    and at not in settled_there and not home.orders.get(at, {}).get("approved") and command not in dict(asked):
-                asks = "It failed. Try it again?" if order_ops.FAILED_LABEL in issue["labels"] else "Approve this Order?"
-                yield Row(command, f"{asks} {_show(at)} {inbox.quoted(issue['title'])}")
+            if issue["state"] == "open" and issue["number"] not in proposed and not home.orders.get(at, {}).get("approved"):
+                yield at, inbox.quoted(issue["title"]), order_ops.FAILED_LABEL in issue["labels"]
 
 
 def _stopped(a: dict, v: resuming.Verdict) -> str:

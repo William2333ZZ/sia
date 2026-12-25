@@ -107,7 +107,7 @@ def _drop(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
     except ConfigError as e:
         return runs.EXIT_PAUSED, (f"SIA does not work on {shown} any more, but {shown} is not closed yet ({brief(str(e), 200)}). "
                                   f"`sia order drop {arg}` again closes it.{said}")
-    desk.items.let_go(n)
+    desk.items.over(n)
     k.record.event("order_dropped", a and a["id"], **desk.ref(n), why=why)
     return runs.EXIT_OK, f"{shown} is dropped: it is closed as not planned. `sia order back {arg}` opens it again.{said}"
 
