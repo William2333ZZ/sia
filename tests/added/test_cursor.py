@@ -118,7 +118,7 @@ class Config(unittest.TestCase):
         self.assertEqual(team.adapters["cursor"].settings.key_file, Path(GOOD["key_file"]))
         cursor = supply.program("cursor")
         self.assertEqual((cursor.family, cursor.plain, cursor.family_plain, cursor.dollars, cursor.login),
-                         ("cursor", "Cursor", "Cursor", False, ""))
+                         ("cursor", "Cursor", "Cursor", False, "cursor-login"))
 
 
 class ModelsByRole(Case):
@@ -588,7 +588,7 @@ class LoginAndStatus(Case):
         self.assertNotIn("Codex", text)
 
     def test_the_fix_names_the_key_file_and_the_config(self):
-        text = agents.cursor_what_to_do()
+        text = agents.cursor_what_to_do(self.k)
         self.assertIn("key_file", text)
         self.assertIn("cursor", text)
         self.assertNotIn("claude-login", text)
@@ -667,20 +667,6 @@ class LoginAndStatus(Case):
             text = agents.token_status(self.home / "kernel", {"cursor": {**GOOD, "base_url": bad}})
             self.assertEqual(text, str(e.exception))  # the error text, not a usage line
             self.assertNotIn("tokens today", text)
-
-    def test_doctor_says_the_config_is_ready_or_what_is_wrong(self):
-        from kernel import doctor
-        raw = {"cursor": {**GOOD, "key_file": str(self.key)}}
-        with self.ready(raw), mock.patch("kernel.doctor._real_programs", lambda k, raw: ["cursor"]):
-            found = doctor._logins(self.k, raw)
-        self.assertEqual((found[0].ok, found[0].says), (True, "Cursor: its Kernel config and key file are ready"))
-        self.key.chmod(0o644)
-        with self.ready(raw), mock.patch("kernel.doctor._real_programs", lambda k, raw: ["cursor"]):
-            found = doctor._logins(self.k, raw)
-        self.assertFalse(found[0].ok)
-        self.assertIn("key_file", found[0].fix)
-        self.assertNotIn("Codex", found[0].says)
-        self.assertNotIn("Codex", found[0].fix)
 
 
 class PlanLimits(unittest.TestCase):

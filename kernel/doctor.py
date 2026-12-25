@@ -4,8 +4,9 @@ Neither creates anything on GitHub or changes any login. `sia init` writes one f
 that has none. `sia doctor` only reads: every check gives a plain result and, when it fails, the fix. It exits 1 when
 something required is missing. Two checks start programs, each through the module that owns it: gh's account
 (github_channel.gh_account: the account's name only, never a token), and, last and only once every other check of
-the home passed, the agent programs' live login check (login_check.check: one tiny call in the sandbox, as before
-every dispatch, which uses a little of the plan; `sia doctor --no-login-check` leaves it out).
+the home passed, the agent programs' live login check: one tiny call in the sandbox, which uses a little of the plan
+(login_check.check, as before every dispatch, or model_login.check for a program that works through the Kernel's model
+gateway; `sia doctor --no-login-check` leaves it out).
 """
 
 from __future__ import annotations
@@ -22,13 +23,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import agents, candidate_checks, config, github_channel, kernel_gate, kernels, launcher, limits, login_check
-from kernel import project_tree, sandbox_run, supply
+from kernel import model_login, project_tree, questions, sandbox_run, supply
 
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
 ENTRY = launcher.KERNEL_CODE_DIR.parent / "bin" / "sia"
 INSTALL_GIT = "Install git: `xcode-select --install` on macOS, or your package manager's git."
-INIT_FORM = "Write it as: sia init <home> --usd N --minutes N [--proxy http://HOST:PORT], the home first."
+INIT_FORM = "Write it as: sia init <home> --minutes N [--agent NAME] [--usd N] [--proxy http://HOST:PORT], the home first."
 SHELL_PROXY = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
 
 
@@ -156,7 +157,12 @@ def _home(k, raw: dict | None, installed: bool) -> list[Check]:
                  f"Choose a home you can write, or fix the permissions of {place}.")]
     if raw is None:
         out.append(Check(False, f"no Kernel config at {k.config.real}",
-                         f"Make one: {sia(None, 'init', str(k.home))} --usd 5 --minutes 60"))
+                         f"Make one: {sia(None, 'init', str(k.home))} --minutes 60"))
+        return out
+    if program := model_login.missing(k):
+        p = supply.program(program)
+        out.append(Check(False, f"{p.plain}, which this home's agents are, has no model to work with yet",
+                         f"Say which: {sia(k.home, p.login)}"))
         return out
     try:
         if installed:
@@ -216,6 +222,8 @@ def _real_programs(k, raw: dict | None) -> list[str]:
     """The real agent programs the home's config uses (the one `sia init` writes, without a config)."""
     try:
         programs = sorted(agents.from_config(k.config.checked().agent).programs) if raw is not None else [supply.FIRST]
+    except agents.NoModel as e:
+        programs = [e.program]
     except limits.ConfigError:
         programs = []  # the config check says why
     return [p for p in programs if not supply.program(p).fake]
@@ -257,16 +265,15 @@ def _on_linux(names: list[str], opted) -> list[Check]:
 
 
 def _logins(k, raw: dict) -> list[Check]:
-    """Each real agent program ready to work: the live check before every dispatch (login_check.check), in a
-    throwaway folder. A program whose login is its gateway settings is checked by its adapter instead."""
+    """Each real agent program ready to work, by one tiny call in a throwaway folder: the live check before every dispatch
+    (login_check.check), or, for a program that works through the Kernel's model gateway, a word of its own."""
     out = []
     for name in _real_programs(k, raw):
         plain = supply.program(name).plain
-        problem = agents.relay_login(k, name, "problem")
-        if problem is not None:
-            fix = agents.relay_login(k, name, "fix").strip()
-            out.append(Check(False, f"{plain} cannot work: {problem}", fix) if problem
-                       else Check(True, f"{plain}: its Kernel config and key file are ready"))
+        if name in agents.GATEWAY_SETTINGS:
+            why = model_login.check(k, name)
+            out.append(Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip()) if why
+                       else Check(True, f"{plain} reaches its model and answers in the sandbox"))
             continue
         root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
         try:
@@ -342,8 +349,8 @@ def try_tests(k, p) -> Check:
 
 # ---------------------------------------------------------------- sia init
 
-def no_new_home(home: Path) -> str:
-    """Why no new home can be made at that folder; "" when it can."""
+def no_new_home(home: Path, agent: str) -> str:
+    """Why no new home for this agent program can be made at that folder; "" when it can."""
     kernel_dir = home / "kernel"
     if (kernel_dir / "config.json").exists():
         return f"{home} already has a Kernel ({kernel_dir}); nothing was written."
@@ -354,22 +361,28 @@ def no_new_home(home: Path) -> str:
     if kernel_dir.exists():
         return (f"{home} has a kernel folder without its kernel/config.json. If it was a home, put that file back; if you "
                 "do not need it, delete the folder. Or name another one.")
-    return ""
+    return model_login.no_room(home, agent)
 
 
-def make_home(home: Path, usd: int | float, minutes: int | float, proxy: str | None) -> Path:
-    """Write the one file of a new home, its minimal valid Kernel config, and return it. ConfigError, and nothing is
-    written, when no home can be made there (no_new_home) or the proxy is wrong."""
+USD = 5  # what the config holds where no program of the home reports dollars: nothing there can reach it
+
+
+def make_home(home: Path, usd: int | float | None, minutes: int | float, proxy: str | None, agent: str = supply.FIRST) -> Path:
+    """Write the one file of a new home, its minimal valid Kernel config, and return it: valid as it is, or, when agent
+    works with a model that the person has yet to name (model_login), once they have. ConfigError, and nothing is written,
+    when no home can be made there (no_new_home), the proxy is wrong, or agent reports dollars and there is no cap for
+    them."""
     kernel_dir = home / "kernel"
-    if why := no_new_home(home):
+    if why := no_new_home(home, agent):
         raise limits.ConfigError(why)
     try:
         launcher.checked_network({"proxy": proxy})
     except limits.ConfigError as e:
         raise limits.ConfigError(f"--proxy: {limits.refusal_reason(e)}") from None
-    first = supply.program(supply.FIRST)
-    raw = {"limits": {"per_attempt_usd": usd, "per_attempt_minutes": minutes},
-           "agent": {"slots": [{"implementer": first.name, "reviewer": first.name}]},
+    if usd is None and supply.program(agent).dollars:
+        raise limits.ConfigError(f"{supply.program(agent).plain} reports dollars, so a Run needs a cap in them: add --usd N.")
+    raw = {"limits": {"per_attempt_usd": USD if usd is None else usd, "per_attempt_minutes": minutes},
+           "agent": {"slots": [{"implementer": agent, "reviewer": agent}]},
            "parallel_attempts": 1,
            "network": {"proxy": proxy},
            "github": {"kind": "local"},
@@ -378,33 +391,39 @@ def make_home(home: Path, usd: int | float, minutes: int | float, proxy: str | N
     kernel_dir.mkdir(parents=True)
     file = kernel_dir / "config.json"
     file.write_text(json.dumps(raw, indent=2) + "\n")
-    config.check(file)  # what serve reads: a mistake here is a bug in this function
+    try:
+        config.check(file)  # what serve reads: a mistake here is a bug in this function
+    except agents.NoModel:
+        pass
     return file
 
 
 def init(argv: list[str]) -> int:
-    """`sia init <home> --usd N --minutes N [--proxy URL]`: make_home, then the next commands."""
+    """`sia init <home> --minutes N [--agent NAME] [--usd N] [--proxy URL]`: make_home, then the next commands."""
     p = argparse.ArgumentParser(prog="sia init", description=(
-        "Make a new SIA home with a minimal Kernel config: one seat, the first agent program as implementer and "
-        "reviewer, the local queue (nothing on GitHub), project pull requests left for you to merge, your caps for "
-        "each Run. It creates nothing on GitHub and changes no login."))
+        "Make a new SIA home with a minimal Kernel config: one seat, one agent program as implementer and reviewer, "
+        "the local queue (nothing on GitHub), project pull requests left for you to merge, your caps for each Run. It "
+        "creates nothing on GitHub and changes no login."))
     p.add_argument("home", help="the folder to make, such as ~/sia-home")
-    p.add_argument("--usd", required=True, type=positive, help="each Run's spend cap in dollars at public prices, "
-                                                                 "such as 5 (a backstop: plans count usage instead)")
-    p.add_argument("--minutes", required=True, type=positive, help="each Run's time cap in minutes, such as 60")
+    agent_option(p)
+    p.add_argument("--minutes", required=True, type=questions.positive, help="each Run's time cap in minutes, such as 60")
+    p.add_argument("--usd", type=questions.positive, help=(
+        "each Run's spend cap in dollars at public prices, such as 5 (a backstop: plans count usage instead). Needed for "
+        f"{' and '.join(p.plain for p in map(supply.program, supply.STARTERS) if p.dollars)}; the others report no dollars, "
+        "so nothing reaches it"))
     p.add_argument("--proxy", help="http://HOST:PORT when this machine reaches the internet through an HTTP proxy "
                                    "(a SOCKS-only proxy is not supported); leave it out to connect directly")
     args = p.parse_args(argv)
-    home = Path(os.path.realpath(os.path.expanduser(args.home)))
+    home, agent = Path(os.path.realpath(os.path.expanduser(args.home))), supply.program(args.agent or supply.FIRST)
     try:
-        file = make_home(home, args.usd, args.minutes, args.proxy)
+        file = make_home(home, args.usd, args.minutes, args.proxy, agent.name)
     except limits.ConfigError as e:
         print(f"sia init: {e}", file=sys.stderr)
         return 2
-    first, me = supply.program(supply.FIRST), sia(home)
-    shell = shell_proxy_names()
-    lines = [f"Made the SIA home {home}. Its Kernel config, {file}, has one seat with {first.plain} as implementer "
-             f"and reviewer, the local queue, Runs capped at ${args.usd} and {args.minutes} minutes, and "
+    me, shell = sia(home), shell_proxy_names()
+    caps = f"${args.usd} and {args.minutes} minutes" if agent.dollars else f"{args.minutes} minutes"
+    lines = [f"Made the SIA home {home}. Its Kernel config, {file}, has one seat with {agent.plain} as implementer "
+             f"and reviewer, the local queue, Runs capped at {caps}, and "
              + (f"the proxy {args.proxy}." if args.proxy else "a direct connection to the internet."),
              "On GitHub, SIA opens each project's pull request and leaves the merge to you (merge_projects). Picking "
              "its own work, the keeper and changes to the Kernel stay off until you turn them on."]
@@ -412,20 +431,23 @@ def init(argv: list[str]) -> int:
         lines.append(f"Your shell sets {', '.join(shell)}, which SIA does not use: this config connects directly. If "
                      'this machine needs a proxy, set "network" in the config to {"proxy": "http://HOST:PORT"}. Only '
                      "an HTTP proxy works; a SOCKS-only proxy is not supported.")
-    lines += ["", "Check this machine and the home:", f"  {me} doctor", "", "Then:"]
-    steps = ([f"{me} {first.login}    (you run it once: a login of SIA's own)"] if first.login else []) + [
-        f'{me} project onboard <your project folder> --check "<test command>" --dry-run',
-        f"{me} serve"]
+    lines += ["", "Next:"]
+    steps = [f"{me} {agent.login}    (you run it once: {_stores(agent)})",
+             f"{me} doctor    (it checks this machine and the home)",
+             f'{me} project onboard <your project folder> --check "<test command>" --dry-run',
+             f"{me} serve"]
     lines += [f"  {n}. {step}" for n, step in enumerate(steps, 1)]
     print("\n".join(lines))
     return 0
 
 
-def positive(text: str) -> int | float:
-    try:
-        value = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
-    if not value > 0 or value != value or value == float("inf"):
-        raise argparse.ArgumentTypeError(f"{text} must be more than 0")
-    return int(value) if value.is_integer() else value
+def _stores(p: supply.Program) -> str:
+    return "it asks for the model to work with, and its key" if p.name in agents.GATEWAY_SETTINGS else "a login of SIA's own"
+
+
+def agent_option(p: argparse.ArgumentParser) -> None:
+    """--agent, for the commands that make a home."""
+    first, *others = (supply.program(x) for x in supply.STARTERS)
+    p.add_argument("--agent", choices=supply.STARTERS, help=(
+        f"the agent program that does the work in a new home: {first.name}, the default, or "
+        + " or ".join(f"{x.name} for {x.plain}" for x in others)))

@@ -63,11 +63,11 @@ def picking_rule(pattern: str) -> str:
 
 class Case(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")  # a home's path may only be so long (model_login.no_room)
         self.addCleanup(tmp.cleanup)
         self.root = Path(os.path.realpath(tmp.name))
         self.home = self.root / "sia-home"
-        self.sia("init", str(self.home), "--usd", "5", "--minutes", "60")
+        self.sia("init", str(self.home), "--minutes", "60")
 
     def sia(self, *argv: str, expect: int = 0) -> str:
         r = subprocess.run([sys.executable, str(REPO / "bin" / "sia"), *argv], capture_output=True, text=True, timeout=600,

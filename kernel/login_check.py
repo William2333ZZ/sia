@@ -62,6 +62,8 @@ def mark_broken(k, program: str, a: dict, output: str) -> None:
 
 
 def what_to_do(k, program: str) -> str:
+    if (fix := agents.relay_login(k, program, "fix")) is not None:
+        return fix
     if program in ("codex", "fake-codex"):
         return ("Run this command once in a terminal to log in to SIA's own Codex again:\n"
                 f"  {agents.codex_login_command(k.login_dir('codex'))}\n")
@@ -159,14 +161,14 @@ def _check_mcode(k) -> str:
     return agents.mcode_problem(settings, k.home)
 
 
-def before_sign_in(k) -> str:
-    """What a person should know before `sia claude-login`, when this home's agents need that login and none is stored:
-    why, what happens on this machine and what it costs. "" when there is nothing to do. ConfigError when the home's
-    config is wrong, so nobody can tell."""
+def before_sign_in(k) -> tuple[str, str]:
+    """The command for the login this home's agents need while none is stored, `sia claude-login`, and what a person should
+    know before it: why, what happens on this machine and what it costs. Both "" when there is nothing to do. ConfigError
+    when the home's config is wrong, so nobody can tell."""
     team = agents.from_config(k.config.checked().agent)
     if claude_login.has_token(k.kernel_dir) or not supply.needs_keychain(team.programs):
-        return ""
-    return f"""\
+        return "", ""
+    return supply.program("claude-code").login, f"""\
 The agents need a Claude login of SIA's own. Without it, on macOS, they would read your keychain, which also holds
 your GitHub login, so SIA starts no work on a project until it is stored.
 Claude Code does the sign-in, here in this terminal. It shows a web address, and you sign in there with your Claude

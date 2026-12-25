@@ -33,6 +33,7 @@ import http.client
 import json
 import os
 import re
+import shlex
 import socket
 import socketserver
 import ssl
@@ -1272,14 +1273,22 @@ def _cursor_model_name(name, where: str) -> str:
     return name
 
 
+class NoModel(ConfigError):
+    """A seat uses this program, and the Kernel config has no section that says which model it works with."""
+
+    def __init__(self, program: str) -> None:
+        p = supply.program(program)
+        super().__init__(f"SIA did not start: a seat uses {p.plain}, but the Kernel config has no \"{p.settings}\" section "
+                         f"to say which model it works with. `sia {p.login}` asks for it.")
+        self.program = program
+
+
 def cursor_settings(raw) -> Cursor:
     """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Where the key file is and whether it
     can be read is for cursor_problem to check before work starts. cursor.models, when written, names the model of a role
     (the roles MODELS knows); a role it leaves out uses cursor.model, except the keeper (asked_model)."""
     if not isinstance(raw, dict):
-        raise ConfigError("SIA did not start: a seat uses Cursor, but the Kernel config has no \"cursor\" section. Write: "
-                          "{\"base_url\": \"https://...\", \"key_file\": \"/absolute/path\", "
-                          "\"limits\": {\"per_call\": 1, \"per_run\": 1, \"per_day\": 1}}.")
+        raise NoModel("cursor")
     _base_url(raw.get("base_url"), "cursor.base_url")
     if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
         raise ConfigError("SIA did not start: the Kernel config's cursor.key_file must be the absolute path of the file that "
@@ -1558,7 +1567,7 @@ class CursorAdapter:
         if missing := not_installed(self.name):
             return missing
         why = cursor_problem(self.settings, k.home)
-        return Unready(why, fix=cursor_what_to_do().strip()) if why else None
+        return Unready(why, fix=cursor_what_to_do(k).strip()) if why else None
 
     def capped(self, k, run: str) -> Unready | None:
         cap, why = token_gate(self.settings, k.kernel_dir, run)
@@ -1598,6 +1607,7 @@ def still_gone(config: dict, gone: dict) -> bool:
 # passing requests once a cap is reached.
 
 GATEWAY_SOCKET = launcher.GATEWAY_SOCKET
+SOCKET_PATH_MAX = 100  # bytes; macOS takes 104 and Linux 108
 # Runs in the sandbox: listens on the port, joins it to the socket, then starts the command after it; it exits when the
 # command exits, with the same exit code.
 GATEWAY_BOOT = """
@@ -1766,6 +1776,9 @@ def _field_time(named: re.Match, value, now: float) -> float | None:
     return n if named["at"] else now + n
 
 
+KEY = re.compile(rb"[!-~]{8,4096}")
+
+
 def read_key(path: Path) -> str:
     """Read the model key. No error ever carries its content."""
     try:
@@ -1779,7 +1792,7 @@ def read_key(path: Path) -> str:
         raw = os.read(fd, 8192).strip()
     finally:
         os.close(fd)
-    if not re.fullmatch(rb"[!-~]{8,4096}", raw):
+    if not KEY.fullmatch(raw):
         raise ConfigError(f"The model key file {path} does not hold what looks like a key (one line, no spaces).")
     return raw.decode("ascii")
 
@@ -1839,10 +1852,11 @@ def cursor_login_problem(k) -> str:
     return cursor_problem(settings, k.home)
 
 
-def cursor_what_to_do() -> str:
-    """What a person does when cursor cannot start: its key lives in a file, and SIA never keeps the key."""
-    return ("Check the Kernel config's cursor section: cursor.key_file must be the absolute path of the file that "
-            "holds the model key, and cursor.base_url the endpoint's address. SIA does not keep the key.\n")
+def cursor_what_to_do(k) -> str:
+    """What a person does when cursor cannot start: its login is the endpoint, the model and the key of its section."""
+    return (f"Run `sia --home {shlex.quote(str(k.home))} cursor-login` in a terminal: it asks for the endpoint's address, the "
+            "model and the key again, and tries them. Or correct them in the Kernel config: cursor.base_url, cursor.model "
+            "and the file that cursor.key_file names.\n")
 
 
 RELAY_LOGIN = {Cursor.section: (cursor_login_problem, cursor_what_to_do)}
@@ -1854,7 +1868,7 @@ def relay_login(k, program: str, what: str) -> str | None:
     pair = RELAY_LOGIN.get(supply.program(program).settings)
     if pair is None:
         return None
-    return pair[0](k) if what == "problem" else pair[1]()
+    return pair[0](k) if what == "problem" else pair[1](k)
 
 
 def _usage_line(read, name: str, kernel_dir: Path, raw) -> str:
@@ -2192,8 +2206,8 @@ class Gateway:
     # ---- the socket side
 
     def start(self, path: Path) -> None:
-        if len(str(path).encode()) > 100:
-            raise ConfigError(f"The model gateway cannot start: the path {path} is too long (at most 100 bytes). "
+        if len(str(path).encode()) > SOCKET_PATH_MAX:
+            raise ConfigError(f"The model gateway cannot start: the path {path} is too long (at most {SOCKET_PATH_MAX} bytes). "
                               "Move the SIA home folder higher up.")
         self.server = _GatewayServer(str(path), _GatewayRequest)
         os.chmod(path, 0o600)

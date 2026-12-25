@@ -64,7 +64,7 @@ _MCODE = Program("mcode", "mcode", "MiniMax Code", "MiniMax", False, linux=NO, l
 # On Linux, measured 2026-12-25 (grok 2.0.25, Ubuntu 22.04, bubblewrap 0.6.1): tests/test_live_cursor.py passes in the
 # sandbox as it is.
 _CURSOR = Program("cursor", "cursor", "Cursor", "Cursor", False, linux=YES, limits_tools=False,
-                  settings="cursor", command="cursor-agent",
+                  settings="cursor", login="cursor-login", command="cursor-agent",
                   known=("~/.local/bin/agent-host", "~/.local/bin/cursor-agent"),
                   install="curl -fsSL https://x.ai/cli/unified/install.sh | bash")
 # The test programs count as the supplier they imitate, and run anywhere.
@@ -75,7 +75,10 @@ PROGRAMS = {p.name: p for p in (
     replace(_OPENCODE, name="fake-opencode", plain="fake OpenCode", settings="", fake=True, opens_paths=True),
 )}
 SETTINGS = tuple(sorted({p.settings for p in PROGRAMS.values() if p.settings}))
-FIRST = _CLAUDE.name  # the program `sia init` puts in a new home's one slot
+# The programs `sia init` and `sia start` can put in a new home's one slot; the first one unless the person names another.
+STARTERS = (_CURSOR.name, _CLAUDE.name)
+FIRST = STARTERS[0]
+LOGINS = {p.login: p.name for p in PROGRAMS.values() if p.login and not p.fake}  # the `sia` command: whose login it stores
 
 
 def program(name: str) -> Program:

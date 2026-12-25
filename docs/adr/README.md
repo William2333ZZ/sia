@@ -405,8 +405,8 @@ The same day `cursor.com/install` was found to install Cursor's older command li
 build, and `agent-host` is looked for before `cursor-agent`.
 Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (cursor-agent's grok 2.0.21):
 
-- it holds no login. Its model is MiniMax-M4, or the one `cursor.model` names in the Kernel config, through the Kernel's
-  gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
+- it holds no login. Its model is the one `cursor.model` names in the Kernel config (MiniMax-M4 in a config that leaves it
+  out, as the first ones did), through the Kernel's gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
   itself. `cursor.models` may name a model of its own for each role the Kernel knows (`implementer`, `reviewer`,
   `triage`, `keeper`). A call in a role named there asks for that model, and a role left out falls back to
   `cursor.model` (MiniMax-M4 when that is left out too), except the keeper, which then does not run (ADR-0026). The name goes into the instance's `config.toml` as it is and
@@ -454,11 +454,18 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 - its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
   cursor alone gets one more sandbox rule, for that folder. Neither of the others needs one.
 
+Since 2026-12-25 it is the program of a new home, for both roles (`supply.FIRST`): it needs no account of its maker, works
+with whatever model the person has a key for, and runs on macOS and Linux with nothing loosened. The product names no
+service and no model. `sia cursor-login` asks for both, for the key and for the token limits, and writes the section only
+after the model has answered one question through the gateway. `--agent claude-code` makes a home with Claude Code instead.
+A home that is there keeps its programs. On the Linux machine named above, the same day, a new home went from `sia start`
+to a merged first Order this way, with the real program and a scripted model.
+
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
 `cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `OWN_PSTACK`, `CursorAdapter`, `GATEWAY_SETTINGS`,
-`cursor_prompt`, `CURSOR_PREAMBLE`),
+`cursor_prompt`, `CURSOR_PREAMBLE`), `kernel/model_login.py`,
 `kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
 (`load_limits`), `tests/added/test_cursor.py`, `tests/test_prompt_prereqs.py` and `tests/test_startable.py`.
 

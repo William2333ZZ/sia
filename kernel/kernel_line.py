@@ -142,6 +142,7 @@ FROZEN = (
     # Credentials, GitHub and publishing
     "kernel/claude_login.py",
     "kernel/login_check.py",
+    "kernel/model_login.py",  # the model, address and key of a program that works through the Kernel's gateway
     "kernel/github_channel.py",
     "kernel/publish.py",
     "kernel/projects.py",  # registering outside projects and the check before dispatch (ADR-0025); push, PR and merge are in the next two files
@@ -157,6 +158,7 @@ FROZEN = (
     "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
     "kernel/demo.py",  # sia demo: a throwaway home with the scripted agent
     "kernel/start.py",  # sia start: setting up a person's own project, with the commands above
+    "kernel/questions.py",  # what those ask a person with, secrets included
     "kernel/console.py",  # sia open: names the downloaded program that runs as the person (ADR-0044)
     "kernel/__main__.py",
     "kernel/__init__.py",
@@ -179,17 +181,18 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 65 of the 72 .py files under kernel/ are in the base (including the 9 credentials files below). The only
+# Size now: 65 of the 74 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
-# doctor.py, demo.py and start.py (only kernel/cli.py reaches them; listed with the gate, as the entry is).
+# doctor.py, demo.py, start.py, questions.py and model_login.py (only kernel/cli.py reaches them; listed with the gate,
+# as the entry is, and model_login.py with the credentials).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
     "kernel/__init__.py", "bin/", ".github/",
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
-    "kernel/demo.py", "kernel/start.py",  # sia demo and sia start: the same
+    "kernel/demo.py", "kernel/start.py", "kernel/questions.py",  # sia demo, sia start and its questions: the same
     "kernel/console.py",  # sia open: runs a downloaded program outside every sandbox
     # Reached through imports:
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
@@ -215,7 +218,7 @@ CORE_GATE = (
 # The credentials kind: files that touch logins and tokens, and that push and merge with a token. They are all in the
 # gate's base too (reached through imports).
 CORE_CREDENTIALS = (
-    "kernel/claude_login.py", "kernel/login_check.py", "kernel/github_channel.py",
+    "kernel/claude_login.py", "kernel/login_check.py", "kernel/model_login.py", "kernel/github_channel.py",
     "kernel/publish.py", "kernel/projects.py", "kernel/onboard.py",
     "kernel/project_tree.py", "kernel/project_flow.py",  # split out of projects: they push and merge with the token
     "kernel/launcher.py",  # holds the token pipe and links and saves back the programs' logins (ADR-0017 addenda)
@@ -238,7 +241,8 @@ KIND_PLAIN = {"gate": "gate", "credentials": "credentials", "guard": "guard", "c
 # cannot be listed here (ADR-0023 says so).
 WAY_BACK = (
     "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
-    "kernel/claude_login.py", "kernel/login_check.py", "kernel/service.py", "kernel/console.py", "bin/", ".github/",
+    "kernel/claude_login.py", "kernel/login_check.py", "kernel/model_login.py", "kernel/questions.py", "kernel/service.py",
+    "kernel/console.py", "bin/", ".github/",
     "kernel/seed.json", "docs/assets/",
 )
 WAY_BACK_WHY = ("this is left for the decision maker to change: it is the way back when something goes wrong (guard, "

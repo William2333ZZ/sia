@@ -6,6 +6,13 @@ On `master` since 0.2.0:
   you typed there and write on its screen. Now it reaches no terminal at all.
 - **Security:** on macOS, a program in the sandbox could mount a file system over a folder of yours that it may not write.
   Now it can neither mount nor unmount.
+- A new home's agents are Cursor's, on macOS and Linux. `sia start` asks for the model they work with: a service's address, a
+  model's name, a key and two token limits. It asks the model for one word before it stores anything. `sia cursor-login`
+  does that step alone. For Claude Code, use `sia start --agent claude-code` or `sia init --agent claude-code`. A home you
+  have keeps its agents.
+- `sia doctor` has Cursor and OpenCode answer one word in the sandbox. It had only read Cursor's settings, and had called
+  OpenCode not installed.
+- `sia init` needs `--usd` only for an agent that reports dollars.
 - Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
   now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.

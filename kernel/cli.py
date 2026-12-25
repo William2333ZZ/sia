@@ -2,7 +2,7 @@
 
     sia demo  Try SIA: scripted agents take one Order to a merged result in a folder of its own (no --home)
     sia start [project folder]  Set SIA up for your own project: it makes the home, stores the agents' login and connects the
-        project, asking before each step; run it again to carry on
+        project, asking before each step; run it again to carry on. Cursor does the work; --agent claude-code: Claude Code
     sia open  Show the home in your browser, on this computer only; Ctrl-C closes the page and SIA goes on. It needs
         Node.js 22 or newer, and downloads the page from GitHub the first time (no --home: ~/sia-home)
     sia --home <home> run "<request>"  Start a Run; returns when it finishes (or stops)
@@ -17,6 +17,8 @@
         restarts it after a crash and starts it after login; after `sia stop` it does not start it again (ADR-0031)
     sia --home <home> service uninstall|status  Remove the service / see how it is now
     sia --home <home> rollback <version>  Roll the current version back to any old version (all old versions are kept)
+    sia --home <home> cursor-login  You run this once yourself: which model the Cursor instances work with. It asks for the
+        service's address, the model's name and the key (not shown; it goes into the Kernel), and tries them
     sia --home <home> claude-login  You run this once yourself: a dedicated long-lived login for the Claude instances
         (the token is not shown; it goes straight into the Kernel)
     sia --home <home> mcode-login  You run this once yourself: a dedicated login for the MiniMax Code instances
@@ -50,7 +52,7 @@ import sys
 from pathlib import Path
 
 from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, publish, version_flow
-from kernel import console, demo, doctor, login_check, runs, service, sia_switch, start
+from kernel import console, demo, doctor, model_login, runs, service, sia_switch, start, supply
 from kernel.supervisor import Kernel
 
 
@@ -132,7 +134,8 @@ def _main(argv: list[str]) -> int:
     p.add_argument("--version", action=_Version, nargs=0,
                    help="the release of the Kernel this home runs, and which Kernel it is")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("init", help="make a new home: sia init <home> --usd N --minutes N [--proxy URL] (sia init --help)")
+    sub.add_parser("init", help="make a new home: sia init <home> --minutes N [--agent NAME] [--usd N] [--proxy URL] "
+                                "(sia init --help)")
     demo.options(sub.add_parser("demo", help="try SIA: one Order from request to merged result, with scripted agents, in "
                                              "a folder of its own (no home, account, key or model)"))
     start.options(sub.add_parser("start", help="set SIA up for your own project, one question at a time: the home, the "
@@ -201,8 +204,9 @@ def _main(argv: list[str]) -> int:
     so.add_argument("number", type=_overruled, help="the triage agent's number (in the list at the end of sia inbox); "
                                                        "for a project's Order you may write my-app#3")
     so.add_argument("text", nargs="?", default="", help="why you overrule it")
-    sub.add_parser("claude-login", help="you run this once yourself: store a dedicated long-lived login for SIA's Claude instances")
-    sub.add_parser("mcode-login", help="you run this once yourself: sign in to SIA's own MiniMax Code data directory")
+    for command, program in supply.LOGINS.items():
+        sub.add_parser(command, help=f"you run this once yourself: store what SIA's {supply.program(program).plain} instances "
+                                     "need to reach their model")
     sk = sub.add_parser("switch-kernel", help="switch the Kernel (for the decision maker; it rolls over without "
                                               "stopping work when it can, otherwise it drains)")
     sk.add_argument("version", nargs="?", help="a version in the Kernel repository (tag or commit), for example seed-launch-7")
@@ -240,7 +244,7 @@ def _main(argv: list[str]) -> int:
         print(demo.FORM, flush=True)
         return runs.EXIT_REFUSED
     if args.cmd == "start":
-        return start.run(args.home, args.project)
+        return start.run(args.home, args.project, args.agent)
     if args.cmd == "open":
         return console.run(Path(os.path.realpath(args.folder or args.home)), args.port, args.console, not args.no_browser)
     kernels.ARGV[:] = argv  # on a Kernel switch the dispatcher restarts from the new Kernel with the same command line (#88)
@@ -254,8 +258,8 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.serve(until_idle=args.until_idle)
     elif args.cmd == "approve":
         code, report = kernel.approve(args.numbers)
-    elif args.cmd in ("claude-login", "mcode-login"):
-        code, report = login_check.sign_in(kernel, args.cmd)
+    elif args.cmd in supply.LOGINS:
+        code, report = model_login.sign_in(kernel, args.cmd)
     elif args.cmd == "switch-kernel":
         code, report = kernels.switch(kernel, args.version, args.back, args.repo, good=args.good, anyway=args.anyway)
     elif args.cmd == "switch-sia":

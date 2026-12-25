@@ -21,7 +21,7 @@ import re
 import select
 import sys
 
-from kernel import supply
+from kernel import filelock, supply
 
 TOKEN_RE = re.compile(rb"sk-ant-oat[0-9A-Za-z_\-]{20,}")
 ANSI_RE = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][A-Za-z0-9]")
@@ -48,16 +48,7 @@ def read_token(kernel_dir) -> bytes:
 
 
 def save_token(kernel_dir, token: bytes) -> None:
-    f = token_file(kernel_dir)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(f.parent, 0o700)
-    tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, token + b"\n")
-    finally:
-        os.close(fd)
-    os.replace(tmp, f)
+    filelock.save_secret(token_file(kernel_dir), token)
 
 
 def _held_suffix(buf: bytes) -> int:

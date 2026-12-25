@@ -27,6 +27,20 @@ def hold(lock_file: Path):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+def save_secret(path: Path, secret: bytes) -> None:
+    """Store a login or a key in the Kernel's credentials folder: only this user can read the folder and the file, from
+    the first byte on."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, secret + b"\n")
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
+
+
 def replace_text(path: Path, text: str) -> None:
     """Replace the whole content of path: write a temporary file, then rename it. A reader sees only the old or the
     new content, whole. The temporary name carries the process id, so supervisor processes that write the same file

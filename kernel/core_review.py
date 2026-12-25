@@ -251,9 +251,11 @@ CHECKLIST = {
     "kernel/doctor.py": {
         "prevents": "`sia init` and `sia doctor` create nothing on GitHub and change no login; init writes one file, "
                     "a Kernel config with caps the person chose, only in a home that has no Kernel; doctor only reads.",
-        "asks": ("Does doctor now write, delete or start anything beyond the login check (login_check.check, in a "
-                 "throwaway folder), gh's account name (github_channel.gh_account) and launcher's probes?",
-                 "Does init still refuse a home that has a Kernel, and write no limit the person did not give?",
+        "asks": ("Does doctor now write, delete or start anything beyond the login check (login_check.check or "
+                 "model_login.check, in a throwaway folder), gh's account name (github_channel.gh_account) and launcher's "
+                 "probes?",
+                 "Does init still refuse a home that has a Kernel, and write no limit the person did not give? (Where the "
+                 "agent reports no dollars, the dollar cap it writes binds nothing: supply.Program.dollars.)",
                  "Can anything doctor prints hold a token or a password (a proxy URL is checked before it is shown)?"),
         "tests": ("tests.test_doctor", "tests.test_oldest_python"),
     },
@@ -269,13 +271,33 @@ CHECKLIST = {
     "kernel/start.py": {
         "prevents": "`sia start` changes nothing without an answer typed at a terminal: it picks no cap, overwrites no "
                     "home, handles no password, approves and runs no Order, and turns nothing on.",
-        "asks": ("Does each step still use the code of its own command (doctor.make_home, login_check.sign_in, "
+        "asks": ("Does each step still use the code of its own command (doctor.make_home, model_login.sign_in, "
                  "onboard.look and connect), with no config written or login stored here?",
-                 "Does it still ask for both caps with no default, and connect only the plan the person saw and agreed to?",
+                 "Does it still ask with no default for each cap that can bind, and connect only the plan the person saw "
+                 "and agreed to?",
                  "With no terminal, or on n, can anything still be left half done?",
                  "Is a folder still taken for a home only when it holds a Kernel config, so that no login lands in a "
                  "clone of SIA?"),
         "tests": ("tests.test_start", "tests.test_onboard", "tests.test_doctor"),
+    },
+    "kernel/questions.py": {
+        "prevents": "Nothing goes on without an answer typed at a terminal, and a secret is neither shown while it is "
+                    "typed nor said back.",
+        "asks": ("Without a terminal, or on n, does ask still stop before parse sees an answer?",
+                 "Does unseen still stop where the terminal cannot hide what is typed, instead of showing it?"),
+        "tests": ("tests.test_start", "tests.test_model_login"),
+    },
+    "kernel/model_login.py": {
+        "prevents": "The model key goes from the person's terminal or file into kernel/credentials/ and into the gateway's "
+                    "request, and nowhere else: no agent, record, text or command line gets it.",
+        "asks": ("Can any text printed here, or an error raised here, hold the key or a part of it, also when the service "
+                 "or the key's own file is what said it?",
+                 "Is the program's section still written only after the model answered, and the key file still readable "
+                 "by its owner alone from the first byte?",
+                 "Does it still write no address, model or limit that the person did not give?",
+                 "Does check still go through calls.call with the sandbox and the gateway of a Run, and leave nothing in "
+                 "run/?"),
+        "tests": ("tests.test_model_login", "tests.test_start"),
     },
     "kernel/console.py": {
         "prevents": "`sia open` runs one commit of SIA console and nothing else, checked byte for byte at every start, "
