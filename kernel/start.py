@@ -36,7 +36,7 @@ def options(p: argparse.ArgumentParser) -> None:
 
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="sia start", description=(
-        "Set SIA up for your own project. It checks this machine, makes a home for SIA, stores what the agents need to "
+        "Set SIA up for your own project. It checks this machine, makes a home for SIA, stores what it takes to "
         "reach a model, and connects your project. It asks before it changes anything. When it stops, it prints the "
         "command that carries on. It ends with the commands for your first Order and runs none of them."))
     options(p)
@@ -124,7 +124,7 @@ class Guide:
         say("", "2. A home for SIA")
         if self.there():
             return say(f"  Already there, and left as it is: {self.home}",
-                       *(["  --agent is for a new home. This one's agents are in its Kernel config, under agent."]
+                       *(["  --agent is for a new home. Which program works in this one is in its Kernel config, under agent."]
                          if self.named else []))
         say("  SIA keeps its settings, its records and its copies of your projects in one new folder, its home.",
             "  To undo this step, delete that folder.")
@@ -159,7 +159,7 @@ class Guide:
         say(f"  Made {self.home}. A Run stops at {minutes} minutes{f' or ${usd}' if usd else ''}.")
 
     def sign_in(self) -> None:
-        say("", "3. A model for the agents")
+        say("", "3. A model to work with")
         k, self.alone = Kernel(self.home), ""
         without = model_login.missing(k)
         if without:
@@ -174,7 +174,7 @@ class Guide:
             agree("  Sign in now? [y/n] ", "Not signed in.")
             self.store(k, command)
         elif not without:
-            say("  Nothing to do: what they need is stored already.")
+            say("  Nothing to do: it is stored already.")
 
     def store(self, k, command: str) -> None:
         self.alone = doctor.sia(self.home, command)
@@ -186,7 +186,7 @@ class Guide:
     def check_all(self) -> None:
         self.alone = ""
         say("", "4. Everything together",
-            "  These are the checks of `sia doctor`. For the last one an agent answers one word, which uses a little of",
+            "  These are the checks of `sia doctor`. For the last one the model answers one word, which uses a little of",
             "  your plan. It can take a minute.")
         found = doctor.checks(Kernel(self.home))
         failed, notes = ([c for c in found if c.ok is ok] for ok in (False, None))
@@ -213,11 +213,11 @@ class Guide:
             return say(f"  Already on SIA: {', '.join(there)}",
                        "  Orders start from SIA's copy of a project, which does not follow your folder. To see whether it is",
                        f"  behind, or to connect another project: {doctor.sia(self.home, 'start')} <its folder>")
-        reach = "reach nothing outside but their model" if launcher.SYSTEM == "linux" else "can reach the internet"
+        reach = "reaches nothing outside but its model" if launcher.SYSTEM == "linux" else "can reach the internet"
         about = [
             "  SIA works on its own copy of the project, inside the home. It never writes in your folder: you bring",
             "  finished work in yourself, with one git command. The copy starts from the last commit, so commit first",
-            f"  what it should have. The agents read all of the copy and {reach}. What they",
+            f"  what it should have. The AI that works on it reads all of the copy and {reach}. What it",
             f"  cannot do is in {kernels.entry().parent.parent / 'SECURITY.md'}."]
         if self.folder is None:
             say(*about)
@@ -324,7 +324,7 @@ class Guide:
         say("", "6. Your first Order", f"  SIA is ready for {p.name}. The rest is yours: this command runs none of it.", "",
             f"  {use} to your shell's start-up", "  file:", f"    export SIA_HOME={shlex.quote(str(self.home))}", *alias, "",
             "  Write the Order in a file, order.md, in the folder where you type these commands: one thing to change,",
-            "  where it is, and what counts as done. The agents see only this text. Then file it, approve it and run it:",
+            "  where it is, and what counts as done. SIA works from this text alone. Then file it, approve it and run it:",
             f'    sia order add --project {p.name} --title "<the change in one line>" --body-file order.md',
             f"    sia approve {number}",
             "    sia serve --until-idle", "",

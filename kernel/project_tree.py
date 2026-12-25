@@ -250,11 +250,11 @@ def agents_folder(k, folder: Path) -> str:
     It finds a person's mistake, not every trick: agents can make a link in their repository lead elsewhere while SIA looks. That
     no program of theirs starts from here is up to _ISOLATE. k: None while there is no home yet."""
     if _agents_write(k, folder):
-        return f"{folder} is where SIA's agents work. Name your own folder of the project"
+        return f"{folder} is a folder that SIA works in. Name your own folder of the project"
     # A git worktree's own part is always in the repository that it was made from. The --git-common-dir is what a file there says.
     code, at = git(git_dir(folder), "rev-parse", "--absolute-git-dir", ok=(0, 128))  # git starts nothing for this answer
     if code == 0 and _agents_write(k, Path(os.fsdecode(at).removesuffix("\n"))):
-        return f"The repository of {folder} is where SIA's agents work. Name your own folder of the project"
+        return f"The repository of {folder} is one that SIA works in. Name your own folder of the project"
     return ""
 
 

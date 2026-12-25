@@ -208,7 +208,7 @@ class LoginCheckBeforeDispatch(Case):
         self.home.file_and_approve()
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("paused dispatching new work: an agent cannot log in", r.stdout)
+        self.assertIn("paused dispatching new work: a program cannot log in", r.stdout)
         self.assertIn("claude-login", r.stdout)
         self.assertEqual(self.home.attempts(), [])
 

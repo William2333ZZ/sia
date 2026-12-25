@@ -74,7 +74,7 @@ def what_to_do(k, program: str) -> str:
                 "own MiniMax Code data directory.\n")
     if not claude_login.has_token(k.kernel_dir):
         return (f"Run `{_sia(k)} claude-login` once in a terminal: log in once with your Claude subscription account. "
-                "The long-lived token goes straight into the Kernel, and instances stop depending on the keychain login "
+                "The long-lived token goes straight into the Kernel, and SIA stops depending on the keychain login "
                 "that expires.\n")
     return (f"SIA's own long-lived Claude login may have expired or been revoked: run `{_sia(k)} claude-login` once "
             "more in a terminal.\n")
@@ -169,9 +169,9 @@ def before_sign_in(k) -> tuple[str, str]:
     if claude_login.has_token(k.kernel_dir) or not supply.needs_keychain(team.programs):
         return "", ""
     return supply.program("claude-code").login, f"""\
-The agents need a Claude login of SIA's own. Without it, on macOS, they would read your keychain, which also holds
-your GitHub login, so SIA starts no work on a project until it is stored.
-Claude Code does the sign-in, here in this terminal. It shows a web address, and you sign in there with your Claude
+Claude Code needs a login of SIA's own to work here. Without it, on macOS, it would read your keychain, which also
+holds your GitHub login, so SIA starts no work on a project until it is stored.
+It does the sign-in, here in this terminal. It shows a web address, and you sign in there with your Claude
 subscription account. SIA never sees your password and asks for no key.
 Claude Code then makes a token. SIA keeps it in {claude_login.token_file(k.kernel_dir).parent},
 which only you can read, and never shows it. Your own Claude Code login stays as it is.
@@ -210,7 +210,7 @@ def _mcode_sign_in(k) -> tuple[int, str]:
         return 2, f"Could not start MiniMax Code's login ({e})."
     if code != 0:
         return code, "MiniMax Code's login did not finish; nothing was changed. You can run it again."
-    return 0, f"Signed in. SIA's MiniMax Code instances use {settings.data_dir}."
+    return 0, f"Signed in. For SIA, MiniMax Code uses the login in {settings.data_dir}."
 
 
 def _check(k, team) -> dict[str, str]:
@@ -256,7 +256,7 @@ def gate(k, team, force: bool = False) -> tuple[bool, str, bool]:
 
 
 def _blocked_text(k, br: dict) -> str:
-    lines = ["SIA paused dispatching new work: an agent cannot log in. Work in progress finishes as usual; "
+    lines = ["SIA paused dispatching new work: a program cannot log in. Work in progress finishes as usual; "
              "dispatch resumes on its own once the login is fixed."]
     for program, info in sorted(br.items()):
         lines.append(f"- {supply.program(program).plain}: {str(info.get('output', ''))[:200]}")

@@ -409,7 +409,7 @@ class YourOwnFolder(Case):
             for command in (lambda: k.project("folder", "front", str(folder), "", None),
                             lambda: k.onboard(FRONT[0], folder=str(folder)), lambda: k.onboard(FRONT[0], folder=str(folder), dry_run=True)):
                 with self.subTest(folder=folder):
-                    self.refused_unread("is where SIA's agents work. Name your own folder", folder, command)
+                    self.refused_unread("that SIA works in. Name your own folder", folder, command)
         shutil.copytree(self.mine, self.home.path / "code/work/front")  # a folder of that name that is in no home
         self.folder("front", str(self.home.path / "code/work/front"))
 
@@ -557,7 +557,7 @@ class LocalQueue(Case):
         for folder in self.where_agents_write(self.local_home()):
             for dry_run in (True, False):
                 with self.subTest(folder=folder, dry_run=dry_run):
-                    self.refused_unread("is where SIA's agents work. Name your own folder", folder,
+                    self.refused_unread("that SIA works in. Name your own folder", folder,
                                         lambda: k.onboard(str(folder), name="front", check=CHECK, dry_run=dry_run))
 
     def test_the_directory_connected_is_your_own_folder(self):

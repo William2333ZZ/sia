@@ -59,7 +59,7 @@ def options(p: argparse.ArgumentParser) -> None:
     p.add_argument("folder", nargs="?", metavar="HOME", help=f"the SIA home (without it SIA_HOME, else {start.SUGGESTED})")
     p.add_argument("--home", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     p.add_argument("--port", default="0", help="give the page this port at each start. Without it each start has an address of "
-                                               "its own, which is safer: no page that an agent left on it can be in your browser")
+                                               "its own, which is safer: no page that a Run left on it can be in your browser")
     p.add_argument("--no-browser", action="store_true", help="leave the browser closed; the link is printed either way")
     p.add_argument("--console", metavar="FOLDER", help="run the copy of SIA console in this folder of yours, unchecked, "
                                                       "instead of the one SIA downloads")

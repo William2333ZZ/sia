@@ -11,13 +11,13 @@ for `sia`. Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopp
 | Kernel | The protected base: dispatch, sandboxes, limits, records, checks, merges, rollback. Agents cannot write it. |
 | SIA's own part | Everything else, mainly `sia/`: the orchestration and prompts. Runs change it; the Kernel keeps each accepted change as a numbered version. |
 | Order | One request: an entry in the local queue or a GitHub issue. Nothing runs until you approve it, and approval locks its text. |
-| Run | One pass of one Order, from the first agent call to merged or failed. |
+| Run | One pass of one Order through its Line, up to merged or failed. |
 | Line | How an Order becomes a result: Stations joined by a Workflow. Each project can have its own. |
-| Station, Workflow | One reusable step with its pass criteria; the order of Stations and where a failed review sends work back. |
+| Station, Workflow | One reusable step with its pass criteria, such as Implement, Review, Check and Deliver; the order of Stations and where a failed review sends work back. |
 | Agency | One body of work with its own queue: SIA itself, or a project you register. |
 | seat | Room for one Run at a time. `parallel_attempts` sets how many. |
-| implementer, reviewer | The agent that makes the change, and the separate agent that judges it. |
-| keeper, guard | An optional agent the Kernel wakes for routine decisions; a small program that rolls back a new Kernel that fails to come up. |
+| implementer, reviewer | The names in the Kernel config for the program that works at Implement and the one that works at Review. |
+| keeper, guard | An optional part in which AI makes routine decisions for you; a small program that rolls back a new Kernel that fails to come up. |
 | owner | You. Only you edit the Kernel config and approve what needs a person. |
 
 ## What `sia start` does
@@ -25,16 +25,16 @@ for `sia`. Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopp
 `sia start <your project's folder>` sets SIA up for one project. It says what each step does, and asks before it changes
 anything:
 
-1. It checks this machine: Python, the sandbox, `git` and Cursor's agent. The agent comes from x.ai and calls itself
-   grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it.
+1. It checks this machine: Python, the sandbox, `git` and Cursor. The program comes from x.ai and calls itself grok. The
+   Cursor program that cursor.com installs is another one, and SIA cannot use it.
 2. It makes a home for SIA, `~/sia-home` unless you name another folder outside your git repositories. You set how many
    minutes a Run may take.
-3. It asks which model the agents work with: a model service's base URL, the name of a model there, and an API key.
+3. It asks which model to work with: a model service's base URL, the name of a model there, and an API key.
    Then you set two limits in tokens, for one Run and for a day. If you pay for what you use, the limit for a day is
    what bounds your bill. SIA asks the model for one word before it stores anything, and says in plain words what is
    wrong when no answer comes.
-4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. One check asks an agent for one word,
-   which uses a little of your plan.
+4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. The last check asks the model for one
+   word, which uses a little of your plan.
 5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
    once in the sandbox. SIA works on its own copy and never writes in your folder.
 6. It prints the commands for your first Order. It runs none of them.
@@ -43,8 +43,8 @@ Answer `n` to stop. It then prints the command that goes on from there and skips
 
 `sia start --agent claude-code` makes a home where Claude Code does the work instead. You then set a cap in dollars at
 public prices beside the minutes. That cap is a backstop; what you spend is your plan's usage. In place of the model,
-Claude Code signs you in, in your browser, and makes a token for SIA's agents. SIA never sees your password, and your
-own Claude Code login stays as it is. A home that is there already keeps its agents.
+Claude Code signs you in, in your browser, and makes a token for SIA. SIA never sees your password, and your own Claude
+Code login stays as it is. A home that is there already keeps the program it works with.
 
 ## Set up by hand
 
@@ -59,8 +59,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 ```
 
 - `sia init` refuses a home inside a git repository: the login is kept in the home, and git could pick it up
-  there. It writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Cursor as implementer and
-  reviewer, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a
+  there. It writes `$SIA_HOME/kernel/config.json` and nothing else: one seat where Cursor does
+  the work, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a
   Run's time. Add `--proxy http://HOST:PORT` if this machine reaches the internet only through an HTTP proxy. The
   model service is not reached through it. A home where Cursor works needs a short path, at most 61 bytes in all:
   `sia init` refuses a longer one.
@@ -74,12 +74,12 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - **Choose the limits**: every request sends the whole conversation again, so tokens add up fast. A Run for one very small
   change took 14 requests and about 4.4 million tokens, most of them read from the service's cache. The limit for a
   day is what bounds the bill of a service that you pay by use. It cannot be lower than the limit for a Run.
-- `sia claude-login` gives agents a Claude login of their own, kept in the Kernel store; run it yourself, once.
-  Do not let them use your personal login: without this one they read your login keychain, which also holds your
-  GitHub login, so a misled agent could push or merge anywhere you can. SIA refuses Runs for projects until it
+- `sia claude-login` stores a Claude login of SIA's own in the Kernel store; run it yourself, once. Do not let Claude
+  Code work here with your personal login: without this one it reads your login keychain, which also holds your
+  GitHub login, so AI that was misled could push or merge anywhere you can. SIA refuses Runs for projects until it
   is stored. A home whose seats do not include Claude Code reads no keychain at all and needs no such login.
-- `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, the agent program and disk space, then
-  has the agent program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
+- `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, the program that does the work and
+  disk space, then has that program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
 - Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
   `/usr/bin/python3` that ships with macOS is too old.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
@@ -101,14 +101,14 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | Command | What it does |
 |---|---|
 | `start [--agent claude-code] [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
-| `demo [--yes]` | One Order from request to merged result, with scripted agents, in a new temporary folder; takes no `--home` |
+| `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer. With no home named it shows `~/sia-home` |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
 | `status <Order or Run>`, `status --all` | One Order (`12`, `my-app#3`) or one Run (`a-0012`); the whole record: every Run, the queue, programs, projects and plan usage |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item, then `resume` |
 | `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The local queue |
-| `approve <N>... [--note "<text>"]` | Approve and lock Orders; `<project>#<N>` for a project's own queue. The note becomes part of the text that the agents work from |
+| `approve <N>... [--note "<text>"]` | Approve and lock Orders; `<project>#<N>` for a project's own queue. The note becomes part of the Order's text |
 | `order drop <N> ["<why>"]`, `order hold <N>`, `order back <N>`, `order first <N>` | [Change your mind](#change-your-mind) about one Order |
 | `serve [--until-idle]` | Work approved Orders; with `--until-idle`, stop when the queue is empty |
 | `run "<request>"` | One Run on SIA itself, without an Order |
