@@ -13,6 +13,7 @@ Rerun: bin/test tests.test_ask_once
 from __future__ import annotations
 
 import json
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -275,6 +276,25 @@ class RequestsOfOrdinaryRuns(Case):
         desks.sia(k).items.hold(n)
         self.assertIn("not", ops.perform(k, a, op)["output"])
         self.assertIsNone(self.lock(n))
+
+    def test_a_yes_to_a_label_counts_when_the_person_held_the_order_before_it(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, _, n = self.run_on_an_order(k)
+        op = {"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}
+        item = self.waiting(k, a, op)
+        desks.sia(k).items.hold(n)
+        time.sleep(1.1)  # the inbox keeps whole seconds
+        self.accept(k, item["number"])
+        done = ops.perform(k, a, op)
+        self.assertTrue(done["ok"], done["output"])
+        self.assertEqual(self.lock(n), ("a follow-up", "body"))
+        self.assertNotIn("You hold", k.status()[1])
+
+        a, _, n = self.run_on_an_order(k)
+        desks.sia(k).items.hold(n)
+        self.assertIn("the decision maker holds it", ops.perform(k, a, {**op, "issue": n})["output"])
+        self.assertEqual(len(self.asked()), 1, "a held Order is not put to the person")
 
     def test_a_title_or_a_note_cannot_pass_for_the_items_own_lines(self):
         self.home.setup_picking(picker(), decision=CLI)

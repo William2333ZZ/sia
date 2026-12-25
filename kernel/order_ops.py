@@ -352,7 +352,8 @@ def op_suggest_label(k, a, op):
         raise workflow_host.OpError(f"#{n} does not exist")
     if label == READY and (why := desks.wrong_queue(desk, issue)):  # what cannot be approved is not put to the decision maker
         raise workflow_host.OpError(f"{desk.show(n)} cannot be approved: {why}")
-    if label == READY and desk.items.held(n):
+    if label == READY and desk.items.held(n) and workflow_host.decision_maker(k).item(workflow_host.key(a, "label")) is None:
+        # Once the person was asked, their answer decides: a yes that they gave after the hold counts.
         raise workflow_host.OpError(f"{desk.show(n)} cannot be approved: the decision maker holds it")
     workflow_host.once(k, a, "comment", lambda: desks.put(desk, a["id"], "comment", n, body=f"The reviewer's triage suggestion: {label}. {note}"))
     applied, dm_note = True, ""
