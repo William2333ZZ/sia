@@ -146,11 +146,13 @@ class StoredMarks(unittest.TestCase):
         self.assertFalse(desks.is_old_kernel_mark({}, desks.old_kernel_mark(a)))
 
     def test_a11_an_approval_note_already_there_in_either_language_is_not_added_again(self):
-        once = desks.with_note("body", "only the API")
-        self.assertEqual(desks.with_note(once, "only the API"), once)
-        english = f"body\n\n{desks.NOTE_SECTION_EN}\n\nonly the API\n\n(Written when the Order was approved.)"
-        self.assertEqual(desks.with_note(english, "only the API"), english)
-        self.assertNotEqual(desks.with_note(english, "another note"), english)
+        for by in (desks.BY_PERSON, desks.BY_SIA):
+            bodies = ["body\n\n" + form.format(note="only the API") for form in by]
+            self.assertEqual(desks.with_note("body", "only the API", by), bodies[0])
+            for body in bodies:
+                self.assertEqual(desks.with_note(body, "only the API", by), body)
+                self.assertEqual(desks.without_note(body, "only the API", by), "body")
+                self.assertNotEqual(desks.with_note(body, "another note", by), body)
 
     def test_a14_a_refusal_to_start_reads_the_same_in_either_language(self):
         for prefix in (limits.REFUSED, limits.REFUSED_EN):

@@ -1182,7 +1182,7 @@ class ApprovalNoteBecomesPartOfTheItem(Case):
         self.assertEqual(self.home.sia("accept", str(n), "只改 hello，不动帮助文字").returncode, 0)
         self.home.sia("serve", "--until-idle", timeout=300)
         lock = desks.Items(self.home.kernel).get(1)["lock"]
-        self.assertIn("## 决定方批准时的说明\n\n只改 hello，不动帮助文字", lock["body"])
+        self.assertIn("## Note from the approval\n\n只改 hello，不动帮助文字", lock["body"])
         self.assertEqual(self.home.issues()[1]["body"], lock["body"])
 
     def test_the_pickers_own_note_reaches_the_decision_maker_even_when_drafts_were_handed_in(self):
