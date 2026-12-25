@@ -128,23 +128,34 @@ def _beat(k) -> None:
         pass  # a heartbeat that cannot be written must not bring dispatch down
 
 
+def _to_resume(k, dm, number: int | None) -> list[dict]:
+    """The Run of this number; without one, every Run that can resume, except those the person holds. runs.Refused
+    when there is none."""
+    paused = [k.runs.pending(number)] if number is not None else [a for a in k.runs.all() if runs.is_pending(a)]
+    if not paused:
+        raise runs.Refused("No Run is stopped part-way now. There is nothing to resume or abandon.")
+    chosen = [a for a in paused if number is not None or not desks.held(k, a)]
+    if not chosen:
+        raise runs.Refused("You hold every Run that is stopped part-way ("
+                           + ", ".join(f"Run {a['number']}" for a in paused) + "). `sia resume <number>` goes on with one.")
+    ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
+    if not ready:
+        a = chosen[0]
+        raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(dm.open_items(a['id']))} items. "
+                           "Read and answer them with `sia inbox` first, then resume.")
+    return ready
+
+
 def resume(k, cfg, number: int | None) -> tuple[int, str]:
     """Resume Runs stopped part-way: with a number, only that Run; without one, every Run that can resume (at most
     parallel_attempts at once). The caller holds the run lock."""
     try:
         dm = workflow_host.decision_maker(k)
-        chosen = [k.runs.pending(number)] if number is not None else \
-            [a for a in k.runs.all() if runs.is_pending(a)]
-        if not chosen:
-            raise runs.Refused("No Run is stopped part-way now. There is nothing to resume or abandon.")
-        ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
-        if not ready:
-            a = chosen[0]
-            raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(dm.open_items(a['id']))} items. "
-                            "Read and answer them with `sia inbox` first, then resume.")
+        ready = _to_resume(k, dm, number)
     except (limits.ConfigError, runs.Refused) as e:
         return runs.EXIT_REFUSED, str(e)
     for a in ready:  # a `sia resume` the decision maker typed (with SIA not running): the same event as one typed while it runs
+        desks.take_up(k, a)
         k.record.event("resume_requested", a["id"], by="decision_maker")
     out = Pool.open(k, cfg, None, dm, resume=[a["id"] for a in ready]).run()
     InUse.over(k)
@@ -420,10 +431,10 @@ class Pool:
             self.queues.refresh()
             if self.queues.collect():
                 self.next_look = 0.0  # a project has an Order that can be done
-        stamp = [f.stat().st_mtime_ns if f.exists() else None
-                 for f in (d.items.file for d in (desks.sia(k), *self.queues.desks.values()))]
-        if stamp != self.seen_approvals:  # the decision maker approved a new Order while SIA runs (#39)
+        stamp = [d.items.stamp() for d in (desks.sia(k), *self.queues.desks.values())]
+        if stamp != self.seen_approvals:  # while SIA runs, the person approved or moved an Order (#39)
             self.seen_approvals, self.next_look = stamp, 0.0
+            self.queues.forget()
         look = time.monotonic() >= self.next_look
         if look:
             publish.flush(k)  # what was not sent earlier because GitHub was unreachable is resent at intervals while resident
@@ -546,8 +557,7 @@ class Pool:
                 dm.report("GitHub can be reached again. SIA dispatches again.")
             self.github_error, self.github_fails = "", 0
             self.next_look = time.monotonic() + ITEM_POLL_SECONDS
-        if item is None:
-            item = self.queues.next(doing, seated)
+        item = self.queues.next(doing, seated, item)
         if item is None and not self.github_error and room.new_seat(seats.SIA, closed) is not None:
             # The queue is empty and a slot is free: start a picking Run if it is time, which takes a slot too (kernel/picking.py, ADR-0024).
             a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
@@ -558,9 +568,10 @@ class Pool:
                 self.next_look = 0.0
         if item is not None:
             a = dispatch.begin(k, cfg, item)
-            kernels.stamp(k, a)
-            started = self.launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
-                or _wait_for_a_seat(k, a["id"])
+            if a is not None:
+                kernels.stamp(k, a)
+                started = self.launch(a["id"], "start", room.new_seat(seats.agency_of(a), closed)) \
+                    or _wait_for_a_seat(k, a["id"])
             self.next_look = 0.0  # there may be free slots left: look at the next Order
         return started
 
@@ -727,18 +738,12 @@ def _take_request(k, attempt_id: str) -> None:
 def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[int, str]:
     """`sia resume [number]` while SIA runs: no second dispatcher; the Runs to resume are handed to the running dispatcher (each takes a slot)."""
     try:
-        chosen = [k.runs.pending(number)] if number is not None else \
-            [a for a in k.runs.all() if runs.is_pending(a)]
-        if not chosen:
-            raise runs.Refused("No Run is stopped part-way now. There is nothing to resume.")
-        dm = workflow_host.decision_maker(k)
-        ready = [a for a in chosen if runs.ready_to_resume(a, dm.open_items)]
-        if not ready:
-            a = chosen[0]
-            raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(dm.open_items(a['id']))} items. "
-                            "Read and answer them with `sia inbox` first, then resume.")
+        ready = _to_resume(k, workflow_host.decision_maker(k), number)
     except (limits.ConfigError, runs.Refused) as e:
         return runs.EXIT_REFUSED, str(e)
+    if by == "decision_maker":  # first: the Run reads whether it is held as soon as it goes on
+        for a in ready:
+            desks.take_up(k, a)
     with filelock.rewriting(_requests_file(k), lambda: _requests(k)) as waiting:
         waiting += [a["id"] for a in ready if a["id"] not in waiting]
     for a in ready:

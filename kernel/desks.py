@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import datetime, timedelta
 from functools import cached_property
 from pathlib import Path
 
@@ -232,8 +233,12 @@ def goal(k, repo: str, retry: bool = True) -> Desk:
 def of_run(k, a: dict) -> Desk:
     """Which desk this Run's Order is on. Taken from what was recorded at the start, so later config changes or
     removed registrations do not touch its wrap-up."""
-    order = a.get("order")
-    return Desk(k, name=order["desk"], repo=order["repo"]) if order else sia(k)
+    return of_order(k, a.get("order") or {})
+
+
+def of_order(k, item: dict) -> Desk:
+    """Which desk this Order is on, as order_queue.take_next gave it."""
+    return Desk(k, name=item["desk"], repo=item["repo"]) if "desk" in item else sia(k)
 
 
 TARGET = re.compile(r"(?:([a-z0-9][a-z0-9-]{0,39})[#:]|#)?([1-9][0-9]*)")
@@ -336,15 +341,28 @@ KEEP = object()  # Items.lock got no project: keep the one recorded at the last 
 
 
 class Items:
-    """kernel/state/items.json: {number: {"approved": bool, "lock": {...} | None}}. Only the Kernel writes it."""
+    """kernel/state/items.json: {number: {"approved": bool, "lock": {...} | None}}. Only the Kernel writes it.
+
+    Two more fields, each a time, say what the person wants of an Order (kernel/order_moves.py). "held": they took their
+    approval back, and SIA does not work on it until they say so. "first": it goes before the others that wait. An
+    approved Order is never held, and one that is not approved has no place at the front."""
 
     def __init__(self, kernel_dir: Path, where: Path | None = None) -> None:
         where = where or kernel_dir / "state"  # a project's own queue is kept apart (ADR-0027)
         self.file = where / "items.json"
         self.lock_file = where / "items.lock"  # with several Runs at once, each one's supervisor may change it
+        self._held: tuple = (None, frozenset())
 
     def load(self) -> dict:
         return json.loads(self.file.read_text()) if self.file.exists() else {}
+
+    def stamp(self):
+        """What changes with each write of the records."""
+        try:
+            st = self.file.stat()
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_ino
 
     def _write(self, data: dict) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
@@ -374,18 +392,71 @@ class Items:
         self._write(data)
         return version
 
-    def set_approved(self, n: int, approved: bool) -> None:
+    def _set(self, n: int, **fields) -> None:
+        """Change these fields of Order n's record; None takes one out."""
         with filelock.hold(self.lock_file):
             data = self.load()
-            data.setdefault(str(n), {"approved": False, "lock": None})["approved"] = approved
+            rec = {**data.get(str(n), {"approved": False, "lock": None}), **fields}
+            data[str(n)] = {x: v for x, v in rec.items() if v is not None or x == "lock"}
             self._write(data)
+
+    def set_approved(self, n: int, approved: bool) -> None:
+        self._set(n, approved=approved, **{"held" if approved else "first": None})
 
     def set_source(self, n: int, attempt_id: str) -> None:
         """Record which Run proposed this Order (#100): it is not dispatched before that Run ends."""
-        with filelock.hold(self.lock_file):
-            data = self.load()
-            data.setdefault(str(n), {"approved": False, "lock": None})["source"] = attempt_id
-            self._write(data)
+        self._set(n, source=attempt_id)
+
+    def hold(self, n: int) -> None:
+        """The person takes their approval back. One write, so whoever sees that it is gone sees who took it."""
+        self._set(n, approved=False, first=None, held=now())
+
+    def let_go(self, n: int) -> None:
+        """Nothing is left to hold: the Order is closed, or its Run is over."""
+        self._set(n, held=None)
+
+    def held(self, n: int) -> bool:
+        """Asked many times a second (Kernel.stop_requested), so the records are read only after a change."""
+        stamp = self.stamp()
+        if stamp != self._held[0]:
+            self._held = stamp, frozenset(x for x, rec in self.load().items() if rec.get("held"))
+        return str(n) in self._held[1]
+
+    def put_first(self, n: int, at: str | None) -> None:
+        """None: its Run has begun, so it does not wait in line any more."""
+        self._set(n, first=at)
+
+    def firsts(self) -> dict[int, float]:
+        """The approved Orders with a place at the front, and when each got it: the latest goes first."""
+        return {int(n): datetime.fromisoformat(rec["first"]).timestamp() for n, rec in self.load().items()
+                if rec.get("approved") and rec.get("first")}
+
+    def latest_first(self) -> float:
+        """0.0 with none. Also with records that cannot be read: looking for this desk's next Order says so."""
+        try:
+            return max(self.firsts().values(), default=0.0)
+        except (OSError, ValueError):
+            return 0.0
+
+
+def put_first(desk: Desk, n: int) -> None:
+    """Order n goes before every other one that waits, on this desk and the others. Times are to the second: after one
+    that was put first in this same second, it gets the next."""
+    last = max(d.items.latest_first() for d in every(desk.k))
+    at = max(datetime.now(), datetime.fromtimestamp(last) + timedelta(seconds=1))
+    desk.items.put_first(n, at.astimezone().isoformat(timespec="seconds"))
+
+
+def held(k, a: dict) -> bool:
+    """Whether the person holds the Order this Run works on."""
+    at = where(a)
+    return at is not None and of_run(k, a).items.held(at[1])
+
+
+def take_up(k, a: dict) -> None:
+    """The person has a Run go on (`sia resume`): if they hold its Order, their approval of it is in force again."""
+    if held(k, a):
+        of_run(k, a).items.set_approved(where(a)[1], True)
 
 
 NOTE_SECTION = "## 决定方批准时的说明"

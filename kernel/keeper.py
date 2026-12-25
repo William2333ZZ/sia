@@ -1764,8 +1764,8 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
     if issue is None or issue["state"] != "open":
         return verdict, why or "It is already closed; the Kernel did not touch it", "skipped"
     rec = desk.items.get(n)
-    if o.item is None and (rec.get("approved") or rec.get("lock")):
-        return verdict, why or "Someone approved it while it was judged; the Kernel did not touch it", "skipped"
+    if o.item is None and (rec.get("approved") or rec.get("lock") or rec.get("held")):
+        return verdict, why or "Someone decided on it while it was judged; the Kernel did not touch it", "skipped"
     item = None
     if o.item is not None:
         item = next((i for i in _judgeable(k, dm.open_items() if dm is not None else []) if i["number"] == o.item), None)

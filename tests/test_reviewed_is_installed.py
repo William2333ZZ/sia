@@ -30,7 +30,8 @@ class Reviewed(unittest.TestCase):
         (self.ws / "review").mkdir()
         (self.ws / "impl" / "sia" / "a.py").write_text("x = 1\n")
         self.events = []
-        self.k = types.SimpleNamespace(kernel_dir=self.root / "kernel", runs=types.SimpleNamespace(save=lambda a: None),
+        self.k = types.SimpleNamespace(kernel_dir=self.root / "kernel", works_on=lambda a: None,
+                                       runs=types.SimpleNamespace(save=lambda a: None),
                                        record=types.SimpleNamespace(
             event=lambda *a, **f: self.events.append((a, f))))
         self.a = {"id": "a-0001", "workspace": str(self.ws), "item": {"number": 1}, "kind": "sia", "history": []}

@@ -141,26 +141,34 @@ class Queues:
                 new = True
         return new
 
+    def forget(self) -> None:
+        """An Order was approved or moved, so what was found may not be the next one any more."""
+        self._found.clear()
+
     def _start(self, desk: desks.Desk, taken: set[int], want: bool) -> bool:
         if desk.name in self._looking or time.monotonic() < self._after.get(desk.name, 0):
             return False
         self._looking[desk.name] = _Look(desk, taken, want)
         return True
 
-    def next(self, doing: list[dict], seated=None) -> dict | None:
-        """A project's next Order, by project name order. doing: Runs not ended yet; seated(project name): whether it
-        has a free seat now."""
-        mine = [d for d in self.desks.values() if seated is None or seated(d.name)]
+    def next(self, doing: list[dict], seated=None, item: dict | None = None) -> dict | None:
+        """The next Order, given SIA's own next one (item): the one the person put first last, else SIA's, else a
+        project's by name. doing: Runs not ended yet; seated(project name): whether it has a free seat now."""
+        now = order_queue.front(self.k, item)
+        mine = [d for d in self.desks.values() if (seated is None or seated(d.name)) and d.items.latest_first() > now]
         deadline = time.monotonic() + WAIT_SECONDS
         for x in [self._looking[d.name] for d in mine
                   if not self._fresh(d) and self._start(d, desks.on(d, doing), True)]:
             x.thread.join(max(0.0, deadline - time.monotonic()))
         self.collect()
         for d in mine:
-            item = self._found.pop(d.name)[1] if self._fresh(d) else None
-            if item is not None and self._still(d, item, doing):
-                return item
-        return None
+            if self._fresh(d) and not self._still(d, self._found[d.name][1], doing):
+                del self._found[d.name]
+        item = max([item, *(self._found[d.name][1] for d in mine if self._fresh(d))],
+                   key=lambda i: order_queue.front(self.k, i))
+        if item and "desk" in item:
+            del self._found[item["desk"]]
+        return item
 
     def _fresh(self, desk: desks.Desk) -> bool:
         return time.monotonic() - self._found.get(desk.name, (-1e9, None))[0] < FRESH_SECONDS

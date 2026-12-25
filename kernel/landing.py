@@ -130,6 +130,7 @@ def start(k, request: str, cfg, item: dict | None = None) -> dict:
 
 def drive(k, a: dict, cfg, team) -> tuple[int, str]:
     """Carry the Run on from its phase until it has an outcome other than a hand back; returns (exit code, report)."""
+    k.works_on(a)
     line = line_of(a)
 
     def go() -> tuple[int, str]:

@@ -66,6 +66,7 @@ class Kernel:
         self.record = Record(self.kernel_dir)
         self.runs = runs.RunStore(self, landing.interrupted, calls.clean_ended)
         self.signalled = False
+        self.driving: tuple[desks.Desk, int] | None = None  # the Order of the Run this process drives
         # In parallel each Run is driven by its own supervisor process (kernel/parallel.py, ADR-0016). Such a process
         # does not clear the stop switch: one stop must stop everything, and the dispatcher clears the switch after every
         # Run has stopped.
@@ -444,6 +445,7 @@ class Kernel:
                                    "Read and answer them with `sia inbox` first, then resume.")
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
+        desks.take_up(self, a)
         self.record.event("resume_requested", a["id"], by="decision_maker")  # a `sia resume` the decision maker typed
         self.runs.resumed(a)
         code, text = landing.drive(self, a, cfg, adapter)
@@ -617,7 +619,8 @@ class Kernel:
         items = desk.items.load()
         queued, held = [], []
         filed = workflow_host.filed_by(self)
-        for n, item in sorted(items.items(), key=lambda kv: int(kv[0])):
+        firsts = desk.items.firsts()
+        for n, item in sorted(items.items(), key=lambda kv: order_queue.turn(firsts, int(kv[0]))):
             if not item.get("approved") or int(n) in taken:
                 continue
             state, src = order_queue.source_state(self, int(n), item, filed)
@@ -638,8 +641,9 @@ class Kernel:
         waiting = bool(queued or held)
         for desk in desks.own_queues(self):  # projects' own queues (ADR-0027)
             doing = desks.on(desk, [a for a in attempts if runs.unfinished(a)])
-            mine = [desk.show(n) for n, rec in sorted((int(x), r) for x, r in desk.items.load().items())
-                    if rec.get("approved") and n not in doing]
+            firsts, items = desk.items.firsts(), desk.items.load()
+            mine = [desk.show(n) for n in sorted(map(int, items), key=lambda n: order_queue.turn(firsts, n))
+                    if items[str(n)].get("approved") and n not in doing]
             line += f"\n{desk.name}'s queue ({desk.repo}): " + (f"approved and queued, {len(mine)}: " + ", ".join(mine) if mine
                                                              else "nothing queued") + "."
             waiting = waiting or bool(mine)
@@ -676,12 +680,23 @@ class Kernel:
             if sig != signal.SIGHUP or signal.getsignal(sig) != signal.SIG_IGN:
                 signal.signal(sig, self._on_signal)
 
+    def works_on(self, a: dict) -> None:
+        at = desks.where(a)
+        self.driving = (desks.of_run(self, a), at[1]) if at else None
+
+    def _held(self) -> bool:
+        """The person holds the Order of the Run this process drives (kernel/order_moves.py)."""
+        return self.driving is not None and self.driving[0].items.held(self.driving[1])
+
     def stop_requested(self) -> bool:
-        return bool(self.signalled) or self.stop_switch.exists()
+        return bool(self.signalled) or self.stop_switch.exists() or self._held()
 
     def stopped_by_service(self) -> bool:
         """This stop came from SIGTERM (the service manager restarting, shutdown), not a person (`sia stop`, Ctrl-C).
-        On SIGTERM the dispatcher writes SERVICE_STOP into the stop switch; a signal the supervisor got itself comes first."""
+        On SIGTERM the dispatcher writes SERVICE_STOP into the stop switch; a signal the supervisor got itself comes first,
+        and a person who holds the Order before that."""
+        if self._held():
+            return False
         if self.signalled:
             return self.signalled == signal.SIGTERM
         try:
