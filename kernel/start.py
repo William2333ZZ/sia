@@ -16,6 +16,7 @@ import argparse
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
 
 from kernel import agents, desks, doctor, kernels, launcher, limits, login_check, model_login, onboard, project_tree
@@ -230,8 +231,14 @@ class Guide:
         notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note]
         changes = [f"  {onboard.told(s, True)}" for s in plan.steps if s.change]
         if plan.connected:
-            say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes, *changes)
-            if not changes or not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
+            say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
+            if not changes:
+                return
+            if not sys.stdin.isatty():  # not needed to go on, so nothing stops here
+                return say("  SIA's page can list the git worktrees you make there, once SIA knows that the folder is yours:",
+                           f"  {doctor.sia(self.home, 'project', 'folder', plan.p.name, str(self.folder))}")
+            say(*changes)
+            if not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
                 return
         else:
             say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:", *changes, *notes)

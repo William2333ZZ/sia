@@ -521,6 +521,13 @@ class AnExistingHome(Case):
         before = json.loads(json.dumps(now))
         self.assertEqual(before["projects"]["my-app"].pop("folder"), str(self.app))
         (self.home / "kernel/config.json").write_text(json.dumps(before))
+        p = subprocess.run([*SIA, "start", str(self.app)], env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual((p.returncode, self.raw()), (runs.EXIT_OK, before), p.stdout + p.stderr)
+        self.assertIn("6. Your first Order", p.stdout, "it is not needed, so nothing stops where nobody can be asked")
+        self.assertNotIn("Will do", p.stdout)
+        subprocess.run([*SIA, *self.printed(p.stdout, "folder is yours")], env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.raw(), now)
+        (self.home / "kernel/config.json").write_text(json.dumps(before))
         for answer, kept in (("n", before), ("y", now)):
             code, out = self.start("start", str(self.app), answers=[(OWN, answer)])
             self.assertEqual((code, self.raw()), (runs.EXIT_OK, kept), out)
