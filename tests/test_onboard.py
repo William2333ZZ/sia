@@ -97,9 +97,13 @@ class Case(LineCase):
         return now
 
     def where_agents_write(self, work: Path) -> list[Path]:
-        """Copies of work in the folders of this home and of another one that agents write in, other ways to them, and a git
-        worktree somewhere else whose repository is there."""
-        impl, other, data, link, away = (self.home.path / x for x in ("work/a-0001/impl", "other home", "data", "link", "away"))
+        """Copies of work in the folders of this home and of another one that agents write in, other ways to them, and two git
+        worktrees somewhere else whose repository is there. An agent has written into one of them that it belongs to work."""
+        impl, other, data, link, away, misled = (
+            self.home.path / x for x in ("work/a-0001/impl", "other home", "Donn\u00e9es", "link", "away", "misled"))
+        disk = self.home.path / "another/disk"
+        disk.mkdir(parents=True)
+        (self.home.path / "commands").symlink_to(disk)
         (other / "kernel").mkdir(parents=True)
         (other / "kernel/config.json").write_text("{}")
         (self.home.kernel / "config.json").write_text(json.dumps({**self.raw(), "mcode": {"data_dir": str(data)}}))
@@ -109,9 +113,12 @@ class Case(LineCase):
             shutil.copytree(work, copy)
         (impl / "src").mkdir()
         link.symlink_to(impl)
-        git(impl, "worktree", "add", "-q", str(away))
-        shouted = self.home.path / "WORK/a-0001/impl"
-        return [*copies, impl / "src", link, away, *([shouted] if shouted.exists() else [])]
+        for worktree in (away, misled):
+            git(impl, "worktree", "add", "-q", "--detach", str(worktree))
+        (impl / ".git/worktrees/misled/commondir").write_text(f"{work / '.git'}\n")
+        on_a_mac = [self.home.path / "WORK/a-0001/impl", self.home.path / "Donne\u0301es/x",
+                    Path("/System/Volumes/Data", *(data / "x").resolve().parts[1:])]
+        return [*copies, impl / "src", link, away, misled, *(x for x in on_a_mac if x.exists())]
 
     def git_after(self, line: str):
         """Meanwhile git runs this line of shell first."""
@@ -123,7 +130,7 @@ class Case(LineCase):
 
     def refused_unread(self, said: str, folder: Path, command) -> None:
         """command() is refused with that text and changes nothing, and git was asked nothing about folder. Where its repository
-        is may be asked, when only that one is where agents write: git starts nothing for the answer."""
+        is may be asked, when only that is where agents write: git starts nothing for the answer."""
         told, before = self.home.path / "told", self.snapshot()
         told.write_text("")
         with self.git_after(f'echo "$*" >> {shlex.quote(str(told))}'):
@@ -131,7 +138,8 @@ class Case(LineCase):
         self.assertEqual((code, self.snapshot()), (2, before), out)
         self.assertIn(said, out)
         asked = [x for x in told.read_text().splitlines() if str(folder) in x or str(folder.resolve()) in x]
-        self.assertEqual([x.split()[-2:] for x in asked], [["rev-parse", "--git-common-dir"]] if folder.name == "away" else [])
+        self.assertEqual([x.split()[-2:] for x in asked],
+                         [["rev-parse", "--absolute-git-dir"]] if folder.name in ("away", "misled") else [])
 
 
 class Onboarding(Case):

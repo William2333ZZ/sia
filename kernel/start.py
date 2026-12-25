@@ -234,7 +234,7 @@ class Guide:
             say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
             if not changes:
                 return
-            if not sys.stdin.isatty():  # not needed to go on, so nothing stops here
+            if not (sys.stdin and sys.stdin.isatty()):  # not needed to go on, so nothing stops here
                 return say("  SIA's page can list the git worktrees you make there, once SIA knows that the folder is yours:",
                            f"  {doctor.sia(self.home, 'project', 'folder', plan.p.name, str(self.folder))}")
             say(*changes)

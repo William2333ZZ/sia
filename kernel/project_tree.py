@@ -236,23 +236,35 @@ def agents_folder(k, folder: Path) -> str:
     k: None while there is no home yet."""
     if _agents_write(k, folder):
         return f"{folder} is where SIA's agents work. Name your own folder of the project"
-    code, common = git(git_dir(folder), "rev-parse", "--git-common-dir", ok=(0, 128))  # git starts nothing for this answer
-    if code == 0 and _agents_write(k, Path(os.fsdecode(common).removesuffix("\n"))):
+    # A git worktree's own part is always in the repository that it was made from. The --git-common-dir is what a file there says.
+    code, at = git(git_dir(folder), "rev-parse", "--absolute-git-dir", ok=(0, 128))  # git starts nothing for this answer
+    if code == 0 and _agents_write(k, Path(os.fsdecode(at).removesuffix("\n"))):
         return f"The repository of {folder} is where SIA's agents work. Name your own folder of the project"
     return ""
 
 
 def _agents_write(k, path: Path) -> bool:
     """Whether it is in a folder that agents write in: one of a SIA home, this one or another, or the login folder of a program
-    that may write all of it, which this home can keep anywhere. What has kernel/config.json is a home, and no agent can make or
-    hide that file."""
+    that may write all of it. This home can keep its own anywhere. What has kernel/config.json is a home, and no agent can make
+    or hide that file."""
     real = Path(os.path.realpath(path))
     whole = [s.family for s in launcher.SECRETS.values() if s.tree]
     names = ("work", "run", "commands", *(f"{program}-login" for program in whole))
-    logins = [str(k.login_dir(program)).casefold() for program in whole] if k else []
-    # In any case: a disk of a Mac takes WORK for work, and realpath keeps the word as it was written
-    return any(str(x).casefold() in logins or (x.name.casefold() in names and os.path.isfile(x.parent / "kernel" / "config.json"))
-               for x in (real, *real.parents))
+    here = [*(k.home / name for name in names), *map(k.login_dir, whole)] if k else []
+
+    def theirs(x: Path) -> bool:
+        of_a_home = [x.parent / name for name in names] if os.path.isfile(x.parent / "kernel" / "config.json") else []
+        return any(_same_folder(x, y) for y in (*here, *of_a_home))
+    return any(theirs(x) for x in (real, *real.parents))
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    """Whether both paths lead to one folder. The words do not say it: a disk of a Mac takes WORK for work and either way to
+    write an accent, and shows itself a second time under /System/Volumes/Data."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them is not there
+        return False
 
 
 # How a remote on GitHub is written: https, ssh, and ssh through the port of https. Any other form, such as a host that
