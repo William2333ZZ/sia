@@ -178,20 +178,21 @@ _NUMBERED = re.compile(r"^(?:\s*(?:[-+>#|\u2022\u00b7]+|\d{1,3}[.)\u3001]|\(\d{1
 _JOINED = re.compile(r"(?<=\w)[._/-](?=\w)")
 _ASIDE = re.compile(r"\s*\([^()\n]{0,30}\)")
 _DASH = re.compile(r"\s+-+\s+|\s*[\u2013\u2014]+\s*")
+_BLANKS = re.compile(r"\s+")  # a run counts as one: the time to look for a label would grow with the square of its length
 
 
 def as_label(line: str) -> str:
     """A folded line read as a label: "**Kernel**: x", "1. Kernel: x", "Kernel note (auto) — x" and "kernel.note: x"
     all read as "kernel...: x". Only for imitation(): it never widens what the plain line already matched."""
-    t = _NUMBERED.sub("", _MARKS.sub("", line))
-    return _DASH.sub(": ", _ASIDE.sub("", _JOINED.sub(" ", t)), count=1)
+    t = _JOINED.sub(" ", _NUMBERED.sub("", _BLANKS.sub(" ", _MARKS.sub("", line))))
+    return _DASH.sub(": ", _ASIDE.sub("", _BLANKS.sub(" ", t)), count=1)
 
 
 def imitation(low: str) -> re.Match | None:
     """The first line of fold()'s text that speaks in a labelled voice: IMITATES on the line as written, or one of
     the labels (LABELLED, not the old form) on the line read as a label. Matched as the whole line."""
     for m in re.finditer(r"[^\n]+", low):
-        if re.search(IMITATES, m.group(0)) or re.search(LABELLED, as_label(m.group(0))):
+        if re.search(IMITATES, _BLANKS.sub(" ", m.group(0))) or re.search(LABELLED, as_label(m.group(0))):
             return m
     return None
 

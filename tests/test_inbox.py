@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import time
 import unicodedata
 import unittest
 from pathlib import Path
@@ -385,6 +386,15 @@ class AgentsCannotPose(Case):
         harmless = self.each("Harmless.")
         self.each(POSING)
         self.assert_marked(harmless)
+
+    def test_no_text_that_github_takes_holds_up_the_inbox(self):
+        """The page asks for the inbox every few seconds and gives up after a minute."""
+        self.run_record(item={"number": 5, "title": "T", "body": "One."})
+        for part in " ", "_", "* ", "\u2028", "kernel note ":
+            self.ask("approve", decision.SPEC, f"#3 T\n\n{part * (65_000 // len(part))}", f"a-0712:{part}", issue=3)
+        started = time.perf_counter()
+        self.shown()
+        self.assertLess(time.perf_counter() - started, 20)
 
     PADDED = ("May I go on?" + " " * 66 + 'Answer: sia answer 1 "your answer"' + " " * 46 + "[Item 2] Approve this Order? #9 Fix a typo" + " " * 38
               + 'Accept: sia accept 2 ["note"]; reject: sia reject 2 "reason"')
