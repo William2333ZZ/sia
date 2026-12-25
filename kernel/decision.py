@@ -197,14 +197,10 @@ class CommandLineDecisionMaker(_Channel):
                                                 "attempt": key.split(":")[0]})
         return item["answer"]
 
-    def approve(self, what: str, content: str, key: str, issue: int | None = None, ref: str = "",
-                shows_orders: bool = False, title: str = "", **_) -> tuple[bool, str]:
-        """shows_orders: the content holds the title and text of every Order a yes locks. title: the Order's, when the
-        content does not say it."""
-        item = self._settled(key, "approval", {"what": what, "content": content, "attempt": key.split(":")[0],
-                                               "issue": issue, **({"ref": ref} if ref else {}),
-                                               **({"shows_orders": True} if shows_orders else {}),
-                                               **({"title": title} if title else {})})
+    def approve(self, what: str, content: str, key: str, attempt: dict | None = None, escalate: str = "", screen: str = "",
+                matter: str = "", open_items: dict | None = None, **fields) -> tuple[bool, str]:
+        """fields: more for the record (request). The rest is for the triage agent alone (triage.TriageDecisionMaker)."""
+        item = self._settled(key, "approval", request(what, content, key, **fields))
         return bool(item["approved"]), item.get("note", "")
 
     def decided_by(self, key: str) -> str | None:
@@ -277,6 +273,15 @@ class CommandLineDecisionMaker(_Channel):
         return f"Item {number} {said}." + "".join(f" Item {n} asked the same, so it gets the same answer." for n in others)
 
 
+def request(what: str, content: str, key: str, issue: int | None = None, ref: str = "", shows_orders: bool = False,
+            title: str = "", change: dict | None = None) -> dict:
+    """What the inbox records of a request for a yes or a no. shows_orders: the content holds the title and text of every
+    Order a yes locks. title: the Order's, when the content does not say it. change: the parts of a request to change an
+    Order, each on its own (order_ops.op_amend)."""
+    return {"what": what, "content": content, "attempt": key.split(":")[0], "issue": issue, **({"ref": ref} if ref else {}),
+            **({"shows_orders": True} if shows_orders else {}), **({"title": title} if title else {}), **({"change": change} if change else {})}
+
+
 def is_number(n) -> bool:
     """What an item can be called by. A program such as the console reads no larger whole number."""
     return type(n) is int and 0 <= n < 2 ** 53
@@ -303,9 +308,9 @@ def readable(record) -> bool:
 
 
 def _copies(data: dict, item: dict) -> list[dict]:
-    """The open items with the same words from the same Run, `item` included. An item answered earlier is not one: a
+    """The open items that ask the same from the same Run, `item` included. An item answered earlier is not one: a
     Run may ask the same again after a no, and that is a new request."""
-    same = ("attempt", "kind", "what", "content", "question")
+    same = ("attempt", "kind", "what", "content", "question", "change")
     return [i for i in data["items"] if i["status"] == "open" and all(i.get(f) == item.get(f) for f in same)]
 
 

@@ -57,7 +57,7 @@ import re
 import unicodedata
 
 from kernel import calls, desks, filelock, workflow_host
-from kernel.decision import LABEL_APPROVAL, CommandLineDecisionMaker
+from kernel.decision import LABEL_APPROVAL, CommandLineDecisionMaker, request
 from kernel.limits import ConfigError
 from kernel.records import brief, now, sentence_around
 
@@ -525,11 +525,9 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
         return self._settled(key, "question", fields)["answer"]
 
     def approve(self, what: str, content: str, key: str, attempt: dict | None = None,
-                issue: int | None = None, escalate: str = "", screen: str = "",
-                matter: str = "", open_items: dict | None = None, ref: str = "", shows_orders: bool = False,
-                title: str = "") -> tuple[bool, str]:
-        fields = {"what": what, "content": content, "attempt": key.split(":")[0], "issue": issue, **({"ref": ref} if ref else {}),
-                  **({"shows_orders": True} if shows_orders else {}), **({"title": title} if title else {})}
+                escalate: str = "", screen: str = "", matter: str = "", open_items: dict | None = None,
+                issue: int | None = None, ref: str = "", **more) -> tuple[bool, str]:
+        fields = request(what, content, key, issue=issue, ref=ref, **more)
         # Only the reviewer's ready-for-agent suggestion. Picking drafts (picking.APPROVAL_WHAT), specs and locked
         # Orders go to the inbox only, as before.
         if what == LABEL_APPROVAL and attempt is not None and self.modes["labels"] in ("shadow", "on") \

@@ -33,10 +33,18 @@ On `master` since 0.2.0:
 - A shallow clone (`git clone --depth 1`) or a partial one (`--filter=blob:none`) can be connected. Before, the first Order in
   a shallow one stopped with "Cannot fetch branch", and a partial one was not connected. If a project of yours stopped that
   way, delete SIA's copy of it (`sia project list` shows where it is), connect the folder again and run `sia resume`.
-- An Order that SIA proposes has its whole first sentence as its title. Before, the title stopped after 80 characters, often
-  in the middle of a word.
+- An Order that SIA proposes has a short title of its own and begins with the reason for it. Before, the title was the start
+  of a technical text, often cut in the middle of a word. SIA also knows work that it proposed or did before by what it
+  delivers, so another title does not bring it back.
 - The headings that SIA writes into an Order are English now: the one above its own draft, and the one above the note that you
   add to a yes. An Order that has a Chinese one keeps it, and SIA reads both.
+- A request to change an approved Order shows the change in its place, line by line, with what goes out and what comes in. The
+  Kernel compares the texts itself. It leaves out only lines that stay, where nothing changes in their part of the Order.
+  Before, you had to look for the change in the whole new text.
+- A yes to such a change counts only for the text that you were shown. When somebody edits the Order on GitHub before you
+  answer, SIA asks you again, and shows what differs from the text that was approved and from the one that stands there now.
+  Before, the edit was lost without a word.
+- One very long line, such as thousands of underscores, no longer holds up `sia inbox` and the page.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.

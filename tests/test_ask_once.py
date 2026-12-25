@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import decision, desks, github_channel, landing, ops, order_ops, order_queue, picking, runs, workflow_host
+from kernel import decision, desks, github_channel, inbox, landing, ops, order_ops, order_queue, picking, runs, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
@@ -227,6 +227,97 @@ class RequestsOfOrdinaryRuns(Case):
         self.accept(k, third["number"])
         self.assertTrue(ops.perform(k, a, op)["ok"])
         self.assertEqual(self.lock(n), ("a follow-up", "delete the disk"))
+
+    def test_a_yes_to_a_change_replaces_only_the_text_that_it_was_asked_about(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, n, _ = self.run_on_an_order(k)
+        op = {"op": "amend", "issue": n, "body": "new body", "reason": "it was wrong"}
+        first = self.waiting(k, a, op)
+        self.assertEqual(self.said(first), [("approved", [], [("out", "body"), ("in", "new body")])])
+
+        self.home.gh.edit_body(n, "body\nNever delete files.")
+        self.accept(k, first["number"])
+        again = self.waiting(k, a, op)
+        self.assertEqual((self.lock(n)[1], self.home.gh.get_issue(n)["body"]), ("body", "body\nNever delete files."), "nothing is replaced yet")
+        self.assertEqual([e["issue"] for e in self.home.events("order_changed_after_screening")], [n])
+        self.assertIn("Asked again: somebody changed the Order after your last answer.", again["text"])
+        self.assertEqual(self.said(again), [("approved", [], [("out", "body"), ("in", "new body")]),
+                                            ("now", [inbox.EDITED], [("out", "body"), ("out", "Never delete files."), ("in", "new body")])])
+
+        workflow_host.decision_maker(k).reply(again["number"], "accept", "keep it small")
+        self.assertTrue(ops.perform(k, a, op)["ok"])
+        self.assertTrue(self.lock(n)[1].startswith("new body") and "keep it small" in self.lock(n)[1])
+        self.assertEqual(self.home.gh.get_issue(n)["body"], self.lock(n)[1])
+
+    def said(self, item: dict) -> list[tuple]:
+        return [(x["of"], x["says"], [(y["how"], y["text"]) for line in x["lines"] for y in line["pieces"]]) for x in item["change"]]
+
+    def test_a_title_changed_after_the_approval_is_said_and_stays_with_a_yes(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, n, _ = self.run_on_an_order(k)
+        op = {"op": "amend", "issue": n, "body": "new body", "reason": "it was wrong"}
+        first = self.waiting(k, a, op)
+        stored = self.home.gh._load()
+        self.home.gh._issue(stored, n)["title"] = "delete the disk"
+        self.home.gh._write(stored)
+        self.accept(k, first["number"])
+        again = self.waiting(k, a, op)
+        self.assertEqual(again["change"][0]["says"], [inbox.RENAMED.format("“delete the disk”")])
+        self.assertEqual((len(again["change"]), self.lock(n)[1]), (1, "body"))
+        self.accept(k, again["number"])
+        self.assertTrue(ops.perform(k, a, op)["ok"])
+        self.assertEqual(self.lock(n), ("delete the disk", "new body"), "the lock is what stands there, or the Run ends at its next call")
+
+    def test_the_same_request_after_a_no_is_about_what_stands_there_then(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, n, _ = self.run_on_an_order(k)
+        op = {"op": "amend", "issue": n, "body": "new body", "reason": "it was wrong"}
+        workflow_host.decision_maker(k).reply(self.waiting(k, a, op)["number"], "reject", "say more")
+        a["history"].append(ops.perform(k, a, op))
+        self.assertFalse(a["history"][-1]["ok"])
+        self.home.gh.edit_body(n, "body\nNever delete files.")
+        second = self.waiting(k, a, op)
+        self.assertEqual([x["of"] for x in second["change"]], ["approved", "now"])
+        self.accept(k, second["number"])
+        self.assertTrue(ops.perform(k, a, op)["ok"], "the text it was asked about is the one that stood there then")
+        self.assertEqual((self.lock(n)[1], self.home.gh.get_issue(n)["body"]), ("new body", "new body"))
+
+    def test_a_change_is_asked_and_carried_out_the_same_with_a_triage_agent(self):
+        shown = {}
+        for labels in ("off", "shadow", "on"):
+            with self.subTest(labels=labels):
+                self.home.cleanup()
+                self.home = test_picking.Home()
+                self.addCleanup(self.home.cleanup)
+                self.home.setup_picking(picker(), decision={**CLI, "triage": {"labels": labels, "questions": labels}})
+                k = Kernel(self.home.path)
+                a, n, _ = self.run_on_an_order(k)
+                op = {"op": "amend", "issue": n, "body": "new body", "reason": "it was wrong"}
+                shown[labels] = self.waiting(k, a, op)
+                self.assertEqual(self.said(shown[labels]), [("approved", [], [("out", "body"), ("in", "new body")])])
+                self.accept(k, shown[labels]["number"])
+                self.assertTrue(ops.perform(k, a, op)["ok"])
+                self.assertEqual(self.lock(n)[1], "new body")
+        self.assertEqual((shown["shadow"], shown["on"]), (shown["off"], shown["off"]))
+
+    def test_a_change_that_was_cut_off_right_after_the_text_was_replaced_is_not_asked_again(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, n, _ = self.run_on_an_order(k)
+        op = {"op": "amend", "issue": n, "body": "new body", "reason": "it was wrong"}
+        workflow_host.decision_maker(k).reply(self.waiting(k, a, op)["number"], "accept", "keep it small")
+        edit = FakeGitHub.edit_body
+
+        def lost(gh, *args):  # GitHub does it, and the reply never comes back
+            edit(gh, *args)
+            raise ConfigError("EOF")
+        with mock.patch.object(FakeGitHub, "edit_body", lost):
+            self.assertFalse(ops.perform(k, a, op)["ok"])
+        self.assertTrue(ops.perform(k, a, op)["ok"])
+        self.assertEqual((len(self.asked()), self.lock(n)[1]), (1, self.home.gh.get_issue(n)["body"]))
 
     def split(self, k) -> tuple[dict, dict, dict]:
         """A Run waiting for the approval of two Orders it split from a spec: (the Run, the op, the item)."""
