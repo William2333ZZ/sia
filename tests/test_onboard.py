@@ -457,7 +457,7 @@ class LocalQueue(Case):
         before = tree(self.home.kernel)
         for args in ((str(other),), (str(other), "--name", "front")):
             out = self.onboard(*args, "--check", CHECK, expect=2)
-            self.assertIn("shares no history", out)
+            self.assertIn("shares no commit with SIA's copy of front, so it looks like another project", out)
             self.assertIn("--name", out)
         self.assertEqual(tree(self.home.kernel), before)
         out = self.onboard(str(other), "--name", "other-front", "--check", CHECK)
@@ -531,6 +531,35 @@ class LocalQueue(Case):
         git(self.home.path, "init", "-q", "empty")
         self.assertIn("has no commit yet", self.folder("front", str(self.home.path / "empty"), expect=2))
         self.assertEqual(self.kept(), str(clone))
+
+    def test_a_shallow_clone_is_the_same_project_as_far_as_its_commits_show(self):
+        whole = self.local_home()
+        for name in ("two", "three"):
+            git(whole, "commit", "-q", "--allow-empty", "-m", name)
+        shallow = self.home.path / "shallow/front"
+        git(self.home.path, "clone", "-q", "--depth", "1", f"file://{whole}", str(shallow))
+        self.onboard(str(shallow), "--check", CHECK)
+        git(shallow, "commit", "-q", "--allow-empty", "-m", "four")
+        self.assertIn("SIA's copy of the project is at commit", self.onboard(str(shallow)))
+        self.folder("front", str(shallow))
+
+    def test_a_shallow_clone_that_shows_no_common_commit_is_told_to_fetch_the_older_ones(self):
+        whole = self.local_home()
+        self.onboard(str(whole), "--check", CHECK)
+        for name in ("two", "three"):
+            git(whole, "commit", "-q", "--allow-empty", "-m", name)
+        shallow = self.home.path / "shallow/front"
+        git(self.home.path, "clone", "-q", "--depth", "1", f"file://{whole}", str(shallow))
+        before = self.snapshot()
+        for command in (self.folder, self.onboard):
+            said = command(*(["front"] if command == self.folder else []), str(shallow), expect=2)
+            self.assertIn("is a shallow clone, without the project's older commits", said)
+            self.assertNotIn("shares no commit", said)
+        self.assertEqual(self.snapshot(), before)
+        git(self.home.path, *shlex.split(re.search("`git (.+?)`", said)[1]))  # what it says to do
+        self.onboard(str(shallow))
+        self.folder("front", str(shallow))
+        self.assertEqual(self.kept(), str(shallow))
 
     def test_connecting_a_directory_again_only_reads_there(self):
         work, copy = self.local_home(), self.home.kernel / "state/projects/front/local.git"

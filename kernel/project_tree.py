@@ -282,8 +282,15 @@ def not_a_checkout(k, p: Project, folder: Path) -> str:
         if not commit:
             return f"{whose} has no commit yet, so nothing shows that both are one project"
         commits.append(commit)
-    return "" if history(k, p, folder, *commits) else (
-        f"{folder} shares no commit with SIA's copy of {p.name}, so it looks like another project")
+    return "" if history(k, p, folder, *commits) else unrelated(p, folder)
+
+
+def unrelated(p: Project, folder: Path) -> str:
+    """What to say of a folder when history() finds nothing that it shares with SIA's copy of p."""
+    if git(git_dir(folder), "rev-parse", "--is-shallow-repository") == "true\n":
+        return (f"{folder} is a shallow clone, without the project's older commits, so nothing shows whether it is {p.name}. "
+                f"Fetch them with `git -C {shlex.quote(str(folder))} fetch --unshallow` and do this again")
+    return f"{folder} shares no commit with SIA's copy of {p.name}, so it looks like another project"
 
 
 def ignored(top: Path, folder: Path) -> bool:
@@ -304,13 +311,16 @@ def history(k, p: Project, src: Path, head: str, tip: str) -> str:
     two repositories know: "one" when one commit comes from the other; "parted" when both only start from the same ones,
     as one project does whose two copies went on, and two projects made from one template; "" when they share none."""
     remote = channel(k, p).look_remote()
-    # Neither repository need have the other's commit, so an empty one that reads the objects of both says. The person's own is
-    # not asked about a commit it may lack: a partial clone would fetch that one.
+    # Neither repository need have the other's commit, so an empty one that reads the objects of both says, and that knows at
+    # which commits a shallow one ends. The person's own is not asked about a commit it may lack: a partial clone would fetch it.
     with tempfile.TemporaryDirectory(prefix="sia-both-") as tmp:
         both = Path(tmp)
         git(both, "init", "-q", "--bare")
-        objects = {git(repo, "rev-parse", "--git-path", "objects") for repo in (git_dir(src), *([Path(remote[0])] if remote else []))}
-        (both / "objects" / "info" / "alternates").write_text("".join(objects))
+        kept = [git(repo, "rev-parse", "--git-path", "objects", "--git-path", "shallow").split("\n")
+                for repo in (git_dir(src), *([Path(remote[0])] if remote else []))]
+        (both / "objects" / "info" / "alternates").write_text("".join(f"{objects}\n" for objects, *_ in kept))
+        if ends := "".join(Path(shallow).read_text() for _, shallow, *_ in kept if os.path.isfile(shallow)):
+            (both / "shallow").write_text(ends)
         for said, ask in (("one", ("--is-ancestor", tip, head)), ("one", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
             if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
                 return said

@@ -251,7 +251,7 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool) -> list[Step]:
         return [Step(at_head, True, f"Undo: by hand, delete that copy, {copy}")]
     related = "one" if there == mine else project_tree.history(k, p, src, mine, there)
     if not related:
-        raise NeedsName(f"{p.repo} is registered as project {p.name} already, but {src} shares no history with its repo and looks like another project: "
+        raise NeedsName(f"There is a project {p.name} already, and {project_tree.unrelated(p, src)}. If it is another project, "
                         "give it another name with --name")
     pull = f"git -C {shlex.quote(str(src))} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}"
     if related == "parted" and not same and not project_tree.started_from(k, p, src):
