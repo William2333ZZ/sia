@@ -17,6 +17,7 @@ writes these results as JSON to its standard input (kernel/own_commands.py, ADR-
 
 from __future__ import annotations
 
+import re as _re
 from dataclasses import dataclass as _dataclass
 from pathlib import Path as _Path
 
@@ -24,6 +25,8 @@ from kernel import (agents as _agents, decision as _decision, inbox as _inbox, l
                     runs as _runs, supply as _supply, versions as _versions)
 from kernel.records import STATUS_PLAIN as _STATUS, brief as _brief, phase_plain as _phase
 
+# The heading that a change note begins with, in either language.
+_WHAT_CHANGED = _re.compile(r"(?:What changed|\u6539\u4e86\u4ec0\u4e48)\s*[:\uff1a]?", _re.I)
 _ROLE = {"implementer": "implementer", "reviewer": "reviewer", "triage": "triage agent", "keeper": "keeper"}  # RunInfo.role
 
 
@@ -31,18 +34,15 @@ _ROLE = {"implementer": "implementer", "reviewer": "reviewer", "triage": "triage
 class VersionInfo:
     version: int        # version number
     installed_at: str   # swap time (ISO 8601, with time zone)
-    summary: str        # change note summary (its first line with content, at most 80 characters)
+    summary: str        # change note summary (what it says first under its heading, at most 200 characters)
     cost_usd: str       # dollars this version cost (with the self-change check), as a decimal string
     current: bool       # whether it is the current version
     self_check: bool = True  # whether the self-change check ran before the swap (not for a version that changes only research notes, #90)
 
 
 def _summary(note: str) -> str:
-    for line in note.splitlines():
-        line = line.strip().lstrip("#").strip()
-        if line:
-            return _brief(line, 80)
-    return ""
+    lines = (line.strip().lstrip("#").strip() for line in note.splitlines())
+    return _brief(next((line for line in lines if line and not _WHAT_CHANGED.fullmatch(line)), ""))
 
 
 def versions(home) -> tuple[VersionInfo, ...]:
