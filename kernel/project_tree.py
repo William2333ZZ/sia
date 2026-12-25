@@ -85,7 +85,7 @@ _ISOLATE = ("-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/nu
 def _env(index: Path | None) -> dict[str, str]:
     env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
     env.update(publish.IDENTITY, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
-               GIT_ATTR_NOSYSTEM="1")
+               GIT_ATTR_NOSYSTEM="1", GIT_NO_LAZY_FETCH="1")
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     return env
@@ -278,7 +278,7 @@ def not_a_checkout(k, p: Project, folder: Path) -> str:
     commits = []
     for whose, repo, ref in ((str(folder), own, "HEAD"),
                              (f"SIA's copy of {p.name}", local_copy(k, p.name), f"refs/heads/{p.branch}")):
-        commit = git(repo, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}", ok=(0, 1, 128))[1].decode().strip()
+        commit = git(repo, "rev-parse", "-q", "--verify", ref, ok=(0, 1, 128))[1].decode().strip()  # history() says whether it is there
         if not commit:
             return f"{whose} has no commit yet, so nothing shows that both are one project"
         commits.append(commit)

@@ -110,16 +110,20 @@ class Case(LineCase):
         shouted = self.home.path / "WORK/a-0001/impl"
         return [*copies, impl / "src", link, away, *([shouted] if shouted.exists() else [])]
 
+    def git_after(self, line: str):
+        """Meanwhile git runs this line of shell first."""
+        program = self.home.path / "bin/git"
+        program.parent.mkdir(exist_ok=True)
+        program.write_text(f"#!/bin/sh\n{line}\nexec {shlex.quote(shutil.which('git'))} \"$@\"\n")
+        program.chmod(0o755)
+        return mock.patch.dict(os.environ, PATH=f"{program.parent}:{os.environ['PATH']}")
+
     def refused_unread(self, said: str, folder: Path, command) -> None:
         """command() is refused with that text and changes nothing, and git was asked nothing about folder. Where its repository
         is may be asked, when only that one is where agents write: git starts nothing for the answer."""
-        told, program = self.home.path / "told", self.home.path / "bin/git"
+        told, before = self.home.path / "told", self.snapshot()
         told.write_text("")
-        program.parent.mkdir(exist_ok=True)
-        program.write_text(f"#!/bin/sh\necho \"$*\" >> {shlex.quote(str(told))}\nexec {shlex.quote(shutil.which('git'))} \"$@\"\n")
-        program.chmod(0o755)
-        before = self.snapshot()
-        with mock.patch.dict(os.environ, PATH=f"{program.parent}:{os.environ['PATH']}"):
+        with self.git_after(f'echo "$*" >> {shlex.quote(str(told))}'):
             code, out = command()
         self.assertEqual((code, self.snapshot()), (2, before), out)
         self.assertIn(said, out)
@@ -572,6 +576,18 @@ class LocalQueue(Case):
         before = now()
         self.assertIn("SIA's copy of the project is at commit", self.onboard(str(work)))
         self.assertEqual(now(), before)
+
+    def test_a_commit_that_a_partial_clone_lacks_is_not_fetched(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        (work / ".git/refs/heads/main").write_text("1" * 40 + "\n")
+        now = self.trap(work)
+        before = now()
+        for line in (":", "unset GIT_NO_LAZY_FETCH"):  # git before 2.45 does not know it
+            with self.subTest(line), self.git_after(line):
+                for said in (self.folder("front", str(work), expect=2), self.onboard(str(work), expect=2)):
+                    self.assertEqual(now(), before)
+                    self.assertIn("shares no commit with SIA's copy of front", said)
 
     def test_a_directory_seeds_the_local_repo_and_the_first_order_lands(self):
         work = self.local_home({1: impl_writes({"app.txt": "home page\n"})})
