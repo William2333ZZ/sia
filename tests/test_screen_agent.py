@@ -337,8 +337,7 @@ class Serve(OrderMixin, test_picking.Case):
         self.assertIn("judged mentions today", self.sia_ok("status"))
         inbox = self.sia_ok("inbox")
         section = inbox[inbox.index("Orders the keeper approved past word screen hits"):]
-        self.assertIn("close this Order before work starts", section)
-        self.assertIn("`sia stop`", section)
+        self.assertIn("`sia order drop <number>`, also when work on it has started", section)
         self.assertIn("#1 ", section)
         self.assertIn("money or accounts: \u201c", section)
         self.assertNotIn("#2 ", section)

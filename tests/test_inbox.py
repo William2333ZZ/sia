@@ -1123,7 +1123,7 @@ class WhatAnAnswerDoes(test_picking.Case):
             keeper.escalate(self.k, f'#{n} "Add a flag" is yours to decide: I am not sure.', f"order:{n}", "k-0001")
         text = json.loads(self.k.inbox(as_json=True)[1])["handed_up"][0]["text"]
         self.assertIn("\nIf you accept (sia approve 1): the Order's text is fixed as it is then, and SIA works on it", text)
-        self.assertIn("\nIf you reject (close it on GitHub): nothing is built.", text)
+        self.assertIn("\nIf you reject (sia order drop 1): nothing is built.", text)
         self.gh.edit_body(1, "body as it is then")
         self.gh.close(2, "")
         self.assertEqual([self.k.approve(["1"])[0], self.k.approve(["2"])[0]], [0, 2])

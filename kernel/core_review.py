@@ -85,6 +85,17 @@ CHECKLIST = {
         "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored",
                   "tests.test_trusted_authors"),
     },
+    "kernel/order_moves.py": {
+        "prevents": "What a person takes back stays taken back: once they drop or hold an Order, SIA neither starts nor goes "
+                    "on with it, on this machine first, whatever GitHub does after; only that Order's Run is stopped, and "
+                    "an Order whose change is in is never closed as not planned.",
+        "asks": ("Do _drop and _hold still write the person's word into the Order's record before anything else, and can "
+                 "each move still be run again after it failed halfway?",
+                 "Can anything but the person's commands reach command() (a Kernel operation, the keeper, triage)?",
+                 "Does _drop still look, once the Run is stopped, whether its change is in, before it closes the Order?",
+                 "Does each place an Order can stand at still have its answer for each move in MOVES?"),
+        "tests": ("tests.test_order_moves",),
+    },
     "kernel/dispatch.py": {
         "prevents": "An Order has at most one unfinished Run at a time; a dispatched Order that is done is still "
                     "closed or marked failed; dispatching one at a time stops after failures in a row.",

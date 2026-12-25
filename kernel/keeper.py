@@ -1713,10 +1713,10 @@ def screen_problem(o: Order, p: dict) -> str:
     return ""
 
 
-UNDO = {"approve": "If you disagree: close this Order before work starts; once started, stop it with `sia stop` or abandon it with `sia abandon`.",
-        "decline": "If you disagree: reopen this Order, then `sia approve {n}`.",
-        "duplicate": "If you disagree: reopen this Order, then `sia approve {n}`.",
-        "person": "Please decide: to approve, `sia approve {n}`; if it is not to be done, close it."}
+UNDO = {"approve": "If you disagree: `sia order drop {n}`, also when work on it has started.",
+        "decline": "If you disagree: `sia order back {n}`, then `sia approve {n}`.",
+        "duplicate": "If you disagree: `sia order back {n}`, then `sia approve {n}`.",
+        "person": "Please decide: to approve, `sia approve {n}`; if it is not to be done, `sia order drop {n}`."}
 
 
 def verdict_comment(o: Order, verdict: str, of, why: str, p: dict | None, round_id: str) -> str:
@@ -1794,7 +1794,7 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
             dm.reply(o.item, "reject", f"The keeper's verdict: {VERDICT_PLAIN[verdict]} (round {round_id}); see the comment on #{n}")
         if verdict == "duplicate":
             _comment(desk, of, f"{MARK}#{n} is the same matter as this one: the keeper judged it a duplicate and it is closed (round {round_id}). "
-                               f"If you disagree, reopen #{n}.")
+                               f"If you disagree: `sia order back {n}`.")
     else:
         _comment(desk, n, text)
     if verdict == "person" and item is None:  # picking's Orders already wait for a person in the inbox

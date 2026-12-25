@@ -72,9 +72,31 @@ def order_problem(desk: desks.Desk, n: int, issue: dict | None) -> str:
         return (f"{desk.show(n)} does not exist, or was not opened by a trusted account"
                 " (only the repository owner and the accounts in the Kernel config's github.trusted_authors count, ADR-0036).")
     if issue["state"] != "open":
-        return f"{desk.show(n)} is closed. Reopen it on GitHub first."
+        return (f"{desk.show(n)} is done and closed. To change it, open a new Order." if done(issue) else
+                f"{desk.show(n)} is closed. `sia order back {desk.show(n).lstrip('#')}` opens it again.")
     why = desks.wrong_queue(desk, issue)
     return f"{desk.show(n)}: {why}." if why else ""
+
+
+def done(issue: dict) -> bool:
+    """Whether this closed issue was closed as done, and not as not planned."""
+    return issue.get("state_reason") == "completed"
+
+
+def run_on(desk: desks.Desk, n: int) -> dict | None:
+    """The Run that has not ended on Order n; None when there is none."""
+    return next((a for a in reversed(desk.k.runs.all()) if desks.where(a) == (desk.name, n) and runs.unfinished(a)), None)
+
+
+def _run_in_the_way(desk: desks.Desk, n: int, note: str) -> str:
+    """Why approving Order n again does nothing for the Run on it; "" when no Run is in the way."""
+    held = desk.items.held(n)
+    a = run_on(desk, n) if held or note else None
+    if a is None:
+        return ""
+    return (f"you hold {desk.show(n)}, and Run {a['number']} on it is kept part-way. `sia resume {a['number']}` goes on with it."
+            if held else
+            f"Run {a['number']} works on {desk.show(n)} already, from the text as you approved it, so a note would not reach it.")
 
 
 def why_not_approvable(desk: desks.Desk, n: int, issue: dict | None) -> str:
@@ -85,21 +107,22 @@ def why_not_approvable(desk: desks.Desk, n: int, issue: dict | None) -> str:
     return f"{desk.show(n)}: {why}." if why else ""
 
 
-def approve(k, numbers: list) -> tuple[bool, str]:
-    """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like my-app#3."""
+def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
+    """The decision maker's command `sia approve N ...`: approve and lock these Orders. N is a SIA number, or a project number like my-app#3.
+    note: becomes part of the locked text of each."""
     chosen = []
     for text in numbers:
         name, n = desks.parse(text)
         desk = desks.named(k, name)
         issue = desk.gh.get_issue(n)
-        if why_not := why_not_approvable(desk, n, issue):
+        if why_not := why_not_approvable(desk, n, issue) or _run_in_the_way(desk, n, note):
             return False, f"Not approved: {why_not}" + (
                 "" if issue else " To do what someone else asked, open an Order of your own that says it clearly, and approve that one.")
         chosen.append((desk, n, issue))
     lines = []
     for desk, n, issue in chosen:
         desk.gh.remove_label(n, FAILED_LABEL)
-        approve_and_lock(desk, n, "approved by the decision maker", None)
+        approve_and_lock(desk, n, "approved by the decision maker", None, note=note)
         lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" in {desk.repo}."))
     return True, "\n".join(lines)
 
@@ -357,7 +380,7 @@ def op_suggest_label(k, a, op):
 
 def _settle_rejected(k, a: dict, n: int, key: str) -> None:
     """The Kernel carries out what the triage agent decided by itself, "reject and close" and "merge into #N" (the decision
-    maker can still overrule; reopen by hand then). Merge: append this Order's body as written to #N (if #N was locked,
+    maker can still overrule; open it again first, `sia order back`). Merge: append this Order's body as written to #N (if #N was locked,
     lock it again with the appended text), then close this one with a note."""
     dm = workflow_host.decision_maker(k)
     rec = dm.record_for(key) if hasattr(dm, "record_for") else None

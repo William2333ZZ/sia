@@ -289,10 +289,10 @@ class CopiesOfOneRequest(Case):
 class CannotTakeEffect(Case):
     def test_accepting_a_draft_whose_order_was_closed_says_so_and_what_to_do_instead(self):
         self.succeed()
-        self.home.gh.close(1, "")
+        self.home.gh.close(1, "", not_planned=True)
         [first] = self.open(FIRST)
         said = self.reply("accept", first, expect=2)
-        for must in ("Not recorded", "#1 is closed", "reopen it", "sia approve 1"):
+        for must in ("Not recorded", "#1 is closed", "`sia order back 1` opens it again"):
             self.assertIn(must, said)
         self.assertEqual(self.open(FIRST), [])
         self.look()

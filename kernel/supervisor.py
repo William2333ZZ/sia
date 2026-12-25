@@ -43,7 +43,7 @@ from typing import Callable
 
 from kernel import (agents, config, decision, dispatch, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, picking,
+from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, order_moves, picking,
                     project_flow, projects,
                     resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
@@ -160,12 +160,12 @@ class Kernel:
             return pool.serve(self, until_idle)
         return dispatch.serve(self)
 
-    def approve(self, numbers: list) -> tuple[int, str]:
+    def approve(self, numbers: list, note: str = "") -> tuple[int, str]:
         """The decision maker approves and locks Orders. This works while SIA runs too (locked Order #39): the lock
         records are read and rewritten under their own file lock, so they do not overwrite a running serve; serve gets
         them the next time it takes an Order, and a free slot takes it at once."""
         try:
-            ok, text = order_ops.approve(self, numbers)
+            ok, text = order_ops.approve(self, numbers, note)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
         if ok:
@@ -176,9 +176,7 @@ class Kernel:
                 gone = []  # approved even with a broken decision-maker channel; no channel means no inbox items
             except decision.Damaged as e:  # the approval stands: say so first
                 return runs.EXIT_OK, f"{text}\n{e}"
-            if gone:
-                text += (f"\nInbox item{'s' if len(gone) > 1 else ''} {', '.join(map(str, gone))} asked about it and "
-                         f"{'are' if len(gone) > 1 else 'is'} settled.")
+            text += picking.settled_text(gone)
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def inbox(self, as_json: bool = False, columns: int = 0) -> tuple[int, str]:
@@ -244,12 +242,17 @@ class Kernel:
         ok, text = line_packages.install_line(self, name) if action == "install" else line_packages.line_back(self, name)
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
-    def order(self, action: str, project: str | None, title: str, body_file: str | None) -> tuple[int, str]:
+    def order_move(self, move: str, order: int | str, why: str = "") -> tuple[int, str]:
+        """The decision maker's `sia order drop / hold / back / first <order>`, on GitHub and in the local queue."""
+        return order_moves.command(self, move, order, why)
+
+    def order(self, action: str, project: str | None = None, title: str = "", body_file: str | None = None) -> tuple[int, str]:
         """The decision maker's `sia order add / list`: open and list Orders in the local queue (github.kind is
         local). Opened Orders are not approved (ADR-0030)."""
         raw = self.config.raw()
         if (raw.get("github") or {}).get("kind") != "local":
-            return runs.EXIT_REFUSED, "This SIA's Orders are on GitHub: open and read them there. `sia order` is only for the local queue."
+            return runs.EXIT_REFUSED, ("This SIA's Orders are on GitHub: open and read them there. `sia order add` and `sia order list` "
+                                       "are only for the local queue.")
         try:
             if action == "list":
                 lines = [f"{d.show(i['number'])}  {'open' if i['state'] == 'open' else 'closed'}  "
@@ -332,8 +335,7 @@ class Kernel:
                 if not desk.is_sia and desks.named(self, desk.name).repo.lower() != desk.repo.lower():
                     raise runs.Refused(f"{desk.show(n)} is in {desk.repo}, but project {desk.name}'s queue is not there now. Not overruled.")
                 if issue is None or issue["state"] != "open":
-                    again = n if desk.is_sia else desk.show(n)
-                    raise runs.Refused(f"{desk.show(n)} is closed: reopen it on GitHub first, then approve it with `sia approve {again}`.")
+                    raise runs.Refused(f"Not overruled: {order_ops.order_problem(desk, n, issue)}")
                 order_ops.approve_and_lock(desk, n, "the decision maker overruled the triage agent's rejection", rec["attempt"], note=text)
                 gh.comment(n, f"The decision maker overruled: approved (the triage agent had not approved it). Reason: {text}")
                 done = f"{desk.show(n)} is approved and locked."
@@ -380,8 +382,8 @@ class Kernel:
         if order and picking.approved_since(desk, order, item["asked_at"]):
             picking.settle_items(dm, order)
             raise runs.Refused(f"Not recorded: #{order} was approved itself after item {number} asked, so the item needs no answer and has "
-                               "left the inbox." + (f" If it failed since, `sia approve {order}` has it done again." if kind == "accept" else " To stop the Order, close it on GitHub before work starts; "
-                                                    "once started, use `sia stop` or `sia abandon`."))
+                               "left the inbox. " + (f"If it failed since, `sia approve {order}` has it done again." if kind == "accept" else
+                                                     f"`sia order drop {order}` has SIA not do it."))
         if not runs.unfinished(asker) and not any(picking.reads_answer(asker, i["key"]) for i in dm.copies(item)):
             closed = asker.get("kind") != picking.KIND  # a round is asked about after its end too, so its record may only be behind
             if closed:
@@ -389,7 +391,7 @@ class Kernel:
             raise runs.Refused(
                 f"Not recorded: Run {asker['number']}, which asked, is over and nothing reads the answer to item {number}"
                 + (" any more, so the item is closed. " if closed else ". ")
-                + (f"Decide on Order #{order} itself: `sia approve {order}` has it done; closing it on GitHub turns it down."
+                + (f"Decide on Order #{order} itself: `sia approve {order}` has it done; `sia order drop {order}` turns it down."
                    if order else "If it still matters, say it in a new Order."))
         if order is None:
             return None
@@ -400,8 +402,8 @@ class Kernel:
         if kind == "accept":
             if issue and issue["state"] != "open":
                 picking.settle_items(dm, order)
-                raise runs.Refused(f"Not recorded: #{order} is closed, so item {number} needs no answer and has left the inbox. To have the "
-                                   f"Order done, reopen it on GitHub, then `sia approve {order}`.")
+                raise runs.Refused(f"Not recorded: item {number} needs no answer any more and has left the inbox. "
+                                   + order_ops.order_problem(desk, order, issue))
             if why := order_ops.why_not_approvable(desk, order, issue):
                 raise runs.Refused(f"Not recorded: {why} `sia reject {number} \"reason\"` clears the item.")
             if picking.edited(item, issue):
@@ -566,7 +568,8 @@ class Kernel:
     def _status(self) -> tuple[int, str]:
         self.runs.recover()
         attempts = self.runs.all()
-        queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), picking.status_line(self), projects.status_line(self),
+        queue = "\n".join(x for x in (self._config_text(), self._queue_text(attempts), self._moved_text(attempts),
+                                      picking.status_line(self), projects.status_line(self),
                                       triage.status_line(self), resuming.status_line(self),
                                       keeper.status_line(self), kernel_gate.status_line(self)) if x)
         if not attempts:
@@ -672,6 +675,20 @@ class Kernel:
         if team is not None and not busy and not waiting:
             line += f"\nNothing is running: {self._why_idle(cfg, team, attempts)}."
         return line
+
+    def _moved_text(self, attempts: list[dict]) -> str:
+        """The Orders the person holds, and those they put first."""
+        on = {desks.where(a): a["number"] for a in attempts if runs.unfinished(a)}
+        held, first = [], {}
+        for d in desks.every(self):
+            for n in (int(x) for x, rec in d.items.load().items() if rec.get("held")):
+                run, arg = on.get((d.name, n)), d.show(n).lstrip("#")
+                held.append(f"{d.show(n)} (" + (f"`sia resume {run}` goes on with Run {run}" if run else
+                                                f"`sia approve {arg}` has it done") + ")")
+            first |= {d.show(n): at for n, at in d.items.firsts().items() if (d.name, n) not in on}
+        line = sorted(first, key=first.get, reverse=True)
+        return "\n".join(x for x in ("You hold: " + ", ".join(held) + "." if held else "",
+                                     "You put first: " + ", then ".join(line) + "." if line else "") if x)
 
     def _why_idle(self, cfg, team, attempts: list[dict]) -> str:
         """Why every slot is free while nothing is queued: what the dispatcher would stop at first."""

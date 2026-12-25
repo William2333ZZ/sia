@@ -159,8 +159,18 @@ def source_holds(desk: desks.Desk, n: int, rec: dict, filed: dict | None = None)
 STATUS_PLAIN_SHORT = {"failed": "failed", "abandoned": "was abandoned"}
 
 
+def done_here(desk: desks.Desk, n: int, rec: dict) -> bool:
+    """Order n (rec: its record) is done, whether or not its issue is closed yet: its Run ended a moment ago, or GitHub
+    has not taken the close."""
+    if any(t["op"] == "close" and desk.number(t) == n for t in desks.todo_list(desk)):
+        return True
+    last = next((a for a in reversed(desk.k.runs.all()) if desks.where(a) == (desk.name, n)), None)
+    return bool(last and rec.get("approved") and runs.is_succeeded(last)
+                and not _approved_after_end(desk.k, rec, last["id"]))
+
+
 def _approved_after_end(k, rec: dict, attempt_id: str) -> bool:
-    """This Order's approval (lock) came after its source Run ended. Unknown counts as "no" (withdrawn as usual)."""
+    """This Order's approval (lock) came after this Run ended. Unknown counts as "no" (withdrawn as usual)."""
     locked = (rec.get("lock") or {}).get("locked_at") or ""
     ended = ""
     f = k.kernel_dir / "records" / "events.jsonl"

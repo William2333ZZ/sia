@@ -1120,6 +1120,14 @@ def settle_items(dm, n: int) -> list[int]:
     return [i["number"] for i in gone]
 
 
+def settled_text(gone: list[int]) -> str:
+    """What to tell about the items settle_items took out."""
+    if not gone:
+        return ""
+    return (f"\nInbox item{'s' if len(gone) > 1 else ''} {', '.join(map(str, gone))} asked about it and "
+            f"{'are' if len(gone) > 1 else 'is'} settled.")
+
+
 def approved_since(desk, n: int, moment: str) -> bool:
     """Order #n was approved at or after this moment (one of the records' times)."""
     at = (desk.items.get(n).get("lock") or {}).get("locked_at")
@@ -1197,7 +1205,7 @@ def catch_up(k, desk, dm) -> int:
 
 def _by_hand(n: int, yes: bool) -> str:
     """How a person has their yes or no on Order #n done without the inbox."""
-    return f"`sia approve {n}` has it done." if yes else "To turn it down, close it on GitHub."
+    return f"`sia approve {n}` has it done." if yes else f"`sia order drop {n}` turns it down."
 
 
 def _draft_answered(k, desk, a: dict, r: dict, dm, closed: set[int]) -> bool:
