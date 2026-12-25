@@ -74,7 +74,7 @@ class CrossPairs(Case):
         self.assertIn("engineering/implement/SKILL.md", skill)
         self.assertFalse(any(p.startswith("/mattpocock-skills:") for p in prompts))
         self.assertFalse(self.calls_by_role("reviewer")[0]["prompt"].startswith(agents.CODEX_PREAMBLE))
-        text = self.home.sia("status").stdout
+        text = self.home.sia("status", "--all").stdout
         self.assertIn("implementer (fake Codex)", text)
         self.assertIn("reviewer (fake Claude)", text)
         self.assertIn("Usage (by plan, per program)", text)
@@ -109,7 +109,7 @@ class CrossPairs(Case):
         self.serve()
         a = self.home.attempts()[0]
         self.assertEqual(a["programs"], {"implementer": "fake", "reviewer": "fake"})
-        self.assertNotIn("按程序分开记", self.home.sia("status").stdout)
+        self.assertNotIn("按程序分开记", self.home.sia("status", "--all").stdout)
 
 
 # ====================================================================== fake Codex: failure, timeout, resume

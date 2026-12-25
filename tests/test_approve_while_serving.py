@@ -70,14 +70,14 @@ class ResidentQueue(Case):
         time.sleep(2)
         self.assertIsNone(proc.poll(), "the queue is empty; serve must not exit")
         self.assertEqual(len(self.home.events("idle_waiting")), 1)  # idle is reported once, not again and again
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertIn("Slots: 0 busy of 2. No Orders are queued.", status)
         self.assertIn("Nothing is running: picking is off, so only an Order you approve starts work.", status)
 
         file = self.home.kernel / "config.json"  # something agents need is gone: the dispatcher now starts nothing
         good = file.read_text()
         file.write_text(json.dumps({**json.loads(good), "tools": {"git": "/no/such/git"}}))
-        why = [x for x in self.home.sia("status").stdout.splitlines() if x.startswith("Nothing is running")]
+        why = [x for x in self.home.sia("status", "--all").stdout.splitlines() if x.startswith("Nothing is running")]
         self.assertEqual(len(why), 1)
         self.assertIn("tools cannot name git", why[0])
         file.write_text(good)
@@ -101,7 +101,7 @@ class ResidentQueue(Case):
         proc = self.home.background("serve")
         self.addCleanup(proc.kill)
         self.home.wait_for(lambda: len([a for a in self.home.attempts() if a["status"] == "running"]) == 2)
-        status = self.home.sia("status").stdout
+        status = self.home.sia("status", "--all").stdout
         self.assertIn(f"Slots: 2 busy of 2. Approved Orders waiting for a slot: 1 (#{numbers[2]}).", status)
         self.assertNotIn("Nothing is running", status)
         self.assertEqual(self.home.sia("stop").returncode, 0)
@@ -113,7 +113,7 @@ class ResidentQueue(Case):
         r = self.home.sia("serve", timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Done this round: #1", r.stdout)
-        self.assertNotIn("Slots", self.home.sia("status").stdout)
+        self.assertNotIn("Slots", self.home.sia("status", "--all").stdout)
 
 
 class DispatcherRestart(Case):
@@ -155,7 +155,7 @@ class LandingInLine(Case):
         proc = self.home.background("serve", "--until-idle")
         self.addCleanup(proc.kill)
         self.home.wait_for(lambda: self.home.events("landing_queued"))
-        self.assertIn("queued to swap versions", self.home.sia("status").stdout)
+        self.assertIn("queued to swap versions", self.home.sia("status", "--all").stdout)
         queued = self.home.events("landing_queued")[0]["attempt"]
         self.assertEqual(self.home.sia("stop").returncode, 0)
         out, err = proc.communicate(timeout=60)

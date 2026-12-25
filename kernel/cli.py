@@ -9,7 +9,7 @@
     sia --home <home> stop  Stop the Run in progress (run it from another terminal)
     sia --home <home> resume [N]  Resume a Run stopped partway (still the same Run; its usage adds up)
     sia --home <home> abandon [N]  Abandon a Run stopped partway (the workspace is kept)
-    sia --home <home> status  A plain summary of the delivery record
+    sia --home <home> status [--all]  A plain summary of the delivery record
     sia --home <home> approve <number>... [--note "<note>"]  You approve and lock Orders (issues on GitHub); the note becomes
         part of the text that the agents work from
     sia --home <home> order drop <number> ["<reason>"]  SIA does not do it: work on it stops, and it is closed as not planned
@@ -151,8 +151,9 @@ def _main(argv: list[str]) -> int:
     sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
         "--no-login-check", action="store_true", help="leave out the agent programs' live login check (a tiny call)")
     sub.add_parser("run", help="start a Run").add_argument("request", help="the improvement request, in one sentence")
-    for name in ("stop", "status", "publish"):
+    for name in ("stop", "publish"):
         sub.add_parser(name)
+    sub.add_parser("status").add_argument("--all", action="store_true", help="the whole record: every Run, the queue, the programs and plan usage")
     # With parallel Runs, serve stays up like a job queue: an empty queue waits for new approvals (#39); --until-idle still stops when done.
     sub.add_parser("serve").add_argument("--until-idle", action="store_true",
                                          help="stop when nothing is left to do or in progress (always so when the parallel count is 1)")

@@ -36,7 +36,7 @@ class Pause(test_order_moves.Case):
         since = self.file()["since"]
         self.assertEqual(self.file(), {"since": since, "why": "I am away until Monday."})
         self.assertTrue(before <= since <= now())
-        self.assertIn(out.split("ends it.")[0], self.said("status"))
+        self.assertIn(out.split("ends it.")[0], self.said("status", "--all"))
         self.said("pause")
         self.assertEqual(self.file(), {"since": since, "why": "I am away until Monday."}, "asked for again, it is the same pause")
         for parallel in (2, 1):
@@ -47,7 +47,7 @@ class Pause(test_order_moves.Case):
         self.assertEqual(self.home.attempts(), [])
         self.assertIn("Your pause is over: SIA starts new work again once it runs", self.said("unpause"))
         self.assertIsNone(self.file())
-        self.assertNotIn("You paused", self.said("status"))
+        self.assertNotIn("You paused", self.said("status", "--all"))
         self.assertIn("nothing to reopen", self.said("unpause"))
         self.serve()
         self.assertEqual(self.ended(1), ("closed", "completed"))
@@ -95,7 +95,7 @@ class Pause(test_order_moves.Case):
         for text in ("{", "[]"):
             with self.subTest(text):
                 (self.home.kernel / "state" / "paused.json").write_text(text)
-                self.assertIn("You paused new work: SIA starts nothing new.", self.said("status"))
+                self.assertIn("You paused new work: SIA starts nothing new.", self.said("status", "--all"))
                 self.serve()
                 self.assertEqual(self.home.attempts(), [])
         self.said("unpause")

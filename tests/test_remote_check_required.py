@@ -56,7 +56,7 @@ class Projects(ProjectCase):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertIn("app.txt", self.files_on_main())
         self.assertIn("- Remote check linux: 过, tree ", self.body(a))
-        self.assertIn("Remote check linux: latest", self.home.sia("status").stdout)
+        self.assertIn("Remote check linux: latest", self.home.sia("status", "--all").stdout)
         self.assertEqual(self.far.leftovers(), [])
 
     def test_not_passed_goes_back_is_fixed_reviewed_and_merged(self):
@@ -127,7 +127,7 @@ $G update-ref refs/heads/main $c"""])
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(self.results(), [])
         self.assertNotIn("Remote check", self.body(a))
-        self.assertIn("names a project in required_for that is not registered: back", self.home.sia("status").stdout)
+        self.assertIn("names a project in required_for that is not registered: back", self.home.sia("status", "--all").stdout)
 
 
 class Remembered(unittest.TestCase):
