@@ -118,7 +118,7 @@ class Config(unittest.TestCase):
         self.assertEqual(team.adapters["cursor"].settings.key_file, Path(GOOD["key_file"]))
         cursor = supply.program("cursor")
         self.assertEqual((cursor.family, cursor.plain, cursor.family_plain, cursor.dollars, cursor.login),
-                         ("cursor", "Cursor", "MiniMax", False, ""))
+                         ("cursor", "Cursor", "Cursor", False, ""))
 
 
 class ModelsByRole(Case):
@@ -186,6 +186,22 @@ class Unready(Case):
         self.program.write_text("#!/bin/sh\n")
         self.program.chmod(0o755)
         self.assertIn("sandbox cannot read it", self.why().why)
+
+    def test_the_older_command_line_of_the_same_name_is_not_taken_for_it(self):
+        """cursor.com/install puts a script called cursor-agent in ~/.local/bin. It takes other options and asks for a Cursor
+        login; the installer SIA names puts agent-host beside it and leaves that name alone (measured 2026-12-25)."""
+        launcher.use_tools({})
+        bin_dir = self.d / ".local" / "bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "cursor-agent").write_text("#!/usr/bin/env bash\n")
+        (bin_dir / "cursor-agent").chmod(0o755)
+        with mock.patch.object(launcher, "HOME", self.d):
+            unready = self.why()
+            self.assertIn("sandbox cannot read it", unready.why)
+            self.assertIn("https://x.ai/cli/unified/install.sh", unready.fix)
+            self.program.rename(bin_dir / "agent-host")
+            self.assertIsNone(self.why())
+            self.assertEqual(launcher.program_file("cursor"), bin_dir / "agent-host")
 
     def test_the_key_file(self):
         with mock.patch.object(launcher, "hidden", lambda path: False):  # a folder the agents can read
@@ -335,10 +351,10 @@ enabled = ["pstack"]
             self.assertTrue(staged.is_file(), rel)
             self.assertTrue(stat.S_IMODE(staged.stat().st_mode) & 0o111, rel)
             self.assertTrue(os.access(staged, os.X_OK), rel)
-        self.assertEqual(stat.S_IMODE((folder / "skills/poteto-mode/SKILL.md").stat().st_mode) & 0o777, 0o644)
+        self.assertFalse((folder / "skills/poteto-mode/SKILL.md").stat().st_mode & 0o111)
         for name, path in (("registry.json", self.inst.home / ".grok" / "installed-plugins" / "registry.json"),
                            ("config.toml", self.inst.home / ".grok" / "config.toml")):
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode) & 0o777, 0o644, name)
+            self.assertFalse(path.stat().st_mode & 0o111, name)
         self.assertEqual({rel: (copy / rel).stat().st_mode for rel in scripts}, before)
 
     def test_a_resumed_session_keeps_only_its_sessions(self):

@@ -268,15 +268,23 @@ installed as a plugin).
 
 ## Cursor as the worker
 
-A seat may use `cursor`, Cursor's own agent (`cursor-agent`), as its `implementer` or `reviewer` (macOS only). It runs
+A seat may use `cursor`, Cursor's own agent (`cursor-agent`), as its `implementer` or `reviewer`, on macOS and Linux. It runs
 headless (`cursor-agent -p`), and the Kernel gives it what it gives the other programs: the sandbox, the prompt, the
 session to resume, and the Kernel's own copies of the skills (the prompts say where the files are, and pstack is loaded
 as a plugin it finds by itself).
 
-- **Install it**: `curl https://cursor.com/install -fsS | bash`. The Kernel looks for `cursor-agent` in `~/.local/bin`
-  and then on its `PATH`; to use another file, name it in the Kernel config as `"tools": {"cursor":
+- **Install it**: `curl -fsSL https://x.ai/cli/unified/install.sh | bash`. It needs no account and no Node.js. It installs
+  `agent-host`, one native program, and links `cursor-agent` to it. The command line from `cursor.com/install` is another
+  program with the same name: a script that takes other options and asks for a Cursor login. SIA cannot run that one, and
+  the two can be installed side by side. The Kernel looks for `agent-host` and then `cursor-agent` in `~/.local/bin`, and
+  last for `cursor-agent` on its `PATH`; to use another file, name it in the Kernel config as `"tools": {"cursor":
   "/absolute/path"}`. The installer's own place works even though the sandbox hides your home folder, because a native
   program gets a read rule for that one file.
+- **Where `x.ai` cannot be reached**, take the same script from its mirror:
+  `curl -fsSL https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/install.sh | bash`. It tries `x.ai`
+  first and goes to the mirror by itself. On a network that drops `x.ai` without an answer, that takes some minutes.
+- **Disk**: the program unpacks itself for each call, about 400 MB in the instance's home. SIA deletes that when the Run
+  ends, so a Run of ten calls holds about 4 GB until then.
 - **`cursor` in the Kernel config** names the model endpoint, the key file and three token limits, and may name the
   model and a model per role: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key",
   "model": "MiniMax-M4", "models": {"implementer": "model-a", "reviewer": "model-b"},
@@ -423,19 +431,21 @@ real Linux run.
 
 ## Linux
 
-Linux is experimental. It was built and unit-tested on macOS with Linux mocked and has not run on a real
-machine. `docs/linux/vm-test.sh` is the test that would prove it, and `tests/clean_home.py`, which follows the README on a
-clean home, has passed on macOS only.
+Linux is experimental. On one real machine (Ubuntu 22.04, x86_64, bubblewrap 0.6.1) the tests of the Linux sandbox pass,
+and Cursor works in it: it reads the pstack guide, edits files, reaches nothing but the Kernel's model gateway, leaves no
+process and goes on with its session (`tests/test_live_cursor.py`). The whole matrix, `docs/linux/vm-test.sh`, has not run
+yet, and `tests/clean_home.py`, which follows the README on a clean home, has passed on macOS only.
 
 - Install bubblewrap (`sudo apt-get install bubblewrap`). `sia doctor` checks that the sandbox starts and
   prints the fix when it does not, such as an AppArmor profile on Ubuntu 24.04. Containers are not supported.
 - The sandbox has no network. List any read-only folder a Run needs, such as build tools, in `sandbox_read`.
+- Cursor runs as on macOS, with the same `cursor` section (see "Cursor as the worker").
 - OpenCode runs with an `opencode` section in the config: the program's path, a model gateway's `https://`
   address, and a key file the Kernel reads outside the sandbox. The Kernel counts tokens against
   `opencode.limits` (`per_call`, `per_run`, `per_day`).
 - Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and
   `kernel.yama.ptrace_scope` set to 1 or more. It reaches only `api.anthropic.com` through the Kernel's relay.
-- Codex, MiniMax Code and Cursor do not run on Linux.
+- Codex and MiniMax Code do not run on Linux.
 - `sia service install` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
   after you log out.
 

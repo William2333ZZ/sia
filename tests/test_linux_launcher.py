@@ -277,7 +277,7 @@ class ClaudeCodeOnLinux(Linux):
         self.assertIn("Claude Code on Linux is experimental", said)
         self.assertIn('"linux": {"experimental": ["claude-code"]}', said)
         self.assertEqual(launcher.linux_problem({"claude-code"}, {"experimental": ["claude-code"]}), "")
-        self.assertEqual(launcher.linux_problem({"fake", "opencode"}, None), "")
+        self.assertEqual(launcher.linux_problem({"fake", "opencode", "cursor"}, None), "")
         self.assertIn("Codex does not run on Linux", launcher.linux_problem({"codex"}, {"experimental": ["claude-code"]}))
 
     def test_a_wrong_opt_in_is_refused(self):

@@ -394,9 +394,15 @@ Enforced by `kernel/launcher.py` (`GATEWAY_PORT`, `GATEWAY_SOCKET`, `cursor_port
 
 ## ADR-0043. Cursor is an agent program with no login of its own
 
-A seat may name `cursor`, Cursor's own agent (`cursor-agent`) run headless, as its implementer or reviewer (macOS only).
+A seat may name `cursor`, Cursor's own agent (`cursor-agent`) run headless, as its implementer or reviewer.
 It is a supplier of its own in `kernel/supply.py`: its command line and result are read in `kernel/agents.py`, its
 sandbox rules in `kernel/launcher.py`, and the rest of the Kernel asks `supply.program(name)` as it does for the others.
+It ran on macOS only until 2026-12-25. On that day `tests/test_live_cursor.py` passed on a real Linux machine (Ubuntu
+22.04, bubblewrap 0.6.1, grok 2.0.25) with no change to the sandbox: `agent-host` is one static native file, so the mount of
+that one file is enough, and its background service, its port and the gateway's socket lie in the sandbox's own namespaces.
+The same day `cursor.com/install` was found to install Cursor's older command line, a script that has the name
+`cursor-agent` too but takes other options and wants a Cursor login. So `supply.py` names the installer of the unified
+build, and `agent-host` is looked for before `cursor-agent`.
 Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (cursor-agent's grok 2.0.21):
 
 - it holds no login. Its model is MiniMax-M4, or the one `cursor.model` names in the Kernel config, through the Kernel's
@@ -412,8 +418,9 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   runs on Linux alone, where the gateway's port lies in the sandbox's own network;
 - its state is the instance's own `GROK_HOME`, and the `config.toml` in it is written by the Kernel before each call,
   with the gateway's address inside the sandbox and a key that is none. OpenCode's settings go in as an environment
-  variable instead. After one call `GROK_HOME` held about 14 MB, 13 MB of it `bundled`. The next call unpacks it again,
-  because the Kernel wipes the home first;
+  variable instead. After one call `GROK_HOME` holds the program's unpacked `runtime` too, and an
+  instance's state 373 MB on macOS (grok 2.0.21) and 409 MB on Linux (2.0.25), measured 2026-12-25. The next call unpacks
+  it again, because the Kernel wipes the home first;
 - the Kernel's pstack copy reaches it as a plugin of its own, not as a flag: cursor-agent has no `--plugin-dir`, so before
   each call the Kernel stages that copy under `GROK_HOME/.grok/installed-plugins/<folder>/`, writes the `registry.json`
   that names the folder a local plugin, and enables it in the `config.toml` (`[plugins] enabled = ["pstack"]`). Claude

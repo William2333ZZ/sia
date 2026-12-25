@@ -57,11 +57,16 @@ _MCODE = Program("mcode", "mcode", "MiniMax Code", "MiniMax", False, linux=NO, l
                  settings="mcode", login="mcode-login",
                  install="see https://agent.minimax.cn/docs/cli/quick-start, and install it outside /Users, /Volumes "
                          "and the temp folders, where the sandbox can read it")
-# Cursor's own agent (cursor-agent), run headless on macOS: its model requests go through the Kernel's gateway to
-# MiniMax, and the Kernel config's "cursor" names the endpoint and the file that holds the key.
-_CURSOR = Program("cursor", "cursor", "Cursor", "MiniMax", False, linux=NO, limits_tools=False,
-                  settings="cursor", command="cursor-agent", known=("~/.local/bin/cursor-agent",),
-                  install="curl https://cursor.com/install -fsS | bash")
+# Cursor's own agent (cursor-agent), run headless: its model requests go through the Kernel's gateway to the endpoint the
+# Kernel config's "cursor" names, with the key from the file it names. The program is the unified build, one native file
+# called agent-host, which cursor-agent links to. Cursor's older command line has the name cursor-agent too, but it is a
+# script with its own Node.js, takes other options and asks for a Cursor login, so agent-host is looked for first.
+# On Linux, measured 2026-12-25 (grok 2.0.25, Ubuntu 22.04, bubblewrap 0.6.1): tests/test_live_cursor.py passes in the
+# sandbox as it is.
+_CURSOR = Program("cursor", "cursor", "Cursor", "Cursor", False, linux=YES, limits_tools=False,
+                  settings="cursor", command="cursor-agent",
+                  known=("~/.local/bin/agent-host", "~/.local/bin/cursor-agent"),
+                  install="curl -fsSL https://x.ai/cli/unified/install.sh | bash")
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE, _MCODE, _CURSOR,

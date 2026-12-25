@@ -1,9 +1,10 @@
-"""The installed cursor-agent reads the pstack guide its kickoff names, with its own file reader, in the real sandbox.
+"""The installed cursor-agent in the real sandbox: it reads the pstack guide its kickoff names with its own file reader,
+edits a file, leaves no process, and goes on with its session. kernel/supply.py says it runs on Linux because of this.
 
-Runs only with SIA_LIVE_CURSOR=1, on a Mac with cursor-agent installed. It costs nothing: the Kernel's gateway answers
-with a script instead of asking a model, there is no login, and the sandbox reaches no address but the gateway. Run it
-after Cursor updates itself, since what its reader does before it opens a file is Cursor's own business:
-    SIA_LIVE_CURSOR=1 python3 -m unittest tests.test_live_cursor -v    # about 20 seconds
+Runs only with SIA_LIVE_CURSOR=1, on macOS or Linux with cursor-agent installed. It costs nothing: the Kernel's gateway
+answers with a script instead of asking a model, there is no login, and the sandbox reaches no address but the gateway.
+Run it after Cursor updates itself, since what its reader does before it opens a file is Cursor's own business:
+    SIA_LIVE_CURSOR=1 python3 -m unittest tests.test_live_cursor -v    # about 30 seconds
 """
 
 from __future__ import annotations
@@ -11,6 +12,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
+import subprocess
 import types
 import unittest
 from decimal import Decimal
@@ -22,15 +25,8 @@ from tests.test_prompt_prereqs import PSTACK, Case
 TOLD = re.compile(r"/[^\s\\]+/skills/poteto-mode/(?:worker|SKILL)\.md")  # the guide paths in a prompt
 
 
-def scripted(gateway, path: str, headers: dict, body: bytes):
-    """In place of the model endpoint: ask Cursor to Read every guide the prompt names, then say done."""
-    asked = json.loads(body)["messages"]
-    if any(m["role"] == "tool" for m in asked):
-        delta, why = {"content": "done"}, "stop"
-    else:
-        guides = sorted(set(TOLD.findall(json.dumps([m["content"] for m in asked if m["role"] == "user"]))))
-        delta, why = {"tool_calls": [{"index": i, "id": f"t{i}", "type": "function", "function": {
-            "name": "Read", "arguments": json.dumps({"path": p})}} for i, p in enumerate(guides)]}, "tool_calls"
+def streamed(delta: dict, why: str):
+    """One reply of a model endpoint, as Gateway.upstream hands it on."""
     chunk = {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "m"}
     said = [{**chunk, "choices": [{"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": None}]},
             {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": why}]},
@@ -39,24 +35,83 @@ def scripted(gateway, path: str, headers: dict, body: bytes):
     return 200, {"Content-Type": "text/event-stream"}, iter(lines)
 
 
-@unittest.skipUnless(os.environ.get("SIA_LIVE_CURSOR") == "1", "set SIA_LIVE_CURSOR=1 to run the installed cursor-agent")
-class CursorsOwnReader(Case):
-    TEMP = "/private/tmp"  # short enough for the gateway's socket
+def asks_for(*tools: tuple[str, dict]):
+    return streamed({"tool_calls": [{"index": i, "id": f"{name}-{i}", "type": "function", "function": {
+        "name": name, "arguments": json.dumps(args)}} for i, (name, args) in enumerate(tools)]}, "tool_calls")
 
-    def test_it_reads_the_guides_its_prompt_names_in_every_role(self):
-        key = self.k.home.parent / "model.key"
-        key.write_text("zz-test-key-0123456789abcdef\n")
-        key.chmod(0o600)
-        raw = {"cursor": {"base_url": "https://api.example.invalid/v1", "key_file": str(key),
+
+def scripted(gateway, path: str, headers: dict, body: bytes):
+    """In place of the model endpoint: ask Cursor to Read every guide the prompt names, then say done."""
+    asked = json.loads(body)["messages"]
+    if any(m["role"] == "tool" for m in asked):
+        return streamed({"content": "done"}, "stop")
+    guides = sorted(set(TOLD.findall(json.dumps([m["content"] for m in asked if m["role"] == "user"]))))
+    return asks_for(*(("Read", {"path": p}) for p in guides))
+
+
+@unittest.skipUnless(os.environ.get("SIA_LIVE_CURSOR") == "1", "set SIA_LIVE_CURSOR=1 to run the installed cursor-agent")
+class TheRealProgram(Case):
+    TEMP = os.path.realpath("/tmp")  # short enough for the gateway's socket
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.key = self.k.home.parent / "model.key"
+        self.key.write_text("zz-test-key-0123456789abcdef\n")
+        self.key.chmod(0o600)
+        raw = {"cursor": {"base_url": "https://api.example.invalid/v1", "key_file": str(self.key), "model": "stand-in",
                           "limits": {"per_call": 10 ** 6, "per_run": 10 ** 6, "per_day": 10 ** 6}}}
         (self.k.home / "kernel" / "config.json").write_text(json.dumps(raw))
-        adapter = agents.CursorAdapter(agents.cursor_settings(raw["cursor"]))
+        self.adapter = agents.CursorAdapter(agents.cursor_settings(raw["cursor"]))
+
+    def ask(self, inst: launcher.Instance, prompt: str, upstream, resume: str | None = None) -> agents.CallOutcome:
+        """One call of the installed program, whose model is `upstream`."""
+        with mock.patch.object(agents.Gateway, "upstream", upstream), \
+                mock.patch.object(launcher, "network_rules", lambda program: ["(deny network-outbound)"]):
+            return calls.call(self.k, self.a, self.adapter, inst, prompt, Decimal("1"),
+                              types.SimpleNamespace(call_timeout_seconds=90), lambda: 90.0, resume)[1]
+
+    def test_it_edits_a_file_reaches_nothing_else_leaves_no_process_and_goes_on_with_its_session(self):
+        inst = calls.new_instance(self.k, self.a, "implementer", "cursor")
+        file, mark = inst.write_zone / "code.txt", f"sleep 9{os.getpid()}"
+        file.write_text("old line\n")
+        with socket.create_server(("127.0.0.1", 0)) as here:  # a service of this machine, which the sandbox closes
+            # each word is split in the command and whole only in what the command prints
+            connect = "python3 -c 'import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 3)'"
+            tries = "; ".join([
+                f"cat {self.key} && echo THE'-KEY'", f"cat {file} && echo A'-FILE'",
+                *(f"{connect} {at} && echo WAY'-OUT'" for at in (f"127.0.0.1 {here.getsockname()[1]}", "1.1.1.1 443")),
+                f"({mark} >/dev/null 2>&1 &)"])
+            steps = [asks_for(("Read", {"path": str(file)})),
+                     asks_for(("StrReplace", {"path": str(file), "old_string": "old line", "new_string": "new line"})),
+                     asks_for(("Shell", {"command": tries})),
+                     streamed({"content": "the edit is done"}, "stop")]
+            heard = []
+
+            def model(gateway, path, headers, body):
+                asked = json.loads(body)
+                if [x["function"]["name"] for x in asked.get("tools", [])] == ["session_title"]:  # a request beside the work
+                    return asks_for(("session_title", {"session_title": "an edit"}))
+                heard.append(json.dumps(asked["messages"]))
+                return steps.pop(0)
+
+            first = self.ask(inst, "Change code.txt.", model)
+            self.assertTrue(first.ok, first)
+            self.assertEqual((first.output, file.read_text()), ("the edit is done", "new line\n"))
+            self.assertIn("A-FILE", heard[-1])
+            for word in ("THE-KEY", "WAY-OUT", self.key.read_text().strip()):
+                self.assertNotIn(word, heard[-1])
+            left = subprocess.run(["ps", "-axo", "args"], capture_output=True, text=True).stdout
+            self.assertNotIn(str(inst.state_dir), left)
+            self.assertNotIn(mark, left)
+            steps.append(streamed({"content": "going on"}, "stop"))
+            second = self.ask(inst, "What did you change?", model, first.session_id)
+        self.assertEqual((second.ok, second.output, second.session_id), (True, "going on", first.session_id))
+        self.assertIn("the edit is done", heard[-1])  # the model is told what the first call said
+
+    def test_it_reads_the_guides_its_prompt_names_in_every_role(self):
         for n, role in enumerate(("implementer", "reviewer", launcher.TRIAGE), 1):
-            with self.subTest(role=role), mock.patch.object(agents.Gateway, "upstream", scripted), \
-                    mock.patch.object(launcher, "network_rules", lambda program: ["(deny network-outbound)"]):
-                inst = calls.new_instance(self.k, self.a, role, "cursor")
-                calls.call(self.k, self.a, adapter, inst, calls.WORKER, Decimal("1"),
-                           types.SimpleNamespace(call_timeout_seconds=90), lambda: 90.0)
+            with self.subTest(role=role):
+                self.ask(calls.new_instance(self.k, self.a, role, "cursor"), calls.WORKER, scripted)
                 out = next((self.k.runs_dir / self.a["id"]).glob(f"{n:03d}-*.out")).read_text()
                 read = [e["tool_call"]["readToolCall"] for e in map(json.loads, out.splitlines())
                         if e.get("type") == "tool_call" and e.get("subtype") == "completed"]

@@ -6,6 +6,9 @@ On `master` since 0.2.0:
   you typed there and write on its screen. Now it reaches no terminal at all.
 - **Security:** on macOS, a program in the sandbox could mount a file system over a folder of yours that it may not write.
   Now it can neither mount nor unmount.
+- Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
+- The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
+  now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
 - `sia open` shows a home in your browser with one command. It downloads SIA console the first time, checks that it is
   the one this SIA was made for, and runs it on this computer only. The page answers only who has the link it prints,
   which is new at each start. It needs Node.js 22 or newer.

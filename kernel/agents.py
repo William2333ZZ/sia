@@ -1227,7 +1227,7 @@ class McodeAdapter:
         return None
 
 
-# ====================================================================== Cursor (cursor-agent), headless on macOS
+# ====================================================================== Cursor (cursor-agent), headless
 # It holds no login: its model requests go through the Kernel's gateway to the OpenAI-compatible endpoint cursor.base_url
 # names, which the Kernel reaches with the real key. The instance's config.toml names the gateway's address inside the
 # sandbox, a key that is none and the model this role asks for (cursor.models for the role, else cursor.model, which is
