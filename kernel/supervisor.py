@@ -66,7 +66,7 @@ class Kernel:
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)
-        self.runs = runs.RunStore(self, landing.interrupted, calls.clean_ended, seats.promised)
+        self.runs = runs.RunStore(self, landing.interrupted, calls.clean_ended, seats.perhaps_seated)
         self.signalled = False
         self.driving: tuple[desks.Desk, int] | None = None  # the Order of the Run this process drives
         # In parallel each Run is driven by its own supervisor process (kernel/parallel.py, ADR-0016). Such a process

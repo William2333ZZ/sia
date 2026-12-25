@@ -504,6 +504,11 @@ def same_process(pid, born) -> bool:
     return isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and bool(born) and born_at(pid) == born
 
 
+def perhaps_same_process(pid, born) -> bool:
+    """The same, and also while ps does not say when the process there started: it can be too slow or fail to start."""
+    return isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and bool(born) and born_at(pid) in (born, "")
+
+
 def _kill_group(pgid, born=None) -> None:
     """End the instance's process group. If its start time was recorded, check it first: a number reused by another process is left alone."""
     if pgid and (born is None or same_process(pgid, born)):

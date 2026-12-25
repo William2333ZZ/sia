@@ -104,6 +104,14 @@ def promised(a: dict) -> bool:
         and 0 <= time.time() - holder.get("at", 0) < TAKEOVER_SECONDS and holder.get("dispatcher") != _me()
 
 
+def perhaps_seated(a: dict) -> bool:
+    """promised(a), or nobody can tell just now whether its supervisor is still there. A Run without one is put to rest
+    and not asked about again (runs.RunStore.current), so one ps that gives no answer must not do that."""
+    from kernel import keeper
+    worker = (a.get("seat_holder") or {}).get("worker")
+    return promised(a) or isinstance(worker, dict) and keeper.perhaps_same_process(worker.get("pid"), worker.get("born"))
+
+
 def _me() -> dict:
     """This process. The system reuses process ids, so only the id plus its start time tells it is the same one
     (a restart for a Kernel switch keeps the start time)."""

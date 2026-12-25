@@ -109,8 +109,13 @@ class Runs(Case):
         a = self.other.runs.get("a-0003")  # done, but its supervisor still closes the Order
         a["seat_holder"] = {"token": "t", "worker": {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}}
         self.other.runs.save(a)
+        with mock.patch.object(keeper, "born_at", return_value=""):  # ps gave no answer this once
+            self.doing()
         for _ in range(2):
             self.assertEqual(seats.strays(self.k, set()), {"a-0003": os.getpid()})
+        a["seat_holder"]["worker"]["born"] = "Thu Jan  1 00:00:00 1970"  # its number is another process's by now
+        self.other.runs.save(a)
+        self.assertEqual((seats.strays(self.k, set()), [x["id"] for x in self.k.runs.current()]), ({}, []))
 
 
 class Inbox(Case):

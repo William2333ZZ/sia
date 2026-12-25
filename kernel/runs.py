@@ -8,8 +8,8 @@ recovering Runs whose process died, finding paused Runs, and the exit codes the 
 `k.runs` is the store of one home. It keeps the Kernel handle for what still lives there: the stop switch and
 signals that tell a service stop from a person's, the guard's mark, and the leftover-process cleanup recovery does.
 It is given `interrupted` (landing.interrupted): how a Run whose process died part-way through landing is paused;
-`ended` (calls.clean_ended): what is done once a Run has its result, last of all; and `seated` (seats.promised): whether
-a supervisor sits, or may be about to, in a Run's seat.
+`ended` (calls.clean_ended): what is done once a Run has its result, last of all; and `seated` (seats.perhaps_seated):
+whether a supervisor may sit, or be about to, in a Run's seat.
 
 Almost every Run in a home is over, and the dispatcher asks several times a second. So what it asks is `current` (all
 but the Runs at rest) and `kept` (an answer that holds until a record changes): neither reads a Run at rest again.
