@@ -192,13 +192,18 @@ def exhausted_until(k) -> dict[str, float]:
             if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
 
 
-def paused_programs(k) -> set[str]:
-    """Programs the dispatch gates hold back (limit hit, failed in a row): new Runs are not put on their slots."""
+def failed_in_a_row(k) -> dict[str, list[int]]:
+    """failure_streak, as many in a row as the Kernel config says, or as it would say if it can be read again."""
     try:
         n = k.config.checked().pause_after_failures
     except limits.ConfigError:
         n = DEFAULT_PAUSE_AFTER_FAILURES
-    return set(exhausted_until(k)) | set(failure_streak(k, n))
+    return failure_streak(k, n)
+
+
+def paused_programs(k) -> set[str]:
+    """Programs the dispatch gates hold back (limit hit, failed in a row): new Runs are not put on their slots."""
+    return set(exhausted_until(k)) | set(failed_in_a_row(k))
 
 
 def _quota_marks(k) -> dict:

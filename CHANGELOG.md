@@ -21,9 +21,10 @@ On `master` since 0.2.0:
 - Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
   now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
-- `sia open` shows a home in your browser with one command. It downloads SIA console the first time, checks that it is
-  the one this SIA was made for, and runs it on this computer only. The page answers only who has the link it prints,
-  which is new at each start. It needs Node.js 22 or newer.
+- `sia open` shows a home in your browser with one command. You see what waits for you and answer it there, what is in work,
+  what comes next, and each Line with its stations: which issue is at which one, and what came off. SIA downloads the page
+  the first time, checks that it is the one this SIA was made for, and runs it on this computer only. The page answers only
+  who has the link that the command prints, which is new at each start. It needs Node.js 22 or newer.
 - `sia demo` offers to show its result there, and `sia start` names the command.
 - SIA can know which folder on your computer is your own checkout of a project, so that its page lists the git worktrees you
   made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
@@ -62,7 +63,8 @@ On `master` since 0.2.0:
   name the station (Implement, Review, Check, Deliver) and the program that did the work, and say "SIA" for what SIA decided
   by itself. Commands, options, config keys and labels keep their names.
 - An Order that the keeper left to you is off `sia status` and `sia inbox` once you approve it, take it back or close it on
-  GitHub. Before, it went on asking for your yes until you ran `sia keeper read`.
+  GitHub, and what the keeper said about a pause is off them once that pause is over. Before, both went on asking until you ran
+  `sia keeper read`.
 - On macOS, Cursor's file tools work in the sandbox. Before, they refused every write, and Cursor changed each file through
   its shell.
 - Your home keeps its versions. To move one to the version a release starts from, run
