@@ -499,14 +499,13 @@ def born_at(pid) -> str:
         return ""
 
 
-def same_process(pid, born) -> bool:
-    """Whether pid is still the process recorded."""
-    return isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and bool(born) and born_at(pid) == born
-
-
-def perhaps_same_process(pid, born) -> bool:
-    """The same, and also while ps does not say when the process there started: it can be too slow or fail to start."""
-    return isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and bool(born) and born_at(pid) in (born, "")
+def same_process(pid, born, unsure: bool = False) -> bool:
+    """Whether pid is still the process recorded. unsure: the answer when ps does not say since when the one there runs:
+    it can be too slow or fail to start."""
+    if not (isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and born):
+        return False
+    since = born_at(pid)
+    return since == born if since else unsure
 
 
 def _kill_group(pgid, born=None) -> None:

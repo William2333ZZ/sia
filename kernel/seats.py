@@ -107,9 +107,7 @@ def promised(a: dict) -> bool:
 def perhaps_seated(a: dict) -> bool:
     """promised(a), or nobody can tell just now whether its supervisor is still there. A Run without one is put to rest
     and not asked about again (runs.RunStore.current), so one ps that gives no answer must not do that."""
-    from kernel import keeper
-    worker = (a.get("seat_holder") or {}).get("worker")
-    return promised(a) or isinstance(worker, dict) and keeper.perhaps_same_process(worker.get("pid"), worker.get("born"))
+    return promised(a) or _alive((a.get("seat_holder") or {}).get("worker"), unsure=True)
 
 
 def _me() -> dict:
@@ -119,9 +117,9 @@ def _me() -> dict:
     return {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}
 
 
-def _alive(who) -> bool:
+def _alive(who, unsure: bool = False) -> bool:
     from kernel import keeper
-    return isinstance(who, dict) and keeper.same_process(who.get("pid"), who.get("born"))
+    return isinstance(who, dict) and keeper.same_process(who.get("pid"), who.get("born"), unsure)
 
 
 def _lock(k):
