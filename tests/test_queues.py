@@ -564,8 +564,8 @@ class TriageOnlySuggests(Case):
             self.assertEqual(dm.ask("用哪个？", "", "a-0002:work:1:question", attempt={"id": "a-0002"}), "行")
 
 
-def old_kernel() -> Path | None:
-    p = subprocess.run(["git", "-C", str(REPO), "archive", BEFORE], capture_output=True)
+def old_kernel(commit: str = BEFORE) -> Path | None:
+    p = subprocess.run(["git", "-C", str(REPO), "archive", commit], capture_output=True)
     if p.returncode != 0:
         return None
     d = Path(tempfile.mkdtemp(prefix="sia-old-kernel-"))

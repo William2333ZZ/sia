@@ -10,7 +10,14 @@
     sia --home <home> resume [N]  Resume a Run stopped partway (still the same Run; its usage adds up)
     sia --home <home> abandon [N]  Abandon a Run stopped partway (the workspace is kept)
     sia --home <home> status  A plain summary of the delivery record
-    sia --home <home> approve <number>...  You approve and lock Orders (issues on GitHub)
+    sia --home <home> approve <number>... [--note "<note>"]  You approve and lock Orders (issues on GitHub); the note becomes
+        part of the text that the agents work from
+    sia --home <home> order drop <number> ["<reason>"]  SIA does not do it: work on it stops, and it is closed as not planned
+    sia --home <home> order hold <number>  You take your approval back: SIA does not work on it until you say so
+    sia --home <home> order back <number>  Open a dropped Order again; it waits for your approval
+    sia --home <home> order first <number>  SIA takes this approved Order before the others that wait
+    sia --home <home> pause ["<why>"]  Start nothing new; what is in work goes on, and you can still answer and decide
+    sia --home <home> unpause  End your pause, and start work again that SIA paused because of failures
     sia --home <home> serve  Keep running: finish all approved work in dependency order, then stop and report
         (with parallel Runs it stays up and waits for new approvals, like a job queue; add --until-idle to stop when done)
     sia --home <home> service install  Always on: the system's service manager (launchd on macOS, systemd on Linux) starts serve,
@@ -71,7 +78,7 @@ def _cut_in_half(arg: str) -> bool:
 
 
 def _order(text: str):
-    """An Order number to approve: 541 is SIA's, my-app#3 is in a project's own queue."""
+    """An Order's number: 541 is SIA's, my-app#3 is in a project's own queue."""
     try:
         name, n = desks.parse(text)
     except ValueError:
@@ -153,12 +160,16 @@ def _main(argv: list[str]) -> int:
     # number. resume with no number resumes every Run that can resume.
     for name in ("resume", "abandon"):
         sub.add_parser(name).add_argument("number", nargs="?", type=int, help="the Run number")
-    sub.add_parser("approve", help="you approve and lock Orders").add_argument(
-        "numbers", nargs="+", type=_order, help="SIA's number, for example 541; for a project's own queue, write my-app#3")
+    which = "SIA's number, for example 541; for a project's own queue, write my-app#3"
+    ap = sub.add_parser("approve", help="you approve and lock Orders")
+    ap.add_argument("numbers", nargs="+", type=_order, help=which)
+    ap.add_argument("--note", default="", help="what you want to add: it becomes part of the text that the agents work from")
     sub.add_parser("rollback", help="roll back to any old version").add_argument("version", help="the version number, for example 1")
     ib = sub.add_parser("inbox", help="see the items waiting for your answer or approval")
     ib.add_argument("--json", action="store_true", help="the same for a program: read this, never the printed text")
-    sub.add_parser("unpause", help="resume dispatch after it paused for repeated failures; read the reason first")
+    sub.add_parser("pause", help="start nothing new until `sia unpause`; what is in work goes on, and you can still answer and "
+                                 "decide").add_argument("why", nargs="?", default="", help="why, for `sia status` to show")
+    sub.add_parser("unpause", help="end your own pause, and resume dispatch after it paused for repeated failures; read the reason first")
     sub.add_parser("service", help="the always-on service (ADR-0031): install has the system's service manager start and watch serve, "
                                    "uninstall removes it, status shows how it is now").add_argument(
         "action", choices=("install", "uninstall", "status"))
@@ -191,11 +202,21 @@ def _main(argv: list[str]) -> int:
     ln = sub.add_parser("line", help="Line packages (ADR-0030): install <directory> installs one, list lists them, back <name> goes back to the previous one")
     ln.add_argument("action", choices=("install", "list", "back"))
     ln.add_argument("name", nargs="?", help="for install, the directory (with line/ inside); for back, the Line name")
-    od = sub.add_parser("order", help="the local queue (Kernel config github.kind is local): add opens an Order, list shows the Orders")
-    od.add_argument("action", choices=("add", "list"))
-    od.add_argument("--project", help="which registered project it is for; none means SIA itself")
-    od.add_argument("--title", default="")
-    od.add_argument("--body-file", help="the file that holds the body")
+    od = sub.add_parser("order", help="what happens with one Order: drop, hold, back or first; and add or list Orders of the local queue"
+                        ).add_subparsers(dest="action", required=True, metavar="{drop,hold,back,first,add,list}")
+    for name, text in (("drop", "SIA does not do it: work on it stops, and it is closed as not planned"),
+                       ("hold", "take your approval back: work on it stops and is kept, and SIA does not go on until you say so"),
+                       ("back", "open a dropped Order again; it waits for your approval"),
+                       ("first", "SIA takes this approved Order before the others that wait")):
+        sp = od.add_parser(name, help=text, description=text)
+        sp.add_argument("number", type=_order, help=which)
+        if name == "drop":
+            sp.add_argument("why", nargs="?", default="", help="why; it goes into the comment on the closed Order")
+    sp = od.add_parser("add", help="open an Order in the local queue (Kernel config github.kind is local)")
+    sp.add_argument("--project", help="which registered project it is for; none means SIA itself")
+    sp.add_argument("--title", default="")
+    sp.add_argument("--body-file", help="the file that holds the body")
+    od.add_parser("list", help="show the Orders of the local queue")
     kp = sub.add_parser("keeper", help="the keeper: report shows what it proposed, how that compares with what you did, and its plan usage; "
                                        "read marks what it escalated as read")
     kp.add_argument("what", choices=("report", "read"))
@@ -264,7 +285,7 @@ def _main(argv: list[str]) -> int:
     elif args.cmd == "serve":
         code, report = kernel.serve(until_idle=args.until_idle)
     elif args.cmd == "approve":
-        code, report = kernel.approve(args.numbers)
+        code, report = kernel.approve(args.numbers, args.note)
     elif args.cmd in supply.LOGINS:
         code, report = model_login.sign_in(kernel, args.cmd)
     elif args.cmd == "switch-kernel":
@@ -295,8 +316,14 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
     elif args.cmd == "line":
         code, report = kernel.line(args.action, args.name)
+    elif args.cmd == "order" and args.action == "add":
+        code, report = kernel.order("add", args.project, args.title, args.body_file)
+    elif args.cmd == "order" and args.action == "list":
+        code, report = kernel.order("list")
     elif args.cmd == "order":
-        code, report = kernel.order(args.action, args.project, args.title, args.body_file)
+        code, report = kernel.order_move(args.action, args.number, getattr(args, "why", ""))
+    elif args.cmd == "pause":
+        code, report = kernel.pause(args.why)
     elif args.cmd == "keeper":
         code, report = keeper.command(kernel, args.what, args.number)
     elif args.cmd == "service":

@@ -103,6 +103,7 @@ FROZEN = (
     "kernel/review_copy.py",  # the workspace baseline and the review copy: what the reviewer reads is what is stored
     "kernel/order_ops.py",  # orchestrator ops that write Orders, and approve_and_lock
     "kernel/order_queue.py",  # which Order is next, settling it
+    "kernel/order_moves.py",  # what the person does with one Order: it stops its Run, and closes and reopens it
     "kernel/dispatch.py",  # the serial serve loop and what both serve loops decide alike
     "kernel/ops.py",  # the orchestrator-op registry
     "kernel/desks.py",
@@ -207,6 +208,7 @@ CORE_GATE = (
     "kernel/supply.py",  # the agent programs: agents, records and plan_usage import it
     "kernel/egress.py",  # the Linux sandbox's way out: launcher imports it
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
+    "kernel/order_moves.py",
     "kernel/dispatch.py",  # the serial serve loop and the decisions both serve loops share
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with

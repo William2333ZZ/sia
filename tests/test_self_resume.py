@@ -493,6 +493,7 @@ class Decide(unittest.TestCase):
             (run(stop_kind="seat"), {}, ("later", "seat")),
             (run(stop_kind="login"), {"can_start": False}, ("later", "login")),
             (run(stop_kind="plan", plan_wait={"until": 0}), {"person": frozenset({"a-0001"})}, ("later", "plan")),
+            (run(stop_kind="person"), {"requested": frozenset({"a-0001"})}, ("later", "seat")),
             (run(stop_kind="crash"), {}, ("now", "crash")),
             (run(stop_kind="service", reason=STOPPED_REASON), {}, ("now", "service")),
             (run(stop_kind="model"), {}, ("now", "model")),

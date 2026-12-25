@@ -146,8 +146,8 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
         return runs.Paused.for_github(f"GitHub cannot be reached for now. The Kernel retried a few times while checking "
                                       f"the Order, without success ({brief(str(e), 200)}). The workspace is kept. "
                                       + goes_on(k, "once the network is back"))
-    if refusal:
-        return runs.Finished.failed(refusal)
+    if refusal:  # taken back by a person after the check for a stop above: a stop, not a failure
+        return runs.Paused.stopped() if k.stop_requested() else runs.Finished.failed(refusal)
     if _needs_a_seat(k, a, cfg):
         return runs.Paused.for_seat()
     gate = gates.plan_gate(k, a, team, role, cfg)  # limits by plan (#38): no call once reached

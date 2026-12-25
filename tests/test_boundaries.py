@@ -290,6 +290,7 @@ LAYERS = {
     "model_login": (4, ()),  # not in the table: the model a gateway program works with; it imports calls
     # 5: dispatching Orders, and what runs beside it
     "order_queue": (5, ("desks", "runs")), "dispatch": (5, ("landing", "order_queue", "gates", "seats")),
+    "order_moves": (5, ("order_queue", "picking", "keeper", "resuming")),
     "parallel": (5, ("dispatch", "kernels", "keeper", "picking")),
     "picking": (5, ()), "keeper": (5, ()), "triage": (5, ()), "publish": (5, ()), "kernels": (5, ()),
     "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ("inbox",)),
@@ -663,7 +664,8 @@ GH_READS = {
     "list_issues": {("issue", "list")}, "read_file": {("api", "?")}, "find_pr": {("pr", "list")},
     "get_pr": {("pr", "view")},
 }
-GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("label", "create"),
+GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),
+             ("label", "create"),
              ("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "merge"), ("pr", "close")}
 
 

@@ -357,14 +357,6 @@ class Look:
                       + [f"order:first:{n}" for n in self.orders[:1]])
 
 
-def _resume_requests(k) -> set[str]:
-    try:
-        data = json.loads((k.kernel_dir / "state" / "resume-requests.json").read_text())
-    except (OSError, ValueError):
-        return set()
-    return {x for x in data if isinstance(x, str)} if isinstance(data, list) else set()
-
-
 KERNEL_LINE_ONLY_PEOPLE = "Kernel Line (ADR-0023) matters are all left to people"
 
 
@@ -400,7 +392,7 @@ def _facts(k, busy=()) -> dict:
     attempts = k.runs.all()
     asked = {i.get("attempt") for i in items}
     return {"attempts": attempts, "items": items, "asked": asked, "verdicts": resuming.verdicts(k, attempts, asked),
-            "taken": set(busy) | _resume_requests(k), "halted": resuming.guard_halted(k)}
+            "taken": {*busy, *resuming.requested(k)}, "halted": resuming.guard_halted(k)}
 
 
 def look(k, cfg, busy=(), facts: dict | None = None, orders=()) -> Look:
@@ -642,8 +634,9 @@ class Watch:
         return "running"
 
     def _orders(self, s: Settings) -> tuple:
-        """Numbers of all the Orders waiting for approval. Reads GitHub: at most once every ORDER_POLL_SECONDS; when it cannot, there are none for now."""
-        if s.order_tier == "off":
+        """Numbers of all the Orders waiting for approval. Reads GitHub: at most once every ORDER_POLL_SECONDS; when it cannot,
+        there are none for now. None either while the person has paused new work."""
+        if s.order_tier == "off" or gates.person_pause(self.k):
             return ()
         if self.orders_at is None or time.monotonic() - self.orders_at >= ORDER_POLL_SECONDS:
             self.orders_at = time.monotonic()
@@ -764,7 +757,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     busy = [x for x in given.get("busy") or [] if isinstance(x, str)]
     facts = _facts(k, busy)
     orders, known = (), None
-    if s.order_tier != "off":
+    if s.order_tier != "off" and not gates.person_pause(k):
         try:
             reconcile_orders(k)  # first settle the verdicts the last round did not record an outcome for (the daily cap counts what was really approved)
             issues = desks.sia(k).gh.list_issues()
@@ -831,6 +824,8 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     proposals, problem = read_proposals(ws / "review")
     if proposals is None:
         return failed(problem)
+    if orders and gates.person_pause(k):
+        return "paused", "The decision maker paused new work meanwhile, so nothing was judged this round", extra
     extra["counts"] = apply(k, cfg, s, round_id, proposals, orders, known)
     _kernel_escalations(k, cfg, s, round_id)
     return "ok", "", extra
@@ -1449,7 +1444,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
     for issue in sorted(issues, key=lambda i: i["number"]):
         n = issue["number"]
         rec = approvals.get(str(n))
-        if issue["state"] != "open" or str(n) in decided:
+        if issue["state"] != "open" or str(n) in decided or (rec or {}).get("no"):
             continue
         item = drafts.get(n)
         if item is None and (set(issue.get("labels") or ()) & set(RUN_MADE) or n in filed or rec is not None):
@@ -1713,10 +1708,10 @@ def screen_problem(o: Order, p: dict) -> str:
     return ""
 
 
-UNDO = {"approve": "If you disagree: close this Order before work starts; once started, stop it with `sia stop` or abandon it with `sia abandon`.",
-        "decline": "If you disagree: reopen this Order, then `sia approve {n}`.",
-        "duplicate": "If you disagree: reopen this Order, then `sia approve {n}`.",
-        "person": "Please decide: to approve, `sia approve {n}`; if it is not to be done, close it."}
+UNDO = {"approve": "If you disagree: `sia order drop {n}`, also when work on it has started.",
+        "decline": "If you disagree: `sia order back {n}`, then `sia approve {n}`.",
+        "duplicate": "If you disagree: `sia order back {n}`, then `sia approve {n}`.",
+        "person": "Please decide: to approve, `sia approve {n}`; if it is not to be done, `sia order drop {n}`."}
 
 
 def verdict_comment(o: Order, verdict: str, of, why: str, p: dict | None, round_id: str) -> str:
@@ -1764,8 +1759,8 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
     if issue is None or issue["state"] != "open":
         return verdict, why or "It is already closed; the Kernel did not touch it", "skipped"
     rec = desk.items.get(n)
-    if o.item is None and (rec.get("approved") or rec.get("lock")):
-        return verdict, why or "Someone approved it while it was judged; the Kernel did not touch it", "skipped"
+    if rec.get("no") or o.item is None and (rec.get("approved") or rec.get("lock")):
+        return verdict, why or "Someone decided on it while it was judged; the Kernel did not touch it", "skipped"
     item = None
     if o.item is not None:
         item = next((i for i in _judgeable(k, dm.open_items() if dm is not None else []) if i["number"] == o.item), None)
@@ -1789,12 +1784,12 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
             _update(k, lambda st: (st.get("screened") or {}).pop(key, None))
             raise
     if verdict in ("decline", "duplicate"):
-        desks.close(desk, n, text, None)
+        desks.close(desk, n, text, None, not_planned=True)
         if item is not None:
             dm.reply(o.item, "reject", f"The keeper's verdict: {VERDICT_PLAIN[verdict]} (round {round_id}); see the comment on #{n}")
         if verdict == "duplicate":
             _comment(desk, of, f"{MARK}#{n} is the same matter as this one: the keeper judged it a duplicate and it is closed (round {round_id}). "
-                               f"If you disagree, reopen #{n}.")
+                               f"If you disagree: `sia order back {n}`.")
     else:
         _comment(desk, n, text)
     if verdict == "person" and item is None:  # picking's Orders already wait for a person in the inbox
@@ -1838,6 +1833,8 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
                       of=of, key=str(_item_key(k, o.item)) if o.item is not None else None)
             try:
                 verdict, why, outcome = settle_order(k, o, verdict, of, why, p, round_id)
+            except desks.TakenBack as e:
+                outcome, why = "skipped", str(e)
             except Exception as e:
                 outcome, why = "failed", f"The Kernel did not get it done ({e.__class__.__name__}: {brief(str(e), 200)})"
                 _carefully("escalating", escalate, k, f"The verdict on #{o.number} \"{o.title}\" was not carried out: {why}. Please decide.",

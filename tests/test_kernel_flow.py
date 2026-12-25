@@ -17,8 +17,11 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from kernel import gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, kernel_summary, picking
+from kernel import (desks, gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, kernel_summary,
+                    landing, picking)
+from kernel.supervisor import Kernel
 from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes, reviewer_says
 
@@ -601,6 +604,36 @@ class MergedButNotRecorded(Case):
         self.assertEqual((a["status"], a["phase"]), ("succeeded", "done"), a["reason"])
         self.assertEqual(self.current(), a["kernel_line"]["installed"])
         self.assertTrue(a["kernel_line"]["merged"])
+
+
+class TakenBack(Case):
+    """The person holds or drops the Order of an approved change (kernel/order_moves.py)."""
+
+    def approved(self) -> dict:
+        self.start({"tests/added/test_added.py": ADDED})
+        self.serve()
+        a = self.run_()
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", a["kernel_line"]["fingerprint"][:12]).returncode, 0)
+        return a
+
+    def test_a_merged_change_is_in_although_this_home_does_not_run_it_yet(self):
+        a = self.approved()
+        self.home.gh.merge_pr(a["kernel_line"]["pr"], a["kernel_line"]["head"], "title", "body")  # and its process was gone
+        f = self.home.kernel / "state" / "attempts" / "a-0001.json"
+        f.write_text(json.dumps({**a, "status": "stopped", "stop_kind": "crash"}, ensure_ascii=False))
+        r = self.home.sia("order", "drop", "1")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("the change of Run 1 is in already. `sia resume 1` finishes the Order", r.stdout)
+        self.assertEqual(self.home.gh.get_issue(1)["state"], "open")
+
+    def test_a_hold_after_the_checks_comes_before_the_merge(self):
+        self.approved()
+        k = Kernel(self.home.path)
+        with mock.patch.object(kernel_flow, "_remote_gate", lambda *_: desks.sia(k).items.hold(1)):
+            landing.drive(k, k.runs.get("a-0001"), *k.config.startable(k))
+        a = self.run_()
+        self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "person"), a["reason"])
+        self.assertEqual((self.home.gh.get_pr(a["kernel_line"]["pr"])["state"], self.current()), ("open", self.base))
 
 
 class DiedOnTheWayToApproval(Case):

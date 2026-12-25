@@ -67,7 +67,7 @@ from pathlib import Path
 from kernel import (agents, calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
                     projects, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
-from kernel.records import STATUS_PLAIN, brief, now
+from kernel.records import STATUS_PLAIN, brief, exactly_now, now
 
 KIND = gates.PICKING
 OP = "intake_orders"
@@ -886,6 +886,8 @@ def _op_intake(k, a: dict, op: dict):
             why = f"the Kernel judged by content that this Order involves: {', '.join(kinds)}; a person must approve it"
         elif not s.auto_approve:
             why = "auto-approval is not on in the Kernel config (picking.auto_approve)"
+        elif gates.person_pause(k):
+            why = "you paused new work (`sia pause`), so the Kernel approves nothing by itself"
         elif mentions:
             why = (f"it mentions the Kernel ({', '.join(f'`{brief(w, 60)}`' for w in mentions)}): "
                    "auto-approval does not weigh this evidence; the approver judges it")
@@ -909,7 +911,7 @@ def _op_intake(k, a: dict, op: dict):
             continue
         if dm.item(results[i]["key"]):  # it has an inbox, so the answer came between two tries
             continue
-        once(f"verdict:{i}", lambda: _apply_verdict(k, desk, a, results[i], ok, note))
+        once(f"verdict:{i}", lambda: _apply_verdict(k, desk, a, results[i], ok, note, exactly_now()))
         results[i].update(outcome="approved" if ok else "rejected", reason=note)
     p["qualified"] = sum(1 for r in results if r.get("issue"))
     return _settle(k, a, ok=True)
@@ -1120,6 +1122,14 @@ def settle_items(dm, n: int) -> list[int]:
     return [i["number"] for i in gone]
 
 
+def settled_text(gone: list[int]) -> str:
+    """What to tell about the items settle_items took out."""
+    if not gone:
+        return ""
+    return (f"\nInbox item{'s' if len(gone) > 1 else ''} {', '.join(map(str, gone))} asked about it and "
+            f"{'are' if len(gone) > 1 else 'is'} settled.")
+
+
 def approved_since(desk, n: int, moment: str) -> bool:
     """Order #n was approved at or after this moment (one of the records' times)."""
     at = (desk.items.get(n).get("lock") or {}).get("locked_at")
@@ -1148,8 +1158,8 @@ def edited(item: dict, issue: dict, note: str = "") -> bool:
     return seen is None or issue["body"] not in (seen, desks.with_note(seen, note))
 
 
-def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str, read: str | None = None) -> None:
-    """read: the fingerprint of the Order as the caller compared it with what the person was shown."""
+def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str, said: str, read: str | None = None) -> None:
+    """said: when it was answered. read: the fingerprint of the Order as the caller compared it with what the person was shown."""
     if ok:
         from kernel import keeper
         # Approved by the keeper (ADR-0026): locking checks it is still the copy the keeper screened, else ItemChanged.
@@ -1158,9 +1168,10 @@ def _apply_verdict(k, desk, a: dict, r: dict, ok: bool, note: str, read: str | N
         by_keeper = keeper.screened(k, r.get("key"))
         _approve(k, desk, a, r["issue"], "the keeper approved the Order proposed by picking" if by_keeper
                  else "the decision maker approved the Order proposed by picking",
-                 False, "" if by_keeper else note, expect=by_keeper, screened=read)
+                 False, "" if by_keeper else note, expect=by_keeper, screened=read, said=None if by_keeper else said)
     elif (desk.gh.get_issue(r["issue"]) or {"state": "closed"})["state"] != "closed":  # the keeper closed it itself when it declined
-        desks.close(desk, r["issue"], f"The decision maker did not approve this Order proposed by picking: {note}", a["id"])
+        desks.close(desk, r["issue"], f"The decision maker did not approve this Order proposed by picking: {note}", a["id"],
+                    not_planned=True)
 
 
 def catch_up(k, desk, dm) -> int:
@@ -1196,7 +1207,7 @@ def catch_up(k, desk, dm) -> int:
 
 def _by_hand(n: int, yes: bool) -> str:
     """How a person has their yes or no on Order #n done without the inbox."""
-    return f"`sia approve {n}` has it done." if yes else "To turn it down, close it on GitHub."
+    return f"`sia approve {n}` has it done." if yes else f"`sia order drop {n}` turns it down."
 
 
 def _draft_answered(k, desk, a: dict, r: dict, dm, closed: set[int]) -> bool:
@@ -1242,7 +1253,8 @@ def _draft_answered(k, desk, a: dict, r: dict, dm, closed: set[int]) -> bool:
                 raise desks.ItemChanged
             if failed:
                 desk.gh.remove_label(n, order_ops.FAILED_LABEL)  # as `sia approve` does: with it the Order is never dispatched
-            _apply_verdict(k, desk, a, r, ok, note, keeper.item_digest(issue) if ok and not by_keeper else None)
+            _apply_verdict(k, desk, a, r, ok, note, item["answered_at"],
+                           keeper.item_digest(issue) if ok and not by_keeper else None)
         except desks.ItemChanged as e:  # not locked or dispatched: the decision maker is asked again, with the current text
             k.record.event("order_changed_after_screening", a["id"], issue=n)
             r.update(key=f"{r['key']}:changed", reason=str(e) if by_keeper else
@@ -1256,9 +1268,11 @@ def _draft_answered(k, desk, a: dict, r: dict, dm, closed: set[int]) -> bool:
 
 def _moved_on(desk, n: int, issue: dict | None, item: dict, since: bool, by_keeper: bool) -> str:
     """What happened to Order #n that carrying this answer out would override; "" when nothing did."""
+    problem = order_ops.order_problem(desk, n, issue)
+    if item["approved"] and not desk.items.takes_yes(n, None if by_keeper else item["answered_at"]):
+        return problem or desks.taken_back(desk, n) + "."
     if since:
         return f"#{n} was approved itself meanwhile. {_by_hand(n, item['approved'])}"
-    problem = order_ops.order_problem(desk, n, issue)
     if problem and item["approved"]:
         return problem
     if issue is None or issue["state"] != "open" or by_keeper:  # the keeper's fingerprint covers the labels that matter to it
@@ -1282,8 +1296,8 @@ def _ask(k, a: dict, r: dict, issue: dict, dm) -> None:
 
 
 def _approve(k, desk, a: dict, n: int, why: str, auto: bool, note: str = "", expect: str | None = None,
-             screened: str | None = None) -> None:
-    order_ops.approve_and_lock(desk, n, why, a["id"], note=note, expect=expect, screened=screened)
+             screened: str | None = None, said: str | None = None) -> None:
+    order_ops.approve_and_lock(desk, n, why, a["id"], note=note, expect=expect, screened=screened, said=said)
     if auto:
         k.record.event("order_auto_approved", a["id"], issue=n)
         desk.gh.comment(n, "The Kernel auto-approved this Order proposed by picking, as configured (it involves none of: " + MUST_BE_A_PERSON + ").")

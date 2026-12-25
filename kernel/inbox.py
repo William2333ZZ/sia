@@ -310,7 +310,7 @@ def _past_screen_printed(past: list[dict], total: int) -> list[list[Line]]:
         return []
     lines = [Line(f"Orders the keeper approved past word screen hits (keeper.screen agent; {total} in all, the latest "
                   "10). It judged each hit below a mention, not a request. If one was a request, "
-                  + keeper.UNDO["approve"].removeprefix("If you disagree: "))]
+                  + keeper.UNDO["approve"].removeprefix("If you disagree: ").format(n="<number>"))]
     for e in past:
         lines += [Line(f"{e['order']} {e['title']} (round {e['round']}):"), *(Line(f"  {h['kind']}: {h['text']}") for h in e["hits"])]
     return [lines]
@@ -328,7 +328,7 @@ def matter(x: dict, here: Home = Home()) -> list[Line]:
                   [Line(f"{judge} did not decide this one. {_reason(why)}")]),
                 Line(f"If you accept (sia approve {n}): the Order's text is fixed as it is then, and SIA works on it when its turn comes."
                      + (f" {here.kernel_change}" if changes_kernel else "")),
-                Line("If you reject (close it on GitHub): nothing is built."),
+                Line(f"If you reject (sia order drop {n}): nothing is built."),
                 Line(f"The Order's text is not here. Read #{n} on GitHub before you decide.")]
     return [Line(f"Please look at this: {_said(_start(words))}"),
             Line("Why you are asked: " + (

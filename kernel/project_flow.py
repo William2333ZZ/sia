@@ -546,15 +546,20 @@ def _done(a: dict, text: str) -> landing.Done:
     return landing.Done(runs.Finished.succeeded((a.get("reason") or "Done").rstrip("。.") + ". " + text))
 
 
+def close_pr(k, a: dict, why: str) -> None:
+    """Close the pull request this Run opened and did not merge, if there is one."""
+    pr = a["project"].get("pr")
+    if pr and not a["project"].get("merged"):
+        try:
+            project_tree.channel(k, project_tree.project(a)).close_pr(pr, f"Not merged: {why.rstrip('.')}.")
+        except ConfigError as e:
+            k.record.event("project_pr_failed", a["id"], error=brief(str(e), 300))
+
+
 def _rejected(k, a: dict, why: str) -> str:
     """A refused candidate (landing.Rejected): its PR closed if it has one. Returns the Run's reason."""
     why = brief(why, 1500).rstrip("。.")
-    pr = (a.get("project") or {}).get("pr")
-    if pr and not a["project"].get("merged"):
-        try:
-            project_tree.channel(k, project_tree.project(a)).close_pr(pr, f"Not merged: {why}.")
-        except ConfigError as e:
-            k.record.event("project_pr_failed", a["id"], error=brief(str(e), 300))
+    close_pr(k, a, why)
     k.record.event("project_candidate_rejected", a["id"], project=a["project"]["name"], reason=brief(why, 500))
     return f"{why}. So nothing was delivered; the project repo {a['project'].get('repo', '')} stays as it is."
 
@@ -567,5 +572,11 @@ def _parked(k, a: dict, ending: runs.Paused) -> None:
         k.clear_stop()  # the stop is handled (in parallel the dispatching process clears it; not touched here)
 
 
-LINE = landing.Line(kind=projects.KIND, prepare=prepare, advance=advance, rejected=_rejected, claims=claims,
+def _landed(k, a: dict) -> bool:
+    p = a["project"]
+    return bool(p.get("merged") or p.get("pr") and
+                (project_tree.channel(k, project_tree.project(a)).get_pr(p["pr"]) or {}).get("state") == "merged")
+
+
+LINE = landing.Line(kind=projects.KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims,
                     interrupted=_interrupted, parked=_parked, around=_around)

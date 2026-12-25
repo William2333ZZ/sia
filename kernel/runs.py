@@ -218,6 +218,11 @@ def unfinished(a: dict) -> bool:
     return not (a["status"] == "succeeded" and a.get("phase", "done") == "done")
 
 
+def in_work(a: dict) -> bool:
+    """A process is on this Run now, or should be: running, or landing."""
+    return unfinished(a) and not is_pending(a)
+
+
 class RunStore:
     def __init__(self, k, interrupted: Callable[[dict], Paused | None], ended: Callable[..., None]) -> None:
         self.k = k

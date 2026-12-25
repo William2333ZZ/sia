@@ -98,7 +98,7 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 1. 第一行告诉这个终端里的 `sia`，SIA 自己的文件夹在哪里。
 2. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。agent 能看到的只有这段文字和项目本身。
-3. `sia approve` 批准它。在这之前什么都不会运行。
+3. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
 4. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果。
 5. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
 
@@ -112,7 +112,7 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 - SIA 的网页只认 `sia open` 打印出来的链接。每次启动链接都会换新的，SIA 不会把它交给任何 agent。
 - 在 GitHub 上，SIA 开完 pull request 就停。只有你设置了 [`merge_projects`](docs/operator-guide.md#config)，它才会自己合并。
 - 下面这些都默认关闭，要你在那个文件里打开：让 SIA 自己找活干，启用能替你做决定的 keeper 和 triage 两个 agent，以及让 SIA 修改 Kernel 本身。
-- `sia stop` 会停下所有 Run，做到一半的活都留着。
+- `sia stop` 会停下所有 Run，做到一半的活都留着。`sia order hold` 只对一条 Order 这样做；`sia pause` 之后，SIA 做完手上的活，不再开始新的。
 
 ## 该用 SIA、LoopForge，还是直接用编程 agent？
 
@@ -132,7 +132,7 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 | 你的测试 | 三条自带的编程工作流里[由 agent 运行][lf-steps]。你可以加上不靠 agent 的[脚本步骤][lf-script]或[命令检查][lf-check] | 交付之前由 Kernel 运行 |
 | 谁来推送代码 | agent。[在聊天里][lf-chat]，[默认][lf-ask]要你同意之后才推。在三条自带的编程工作流里，[要有人验收之后][lf-steps]才推 | Kernel。agent 没有 GitHub 登录凭证 |
 | 你的审批 | 工作流的[任何一步][lf-gate] | 开工之前，以及 GitHub 上的 pull request |
-| 干活途中 | [可以插话纠正、暂停、接手，或者从任意一步重跑][lf-steer] | 可以回答 agent 的问题，或者停下所有 Run，以后再继续。不能中途纠正，也不能从某一步重跑 |
+| 干活途中 | [可以插话纠正、暂停、接手，或者从任意一步重跑][lf-steer] | 可以回答 agent 的问题，停下一个或所有 Run、以后再继续，或者放弃这条 Order。不能中途纠正，也不能从某一步重跑 |
 | 按时间表运行 | [定时任务][lf-schedule] | 没有 |
 | 沙箱 | [Docker 容器][lf-sandbox]，或者[你自己机器上][lf-native]操作系统的沙箱 | 操作系统自带的沙箱 |
 | 使用的人 | [一个团队][lf-team]，有账号、项目和成员 | 一个人，一台电脑 |
