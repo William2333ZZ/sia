@@ -462,7 +462,7 @@ class Pool:
             if login_ok:
                 self.login_told = False
             if restored:
-                dm.report("The agents' login works again. SIA dispatches again, and work that stopped for the login carries on by itself.")
+                dm.report("The login works again. SIA dispatches again, and work that stopped for the login carries on by itself.")
             can_spawn = login_ok
             if login_ok:  # Runs that stopped for the login: carry on once it works (the same Run, the same session)
                 for a in k.runs.current():

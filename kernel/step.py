@@ -23,7 +23,7 @@ from decimal import Decimal
 
 from kernel import (agents, calls, decision, desks, gates, limits, login_check, ops, plan_usage,
                     review_copy, runs, supply, workflow_host)
-from kernel.records import OUTCOME_PLAIN, ROLE_PLAIN, brief, duration
+from kernel.records import OUTCOME_PLAIN, brief, duration, station as station_of
 
 Ending = runs.Paused | runs.Finished
 
@@ -33,7 +33,7 @@ ENDED_BY_LINE = "ended_by_line"
 
 SAID_MAX = 300  # characters of what a failed call said in a Run's reason, when the Kernel knows the cause
 MONEY_REASON = ("This Run reached its cost limit (a backstop: Kernel config per_attempt_usd, at public prices; you do not pay "
-                "by it). The Kernel stopped all agents and kept the workspace. To carry on, raise per_attempt_usd, then run `sia resume`.")
+                "by it). The Kernel stopped the work and kept the workspace. To carry on, raise per_attempt_usd, then run `sia resume`.")
 
 
 def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
@@ -80,7 +80,7 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
         ending, result, seconds, inst_dir = calls.call_agent(k, a, team, nxt["role"], nxt["prompt"], budget, cfg,
                                                              time_left, resume, station)
         program = record_call(k, a, nxt, budget, ending, result, seconds, inst_dir)
-        end = ending_after_call(k, a, cfg, nxt["role"], program, ending, result, money_left)
+        end = ending_after_call(k, a, cfg, station_of(a, nxt), program, ending, result, money_left)
         if end is not None:
             break
     a["active_seconds"] = active()
@@ -175,7 +175,7 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
         result, resume["session"] if resume else None)
     cost = charge.cost_usd
     program = (a.get("programs") or {}).get(role, "")
-    calls.spend(a, cost, {"role": role, "program": program, "outcome": ending, "cost_usd": str(cost),
+    calls.spend(a, cost, {"role": role, **station, "program": program, "outcome": ending, "cost_usd": str(cost),
                           **({"usage": result.usage} if result.usage else {}),
                           **({"tokens": result.tokens} if result.tokens else {}),
                           **({"quota": result.quota} if result.quota else {}), **result.reads(),
@@ -208,7 +208,7 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
     return program
 
 
-def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: str, ending: str, result,
+def ending_after_call(k, a: dict, cfg: limits.KernelConfig, station: str, program: str, ending: str, result,
                       money_left) -> Ending | None:
     """How the segment ends after this call, or None to go on to the next step."""
     if ending == "stopped":
@@ -216,17 +216,18 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, role: str, program: 
     if ending == "time_limit":
         return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
     if result.stop is not None:
-        return supplier_pause(k, a, _role(role), program, result)
+        return supplier_pause(k, a, station, program, result)
     if money_left() < 0:
         return runs.Paused.limit_reached(MONEY_REASON)
+    who = supply.program(program).plain if program else "The program"  # an old Run's record names none
     if ending == "timeout":
-        return runs.Finished.failed(f"{OUTCOME_PLAIN['timeout']}: a call of the {_who(role, program)} ran past the single-call timeout "
+        return runs.Finished.failed(f"{OUTCOME_PLAIN['timeout']}: {who} ran past the single-call timeout at the {station} station "
                                     f"({duration(cfg.call_timeout_seconds)}) without ending, so it counts as failed. This Run's "
                                     "process log shows what it was doing; if the work was too much for one call, split the Order "
                                     "into smaller ones.")
     if ending == "error":
         said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
-        return runs.Finished.failed(f"The {_who(role, program)} reported an error, so this Run ends as failed. {said}")
+        return runs.Finished.failed(f"{who} reported an error at the {station} station, so this Run ends as failed. {said}")
     return None
 
 
@@ -238,9 +239,9 @@ def goes_on(k, when: str, by_itself: str = "") -> str:
     return f"The running SIA carries on by itself {by_itself or when}; if SIA is not running, use `sia resume`."
 
 
-def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
-    """How a Run pauses when something other than the work stopped the call (result.stop), never failing it. who: the
-    caller's role, as a person reads it."""
+def supplier_pause(k, a: dict, station: str, program: str, result) -> runs.Paused:
+    """How a Run pauses when something other than the work stopped the call (result.stop), never failing it. station: where
+    it worked, as a person reads it."""
     if isinstance(result.stop, agents.Cap):
         # This call's or this Run's token cap (ADR-0030): waiting does not help and it must not hold back other Runs, so it is not a used-up plan.
         return runs.Paused.limit_reached(f"{result.output} The Kernel stopped and kept the workspace. To carry on, "
@@ -251,26 +252,26 @@ def supplier_pause(k, a: dict, who: str, program: str, result) -> runs.Paused:
         # new work goes to the other program meanwhile.
         return runs.Paused.for_plan(
             supply.program(program).family, until,
-            f"The plan usage of {supply.program(program).plain}, used by the {who}, is used up (it said: {brief(result.output, 120)}). "
+            f"The plan usage of {supply.program(program).plain}, which works at the {station} station, is used up (it said: {brief(result.output, 120)}). "
             "This work did not go wrong: the Kernel stopped to wait for the reset "
             f"(at about {plan_usage.when(until).strip()}), keeping the workspace and the approval. "
             f"{goes_on(k, 'at that time')} Meanwhile it gets no new work; the other program goes on.")
     if isinstance(result.stop, agents.Unavailable):
         return runs.Paused.for_model(
-            f"The model service of {supply.program(program).plain}, used by the {who}, was not available. "
+            f"The model service of {supply.program(program).plain}, which works at the {station} station, was not available. "
             f"{brief(result.output, SAID_MAX)} This work did not go wrong: the Kernel stopped and kept the workspace and "
             f"the approval. {goes_on(k, 'once the service is back', 'a limited number of times')} {result.fix}")
     if isinstance(result.stop, agents.Gone):
         gone = result.stop
         return runs.Paused.for_gone_model(
-            f"The model {gone.model} of {supply.program(program).plain}, used by the {who}, is not there. {result.output}. "
+            f"The model {gone.model} of {supply.program(program).plain}, which works at the {station} station, is not there. {result.output}. "
             "The service itself answered, so this is no outage and waiting does not help. This work did not go wrong: the "
             f"Kernel stopped and kept the workspace and the approval. {gone.fix}. "
             f"{goes_on(k, 'once that is changed')} If the endpoint offers this model again, run `sia resume {a['number']}`.",
             dataclasses.asdict(gone))
     # A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused.
     return runs.Paused.for_login(
-        f"The login of {supply.program(program).plain}, used by the {who}, has a problem (it said: {brief(result.output, 160)}). "
+        f"The login of {supply.program(program).plain}, which works at the {station} station, has a problem (it said: {brief(result.output, 160)}). "
         "This work did not go wrong: the Kernel treated it as stopped and kept the workspace and the approval. "
         f"{login_check.what_to_do(k, program)} "
         f"{goes_on(k, 'once the login is fixed')}")
@@ -300,7 +301,7 @@ def hold(k, a: dict, program: str, result) -> float | None:
 
 def time_reason(lim: limits.Limits) -> str:
     """Why a Run stopped at its time limit (per_attempt_seconds), in plain language."""
-    return (f"This Run reached its time limit ({duration(float(lim.per_attempt_seconds))}). The Kernel stopped all agents "
+    return (f"This Run reached its time limit ({duration(float(lim.per_attempt_seconds))}). The Kernel stopped the work "
             "and kept the workspace.")
 
 
@@ -321,12 +322,3 @@ def _reserve(k, a: dict, money_left) -> Decimal:
     a["reserved_usd"] = str(max(budget, Decimal("0")))
     k.runs.save(a)
     return budget
-
-
-def _role(role: str) -> str:
-    return ROLE_PLAIN.get(role, role)
-
-
-def _who(role: str, program: str) -> str:
-    """The role and the program that did it, as a person reads them. An old Run's record names no program."""
-    return f"{_role(role)} ({supply.program(program).plain})" if program else _role(role)

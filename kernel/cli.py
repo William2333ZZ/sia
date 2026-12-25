@@ -185,10 +185,10 @@ def _main(argv: list[str]) -> int:
     sub.add_parser("service", help="the always-on service (ADR-0031): install has the system's service manager start and watch serve, "
                                    "uninstall removes it, status shows how it is now").add_argument(
         "action", choices=("install", "uninstall", "status"))
-    sub.add_parser("triage", help="how often the triage agent has agreed with you so far, and the list of disagreements")
+    sub.add_parser("triage", help="how often SIA's first opinion has agreed with your decision so far, and where it did not")
     sp = sub.add_parser("project", help="register outside projects (ADR-0025): add registers one, list lists them, "
                                           "queue <name> own puts its Orders in its own repository (ADR-0027), "
-                                          "goal <name> \"goal\" writes what it should become, for the triage agent to read, "
+                                          "goal <name> \"goal\" writes what it should become, for SIA to go by when it judges the Orders, "
                                           "line <name> <Line> sends its Orders through this installed Line (no Line goes back to the home default), "
                                           "folder <name> <directory> says which one is your own checkout of it, so that SIA's page lists "
                                           "your git worktrees (no directory forgets it), "
@@ -237,8 +237,8 @@ def _main(argv: list[str]) -> int:
     st.add_argument("number", type=int, help="the triage record number (triage N in sia triage)")
     st.add_argument("verdict", choices=("agree", "disagree"), help="record it as agree / disagree")
     st.add_argument("text", nargs="?", default="", help="why you correct it")
-    so = sub.add_parser("overrule", help="overrule an item the triage agent decided by itself")
-    so.add_argument("number", type=_overruled, help="the triage agent's number (in the list at the end of sia inbox); "
+    so = sub.add_parser("overrule", help="overrule what SIA decided by itself")
+    so.add_argument("number", type=_overruled, help="its number in the list at the end of sia inbox; "
                                                        "for a project's Order you may write my-app#3")
     so.add_argument("text", nargs="?", default="", help="why you overrule it")
     for command, program in supply.LOGINS.items():

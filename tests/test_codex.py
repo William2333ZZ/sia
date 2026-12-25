@@ -75,8 +75,8 @@ class CrossPairs(Case):
         self.assertFalse(any(p.startswith("/mattpocock-skills:") for p in prompts))
         self.assertFalse(self.calls_by_role("reviewer")[0]["prompt"].startswith(agents.CODEX_PREAMBLE))
         text = self.home.sia("status", "--all").stdout
-        self.assertIn("implementer (fake Codex)", text)
-        self.assertIn("reviewer (fake Claude)", text)
+        self.assertIn("Implement (fake Codex)", text)
+        self.assertIn("Review (fake Claude)", text)
         self.assertIn("Usage (by plan, per program)", text)
         self.assertIn("  - Codex: ", text)
         self.assertIn("cache read 200", text)  # Codex's cache reads are recorded on their own (#38)

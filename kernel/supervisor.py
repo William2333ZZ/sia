@@ -90,7 +90,7 @@ class Kernel:
         if killed:
             self.record.event("survivors_killed", a["id"], killed=killed, left=left)
         if left:
-            a["survivors_left"] = f"{left} processes left by an agent cannot be ended and may still change the work copy, so this Run ends as failed."
+            a["survivors_left"] = f"{left} processes that a program left behind cannot be ended and may still change the work copy, so this Run ends as failed."
 
     @property
     def keychain(self) -> bool:
@@ -197,8 +197,9 @@ class Kernel:
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
         if not hasattr(dm, "stats_text"):
-            return runs.EXIT_OK, ("The triage agent is off now (decision_maker.triage is \"off\" in the Kernel config). "
-                             "Set \"shadow\" for advice only, or \"on\" for its decisions to take effect directly.")
+            return runs.EXIT_OK, ("SIA gives no first opinion now (decision_maker.triage is \"off\" in the Kernel config). With "
+                                  "\"shadow\" it says what it would decide and you decide. With \"on\" it decides by "
+                                  "itself, except what always goes to you.")
         return runs.EXIT_OK, dm.stats_text()
 
     def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str) -> tuple[int, str]:
@@ -284,7 +285,7 @@ class Kernel:
         try:
             dm = workflow_host.decision_maker(self)
             if not hasattr(dm, "correct"):
-                raise runs.Refused("The triage agent is off now, so there is no comparison to correct.")
+                raise runs.Refused("SIA gives no first opinion now (decision_maker.triage is off), so there is no comparison to correct.")
             if not text:
                 raise runs.Refused("Not corrected: write a reason.")
             dm.correct(number, agree, text)
@@ -303,23 +304,23 @@ class Kernel:
         try:
             dm = workflow_host.decision_maker(self)
             if not hasattr(dm, "record_for"):
-                raise runs.Refused("The triage agent is off now, so there is nothing to overrule.")
+                raise runs.Refused("SIA decides nothing by itself now (decision_maker.triage is off), so there is nothing to overrule.")
             if not text:
                 raise runs.Refused("Not overruled: write a reason (it becomes a comment on the Order).")
             if isinstance(number, str):
                 mine = [r for r in dm.records() if r.get("ref") == number
                         and (r.get("final") or {}).get("by") == "triage" and not r.get("overruled")]
                 if not mine:
-                    raise runs.Refused(f"{number} has no decision the triage agent made directly and that is not "
-                                       "overruled yet (see the list at the end of `sia inbox`).")
+                    raise runs.Refused(f"SIA decided nothing on {number} by itself that is not overruled yet (see the "
+                                       "list at the end of `sia inbox`).")
                 number = mine[-1]["number"]
             rec = next((r for r in dm.records() if r["number"] == number), None)
             if rec is None or (rec.get("final") or {}).get("by") != "triage":
-                raise runs.Refused(f"There is no item {number} the triage agent decided directly (see the list at the end of `sia inbox`).")
+                raise runs.Refused(f"SIA decided no item {number} by itself (see the list at the end of `sia inbox`).")
             if rec.get("overruled"):
                 raise runs.Refused(f"Item {number} has already been overruled.")
             if rec["kind"] != "approval" or not triage.issue_text(rec):
-                raise runs.Refused(f"Item {number} is an answer to a question and was already given to the instance, so it "
+                raise runs.Refused(f"Item {number} is an answer to a question, and the Run already works with it, so it "
                               "cannot be overruled. To change direction, add a request on that Order.")
             # A project's Order: take the repository from when triage decided it (as desks.of_run does), so a
             # registration changed to point elsewhere cannot touch the wrong Order.

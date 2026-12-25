@@ -118,7 +118,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
-| `keeper report`, `triage` | What the keeper and triage agents did |
+| `keeper report`, `triage` | What the keeper did, and how often SIA's first opinion agreed with your decision |
 | `service install`, `uninstall`, `status` | Keep `serve` running under launchd or systemd |
 | `doctor`, `init`, `publish` | Check the machine, make a home, send pending GitHub writes |
 | `cursor-login`, `claude-login`, `mcode-login` | Say which model Cursor works with, store SIA's Claude login, sign in to SIA's MiniMax Code data directory |
@@ -160,15 +160,15 @@ It is one object with four lists, each made from the Kernel's records. In a fiel
 quote marks (“ ”); only `triage` holds nothing else and has none.
 
 - `items` wait for you: `number` (0 for a damaged record without one that can be used), `kind`
-  (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`, `text`, and `triage`, the triage agent's
-  suggestion. For an approval, `about` is the title and `text` is all below it. For a question, `text` starts with the
+  (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`, `text`, and `triage`, SIA's
+  first opinion. For an approval, `about` is the title and `text` is all below it. For a question, `text` starts with the
   title, and `about` is the Order or the request its Run works on, or empty.
   - `approval` says what a yes approves: `order`, `follow_up`, `split`, `spec`, `change`, `already_done` or `other`; null
     for a question.
   - `damaged` is true for a record that could not be read. It can still have its number. Offer no answer for it.
   - `marked` is true: each line of an agent's in `text` starts with "│ ". Without it, as from an older Kernel, "│ " in
     a text means nothing, because an agent can write it too.
-- `decided`: what the triage agent decided itself, the latest 10.
+- `decided`: what SIA decided by itself, the latest 10.
 - `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
 
@@ -246,7 +246,7 @@ These work on GitHub and in the local queue, while `sia serve` runs and while it
   from before this command does not know it: after `sia switch-kernel --back` to one, approved Orders start.
 
 Your later word counts. Once you hold, drop or bring back an Order, a yes that you gave in the inbox before that starts
-nothing, and neither does one of the keeper or of the triage agent. That lasts until you say yes again, also when the
+nothing, and neither does one that SIA gave by itself. That lasts until you say yes again, also when the
 Order is closed and somebody opens it again on GitHub.
 
 If GitHub does not answer, SIA still keeps its hands off the Order. It says what is not done yet, and the same command
@@ -283,9 +283,9 @@ With `parallel_attempts` 1, `sia serve` ends when you stop its Run. While you ho
 |---|---|
 | `kernel/config.json` | The Kernel config. Only you write it |
 | `kernel/records/events.jsonl` | Every event of every Run, append only; `summary.md` beside it in plain words |
-| `kernel/runs/<Run>/` | Each agent call's full log |
-| `work/<Run>/` | The Run's workspace: the implementer's and reviewer's folders |
-| `run/<Run>/` | The state folders of its agent sessions and checks. A paused Run keeps all of it; when the Run ends, the agent's conversation stays and the rest (program copies, caches, temp files) is deleted |
+| `kernel/runs/<Run>/` | The full log of each call of a program |
+| `work/<Run>/` | The Run's workspace: one folder for the change and one for its review |
+| `run/<Run>/` | The state folders of its sessions and checks. A paused Run keeps all of it; when the Run ends, the conversations stay and the rest (program copies, caches, temp files) is deleted |
 | `kernel/state/projects/<name>/local.git` | A local project's repository, where merged results land |
 
 ## Config
@@ -304,7 +304,7 @@ the modules it names.
 | `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops. Until you merge it, the project's next Order starts without it, so two Orders that change the same file conflict. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, never in your folder |
 | `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
 | `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `cursor`, `gh` |
-| `call_timeout_seconds` | 1800 | One agent call |
+| `call_timeout_seconds` | 1800 | One call of a program |
 | `checks_timeout_seconds` | 600 | The check command |
 | `plan_limits` | 80 calls | `{"<program>": {"per_attempt_calls": N}}` |
 | `mcode` | none | Required when a seat uses `mcode`: `node`, `cli`, `data_dir`, `model`, and `max_steps` (60); see below |
@@ -313,15 +313,15 @@ the modules it names.
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
-| `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper agent, SIA changing its own Kernel |
-| `decision_maker.triage` | off | The triage agent |
+| `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel |
+| `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it |
 
 ## Let SIA pick its own work
 
 It is off in a new home. To turn it on, set `"picking": {"enabled": true}` and `"parallel_attempts": 2` in the Kernel
 config, then restart `sia serve`. With one seat SIA never picks.
 
-- When the queue is empty, one agent writes at most 3 drafts of Orders for SIA's own part. SIA's own checks and the
+- When the queue is empty, SIA picks: AI writes at most 3 drafts of Orders for SIA's own part. SIA's own checks and the
   Kernel judge each one. A draft that passes waits in `sia inbox`, and nothing runs until you accept it.
 - A new home works toward its own page, `docs/goal.md` in SIA's own part. In short: fix what this home's records
   show went wrong. To give SIA a goal of yours, open an Order that says what that page should say.

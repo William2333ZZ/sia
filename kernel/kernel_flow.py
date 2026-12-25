@@ -740,7 +740,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
                 return stop(ending)
             if result is not None and result.stop is not None:
                 # the reviewer's plan, login or model service, not the candidate: wait, review it later
-                return park(step.supplier_pause(k, a, "core reviewer", name, result))
+                return park(step.supplier_pause(k, a, "Core review", name, result))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
                            outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,
