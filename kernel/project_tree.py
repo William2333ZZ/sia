@@ -205,13 +205,13 @@ def remote_refs(url: str, auth: tuple[str, ...] = (), repo: Path | None = None) 
 
 def seed_branch(k, p: Project, src: Path, commit: str) -> None:
     """A local queue's project that starts from a directory on this machine: its commit becomes p's branch in the
-    Kernel's local repo, with the history that the directory has. From a partial clone it is that commit alone, since files of
-    older ones may be missing there. Only while that branch is not there (ConfigError otherwise): nothing is overwritten."""
+    Kernel's local repo, with the history that the directory has, or that commit alone when files of older ones are missing
+    there. Only while that branch is not there (ConfigError otherwise): nothing is overwritten."""
     gh = channel(k, p)
     gh.must_be_private()
     repo = Path(gh.git_remote()[0])
     # Without --update-shallow git only warns: it takes a shallow clone's commit but not the note that its history ends there
-    git(repo, "fetch", "-q", "--no-tags", "--update-shallow", *(["--depth=1"] if partial(src) else []), str(src), commit)
+    git(repo, "fetch", "-q", "--no-tags", "--update-shallow", *(["--depth=1"] if lacks(src, commit) else []), str(src), commit)
     git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
     git(repo, "config", SOURCE, str(src))
 
@@ -233,18 +233,15 @@ def git_dir(folder: Path) -> Path:
     return folder / ".git" if (folder / ".git").exists() else folder
 
 
-def partial(folder: Path) -> bool:
-    """Whether a person's folder is a partial clone (`git clone --filter`), which may lack files of its commits."""
-    return git(git_dir(folder), "config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$",
-               ok=(0, 1))[0] == 0
-
-
-def lacks_files(folder: Path, commit: str) -> bool:
-    """Whether a person's folder is a partial clone that lacks files of this commit, too, as after `git clone --sparse`."""
-    if not partial(folder):
+def lacks(folder: Path, commit: str, *walk: str) -> bool:
+    """Whether a person's folder lacks files of this commit or of one before it, as a partial clone can (`git clone --filter`);
+    with "--no-walk", of this commit alone, as after `git clone --sparse`. Only in a clone set up as partial does git go
+    through the whole history for the answer."""
+    own = git_dir(folder)
+    if git(own, "config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$", ok=(0, 1))[0]:
         return False
-    with _objects_of(git_dir(folder)) as objects:
-        return git(objects, "rev-list", "--quiet", "--objects", "--no-walk", commit, ok=(0, 128))[0] != 0
+    with _objects_of(own, ends=_ends(own)) as objects:
+        return git(objects, "rev-list", "--quiet", "--objects", *walk, commit, ok=(0, 128))[0] != 0
 
 
 def agents_folder(k, folder: Path) -> str:
@@ -348,10 +345,9 @@ def history(k, p: Project, src: Path, head: str, tip: str) -> str:
     """How the directory src (HEAD at head) and p's branch in the Kernel's local repo (at tip) are related, as far as the
     two repositories know: "one" when one commit comes from the other; "parted" when both only start from the same ones,
     as one project does whose two copies went on, and two projects made from one template; "" when they share none."""
-    copy = local_copy(k, p.name)
-    with _objects_of(git_dir(src), copy) as both:  # neither repository need have the other's commit
-        if ends := _ends(git_dir(src)) + ("" if has_older(k, p, src) else _ends(copy)):
-            (both / "shallow").write_text(ends)
+    own, copy = git_dir(src), local_copy(k, p.name)
+    ends = _ends(own) + ("" if has_older(k, p, src) else _ends(copy))
+    with _objects_of(own, copy, ends=ends) as both:  # neither repository need have the other's commit
         for said, ask in (("one", ("--is-ancestor", tip, head)), ("one", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
             if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
                 return said
@@ -368,6 +364,16 @@ def has_older(k, p: Project, src: Path) -> bool:
         return git(objects, "rev-list", "--quiet", "--no-walk", *(f"{commit}^@" for commit in ends), ok=(0, 128))[0] == 0
 
 
+def brings_older(k, p: Project, src: Path, head: str, tip: str) -> bool:
+    """Whether head, in the directory src, brings commits from before SIA's copy of p (at tip) starts. That copy takes no push
+    of these: it has to fetch all the older ones. Back from new commits git comes to SIA's own; from older ones, to a first one."""
+    own, copy = git_dir(src), local_copy(k, p.name)
+    if not (ends := _ends(copy)):
+        return False
+    with _objects_of(own, copy, ends=_ends(own) + ends) as both:
+        return git(both, "rev-list", "--max-parents=0", "--max-count=1", head, f"^{tip}") != ""
+
+
 def _ends(repo: Path) -> str:
     """The oldest commits of a shallow repository, one on each line; "" for one that has its whole history."""
     shallow = Path(git(repo, "rev-parse", "--git-path", "shallow").removesuffix("\n"))
@@ -375,14 +381,16 @@ def _ends(repo: Path) -> str:
 
 
 @contextlib.contextmanager
-def _objects_of(*repos: Path):
-    """An empty repository that reads the objects of these. A person's own is not asked about what it may lack: a partial clone
-    would fetch it."""
+def _objects_of(*repos: Path, ends: str = ""):
+    """An empty repository that reads the objects of these, and nothing before the commits in ends. A person's own is not asked
+    about what it may lack: a partial clone would fetch it."""
     with tempfile.TemporaryDirectory(prefix="sia-objects-") as tmp:
         repo = Path(tmp)
         git(repo, "init", "-q", "--bare")
         (repo / "objects" / "info" / "alternates").write_text(
             "".join(git(x, "rev-parse", "--git-path", "objects") for x in repos))
+        if ends:
+            (repo / "shallow").write_text(ends)
         yield repo
 
 
