@@ -6,8 +6,8 @@
 It first refuses a commit whose seed is not the newest version of SIA's own part, or not whole (`bin/seed check`), so no
 release gives a new home an old one unless you name that version.
 
-In a throwaway folder with an empty HOME, it runs the shell blocks of FOLLOWED, line by line in one bash: clone this
-repository, `sia demo`, `sia start` on a scratch git repository in ~/code/my-app, with a person's answers typed in a
+In a throwaway folder with an empty HOME, it runs the shell blocks of FOLLOWED, line by line in one bash: install SIA,
+`sia demo`, `sia start` on a scratch git repository in ~/code/my-app, with a person's answers typed in a
 terminal, and the commands that `sia start` prints for the first Order: add it, approve it, serve it to a finished Run,
 pull the result. Then it upgrades to a second release and goes back, and sets up the home again by hand. It changes only
 what deviations() lists, and says so in the transcript. Needs Python 3.10+, git, bash, openssl and a C compiler (cc), and
@@ -35,7 +35,7 @@ from tests import model_service  # noqa: E402
 
 FOLLOWED = (("README.md", ("Try it", "Use it on your project")), ("docs/operator-guide.md", ("Upgrade",)),
             ("docs/operator-guide.md", ("Set up by hand",)))
-URL = "https://github.com/William2333ZZ/sia.git"
+URL = "https://codeload.github.com/William2333ZZ/sia/tar.gz/master"
 FAKE_AGENT = {**demo.AGENT, "adapter": "fake"}  # it stands in for the program that a new home names
 # The agent program while SIA is set up: tests/model_service.py's, which works with the made-up model service there. In C,
 # because the sandbox opens an installed program only when it is native.
@@ -61,15 +61,18 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
              ("The API key, or", model_service.KEY), ("tokens a Run may use", "20"), ("tokens a day", "100")]
     answers = [("Where?", ""), ("Minutes", "60"), *model, ("Which command", "python3 -m unittest"), ("Connect it?", "y")]
     return [
-        (re.compile(re.escape(URL)), lambda run: run.replace(URL, (t / "sia.git").as_uri()),
-         f"the clone comes from a copy of this repository with v{old} tagged, not from GitHub"),
-        (re.compile(r"^bin/sia demo$"), lambda run: f"{run} --yes", "nobody is here to approve the demo's Order"),
-        (re.compile(r"^bin/sia start "),
+        (re.compile(re.escape(URL)),
+         lambda run: "\n".join((f"{me('--archive', t, old, new)}", run.replace(URL, (t / "sia.tar.gz").as_uri()),
+                                'export PATH="$HOME/.local/bin:$PATH"')),
+         f"the archive comes from a copy of this repository, not from GitHub: v{old} the first time, then the next "
+         f"release, v{new}. The export stands for a new terminal, which the installer sets up"),
+        (re.compile(r"^sia demo$"), lambda run: f"{run} --yes", "nobody is here to approve the demo's Order"),
+        (re.compile(r"^sia start "),
          lambda run: "\n".join((f"{typed(answers, run)} | tee {t / 'start.txt'}",
                                 f"{me('--printed', t, old, new)} > {t / 'order.sh'}", f". {t / 'order.sh'}")),
          "the answers are typed in a terminal. The agent program and its model are stand-ins: no plan usage. Then the script "
          "runs the commands it printed, but for `sia open`, which keeps a page open"),
-        (re.compile(r"^sia cursor-login$"), lambda run: typed(model, run.replace("sia", "bin/sia", 1)),
+        (re.compile(r"^sia cursor-login$"), lambda run: typed(model, run),
          "the answers are typed in a terminal, for the same stand-ins"),
         (re.compile(r"^sia init "), lambda run: f'rm -rf "$SIA_HOME"\n{run}',
          "the home that `sia start` made is deleted first, to set up again by hand"),
@@ -81,9 +84,7 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
         (re.compile(r"^git -C \S+ pull "),
          lambda run: f"{run}\ntest \"$(cd ~/code/my-app && python3 app.py --version)\" = 1.0",
          "then the change must be in ~/code/my-app"),
-        (re.compile(r"^git fetch --tags$"), lambda run: f"{me('--cut', t, old, new)}\n{run}",
-         f"first the next release, v{new}, is cut in the copy of the repository"),
-        (re.compile(r"<tag>"), lambda run: f"{run.replace('<tag>', f'v{new}')}\nWANT={new}", f"<tag> is v{new}"),
+        (re.compile(r"^sia switch-kernel$"), lambda run: f"{run}\nWANT={new}", f"then SIA {new} is expected"),
         (re.compile(r"^sia switch-kernel --back$"), lambda run: f"{run}\nWANT={old}", f"then SIA {old} is expected"),
         (re.compile(r"^sia --version$"),
          lambda run: f"{run}\nsia --version | grep \"^SIA $WANT (Kernel \" >/dev/null",
@@ -171,8 +172,16 @@ def prepare(t: Path, ref: str, old: str) -> Path:
     git("clone", "-q", "--bare", "--no-tags", str(REPO), str(t / "sia.git"))
     git("-C", str(t / "sia.git"), "fetch", "-q", str(REPO), ref)
     git("-C", str(t / "sia.git"), "tag", "-f", f"v{old}", "FETCH_HEAD")
-    git("-C", str(t / "sia.git"), "update-ref", "--no-deref", "HEAD", "FETCH_HEAD")  # what a plain clone checks out
     return home
+
+
+def archive(t: Path, old: str, new: str) -> None:
+    """What GitHub gives for the copy: v<old> the first time, and after that the next release, cut then."""
+    first = not (t / "sia.tar.gz").exists()
+    if not first:
+        cut(t, old, new)
+    git("-C", str(t / "sia.git"), "archive", "--format=tar.gz", "--prefix=sia-master/", "-o", str(t / "sia.tar.gz"),
+        f"v{old if first else new}")
 
 
 def cut(t: Path, old: str, new: str) -> None:
@@ -196,7 +205,7 @@ def main() -> int:
     seed.add_argument("--old-seed", action="store_true", help="skip the seed's check: a trial, not a release")
     p.add_argument("--fake-agent", help=argparse.SUPPRESS)
     p.add_argument("--write", help=argparse.SUPPRESS)
-    p.add_argument("--cut", nargs=3, help=argparse.SUPPRESS)
+    p.add_argument("--archive", nargs=3, help=argparse.SUPPRESS)
     p.add_argument("--printed", nargs=3, help=argparse.SUPPRESS)
     a = p.parse_args()
     if a.fake_agent:  # the steps the script adds, run from inside the bash
@@ -206,8 +215,8 @@ def main() -> int:
     if a.write:
         Path(a.write).write_text(demo.ORDER)
         return 0
-    if a.cut:
-        cut(Path(a.cut[0]), a.cut[1], a.cut[2])
+    if a.archive:
+        archive(Path(a.archive[0]), a.archive[1], a.archive[2])
         return 0
 
     if a.printed:

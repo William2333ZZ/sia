@@ -165,6 +165,8 @@ FROZEN = (
     "kernel/records.py",
     "kernel/filelock.py",
     "bin/",
+    "install.sh",  # runs as the person, before any Kernel does: in WAY_BACK too, like bin/
+    ".gitattributes", "kernel/archived/",  # what is in an installed SIA, and which commit it is (kernels.archived): the same
     # The decision maker's decision log
     "docs/adr/",
     "docs/assets/",  # the README's pictures: also in WAY_BACK, so no scope reaches them
@@ -190,7 +192,7 @@ FROZEN = (
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
-    "kernel/__init__.py", "bin/", ".github/",
+    "kernel/__init__.py", "bin/", "install.sh", ".gitattributes", "kernel/archived/", ".github/",
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
     "kernel/demo.py", "kernel/start.py", "kernel/questions.py",  # sia demo, sia start and its questions: the same
     "kernel/console.py",  # sia open: runs a downloaded program outside every sandbox
@@ -243,7 +245,7 @@ WAY_BACK = (
     "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
     "kernel/claude_login.py", "kernel/login_check.py", "kernel/model_login.py", "kernel/questions.py", "kernel/service.py",
     "kernel/console.py", "bin/", ".github/",
-    "kernel/seed.json", "docs/assets/",
+    "kernel/seed.json", "docs/assets/", "install.sh", ".gitattributes", "kernel/archived/",
 )
 WAY_BACK_WHY = ("this is left for the decision maker to change: it is the way back when something goes wrong (guard, "
                 "rollback, the roundtrip check before a swap, limits, login, entry points), it runs a downloaded program "
@@ -340,11 +342,12 @@ class Rules:
 def _match(pattern: str, rel: str) -> bool:
     """Whether rel matches pattern. One ending in / is a directory. In one with *, * stands for one run of letters,
     digits and underscores (at least one, never crossing a directory).
-    Anything else must be equal. So tests/test_*.py only takes tests/test_[A-Za-z0-9_]+\\.py: no newline, backtick or space fits in the name."""
+    .gitattributes is that name in every folder: git reads them all. Anything else must be equal.
+    So tests/test_*.py only takes tests/test_[A-Za-z0-9_]+\\.py: no newline, backtick or space fits in the name."""
     if pattern.endswith("/"):
         return rel.startswith(pattern) or rel + "/" == pattern
     if "*" not in pattern:
-        return rel == pattern
+        return rel == pattern or (pattern == ".gitattributes" and rel.endswith("/.gitattributes"))
     return re.fullmatch("[A-Za-z0-9_]+".join(re.escape(part) for part in pattern.split("*")), rel) is not None
 
 

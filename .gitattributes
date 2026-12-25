@@ -1,0 +1,4 @@
+# git leaves every line end as it is, in a clone and in an archive, whatever core.autocrlf says: with other ones nothing runs.
+* -text
+# GitHub fills in the commit when it makes an archive, and so does `git archive` (kernels.archived reads it).
+kernel/archived/commit export-subst

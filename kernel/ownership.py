@@ -45,6 +45,11 @@ KERNEL_VISIBLE = (
     # The repo's git ignore rules: instances follow them when they use git in the work copy themselves (the Kernel
     # force-adds for the baseline and review copy, so they do not affect it).
     ".gitignore",
+    # What git leaves out of an archive or fills in: a line there could keep the guard out of what people install. git
+    # reads one in every folder, and the deeper one wins, so is_kernel takes the name in every folder.
+    ".gitattributes",
+    # The installer: at the root, where a person who reads it before running it finds it.
+    "install.sh",
     # The license and third-party notices: legal text for the whole repo; instances should not change them.
     "LICENSE", "THIRD_PARTY_NOTICES.md",
 )
@@ -84,7 +89,7 @@ def adr_number(rel: str) -> int | None:
 def is_kernel(rel: str) -> bool:
     rel = rel.replace("\\", "/")
     n = adr_number(rel)
-    return (rel in KERNEL_VISIBLE or any(rel.startswith(d) or rel + "/" == d for d in KERNEL_DIRS)
+    return (rel in KERNEL_VISIBLE or rel.endswith("/.gitattributes") or any(rel.startswith(d) or rel + "/" == d for d in KERNEL_DIRS)
             or (n is not None and n < SIA_ADR_FIRST))
 
 
@@ -152,6 +157,10 @@ def problems(tree: Path, baseline: dict[str, str] | None = None) -> list[str]:
         root = tree / d.rstrip("/")
         if root.exists():
             out.append(f"created {d} (this folder belongs to the Kernel)")
+    for p in sorted(tree.glob("*/**/.gitattributes")):  # the one at the top is in the list above
+        rel = p.relative_to(tree).as_posix()
+        if not rel.startswith(KERNEL_DIRS):
+            out.append(f"created {rel} (this file belongs to the Kernel, in every folder)")
     adr_dir = tree / ADR_DIR
     if adr_dir.is_dir():
         for p in sorted(adr_dir.iterdir()):

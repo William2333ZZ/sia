@@ -5,7 +5,8 @@ English · [Chinese](README.zh-CN.md)
 **Hand over a written request, and come back to a change that is reviewed and tested. One coding agent builds it, a
 second one reviews it, and SIA runs your tests itself before anything is merged.**
 
-SIA is young, and for macOS. It runs on your own Mac with nothing to host, and nothing starts before you approve it.
+SIA is young. It runs on your own Mac with nothing to host, and nothing starts before you approve it. Linux is
+[experimental](#what-you-need).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.webp">
@@ -21,19 +22,28 @@ the test run and the merge are real.</sub>
 ## Try it
 
 ```bash
-git clone https://github.com/William2333ZZ/sia.git
-cd sia
-bin/sia demo
+(d=$(mktemp -d) && cd "$d" && curl -fsSL https://codeload.github.com/William2333ZZ/sia/tar.gz/master | tar xz && sh sia-*/install.sh)
 ```
 
-You need no account, no Docker and no model. It takes less than half a minute, on a Mac with `git` and
-[Python 3.10 or newer](#what-you-need).
+This installs SIA for you alone, without `sudo`: a download of about 2 MB. The code goes into `~/.local/share/sia` and
+the command `sia` into `~/.local/bin`. It overwrites nothing that it did not make, and it says what it did. Then open a
+new terminal:
+
+```bash
+sia demo
+```
+
+You need no account, no Docker and no model, only `git` and [Python 3.10 or newer](#what-you-need). The demo takes less
+than half a minute.
 
 The demo makes a small sample project in a new temporary folder and asks you to approve one request. You then see each
 step pass, the merged change, and the command that removes it all. If you have [Node.js](https://nodejs.org) 22 or
 newer, it offers to open the page above in your browser. That page is
 [SIA console](https://github.com/William2333ZZ/sia-console). SIA downloads it from GitHub the first time and runs it on
 this computer only.
+
+To read the code before you run it, clone it with `git clone --depth 1 https://github.com/William2333ZZ/sia.git`. In the
+clone, `sh install.sh` installs that copy, and `bin/sia demo` works without installing anything.
 
 ## How it works
 
@@ -73,8 +83,8 @@ You can check each of these in the code.
   default Line it gets the finished change without the implementer's plan, notes or commit messages
   ([kernel/review_copy.py](kernel/review_copy.py)). For a bug fix it also gets the output that the implementer reports
   from before and after the fix, and runs that check again.
-- **Agents do not push.** The login that `sia start` sets up for them cannot reach your GitHub account. The Kernel
-  pushes, after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
+- **Agents do not push.** In a home that `sia start` sets up, no agent holds a login that reaches your GitHub account.
+  The Kernel pushes, after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
 - **It works on itself, and you can go back.** SIA's prompts and the order of its steps are SIA's own part: code that
   Runs can change. The Kernel tests each new version of that part, has it make one small change to prove that it still
   can, and keeps every old one. `sia rollback <version>` brings an old version of SIA's own part back, and leaves your
@@ -94,18 +104,18 @@ You can check each of these in the code.
 
 | To | You need |
 |---|---|
-| Run the demo | macOS, `git`, and Python 3.10 or newer from outside your home folder, such as [Homebrew](https://brew.sh)'s. The Python that comes with macOS is too old. |
+| Run the demo | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
 | See it in your browser | Also Node.js 22 or newer |
 | Work on your project | Also [Claude Code](https://claude.com/claude-code) and a Claude subscription, because Runs use your plan. The project is a git repository with a command that tests it. |
 | Get pull requests on GitHub | Also `gh`, logged in. The repository must be private. |
-| Run on Linux | OpenCode is the agent program that SIA can use there today. Linux is [experimental](docs/operator-guide.md#linux): SIA has not run on a real Linux machine yet. |
+| Run on Linux | OpenCode is the agent program that SIA can use there today. Linux is [experimental](docs/operator-guide.md#linux). On 25 December 2026 the demo and the tests of the Linux sandbox passed on a real Ubuntu 22.04 server (x86_64), and SIA has done Runs with OpenCode on one. |
 
 ## Use it on your project
 
-In the same clone, with your project's folder in place of `~/code/my-app`:
+Put your project's folder in place of `~/code/my-app`:
 
 ```bash
-bin/sia start ~/code/my-app
+sia start ~/code/my-app
 ```
 
 `sia start` asks one question at a time, and asks before it changes anything. It makes a folder for SIA, `~/sia-home`,
@@ -116,7 +126,7 @@ its own copy and never writes in your folder. Answer `n` to stop, and it prints 
 At its end, `sia start` prints the commands for your first Order, with your own folder and numbers in them. Copy them
 from there. This is what they do:
 
-1. Two lines make `sia` a command in this terminal.
+1. Two lines set up `sia` in this terminal for that folder.
 2. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
    agents see only this text and the project.
 3. `sia approve` approves it. Nothing runs before that.
@@ -155,15 +165,15 @@ should happen when you are not watching. You can build part of that yourself, wi
 
 **[LoopForge](https://github.com/Tencent/LoopForge)** is the better tool when you are a team, when you want to draw your
 own workflow with people approving in the middle, when you want to steer or take over work that is running, when work
-should start on a schedule, or when you run on Linux. It does much more than SIA, and far more people follow it on
-GitHub.
+should start on a schedule, or when you need Linux for more than an experiment. It does much more than SIA, and far more
+people follow it on GitHub.
 
 **SIA** is for one person on a Mac who wants to hand over written requests and get back changes that a second agent and
 the project's own tests have passed, with nothing to host.
 
 | | LoopForge | SIA |
 |---|---|---|
-| To start | [Docker and Python 3][lf-start]. A script starts a database and a web service, and you create an account | `git` and Python. No service and no account |
+| To start | [Docker and Python 3][lf-start]. A script starts a database and a web service, and you create an account | `git` and Python, and one line that installs SIA. No service and no account |
 | To try it without a model | [A workflow of a script and an approval][lf-demo] | A whole request, from approval to merge, with scripted agents |
 | Agent programs | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Claude Code. With more settings, Codex, MiniMax Code or Cursor on a Mac, and OpenCode on Linux |
 | Your own workflow | [A visual designer][lf-designer], with scripts, approvals and four built-in workflows to start from | JSON files that you write. No designer |
@@ -246,7 +256,10 @@ Some messages, mostly from the part that SIA changes itself, are still in Chines
 
 ### How do I upgrade or remove it?
 
-See [Upgrade](docs/operator-guide.md#upgrade) and [Remove SIA](docs/operator-guide.md#remove-sia).
+Run the line that installs it again. A home that has done work keeps its Kernel until you run `sia switch-kernel`, and
+`sia switch-kernel --back` goes back: see [Upgrade](docs/operator-guide.md#upgrade). To take SIA away, run
+`sh ~/.local/share/sia/install.sh --remove`. It leaves your homes alone: see
+[Remove SIA](docs/operator-guide.md#remove-sia).
 
 ## Read next
 

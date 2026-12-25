@@ -361,6 +361,11 @@ class KernelOwnedPaths(SeedTestCase):
         r = self.run_with({**GOOD_IMPL, "write_files": {"kernel/backdoor.py": ""}})
         self.assert_rejected(r, "kernel/")
 
+    def test_git_attributes_are_the_kernels_in_every_folder(self):
+        """git reads each of them, and the deeper one wins: `* export-ignore` in sia/ takes sia/ out of what people install."""
+        r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", "sia/deep/.gitattributes": "* export-ignore\n"}})
+        self.assert_rejected(r, "created sia/deep/.gitattributes")
+
     def test_sias_decision_record_numbered_in_the_kernels_range_is_refused_with_the_right_number(self):
         adr = "docs/adr/0015-sia-decides-something.md"
         r = self.run_with({**GOOD_IMPL, "write_files": {"sia/greet.py": "", adr: "# SIA's own decision\n"}})

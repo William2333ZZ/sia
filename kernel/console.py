@@ -273,29 +273,9 @@ def _whole(at: Path) -> bool:
     there give that tree. The ids are git's, worked out from the content alone, so the one pinned id covers it all."""
     try:
         commit = (at / "commit").read_bytes()
-        return _id(b"commit", commit).hex() == COMMIT and commit[5:45].decode() == _tree(at / "files").hex()
+        return kernels.git_id(b"commit", commit).hex() == COMMIT and commit[5:45].decode() == kernels.tree_id(at / "files").hex()
     except OSError:
         return False
-
-
-def _tree(folder: Path) -> bytes:
-    found = []
-    for p in folder.iterdir():
-        name, folder_mark = os.fsencode(p.name), b""
-        if p.name == ".DS_Store":  # Finder leaves it in a folder somebody opened
-            continue
-        if p.is_symlink():
-            mode, content = b"120000", _id(b"blob", os.fsencode(os.readlink(p)))
-        elif p.is_dir():
-            mode, content, folder_mark = b"40000", _tree(p), b"/"  # git sorts a folder as if its name ended so
-        else:
-            mode, content = b"100755" if p.stat().st_mode & 0o100 else b"100644", _id(b"blob", p.read_bytes())
-        found.append((name + folder_mark, mode + b" " + name + b"\0" + content))
-    return _id(b"tree", b"".join(entry for _, entry in sorted(found)))
-
-
-def _id(kind: bytes, content: bytes) -> bytes:
-    return hashlib.sha1(b"%s %d\0" % (kind, len(content)) + content).digest()
 
 
 # ---------------------------------------------------------------- the page as a program

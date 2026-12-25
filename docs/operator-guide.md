@@ -1,8 +1,8 @@
 # Operator guide
 
 How to run SIA day to day once [the README](../README.md) got you to a first Run. Every command below is
-`python3 bin/sia --home <home> <command>`, or `sia <command>` with `SIA_HOME` set and the alias from the README.
-Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
+`sia --home <home> <command>`, or `sia <command>` with `SIA_HOME` set. In a clone that is not installed, `bin/sia` stands
+for `sia`. Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
 
 ## Words
 
@@ -48,11 +48,10 @@ own Claude Code login stays as it is. A home that is there already keeps its age
 
 ## Set up by hand
 
-To script the steps of `sia start`, or to choose more, run them in a clone of SIA:
+To script the steps of `sia start`, or to choose more, run them yourself:
 
 ```bash
 export SIA_HOME="$HOME/sia-home"
-alias sia="python3 '$PWD/bin/sia'"
 sia init "$SIA_HOME" --minutes 60
 sia cursor-login
 sia doctor
@@ -111,7 +110,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `unpause` | Resume new work for a program paused after repeated failures |
 | `project onboard`, `add`, `list`, `queue`, `goal`, `line` | Register and configure projects |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
-| `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back` |
+| `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
 | `keeper report`, `triage` | What the keeper and triage agents did |
 | `service install`, `uninstall`, `status` | Keep `serve` running under launchd or systemd |
@@ -201,12 +200,13 @@ it), so that it never asks again. Then write any words there that no other recor
   `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
 
   ```bash
-  python3 guard install --home "$SIA_HOME"
+  python3 ~/.local/share/sia/guard install --home "$SIA_HOME"
   python3 "$SIA_HOME/kernel/guard" launchd --home "$SIA_HOME"
   ```
 
-  The second command only prints a launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load
-  it with `launchctl`. On Linux, `systemd` in place of `launchd` prints a user service and timer.
+  In a clone that is not installed, the first path is the clone's own `guard` folder. The second command only prints a
+  launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load it with `launchctl`. On Linux, `systemd` in
+  place of `launchd` prints a user service and timer.
 - To stop everything at once, run `sia stop`. With the guard installed, `python3 "$SIA_HOME/kernel/guard" stop
   --home "$SIA_HOME"` ends every process of the home without any Kernel code.
 
@@ -400,20 +400,27 @@ there as a pull request into a `sia-live` branch.
 
 ## Upgrade
 
-Each release is a tag, `v<version>`. Read its entry in [CHANGELOG.md](../CHANGELOG.md), then, in the clone:
+Read what is new in [CHANGELOG.md](../CHANGELOG.md). Then install SIA again, with the same line as the first time, and move
+your home to it:
 
 ```bash
-git fetch --tags
-sia switch-kernel <tag> --repo .
+(d=$(mktemp -d) && cd "$d" && curl -fsSL https://codeload.github.com/William2333ZZ/sia/tar.gz/master | tar xz && sh sia-*/install.sh)
+sia switch-kernel
 sia --version
 ```
 
-- `switch-kernel` copies the release into the home and checks that it starts with your config; if it would not,
-  nothing changes. Runs in progress finish on the Kernel they started on.
-- Switch only to a release newer than your clone.
-- Do not `git pull` in the clone instead. Until the first switch your home runs the clone's own code, so a pull would
-  change the Kernel without that check.
+- Installing changes the program, not your home. A home that has done work has a Kernel of its own and keeps it until
+  `sia switch-kernel` moves it. If the download breaks off, or the new copy does not start, nothing changes.
+- `sia switch-kernel` copies the installed SIA into the home and checks that it starts with your config; if it would not,
+  nothing changes. Runs in progress finish on the Kernel they started on. Run it once for each home.
+- The line installs `master`. For one release, put its tag, `v<version>`, in place of `master` in the address. It works
+  for releases after 0.2.0; the older ones have no `install.sh`.
 - Switch first, then add config keys that only the new Kernel knows.
+
+With a clone, `git pull` and `sh install.sh` do the same as the line. To take a version from the clone's history and
+install nothing, run `git fetch --tags`, then `sia switch-kernel <tag> --repo <clone>`. If you run SIA from the clone as
+`bin/sia`, do not `git pull` there before the home's first switch: until then the home runs the clone's own code, and a
+pull would change the Kernel without that check.
 
 To go back to the Kernel before, remove those keys, then:
 
@@ -483,4 +490,14 @@ home, passed. The whole matrix, `docs/linux/vm-test.sh`, has not run yet.
 ## Remove SIA
 
 Run `sia service uninstall` if you installed the service, unload the guard's launchd job if you installed it,
-and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat.
+and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat. Then take
+the program away:
+
+```bash
+sh ~/.local/share/sia/install.sh --remove
+```
+
+It removes `~/.local/share/sia` and the command, and the line that it added to your shell's start-up file. It keeps that
+line when other programs are in `~/.local/bin`, because they need it too, and when you changed it. While a service still
+starts SIA from that folder, it stops and changes nothing. It deletes no home. If you never installed SIA, delete your
+clone.

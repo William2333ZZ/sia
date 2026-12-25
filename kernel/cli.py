@@ -23,8 +23,8 @@
         (the token is not shown; it goes straight into the Kernel)
     sia --home <home> mcode-login  You run this once yourself: a dedicated login for the MiniMax Code instances
         (a browser; it is kept in the data directory the Kernel config's mcode section names)
-    sia --home <home> switch-kernel <version>  Switch the Kernel: new Runs use the new Kernel, Runs in progress finish
-        as they are (--back goes back to the previous one)
+    sia --home <home> switch-kernel [version]  Switch the Kernel: new Runs use the new Kernel, Runs in progress finish
+        as they are (no version: the SIA you installed last; --back goes back to the previous one)
     sia --home <home> switch-sia <commit or tag>  Switch SIA's own part to the version in that commit (--back goes back)
     sia --home <home> publish  Send to GitHub now what is not published yet (PRs, merges, closes, send-back records)
     sia --home <home> keeper report  What the keeper proposed, how that compares with what you did, its plan usage (ADR-0026)
@@ -209,7 +209,8 @@ def _main(argv: list[str]) -> int:
                                      "need to reach their model")
     sk = sub.add_parser("switch-kernel", help="switch the Kernel (for the decision maker; it rolls over without "
                                               "stopping work when it can, otherwise it drains)")
-    sk.add_argument("version", nargs="?", help="a version in the Kernel repository (tag or commit), for example seed-launch-7")
+    sk.add_argument("version", nargs="?", help="a version in the Kernel repository (tag or commit), for example seed-launch-7; "
+                                                  "without one, the SIA that install.sh put in place last")
     sk.add_argument("--back", action="store_true", help="go back to the previous Kernel")
     sk.add_argument("--good", action="store_true", help="go back to the last good Kernel the guard recorded")
     sk.add_argument("--repo", help="the git repository to fetch the Kernel from (remembered after the first time)")
@@ -249,6 +250,8 @@ def _main(argv: list[str]) -> int:
         return console.run(Path(os.path.realpath(args.folder or args.home)), args.port, args.console, not args.no_browser)
     kernels.ARGV[:] = argv  # on a Kernel switch the dispatcher restarts from the new Kernel with the same command line (#88)
     kernel = Kernel(args.home)
+    if args.cmd in ("serve", "run", "resume") and kernels.keep_installed(kernel):
+        kernels.hand_over(argv)  # no return
     kernel.config.read_machine()  # the Kernel's own gh and git: found and sent out as the config says
     if args.cmd in ("init", "doctor"):
         code, report = doctor.check(kernel, not args.no_login_check) if args.cmd == "doctor" else (2, doctor.INIT_FORM)
