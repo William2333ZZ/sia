@@ -18,17 +18,23 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, doctor, launcher, model_login, runs
+from kernel import agents, doctor, filelock, launcher, model_login, runs
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
 from tests.model_service import KEY, MODEL
 from tests.test_start import A_DAY, A_RUN, NAMED, SECRET, SERVICE, SIA, tree
 
 FAIL = "FAIL"
+LEFT_OUT = "its words are left out"
+
+
+def bare(text: str) -> str:
+    return "".join(c for c in text if c.isalnum())
 
 
 class Case(unittest.TestCase):
@@ -40,22 +46,31 @@ class Case(unittest.TestCase):
         self.service = model_service.Service(self)
         self.program = model_service.install(self.person)
         self.config = doctor.make_home(self.home, None, 60, None)
-        self.stored = self.home / "kernel/credentials/cursor-key"
+        self.credentials = self.home / "kernel/credentials"
+
+    @property
+    def stored(self) -> Path:
+        return Path(self.raw()["cursor"]["key_file"])
 
     def raw(self) -> dict:
         return json.loads(self.config.read_text())
 
+    def change(self, **cursor) -> None:
+        raw = self.raw()
+        raw["cursor"].update(cursor)
+        self.config.write_text(json.dumps(raw))
+
     def everything(self) -> str:
-        """Each file of the home that is not the key's own, as text."""
-        return "".join(v.decode(errors="replace") for k, v in tree(self.home).items() if self.home / k != self.stored)
+        """Each file of the home that is not a key's own, as text."""
+        return "".join(v.decode(errors="replace") for k, v in tree(self.home).items() if not k.startswith("kernel/credentials"))
 
     def login(self, *answers: tuple[str, str], **env: str) -> tuple[int, str]:
         env = {"HOME": str(self.person), "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8", **env}
         code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], list(answers), env, self.person)
         self.assertNotIn("Traceback", out)
         for text in (out, self.everything()):
-            for i in range(len(KEY) - 7):
-                self.assertNotIn(KEY[i:i + 8], text, "a part of the key was shown or written")
+            for i in range(len(bare(KEY)) - 7):
+                self.assertNotIn(bare(KEY)[i:i + 8], bare(text), "a part of the key was shown or written")
         return code, out
 
     def answers(self, address: str = "", model: str = "", key: str = "") -> list[tuple[str, str]]:
@@ -67,15 +82,16 @@ class Case(unittest.TestCase):
 class Asking(Case):
     def test_nothing_is_written_before_the_model_answered_and_then_all_of_it(self):
         before = tree(self.home)
-        code, out = self.login(*self.LIMITS, *self.answers(self.service.address, MODEL, "zz-another-key"), (SERVICE, "n"))
-        self.assertEqual((code, self.raw(), self.stored.exists()), (runs.EXIT_PAUSED, json.loads(before["kernel/config.json"]), False), out)
-        self.assertEqual(list(self.stored.parent.glob("*")), [], "the refused key is left behind")
-        code, out = self.login(*self.LIMITS, *self.answers(self.service.address, MODEL, KEY))
+        code, out = self.login(*self.answers(self.service.address, MODEL, "zz-another-key"), *self.LIMITS, (SERVICE, "n"))
+        self.assertEqual((code, self.raw()), (runs.EXIT_PAUSED, json.loads(before["kernel/config.json"])), out)
+        self.assertEqual(list(self.credentials.iterdir()), [], "the refused key is left behind")
+        code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertEqual(self.raw()["cursor"], {"base_url": self.service.address, "key_file": str(self.stored), "model": MODEL,
                                                 "limits": {"per_call": 500_000, "per_run": 500_000, "per_day": 30_000_000}})
-        self.assertEqual((self.stored.read_text(), self.stored.stat().st_mode & 0o777, self.stored.parent.stat().st_mode & 0o777),
+        self.assertEqual((self.stored.read_text(), self.stored.stat().st_mode & 0o777, self.credentials.stat().st_mode & 0o777),
                          (KEY + "\n", 0o600, 0o700))
+        self.assertEqual(self.stored.parent, self.credentials)
         self.assertEqual(len(self.service.asked), 1)
 
     def test_an_answer_that_cannot_be_right_is_asked_again_and_a_key_is_never_said_back(self):
@@ -85,24 +101,31 @@ class Asking(Case):
         (self.person / "two.txt").write_text(f"key: {KEY}\n")
         a = self.service.address
         code, out = self.login(
-            (A_RUN, "many"), ("'many' is not a number", "1"), (A_DAY, "2"),
             (SERVICE, a.replace("https", "http")), ("starting with https://", a + "?key=" + "x" * 9),
             ("starting with https://", closed), (NAMED, "a model"), ("with no spaces", MODEL),
-            *((SECRET, x) for x in ("short", KEY[:12] + " " + KEY[12:], "~/no-such-file", "~/two.txt", KEY)),
+            *((SECRET, x) for x in ("short", KEY[:12] + " " + KEY[12:], KEY + "\u00e9", "~/no-such-file", "~/two.txt", f'"{KEY}"')),
+            (A_RUN, "many"), ("'many' is not a number", "20000000"), ("20,000,000 million tokens", "2"),
+            (A_DAY, "1"), ("a day needs at least that", "2"),
             *self.answers(), *self.answers(a))
         self.assertEqual((code, self.raw()["cursor"]["base_url"]), (runs.EXIT_OK, a), out)
-        self.assertEqual(out.count("That is no key"), 2, out)
+        self.assertEqual(self.raw()["cursor"]["limits"], dict.fromkeys(("per_call", "per_run", "per_day"), 2 * 10 ** 6))
+        self.assertEqual(out.count("That is no key"), 3, out)
         self.assertIn("That file cannot be read (No such file", out)
         self.assertIn("That file does not hold a key alone", out)
-        self.assertEqual(out.count("The address cannot be reached: nothing answers there"), 2, out)
+        self.assertEqual(out.count("The URL cannot be reached: nothing answers there"), 2, out)
 
     def test_each_refusal_is_said_in_plain_words_with_what_the_service_said_of_it(self):
         ok = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]}
+        turned_down = "turned the request down (HTTP 400)"
         for broken, words, said in (
                 ((401, {"error": {"message": f"Incorrect API key provided: {KEY[:12]}***"}}), "refused the key (HTTP 401)", ""),
                 ((403, {"error": {"message": f"{KEY[-8:]} is not allowed"}}), "refused the key (HTTP 403)", ""),
-                ((400, {"error": {"message": f"no plan for ...{KEY[-9:]}"}}), "turned the request down (HTTP 400)", ""),
-                ((400, {"error": {"message": "unknown model"}}), "turned the request down (HTTP 400)", "unknown model"),
+                *(((400, {"error": {"message": f"no plan for {shown}"}}), turned_down, f"[{LEFT_OUT}")
+                  for shown in (KEY[-9:], KEY[:5] + "****" + KEY[-4:], "****" + KEY[-4:], " ".join(KEY), KEY.upper(),
+                                "\x1b[0m".join(KEY), "\u200b".join(KEY), "\u202e" + KEY[2:12])),
+                ((400, {"error": {"message": "\x1b]0;a title\x07\x1b[2Junknown\x07 \u202e\x9b31mmodel\x1b[0m\r\nor plan"}}), turned_down,
+                 "unknown model or plan\n"),
+                ((302, "go on"), "redirects to another one", ""),
                 ((404, "<html>no such page</html>"), "usually ends in /v1", ""),
                 ((200, "<html>welcome</html>"), "usually ends in /v1", ""),
                 ((402, {"error": {"message": "top up first"}}), "plan or credit", "top up first"),
@@ -111,40 +134,162 @@ class Asking(Case):
                 ((200, {"choices": [{**ok["choices"][0], "finish_reason": "length"}]}), "gave no answer that SIA can use", "finish_reason length")):
             with self.subTest(status=broken[0], words=words):
                 self.service.broken = broken
-                code, out = self.login(*self.LIMITS, *self.answers(self.service.address, MODEL, KEY), (SERVICE, "n"))
-                told = out.split(FAIL)[1].split("\n")[0]
+                code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS, (SERVICE, "n"))
+                told = out.split(FAIL)[1].split("\n")[0] + "\n"
                 self.assertIn(words, told)
                 self.assertIn(f" It said: {said}" if said else ".", told)
                 self.assertEqual("It said" in told, bool(said), told)
+                self.assertEqual("in a while" in told, broken[0] == 503, told)
                 self.assertEqual((code, "cursor" in self.raw()), (runs.EXIT_PAUSED, False))
 
     def test_a_key_can_come_from_a_file_which_is_copied(self):
         theirs = self.person / "my key.txt"
-        theirs.write_text(KEY + "\n")
-        for typed in ("'" + str(theirs) + "'", "~/my\\ key.txt"):
+        for typed, held in (("'" + str(theirs) + "'", KEY + "\n"), ("~/my\\ key.txt", "\ufeff" + KEY + "\r\n")):  # as Windows saves it
             with self.subTest(typed=typed):
-                code, out = self.login(*([] if "cursor" in self.raw() else self.LIMITS),
-                                       *self.answers(self.service.address, MODEL, typed))
-                self.assertEqual((code, self.stored.read_text()), (runs.EXIT_OK, KEY + "\n"), out)
-                self.assertEqual(self.raw()["cursor"]["key_file"], str(self.stored))
-                self.stored.write_text("")
+                theirs.write_text(held)
+                code, out = self.login(*self.answers(self.service.address, MODEL, typed),
+                                       *([] if "cursor" in self.raw() else self.LIMITS))
+                self.assertEqual((code, self.stored.read_text(), theirs.read_text()), (runs.EXIT_OK, KEY + "\n", held.replace("\r\n", "\n")), out)
+                self.assertEqual(self.stored.parent, self.credentials)
 
     def test_run_again_it_changes_what_is_answered_and_keeps_the_rest(self):
-        self.login(*self.LIMITS, *self.answers(self.service.address, MODEL, KEY))
-        raw = self.raw()
-        raw["cursor"].update(models={"reviewer": "another"}, limits={"per_call": 1, "per_run": 2, "per_day": 3})
+        self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
+        self.change(models={"reviewer": "another", "triage": MODEL}, limits={"per_call": 1, "per_run": 2, "per_day": 3})
+        before = self.raw()
+        code, out = self.login(*self.answers())
+        before["cursor"]["key_file"] = str(self.stored)
+        self.assertEqual((code, self.raw(), self.stored.read_text()), (runs.EXIT_OK, before, KEY + "\n"), out)
+        self.assertNotIn(A_RUN, out)
+        self.assertIn(f"Cursor works with {MODEL} from now on, except as: reviewer (another).", out)
+
+    def test_what_the_config_reader_refuses_is_asked_for_and_not_kept(self):
+        self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
+        self.change(limits={"per_call": 0, "per_run": 2, "per_day": 3}, model="two words", base_url="http://plain")
+        code, out = self.login((SERVICE, ""), ("starting with https://", self.service.address), (NAMED, MODEL), (SECRET, ""), *self.LIMITS)
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertEqual(agents.cursor_settings(self.raw()["cursor"]).limits["per_run"], 500_000)
+
+    def test_the_key_that_is_replaced_goes_and_a_file_of_the_persons_own_stays(self):
+        theirs = self.person / "their-key"
+        theirs.write_text(KEY + "\n")
+        theirs.chmod(0o600)
+        self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
+        first = self.stored
+        for left in ("cursor-key", "cursor-key.new", "claude-token"):  # two that a stopped one left, and one of another login's
+            (self.credentials / left).write_text("zz-an-older-key\n")
+        self.login(*self.answers())
+        self.assertNotEqual(self.stored, first)
+        self.assertEqual({x.name for x in self.credentials.iterdir()}, {self.stored.name, "claude-token"})
+        last = self.stored
+        self.change(key_file=str(theirs))
+        raw = {**self.raw(), "opencode": {"key_file": str(last)}}  # one key, and another program that uses its file
         self.config.write_text(json.dumps(raw))
         code, out = self.login(*self.answers())
-        self.assertEqual((code, self.raw(), self.stored.read_text()), (runs.EXIT_OK, raw, KEY + "\n"), out)
-        self.assertNotIn(A_RUN, out)
+        self.assertEqual((code, theirs.read_text(), self.stored.read_text()), (runs.EXIT_OK, KEY + "\n", KEY + "\n"), out)
+        self.assertEqual({x.name for x in self.credentials.iterdir()}, {self.stored.name, last.name, "claude-token"})
+
+    def test_stopped_at_the_switch_the_home_has_all_of_the_old_or_all_of_the_new(self):
+        self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
+        write, other = filelock.replace_text, "zz-the-next-key-9876543210"
+        answers = (self.service.address + "/two", "stand-in-2", other)
+
+        def stops(before: bool, error: type):
+            def replace(path, text):
+                if path == self.config and before:
+                    raise error
+                write(path, text)
+                if path == self.config:
+                    raise error
+            return replace
+        for before, error in ((True, KeyboardInterrupt), (True, OSError), (False, KeyboardInterrupt)):
+            with self.subTest(before=before, error=error.__name__), mock.patch.object(model_login, "_refusal", lambda *a: None), \
+                    mock.patch.object(model_login, "ask", side_effect=answers), mock.patch.object(model_login, "say"), \
+                    mock.patch.object(filelock, "replace_text", stops(before, error)):
+                was = self.raw(), self.stored
+                code, said = model_login.sign_in(Kernel(self.home), "cursor-login")
+                now = self.raw()["cursor"]
+                self.assertNotEqual(code, runs.EXIT_OK)
+                self.assertEqual("Nothing was stored" in said, before, said)
+                self.assertEqual(self.raw() == was[0], before)
+                self.assertEqual((now["base_url"], self.stored.read_text().strip()),
+                                 (self.service.address, KEY) if before else (answers[0], other))
+                self.assertEqual(list(self.credentials.iterdir()), [self.stored])
+
+    def test_a_config_or_a_token_record_that_cannot_be_read_ends_it_in_plain_words(self):
+        self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
+        was, tokens = self.raw(), self.home / "kernel/state/tokens.json"
+        tokens.write_text("{")
+        code, out = self.login(*self.answers())
+        self.assertEqual((code, self.raw(), list(self.credentials.iterdir())), (runs.EXIT_REFUSED, was, [self.stored]), out)
+        self.assertRegex(out, r"The token record \S.*tokens\.json is broken.*\nNothing was stored\.")
+        tokens.unlink()
+        self.service.answer = lambda *a: (self.config.write_text("{"), model_service.Service.answer(self.service, *a))[1]
+        kept = self.stored
+        code, out = self.login(*self.answers())
+        self.assertEqual((code, self.config.read_text(), list(self.credentials.iterdir())), (runs.EXIT_REFUSED, "{", [kept]), out)
+        self.assertRegex(out, r"The Kernel config cannot be read .*\nNothing was stored\.")
+
+    def test_of_two_at_once_each_stores_only_what_it_tried(self):
+        right, answers = model_service.Service.answer, []
+        self.service.answer = lambda path, login, body: (  # the wrong one is refused while the right one is still tried
+            time.sleep(3 if login == f"Bearer {KEY}" else 0), right(self.service, path, login, body))[1]
+
+        def login(key: str, wait: float, *more) -> None:
+            time.sleep(wait)
+            answers.append((key, *self.login(*self.answers(self.service.address, MODEL, key), *self.LIMITS, *more)))
+        both = [threading.Thread(target=login, args=x) for x in ((KEY, 0), ("zz-a-key-that-is-wrong", 0.5, (SERVICE, "n")))]
+        for t in both:
+            t.start()
+        for t in both:
+            t.join()
+        ended = {key: (code, "Nothing was stored" in out) for key, code, out in answers}
+        self.assertEqual(ended, {KEY: (runs.EXIT_OK, False), "zz-a-key-that-is-wrong": (runs.EXIT_PAUSED, True)}, answers)
+        self.assertEqual((self.stored.read_text(), list(self.credentials.iterdir())), (KEY + "\n", [self.stored]))
+
+    def test_a_key_longer_than_a_terminals_line_can_be_pasted(self):
+        key = "zz-" + "0123456789abcdef" * 200
+        self.service.answer = lambda path, login, body: model_service.Service.answer(
+            self.service, path, f"Bearer {KEY}" if login == f"Bearer {key}" else "Bearer another", body)
+        code, out = self.login(*self.answers(self.service.address, MODEL, "zz-typed\x15wrong\x7f\x7f\x7f\x7f\x7f" + key), *self.LIMITS)
+        self.assertEqual((code, self.stored.read_text()), (runs.EXIT_OK, key + "\n"), out)
+
+    def test_a_service_that_hangs_up_is_named_without_a_word_of_python(self):
+        def hangs_up(*a):
+            raise ConnectionAbortedError
+        self.service.answer, self.service.server.handle_error = hangs_up, lambda *a: None
+        code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS, (SERVICE, "n"))
+        self.assertIn("FAIL  The URL cannot be reached: the connection was closed before any answer.", out)
+
+    def test_without_a_config_that_can_be_read_it_says_that_and_asks_nothing(self):
+        self.config.write_text('{"agent": ')
+        code, out = self.login()
+        self.assertEqual((code, SERVICE in out, "network" in out), (runs.EXIT_REFUSED, False, False), out)
+        self.assertIn(f"The Kernel config {self.config} cannot be read (", out)
+        self.config.unlink()
+        self.assertRegex(self.login()[1], "^There is no SIA home at .*a home. `sia start` makes one.")
+
+    def test_a_home_where_nobody_is_that_program_is_told_so(self):
+        raw = self.raw()
+        raw["agent"] = {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]}
+        self.config.write_text(json.dumps(raw))
+        code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertIn("But no agent of this home is Cursor", out)
+
+    def test_a_redirect_is_named_and_not_followed(self):
+        other = model_service.Service(self)
+        self.service.broken, self.service.points = (307, ""), other.address + "/chat/completions"
+        code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS, (SERVICE, "n"))
+        self.assertRegex(out, r"FAIL  The service's address redirects to another one.*the final address\.\n")
+        self.assertEqual((code, other.asked), (runs.EXIT_PAUSED, []))
 
     def test_ctrl_c_while_the_model_is_asked_leaves_the_home_as_it_was(self):
         before = self.raw()
         waits = threading.Event()
         self.addCleanup(waits.set)
         self.service.answer = lambda *a: (waits.wait(60), (503, ""))[1]
-        code, out = self.login(*self.LIMITS, *self.answers(self.service.address, MODEL, KEY), ("one word", "\x03"))
-        self.assertEqual((code, self.raw(), list(self.stored.parent.glob("*"))), (runs.EXIT_PAUSED, before, []), out)
+        code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS, ("one word", "\x03"))
+        self.assertEqual((code, self.raw(), list(self.credentials.glob("*"))), (runs.EXIT_PAUSED, before, []), out)
         self.assertIn("Nothing was stored", out)
 
     def test_without_a_terminal_it_asks_nothing_and_shows_no_key(self):
@@ -182,7 +327,7 @@ class OneWord(Case):
 
     def setUp(self) -> None:
         super().setUp()
-        code, out = self.login(*self.LIMITS, *self.answers(self.service.address, MODEL, KEY))
+        code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         self.assertEqual(code, runs.EXIT_OK, out)
         self.service.asked.clear()
 
@@ -200,17 +345,88 @@ class OneWord(Case):
         code, out = self.doctor()
         self.assertEqual(code, 0, out)
         self.assertIn("ok    Cursor reaches its model and answers in the sandbox", out)
-        (model, prompt), = self.service.asked
+        _, (model, prompt) = self.service.asked  # SIA's own question first, then the program's
         self.assertTrue(prompt.startswith("Reply with one word: ok "), "it was sent to its guide first")
         self.assertNotIn(KEY, prompt)
         used = json.loads((self.home / "kernel/state/tokens.json").read_text())
-        self.assertEqual(used["used"], 26, "the two questions count for the day")
+        self.assertEqual(used["used"], 39, "the three questions count for the day")
 
     def test_a_key_that_no_longer_works_fails_with_the_command_that_changes_it(self):
         self.stored.write_text("zz-a-key-from-last-year\n")
         code, out = self.doctor()
         self.assertEqual(code, 1, out)
-        self.assertRegex(out, r"FAIL  Cursor cannot work: .*HTTP 401.*\n        fix: Run `sia --home '.*' cursor-login`")
+        self.assertRegex(out, r"FAIL  Cursor cannot work: The service refused the key \(HTTP 401\).*\n        fix: Run `sia --home '.*' cursor-login`")
+
+    def test_the_fix_goes_with_what_is_at_fault(self):
+        """Each time the service or the program is at fault, and never the settings: cursor-login would change nothing."""
+        right, sound = model_service.Service.answer, self.program.read_text()
+
+        def service(status: int, message: str = "no", after: int = 0):
+            """It answers so once it has answered that many questions."""
+            asked = []
+            return lambda *a: (asked.append(a), right(self.service, *a) if len(asked) <= after else (status, {"error": {"message": message}}))[1]
+        shows = 'sys.exit("Error: " + json.load(e)["error"]["message"])'
+        says_status = 'sys.exit("Error: " + json.dumps({"message": json.load(e)["error"]["message"], "http_status": e.code}, indent=2))'
+        told = 'sys.exit(f"Error: the model cannot be reached: {e}")'
+        old = sound.replace('if "--version"', """if "-p" in sys.argv or "--print" in sys.argv or len(sys.argv) > 3:
+    sys.exit("error: unexpected argument '--no-memory' found\\n\\nUsage: agent-host [OPTIONS]")
+if "--version\"""", 1)
+        busy = f"#!{sys.executable}\nimport sys\nsys.exit(\"OSError: [Errno 48] Address already in use (while attempting to bind on address ('127.0.0.1', 23456))\")\n"
+        install, wait = "Install it again.*x\\.ai", "SIA needs no change for this"
+        for name, answer, program, why, fix in (
+                ("no credit", service(429), sound, r"takes no request now \(HTTP 429\)", wait),
+                ("an outage", service(500), sound, r"a fault of its own \(HTTP 500\)", wait),
+                ("an outage after the first question", service(500, after=1), sound, "Its endpoint answered HTTP 500 once", wait),
+                ("too old", service(500, after=9), old, "It printed: error: unexpected argument '--no-memory' found", install),
+                ("wrong program", service(500, after=9), "#!/bin/sh\necho 'Error: Please run agent login first' >&2\nexit 1\n", "Please run agent login first", install),
+                ("port", service(500, after=9), busy, "port 23456", "Try again: it then takes another port"),
+                ("no tools", service(400, "tools are not supported", after=1), sound.replace(told, says_status), "tools are not supported", "Run `sia .*cursor-login`"),
+                ("masked", service(400, f"no plan for {KEY[:5]}****{KEY[-4:]}", after=1), sound.replace(told, shows), LEFT_OUT, install),
+                ("codes", service(400, "\x1b[2Jno \u202eplan\x1b[0m", after=1), sound.replace(told, shows), "Cursor said: no plan\\.", install)):
+            with self.subTest(name):
+                self.service.answer = answer
+                self.program.write_text(program)
+                code, out = self.doctor()
+                found = re.search(r"FAIL  Cursor cannot work: (.*)\n        fix: (.*)\n", out)
+                self.assertRegex(found[1], why)
+                self.assertRegex(found[2], fix)
+                self.assertEqual("cursor-login" in out, "cursor-login" in fix, out)
+                for wrong in ("process log", "Approve the Order", KEY[-4:], KEY[:5]):
+                    self.assertNotIn(wrong, found[0])
+                self.assertEqual((code, out.replace("\n", "").isprintable()), (1, True))
+
+    def test_the_days_limit_used_up_is_no_fault_of_the_login(self):
+        self.change(limits={"per_call": 10, "per_run": 10, "per_day": 10})
+        code, out = self.doctor()
+        self.assertEqual((code, self.service.asked), (0, []), out)
+        self.assertRegex(out, r"note  Cursor was not asked: Cursor used 13 tokens and reached the per day limit .*\n        fix: .*raise that limit in")
+        self.assertNotIn("cursor-login", out)
+
+    def test_each_model_that_a_role_has_is_tried_once(self):
+        self.change(models={"implementer": MODEL, "reviewer": MODEL, "triage": MODEL})
+        self.assertEqual(self.doctor()[0], 0)
+        self.assertEqual(len(self.service.asked), 2, "one model, asked once, and once more by the program")
+        self.change(models={"reviewer": "gone-3"})
+        code, out = self.doctor()
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"FAIL  Cursor cannot work: cursor\.models\.reviewer names the model gone-3.*not that model \(HTTP 404\)"
+                              r".*\n        fix: Name a model that the service has in cursor\.models\.reviewer, in ")
+
+    def test_two_at_once_do_not_disturb_each_other(self):
+        self.program.write_text(self.program.read_text().replace("body = ", "import time; time.sleep(1.5)\nbody = ", 1))
+        env = {"HOME": str(self.person), "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8"}
+        both = [subprocess.Popen([*SIA, "--home", str(self.home), "doctor"], env=env, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+        for p in both:
+            out = p.communicate(timeout=120)[0]
+            self.assertEqual(p.returncode, 0, out)
+        self.assertEqual(list((self.home / "run").glob("*")), [])
+
+    def test_a_token_record_that_cannot_be_read_is_not_taken_for_a_login(self):
+        (self.home / "kernel/state/tokens.json").write_text("{")
+        code, out = self.doctor()
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"FAIL  Cursor cannot work: The token record .* is broken")
+        self.assertNotIn("cursor-login", out)
 
     def test_a_key_that_others_can_read_is_not_used(self):
         self.stored.chmod(0o644)
@@ -226,13 +442,27 @@ class OneWord(Case):
         self.assertEqual(model_login.missing(Kernel(self.home)), "")
         self.assertEqual(agents.cursor_settings(raw["cursor"]).model, "MiniMax-M4")
 
+    def test_a_key_file_outside_the_home_and_a_model_for_each_role_work_as_they_are(self):
+        theirs = self.person / "mine" / "model.key"
+        theirs.parent.mkdir()
+        self.stored.rename(theirs)
+        self.change(key_file=str(theirs), models=dict.fromkeys(agents.MODELS, MODEL), model="never-asked")
+        before = self.config.read_bytes(), theirs.read_bytes()
+        code, out = self.doctor()
+        self.assertEqual((code, [m for m, _ in self.service.asked]), (0, [MODEL] * 2), out)
+        code, out = self.login((SERVICE, "\x03"))
+        self.assertEqual((code, (self.config.read_bytes(), theirs.read_bytes())), (runs.EXIT_PAUSED, before), out)
+        code, out = self.login((SERVICE, ""), (NAMED, MODEL), (SECRET, ""))
+        self.assertEqual((code, theirs.read_text(), self.stored.parent), (runs.EXIT_OK, KEY + "\n", self.credentials), out)
+
     def test_a_program_that_does_not_answer_is_ended(self):
         self.program.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(600)\n")
-        with mock.patch.object(model_login, "TRY_SECONDS", 2), mock.patch.object(launcher, "HOME", self.person):
+        with mock.patch.object(model_login, "TRY_SECONDS", 2), mock.patch.object(launcher, "HOME", self.person), \
+                mock.patch.object(model_login, "_refusal", lambda *a: None):  # it speaks https, and the service here does not
             k = Kernel(self.home)
             k.config.read_machine()
-            why = model_login.check(k, "cursor")
-        self.assertIn("no answer in 2 seconds", why)
+            stopped = model_login.check(k, "cursor")
+        self.assertIn("no answer in 2 seconds", stopped.why)
         self.assertEqual(list((self.home / "run").glob("*")), [])
 
 

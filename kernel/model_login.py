@@ -2,18 +2,22 @@
 
 Such a program has no login of its own. It needs a model service's address, the name of a model there and a key, and only
 the gateway holds the key (kernel/agents.py: Gateway). `sia cursor-login` asks for the three and for the two token limits,
-puts one tiny question to the model through the gateway, and writes the program's section of the Kernel config only after
-an answer: stopped anywhere, the home is as it was. The key is typed unseen or copied from a file the person names. It goes
-into kernel/credentials/, which only this user can read, and into no text, record or command line.
+puts one tiny question to the model through the gateway, and after an answer writes the program's section of the Kernel
+config. That one write is the switch: each key has a file of its own, which the section names, so stopped anywhere before
+it the home works as it did. The key is typed unseen or copied from a file the person names. It goes into
+kernel/credentials/, which only this user can read, and into no text, record or command line.
 
 `sia start` uses the same code (sign_in), and `sia doctor` has the program itself answer one word (check).
 """
 
 from __future__ import annotations
 
+import codecs
 import dataclasses
+import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import tempfile
@@ -24,15 +28,16 @@ from types import SimpleNamespace
 
 from kernel import agents, calls, filelock, launcher, limits, login_check, questions, runs, sandbox_run, supply
 from kernel import survivors
+from kernel.config import Unchanged
 from kernel.questions import ask, say
 from kernel.records import brief
 
 ONE_WORD = "Reply with one word: ok"
 TRY_SECONDS = 90
 UNBOUND = {cap: 10 ** 12 for cap in agents.CAPS}  # the one tiny question is asked whatever the limits are
-SHARED = 6  # characters in a row of the key that a service's answer may not repeat on this terminal
+MOST_MILLIONS = 10_000  # of tokens in an answer; more is a number of tokens, not of millions
 FILLED = {"base_url": "https://localhost", "key_file": "/key", "model": "m", "limits": {cap: 1 for cap in agents.CAPS}}
-WRONG = {"base_url": "Write the whole address, starting with https://, without a key or a question mark in it.",
+WRONG = {"base_url": "Write the whole URL, starting with https://, without a key or a question mark in it.",
          "model": "Write the name as the service lists it: one line, with no spaces or quotes."}
 DEEPEST = Path("run", "a-00000", "001-implementer", agents.GATEWAY_SOCKET)  # a call's way to the gateway, in the home
 
@@ -65,76 +70,146 @@ def sign_in(k, command: str) -> tuple[int, str]:
     program = supply.LOGINS[command]
     if program not in agents.GATEWAY_SETTINGS:
         return login_check.sign_in(k, command)
+    try:
+        if not isinstance(json.loads(k.config.real.read_text()), dict):
+            raise ValueError("it is no JSON object")
+    except FileNotFoundError:
+        return runs.EXIT_REFUSED, f"There is no SIA home at {k.home}. `sia start` makes one."
+    except (OSError, ValueError) as e:
+        return runs.EXIT_REFUSED, f"The Kernel config {k.config.real} cannot be read ({brief(str(e))}). Correct it first."
     if unread := k.config.read_machine(required=True):
         return runs.EXIT_REFUSED, unread
+    new = k.kernel_dir / "credentials" / f"{program}-key-{secrets.token_hex(4)}"
     try:
-        return runs.EXIT_OK, _set_up(k, program)
+        return runs.EXIT_OK, _set_up(k, program, new)
     except KeyboardInterrupt:
-        return runs.EXIT_PAUSED, "Stopped. Nothing was stored."
+        code, said = runs.EXIT_PAUSED, "Stopped."
     except questions.Stopped as e:
-        return e.code, "\n".join([*e.lines, "Nothing was stored."])
+        code, said = e.code, "\n".join(e.lines)
+    except (limits.ConfigError, Unchanged) as e:
+        code, said = runs.EXIT_REFUSED, limits.refusal_reason(e)
+    except OSError as e:
+        code, said = runs.EXIT_REFUSED, f"The settings cannot be written ({e.strerror})."
+    section = k.config.raw().get(supply.program(program).settings)
+    stored = isinstance(section, dict) and section.get("key_file") == str(new)
+    return code, f"{said}\n{'The new settings are stored.' if stored else 'Nothing was stored.'}"
 
 
-def _set_up(k, program: str) -> str:
+def _set_up(k, program: str, new: Path) -> str:
+    """Ask, try and store. new: the file for the key, which no other login writes."""
     p, had = supply.program(program), k.config.raw().get(supply.program(program).settings)
     had = had if isinstance(had, dict) else {}
-    folder = k.kernel_dir / "credentials"
-    stored, new = folder / f"{program}-key", folder / f"{program}-key.new"
+    kept = {name: had[name] for name in ("base_url", "model", "limits") if name in had and _reads(program, name, had[name])}
     say(f"  {p.plain} does the work with a model that you choose. You need no {p.plain} account. You need a model service that",
-        "  takes OpenAI's \"chat completions\" requests, and three things from it: its address, the name of a model, a key.",
+        "  takes OpenAI's \"chat completions\" requests, and three things from it: its base URL, the name of a model, an API key.",
         "  SIA keeps the key in a file that only you can read, and never shows it. The agents never get it: the Kernel",
-        "  puts it into each request, outside their sandbox.")
-    caps = had.get("limits") or _limits(k, p)
-    address, model, key = had.get("base_url", ""), had.get("model", ""), _read(had.get("key_file"))
-    say("")
+        "  puts it into each request, outside their sandbox.", "")
+    url, model, key, caps = kept.get("base_url", ""), kept.get("model", ""), _read(had.get("key_file")), kept.get("limits")
+    while True:
+        url = ask(f"  The service's base URL{_keeps(url) or ', such as https://api.example.com/v1'}: ",
+                  _field(program, "base_url"), url)
+        model = ask(f"  The model's name{_keeps(model)}: ", _field(program, "model"), model)
+        key = ask("  The API key, or the path of a file that holds it; nothing shows as you type"
+                  f"{' (Enter keeps the one you gave)' if key else ''}: ", _key(key), read=questions.unseen)
+        caps = caps or _limits(k, p)
+        say("", "  SIA now asks the model for one word, to see that it answers. This uses a little of your plan there.")
+        if not (why := _store(k, program, {**had, "base_url": url, "key_file": str(new), "model": model, "limits": caps}, key)):
+            break
+        say(f"  FAIL  {why}", "", "  Answer the three again. Enter keeps what you gave, and n stops.")
+    say("  ok    it answered")
+    own = ", ".join(f"{role} ({name})" for role, name in had.get("models", {}).items() if name != model)
+    return "\n".join([
+        f"  Stored: {p.plain} works with {model} from now on{f', except as: {own}' if own else ''}.",
+        *([f"  {p.settings}.models in the Kernel config names those. `sia doctor` tries every model."] if own else []),
+        *([] if _seated(k, program) else [f"  But no agent of this home is {p.plain}: agent in the Kernel config says who they are."]),
+        f"  `sia {p.login}` changes the model, the URL or the key.",
+        f"  The limits are under {p.settings} in {k.config.real}."])
+
+
+def _seated(k, program: str) -> bool:
     try:
-        while True:
-            address = ask(f"  The service's address{_keeps(address) or ', such as https://api.example.com/v1'}: ",
-                          _field(program, "base_url"), address)
-            model = ask(f"  The model's name{_keeps(model)}: ", _field(program, "model"), model)
-            key = ask("  The key, or the path of a file that holds it; nothing shows as you type"
-                      f"{' (Enter keeps the one you gave)' if key else ''}: ", _key(key), read=questions.unseen)
+        return program in agents.from_config(limits.agent_of(k.config.raw())).programs
+    except limits.ConfigError:
+        return True  # what is wrong there is not for here to say
+
+
+def _store(k, program: str, section: dict, key: str) -> str:
+    """Try these settings and, once the model answered, make them the home's: "" then, else what is wrong."""
+    new, name = Path(section["key_file"]), supply.program(program).settings
+    trial = SimpleNamespace(raw=lambda: {name: {**section, "limits": UNBOUND, "models": {}}})
+    with filelock.hold(k.kernel_dir / "state" / f"{program}-key.lock"):  # two at once would clear each other's file
+        try:
+            agents.GATEWAY_SETTINGS[program](section)  # with what a person wrote in it by hand
             filelock.save_secret(new, key.encode())
-            section = {**had, "base_url": address, "key_file": str(new), "model": model, "limits": caps}
-            say("", "  SIA now asks the model for one word, to see that it answers. This uses a little of your plan there.")
-            if not (why := _refusal(k, program, {**section, "limits": UNBOUND}, key)):
-                break
-            say(f"  FAIL  {why}", "", "  Answer the three again. Enter keeps what you gave, and n stops.")
-        say("  ok    it answered")
-        os.replace(new, stored)
-    finally:
-        new.unlink(missing_ok=True)
-    with k.config.rewrite() as raw:
-        raw[p.settings] = {**section, "key_file": str(stored)}
-    return (f"  Stored: the agents work with {model} from now on. `sia {p.login}` changes the model, the address or the key.\n"
-            f"  The limits are under {p.settings} in {k.config.real}.")
+            if why := agents.relay_login(_no_run(k, trial), program, "problem"):
+                raise questions.Stopped(runs.EXIT_REFUSED, f"{why}.")  # where this home is, not what was answered
+            if refused := _refusal(k, trial, program, "implementer"):
+                return refused.why
+            with k.config.rewrite() as raw:
+                raw[name] = section
+        finally:
+            _clear_keys(k, program, new)
+    return ""
+
+
+def _clear_keys(k, program: str, new: Path) -> None:
+    """Remove the files of keys given here that no config names: the one before, or new when it did not get that far."""
+    named = set()
+    for config in (k.config.real, k.config.last_good):  # a running SIA goes by the second while the first is broken
+        try:
+            sections = json.loads(config.read_text()).values()
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, AttributeError):  # nobody can tell what it names, but not new
+            return new.unlink(missing_ok=True)
+        named |= {os.path.realpath(s["key_file"]) for s in sections
+                  if isinstance(s, dict) and isinstance(s.get("key_file"), str)}
+    for file in (*new.parent.glob(f"{program}-key*"), *new.parent.glob(f".{program}-key*")):
+        if os.path.realpath(file) not in named:
+            file.unlink(missing_ok=True)
 
 
 def _limits(k, p: supply.Program) -> dict:
-    say("", "  First, two limits on what the agents may use. SIA counts them in tokens, as model services do. Each request",
-        "  sends the whole conversation again, so one Run can use millions. You can change both later.")
-    a_run = ask("  Millions of tokens a Run may use before SIA stops it, such as 20: ", _millions)
-    a_day = ask("  Millions of tokens a day before SIA waits for tomorrow, such as 100: ", _millions)
+    say("", "  Now two limits on what the agents may use. SIA counts them in tokens, as the service does. Each request sends",
+        "  the whole conversation again: a Run for one very small change took 14 requests and 4.4 million tokens, most of",
+        "  them read from the service's cache. If you pay for what you use, the limit for a day is what bounds your bill.",
+        "  You can change both later.")
+    a_run = ask("  Millions of tokens a Run may use before SIA stops it, such as 20: ", _millions(0))
+    a_day = ask("  Millions of tokens a day before SIA waits for tomorrow, such as 100: ", _millions(a_run))
     return {"per_call": a_run, "per_run": a_run, "per_day": a_day}
 
 
-def _millions(answer: str) -> int:
-    return max(1, int(questions.positive(answer) * 1_000_000))
+def _millions(least: int):
+    """That many million tokens. Too many is a number of tokens; a day with fewer than least, a Run's, would end it."""
+    def parse(answer: str) -> int:
+        millions = questions.positive(answer)
+        if millions > MOST_MILLIONS:
+            raise ValueError(f"That is {millions:,} million tokens. Write 20 for 20 million.")
+        if millions * 1_000_000 < least:
+            raise ValueError(f"One Run may use {least / 1_000_000:g} million, so a day needs at least that.")
+        return max(1, int(millions * 1_000_000))
+    return parse
 
 
 def _keeps(value: str) -> str:
     return f" (Enter keeps {value})" if value else ""
 
 
+def _reads(program: str, name: str, value) -> bool:
+    """Whether the program's own reader of the Kernel config takes the value for this field."""
+    try:
+        agents.GATEWAY_SETTINGS[program]({**FILLED, name: value})
+    except limits.ConfigError:
+        return False
+    return True
+
+
 def _field(program: str, name: str):
-    """The answer, when the program's own reader of the Kernel config takes it for this field."""
     def parse(answer: str) -> str:
         if name == "base_url":  # as a service's own page often shows it
             answer = answer.rstrip("/").removesuffix("/chat/completions")
-        try:
-            agents.GATEWAY_SETTINGS[program]({**FILLED, name: answer})
-        except limits.ConfigError:
-            raise ValueError(WRONG[name]) from None
+        if not _reads(program, name, answer):
+            raise ValueError(WRONG[name])
         return answer
     return parse
 
@@ -145,16 +220,19 @@ def _key(kept: str):
         if not answer and kept:
             return kept
         file = questions.path(answer)
-        if answer.startswith(("/", "~", "./", "../", "'", '"')) or os.path.isfile(file):
+        if len(answer) > 1 and answer[0] == answer[-1] and answer[0] in "'\"":  # a path from a terminal, a key from a page
+            answer = answer[1:-1]
+        if answer.startswith(("/", "~", "./", "../")) or os.path.isfile(file):
             try:
                 with open(file, "rb") as f:
-                    answer = f.read(8192).decode("ascii", "replace").strip()
+                    held = f.read(8192).removeprefix(codecs.BOM_UTF8).strip()  # some editors begin a file with that mark
             except OSError as e:
                 raise ValueError(f"That file cannot be read ({e.strerror}).") from None
-            if not agents.KEY.fullmatch(answer.encode("ascii", "replace")):
+            if not agents.KEY.fullmatch(held):
                 raise ValueError("That file does not hold a key alone, on one line.")
-        elif not agents.KEY.fullmatch(answer.encode("ascii", "replace")):
-            raise ValueError("That is no key: a key is one word of 8 or more letters, digits and signs.")
+            return held.decode("ascii")
+        if not answer.isascii() or not agents.KEY.fullmatch(answer.encode()):
+            raise ValueError("That is no key: a key is one word of 8 or more plain letters, digits and signs.")
         return answer
     return parse
 
@@ -168,46 +246,55 @@ def _read(file) -> str:
 
 # ---------------------------------------------------------------- one word
 
-def _refusal(k, program: str, section: dict, key: str) -> str:
-    """Put one tiny question to the model with these settings, through the gateway (calls.ask): "" when it answers, else
-    what is wrong, in plain words."""
-    asking = _no_run(k, SimpleNamespace(raw=lambda: {supply.program(program).settings: section}))
-    if why := agents.relay_login(asking, program, "problem"):
-        raise questions.Stopped(runs.EXIT_REFUSED, f"{why}.")  # where this home is, not what was answered
+WAIT = "SIA needs no change for this. Try again later, or look at your plan at that service."
+
+
+def _refusal(k, config, program: str, role: str) -> agents.Unready | None:
+    """Put one tiny question to the role's model with the settings in config, through the gateway (calls.ask): None when it
+    answers, else what is wrong and what a person does about it, in plain words."""
+    section = supply.program(program).settings
+    model, where = agents.asked_for(agents.GATEWAY_SETTINGS[program](config.raw().get(section)), role)
     with tempfile.TemporaryDirectory(prefix="sia-model-") as log:
-        ending, out = calls.ask(asking, {"id": _name(), "log_dir": log}, program, "implementer", section["model"],
+        ending, out = calls.ask(_no_run(k, config), {"id": _name(), "log_dir": log}, program, role, model,
                                 [{"role": "user", "content": ONE_WORD}], TRY_SECONDS)
-    return "" if ending == "ok" else _plainly(out, key)
+    if ending == "ok":
+        return None
+    said, login = brief(out.error), login_check.what_to_do(k, program).strip()
+    if said in (agents.POINTS_ELSEWHERE, agents.COMPRESSED):
+        return agents.Unready(f"{said}.", login)
+    if lost := re.fullmatch(r"Cannot reach the model gateway \((\w+)\)", said):
+        return agents.Unready(f"The URL cannot be reached: {NO_CONNECTION.get(lost[1], 'the connection failed')}. SIA connects "
+                              "to it directly, not through a proxy.", login)
+    found = re.search(r"\bHTTP (\d{3})\b", out.output)
+    status, fix = int(found[1]) if found else 0, login
+    if status in (401, 403):
+        return agents.Unready(f"The service refused the key (HTTP {status}). Is it whole, still valid, and a key for this URL?",
+                              login)
+    if status in (402, 429):
+        why, fix = f"The service takes no request now (HTTP {status}). The plan or credit there may be used up", WAIT
+    elif status >= 500:
+        why, fix = f"The service had a fault of its own (HTTP {status}). Try again in a while", WAIT
+    elif status in (200, 404, 405):
+        why = (f"Something answers there, but not that model (HTTP {status}). The URL usually ends in /v1, and the name "
+               "has to be one that the service lists")
+    elif status:
+        why = f"The service turned the request down (HTTP {status})"
+    else:
+        why = f"The model gave no answer that SIA can use: {out.output}"
+        fix = WAIT if isinstance(out.stop, agents.Unavailable) else login
+    why = f"{why}." + (f" It said: {said}" if said else "")
+    if where != f"{section}.model":
+        why, fix = f"{where} names the model {model}. {why}", \
+            fix if fix == WAIT else f"Name a model that the service has in {where}, in {k.config.real}."
+    return agents.Unready(why, fix)
 
 
 # Why no connection was made, by the name of the error the gateway gives.
 NO_CONNECTION = {"gaierror": "no such host name was found", "ConnectionRefusedError": "nothing answers there",
                  "SSLCertVerificationError": "its certificate is not valid, so nobody can tell whose it is",
-                 "SSLError": "it does not speak https"}
-
-
-def _plainly(out: agents.CallOutcome, key: str) -> str:
-    said = brief(out.error)
-    if lost := re.fullmatch(r"Cannot reach the model gateway \((\w+)\)", said):
-        return (f"The address cannot be reached: {NO_CONNECTION.get(lost[1], lost[1])}. SIA connects to it directly, not "
-                "through a proxy.")
-    found = re.search(r"\bHTTP (\d{3})\b", out.output)
-    status = int(found[1]) if found else 0
-    if status in (401, 403):  # what the service says of a key can hold a part of it
-        return f"The service refused the key (HTTP {status}). Is it whole, still valid, and a key for this address?"
-    if status in (200, 404, 405):
-        why = (f"Something answers there, but not that model (HTTP {status}). The address usually ends in /v1, and the name "
-               "has to be one that the service lists")
-    elif status in (402, 429):
-        why = f"The service takes no request now (HTTP {status}). The plan or credit there may be used up"
-    elif status >= 500:
-        why = f"The service had a fault of its own (HTTP {status}). Try again in a while"
-    elif status:
-        why = f"The service turned the request down (HTTP {status})"
-    else:
-        why = f"The model gave no answer that SIA can use: {out.output}"
-    shows_key = any(key[i:i + SHARED] in said for i in range(len(key) - SHARED + 1))
-    return f"{why}." + (f" It said: {said}" if said and not shows_key else "")
+                 "SSLError": "it does not speak https", "TimeoutError": "nothing answered in time",
+                 **dict.fromkeys(("RemoteDisconnected", "ConnectionResetError", "BrokenPipeError", "SSLEOFError"),
+                                 "the connection was closed before any answer")}
 
 
 class _OneWord:
@@ -222,12 +309,35 @@ class _OneWord:
         return dataclasses.replace(start, stdin=prompt) if start.stdin else start
 
 
-def check(k, program: str) -> str:
-    """The program itself answers one word in the sandbox, with this home's settings: "" when it does, else what is
-    wrong. It works in a folder of its own under run/, as long as a Run's (a socket's path may only be so long), and
-    leaves nothing there. Its tokens count for the day."""
-    site = k.home / "run" / "doctor"
-    shutil.rmtree(site, ignore_errors=True)
+def check(k, program: str) -> agents.Unready | None:
+    """Whether the program can work with this home's settings: None, or what is wrong and what a person does about it.
+
+    First SIA itself asks each model that the settings name for a role. What the service, the URL, the key or a model's name
+    is at fault for shows there, so when the program then fails at the same one word in the sandbox, it is the program.
+    It works in a folder of its own under run/, with a name no longer than a Run's (a socket's path may only be so long),
+    and leaves nothing there. A second check waits for the first. The tokens count for the day; with the day's used up,
+    nothing is asked."""
+    with filelock.hold(k.kernel_dir / "state" / "doctor.lock"):
+        try:
+            adapter = agents.from_config(k.config.checked().agent).adapters[program]
+            if capped := adapter.capped(k, ""):
+                return capped
+            tried = set()
+            for role in agents.MODELS:
+                model = agents.asked_for(adapter.settings, role)[0]
+                if model not in tried and (refused := _refusal(k, k.config, program, role)):
+                    return refused
+                tried.add(model)
+            return _own_word(k, adapter)
+        except limits.ConfigError as e:
+            return agents.Unready(limits.refusal_reason(e))
+
+
+def _own_word(k, adapter: agents.Adapter) -> agents.Unready | None:
+    program, run = adapter.name, k.home / "run"
+    for left in run.glob("d-*"):
+        shutil.rmtree(left, ignore_errors=True)
+    site = run / f"d-{secrets.token_hex(2)}"  # a new name each time: the port its gateway listens on comes from it
     inst = launcher.Instance("implementer", site / "ws", site / "001-implementer", program, k.login_dir(program),
                              k.keychain, k.sandbox_read)
     a = {"id": _name(), "log_dir": str(site / "log")}
@@ -235,18 +345,32 @@ def check(k, program: str) -> str:
         inst.write_zone.mkdir(parents=True)
         (inst.attempt_dir / "review").mkdir()
         inst.state_dir.mkdir()
-        adapter = _OneWord(agents.from_config(k.config.checked().agent).adapters[program])
-        ending, out = calls.call(_no_run(k, k.config), a, adapter, inst, ONE_WORD, Decimal("1"),
+        ending, out = calls.call(_no_run(k, k.config), a, _OneWord(adapter), inst, ONE_WORD, Decimal("1"),
                                  SimpleNamespace(call_timeout_seconds=TRY_SECONDS), lambda: float("inf"))
-    except limits.ConfigError as e:
-        return limits.refusal_reason(e)
+        printed = "".join(f.read_text(errors="replace")[-65536:] for f in (site / "log").glob("*.err"))
     finally:
         sandbox_run.kill_group(a.get("agent_pgid"), signal.SIGKILL)  # Ctrl-C came while it ran
         survivors.clear(inst.attempt_dir)
         shutil.rmtree(site, ignore_errors=True)
     if ending == "ok":
-        return ""
-    return f"it gave no answer in {TRY_SECONDS} seconds" if ending == "timeout" else f"{out.output} {out.fix}".strip()
+        return None
+    if isinstance(out.stop, agents.Cap):
+        return agents.Unready(out.output, f"Raise that limit in {k.config.real}.")
+    if isinstance(out.stop, (agents.Quota, agents.Unavailable)):
+        return adapter.capped(k, a["id"]) or agents.Unready(out.output, WAIT)
+    if agents.PORT_IN_USE.search(printed.strip()):
+        return agents.Unready(out.output, "Try again: it then takes another port.")
+    if out.stop or out.own_cause:  # the service again: it takes a question, and not what the program asks with it
+        return agents.Unready(out.output, login_check.what_to_do(k, program).strip())
+    lines = [x for x in printed.splitlines() if x.strip()]
+    last = next((x for x in reversed(lines) if re.search(r"\berror\b", x, re.I)), lines[-1] if lines else "")
+    last = brief(agents.service_words(last, agents.read_key(adapter.settings.key_file)))
+    why = f"it gave no answer in {TRY_SECONDS} seconds." if ending == "timeout" else out.output
+    more = f" It printed: {last.rstrip('.')}." if last and last.removeprefix("Error: ") not in why else ""
+    p = supply.program(program)
+    return agents.Unready(
+        f"{why}{more} The model itself answers, so what fails is the program.",
+        f"Install it again, which also brings it up to date{f': {p.install}' if p.install else '.'}\n{p.whose}".strip())
 
 
 def _name() -> str:

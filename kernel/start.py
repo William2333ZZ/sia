@@ -107,7 +107,7 @@ class Guide:
 
     def check_machine(self) -> None:
         say("", "1. This machine")
-        fix = f"Install it: {self.agent.install}"  # no config yet to name another file in
+        fix = f"Install it: {self.agent.install}\n{self.agent.whose}".strip()  # no config yet to name another file in
         checks = [*doctor.machine(), *([] if self.there() else [doctor.installed(self.agent.name, fix)])]
         say(*doctor.shown(checks))
         if any(c.ok is False for c in checks):

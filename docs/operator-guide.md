@@ -25,12 +25,14 @@ Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
 `sia start <your project's folder>` sets SIA up for one project. It says what each step does, and asks before it changes
 anything:
 
-1. It checks this machine: Python, the sandbox, `git` and Cursor's agent.
+1. It checks this machine: Python, the sandbox, `git` and Cursor's agent. The agent comes from x.ai and calls itself
+   grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it.
 2. It makes a home for SIA, `~/sia-home` unless you name another folder outside your git repositories. You set how many
    minutes a Run may take.
-3. It asks which model the agents work with: the address of a model service, the name of a model there, and a key. You
-   also set two limits in tokens, for one Run and for a day. SIA asks the model for one word before it stores anything,
-   and says in plain words what is wrong when no answer comes.
+3. It asks which model the agents work with: a model service's base URL, the name of a model there, and an API key.
+   Then you set two limits in tokens, for one Run and for a day. If you pay for what you use, the limit for a day is
+   what bounds your bill. SIA asks the model for one word before it stores anything, and says in plain words what is
+   wrong when no answer comes.
 4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. One check asks an agent for one word,
    which uses a little of your plan.
 5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
@@ -66,10 +68,13 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - `sia init "$SIA_HOME" --agent claude-code --usd 5 --minutes 60` makes a home where Claude Code does the work. `--usd`
   is a backstop spend cap at public prices; your plan's usage is what you actually spend. Cursor reports no dollars, so
   its homes need no such cap: nothing there can reach it. Then `sia claude-login` takes the place of `sia cursor-login`.
-- `sia cursor-login` asks which model Cursor works with: two limits in tokens, the service's address, the model's name
-  and the key. The key does not show as you type; you can also name a file that holds it, and SIA copies it. SIA then asks
-  the model for one word, and writes nothing until it answers. Run it again to change the model, the address or the key:
-  Enter keeps what is there, and the limits stay.
+- `sia cursor-login` asks which model Cursor works with: the service's base URL, the model's name, the API key and two
+  limits in millions of tokens. The key does not show as you type; you can also name a file that holds it, and SIA copies
+  it. SIA then asks the model for one word, and stores nothing until it answers. Run it again to change the model, the URL
+  or the key: Enter keeps what is there, and the limits stay.
+- **Choose the limits**: every request sends the whole conversation again, so tokens add up fast. A Run for one very small
+  change took 14 requests and about 4.4 million tokens, most of them read from the service's cache. The limit for a
+  day is what bounds the bill of a service that you pay by use. It cannot be lower than the limit for a Run.
 - `sia claude-login` gives agents a Claude login of their own, kept in the Kernel store; run it yourself, once.
   Do not let them use your personal login: without this one they read your login keychain, which also holds your
   GitHub login, so a misled agent could push or merge anywhere you can. SIA refuses Runs for projects until it
@@ -290,9 +295,9 @@ session to resume, and the Kernel's own copies of the skills (the prompts say wh
 as a plugin it finds by itself).
 
 - **Install it**: `curl -fsSL https://x.ai/cli/unified/install.sh | bash`. It needs no account and no Node.js. It installs
-  `agent-host`, one native program, and links `cursor-agent` to it. The command line from `cursor.com/install` is another
-  program with the same name: a script that takes other options and asks for a Cursor login. SIA cannot run that one, and
-  the two can be installed side by side. The Kernel looks for `agent-host` and then `cursor-agent` in `~/.local/bin`, and
+  `agent-host`, one native program that calls itself grok, and links `cursor-agent` to it. The command line from
+  `cursor.com/install` is another program with the same name: a script that takes other options and asks for a Cursor
+  login. SIA cannot run that one, and the two can be installed side by side. The Kernel looks for `agent-host` and then `cursor-agent` in `~/.local/bin`, and
   last for `cursor-agent` on its `PATH`; to use another file, name it in the Kernel config as `"tools": {"cursor":
   "/absolute/path"}`. The installer's own place works even though the sandbox hides your home folder, because a native
   program gets a read rule for that one file.
@@ -300,7 +305,7 @@ as a plugin it finds by itself).
   `curl -fsSL https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/install.sh | bash`. It tries `x.ai`
   first and goes to the mirror by itself. On a network that drops `x.ai` without an answer, that takes some minutes.
 - **Disk**: the program unpacks itself for each call, about 400 MB in the instance's home. SIA deletes that when the Run
-  ends, so a Run of ten calls holds about 4 GB until then.
+  ends, so a Run of ten calls holds about 4 GB until then. `sia doctor` asks for 6 GB free in a home where Cursor works.
 - **`cursor` in the Kernel config** names the model endpoint, the key file, the model and three token limits, and may name
   a model per role: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key",
   "model": "model-a", "models": {"reviewer": "model-b"},
@@ -318,8 +323,15 @@ as a plugin it finds by itself).
   sandbox and puts the real key into the request itself. What the instance gets is its own `GROK_HOME` with a
   `config.toml` the Kernel writes before each call: the gateway's address inside the sandbox and a key that is none.
   So `key_file` has to be where no instance can read it: a regular file you own with mode 600, no symbolic link,
-  in a folder the sandbox hides (in the SIA home only under `kernel/`). `sia cursor-login` writes it to
-  `kernel/credentials/cursor-key`.
+  in a folder the sandbox hides (in the SIA home only under `kernel/`). `sia cursor-login` writes each key to a new file,
+  `kernel/credentials/cursor-key-...`, names it in the config once the model answered with it, and removes the ones
+  it wrote before. A key file of your own stays where it is.
+- **What the service says** reaches a record or your terminal on one line and without terminal codes. When it shows a
+  part of the key, even a masked one, SIA leaves the words out. SIA does not follow a redirect: `base_url` has to be the
+  final address. A count of tokens that no single request can reach is not believed.
+- **`sia doctor` asks once for each model that the config names**, then has the program itself answer one word in the
+  sandbox. So it can tell a fault of the service from a wrong setting and from a program that is too old or another one,
+  and names the fix for each. With the day's limit used up it asks nothing and says so.
 - **The pstack skills load as a plugin**: `cursor-agent` has no `--plugin-dir` like Claude Code, so before each call the
   Kernel copies its own pstack copy into the instance's `GROK_HOME` (`.grok/installed-plugins/`), registers it there
   and enables it in `config.toml`. The instance then finds those skills by itself, and its prompt names this copy: the

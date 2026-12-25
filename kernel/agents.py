@@ -27,6 +27,7 @@ in kernel/gates.py and kernel/login_check.py.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import email.utils
 import http.client
@@ -1670,6 +1671,10 @@ MAX_HEADERS = 32 * 1024
 MAX_BODY = 64 * 1024 * 1024
 UPSTREAM_TIMEOUT_SECONDS = 600
 STOP_WAIT_SECONDS = 5
+# Tokens that a request can use without a byte of them in it or in its answer: a conversation the service kept, a picture
+# it fetched, reasoning it does not show. No model reads or writes more than this at once. An honest count is never cut.
+UNSEEN_TOKENS = 2_000_000
+LINE_MAX = 1024 * 1024  # bytes of one line of an answer that _Scrub holds back
 AFTER_CAP_SECONDS = 5  # time left for the program to wrap up after a cap; OpenCode retries a 429 forever: no waiting
 KEEP_RUNS = 300
 # The upstream's own quota refusal (#715, ADR-0035): this many 429s with no success between, the first and the last
@@ -1683,7 +1688,7 @@ REFUSAL_WAIT = (60, 86400)
 # and a per-minute rate limit can outlast ten seconds: an hour would idle all OpenCode work for a passing limit.
 # A quota that is really used up pauses again after ten minutes, at the cost of three requests.
 REFUSAL_FALLBACK_SECONDS = 600
-REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body read for its reset time or its code, in memory only
+REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body that is read and passed on
 MODEL_GONE = "model_not_found"  # the code of an endpoint's error when it does not have the model asked for
 GONE_IN_A_ROW = 2  # such answers that end the call: the first, and one repeat in case it was a slip
 # Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
@@ -2006,24 +2011,82 @@ class _UsageReader:
             self.best = found
 
 
-class _Scrub:
-    """Replaces the key in the bytes passing through; it finds the key even when it is split between two chunks."""
-
-    def __init__(self, key: str) -> None:
-        self.key, self.rest = key.encode(), b""
-
-    def feed(self, chunk: bytes) -> bytes:
-        data = (self.rest + chunk).replace(self.key, b"[key]")
-        n = next((n for n in range(min(len(data), len(self.key) - 1), 0, -1) if self.key.startswith(data[-n:])), 0)
-        self.rest = data[len(data) - n:]
-        return data[:len(data) - n]
-
-
 def keyless(key: str, body: bytes) -> bytes:
-    """body, a whole reply in JSON, without the key however JSON spells it, also in JSON inside one of its strings: as it
-    is, with escaped slashes, or in \\u escapes. _Scrub finds only the first."""
+    """body, whole lines of JSON, without the key however JSON spells it, also in JSON inside one of its strings: as it
+    is, with escaped slashes, or in \\u escapes."""
+    if b"\\" not in body:
+        return body.replace(key.encode(), b"[key]")
     spelled = "".join(rf"(?:\\*{re.escape(c)}|\\+u(?i:{ord(c):04x}))" for c in key)
     return re.sub(rf"(?<!\\){spelled}".encode(), b"[key]", body)
+
+
+class _Scrub:
+    """Takes the key out of the bytes passing through (keyless), however they are cut. JSON has no line break inside a
+    text, so a line is passed on once it is whole, which is also the first moment a reader of a stream can use it. Of a
+    line without an end only the last part is held back: more than the longest way to spell the key."""
+
+    def __init__(self, key: str) -> None:
+        self.key, self.held, self.most = key, bytearray(), 64 * len(key)
+
+    def feed(self, chunk: bytes) -> bytes:
+        whole = chunk.rfind(b"\n") + 1
+        if whole:
+            out = keyless(self.key, bytes(self.held) + chunk[:whole])
+            self.held = bytearray(chunk[whole:])
+            return out
+        self.held += chunk
+        if len(self.held) <= LINE_MAX + self.most:
+            return b""
+        data = keyless(self.key, bytes(self.held))
+        self.held = bytearray(data[-self.most:])
+        return data[:-self.most]
+
+    def end(self) -> bytes:
+        return keyless(self.key, bytes(self.held))
+
+
+LEFT_OUT = "[its words are left out: they show a part of the model key]"
+# What moves a terminal's cursor or colours its text: ANSI control sequences, whole.
+_ESCAPES = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?|\x1b.", re.S)
+
+
+def service_words(text: str, key: str) -> str:
+    """What a model service said, or a program that worked with it: fit for a terminal and for a record. On one line,
+    without a sign that prints nothing (a terminal's codes, one that turns the writing around), and LEFT_OUT in its place
+    when it shows a part of the key. Every such text that leaves a call comes through here."""
+    text = _ESCAPES.sub("", str(text)[:REFUSAL_BODY_BYTES])
+    text = " ".join("".join(c if c.isprintable() else " " if c.isspace() else "" for c in text).split())
+    return LEFT_OUT if text and _shows_key(text, key) else text
+
+
+def _shows_key(text: str, key: str) -> bool:
+    """Whether letters and digits of the key stand in text, whatever is between them: six in a row anywhere, or its first
+    or last four in one word, which is how a service shows a key that it masks."""
+    def bare(x: str) -> str:
+        return "".join(c for c in x if c.isalnum()).casefold()
+    whole, said = bare(key), bare(text)
+    return any(whole[i:i + 6] in said for i in range(max(1, len(whole) - 5))) \
+        or any(end in bare(word) for word in text.split() for end in (whole[:4], whole[-4:]))
+
+
+def _turned_down(body: bytes, key: str) -> bytes:
+    """The body of an answer that is no success, as the agent and its log get it: the service's own, unless a text in it
+    shows a part of the key. Then only the error's code stays, which says what went wrong."""
+    body = keyless(key, body)
+    try:
+        todo, texts = [json.loads(body)], []
+        while todo:
+            x = todo.pop()
+            todo += [*x, *x.values()] if isinstance(x, dict) else x if isinstance(x, list) else []
+            texts += [x] if isinstance(x, str) else []
+    except (ValueError, RecursionError):
+        texts = [body.decode("utf-8", "replace")]
+    if not any(service_words(x, key) == LEFT_OUT for x in texts):
+        return body
+    error = _json_object(body).get("error")
+    code = error.get("code") if isinstance(error, dict) else None
+    kept = {"code": code} if isinstance(code, str) and service_words(code, key) == code else {}
+    return json.dumps({"error": {"message": LEFT_OUT, **kept}}).encode()
 
 
 @dataclass
@@ -2038,6 +2101,11 @@ def _refusal(status: int, text: str) -> Reply:
     body = json.dumps({"error": {"message": text, "type": "sia"}}, ensure_ascii=False).encode()
     return Reply(status, "application/json", iter([body]), lambda: None)
 
+
+# The gateway's own words for an answer that it does not pass on.
+POINTS_ELSEWHERE = ("The service's address redirects to another one, which SIA does not follow. Its settings have to name "
+                    "the final address")
+COMPRESSED = "The service sends its answers compressed, though SIA asks for them plain, so SIA cannot read them"
 
 # Sends upstream: (path, headers, body) -> (status, response headers, the response body in chunks)
 Send = Callable[[str, dict, bytes], "tuple[int, dict, Iterator[bytes]]"]
@@ -2060,9 +2128,10 @@ class Gateway:
         # Answers of 500 and up, or no connection at all, since the service last answered anything else; and the last one.
         self.unserved, self.unserved_last = 0, ""
         self.gone = 0  # answers in a row that the endpoint does not have this call's model
+        self.unseen = UNSEEN_TOKENS
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
-        self._busy, self._conns = 0, set()
+        self._busy, self._socks = 0, set()  # connections upstream
 
     # ---- one request
 
@@ -2084,8 +2153,10 @@ class Gateway:
                     self.unserved, self.unserved_last = self.unserved + 1, f"could not be reached ({type(e).__name__})"
             return _refusal(502, f"Cannot reach the model gateway ({type(e).__name__})")
         got = {k.lower(): v for k, v in got.items()}
-        if 300 <= status < 400 or got.get("content-encoding", "identity").lower() != "identity":
-            return _refusal(502, "SIA does not pass on the model gateway's answer (it points elsewhere, or is compressed)")
+        if 300 <= status < 400:
+            return _refusal(502, POINTS_ELSEWHERE)
+        if got.get("content-encoding", "identity").lower() != "identity":
+            return _refusal(502, COMPRESSED)
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
         reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
         head = bytearray()  # the start of the answer, read for a 429's reset time and an error's code only: never kept or written
@@ -2094,8 +2165,11 @@ class Gateway:
             for chunk in chunks:
                 reader.feed(chunk)
                 head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
-                yield scrub.feed(chunk)
-            yield scrub.rest
+                if status < 300:
+                    yield scrub.feed(chunk)
+                elif len(head) >= REFUSAL_BODY_BYTES:
+                    break
+            yield scrub.end() if status < 300 else _turned_down(bytes(head), self.key)
 
         charged: list[int] = []
 
@@ -2105,7 +2179,7 @@ class Gateway:
             charged.append(1)
             self._heard(status, got, bytes(head), body)
             if status < 300:  # what the gateway turned down does not count
-                self._charge(reader.end() or _estimate(len(body), reader.size))
+                self._charge(_possible(reader.end(), len(body), reader.size, self.unseen) or _estimate(len(body), reader.size))
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
 
     def _heard(self, status: int, headers: dict, body: bytes, asked: bytes) -> None:
@@ -2220,11 +2294,9 @@ class Gateway:
         if self.server is not None:  # none when the Kernel itself asks (calls.ask)
             self.server.shutdown()
             self.server.server_close()
-        for conn in list(self._conns):
-            try:
-                conn.sock.shutdown(socket.SHUT_RDWR)
-            except (OSError, AttributeError):
-                pass
+        for sock in list(self._socks):
+            with contextlib.suppress(OSError):
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)  # ssl's own would have the reader fail in another way
         with self._idle:
             self._idle.wait_for(lambda: self._busy == 0, STOP_WAIT_SECONDS)
 
@@ -2233,23 +2305,27 @@ class Gateway:
         u = _base_url(self.settings.base_url, f"{self.settings.section}.base_url")
         conn = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=UPSTREAM_TIMEOUT_SECONDS,
                                            context=ssl.create_default_context())
-        self._conns.add(conn)
+        sock = None
         try:
+            conn.connect()
+            sock = conn.sock  # conn forgets it when the service says it will close after its answer
+            self._socks.add(sock)
             if self.closed:
                 raise OSError("closed")
             conn.request("POST", u.path.rstrip("/") + path, body, headers)
             r = conn.getresponse()
         except BaseException:
-            self._conns.discard(conn)
+            self._socks.discard(sock)
             conn.close()
             raise
 
         def chunks() -> Iterator[bytes]:
             try:
-                while data := r.read1(65536):
+                while not self.closed and (data := r.read1(65536)):  # what already arrived is still there after a stop
                     yield data
             finally:
-                self._conns.discard(conn)
+                self._socks.discard(sock)
+                r.close()
                 conn.close()
         return r.status, dict(r.getheaders()), chunks()
 
@@ -2257,6 +2333,17 @@ class Gateway:
         with self._idle:
             self._busy += n
             self._idle.notify_all()
+
+
+def _possible(reported: dict | None, asked: int, answered: int, unseen: int) -> dict | None:
+    """The usage a service reported, and no more than one request of asked bytes, answered in answered bytes, can have
+    used: a token is a byte or more, and unseen is what may be in neither."""
+    if reported is None:
+        return None
+    cached = min(reported["cache_read"], asked + unseen)
+    out = min(reported["output"], answered + unseen)
+    return {**reported, "cache_read": cached, "input": min(reported["input"], asked + unseen - cached), "output": out,
+            "reasoning": min(reported["reasoning"], out)}
 
 
 def _estimate(asked: int, answered: int) -> dict:

@@ -232,6 +232,16 @@ class Doctor(Case):
                      "is complete", "GB free", "Nothing required is missing."):
             self.assertIn(line, out)
 
+    def test_the_room_it_asks_for_is_what_a_run_of_the_homes_programs_takes(self):
+        self.make()
+        for program, free, enough in (("fake", 3, True), ("fake", 1, False), ("cursor", 5, False), ("cursor", 7, True)):
+            self.rewrite(agent={"slots": [{"implementer": program, "reviewer": program}]})
+            with self.subTest(program=program, free=free), \
+                    mock.patch.object(shutil, "disk_usage", lambda path, gb=free: SimpleNamespace(free=gb << 30)):
+                _, out = self.doctor()
+                self.assertIn(f"  {'ok  ' if enough else 'FAIL'}  {free}.0 GB free where the home is", out)
+                self.assertEqual("Free at least 6 GB" in out, (program, enough) == ("cursor", False), out)
+
     def test_a_kernel_line_setting_that_turns_the_line_off_is_said_by_doctor_and_status(self):
         self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]},
                   kernel_line={"enabled": True, "scope": "all", "approver": "checks"})

@@ -230,6 +230,9 @@ Enforced by `kernel/desks.py`, `kernel/seats.py`, `tests/test_desks.py`, `tests/
 
 On Linux agents run under `bwrap`. `"github": {"kind": "local"}` with `sia order add` is a queue with no
 GitHub. OpenCode runs on Linux with its model key outside the sandbox, in a Kernel gateway that counts tokens.
+A service is not trusted with the key it holds or with the count. The gateway takes the key out of an answer in every
+spelling of JSON. A refusal that shows a part of the key, as a masked one does, passes on its code only, and all its words
+reach a record or a terminal through `agents.service_words`. A count above what one request can use is cut to that.
 `sia line install` copies a Line package: plain files only, at most 5 MB.
 A Line should run on a server with no GitHub login and no model key inside the sandbox.
 Nothing in a Line package sets limits, sandbox reach or the check command.
@@ -457,7 +460,11 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 Since 2026-12-25 it is the program of a new home, for both roles (`supply.FIRST`): it needs no account of its maker, works
 with whatever model the person has a key for, and runs on macOS and Linux with nothing loosened. The product names no
 service and no model. `sia cursor-login` asks for both, for the key and for the token limits, and writes the section only
-after the model has answered one question through the gateway. `--agent claude-code` makes a home with Claude Code instead.
+after the model has answered one question through the gateway. Each key gets a file of its own, and the one write of the
+config that names it is the switch: stopped at any moment, or with two logins at once, a home has all of the old settings
+or all of the new, and a key that was tried. `sia doctor` first asks each named model itself and then has the program ask
+in the sandbox, so what fails only the second time is the program, and the fix it names is one that can help.
+`--agent claude-code` makes a home with Claude Code instead.
 A home that is there keeps its programs. On the Linux machine named above, the same day, a new home went from `sia start`
 to a merged first Order this way, with the real program and a scripted model.
 

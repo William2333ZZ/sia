@@ -18,7 +18,7 @@
     sia --home <home> service uninstall|status  Remove the service / see how it is now
     sia --home <home> rollback <version>  Roll the current version back to any old version (all old versions are kept)
     sia --home <home> cursor-login  You run this once yourself: which model the Cursor instances work with. It asks for the
-        service's address, the model's name and the key (not shown; it goes into the Kernel), and tries them
+        service's base URL, the model's name and the API key (not shown; it goes into the Kernel), and tries them
     sia --home <home> claude-login  You run this once yourself: a dedicated long-lived login for the Claude instances
         (the token is not shown; it goes straight into the Kernel)
     sia --home <home> mcode-login  You run this once yourself: a dedicated login for the MiniMax Code instances

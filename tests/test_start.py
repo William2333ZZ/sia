@@ -54,10 +54,10 @@ else:
     print("0.0.0 (stand-in)")
 """
 WHERE, MINUTES, A_RUN, A_DAY = "Where?", "Minutes", "tokens a Run may use", "tokens a day"
-SERVICE, NAMED, SECRET = "The service's address", "The model's name", "The key, or"
+SERVICE, NAMED, SECRET = "The service's base URL", "The model's name", "The API key, or"
 FOLDER, NAME, TEST, CONNECT = "Which folder?", "A short name", "Which command", "Connect it?"
 SAME = "Is it the same project?"
-HOME = (WHERE, MINUTES, A_RUN, A_DAY, SERVICE, NAMED, SECRET)  # what a new home asks for
+HOME = (WHERE, MINUTES, SERVICE, NAMED, SECRET, A_RUN, A_DAY)  # what a new home asks for
 QUESTIONS = (*HOME, FOLDER, TEST, CONNECT)
 DOLLARS, SIGN_IN, CODE = "Dollars", "Sign in now?", "paste the code: "  # with --agent claude-code, in place of the model's
 SIGNED = (WHERE, MINUTES, DOLLARS, SIGN_IN, CODE)
@@ -155,7 +155,8 @@ class FromNothing(Case):
         code, out = self.start(answers=self.answered(*QUESTIONS))
         self.assertEqual((code, self.asked(out)), (runs.EXIT_OK, list(QUESTIONS)), out)
 
-        raw, stored = self.raw(), self.home / "kernel/credentials/cursor-key"
+        raw = self.raw()
+        stored, = (self.home / "kernel/credentials").iterdir()
         self.assertEqual(raw.pop("projects")["my-app"]["check"], [sys.executable, "-m", "unittest"])
         self.assertEqual(raw.pop("cursor"), {
             "base_url": self.service.address, "key_file": str(stored), "model": MODEL,
@@ -164,7 +165,7 @@ class FromNothing(Case):
         self.assertEqual(raw["agent"], {"slots": [{"implementer": "cursor", "reviewer": "cursor"}]})
         self.assertEqual(stored.read_text().strip(), KEY)
         self.assertEqual((tree(self.app), self.program.read_bytes()), (theirs, program))
-        self.assertEqual([m for m, _ in self.service.asked], [MODEL] * 2, "once by SIA, once by the program in the sandbox")
+        self.assertEqual([m for m, _ in self.service.asked], [MODEL] * 3, "twice by SIA, to store it and in the checks, then by the program in the sandbox")
         self.assertIn("60 minutes or 20,000,000 tokens", out)
         self.assertNotIn("$", out.split("6. Your first Order")[1])
         self.assertEqual(self.events(), ["project_onboarded"], "no Order was filed, approved or run")
@@ -216,7 +217,7 @@ class FromNothing(Case):
             (f"is inside the git repository {self.app}", str(clone / "sia-home")),
             (f"is inside the git repository {clone}", str(self.home)), *self.answered(*HOME[1:]), (TEST, "n")])
         self.assertEqual(code, runs.EXIT_PAUSED, out)
-        self.assertTrue((self.home / "kernel/credentials/cursor-key").is_file())
+        self.assertTrue(list((self.home / "kernel/credentials").iterdir()))
         self.assertEqual([self.git(x, "status", "--short", "--ignored") for x in (self.app, clone)], ["", ""])
 
     def test_a_test_command_that_fails_in_the_sandbox_is_told_and_does_not_stop_it(self):
@@ -262,7 +263,7 @@ class FromNothing(Case):
 
     def test_it_asks_for_a_proxy_only_when_the_shell_sets_one_and_never_shows_that_one(self):
         code, out = self.start(answers=[*self.answered(WHERE, MINUTES), ("HTTP proxy", "socks5://x:1"),
-                                        ("A SOCKS proxy does not work", "http://127.0.0.1:1"), (A_RUN, "n")],
+                                        ("A SOCKS proxy does not work", "http://127.0.0.1:1"), (SERVICE, "n")],
                                HTTPS_PROXY="http://someone:hunter2@127.0.0.1:1")
         self.assertEqual((code, self.raw()["network"]), (runs.EXIT_PAUSED, {"proxy": "http://127.0.0.1:1"}), out)
         self.assertNotIn("hunter2", out)
@@ -282,10 +283,10 @@ class CarryingOn(Case):
                 self.assertEqual(code, runs.EXIT_PAUSED, out)
                 self.assertEqual(self.asked(out), [q for q, _ in usual] + [question])
                 words = self.to_go_on(out)
-                if question == A_RUN:  # the minutes were the last answer the home waited for
+                if question == SERVICE:  # the minutes were the last answer the home waited for
                     self.assertEqual(list(tree(self.home)), ["kernel", "kernel/config.json"])
                 elif question == FOLDER:
-                    self.assertTrue((self.home / "kernel/credentials/cursor-key").is_file())
+                    self.assertTrue(list((self.home / "kernel/credentials").iterdir()))
                 else:
                     self.assertEqual((self.settled(), self.home.exists()), (before, bool(before)))
                 done = settled[question]
@@ -322,7 +323,7 @@ class CarryingOn(Case):
 
     def test_ctrl_c_stops_it_and_it_goes_on_later(self):
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.SIG_IGN))  # as under nohup
-        code, out = self.start(answers=[*self.answered(*HOME[:-1]), (SECRET, "\x03")])
+        code, out = self.start(answers=[*self.answered(WHERE, MINUTES, SERVICE, NAMED), (SECRET, "\x03")])
         self.assertEqual(code, runs.EXIT_PAUSED, out)
         self.assertIn("Nothing was stored", out)
         code, out = self.start(*self.to_go_on(out), answers=self.answered(*HOME[2:], FOLDER, TEST, CONNECT))
@@ -343,6 +344,8 @@ class WhatIsMissing(Case):
             self.assertEqual((code, self.asked(out)), (runs.EXIT_REFUSED, []), out)
             self.assertIn(f"FAIL  {plain} is not installed", out)
             self.assertRegex(out, r"fix: Install it: curl \S+ \S+ \| bash\n")  # there is no Kernel config yet to name it in
+            # The name leads to another program: said once, next to the right one.
+            self.assertEqual((out.count("x.ai and calls itself grok"), out.count("cursor.com")), (plain == "Cursor",) * 2, out)
             self.assertEqual(self.to_go_on(out), argv)
         self.assertFalse(self.home.exists())
 
@@ -371,12 +374,18 @@ class WhatIsMissing(Case):
         self.program.write_text(f"#!{sys.executable}\nraise SystemExit('Error: its runtime is damaged')\n")
         code, out = self.start(answers=self.answered(*HOME))
         self.assertEqual((code, self.asked(out)), (runs.EXIT_FAILED, list(HOME)), out)
-        self.assertRegex(out, r"FAIL  Cursor cannot work: Cursor said: its runtime is damaged.*\n        fix: .*cursor-login")
-        self.assertIn("Where a line above says `sia`, type: ", out)
+        self.assertRegex(out, r"FAIL  Cursor cannot work: Cursor said: its runtime is damaged\..*\n        fix: Install it again.*: curl \S+ \S+x\.ai")
+        self.assertNotRegex(out.split("4. Everything together")[1], "process log|cursor-login")
         self.assertEqual(out.count("FAIL"), 1)
         self.assertNotIn("projects", self.raw())
         self.assertEqual(list((self.home / "run").iterdir()), [])
         model_service.install(self.person)
+        key, = (self.home / "kernel/credentials").iterdir()
+        key.write_text("zz-a-key-from-last-year\n")
+        code, out = self.start(*self.to_go_on(out))
+        self.assertRegex(out, r"FAIL  Cursor cannot work: The service refused the key.*\n        fix: Run `sia .*cursor-login")
+        self.assertIn("Where a line above says `sia`, type: ", out)
+        key.write_text(KEY + "\n")
         code, out = self.start(*self.to_go_on(out), answers=self.answered(FOLDER, TEST, CONNECT))
         self.assertEqual((code, self.asked(out)), (runs.EXIT_OK, [FOLDER, TEST, CONNECT]), out)
 

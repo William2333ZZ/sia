@@ -39,11 +39,11 @@ print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "r
 
 class Service:
     """Its answers. asked: what each request it served was, as (model, the last message). broken: what it answers instead,
-    as (status, body)."""
+    as (status, body). points: where a redirect says to go."""
 
     def __init__(self, test=None, certificate: Path | None = None) -> None:
         """test: ends with it. certificate: speaks https with that one (made by certify), else plain http."""
-        self.asked, self.broken = [], None
+        self.asked, self.broken, self.points = [], None, ""
         service = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -57,6 +57,8 @@ class Service:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(said)))
+                if service.points:
+                    self.send_header("Location", service.points)
                 self.end_headers()
                 self.wfile.write(said)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

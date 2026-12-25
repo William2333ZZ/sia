@@ -68,7 +68,7 @@ def checks(k, login: bool = True) -> list[Check]:
     raw = k.config.raw() if k.config.real.is_file() else None
     programs = _programs(k, raw)
     found = [*machine(), *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
-             _disk(k.home)]
+             _disk(k.home, _real_programs(k, raw))]
     if raw is not None and programs[1:]:
         if not login:
             found.append(Check(None, "the agent programs' login was not checked (--no-login-check)"))
@@ -271,9 +271,14 @@ def _logins(k, raw: dict) -> list[Check]:
     for name in _real_programs(k, raw):
         plain = supply.program(name).plain
         if name in agents.GATEWAY_SETTINGS:
-            why = model_login.check(k, name)
-            out.append(Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip()) if why
-                       else Check(True, f"{plain} reaches its model and answers in the sandbox"))
+            stopped = model_login.check(k, name)
+            if stopped is None:
+                out.append(Check(True, f"{plain} reaches its model and answers in the sandbox"))
+            elif stopped.until:  # nothing to mend: it goes on by itself
+                out.append(Check(None, f"{plain} was not asked: {stopped.why} It goes on tomorrow",
+                                 f"To go on today, raise that limit in {k.config.real}."))
+            else:
+                out.append(Check(False, f"{plain} cannot work: {stopped.why}", stopped.fix))
             continue
         root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
         try:
@@ -303,11 +308,14 @@ def shell_proxy_names() -> list[str]:
     return [n for n in SHELL_PROXY if os.environ.get(n)]
 
 
-def _disk(home: Path) -> Check:
+def _disk(home: Path, programs: list[str]) -> Check:
     free = shutil.disk_usage(_existing(home)).free
     says = f"{free / 1024 ** 3:.1f} GB free where the home is"
-    if free < LEAST_FREE_BYTES:
-        return Check(False, says, f"Free at least {LEAST_FREE_BYTES // 1024 ** 3} GB: each Run copies a repository.")
+    unpacked = max((supply.program(p).a_run_gb for p in programs), default=0)
+    least = LEAST_FREE_BYTES + unpacked * 1024 ** 3
+    if free < least:
+        return Check(False, says, f"Free at least {least // 1024 ** 3} GB: each Run copies a repository" + (
+            f", and its agents' program unpacks itself for each call, about {unpacked} GB in ten calls." if unpacked else "."))
     return Check(True, says)
 
 

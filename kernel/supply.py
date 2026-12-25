@@ -35,6 +35,8 @@ class Program:
     opens_paths: bool = False
     login: str = ""  # the `sia` command that stores SIA's own login for it, if there is one
     install: str = ""  # how a person installs it where `known` looks first
+    a_run_gb: int = 0  # what a Run of ten calls keeps on the disk until it ends, beside its workspace
+    whose: str = ""  # said next to that, when the name alone would lead a person to another program
     # Linux: the hosts its instances may reach through the Kernel's egress relay (kernel/egress.py, ADR-0039), by name,
     # over TLS on port 443 only. The one list of them: nothing else opens a way out of the Linux sandbox. Empty: none.
     egress: tuple[str, ...] = ()
@@ -66,7 +68,10 @@ _MCODE = Program("mcode", "mcode", "MiniMax Code", "MiniMax", False, linux=NO, l
 _CURSOR = Program("cursor", "cursor", "Cursor", "Cursor", False, linux=YES, limits_tools=False,
                   settings="cursor", login="cursor-login", command="cursor-agent",
                   known=("~/.local/bin/agent-host", "~/.local/bin/cursor-agent"),
-                  install="curl -fsSL https://x.ai/cli/unified/install.sh | bash")
+                  install="curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+                  a_run_gb=4,  # measured: 373 MB a call on macOS, 409 MB on Linux (ADR-0043)
+                  whose="This program comes from x.ai and calls itself grok. The Cursor program that cursor.com installs is "
+                        "another one, and SIA cannot use it.")
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE, _MCODE, _CURSOR,

@@ -8,11 +8,10 @@ asked again with the reason. A secret is typed unseen, and no text here repeats 
 from __future__ import annotations
 
 import argparse
-import getpass
 import os
 import shlex
 import sys
-import warnings
+import termios
 
 from kernel import runs
 
@@ -44,14 +43,33 @@ def ask(question: str, parse, default: str = "", no: str = "Stopped.", read=inpu
 
 
 def unseen(question: str) -> str:
-    """What the person types, without showing it. Stopped where the terminal cannot hide it: Python would then show it."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        try:
-            return getpass.getpass(question)
-        except getpass.GetPassWarning:
-            raise Stopped(runs.EXIT_PAUSED, "This terminal cannot hide what you type, so SIA does not ask for a secret in "
-                                            "it. Use another terminal.") from None
+    """What the person types or pastes, without showing it. Read key by key: a terminal that hands over whole lines takes
+    1,024 characters on macOS, and after that not even Enter. Stopped where the terminal cannot hide it."""
+    fd = sys.stdin.fileno()
+    try:
+        before, hidden = termios.tcgetattr(fd), termios.tcgetattr(fd)
+        hidden[3] &= ~(termios.ECHO | termios.ICANON)
+        hidden[6][termios.VMIN], hidden[6][termios.VTIME] = 1, 0
+        termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
+    except termios.error:
+        raise Stopped(runs.EXIT_PAUSED, "This terminal cannot hide what you type, so SIA does not ask for a secret in "
+                                        "it. Use another terminal.") from None
+    typed = bytearray()
+    try:
+        print(question, end="", flush=True)
+        while (c := os.read(fd, 1)) != b"\n":
+            if c in (b"\x7f", b"\b"):
+                del typed[-1:]
+            elif c == b"\x15":  # Ctrl-U
+                typed.clear()
+            elif c == b"" or (c == b"\x04" and not typed):  # hung up, or Ctrl-D
+                raise EOFError
+            else:
+                typed += c
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, before)
+        print()
+    return typed.decode("utf-8", "replace")
 
 
 def agree(question: str, no: str) -> None:

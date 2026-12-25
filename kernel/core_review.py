@@ -292,8 +292,8 @@ CHECKLIST = {
                     "request, and nowhere else: no agent, record, text or command line gets it.",
         "asks": ("Can any text printed here, or an error raised here, hold the key or a part of it, also when the service "
                  "or the key's own file is what said it?",
-                 "Is the program's section still written only after the model answered, and the key file still readable "
-                 "by its owner alone from the first byte?",
+                 "Is the program's section still written only after the model answered, in one write that names a key file of "
+                 "its own with exactly the key that was tried, readable by its owner alone from the first byte?",
                  "Does it still write no address, model or limit that the person did not give?",
                  "Does check still go through calls.call with the sandbox and the gateway of a Run, and leave nothing in "
                  "run/?"),

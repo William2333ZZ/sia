@@ -314,6 +314,19 @@ class CursorCall(unittest.TestCase):
             self.end()
             self.assertNotIn("sk-", self.k.record.events_file.read_text() + json.dumps(self.a), room)
 
+    def test_what_a_service_says_reaches_a_record_plain_and_without_a_part_of_its_key(self):
+        for status, end in ((400, runs.Finished), (503, runs.Paused)):
+            for said, told in ((f"Incorrect API key: {KEY[:5]}****{KEY[-4:]}", "its words are left out"),
+                               ("no \x1b]0;title\x07plan\x1b[2J \u202ehere\x07", "no plan here")):
+                with self.subTest(status=status, said=said):
+                    self.upstream, self.stderr = [status], api_error(said, status)
+                    ended = self.end()
+                    self.assertIsInstance(ended, end)
+                    self.assertIn(told, ended.reason)
+                    kept = self.k.record.events_file.read_text() + json.dumps(self.a, ensure_ascii=False) + ended.reason
+                    self.assertNotIn(KEY[-4:], kept)
+                    self.assertNotRegex(kept, "\\\\u001b|\\\\u0007|\u202e|\x1b")
+
     def test_mcodes_reason_is_wiped_before_it_is_cut(self):
         why = "x" * (agents.MCODE_FAILURE_MAX - 9) + " sk-abcdefghijklmnop1234"
         self.assertNotIn("sk-", agents.mcode_outcome("", 4, f"mcode exec failed: {why}\n").output)
