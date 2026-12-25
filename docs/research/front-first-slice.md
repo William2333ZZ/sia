@@ -32,7 +32,7 @@
 
 - **没接进度数据。** `sia board` 命令（`sia/commands.py:222-231`）用 `board.sample_board()` 的示例数据（`board.py:228-268`，每条都标了“示例”），
   只把**真实版本**并进“做完的”：`_newest_first(data["versions"])` 的每一版变成“第 N 版 + 一句话”（`commands.py:228-229`）。
-  “等你决定”“正在做”“额度”全是示例。`docs/product.md:121` 同样写着“页面有了，但只显示示例数据”。
+  “等你决定”“正在做”“额度”全是示例（`sia/ui/board.py:228-268` 的 `sample_board()` 每条都标了“示例”；当时给用户看的产品说明也写着“页面有了，但只显示示例数据”，该页已删）。
 - **进度数据已经可以读，但没人读。** ADR-0015 的补充（“进度数据”一节）
   说 `data` 里已经有 `progress` 这个键；而 `sia/` 里没有任何代码读它（运行：`grep -rn "progress" sia --include=*.py` 在 `commands.py`、`ui/` 里没有命中；
   `_read_data` 只整理 `versions`，其余键原样保留，`commands.py:71-94`）。
@@ -133,7 +133,7 @@ SIA 自己的命令只能用内核经只读接口给的 `data`（`CODING_STANDAR
 |---|---|---|---|
 | A 把进度数据转成看板数据 | SIA 自己 | 无（用 ADR 里的字段造测试数据；真实样本到了再核对） | 新增 `sia/ui/feed.py`、`sia/tests/test_ui_feed.py` |
 | B 页面加“席位”“最近换上的版本”“数据取自”几块 | SIA 自己 | 无 | `sia/ui/board.py`、新增 `sia/tests/test_ui_board_sections.py` |
-| C `sia board` 改读真实数据，并写出 `board.html` | SIA 自己 | A、B | `sia/commands.py`、`sia/tests/test_commands.py`、`docs/product.md` |
+| C `sia board` 改读真实数据，并写出 `board.html` | SIA 自己 | A、B | `sia/commands.py`、`sia/tests/test_commands.py` |
 | D 内核变更申请：真实样本、分段时间、选项、页面出口 | **内核** | 无 | 内核（只写申请，不改） |
 
 C 改的 `commands.py`、`test_commands.py` 与 A、B 不同；B 不碰 `test_ui_board.py`（新加检查放它自己的新文件），所以 A、B 可以同时做。
@@ -160,7 +160,7 @@ C 改的 `commands.py`、`test_commands.py` 与 A、B 不同；B 不碰 `test_ui
 
 ### 草稿 C：`sia board` 读真实数据并写出文件
 
-- **要什么**：`sia/commands.py` 的 `board` 改成用草稿 A 的 `board_from_data`（去掉示例数据），把页面写进 `data` 约定的 `output_dir` 下的 `board.html`，并在标准输出里用一句话说怎么打开（路径以内核回的“已写到”那一行为准，命令自己不说“已生成”）；`progress` 缺失时只显示版本、页面顶部说明。保留 `sample_board()` 只给测试用，或删掉并同步改测试（先删后加）。更新 `docs/product.md` 里“只显示示例数据”那几句。
+- **要什么**：`sia/commands.py` 的 `board` 改成用草稿 A 的 `board_from_data`（去掉示例数据），把页面写进 `data` 约定的 `output_dir` 下的 `board.html`，并在标准输出里用一句话说怎么打开（路径以内核回的“已写到”那一行为准，命令自己不说“已生成”）；`progress` 缺失时只显示版本、页面顶部说明。保留 `sample_board()` 只给测试用，或删掉并同步改测试（先删后加）。
 - **怎么算做成**：`sia/tests/test_commands.py` 里按真实入口的方式（`run_entry`）跑 `board`：有完整 `progress` → 退出码 0，`output_dir` 下的 `board.html` 有真实 Run、问题、版本、用量，没有“示例”；`progress` 缺失/坏数据 → 退出码 0，标准错误为空，输出里没有 `Traceback` 或 `None`，页面说明读不到、版本照常；已有的 `test_every_registered_command_survives_bad_data` 仍通过；全部检查通过。
 - **不在本项内**：不拉起浏览器；不自动刷新；不做任何会写东西的页面控件；不改内核。
 - **依赖内核**：依赖 A、B；`output_dir` 的搬运是内核现有功能（ADR-0015）；`progress` 真实样本没核对前，A 的映射可能要再调。
