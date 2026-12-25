@@ -130,7 +130,7 @@ class Table(Case):
             n = at[self.DROPPED]
             self.assertIn(f"waits for your yes: `sia approve {n}`", self.order("back", n))
             self.assertEqual((gh.get_issue(n)["state"], self.record(n)["approved"]), ("open", False))
-            self.assertNotIn(f"#{n} (", self.said("status"), "it waits for a yes, and is not held")
+            self.assertNotIn(f"#{n} (", self.said("status", "--all"), "it waits for a yes, and is not held")
         self.said("approve", str(at[self.LINE]))
         for place in (self.OPEN, self.LINE, self.STOPPED, self.FAILED):
             with self.subTest(move="drop", place=place):
@@ -366,10 +366,10 @@ class LaterWord(Case):
         self.home.gh.create_issue("Order", "Acceptance: done.")
         before = exactly_now()
         (self.home.kernel / "state" / "items.json").write_text(json.dumps({"1": {"approved": False, "lock": None, "held": exactly_now()}}))
-        self.assertIn("You hold: #1", self.said("status"))
+        self.assertIn("You hold: #1", self.said("status", "--all"))
         self.home.gh.close(1, "by hand")
         self.serve()
-        self.assertNotIn("You hold", self.said("status"))
+        self.assertNotIn("You hold", self.said("status", "--all"))
         self.home.gh.reopen(1)
         with self.assertRaises(desks.TakenBack):
             order_ops.approve_and_lock(desks.sia(Kernel(self.home.path)), 1, "a yes", None, said=before)
@@ -405,7 +405,7 @@ class LaterWord(Case):
         data = json.loads(f.read_text())
         data["1"]["held"] = exactly_now()
         f.write_text(json.dumps(data))
-        self.assertNotIn("You hold", self.said("status"))
+        self.assertNotIn("You hold", self.said("status", "--all"))
         self.serve()
         self.assertEqual(self.ended(1), ("closed", "completed"))
 
