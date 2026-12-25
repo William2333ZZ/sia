@@ -1,156 +1,83 @@
-# SIA
+# Glossary
 
-SIA（Super Intelligent Agency，超级智能部门）是由多个智能体协作组成、直接与人类交互的通用智能部门，目标是让人类不再需要自己的开发侧人员。
+SIA is a software factory: an Order comes in, goes through the Stations of a Line, and comes out finished. SIA also changes itself the same way.
 
-## Language
+## Words of the product
 
-**SIA**:
-由多个**智能体**组成的通用智能部门，接收人类的工作并交付成果；每项工作属于某个**领域**，并按某个**编排方案**完成。
-_Avoid_: 软件外包团队、开发者工具
+**Order**: A written request from a Requester. It says what is wanted and what counts as done.
 
-**智能体**:
-一个能独立完成任务的自主代理，粒度相当于 Claude Code、Codex 这类现成产品，是 **SIA** 的组成成员。
-_Avoid_: 模型、机器人、子进程
+**Line**: A chain of Stations joined by a Workflow. A Line takes an Order and produces a Deliverable.
 
-**需求方**:
-向 **SIA** 提出工作的人类，不需要懂技术；只提出需求、回答 **SIA** 的需求澄清问题、对最终成果做**验收**。
-_Avoid_: 用户、客户、开发者
+**Station**: One reusable step in a Line, with a purpose, pass criteria, an environment, inputs and outputs. Review never works at what it made itself.
 
-**成品**:
-**SIA** 在软件交付**领域**交到**需求方**手里的东西：已经部署好、**需求方**可以直接使用的软件。
-_Avoid_: 代码、交付物、产出
+**Workflow**: The order of Stations in a Line and where a failed review sends work back. It also sets the most times work may go back.
 
-**验收**:
-**需求方**通过实际使用**成品**来判断它是否满足需求，是人类参与的最后一步；过程中的技术决定不经**需求方**批准。
-_Avoid_: 评审、审批
+**Run**: One pass of one Order through a Line. Each Run starts from a fresh copy of the running version.
 
-**自举**:
-**SIA** 自己发现问题、自己决定改什么、自己把自己改好并换上新一版，全程不经人类提出或批准；人类只是随时可以查看和叫停。它不是 **SIA** 建成之后的一个阶段，而是 **SIA** 形成的方式：从**种子**开始，经过两个**自举阶段**到达这个形态。
-_Avoid_: 自我进化、自我升级
+**Deliverable**: What a Line hands back when the Run ends. For a software project it is the deployed change, or the finished document.
 
-**种子**:
-由 **SIA** 之外搭建的最小 **SIA**：能把"改进 **SIA** 自己"当作一项工作接下来、做完、验证、并换上新**版本**。之后的各项能力（包括对外交付软件）都由它自己长出来。
-_Avoid_: 原型、MVP、第一版
+**Kernel**: The protected base that all Lines share. It gives each Station an isolated environment, keeps records and limits, alone swaps in a new version, and no Line may change it.
 
-**自举阶段**:
-从**种子**到**自举**的两级台阶，前一级有证据做成了才开下一级：一、人类或代理提出一条对 **SIA** 自身的改进，**SIA** 自己改好、通过**考题**、换上新**版本**；二、**SIA** 自己定改什么。
-_Avoid_: 里程碑
+**Agency**: One body of work with its own queue. SIA itself is one; a registered project is another.
 
-**版本**:
-**SIA** 可改部分的一个完整状态。新**版本**必须先在正在运行的**版本**之外验证通过，才能替换它；验证不过，旧**版本**原样保留，并且随时可以退回。
+**seat**: Room for one Run at a time. A seat belongs to an Agency and runs the programs for Implement and Review.
 
-**运行版本**:
-当前正在使用的那个**版本**。每次尝试都从它的一份全新副本开始。
-_Avoid_: 线上版本、主版本
+**Capacity**: The quota of one plan that a seat draws on. A seat uses the Capacity of one provider.
 
-**候选版本**:
-一次尝试改出来、等待验证的**版本**。验证通过才替换**运行版本**；不通过就不替换，**运行版本**保持原样。
+**Requester**: The person who places an Order and receives the Deliverable. No technical knowledge is needed.
 
-**防砖化检查**:
-**受保护的内核**在替换之前对**候选版本**做的一项固定检查：让它完成一道标准的小自改题，证明它仍然能改自己。用来防止 **SIA** 把自己改成再也改不了自己。
-_Avoid_: 冒烟测试、自检
+**Line designer**: The person who chooses Stations, orders them with a Workflow and sets the program at each Station.
 
-**决定方**:
-**SIA** 之外负责提出或批准改什么、回答 **SIA** 在工作中提出的需求与取舍问题、出**考题**并判分、接收**变更说明**、叫停的一方；现在由用户本人和代理共同担任，之后由代理担任。它不属于**受保护的内核**，也不属于 **SIA** 可改部分。
-_Avoid_: 管理员、主人、审批人
+**decision maker**: The person or role outside SIA that sets what SIA works on, answers trade-offs, approves exceptions and takes the change note.
 
-**动手方**:
-**SIA** 内部负责实际改动的**智能体**实例。像一位可信的同事那样接下一项工作：任务算大算小、要不要先问**决定方**、用哪些技能、按什么顺序，都由它自己判断；改动要经**把关方**审查通过才算完成。
+**Program**: The power supply of a Station: Cursor or Claude Code does the work at Implement and at Review. It has no name, no rank and no character.
 
-**把关方**:
-**SIA** 内部负责判定**动手方**的改动能不能通过的**智能体**实例：在内核准备的**审查副本**上审查，对照已锁定的任务单验收条件，找不该通过的理由；判定之后可以复盘、提改进、给分诊建议，并撰写**变更说明**。与**动手方**相互独立，对实现只读，不替**动手方**修改。
-_Avoid_: 评审员、审查者
+Implementer and reviewer are the names in the settings, for the program at Implement and the one at Review.
 
-**内核变更申请**:
-**SIA** 想改**受保护的内核**时提交给人类的大白话申请：想改什么、为什么、有什么风险。**SIA** 自己永远不能直接改内核。
-_Avoid_: 提权、工单
+## Words of SIA's own change
 
-**受保护的内核**:
-**SIA** 自我修改够不着的那部分。它守的是不变量（不能越过隔离、不能超出**资源上限**、不能跳过验证和记录、人类随时能叫停），而不是具体做法；**长期目标**、**考题**及其评分方式、**版本**的替换与退回、叫停开关、**资源上限**都在其中。
-_Avoid_: 核心、内核代码
+**version**: A complete state of SIA's own part. A new version replaces the running version only after it passes every check outside it; an old version stays available to go back to.
 
-**长期目标**:
-由人类写下的、几句大白话的"**SIA** 最终该成为什么样"，是**自举**时决定改什么的方向；属于**受保护的内核**。
-_Avoid_: 愿景、需求
+**candidate**: A version a Run has made and that waits for its checks. A candidate that fails is not swapped in, and the running version stays as it was.
 
-**考题**:
-用来检验**SIA** 某一版是否真的进步的一组小需求，每道由大白话的需求描述和能自动执行的验收检查组成，分为**公开考题**和**隐藏考题**；属于**受保护的内核**。
-_Avoid_: 测试、基准
+**the check before the swap**: The fixed check the Kernel runs on a candidate before it swaps it in. The candidate must still be able to change itself, by doing one small standard self-change task.
 
-**出题方**:
-在 **SIA** 之外、负责编写和更换**考题**并判分的一方，使用 **SIA** 内部没在用的**智能体**，与 **SIA** 不共享记忆或文件。
-_Avoid_: 考官、评测器
+**change note**: The plain-words note that goes with a new version: what changed, why, and the evidence. The Kernel hands it to the decision maker.
 
-**公开考题**:
-**SIA** 日常迭代时可以看到、反复使用的**考题**。
+**review copy**: The clean copy the Kernel gives Review: only the baseline and the candidate, with no plan, notes, commit messages or attempt number from Implement.
 
-**隐藏考题**:
-**SIA** 平时看不到、定期更换的**考题**，用来确认进步不是靠背熟**公开考题**得来的。
+**follow-up**: A problem Review found outside the Order's acceptance criteria, filed as a new Order or issue. It does not block the current Run.
 
-**变更说明**:
-**SIA** 每换上一次新版本时交给人类的大白话说明：改了什么、为什么改、证据是什么。
-_Avoid_: 日志、发布说明
+**triage**: The rule-bound decision on a follow-up or on a question from a Run: approve, close, hold, merge or hand to the decision maker. The rules are in `docs/agents/decision-policy.md`.
 
-**资源上限**:
-**SIA** 每一轮和累计可花费的钱与时间的上限，到达即自动停下；属于**受保护的内核**。
-_Avoid_: 预算、配额
+## Chinese words still in use
 
-**领域**:
-**SIA** 承接的一类工作，决定交付什么成果；目前只有软件交付，之后可能有硬件、算法、科研。
-_Avoid_: 业务线、场景
-
-**编排方案**:
-**智能体**之间的一种协作方式，决定有哪些角色以及它们如何配合；与**领域**相互独立，可以自由组合。它规定角色和交接，不规定每个角色内部的做法：给实例的是角色说明，做法由实例自己判断；必须守的底线由**受保护的内核**强制。
-_Avoid_: 工作流、流程、编排逻辑
-
-**审查副本**:
-**受保护的内核**为**把关方**准备的一份实现区副本：只有"基线"和"任务单 #N"两个提交，作者和时间固定，不带**动手方**的计划、自我说明、提交说明、PR 描述和尝试序号。
-_Avoid_: 评审分支
-
-**提问通道**:
-实例要问**决定方**时用的通道：实例把问题写在自己区域里约定的位置后结束本轮，**受保护的内核**把问题转给**决定方**，再把回答交回同一个会话。
-
-## 产品词汇
-
-An Agency runs Lines on the Kernel. A Line is a chain of Stations joined by a Workflow. Each Station is an Agent plus the environment it works in.
-
-**Agency**：整个部门，即 **SIA** 本身。ADR-0027（多 Agency 与席位）之后有扩展用法：一个 Kernel 可以带多个 Agency，每个改进对象（SIA 自己、每个外部项目）各是一个 Agency。来源：用户当初确认的原义是“SIA 自己”；扩展用法是决定方按 ADR-0027 做的，用户还没有对“项目也叫 Agency”表态。
-
-**席位（seat）**：Kernel 里一个可以跑 Run 的位置，带标签（harness、模型、机器、所属 Agency）。在 Kernel 和配置里叫 seat 或 slot。席位数 = 内核配置里的 slots 数 = 同时能跑的 Run 数。Capacity 指某一家套餐的额度，一个席位用一家的 Capacity。2026-12-10 的配置里共 8 个席位（6 个 Claude Code、2 个 Codex），第 3 个席位分给 console 这个 Agency，其余 7 个归 SIA；以内核配置为准。来源：ADR-0027。
-
-**产线**：面向用户的界面上，席位这 8 条位置（2026-12-10 的配置：6 个 Claude Code + 2 个 Codex = 8，数字以内核配置为准）叫“产线”，不叫“席位”。来源：用户 2026-12-10 原话：“我现在需要看一下 产线的进展（不叫席位）”。注意它和上面的 **Line**（一条 Workflow 的流水线定义）是两个东西，容易混：产线是跑 Run 的位置，Line 是流水线的定义。这个区分是**决定方的理解**，等用户确认。
-
-**Line**：从 Station 库中选取若干 Station，用 Workflow 连接起来，接收一个 Order 并产出一个 Deliverable。现有的**领域**说明承接哪类工作，Line 说明由哪些 Station 完成工作。
-
-**Station**：可复用的一站，独立于任何一条 Line。每个 Station 说明四项内容。
-
-- 职责和合格标准，包括要做什么、怎样算合格。
-- 环境，包括可读写的范围、可用的工具和技能、使用哪份登录。
-- Agent 配置，包括有几个 Agent、各自担任什么角色。有的 Station 只运行程序，Agent 数为零，例如换上新版本之前的自动检查。
-- 输入和输出，包括需要收到什么、需要交出什么。
-
-在现有 Line 中，负责写改动的**动手方**是 Implement 的 Agent，负责审查的**把关方**是 Review 的 Agent。写和审由不同的 Station 承担。
-
-**Workflow**：规定 Station 的执行顺序、某一站未通过时退回哪一站，以及最多退回几次。现有的**编排方案**规定智能体角色及其协作方式，Workflow 描述其中 Station 之间的执行和退回规则，也涵盖只运行程序的 Station。
-
-**Agent**：在 Station 上工作的**智能体**，例如 Claude Code 或 Codex。
-
-**Kernel**：所有 Line 共用的底座，即**受保护的内核**。它为每个 Station 提供隔离环境，管理排队、记录、额度，并支持退回。Line 无权修改 Kernel。
-
-**Order**：交给 Line 的一个**需求**。
-
-**Deliverable**：Line 交付的结果。在软件交付领域，已部署且可直接使用的 Deliverable 就是**成品**。
-
-**Run**：一个 Order 在一条 Line 上走一遍，现称**尝试**。
-
-**Capacity**：指某一家套餐的额度，一个席位用一家的 Capacity。同时能跑多少 Run 由席位数（内核配置里的 slots 数）定，见“席位（seat）”词条。**工位数**是旧称，原来指一条 Line 同时能跑的 Run 数，这个意思现在由席位数表达。
-
-**Line designer**：懂技术或熟悉相关领域的人，负责设计 Station 和 Workflow，并为 Station 配置 Agent。
-
-**Requester**：下 Order、收 Deliverable 的人，无需懂技术，即现有的**需求方**。
-
-**对象说明**：软件开发 Line 此刻在给谁干活的一份配置——仓库是什么、开工前先读什么、检查命令是什么、收尾材料叫什么、后续单怎么提。SIA 自己是默认的那一份（`sia/targets/sia.json`）；外部项目的那一份由编排输入的 `project` 键生成。字段见 [docs/target.md](docs/target.md)。
-
-### 当前的 Line
-
-当前的 Workflow 串起四个 Station，依次为 **Implement → Review → Check → Install**。同一个 Workflow 配置了两组 Agent（Claude Code 和 Codex）。按 2026-12-10 的内核配置共 8 个席位，其中 6 个 Claude Code、2 个 Codex；数字会随配置变，以内核配置为准。
+| Chinese word | English word of today |
+|---|---|
+| 智能体 | Program |
+| 需求方 | Requester |
+| 成品 | Deliverable |
+| 验收 | acceptance |
+| 自举 | bootstrap |
+| 种子 | seed |
+| 版本 | version |
+| 运行版本 | running version |
+| 候选版本 | candidate |
+| 防砖化检查 | the check before the swap |
+| 决定方 | decision maker |
+| 动手方 | implementer |
+| 把关方 | reviewer |
+| 内核变更申请 | Kernel change request |
+| 受保护的内核 | Kernel |
+| 考题 | benchmark question |
+| 变更说明 | change note |
+| 资源上限 | limit |
+| 领域 | domain |
+| 编排方案 | orchestration |
+| 审查副本 | review copy |
+| 提问通道 | question channel |
+| 席位 | seat |
+| 产线 | Line |
+| 对象说明 | target description |
+| 需求 | Order |
+| 尝试 | Run |

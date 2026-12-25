@@ -17,7 +17,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OWN_PART = ("sia", "GLOSSARY.md", "CODING_STANDARDS.md", "AGENTS.md", "docs/product.md", "docs/goal.md", "docs/target.md",
+OWN_PART = ("sia", "GLOSSARY.md", "CODING_STANDARDS.md", "AGENTS.md", "docs/goal.md", "docs/target.md",
             "docs/order-format.md", "docs/line-designer.md", "docs/bootstrap-acceptance.md", "docs/agents", "docs/research",
             "docs/adr")
 KERNEL_ADR_MAX = 1000
@@ -129,7 +129,7 @@ class KernelCitationRule(unittest.TestCase):
 
     def test_a_colon_or_the_word_line_without_a_kernel_line_number_is_allowed(self):
         for ok in ("ADR-0012", "ADR-0015 says so", "ADR-0023: the old Kernel gates the new one", "ADR-0015: 3 reasons",
-                   "ADR-1005:3", "ADR-1005 lines 3-4", "sia/commands.py lines 222-231", "docs/product.md lines 3-4",
+                   "ADR-1005:3", "ADR-1005 lines 3-4", "sia/commands.py lines 222-231", "docs/target.md lines 3-4",
                    "docs/agents/lessons.md line 3"):
             self.assertEqual(kernel_citations(ok), [], ok)
 
@@ -154,7 +154,7 @@ class KernelCitationRule(unittest.TestCase):
         folder = "docs/" + "adr/"
         for ok in ("ADR-0012", "ADR-0015 says so", folder, folder + "README.md", folder + "1005-pstack-in-default-line.md",
                    "1001-event-sourced-orders.md", "run-0012-notes.md", "a-0580-report.md",
-                   "docs/product.md" + ":121", "docs/agents/lessons.md" + ":3-4", "sia/commands.py:222-231",
+                   "docs/target.md" + ":121", "docs/agents/lessons.md" + ":3-4", "sia/commands.py:222-231",
                    "docs/research/order-intake.md" + ":39", "docs/research/order-intake.md", "docs/goal.md", "README.md",
                    "docs/research/" + KERNEL_NOTES[4] + ".md", "docs/build-your-own-line" + ".md",
                    "docs/operator-guide" + ".md", "orbis:" + folder + "0070" + "-unified-design.md",
@@ -167,7 +167,7 @@ class KernelCitationRule(unittest.TestCase):
                      "docs/operator-guide" + ".zh.md", *(f"docs/research/{note}.md" for note in KERNEL_NOTES)):
             self.assertTrue(kernel_owned(path), path)
             self.assertFalse(in_own_part(path), path)
-        for path in (folder + "1001-a.md", "docs/product.md", "docs/agents/lessons.md", "docs/research/order-intake.md",
+        for path in (folder + "1001-a.md", "docs/target.md", "docs/agents/lessons.md", "docs/research/order-intake.md",
                      "sia/order.py", "GLOSSARY.md"):
             self.assertFalse(kernel_owned(path), path)
             self.assertTrue(in_own_part(path), path)

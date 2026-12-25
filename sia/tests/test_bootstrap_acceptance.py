@@ -843,6 +843,8 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertIn("`sia status` exists", line)
         named = re.findall(r"`([a-z-]+)`", line.split("`sia/commands.py` registers", 1)[1])
         self.assertEqual(sorted(named), sorted(commands.COMMANDS))
+        guide = (ROOT / "docs" / "operator-guide.md").read_text(encoding="utf-8")
+        self.assertIn("| `status` | Runs, the queue, paused programs, projects and plan usage, in plain words |", guide)
 
     def test_b2_6_no_longer_says_advise_mode_is_current(self):
         """#883: the mode is the Order's sentence, word for word, marked as not checked by the builder."""
