@@ -342,7 +342,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     cost = result.session_total_usd or Decimal("0")
     spend(a, cost, {"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                     "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                    **({"tokens": result.tokens} if result.tokens else {}), **result.reads()})
+                    **({"tokens": result.tokens} if result.tokens else {}), **result.seen()})
     k.runs.save(a)
     k.record.event("call_finished", a["id"], role=launcher.TRIAGE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))

@@ -174,7 +174,7 @@ class TheProgramReadsTheGuideItIsTold(Case):
                     said = self.said()[-1]
                     self.assertEqual((said["role"], said["program"]), (role, "cursor"))
                     self.assertIn("Operation not permitted", said["why"])
-                    self.assertEqual(self.outcome.reads(), {"pstack_unreadable": said["why"]})
+                    self.assertEqual(self.outcome.seen(), {"pstack_unreadable": said["why"]})
 
 
 class AGuideTheSandboxCloses(Case):
@@ -196,7 +196,7 @@ class AGuideTheSandboxCloses(Case):
         (said,) = self.said()
         self.assertEqual((said["attempt"], said["role"], said["program"]), ("a-0001", "reviewer", "claude-code"))
         self.assertIn(f"Operation not permitted: {PSTACK}/skills/poteto-mode/worker.md", said["why"])
-        self.assertEqual(out.reads()["pstack_unreadable"], said["why"])
+        self.assertEqual(out.seen()["pstack_unreadable"], said["why"])
 
 
 # Run inside the sandbox: try to change the user settings Claude Code reads in the instance's home, every way there is,
@@ -326,9 +326,9 @@ class PstackReadsAreCounted(unittest.TestCase):
                      {"command": f"cat {PSTACK}/skills/poteto-mode/SKILL.md"},
                      {"file_path": "/elsewhere/worker.md"})
         self.assertEqual(agents.claude_tool_calls_under(out, PSTACK), 2)
-        self.assertEqual(agents.claude_outcome(out, 0).reads(), {"pstack_reads": 2})
+        self.assertEqual(agents.claude_outcome(out, 0).seen(), {"pstack_reads": 2})
         self.assertEqual(agents.claude_tool_calls_under("not json\n", PSTACK), 0)
-        self.assertEqual(agents.CallOutcome(True, Decimal("0"), "").reads(), {})  # a program the Kernel cannot read
+        self.assertEqual(agents.CallOutcome(True, Decimal("0"), "").seen(), {})  # a program the Kernel cannot read
 
     def test_the_run_summary_shows_one_number(self):
         call = {"program": "claude-code", "outcome": "ok", "seconds": 5, "cost_usd": "0"}

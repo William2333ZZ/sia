@@ -37,6 +37,9 @@ On `master` since 0.2.0:
   in the middle of a word.
 - The headings that SIA writes into an Order are English now: the one above its own draft, and the one above the note that you
   add to a yes. An Order that has a Chinese one keeps it, and SIA reads both.
+- SIA says when a program's own tools can write no file: in `sia status` after the third time in a row, in the Run, and to
+  itself when it looks for its next work. Cursor had this on macOS from 16 to 25 December. Its agents got by with commands,
+  so most Runs ended well, and nobody saw it until finished work was lost.
 - A Run no longer fails because its program printed a number of thousands of digits, or open brackets without an end.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no

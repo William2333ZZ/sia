@@ -50,11 +50,20 @@ from typing import Callable, Iterator, Protocol
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import claude_login, filelock, launcher, plan_usage, supply
+from kernel import claude_login, filelock, kernel_line, launcher, plan_usage, supply
 from kernel.limits import ConfigError
-from kernel.records import once, wiped
+from kernel.records import brief, now, once, wiped
 
 FAKE_AGENT_SOURCE = Path(__file__).with_name("fake_agent.py")
+
+
+@dataclass(frozen=True)
+class Writes:
+    """How often a program's own tools wrote a file where the call may write, how often they were not let, and why not the last
+    time. Nobody else says so when it is each time: the agent gets by with a shell, and now and then its work is lost."""
+    made: int = 0
+    refused: int = 0
+    why: str = ""
 
 
 @dataclass(frozen=True)
@@ -89,15 +98,19 @@ class CallOutcome:
     pstack_reads: int | None = None
     # Why the pstack guide the prompt names could not be read in the call's sandbox (calls.closed_guide); "" when it was.
     pstack_unreadable: str = ""
+    # None when none of its tools was to write a file, or the program's output does not show it.
+    writes: Writes | None = None
 
     def __post_init__(self) -> None:
         if self.ok and self.stop is not None:
             raise ValueError("a call that went through has no stop")
 
-    def reads(self) -> dict:
-        """What the call's record says of pstack: pstack_reads when they were counted, pstack_unreadable when it was."""
+    def seen(self) -> dict:
+        """What the call's record says of what its agent did: pstack_reads when they were counted, pstack_unreadable when it
+        was, writes when there were any, with the time, because the calls of two Runs go on side by side."""
         return {**({} if self.pstack_reads is None else {"pstack_reads": self.pstack_reads}),
-                **({"pstack_unreadable": self.pstack_unreadable} if self.pstack_unreadable else {})}
+                **({"pstack_unreadable": self.pstack_unreadable} if self.pstack_unreadable else {}),
+                **({"writes": {**dataclasses.asdict(self.writes), "at": now()}} if self.writes else {})}
 
 
 @dataclass(frozen=True)
@@ -1439,6 +1452,39 @@ def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome
     return _said(dataclasses.replace(out, session_total_usd=None, model=""), None, tokens or None)
 
 
+_CURSOR_WRITE_TOOLS = ("write", "search_replace")
+_NOT_LET = re.compile(r"(?:permission|access) denied|operation not permitted|read-only file system", re.IGNORECASE)
+
+
+def cursor_writes(stdout: str, zone: Path) -> Writes | None:
+    """How often cursor-agent's own tools wrote a file in zone, by its output. A call starts there, so a relative path begins
+    there. A write that failed for another reason, such as words that are not in the file, counts as neither."""
+    made, refused, why, zone = 0, 0, "", os.path.realpath(zone)
+    for line in stdout.split("\n"):
+        if '"tool_call"' not in line:
+            continue
+        try:
+            tool = json.loads(line)["tool_call"]["function"]
+            result, path = tool["result"], os.path.realpath(os.path.join(zone, json.loads(tool["arguments"])["file_path"]))
+            if tool["name"] not in _CURSOR_WRITE_TOOLS or not path.startswith(zone + os.sep):
+                continue
+            wrote = "success" in result.keys()
+            said = "" if wrote else next((x for x in _texts(result) if _NOT_LET.search(x)), "")
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):  # a line of another shape, or not a call's end
+            continue
+        made += wrote
+        refused, why = (refused + 1, said) if said else (refused, why)
+    return Writes(made, refused, kernel_line.visible(brief(why))) if made or refused else None
+
+
+def _texts(x) -> Iterator[str]:
+    if isinstance(x, str):
+        yield x
+    elif isinstance(x, (dict, list)):
+        for y in x.values() if isinstance(x, dict) else x:
+            yield from _texts(y)
+
+
 def cursor_argv(resume_session: str | None = None) -> list[str]:
     """cursor-agent's command line (fixed; the flags are explained above). It checks the plugin copies first, as a Claude Code
     start does: the prompt names the skills there."""
@@ -1561,7 +1607,7 @@ class CursorAdapter:
                                stdin=cursor_prompt(prompt, bool(resume)))
 
     def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
-        return cursor_outcome(stdout, exit_code, stderr)
+        return dataclasses.replace(cursor_outcome(stdout, exit_code, stderr), writes=cursor_writes(stdout, inst.write_zone))
 
     def unready(self, k) -> Unready | None:
         """Its program is where an instance can run it; its model key is where no instance can read it and the Kernel can."""

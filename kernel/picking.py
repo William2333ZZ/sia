@@ -67,7 +67,7 @@ from pathlib import Path
 from kernel import (agents, calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
                     projects, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
-from kernel.records import STATUS_PLAIN, Follower, brief, exactly_now, follow, now
+from kernel.records import STATUS_PLAIN, Follower, brief, exactly_now, follow, now, warnings
 
 KIND = gates.PICKING
 OP = "intake_orders"
@@ -451,6 +451,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     for x in list(reversed(ended))[:MAX_LISTED]:
         lines.append(f"- Run {x['number']} \"{brief(x['request'], 120)}\": {STATUS_PLAIN.get(x['status'], x['status'])}"
                      + (f". {brief(x['reason'], 300)}" if x.get("reason") else ""))
+        lines += [f"  WARNING: {brief(w, 300)}" for w in warnings(x)]
         # A Kernel Line Run: why its candidate was not swapped in. Without it, picking proposes the same Kernel Order again.
         # The reason may hold text the candidate printed: squeezed into one quoted line, data only, not the Kernel's or the owner's words.
         why = _kernel_rejection(x)
