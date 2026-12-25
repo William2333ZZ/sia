@@ -460,6 +460,31 @@ class T14_LaunchNamesOnly(unittest.TestCase):
             L.build_profile(dataclasses.replace(inst, login_dir=F.kernel / "codex-login"), (F.kernel,),
                             agents.CodexAdapter().launch(inst, "x", 1))
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS sandbox rules")
+    def test_the_shared_temp_folder_is_forbidden_and_for_cursor_it_is_not_there(self):
+        """Cursor refuses every write of its file tools when the look is forbidden: one folder that it never writes is in there."""
+        inst = L.Instance("implementer", F.attempt, F.root / "state-lookup", "cursor")
+        cursor = agents.CursorAdapter(agents.Cursor("https://api.example.invalid/v1", F.root / "key", {}, "MiniMax-M4"))
+        L.prepare_state(inst, (F.kernel,))
+        for launch, error in ((L.PLAIN, "PermissionError"), (cursor.launch(inst, "x", 1), "FileNotFoundError")):
+            for code, says in (("os.stat('/private/tmp')", error), ("os.path.realpath('/tmp', strict=True)", error),
+                               ("os.listdir('/private/tmp')", "PermissionError"), ("open('/private/tmp/sia-x', 'w')", "PermissionError")):
+                with self.subTest(code, error=error):
+                    r = L.run_sandboxed(inst, [sys.executable, "-I", "-c", f"import os; {code}"], (F.kernel,), launch=launch)
+                    self.assertRegex(r.stderr, rf"\n{says}: ")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS sandbox rules")
+    def test_a_home_below_the_shared_temp_folder_is_reached_with_cursor_too(self):
+        home = Path(tempfile.mkdtemp(prefix="sia-isotest-", dir="/private/tmp"))
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        inst = L.Instance("implementer", home / "attempt", home / "state", "cursor")
+        inst.write_zone.mkdir(parents=True)
+        cursor = agents.CursorAdapter(agents.Cursor("https://api.example.invalid/v1", F.root / "key", {}, "MiniMax-M4"))
+        L.prepare_state(inst, (F.kernel,))
+        look = "import os, sys; print(os.path.realpath(sys.argv[1], strict=True))"
+        r = L.run_sandboxed(inst, [sys.executable, "-I", "-c", look, str(inst.write_zone)], (F.kernel,), launch=cursor.launch(inst, "x", 1))
+        self.assertEqual(r.stdout.strip(), str(inst.write_zone), r.stderr)
+
 
 class T7_Plugin(unittest.TestCase):
     """Plugin copies the Kernel holds: each loads from the Kernel's copy, and the Kernel refuses to start when a copy
