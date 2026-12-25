@@ -102,19 +102,6 @@ def _version_name(v):
     return "版本号暂时读不到的一版" if n is None else f"第 {n} 版"
 
 
-def _newest_first(versions):
-    """按换上的时间从新到旧排；时间读不到的按版本号，再读不到的排最后。"""
-    def key(v):
-        try:
-            stamp = datetime.fromisoformat(v["installed_at"]).timestamp()
-        except (ValueError, OverflowError, OSError):
-            stamp = float("-inf")
-        n = v["version"]
-        number = n if n is not None else float("-inf")
-        return (stamp, number)
-    return sorted(versions, key=key, reverse=True)
-
-
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$")
 _WHAT = re.compile(r"^(?:改了什么|What changed)\s*(?:[：:]\s*(.*))?$", re.I)  # #828：英文的变更说明同样认
 _WHAT_HEADING = change_note.WHAT_HEADING  # 标题规则只在 change_note 写一处
@@ -218,18 +205,6 @@ def list_versions(args, data):
               f"  这一版{_money(v['cost_usd'])}")
     if running is None and not bad_count:
         print("\n目前没有正在运行的版本。")
-    return 0
-
-
-@command("board")
-def show_board(args, data):
-    """输出看板页面（HTML）。内核还没开放进展数据，先用示例数据，做完的里并入真实版本。"""
-    from sia.ui import board
-    shown = board.sample_board()
-    shown["version_warning"] = _version_warning(data["bad_version_count"])
-    shown["done"] = [{"name": _version_name(v), "summary": _one_line(v["summary"])}
-                     for v in _newest_first(data["versions"])] + shown["done"]
-    print(board.render(shown))
     return 0
 
 

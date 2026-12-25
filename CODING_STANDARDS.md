@@ -62,7 +62,7 @@ python3 -m unittest discover -s sia -t .
 - 每条命令在 `sia/tests/` 里有检查；`sia/tests/test_commands.py` 会把每条登记的命令按内核的方式跑一遍。
   命令默认 30 秒内要做完，输出不超过 1 MB。
 - `sia/tests/test_commands.py` 的 `test_every_registered_command_survives_bad_data` 用一组坏数据运行每条登记的命令，检查退出码为 0、标准错误为空、标准输出有内容，且输出里没有 `Traceback` 或 `None`。
-  同文件的 `Entry` 和 `VersionsCommand` 以及 `sia/tests/test_ui_board.py` 的 `Command` 检查特定输入的提示，包括读不出 JSON、版本列表格式错误和坏条目计数。测试用例之外的提示是否易懂、是否符合数据，由把关方审查。
+  同文件的 `Entry` 和 `VersionsCommand` 检查特定输入的提示，包括读不出 JSON、版本列表格式错误和坏条目计数。测试用例之外的提示是否易懂、是否符合数据，由把关方审查。
 
 ## 已经由程序把守的
 
