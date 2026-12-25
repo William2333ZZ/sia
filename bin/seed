@@ -43,8 +43,7 @@ LEFT_OUT = {
     "how the owner decided, and the tests that quote it": (
         "sia/tests/decision_cases_full.json", "sia/tests/test_decision_cases_full.py", "sia/tests/test_triage_gaps.py::Cases",
         "sia/tests/test_decision_policy.py::test_case_1_crash_split_out_and_marked_historical",
-        "sia/tests/test_decision_policy.py::test_example_236_and_case_18_use_agent_doc_wording",
-        "sia/tests/test_glossary.py"),
+        "sia/tests/test_decision_policy.py::test_example_236_and_case_18_use_agent_doc_wording"),
     # A new home has pages of its own there (ownership.NEW_HOME_FILES).
     "the owner's goal, how far it is, and the tests that quote them": (
         *ownership.NEW_HOME_FILES, "sia/tests/test_goal_doc.py", "sia/tests/test_bootstrap_acceptance.py",
@@ -56,7 +55,8 @@ LEFT_OUT = {
         "sia/tests/test_order_picking.py::test_docs_describe_second_class",
         "sia/tests/test_picking_evidence_rule.py::test_rule_12_untouched",
         "sia/tests/test_picking_evidence_rule.py::ChecklistAndGoalHonest"),
-    "a test that wants more than 150 files, which only the whole version has": ("sia/tests/test_kernel_doc_citations.py",),
+    "tests that count on files which only the whole version has": (
+        "sia/tests/test_kernel_doc_citations.py", "sia/tests/test_glossary.py::test_unused_words_are_left_out"),
 }
 # The tests of the picking rules judge drafts against the owner's goal and list. Here they get a goal and a list of their
 # own, so a new home's owner may change those pages.
@@ -77,15 +77,6 @@ REWORDED = {
         (r"The repo is `William2333ZZ/sia`\. Pass `-R William2333ZZ/sia` to every",
          "The repository is the one this home's Orders live in, and your task names it. If it names none, run no `gh` command. "
          "Otherwise pass `-R <owner>/<repo>` to every"),),
-    "GLOSSARY.md": (
-        (r"现在由用户本人和代理共同担任，[^。\n]*。", "由用户或他指定的代理担任。"),
-        (r"来源：用户当初确认[^\n]*", ""),
-        (r"\d{4}-\d\d-\d\d 的配置里共 \d+ 个席位[^\n]*?以内核配置为准。", "共有几个席位、各归谁，以内核配置为准。"),
-        (r"席位这 \d+ 条位置（[^（）]*）叫", "席位叫"),
-        (r"来源：用户 \d{4}-\d\d-\d\d 原话：“[^”]*”。", ""),
-        (r"这个区分是\*\*决定方的理解\*\*，等用户确认。", ""),
-        (r"同一个 Workflow 配置了两组 Agent[^\n]*", "每个席位用哪种 Agent，以内核配置为准。")),
-    "docs/product.md": ((r"；这是决定方的扩展，[^。\n]*表态", ""),),
     "docs/agents/domain.md": ((r"real cases in", "cases in"),),
     "docs/agents/decision-policy.md": (
         (r"用户指示（原话：“[^”]*”），", ""),
@@ -129,6 +120,9 @@ REWORDED = {
         (r"def judge\(o\):\n    return order\.judge\(o, LINES\)\n", PICKING_TESTS_PAGES),
         (r"goal=goal, conditions=COND\)", "goal=goal or GOAL, conditions=COND, real_only=REAL_ONLY)"),
         (r"（p1）#452", "（p1）#9452")),
+    "sia/tests/test_order_title_why.py": (
+        (r"import PICKING\n", "import PICKING, judge\n"),
+        (r"def judge\(o\):\n    return order\.judge\(o, LINES\)\n\n\n", "")),
 }
 VERSION = re.compile(r"^(?:Version|Roll back to version|Start publishing: SIA's current version) (\d+)\b")
 

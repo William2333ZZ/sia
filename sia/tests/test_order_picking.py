@@ -21,6 +21,9 @@ PICKING.update({
     "status": "draft",
     "depends_on": [],
     "references": [],
+    "title": "SIA asks a person only for decisions that are theirs to make",
+    "why": "Every Order waits for a person to approve it, even when nothing about it is an exception. The owner is asked for "
+           "decisions that are not theirs to make.",
 })
 
 
@@ -263,7 +266,11 @@ class Docs(unittest.TestCase):
             "kernel-line", "kernel_line.scope", "all", '"labels": ["kernel-line"]', "deliverable", "acceptance",
             "kernel_names_file", "sia.order.open_kernel_items(open-items.md 全文)",
             "planning/goal.md", "planning/owner.md", "docs/goal.md", "GOAL.md", "picking.goal_repo",
-            "from-owner", "plan",
+            "from-owner", "plan", "title", "why", "/", "\\", "_", "#",
+            "Make state cleanup before an agent starts tolerate a folder whose removal the operating system denies with PermissionError",
+            "SIA starts its work even when an old folder cannot be deleted",
+            "Repair the stored mixed-language behaviour on a project's own Line package (see 实测1 and 实测2)",
+            "On your own Lines SIA answers in one language",
             '{"note": "为什么不提"}', '{"note": "材料不全：缺 <哪份>"}',
         }
         self.assertTrue(set(keys) <= sect_keys, sect_keys)

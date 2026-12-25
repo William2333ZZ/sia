@@ -39,7 +39,7 @@ On `master` since 0.2.0:
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.
 - The demo and the Linux sandbox's tests passed on a real Ubuntu 22.04 server. Linux stays experimental.
-- A new home starts from version 289 of SIA's own part. Before, it started from the first one. So a project's own Line
+- A new home starts from version 295 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
   newest version.
 - You can change your mind about one Order: `sia order drop` stops its work and closes it, `sia order hold` takes your yes
