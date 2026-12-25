@@ -393,6 +393,9 @@ as a plugin it finds by itself).
   in a folder the sandbox hides (in the SIA home only under `kernel/`). `sia cursor-login` writes each key to a new file,
   `kernel/credentials/cursor-key-...`, names it in the config once the model answered with it, and removes the ones
   it wrote before. A key file of your own stays where it is.
+- **Its file tools** never write a few folders of your machine, one of them in `/tmp`, and look up where each one is before
+  they write anything. When the sandbox forbids the look they refuse every write. So on macOS Cursor's sandbox answers that
+  `/private/tmp` is not there. Nothing in it can be read or written, as for every other program.
 - **What the service says** reaches a record or your terminal on one line and without terminal codes. When it shows a
   part of the key, even a masked one, SIA leaves the words out. SIA does not follow a redirect: `base_url` has to be the
   final address. A count of tokens that no single request can reach is not believed.

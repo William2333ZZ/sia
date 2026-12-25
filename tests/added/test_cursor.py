@@ -548,7 +548,8 @@ class TheSandboxRules(Case):
         codex = agents.CodexAdapter().launch(self.inst, "hi", Decimal("1"))
         lines = launcher.build_profile(self.inst, launch=self.adapter.launch(self.inst, "hi", Decimal("1"))).splitlines()
         plain = launcher.build_profile(self.inst, launch=launcher.PLAIN).splitlines()
-        self.assertEqual([x for x in lines if x not in plain], [port, sock, rule])
+        no_temp = '(deny file-read-metadata (with errno ENOENT) (literal "/private/tmp"))'
+        self.assertEqual([x for x in lines if x not in plain], [no_temp, port, sock, rule])
         # A profile takes the last rule that matches: the allow has to come after the deny it lifts.
         self.assertGreater(lines.index(rule), lines.index("(deny network-outbound (remote unix-socket))"))
         for inst, launch in ((self.inst, launcher.PLAIN), (dataclasses.replace(self.inst, program="opencode"), opencode),
