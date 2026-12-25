@@ -313,8 +313,18 @@ def escalate(k, text: str, key: str, round_id: str | None, by: str = KIND) -> in
     return made[0] if made else None
 
 
+def order_of(matter: dict) -> int | None:
+    """The Order that this matter asks the person to decide on."""
+    about = re.fullmatch(r"order:(\d+)", str(matter.get("key")))
+    return int(about[1]) if about else None
+
+
 def open_escalations(k) -> list[dict]:
-    return [x for x in _load(k).get("escalations") or [] if isinstance(x, dict) and x.get("status") == "open"]
+    """The matters that still wait for a person. The keeper hands up only Orders that nobody decided on, so a yes or a
+    no to the Order itself is the answer."""
+    waits = [x for x in _load(k).get("escalations") or [] if isinstance(x, dict) and x.get("status") == "open"]
+    orders = desks.sia(k).items.load() if waits else {}
+    return [x for x in waits if not any(orders.get(str(order_of(x)), {}).get(said) for said in ("lock", "no"))]
 
 
 def approved_past_screen(k) -> list[dict]:
@@ -572,6 +582,16 @@ class Watch:
     def wind_down(self) -> str:
         """On a stop: make the running round stop. "running" means it has not stopped yet."""
         return self._guarded(self._wind_down)
+
+    def settle_closed(self) -> str:
+        """An Order that was closed on GitHub needs no decision any more, so the question about it leaves the inbox."""
+        return self._guarded(self._settle_closed)
+
+    def _settle_closed(self) -> str:
+        about = {order_of(x): x["number"] for x in open_escalations(self.k)}
+        for n in desks.closed_among(self.k, about.keys() - {None}):
+            mark_read(self.k, str(about[n]))
+        return ""
 
     def _gone(self, running: dict) -> str:
         """Whether the process of the round recorded in the state is gone: why in plain words if gone, "" if still there."""

@@ -1171,20 +1171,6 @@ def approved_since(desk, n: int, moment: str) -> bool:
     return bool(at) and datetime.fromisoformat(at) >= datetime.fromisoformat(moment)
 
 
-def _closed_orders(k, dm) -> set[int]:
-    """The Orders open inbox items ask about that are closed on GitHub now: one listing, and a look at each Order it
-    left out, as a listing alone is no evidence (ADR-0036). Empty when GitHub does not answer: the next look finds them."""
-    asked = {order_asked(i) for i in dm.open_items()} - {None}
-    if not asked:
-        return set()
-    try:
-        gh = desks.Desk(k, retry=False).gh
-        return {n for n in asked - {i["number"] for i in gh.list_issues() if i["state"] == "open"}
-                if (gh.get_issue(n) or {}).get("state") == "closed"}
-    except ConfigError:
-        return set()
-
-
 def edited(item: dict, issue: dict, note: str = "") -> bool:
     """The Order's title or body is no longer what this inbox item showed. The approval's own note, written into the
     body by a try that was cut off, is no change."""
@@ -1222,7 +1208,7 @@ def catch_up(k, desk, dm) -> int:
     carried out (approved ones locked and dispatched; rejected ones closed). The picking Run is over, however it ended
     (_asked); this only changes that draft's outcome in its record, saved draft by draft. An answer that fails is
     reported once and tried again, and holds up neither the others nor the dispatcher. Returns how many records changed."""
-    done, closed = 0, _closed_orders(k, dm)
+    done, closed = 0, desks.closed_among(k, {order_asked(i) for i in dm.open_items()} - {None})
     asking = k.runs.kept("picking.asking", None, lambda: [a["id"] for a in _rounds(k.runs.all()) if any(_unanswered(a))])
     for a in map(k.runs.get, asking):
         drafts, done_by = _unanswered(a)
@@ -1253,7 +1239,8 @@ def _by_hand(n: int, yes: bool) -> str:
 
 def _draft_answered(k, desk, a: dict, r: dict, dm, closed: set[int]) -> bool:
     """A draft waiting for the decision maker: carry out the answer, if there is one, on the Order as it is now. One
-    whose Order was approved or closed itself needs none. True when the draft's record changed. closed: _closed_orders."""
+    whose Order was approved or closed itself needs none. True when the draft's record changed. closed: the Orders asked
+    about that are closed on GitHub."""
     from kernel import keeper
     n, item = r["issue"], dm.item(r["key"])
     if item and item["status"] == "open" and (n in closed or approved_since(desk, n, item["asked_at"])):

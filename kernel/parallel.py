@@ -441,6 +441,7 @@ class Pool:
             desks.catch_up(desks.sia(k))  # GitHub writes left undone at the end (closes, labels): retried until done (ADR-0021)
             if desk is not None:
                 picking.catch_up(k, desk, self.dm)  # picking's Order drafts in the decision maker's inbox: act on the answered ones (ADR-0024)
+                self.keeping.settle_closed()
                 kernel_flow.catch_up(k, self.dm)  # withdraw Kernel candidates no one waits for; pass the guard's alerts to the decision maker (ADR-0023)
         return look
 

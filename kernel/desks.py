@@ -592,6 +592,19 @@ def todo_add(desk: Desk, entry: dict, error: Exception) -> None:
     desk.k.record.event("github_todo_added", entry.get("attempt"), **{x: y for x, y in entry.items() if x != "attempt"})
 
 
+def closed_among(k, orders: set[int]) -> set[int]:
+    """Which of SIA's own Orders are closed on GitHub now: one listing, and a look at each Order it left out, as a listing
+    alone is no evidence (ADR-0036). Empty when GitHub does not answer: the next look finds them."""
+    if not orders:
+        return set()
+    try:
+        gh = Desk(k, retry=False).gh
+        return {n for n in orders - {i["number"] for i in gh.list_issues() if i["state"] == "open"}
+                if (gh.get_issue(n) or {}).get("state") == "closed"}
+    except ConfigError:
+        return set()
+
+
 def catch_up(desk: Desk) -> int:
     """Do the GitHub writes on the to-do list again and drop the ones that work. Returns how many are left. The dispatcher calls it every round."""
     if not todo_list(desk):
