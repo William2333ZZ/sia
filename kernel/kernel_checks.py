@@ -531,7 +531,8 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         return "finished", ("the existing checks on the candidate failed: these were skipped on the candidate "
                             "(not on the old Kernel): " + ", ".join(skipped[:5])), {}
     a["kernel_line"].update(not_runnable_here=here, not_reached=late)
-    _end_old_tests(a, rec, len({r["id"] for r in rows} - set(set_aside)), set_aside, late, st.suite_names, save)
+    passed = len({r["id"] for r in rows} - set(set_aside))
+    _end_old_tests(a, rec, passed, set_aside, late, st.suite_names, save)
     if late:
         k.record.event("kernel_checks_not_reached", a["id"], tests=late, ran=len(rows))
     if here:
@@ -578,4 +579,4 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
             + (f"; {there}" if there else ""), NOT_HERE if not good else PART if skipped or there else PASSED, save)
     k.record.event("kernel_checks_passed", a["id"], ran=len(rows), added=added_count)
     return "finished", "", {"evidence": {"old_tests": old_tests, "new_tests": True, "canary": True, "roundtrip": True},
-                            "counts": {"old_tests": len(rows), "new_tests": added_count}}
+                            "counts": {"old_tests": passed, "new_tests": added_count}}
