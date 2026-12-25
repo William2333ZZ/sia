@@ -19,7 +19,7 @@ import time
 import unittest
 from datetime import datetime
 
-from kernel import desks, doctor, gates, keeper, runs, status
+from kernel import desks, doctor, gates, keeper, picking, runs, status
 from kernel.supervisor import Kernel
 from tests.test_gates import FAILS
 from tests.test_orchestration import LIMITS, SIA
@@ -263,6 +263,20 @@ class Waits(MadeUp):
             "sia keeper read 2   Please look at this: “The disk is nearly full”",
             "sia kernel-pending  Use this change to the Kernel? #6 “Faster checks”",
             "sia resume 3        Run 3 reached its limit, so raise the limit first: #8 “Read the config once”"])
+
+
+    def test_an_order_that_sia_proposed_stands_there_once(self):
+        self.config(github={"kind": "local"})
+        gh = desks.sia(self.k).gh
+        mine, proposed = gh.create_issue("Read the config once", ""), gh.create_issue("Sort the names", "")
+        try:
+            status.workflow_host.decision_maker(self.k).approve(
+                picking.APPROVAL_WHAT, picking._order_ask(proposed, "Sort the names", "SIA proposed it", ""), "a-0001:work:1:order:0")
+        except status.decision.Waiting:
+            pass
+        self.assertEqual(self.part(status.WAITS), [
+            "sia accept 1   Approve this Order? #2 “Sort the names”",
+            f"sia approve {mine}  Approve this Order? #1 “Read the config once”"])
 
 
 class HeldUp(MadeUp):

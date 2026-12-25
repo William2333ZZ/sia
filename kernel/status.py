@@ -190,13 +190,14 @@ def _waiting(home: _Home) -> Iterator[Row]:
         yield Row(f"sia resume {a['number']}", f"Run {a['number']} {_stopped(a, v)}: {_about(a)}")
     if not home.local:
         return
+    settled_there = {(desks.SIA, picking.order_asked(i)) for i in home.inbox.open_items()}  # `sia accept` is above
     for desk in desks.every(k):
         proposed = workflow_host.filed_by(k, desk.name)
         for issue in desk.gh.list_issues():
             at = desk.name, issue["number"]
             command = f"sia approve {_show(at).lstrip('#')}"
             if issue["state"] == "open" and at not in home.on and at not in home.held and issue["number"] not in proposed \
-                    and not home.orders.get(at, {}).get("approved") and command not in dict(asked):
+                    and at not in settled_there and not home.orders.get(at, {}).get("approved") and command not in dict(asked):
                 asks = "It failed. Try it again?" if order_ops.FAILED_LABEL in issue["labels"] else "Approve this Order?"
                 yield Row(command, f"{asks} {_show(at)} {inbox.quoted(issue['title'])}")
 
