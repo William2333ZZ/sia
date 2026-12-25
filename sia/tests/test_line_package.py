@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sia import definition, kickoff, linepackage, orchestrate, workflow
+from sia import definition, linepackage, orchestrate, workflow
 
 PROJECT = {"name": "demo", "repo": "o/demo", "branch": "main", "check": ["true"], "check_text": "true", "empty": False}
 ITEM = {"number": 7, "title": "做点事", "body": "验收：能转译。"}
@@ -232,7 +232,7 @@ class Prompts(Base):
         self.assertTrue(p.endswith(
             'When this station is done, write .sia/result.json {"artifacts": {"analysis": "..."}}.\n'
             'To start a skill write {"skill": "<name>", "args": "..."} (yours: ' + ", ".join(workflow.ROLES["implementer"].skills)
-            + "). To ask the decision-maker, write .sia/question.md " + kickoff.ASK_FORM + " and end the turn."), p)
+            + "). To ask the decision-maker, write .sia/question.md and end the turn."), p)
 
     def test_a_station_without_artifacts_answers_done(self):
         self.assertIn('When this station is done, write .sia/result.json {"done": "<one sentence on what you did>"}.\n',
