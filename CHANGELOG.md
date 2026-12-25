@@ -56,6 +56,8 @@ On `master` since 0.2.0:
   several times a second: with 700 Runs that was more than half of one core, all day.
 - What a station answers counts, whether its program writes it into `.sia/result.json` or gives it as its whole reply. Before,
   a Run failed at its last step when Cursor only replied, and its finished work was lost.
+- What SIA asks you says which Run asks, what a yes and a no do, and what happens next. It no longer speaks of agents with
+  roles, such as "the picking agent".
 - Your home keeps its versions. To move one to the version a release starts from, run
   `sia switch-sia <tag> --repo .` in your clone. That drops the changes SIA made to its own part in your home;
   `sia switch-sia --back` returns.

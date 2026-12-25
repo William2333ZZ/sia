@@ -136,8 +136,8 @@ Each start makes a new link, on a new address, and the old one opens nothing. `-
 perhaps, and is less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
 
 Each item in `sia inbox` starts with what is asked and about which thing: "Approve this Order? #12 “Add a --name flag”".
-Below it: why you are asked, what a yes and a no do, and then the whole of what was asked. An agent's words stand
-either in lines of their own, which start with "│ ", or in quote marks (“ ”) inside a line of the Kernel's. Quote marks
+Below it: why you are asked, what a yes and a no do, and then the whole of what was asked. What AI wrote stands
+either in lines of its own, which start with "│ ", or in quote marks (“ ”) inside a line of the Kernel's. Quote marks
 in those words are shown as '. In a terminal every row of a long line starts with "│ " too, and "↳ " starts a row that
 goes on a line of the Kernel's. When the output goes into a pipe or a file, the lines are whole.
 
@@ -155,8 +155,8 @@ command line and the inbox say which item in which file is damaged, and what is 
 SIA would then ask or decide that matter again, as if you had never answered it. "Repair a damaged record" below says how
 to put it right.
 
-A program reads `sia inbox --json`, never the printed inbox, where an agent's question can look like another item.
-It is one object with four lists, each made from the Kernel's records. In a field of one line, an agent's words stand in
+A program reads `sia inbox --json`, never the printed inbox, where a question that AI wrote can look like another item.
+It is one object with four lists, each made from the Kernel's records. In a field of one line, what AI wrote stands in
 quote marks (“ ”); only `triage` holds nothing else and has none.
 
 - `items` wait for you: `number` (0 for a damaged record without one that can be used), `kind`
@@ -220,7 +220,7 @@ The message names the file, the item and what is missing or wrong in it.
    | `status` | `"answered"` if the log has an answer to this number, `"withdrawn"` if it says so, or else `"open"` |
    | `approved` | For an approval you answered: `true` if the log says `accept`, `false` if it says `reject` |
    | `answer` | For a question you answered: your words, the `text` in the log |
-   | `key` | The name by which the Run finds its answer. The record of the same request in `triage.json`, in the same folder, has it. For what the picking agent asked, `kernel/state/attempts/<attempt>.json` has it. |
+   | `key` | The name by which the Run finds its answer. The record of the same request in `triage.json`, in the same folder, has it. For what SIA asked when it looked for its next work, `kernel/state/attempts/<attempt>.json` has it. |
 
 4. Run `sia inbox`. When the message is gone, run `sia serve` again.
 
