@@ -52,7 +52,7 @@ class On(Case):
         self.assertEqual(self.home.gh.list_issues(), [], "not one reached SIA's repository")
         self.assertFalse((self.home.kernel / "state" / "items.json").exists())
         comments = "\n".join(self.project_gh().get_issue(2)["comments"])
-        self.assertIn("Triage agent's decision (for the decision maker) on \"label #2 ready-for-agent\": 批准", comments)
+        self.assertIn("SIA decided on \"label #2 ready-for-agent\" without asking the decision maker: 批准", comments)
         self.assertIn("Rules: 规则 A", comments)
         [rec] = self.records()
         self.assertEqual((rec["issue"], rec["ref"], rec["project"], rec["repo"]),

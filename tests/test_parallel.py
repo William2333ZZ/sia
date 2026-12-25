@@ -238,7 +238,7 @@ class MovedOthersLines(Case):
         self.serve()
         by_item = {a["item"]["number"]: a for a in self.home.attempts()}
         self.assertEqual((by_item[1]["status"], by_item[2]["status"]), ("succeeded", "failed"))
-        self.assertIn("the reviewer did not confirm", by_item[2]["reason"])
+        self.assertIn("Review did not confirm it", by_item[2]["reason"])
         self.assertEqual(self.home.running_files()["sia/shared.py"], "A = 1\nB = 1\n")
         self.assertFalse(self.home.events("overwrite_accepted"))
 
@@ -296,7 +296,7 @@ class MergedChecksFail(Case):
         self.assertEqual(len(mine), 1)
         self.assertEqual(sorted(p["state"] for p in prs), ["merged", "merged"])
         comments = "\n".join(mine[0]["comments"])
-        for words in ("The reviewer's verdict: pass", "Handed back to the implementer for rework (hand-back 1)", "The candidate was updated", "Self-change check: passed"):
+        for words in ("The Review station passed it (code-review)", "Sent back to the Implement station (time 1)", "The candidate was updated", "Self-change check: passed"):
             self.assertIn(words, comments)
         self.assertIn(f"#{by_item[2]['item']['number']}", mine[0]["body"])
 

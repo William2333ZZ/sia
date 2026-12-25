@@ -435,18 +435,27 @@ def _body(k, a: dict) -> str:
     item = a.get("item")
     lines = [a.get("change_note") or "(no change note)", "", "---", "",
              "- Issue: " + (f"#{item['number']}" if item else f"none (the one-line request of `sia run`: {brief(a['request'], 200)})"),
-             f"- Implementer: {_program(agent, 'implementer')}; reviewer: {_program(agent, 'reviewer')}",
+             by_ai(_program(agent, "implementer"), _program(agent, "reviewer")),
              f"- Run {a['number']} ({a['id']}), based on current version {a.get('first_base', a['base_version'])}",
              "- The SIA Kernel published this PR as the public mirror of SIA's version store (SIA's own version store "
              "is the truth). The Kernel merges it when the new version is swapped in, and closes it with the reason "
              "when it is not."]
     if a.get("pr_body"):
-        lines += ["", "## PR description from the implementer", "", a["pr_body"]]
+        lines += ["", FROM_IMPLEMENT, "", a["pr_body"]]
     return "\n".join(lines)[:COMMENT_LIMIT]
 
 
+FROM_IMPLEMENT = "## Description from the Implement station"
+
+
+def by_ai(implement: str, review: str) -> str:
+    """The line of a PR's text that says what of it AI wrote, and with which programs."""
+    return (f"- Written by AI: {implement} made the change at the Implement station; {review} reviewed it at the Review station "
+            "and wrote the note above")
+
+
 def _program(agent: dict, role: str) -> str:
-    """Which program the implementer / reviewer is: a per-role setting first, then the shared adapter."""
+    """Which program works in this role: a per-role setting first, then the shared adapter."""
     own = (agent.get("roles") or {}).get(role) if isinstance(agent.get("roles"), dict) else agent.get(role)
     own = own if isinstance(own, dict) else {}
     kind = own.get("adapter") or agent.get("adapter") or "unknown"
@@ -462,7 +471,7 @@ def _review_report(a: dict) -> str:
         if h.get("role") == "reviewer" and h.get("skill") == "code-review" and isinstance(r, dict) \
                 and r.get("verdict") == "pass":
             report = str(r.get("report") or "").strip()
-            return "The reviewer's verdict: pass (code-review)" + (f"\n\n{report}" if report else "")
+            return "The Review station passed it (code-review)." + (f" Its report, written by AI:\n\n{report}" if report else "")
     return ""
 
 

@@ -679,12 +679,12 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     if name is None and why == "same":
         return unasked(landing.Rejected(
             "This change touches core files, so another program must do the core review; "
-            "but this Run's implementer and reviewer already use two programs, "
-            "and there is no third. Do this Order again on a seat where implementer and reviewer use the same program"))
+            "but this Run already uses two programs, one at Implement and one at Review, "
+            "and there is no third. Do this Order again on a seat that has one program for both"))
     if name is None:
         return unasked(landing.Parked(runs.Paused.stopped(
             "This change touches core files, so another program must do the core review, "
-            "but the agent in the Kernel config has only one program. "
+            "but the Kernel config names only one program under agent. "
             "The Kernel will not fall back to the same program: decision maker, add a seat of another "
             "program (for example Codex) in agent.slots, log in, then `sia resume`")))
     # A gate only an outage closed does not hold the review: a Run the outage stopped goes on past it (ADR-0033), and
@@ -751,7 +751,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
         kernel_box.remove(ws)
     a["active_seconds"] = spent + time.monotonic() - start
     outcome = "pass" if scored.outcome == "pass" else "fail"
-    why = scored.why if scored.outcome != "malformed" else f"the reviewer gave no answer that qualifies ({scored.why})"
+    why = scored.why if scored.outcome != "malformed" else f"the review gave no answer that qualifies ({scored.why})"
     noted = kernel_approval.note_core_review(
         d, run=a["id"], fingerprint=fp, outcome=outcome, why=why, files=core, program=name,
         session=result.session_id if result else None, answer=answer or "", tests=tests_report, materials=digest,

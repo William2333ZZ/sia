@@ -143,7 +143,7 @@ class On(Case):
         started = next(i for i, e in enumerate(ev) if e["event"] == "attempt_started" and e.get("item") == 2)
         self.assertLess(installed, started)
         comments = "\n".join(self.home.gh.get_issue(2)["comments"])
-        self.assertIn("Triage agent's decision (for the decision maker) on \"label #2 ready-for-agent\": 批准", comments)
+        self.assertIn("SIA decided on \"label #2 ready-for-agent\" without asking the decision maker: 批准", comments)
         self.assertIn("Rules: 规则 A", comments)
         self.assertIn("[triage 1] #2 “批准”: “", self.inbox())
 
@@ -161,7 +161,7 @@ class On(Case):
         r = self.home.sia("overrule", "1", "this one is needed now")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.items()["2"]["approved"])
-        self.assertIn("The decision maker overruled: approved", "\n".join(self.home.gh.get_issue(2)["comments"]))
+        self.assertIn("The decision maker overruled SIA, which had not approved this Order: it is approved now.", "\n".join(self.home.gh.get_issue(2)["comments"]))
         self.assertNotEqual(self.home.sia("overrule", "1", "change again").returncode, 0)
 
     def test_a_hold_while_an_overrule_looks_at_github_is_the_later_word(self):

@@ -360,7 +360,7 @@ class Locking(Case):
         self.serve()
         issue = self.home.gh.get_issue(2)
         self.assertEqual(issue["labels"], ["needs-triage"])
-        self.assertIn("The reviewer's triage suggestion: ready-for-agent", issue["comments"][0])
+        self.assertIn("suggests the label ready-for-agent", issue["comments"][0])
         self.assertTrue(self.home.events("label_rejected"))
 
 

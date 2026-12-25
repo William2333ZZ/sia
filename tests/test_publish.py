@@ -93,9 +93,9 @@ class PublishedAttempts(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         [pr] = self.home.prs()
         self.assertEqual((pr["head"], pr["base"], pr["state"]), ("sia/a-0001", "sia-live", "merged"))
-        # The body is the change note, naming the issue and which program the implementer and the reviewer are.
+        # The body is the change note, naming the issue and which program worked at which station.
         self.assertTrue(pr["body"].startswith(NOTE.strip()))
-        for words in ("Issue: none", "add a greeting command", "Implementer: fake Claude", "reviewer: fake Claude",
+        for words in ("Issue: none", "add a greeting command", "fake Claude made the change at the Implement station", "fake Claude reviewed it at the Review station",
                       "Run 1 (a-0001)", "SIA's own version store is the truth"):
             self.assertIn(words, pr["body"])
         self.assertTrue(pr["title"].startswith("Run 1: "))
@@ -291,7 +291,7 @@ class Settings(unittest.TestCase):
         body = publish._body(K, a)
         self.assertTrue(body.startswith("the change note"))
         self.assertIn("Issue: #12", body)
-        self.assertTrue(body.endswith("## PR description from the implementer\n\nthe implementer's note"))
+        self.assertTrue(body.endswith("## Description from the Implement station\n\nthe implementer's note"))
 
     def test_programs_are_named_per_role(self):
         self.assertEqual(publish._program({"adapter": "claude-code"}, "implementer"), "Claude Code")

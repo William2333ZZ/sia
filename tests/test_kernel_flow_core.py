@@ -98,7 +98,7 @@ class PassedReviewThenApproval(Case):
         self.assertIn(f"`{CORE}` (other core)", text)
         self.assertIn("tests.test_kernel_approval", text)
         self.assertIn("pass on the candidate", text)
-        self.assertIn("the reviewer did not follow it", text)
+        self.assertIn("the review did not follow it", text)
         self.assertIn("1. 防得住：看了改动的那几行，核对还在。", text)
         self.assertIn("added_by_a_run", text)
         self.assertRegex(text, r"(?m)^- core_review: passed \(\S+ to \S+\)$")

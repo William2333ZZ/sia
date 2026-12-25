@@ -76,7 +76,7 @@ class Projects(ProjectCase):
         a = self.go()
         self.assertEqual(a["status"], "failed")
         self.assertIn("Remote check linux failed", a["reason"])
-        self.assertIn("handed back to the implementer 2 times", a["reason"])
+        self.assertIn("sent back to Implement 2 times", a["reason"])
         self.assertNotIn("app.txt", self.files_on_main())
 
     def test_unreachable_waits_and_can_be_resumed(self):

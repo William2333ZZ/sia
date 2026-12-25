@@ -332,7 +332,7 @@ class Kernel:
                 done = f"The approval of {desk.show(n)} is withdrawn."
                 try:
                     gh.remove_label(n, order_ops.READY)
-                    gh.comment(n, f"The decision maker overruled: the triage agent's approval is withdrawn. Reason: {text}")
+                    gh.comment(n, f"The decision maker overruled SIA, which had approved this Order by itself: the approval is withdrawn. Reason: {text}")
                 except desks.NotPrivate as e:  # the project repository may not be written now: the approval is withdrawn, so it is not dispatched
                     done += f" The label and comment were not written: {e}"
             else:
@@ -340,9 +340,9 @@ class Kernel:
                     raise runs.Refused(f"{desk.show(n)} is in {desk.repo}, but project {desk.name}'s queue is not there now. Not overruled.")
                 if issue is None or issue["state"] != "open":
                     raise runs.Refused(f"Not overruled: {order_ops.order_problem(desk, n, issue)}")
-                order_ops.approve_and_lock(desk, n, "the decision maker overruled the triage agent's rejection", rec["attempt"], note=text,
+                order_ops.approve_and_lock(desk, n, "the decision maker overruled SIA, which had not approved it", rec["attempt"], note=text,
                                            said=said)
-                gh.comment(n, f"The decision maker overruled: approved (the triage agent had not approved it). Reason: {text}")
+                gh.comment(n, f"The decision maker overruled SIA, which had not approved this Order: it is approved now. Reason: {text}")
                 done = f"{desk.show(n)} is approved and locked."
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)

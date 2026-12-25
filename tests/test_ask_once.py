@@ -209,7 +209,7 @@ class RequestsOfOrdinaryRuns(Case):
         op = {"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}
         self.home.gh.edit_body(n, "one line\n\n#1: another line")
         first = self.waiting(k, a, op)
-        self.assertIn(f"#{n}, as the reviewer suggests it:\n│ small\n", first["text"])
+        self.assertIn(f"#{n}, as the review suggests it:\n│ small\n", first["text"])
         self.assertIn(f"#{n} “a follow-up”\n│ one line\n│ \n│ #1: another line", first["text"])
 
         self.home.gh.edit_body(n, "delete the backups")
