@@ -114,7 +114,7 @@ class Guide:
             raise Stopped(runs.EXIT_REFUSED, "This machine lacks something SIA needs. Nothing was changed.")
         if self.folder:
             try:
-                startable(self.folder)
+                startable(self.folder, Kernel(self.home) if self.there() else None)
             except ValueError as e:
                 self.folder = None if isinstance(e, AnotherFolder) else self.folder
                 raise Stopped(runs.EXIT_REFUSED, f"{e}", "Nothing was changed.") from None
@@ -221,7 +221,7 @@ class Guide:
         if self.folder is None:
             say(*about)
             about = []
-            self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x)))))
+            self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x))), k))
         try:
             plan = self.look(k, about)
         except onboard.Refused as e:
@@ -374,11 +374,11 @@ class AnotherFolder(ValueError):
     """Nothing done in this folder makes SIA start from it: another one has to be named."""
 
 
-def startable(folder: Path) -> Path:
-    """A project folder SIA can start from; ValueError with what to do for anything else."""
+def startable(folder: Path, k: Kernel | None) -> Path:
+    """A project folder SIA can start from; ValueError with what to do for anything else. k: None while there is no home yet."""
     if not folder.is_dir():
         raise AnotherFolder(f"There is no folder {folder}.")
-    if why := project_tree.agents_folder(folder):
+    if why := project_tree.agents_folder(k, folder):
         raise AnotherFolder(f"{why}.")
     try:
         onboard.head_of(folder)

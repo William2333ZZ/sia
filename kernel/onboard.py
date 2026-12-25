@@ -133,7 +133,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         if folder is not None:
             raise Refused("--folder goes with an owner/repo: the directory you connect is your own folder already")
         seed = Path(target).resolve()
-        if why := project_tree.agents_folder(seed):
+        if why := project_tree.agents_folder(k, seed):
             raise Refused(why)
         name = name or _name_of(k, reg, seed)
         repo = f"local/{name or slug(seed.name)}"  # a local repo's name is only a label: it follows the project

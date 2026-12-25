@@ -403,6 +403,11 @@ class WhatIsMissing(Case):
         code, out = self.start(answers=[*self.answered(*HOME), (FOLDER, str(impl)), ("agents work. Name your own", str(away)),
                                         ("agents work. Name your own", "n")])
         self.assertEqual((code, "projects" in self.raw()), (runs.EXIT_PAUSED, False), out)
+        impl.parents[2].rename(self.person / "data")  # of no home now, but where this one keeps MiniMax Code's data
+        (self.home / "kernel/config.json").write_text(json.dumps({**self.raw(), "mcode": {"data_dir": str(self.person / "data")}}))
+        code, out = self.start("start", str(self.person / "data/work/a-0001/impl"))
+        self.assertEqual(code, runs.EXIT_REFUSED, out)
+        self.assertIn("is where SIA's agents work", out)
 
     def test_a_failing_doctor_stops_it_at_the_first_failure_with_the_fix(self):
         self.program.write_text(f"#!{sys.executable}\nraise SystemExit('Error: its runtime is damaged')\n")

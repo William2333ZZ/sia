@@ -98,10 +98,12 @@ class Case(LineCase):
     def where_agents_write(self, work: Path) -> list[Path]:
         """Copies of work in the folders of this home and of another one that agents write in, other ways to them, and a git
         worktree somewhere else whose repository is there."""
-        impl, other, link, away = (self.home.path / x for x in ("work/a-0001/impl", "other home", "link", "away"))
+        impl, other, data, link, away = (self.home.path / x for x in ("work/a-0001/impl", "other home", "data", "link", "away"))
         (other / "kernel").mkdir(parents=True)
         (other / "kernel/config.json").write_text("{}")
-        copies = [impl, *(self.home.path / x for x in ("run/a-0001/001/tmp/x", "commands/7/x")), other / "work/a-0001/impl"]
+        (self.home.kernel / "config.json").write_text(json.dumps({**self.raw(), "mcode": {"data_dir": str(data)}}))
+        copies = [impl, *(self.home.path / x for x in ("run/a-0001/001/tmp/x", "commands/7/x", "mcode-login/x")),
+                  other / "work/a-0001/impl", other / "mcode-login/x", data / "x"]
         for copy in copies:
             shutil.copytree(work, copy)
         (impl / "src").mkdir()
