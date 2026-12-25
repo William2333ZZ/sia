@@ -237,11 +237,12 @@ class RequestsOfOrdinaryRuns(Case):
         self.assertEqual(self.said(first), [("approved", [], [("out", "body"), ("in", "new body")])])
 
         self.home.gh.edit_body(n, "body\nNever delete files.")
-        self.accept(k, first["number"])
+        workflow_host.decision_maker(k).reply(first["number"], "accept", "never at night")
         again = self.waiting(k, a, op)
         self.assertEqual((self.lock(n)[1], self.home.gh.get_issue(n)["body"]), ("body", "body\nNever delete files."), "nothing is replaced yet")
         self.assertEqual([e["issue"] for e in self.home.events("order_changed_after_screening")], [n])
-        self.assertIn("Asked again: somebody changed the Order after your last answer.", again["text"])
+        self.assertIn("Asked again: somebody changed the Order before your last yes was carried out. With that yes you wrote “never at night”. "
+                      "Write it again if it still counts.\n", again["text"])
         self.assertEqual(self.said(again), [("approved", [], [("out", "body"), ("in", "new body")]),
                                             ("now", [inbox.EDITED], [("out", "body"), ("out", "Never delete files."), ("in", "new body")])])
 
@@ -284,6 +285,17 @@ class RequestsOfOrdinaryRuns(Case):
         self.accept(k, second["number"])
         self.assertTrue(ops.perform(k, a, op)["ok"], "the text it was asked about is the one that stood there then")
         self.assertEqual((self.lock(n)[1], self.home.gh.get_issue(n)["body"]), ("new body", "new body"))
+
+    def test_a_text_that_github_does_not_take_is_refused_before_a_person_is_asked(self):
+        self.home.setup_picking(picker(), decision=CLI)
+        k = Kernel(self.home.path)
+        a, n, _ = self.run_on_an_order(k)
+        op = {"op": "amend", "issue": n, "body": "a" * 60_001, "reason": "it was wrong"}
+        refused = ops.perform(k, a, op)
+        self.assertFalse(refused["ok"])
+        self.assertIn("an Order can have 60,000 characters at most", refused["output"])
+        self.assertEqual(workflow_host.decision_maker(k).open_items(), [])
+        self.waiting(k, a, {**op, "body": "a" * 60_000})
 
     def test_a_change_is_asked_and_carried_out_the_same_with_a_triage_agent(self):
         shown = {}

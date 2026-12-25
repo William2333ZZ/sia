@@ -62,7 +62,7 @@ class InItsPlace(unittest.TestCase):
         for old, new, one in (("One. Two. Three.", "One. 2. Three.", "One. [-Two.][+2.] Three."), ("- It opens.", "  - It opens.", "[-- ][+  - ]It opens."),
                               ("1. It opens.", "2. It opens.", "[-1. ][+2. ]It opens."), ("\u4e00\u3002\u4e8c\u3002", "\u4e00\u3002\u4e09\u3002", "\u4e00\u3002[-\u4e8c\u3002][+\u4e09\u3002]"),
                               ("It opens.", "It opens. Always.", "It opens.[+ Always.]"), ("> + Is it? Yes.", "* Is it? No.", "[-> + ][+* ]Is it? [-Yes.][+No.]"),
-                              ("2) Go! Now.", "Go! Soon.", "[-2) ]Go! [-Now.][+Soon.]"), ("\u4e00\uff01\u4e8c\uff1f\u4e09", "\u4e00\uff01\u56db\uff1f\u4e09", "\u4e00\uff01[-\u4e8c\uff1f][+\u56db\uff1f]\u4e09")):
+                              ("2) Go! Now.", "Go! Soon.", "[-2) ]Go! [-Now.][+Soon.]"), ("a\tb", "a  b", "[-a\tb][+a  b]"), ("\u4e00\uff01\u4e8c\uff1f\u4e09", "\u4e00\uff01\u56db\uff1f\u4e09", "\u4e00\uff01[-\u4e8c\uff1f][+\u56db\uff1f]\u4e09")):
             self.assertEqual(drawn(compare(old, new)), [one])
         self.assertEqual(drawn(compare("1. a\n2. b", "1. new\n2. a\n3. b")), ["[+1. new]", "[-1. ][+2. ]a", "[-2. ][+3. ]b"])
         self.assertEqual(drawn(compare("One. Two. ---", "Three. Four. ---")), ["[-One. Two. ---]", "[+Three. Four. ---]"], "neither blanks nor marks make them one")
@@ -126,7 +126,7 @@ class Far(unittest.TestCase):
         """Such as a heading that may belong to a list, or that stands inside of a comment."""
         changed = ORDER.replace("- It prints.", "- It sings.")
         for open_ in ("  ## Files", "> ## Files", "- ## Files", "1. ## Files", "##Files", "Files\n---", "Files\n=", "Files\n===", "- a\n  -", "> Files\n> ---", "- a\n  ```\n  b\n  ```", "> ~~~\n> b\n> ~~~",
-                      "\t```\n\tb", "```\nb\n      ```\n```", "<!--\n## Files\n-->", "- <details>", "</details>", " <!-- a -->", "> <?a", "$$\n## Files\n$$", "+ # Files"):
+                      "\t```\n\tb", "```\nb\n      ```\n```", "<!--\n## Files\n-->", "- <details>", "</details>", " <!-- a -->", "> <?a", "$$\n## Files\n$$", "+ # Files", "[a]: /b", "[a\nb]: /c", "So.[^1]", "[^1]: So."):
             for before, after in ((f"{ORDER}\n{open_}", f"{changed}\n{open_}"), (ORDER, f"{changed}\n{open_}"), (f"{ORDER}\n{open_}", changed)):
                 with self.subTest(open=open_, before=before, after=after):
                     self.assertNotIn(True, [x.far for x in compare(before, after).rows])
@@ -135,14 +135,24 @@ class Far(unittest.TestCase):
                 self.assertIn(".- Colours.", drawn(compare(f"{ORDER}\n{clear}", f"{changed}\n{clear}")))
 
     def test_a_mark_that_can_reach_over_a_heading_leaves_nothing_far(self):
-        for mark in ("```", "- ~~~sh", "<!-- a", "a -->", "It is <s>so.", "</details>", "<?", "?>", "]]>", "$$", "[a](b '<x", "[a]: /b", "[^1]: So."):
+        for mark in ("```", "- ~~~sh", "<!-- a", "It is <s>so.", "</details>", "<?", "$$", "[a](b '<x", "[a]: /b", "[^1]: So.", "So.[^1]"):
             for before, after in ((ORDER, f"{ORDER}{mark}\n"), (f"{ORDER}{mark}\n", ORDER), (ORDER, ORDER.replace("## Done when", f"## Done when {mark}"))):
                 with self.subTest(before=before, after=after):
                     change = compare(before, after)
                     self.assertEqual((change.says, any(x.far for x in change.rows)), ((REACHES,), False))
 
+    def test_a_tag_beside_a_change_leaves_nothing_far(self):
+        """It sleeps between backticks, and what changes above it can wake it. On GitHub it then folds all that follows, or strikes it out."""
+        for before, after in (("The page keeps the text\nin a `<details>` part.", "The page keeps ` the text\nin a `<details>` part."),
+                              ("One ` sign.\n\nIt has a `<s>` part.", "One ` sign.\nIt has a `<s>` part."), ("See:\n\n    run <details> now", "- See:\n\n    run <details> now"),
+                              ("a\n\n### b\nIt has a `<!--` in it.", "x\n\n### b\nIt has a `<!--` in it.")):
+            with self.subTest(after):
+                self.assertNotIn(True, [x.far for x in compare(f"## Notes\n{before}\n\n{ORDER}", f"## Notes\n{after}\n\n{ORDER}").rows])
+        order = f"## Notes\nIt has a `<details>` part.\n\n{ORDER}"
+        self.assertIn(".It has a `<details>` part.", drawn(compare(order, order.replace("- It prints.", "- It sings."))), "nothing wakes one that is far")
+
     def test_marks_that_end_with_their_line_or_their_paragraph_are_no_reason(self):
-        for words in ("#12 is done.", "Run `sia x`.", "If a < b, it stops.", "It takes 1~3 days.", "~~It is so.~~", "[A link](https://example.com).", "| a | b |", "It costs $5.", "One ` here.", "**So.**"):
+        for words in ("#12 is done.", "Run `sia x`.", "If a < b, it stops.", "It takes 1~3 days.", "~~It is so.~~", "[A link](https://example.com).", "| a | b |", "It costs $5.", "One ` here.", "**So.**", "a -->", "a ?>", "]]>"):
             with self.subTest(words):
                 change = compare(ORDER, ORDER + words)
                 self.assertEqual((change.says, near(change)), ((), f"## Not included\n- Colours.\n[+{words}]"))
@@ -152,6 +162,9 @@ class Far(unittest.TestCase):
             order = f"Serves: B1.1\n\n{ORDER}\n{heading}\n```json\n{{\"a\": 1}}\n```"
             self.assertNotIn("json", near(compare(order, order.replace("B1.1", "B1.2"))))
             self.assertIn("[-{\"a\": 1}]", near(compare(order, order.replace("1}", "2}"))))
+            noted = f"{order}\n\n## Note from the approval\n\nNever delete a file."
+            shown = near(compare(noted, noted.replace("B1.1", "B1.2")))
+            self.assertTrue("json" not in shown and shown.endswith("- Colours.\n\n## Note from the approval\n\nNever delete a file."), shown)
 
 
 class Whole(unittest.TestCase):

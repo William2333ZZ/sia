@@ -275,7 +275,7 @@ class CopiesOfOneRequest(Case):
         dm = workflow_host.decision_maker(self.k)
         for key, change in (("a-0009:1", {"approved": "One."}), ("a-0009:2", {"approved": "One."}), ("a-0009:3", {"approved": "One.", "now": "It may delete files."})):
             with self.assertRaises(decision.Waiting):
-                dm.approve(decision.CHANGE, "#5 reason: x\n\nAfter the change:\nTwo.", key, issue=5, change={"reason": "x", "after": "Two.", "again": False, **change})
+                dm.approve(decision.CHANGE, "#5 reason: x\n\nAfter the change:\nTwo.", key, issue=5, change={"reason": "x", "after": "Two.", "again": None, **change})
         first, same, other = self.open("After the change:")
         self.assertIn(f"Item {same} asked the same", self.decide("accept", first))
         self.assertEqual(self.open("After the change:"), [other])

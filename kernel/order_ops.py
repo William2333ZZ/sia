@@ -15,6 +15,7 @@ from kernel.records import exactly_now
 READY = "ready-for-agent"
 FAILED_LABEL = "sia-failed"
 TAKEN_BACK = "taken back"  # the memo of a yes that came to nothing (desks.TakenBack); other memos hold a sentence
+LONGEST_ORDER = 60_000  # characters. GitHub takes 65,536, and a note from the decision maker comes on top
 TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfix")
 
 
@@ -301,6 +302,8 @@ def op_amend(k, a, op):
         raise workflow_host.OpError(f"only the locked text of the Order this Run works on can be changed, and #{n} is not that Order")
     if not desk.items.get(n).get("lock"):
         raise workflow_host.OpError(f"#{n} is not locked, so it needs no amend")
+    if len(body) > LONGEST_ORDER:  # said before a person is asked for what could not be done
+        raise workflow_host.OpError(f"an Order can have {LONGEST_ORDER:,} characters at most, and the changed text of #{n} has more")
     if not isinstance(reason, str) or not reason.strip():
         k.record.event("amend_refused", a["id"], **desk.ref(n), why="no reason given")
         return False, {"issue": n}, f"A change to the locked Order #{n} needs a reason. Without one the Kernel does not ask the decision maker."
@@ -317,7 +320,7 @@ def op_amend(k, a, op):
         return True
 
     # A yes writes over what stands on GitHub, where people edit too. So it counts only while that is what it was asked about.
-    lock, key, again = desk.items.get(n)["lock"], workflow_host.key(a, "amend"), False
+    lock, key, again = desk.items.get(n)["lock"], workflow_host.key(a, "amend"), None  # again: the note of a yes that came too late
     while True:
         now = workflow_host.once(k, a, f"stands:{key}", stands)
         change = {"reason": reason, "approved": lock["body"], "after": body, "again": again,
@@ -330,7 +333,7 @@ def op_amend(k, a, op):
         noted = desks.with_note(body, note)  # the note on approving the change becomes part of the locked Order too (live a-0157 / #363)
         if workflow_host.once(k, a, f"replaced:{key}", lambda: replace(now, noted)):
             break
-        key, again = key + ":changed", True
+        key, again = key + ":changed", note or ""
     body = noted
     desks.put(desk, a["id"], "comment", n, body=f"Changed after locking. Reason: {reason} (approved again by the decision maker)")
     version = desk.items.lock(n, now["title"], body, reason)

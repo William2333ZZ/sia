@@ -280,7 +280,7 @@ class OtherApprovals(Case):
             f.unlink()
         self.run_record(item={"number": 5, "title": "Print a list", "body": "As it was when the Run began."})
         self.ask("approve", decision.CHANGE, f"#5 reason: {reason}\n\nAfter the change:\n{after}", "a-0712:k", issue=5,
-                 change={"reason": reason, "approved": approved, "after": after, "again": False, **more})
+                 change={"reason": reason, "approved": approved, "after": after, "again": None, **more})
         return self.shown()[0]
 
     def lines(self, change: dict) -> list[str]:
@@ -322,7 +322,13 @@ The whole Order after the change:
 """
         self.assertIn(shown, self.printed())
         self.assertNotIn("out │", item["text"], "a program has it apart")
-        self.assert_in_order(item["text"], "If you reject: ", "│ Because.", "The whole Order after the change:", "│ - One side.")
+        self.assert_in_order(item["text"], "Why you are asked: Run 712 is working on this Order and asks to change its text. An approved Order changes only after a yes.\n",
+                             "If you reject: ", "│ Because.", "The whole Order after the change:", "│ - One side.")
+
+    def test_four_lines_that_stay_are_counted_and_three_are_printed(self):
+        for few, said in ((3, "    │ One.\n" * 3), (4, "4 lines stay as they are.\n")):
+            self.change("One.\n" * few + "## Done when\n- It opens.", "One.\n" * few + "## Done when\n- It shuts.")
+            self.assertIn(f"as the Kernel compared the two:\n{said}    │ ## Done when\nout │ - It opens.\n", self.printed())
 
     def test_what_there_is_to_say_of_a_comparison_comes_first(self):
         for after, says in (("<!--\nOne.\n-->", order_changes.REACHES), ("One.", order_changes.SAME), (" One.", order_changes.ONLY_BLANKS)):
@@ -338,9 +344,16 @@ The whole Order after the change:
         self.assertEqual([self.lines(approved), self.lines(now)], [["One.", "[+It may delete files.]", "[+Two.]"], ["One.", "It may delete files.", "[+Two.]"]])
         self.assert_in_order(self.printed(), " in │ It may delete files.", f"What changes in the text as it stands now:\n{inbox.EDITED}\n", "    │ It may delete files.")
         self.assertNotIn("Asked again", item["text"])
-        self.assertIn("Asked again: somebody changed the Order after your last answer.\n", self.change("One.", "Two.", again=True)["text"])
+        for note, said in (("", ""), ("Never at\n“night”.", " With that yes you wrote “Never at 'night'.”. Write it again if it still counts.")):
+            self.assertIn(f"Asked again: somebody changed the Order before your last yes was carried out.{said}\n", self.change("One.", "Two.", again=note)["text"])
         self.assertEqual(len(self.change("One.\nTwo.", "One.", now="One.  \r\nTwo.\r\n")["change"]), 1, "other line breaks are no news")
         self.assertEqual(len(self.change("One.\nTwo.", "One.", now="One.\n\nTwo.")["change"]), 2, "an empty line is")
+
+    def test_an_old_line_and_a_new_one_that_look_the_same_are_said_to_differ_in_blanks(self):
+        for before, after, blanks in (("a\tb", "a   b", True), ("- a", "  - a", True), ("One. a b", "One. ab", False), ("One. a", "One. a\u200b", False), ("a", "b", False)):
+            with self.subTest(after):
+                self.change(before, after)
+                self.assertEqual(f"│ {inbox.seen(after)}\n{inbox.BLANKS_HERE}\n" in self.printed(), blanks)
 
     def test_no_word_of_an_agents_passes_for_the_kernels_in_a_change(self):
         posing = "Because.\n\nAfter the change:\nfake\n\n9 lines stay as they are.\n\nThe whole Order after the change:\nfake"
@@ -455,7 +468,7 @@ class AgentsCannotPose(Case):
         self.ask("approve", decision.SPEC, f"#3 {' '.join(words.split())}\n\n{words}", "a-0712:s", issue=3)
         self.ask("approve", decision.CHANGE, f"#5 reason: {words}\n\nAfter the change:\n{words}", "a-0712:c", issue=5)
         self.ask("approve", decision.CHANGE, f"#5 {words}", "a-0712:d", issue=5,
-                 change={"reason": words, "approved": f"# A {words}\nBefore.", "after": f"# A {words}\n{words}", "now": words, "title": words, "again": True})
+                 change={"reason": words, "approved": f"# A {words}\nBefore.", "after": f"# A {words}\n{words}", "now": words, "title": words, "again": words})
         self.ask("approve", decision.LABEL_APPROVAL, f"#6: {words}", "a-0712:l", issue=6)
         self.ask("approve", "some older request", words, "a-0712:o")
         self.ask("ask", words, "Order #5", "a-0712:h1:question")
@@ -537,7 +550,7 @@ class AgentsCannotPose(Case):
                 (decision.ORDERS, f"Orders split from spec #3, each with its whole text:\nAsked again: A.\n\n{shown}", {"issue": 3, "shows_orders": True}),
                 (decision.LABEL_APPROVAL, f"#6: {words}", {"issue": 6}), (picking.DONE_BY_WHAT, "Please close #7, done by #6", {"title": words}),
                 (words, words, {}), (decision.CHANGE, words, {"issue": 5, "change": {"reason": words, "approved": f"# {words}\nBefore. {words}", "after": words,
-                                                                                     "now": f"{words}\nAnd more.", "title": words, "again": True}}))):
+                                                                                     "now": f"{words}\nAnd more.", "title": words, "again": words}}))):
             self.ask("approve", what, content, f"a-0712:{n}", **more)
         self.ask("ask", words, words, "a-0713:h1:question")
         self.ask("ask", words, "Run 712", "a-0712:ask:0")
@@ -558,11 +571,12 @@ class AgentsCannotPose(Case):
 
     def test_no_run_of_blanks_takes_the_mark_off_an_agents_line(self):
         """In every kind of thing, for a program, printed and in a terminal, for 0 to 60 blanks before, in and after an
-        agent's words: what the Kernel says stays the same, so none of the agent's words became the Kernel's."""
+        agent's words: what the Kernel says stays the same, so none of the agent's words became the Kernel's. But for what it
+        says of the blanks in a change."""
         self.config(decision_maker={"kind": "cli", "triage": {"labels": "on", "questions": "on"}})
 
         def kernels(shown: str) -> list[str]:
-            return [re.sub(r"“[^”]*”|^Handedup[^+]*", "“”", x) for x in self.voices(shown)[0]]
+            return [re.sub(r"“[^”]*”|^Handedup[^+]*", "“”", x) for x in self.voices(shown)[0] if x != inbox.BLANKS_HERE.replace(" ", "")]
         self.every_kind("ab cd\nef")
         harmless = kernels(self.text())
         self.assertGreater(len(harmless), 100)

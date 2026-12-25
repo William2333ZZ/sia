@@ -6,9 +6,11 @@ and but for what goes out they are the new one. Whoever shows them may fold some
 line stays as it is, in a part of the Order in which nothing changes.
 
 A change can still say something else of the lines below it: "Not needed now:" does. So a part is all that stands under its
-heading, with the parts under deeper ones. Of what Markdown has, four things reach further: a code block, a tag or a comment of
-HTML, a formula, and what a link or a footnote stands for. With one of these in a line that changes, no line is far. Nor is one
-where a text can be read in two ways as to what stands under what.
+heading, with the parts under deeper ones. Of what Markdown has, four things reach further, and then no line is far. What a
+link or a footnote stands for may be anywhere in the text. A tag or a comment of HTML sleeps between backticks, and an odd
+backtick in the line above wakes it: so one line that is not far and has one is enough, also when it stays. A code block and a
+formula begin and end by a line of their own, so only a line that changes can move them. And no line is far where a text can
+be read in two ways as to what stands under what.
 """
 
 from __future__ import annotations
@@ -16,12 +18,13 @@ from __future__ import annotations
 import difflib
 import re
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from kernel.order_drafts import DRAFT_HEADINGS
 
 # Beyond these a change is shown without looking for what is alike in it: more goes out and comes in than has to, and nothing is lost.
-MAX_ALIKE = 100_000    # places where a line of the one text is a line of the other, from the first that changes to the last
+MAX_ALIKE = 50_000     # places where a line of the one text is a line of the other, from the first that changes to the last
 MAX_PAIRS = 1_000_000  # lines that go out times lines that come in there
 MAX_IN_A_LINE = 2_500  # sentences of a line that goes out times sentences of one that comes in
 SAME = "Nothing changes: each line stays as it is."
@@ -36,7 +39,9 @@ _BETWEEN_SENTENCES = re.compile(r"(?<=[.!?])([ \t]+)|(?<=[\u3002\uff01\uff1f])")
 _WORD = re.compile(r"\w")
 _HEADING = re.compile(r"(#{1,6})(?:[ \t]|$)")
 _FENCE = re.compile(r"(`{3,})[^`]*|(~{3,}).*")
-_REACHES = re.compile(r"```|~~~|<[a-zA-Z/!?]|-->|\?>|\]\]>|\$\$|\]:")  # where one begins or ends
+_BORDER = re.compile(r"```|~~~|\$\$")  # where a code block or a formula begins or ends
+_TAG = re.compile(r"<[a-zA-Z/!?]")  # of HTML, or a comment
+_REFERS = re.compile(r"\]:|\[\^")  # the address of a link; a footnote, or a word that has one
 # What leaves open which lines stand under which heading: a tag, a comment, a formula or a heading without a blank at the start
 # of a line; a heading or code that belongs to a list, a quote or something indented; and a heading that is underlined.
 _OPEN = re.compile(r"<[a-zA-Z/!?]|\$\$|#{1,6}(?![#\d \t]|$)")
@@ -84,10 +89,14 @@ def compare(before: str, after: str) -> Changes:
         else:
             rows += [(row, 0 if x is None else was[x], 0 if y is None else now[y]) for row, x, y in _replaced(old, new, i, j, m, n)]
     changed = [row for row, _, _ in rows if not row.stays]
-    reaches = any(_REACHES.search(row.text(but) or "") for row in changed for but in (OUT, IN))
+    reaches = _have(changed, _BORDER, _TAG, _REFERS)
     far = set() if reaches or _in_doubt(old) or _in_doubt(new) else _far(rows)
     says = SAME if not changed else REACHES if reaches else ONLY_BLANKS if before.split() == after.split() else ""
     return Changes((says,) if says else (), tuple(Row(row.pieces, at in far) for at, (row, _, _) in enumerate(rows)))
+
+
+def _have(rows: Iterable[Row], *marks: re.Pattern[str]) -> bool:
+    return any(mark.search(row.text(but) or "") for row in rows for but in (OUT, IN) for mark in marks)
 
 
 def _lines(text: str) -> list[str]:
@@ -98,10 +107,10 @@ def _lines(text: str) -> list[str]:
 
 
 def _in_doubt(lines: list[str]) -> bool:
-    """Whether the text can be read in two ways as to what stands under what."""
+    """Whether the text can be read in two ways as to what stands under what, or has something in it that works in all of it."""
     for above, line in zip(["", *lines], lines):
         lead = _LEAD.match(line).end()
-        if _OPEN.match(line, lead) or lead and _OPEN_INSIDE.match(line, lead) or above and _UNDERLINE.fullmatch(line):
+        if _OPEN.match(line, lead) or lead and _OPEN_INSIDE.match(line, lead) or above and _UNDERLINE.fullmatch(line) or _REFERS.search(line):
             return True
     return False
 
@@ -165,8 +174,8 @@ def _changed(old: list[str], new: list[str]) -> Row:
 
 
 def _said(sentences: list[str]) -> frozenset[str]:
-    """Those with a word in them, but for the marks in front."""
-    return frozenset(x for x in sentences[1:] if _WORD.search(x))
+    """Those with a word in them, but for the marks in front. How many blanks stand between the words does not matter."""
+    return frozenset(" ".join(x.split()) for x in sentences[1:] if _WORD.search(x))
 
 
 def _sentences(line: str) -> list[str]:
@@ -177,19 +186,21 @@ def _sentences(line: str) -> list[str]:
 
 def _far(rows: list[tuple[Row, int, int]]) -> set[int]:
     """The places of the lines that are far. The part in which a line changes goes on until a heading that stays and is not
-    deeper than the one that the line is or stands under. The headings above it are not far either."""
+    deeper than the one that the line is or stands under. The headings above it are not far either. SIA's draft as data stands
+    in the middle of a text and belongs to no part of it: only a change of its own is near, and the part goes on below it.
+    With a tag in a line that is not far, none is."""
     far, path, reach = set(range(len(rows))), [], None  # reach: the level of that heading, as long as the part goes on
     changed = _changed_under(rows)
     starts = [0, *(at for at, (row, level, _) in enumerate(rows) if level and row.stays), len(rows)]
     for start, end in zip(starts, starts[1:]):
         level = rows[start][1] if start < end else 0
         path = [*(x for x in path if x[0] < level), (level, start)] if level else []
-        copy = level and rows[start][0].text(OUT) in DRAFT_HEADINGS  # SIA's draft as data. It belongs to no part of the text
-        reach = None if copy or reach is not None and level <= reach else reach
-        reach = min((x for x in (reach, *changed[start:end]) if x is not None), default=None)
-        if reach is not None:
+        copy = level and rows[start][0].text(OUT) in DRAFT_HEADINGS
+        here = [x for x in changed[start:end] if x is not None]
+        reach = min([*here, *([reach] if reach is not None and reach < level else [])], default=None)
+        if here or reach is not None and not copy:
             far -= {*range(start, end), *(at for _, at in path)}
-    return far
+    return set() if _have((row for at, (row, _, _) in enumerate(rows) if at not in far), _TAG) else far
 
 
 def _changed_under(rows: list[tuple[Row, int, int]]) -> list[int | None]:

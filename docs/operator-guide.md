@@ -156,9 +156,10 @@ out │ - It prints on paper.
 ```
 
 Lines that stay are left out only where nothing changes in their part of the Order. A line can say something of the lines
-below it, as "Not needed now:" does, so all that stands under the same heading is there. When somebody edited the Order
-after it was approved, there are two comparisons: with the approved text, and with the one that stands there now. The whole
-new text follows below.
+below it, as "Not needed now:" does, so all that stands under the same heading is there. The whole Order is there when the
+change could reach further than that: when an HTML tag stands near it, when a code block begins or ends in it, or when the
+Order has a footnote or the address of a link on a line of its own. When somebody edited the Order after it was approved,
+there are two comparisons: with the approved text, and with the one that stands there now. The whole new text follows below.
 
 A yes covers what the item shows. An item that approves Orders holds each one's title and whole text, and an Order that
 changed since is not locked: you are asked again, with the text it has now. What the item says of a yes, of a no and of

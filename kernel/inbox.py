@@ -51,6 +51,7 @@ UNCLEAR = "The two texts were not compared, because the Kernel cannot tell where
 OLDER = ("An older version of SIA made this request. If somebody changed the Order after it was approved, this comparison does not "
          "show that, and a yes writes over it.")
 EDITED = "Somebody changed this Order after it was approved. A yes writes over that text."
+BLANKS_HERE = "Only the blanks differ in these two lines."
 RENAMED = "Somebody changed the title of this Order after it was approved, to {}. A yes keeps that title."
 # With which text the new one is compared (Shown.change).
 COMPARED = {"approved": "What changes in the approved text, as the Kernel compared the two:", "now": "What changes in the text as it stands now:"}
@@ -450,10 +451,17 @@ def _change(item: dict, run: dict | None, here: Home) -> Shown:
         full = [Line(f"The reason, then the whole Order after the change. {BY_AGENT}"), *theirs(item["content"])]
     return Shown(
         f"Change this approved Order? {_named(_number(item), _worked_on(run))}",
-        f"{name} is working on this Order and asks to change its text. An approved Order changes only after a yes."
-        + (" Asked again: somebody changed the Order after your last answer." if asked and asked["again"] else ""),
+        " ".join([f"{name} is working on this Order and asks to change its text. An approved Order changes only after a yes.", *_asked_again(asked)]),
         ("If you accept: the new text replaces the old one, with your note if you add one, and the work is reviewed against it.",
          f"If you reject: the Order stays as it was. Your reason goes to {name}.", f"After that: {here.goes_on(name)}"), full, change)
+
+
+def _asked_again(asked: dict | None) -> list[str]:
+    if not asked or asked["again"] is None:
+        return []
+    note = _said(asked["again"])
+    return ["Asked again: somebody changed the Order before your last yes was carried out.",
+            *([f"With that yes you wrote {note}. Write it again if it still counts."] if note else [])]
 
 
 def _change_in(content: str, run: dict | None) -> dict | None:
@@ -461,7 +469,7 @@ def _change_in(content: str, run: dict | None) -> dict | None:
     agent's words hold the line between the parts too: nobody guesses which one is real."""
     reason, _, after = content.partition(_CHANGED_TO)
     return {"reason": reason.partition(" reason: ")[2] or reason, "approved": (desks.order_of(run or {}) or {}).get("body"), "after": after,
-            "again": False, "older": True} if content.count(_CHANGED_TO) == 1 else None
+            "again": None, "older": True} if content.count(_CHANGED_TO) == 1 else None
 
 
 def _compared(asked: dict) -> dict[str, Changes]:
@@ -489,9 +497,16 @@ def _listed(change: dict[str, Changes]) -> list[Line]:
             if far and len(rows) >= MIN_FOLDED:
                 lines.append(Line(f"{len(rows)} lines stay as they are."))
             else:
-                lines += [Line(piece.text, True, piece.how) for row in rows for piece in _whole(row)]
+                lines += [line for row in rows for line in _both(row)]
         lines.append(Line(""))
     return lines
+
+
+def _both(row: Row) -> list[Line]:
+    """The old line and the new one, which can look the same."""
+    whole = _whole(row)
+    alike = len(whole) == 2 and row.text(OUT).split() == row.text(IN).split()
+    return [*(Line(x.text, True, x.how) for x in whole), *([Line(BLANKS_HERE)] if alike else [])]
 
 
 def _whole(row: Row) -> list[Piece]:
