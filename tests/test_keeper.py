@@ -281,6 +281,21 @@ class Unpause(Case):
         self.assertNotIn("[keeper", self.sia_ok("inbox") + self.sia_ok("status", "--all"))
         self.assertEqual(self.home.sia("keeper", "read", "1").returncode, 2)
 
+    def test_a_matter_about_a_pause_goes_with_the_pause_and_does_not_come_back_with_the_next(self):
+        k = self.paused_by_the_last_of(1)
+        self.keep("on")
+        for words, evidence in (("Run 1 failed for a reason of its own.", ["paused.md", "a-0001"]), ("The disk is almost full.", ["status.md"])):
+            keeper.perform(k, act("escalate", words, "unsure", evidence), "k-test")
+        keeper._escalate_used_up(k, "fake", "k-test")
+        up = lambda: [x["number"] for x in json.loads(self.sia_ok("inbox", "--json"))["handed_up"]]
+        self.assertEqual(up(), [1, 2, 3])
+        self.sia_ok("unpause")
+        self.assertEqual(up(), [2], "the disk is still almost full")
+        self.assertNotIn("Run 1 failed", self.sia_ok("status") + self.sia_ok("inbox"))
+        a_run_fails(k)
+        self.assertEqual(list(gates.failure_streak(self.kernel(), 1)), ["fake"], "paused again, by another Run")
+        self.assertNotIn(1, up())
+
     def test_only_a_failure_streak_pause_can_be_lifted(self):
         self.paused({1: FAILS}, queued=0)
         k, cfg = self.kernel(), self.cfg()

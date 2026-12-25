@@ -319,12 +319,34 @@ def order_of(matter: dict) -> int | None:
     return int(about[1]) if about else None
 
 
+def pause(program: str, runs) -> str:
+    """The name of one pause of a program: another Run at its head makes another pause."""
+    return f"paused:{program}:{','.join(map(str, runs))}"
+
+
+def subject(k, words: str, evidence) -> str:
+    """The key of a matter that the keeper wrote: the pause it is about, when its evidence names every Run that made it; else only its words."""
+    return next((pause(program, runs) for program, runs in gates.failed_in_a_row(k).items()
+                 if {f"a-{n:04d}" for n in runs} <= set(evidence)), f"agent:{words}")
+
+
 def open_escalations(k) -> list[dict]:
     """The matters that still wait for a person. The keeper hands up only Orders that nobody decided on, so a yes or a
-    no to the Order itself is the answer."""
+    no to the Order itself is the answer. A matter about a paused program is over with that pause."""
     waits = [x for x in _load(k).get("escalations") or [] if isinstance(x, dict) and x.get("status") == "open"]
-    orders = desks.sia(k).items.load() if waits else {}
-    return [x for x in waits if not any(orders.get(str(order_of(x)), {}).get(said) for said in ("lock", "no"))]
+    if not waits:
+        return []
+    orders, paused = desks.sia(k).items.load(), gates.failed_in_a_row(k)
+
+    def over(x: dict) -> bool:
+        kind, _, about = str(x.get("key")).partition(":")
+        program, _, runs = about.partition(":")
+        if kind == "paused":
+            return not {str(n) for n in paused.get(program, ())} & set(runs.split(","))
+        if kind == "unpause-used":
+            return program not in paused
+        return any(orders.get(str(order_of(x)), {}).get(said) for said in ("lock", "no"))
+    return [x for x in waits if not over(x)]
 
 
 def approved_past_screen(k) -> list[dict]:
@@ -362,7 +384,7 @@ class Look:
     def things(self) -> list[str]:
         """The things to look at, one name each. A pause carries its Runs' numbers: the same program paused again is a new
         thing. So is another Order at the head of those waiting: the one that was there may have held the others up."""
-        return sorted([f"paused:{p}:{','.join(map(str, n))}" for p, n in self.paused.items()]
+        return sorted([pause(p, n) for p, n in self.paused.items()]
                       + [f"resume:{a}" for a in self.resumable] + [f"order:{n}" for n in self.orders]
                       + [f"order:first:{n}" for n in self.orders[:1]])
 
@@ -1975,7 +1997,7 @@ def perform(k, p: dict, round_id: str) -> str:
         _update(k, lambda st: st.setdefault("closed", []).append(target))
         told = f"The keeper closed #{target} (evidence: {runs}). Its reason: {reason}"
     else:
-        escalate(k, target, f"agent:{target}", round_id)
+        escalate(k, target, subject(k, target, p["evidence"]), round_id)
         return ""
     dm = _dm(k)
     if dm is not None:

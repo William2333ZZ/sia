@@ -64,3 +64,5 @@ read at a glance.
 Target: one or two plain sentences for the decision-maker: what it is, why you are unsure, where to look. Escalate
 whatever needs a change to the config, limits, credentials or the Kernel, a project, an answer to an open question,
 or abandoning a Run: there is no action for these.
+Evidence about a paused program: every Run that paused.md names for it, as ["a-0040", "a-0041"]. The Kernel then takes
+your sentence down when that pause is over.
