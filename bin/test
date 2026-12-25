@@ -300,10 +300,12 @@ def main() -> int:
         print(WHOLE_SUITE_REFUSED, file=sys.stderr)
         return 2
     partial: dict[str, list[str]] = {}  # only some tests of a group were picked: run just those
+    nowhere: list[str] = []  # names given that no test has
     if args.names:
-        def wanted(tid: str) -> bool:
-            return any(tid == n or tid.startswith(n + ".") for n in args.names)
-        picked = {u: [t for t in ids if wanted(t)] for u, ids in units.items()}
+        def has(name: str, tid: str) -> bool:
+            return tid == name or tid.startswith(name + ".")
+        picked = {u: [t for t in ids if any(has(n, t) for n in args.names)] for u, ids in units.items()}
+        nowhere = [n for n in args.names if not any(has(n, t) for ids in units.values() for t in ids)]
         partial = {u: ids for u, ids in picked.items() if ids and len(ids) < len(units[u]) and not u.startswith("!")}
         units = {u: ids for u, ids in picked.items() if ids}
         if not units:
@@ -417,6 +419,8 @@ def main() -> int:
 
     total_cpu = sum(r["seconds"] for r in done)
     print("\n" + "-" * 70)
+    if nowhere:
+        print(f"Not run, because no test has this name: {', '.join(nowhere)}")
     print(f"Ran {sum(ran.values())} tests in {wall:.1f}s ({total_cpu:.0f}s summed over groups, {args.jobs} groups at a time)")
     ok = not failed and not problems
     parts = [f"{k}={status[k]}" for k in ("FAIL", "ERROR", "skip", "late", "expected-failure", "unexpected-success")
