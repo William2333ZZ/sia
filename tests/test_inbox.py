@@ -42,7 +42,7 @@ def draft(deliverable: str = f"{LONG}. Keep the rest.", **more) -> dict:
 
 class Case(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")  # a home's path may only be so long (model_login.no_room)
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         (self.home / "kernel").mkdir()
@@ -701,7 +701,7 @@ class ADamagedRecordStopsEveryDecision(Case):
     def test_an_order_nobody_approved_is_not_recorded_as_approved(self):
         """A round of the keeper was cut off before it carried out its yes; the next one settles what became of it."""
         for n, change in enumerate(self.LOST + self.WRONG):
-            with self.subTest(damage=n), tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(damage=n), tempfile.TemporaryDirectory(dir="/tmp") as tmp:
                 home = Path(tmp) / "home"
                 doctor.make_home(home, 5, 60, None)
                 k = Kernel(home)

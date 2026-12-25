@@ -200,6 +200,9 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     out = dataclasses.replace(adapter.outcome(inst, stdout, code, kept.get("stderr", "")), pstack_unreadable=closed)
     if gw is not None:  # the call went through the Kernel's model gateway: count what it counted, sub-agents included
         out = dataclasses.replace(out, tokens=dict(gw.tokens))
+        if not out.ok:  # what the service said may be in it
+            out = dataclasses.replace(out, output=agents.service_words(out.output, gw.key),
+                                      error=agents.service_words(out.error, gw.key))
         ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that
         if ended and (kind == "quota" or (kind == "finished" and not out.ok)):
             if not isinstance(ended, agents.Unavailable):
@@ -221,6 +224,10 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     return ("ok" if out.ok else "error") if kind == "finished" else kind, out
 
 
+ANSWER_MAX = 8 * 1024 * 1024  # bytes of one answer to a question of the Kernel's own
+REASONING_MAX = 200_000  # tokens it may cost beyond what was sent and came: all else in such a question is plain text
+
+
 def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         timeout: float) -> tuple[str, agents.CallOutcome]:
     """Put messages to model in one request through program's model gateway: (ending, outcome), as `call` says them.
@@ -234,6 +241,7 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
     other status of 300 and above (no such address, not paid for, not allowed, a redirect, too long), or no such model
     by any status (agents.Gone)."""
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program, role, model)
+    gw.unseen = REASONING_MAX
     body = json.dumps({"model": model, "messages": messages}).encode()
     came, late, refused = [], [], False
 
@@ -241,8 +249,13 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         gw.serving(1)
         try:
             reply = gw.handle("POST", "/chat/completions", body, gw.upstream)
+            said = bytearray()
             try:
-                came.append((reply.status, b"".join(reply.chunks)))
+                for chunk in reply.chunks:
+                    said += chunk
+                    if len(said) > ANSWER_MAX:
+                        break
+                came.append((reply.status, bytes(said)))
             finally:
                 reply.done()
         except TimeoutError:
@@ -266,12 +279,14 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         out = agents.CallOutcome(False, None, "it did not answer in time", stop=agents.Unavailable())
     elif not came:
         out = agents.CallOutcome(False, None, "the connection was lost inside the model's answer")
+    elif len(came[0][1]) > ANSWER_MAX:
+        out = agents.CallOutcome(False, None, f"its answer is longer than the {ANSWER_MAX >> 20} MB that SIA reads")
     else:
         (code, said), log = came[0], Path(a["log_dir"])
-        said = agents.keyless(gw.key, said)
         log.mkdir(parents=True, exist_ok=True)
         (log / f"001-{role}.out").write_bytes(said)
         out = agents.chat_answer(code, said)
+        out = out if out.ok else dataclasses.replace(out, error=agents.service_words(out.error, gw.key))
         stop = gw.ended_by() or (agents.Unavailable() if gw.refused else None)
         gone = isinstance(stop, agents.Gone)
         if not out.ok and stop and not gone:

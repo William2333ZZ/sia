@@ -73,10 +73,10 @@ class Config(unittest.TestCase):
                 self.assertIn('"words" or "agent"', problem)
 
     def test_sia_init_keeps_the_words(self):
-        home = Path(tempfile.mkdtemp()) / "home"
+        home = Path(tempfile.mkdtemp(dir="/tmp")) / "home"  # a home's path may only be so long (model_login.no_room)
         self.addCleanup(shutil.rmtree, home.parent, True)
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(cli.main(["init", str(home), "--usd", "5", "--minutes", "60"]), 0)
+            self.assertEqual(cli.main(["init", str(home), "--minutes", "60"]), 0)
         self.assertEqual(keeper.settings(json.loads((home / "kernel" / "config.json").read_text()))[0].screen, "words")
 
 

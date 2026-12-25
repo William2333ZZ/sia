@@ -271,6 +271,7 @@ LAYERS = {
     "project_queues": (2, (PEERS,)), "order_drafts": (2, (PEERS,)),
     "seats": (2, ("agents", "desks", "gates")),
     "kernel_summary": (2, ()),  # not in the table: the plain-language summary of a Kernel change
+    "questions": (2, ()),  # not in the table: questions to a person at a terminal
     # 3: one agent call, the orchestrator protocol and its ops, one segment's step loop
     "calls": (3, ()), "workflow_host": (3, ("calls",)), "ops": (3, (PEERS,)),
     "review_copy": (3, ("candidate_checks",)), "order_ops": (3, ("desks", "decision")),
@@ -286,6 +287,7 @@ LAYERS = {
     "projects": (4, ("config", "desks")), "line_packages": (4, ()), "project_tree": (4, ("github_channel",)),
     "project_flow": (4, ("landing", "projects", "project_tree", "line_packages")),
     "self_check": (4, ()),  # not in the table: the SIA Line's self check; it imports calls, version_flow names it
+    "model_login": (4, ()),  # not in the table: the model a gateway program works with; it imports calls
     # 5: dispatching Orders, and what runs beside it
     "order_queue": (5, ("desks", "runs")), "dispatch": (5, ("landing", "order_queue", "gates", "seats")),
     "parallel": (5, ("dispatch", "kernels", "keeper", "picking")),
@@ -331,7 +333,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/landing.py", "project_flow"): "L4 -> L4, local import (cycle): lines",
     ("kernel/landing.py", "version_flow"): "L4 -> L4, local import (cycle): lines",
     ("kernel/limits.py", "plan_usage"): "L0 -> L0, local import (cycle): _plan_limits",
-    ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: _check_claude, _blocked_text",
+    ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: what_to_do, _check_claude, _blocked_text",
     ("kernel/login_check.py", "claude_login"): "L2 -> L2, same layer: what_to_do, _check_claude",
     ("kernel/login_check.py", "launcher"): "L2 -> L2, same layer: what_to_do, _check_claude, _check_codex",
     ("kernel/order_ops.py", "keeper"): "L3 -> L5, local import (cycle): approve_and_lock, _approve_as_shown",
@@ -446,7 +448,6 @@ SUPPLIER_MODULES = {
 # supplier module, then lower the count; it only shrinks. What is left names a file, a command or an example, not a
 # decision about who works:
 SUPPLIER_LEAKS = {
-    "kernel/cli.py": 5,          # the `sia claude-login` and `sia mcode-login` commands a person types
     "kernel/demo.py": 1,         # the scripted agent the demo runs, by its name in the Kernel config
     "kernel/core_review.py": 3,  # the test modules each core area's review runs (tests.test_claude_login, test_codex)
     "kernel/kernel_flow.py": 1,  # "for example Codex": an example of another family, in the words a person reads

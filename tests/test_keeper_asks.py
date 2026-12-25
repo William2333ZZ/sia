@@ -346,8 +346,8 @@ class TheAnswer(Asked, test_picking.Case):
         gone = {"error": {"code": "model_not_found", "message": f"No available channel for model {JUDGE}"}}
         setup = {**{f"HTTP {s}": turned_down(s, n) for s in (400, 402, 403, 404, 408, 413)},
                  "HTTP 503": says(gone, status=503),
-                 "it points elsewhere": raw(whole, 302, Location="https://elsewhere.example"),
-                 "or is compressed": raw(whole, **{"Content-Encoding": "gzip"})}
+                 "redirects to another one": raw(whole, 302, Location="https://elsewhere.example"),
+                 "sends its answers compressed": raw(whole, **{"Content-Encoding": "gzip"})}
         for words, self.endpoint in setup.items():
             with self.subTest(words):
                 self.again()

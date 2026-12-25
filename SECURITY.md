@@ -86,8 +86,8 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
   a diff and a summary partly written by the agent under review. An approved bad Kernel runs as you, outside
   the sandbox. The guard rolls back a Kernel that does not come up, not one that comes up and misbehaves.
 - **Spend can overshoot.** One agent call can run past the Run's spend cap before the Kernel stops it.
-- **Linux is unproven.** The Linux sandbox was built and unit-tested on macOS with Linux mocked. It has not run
-  on a real Linux machine; `docs/linux/vm-test.sh` is the test that would prove it.
+- **Linux is little proven.** The Linux sandbox's own tests pass on one real machine (Ubuntu 22.04). The whole matrix,
+  `docs/linux/vm-test.sh`, has not run on any.
 
 ## Where it is enforced
 

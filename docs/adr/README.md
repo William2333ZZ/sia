@@ -230,6 +230,9 @@ Enforced by `kernel/desks.py`, `kernel/seats.py`, `tests/test_desks.py`, `tests/
 
 On Linux agents run under `bwrap`. `"github": {"kind": "local"}` with `sia order add` is a queue with no
 GitHub. OpenCode runs on Linux with its model key outside the sandbox, in a Kernel gateway that counts tokens.
+A service is not trusted with the key it holds or with the count. The gateway takes the key out of an answer in every
+spelling of JSON. A refusal that shows a part of the key, as a masked one does, passes on its code only, and all its words
+reach a record or a terminal through `agents.service_words`. A count above what one request can use is cut to that.
 `sia line install` copies a Line package: plain files only, at most 5 MB.
 A Line should run on a server with no GitHub login and no model key inside the sandbox.
 Nothing in a Line package sets limits, sandbox reach or the check command.
@@ -394,13 +397,19 @@ Enforced by `kernel/launcher.py` (`GATEWAY_PORT`, `GATEWAY_SOCKET`, `cursor_port
 
 ## ADR-0043. Cursor is an agent program with no login of its own
 
-A seat may name `cursor`, Cursor's own agent (`cursor-agent`) run headless, as its implementer or reviewer (macOS only).
+A seat may name `cursor`, Cursor's own agent (`cursor-agent`) run headless, as its implementer or reviewer.
 It is a supplier of its own in `kernel/supply.py`: its command line and result are read in `kernel/agents.py`, its
 sandbox rules in `kernel/launcher.py`, and the rest of the Kernel asks `supply.program(name)` as it does for the others.
+It ran on macOS only until 2026-12-25. On that day `tests/test_live_cursor.py` passed on a real Linux machine (Ubuntu
+22.04, bubblewrap 0.6.1, grok 2.0.25) with no change to the sandbox: `agent-host` is one static native file, so the mount of
+that one file is enough, and its background service, its port and the gateway's socket lie in the sandbox's own namespaces.
+The same day `cursor.com/install` was found to install Cursor's older command line, a script that has the name
+`cursor-agent` too but takes other options and wants a Cursor login. So `supply.py` names the installer of the unified
+build, and `agent-host` is looked for before `cursor-agent`.
 Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (cursor-agent's grok 2.0.21):
 
-- it holds no login. Its model is MiniMax-M4, or the one `cursor.model` names in the Kernel config, through the Kernel's
-  gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
+- it holds no login. Its model is the one `cursor.model` names in the Kernel config (MiniMax-M4 in a config that leaves it
+  out, as the first ones did), through the Kernel's gateway (ADR-0030, ADR-0042), which reads the key from the file `cursor.key_file` names and puts it into the request
   itself. `cursor.models` may name a model of its own for each role the Kernel knows (`implementer`, `reviewer`,
   `triage`, `keeper`). A call in a role named there asks for that model, and a role left out falls back to
   `cursor.model` (MiniMax-M4 when that is left out too), except the keeper, which then does not run (ADR-0026). The name goes into the instance's `config.toml` as it is and
@@ -412,8 +421,9 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   runs on Linux alone, where the gateway's port lies in the sandbox's own network;
 - its state is the instance's own `GROK_HOME`, and the `config.toml` in it is written by the Kernel before each call,
   with the gateway's address inside the sandbox and a key that is none. OpenCode's settings go in as an environment
-  variable instead. After one call `GROK_HOME` held about 14 MB, 13 MB of it `bundled`. The next call unpacks it again,
-  because the Kernel wipes the home first;
+  variable instead. After one call `GROK_HOME` holds the program's unpacked `runtime` too, and an
+  instance's state 373 MB on macOS (grok 2.0.21) and 409 MB on Linux (2.0.25), measured 2026-12-25. The next call unpacks
+  it again, because the Kernel wipes the home first;
 - the Kernel's pstack copy reaches it as a plugin of its own, not as a flag: cursor-agent has no `--plugin-dir`, so before
   each call the Kernel stages that copy under `GROK_HOME/.grok/installed-plugins/<folder>/`, writes the `registry.json`
   that names the folder a local plugin, and enables it in the `config.toml` (`[plugins] enabled = ["pstack"]`). Claude
@@ -447,11 +457,22 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
 - its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
   cursor alone gets one more sandbox rule, for that folder. Neither of the others needs one.
 
+Since 2026-12-25 it is the program of a new home, for both roles (`supply.FIRST`): it needs no account of its maker, works
+with whatever model the person has a key for, and runs on macOS and Linux with nothing loosened. The product names no
+service and no model. `sia cursor-login` asks for both, for the key and for the token limits, and writes the section only
+after the model has answered one question through the gateway. Each key gets a file of its own, and the one write of the
+config that names it is the switch: stopped at any moment, or with two logins at once, a home has all of the old settings
+or all of the new, and a key that was tried. `sia doctor` first asks each named model itself and then has the program ask
+in the sandbox, so what fails only the second time is the program, and the fix it names is one that can help.
+`--agent claude-code` makes a home with Claude Code instead.
+A home that is there keeps its programs. On the Linux machine named above, the same day, a new home went from `sia start`
+to a merged first Order this way, with the real program and a scripted model.
+
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,
 `cursor_outcome`, `cursor_argv`, `cursor_config`, `cursor_plugin_files`, `OWN_PSTACK`, `CursorAdapter`, `GATEWAY_SETTINGS`,
-`cursor_prompt`, `CURSOR_PREAMBLE`),
+`cursor_prompt`, `CURSOR_PREAMBLE`), `kernel/model_login.py`,
 `kernel/launcher.py` (`LAUNCH_ENV`, `_launch_rules`, `PLUGINS`, `verify_plugin_copies`), `kernel/plan_usage.py`
 (`load_limits`), `tests/added/test_cursor.py`, `tests/test_prompt_prereqs.py` and `tests/test_startable.py`.
 

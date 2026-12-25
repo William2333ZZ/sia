@@ -101,6 +101,30 @@ class TheKey(Case):
         self.assertNotIn(KEY, r.kind)
         self.assertNotIn("\n", r.kind)
 
+    def test_it_never_comes_back_in_another_spelling_of_json(self):
+        spelled = "".join(f"\\u{ord(c):04X}" if i % 2 else c for i, c in enumerate(KEY))
+        text = "".join(f'data: {{"text":"it is {x}, a\\nb"}}\r\n\r\n' for x in
+                       (KEY, spelled, "".join(f"\\u{ord(c):04x}" for c in KEY), spelled.replace("\\", "\\\\"))).encode()
+        for size in (1, 5, 64, 100_000):
+            for line in (agents.LINE_MAX, 10):  # a line longer than it holds back passes on without waiting for its end
+                with self.subTest(size=size, line=line), mock.patch.object(agents, "LINE_MAX", line):
+                    _, out = self.ask(self.gateway(), self.upstream(*(text[i:i + size] for i in range(0, len(text), size)),
+                                                                    kind="text/event-stream"))
+                    self.assertEqual(out, b'data: {"text":"it is [key], a\\nb"}\r\n\r\n' * 4)
+
+    def test_a_line_that_is_whole_is_passed_on_at_once(self):
+        r = self.gateway().handle("POST", "/responses", ASK, self.upstream(b'data: {"a":', b'"b"}\n\ndata: {', b'"c":1}\n\n'))
+        self.assertEqual([next(r.chunks) for _ in range(3)], [b"", b'data: {"a":"b"}\n\n', b'data: {"c":1}\n\n'])
+
+    def test_an_error_that_shows_a_part_of_it_passes_on_only_its_code(self):
+        def error(message, **more):
+            return json.dumps({"error": {"message": message, "code": "model_not_found", **more}}).encode()
+        plain = b'{ "error": {"message":"no plan \\u001b[0m", "param": 1} }'
+        for body, want in ((error(f"key {KEY[:5]}****{KEY[-4:]}"), None), (error("no", param=["\x1b[0m".join(KEY)]), None),
+                           (error("no", **{"\0".join(KEY): 1}), None), (plain, plain), (b"<p>no plan</p>", b"<p>no plan</p>")):
+            r, out = self.ask(self.gateway(), self.upstream(*(body[i:i + 9] for i in range(0, len(body), 9)), status=404))
+            self.assertEqual((r.status, out), (404, want or error(agents.LEFT_OUT)))
+
     def test_what_ends_like_the_key_still_arrives(self):
         _, out = self.ask(self.gateway(), self.upstream(b"abc", KEY[:9].encode()))
         self.assertEqual(out, b"abc" + KEY[:9].encode())
@@ -239,6 +263,16 @@ class Counting(Case):
             raise TimeoutError
         self.ask(gw, cut)
         self.assertEqual(self.total(gw), 9, "cut after it was sent: counted by the request's size")
+
+    def test_a_count_no_request_can_reach_is_not_believed_and_an_honest_one_is(self):
+        gw = self.gateway()
+        self.ask(gw, self.json_usage({"input_tokens": 10 ** 12, "output_tokens": 10 ** 12}))
+        self.assertLess(self.total(gw), 5 * 10 ** 6)
+        gw = self.gateway("a-2", per_call=10 ** 7, per_run=10 ** 7, per_day=10 ** 8)
+        self.ask(gw, self.json_usage({"input_tokens": 900_000, "input_tokens_details": {"cached_tokens": 800_000},
+                                      "output_tokens": 120_000, "output_tokens_details": {"reasoning_tokens": 119_000}}))
+        self.assertEqual(gw.tokens, {"input": 100_000, "cache_read": 800_000, "cache_write": 0, "output": 120_000,
+                                     "reasoning": 119_000})
 
     def test_odd_usage_does_not_break_it(self):
         for odd in ({"input_tokens": -5}, {"input_tokens": "9"}, [], "x", {"input_tokens": True}, None):

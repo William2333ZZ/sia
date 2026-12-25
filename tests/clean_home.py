@@ -10,8 +10,8 @@ In a throwaway folder with an empty HOME, it runs the shell blocks of FOLLOWED, 
 repository, `sia demo`, `sia start` on a scratch git repository in ~/code/my-app, with a person's answers typed in a
 terminal, and the commands that `sia start` prints for the first Order: add it, approve it, serve it to a finished Run,
 pull the result. Then it upgrades to a second release and goes back, and sets up the home again by hand. It changes only
-what deviations() lists, and says so in the transcript. Needs Python 3.10+, git, bash and a C compiler (cc), and the
-network only for the seed; no agent login, no plan usage. Not part of the unit tests: run it by hand before a release
+what deviations() lists, and says so in the transcript. Needs Python 3.10+, git, bash, openssl and a C compiler (cc), and
+the network only for the seed; no agent login, no plan usage. Not part of the unit tests: run it by hand before a release
 (docs/operator-guide.md, Releases).
 """
 
@@ -31,37 +31,23 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 from kernel import demo  # noqa: E402 - its sample project, Order and scripted work are this check's too
+from tests import model_service  # noqa: E402
 
 FOLLOWED = (("README.md", ("Try it", "Use it on your project")), ("docs/operator-guide.md", ("Upgrade",)),
             ("docs/operator-guide.md", ("Set up by hand",)))
 URL = "https://github.com/William2333ZZ/sia.git"
-FAKE_AGENT = {**demo.AGENT, "adapter": "fake"}  # it stands in for Claude Code, which a new home names
-# Claude Code while SIA is set up: a sign-in that gives a made-up token, and an answer to doctor's login check that is
-# good only when that token reached it. In C, because the sandbox opens an installed program only when it is native.
-CLAUDE = r'''
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+FAKE_AGENT = {**demo.AGENT, "adapter": "fake"}  # it stands in for the program that a new home names
+# The agent program while SIA is set up: tests/model_service.py's, which works with the made-up model service there. In C,
+# because the sandbox opens an installed program only when it is native.
+PROGRAM = f"""
 #include <unistd.h>
-#define TOKEN "sk-ant-oat01-made-up-by-clean-home-and-good-for-nothing"
-int main(int n, char **a) {
-    char line[256] = "";
-    const char *fd = getenv("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR");
-    if (n > 1 && !strcmp(a[1], "--version")) return puts("0.0.0 (a stand-in for Claude Code)") < 0;
-    if (n > 1 && !strcmp(a[1], "setup-token")) {
-        printf("Sign in at https://claude.example.invalid/ and paste the code here: ");
-        fflush(stdout);
-        if (!fgets(line, sizeof line, stdin)) return 1;
-        return puts("Long-lived authentication token created\nYour OAuth token:\n" TOKEN) < 0;
-    }
-    int ok = fd && read(atoi(fd), line, sizeof line - 1) > 0 && !strncmp(line, TOKEN, strlen(TOKEN));
-    printf("{\"type\":\"result\",\"is_error\":%s,\"result\":\"%s\"}\n", ok ? "false" : "true", ok ? "ok" : "no login");
-    return !ok;
-}
-'''
-SIGN_IN = [("Sign in now?", "y"), ("paste the code", "made-up")]
-ANSWERS = [("Where?", ""), ("Minutes", "60"), ("Dollars", "5"), *SIGN_IN,
-           ("Which command", "python3 -m unittest"), ("Connect it?", "y")]
+int main(int n, char **a) {{
+    char *v[n + 3];
+    v[0] = {json.dumps(sys.executable)}; v[1] = "-c"; v[2] = {json.dumps(model_service.PROGRAM)};
+    for (int i = 1; i <= n; i++) v[i + 2] = a[i];
+    return execv(v[0], v);
+}}
+"""
 
 
 def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, str]]:
@@ -71,17 +57,20 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
 
     def typed(answers, command: str) -> str:
         return f"{shlex.join([sys.executable, str(REPO / 'tests/at_terminal.py'), json.dumps(answers)])} {command}"
+    model = [("The service's base URL", (t / "address").read_text()), ("The model's name", model_service.MODEL),
+             ("The API key, or", model_service.KEY), ("tokens a Run may use", "20"), ("tokens a day", "100")]
+    answers = [("Where?", ""), ("Minutes", "60"), *model, ("Which command", "python3 -m unittest"), ("Connect it?", "y")]
     return [
         (re.compile(re.escape(URL)), lambda run: run.replace(URL, (t / "sia.git").as_uri()),
          f"the clone comes from a copy of this repository with v{old} tagged, not from GitHub"),
         (re.compile(r"^bin/sia demo$"), lambda run: f"{run} --yes", "nobody is here to approve the demo's Order"),
         (re.compile(r"^bin/sia start "),
-         lambda run: "\n".join((f"{typed(ANSWERS, run)} | tee {t / 'start.txt'}",
+         lambda run: "\n".join((f"{typed(answers, run)} | tee {t / 'start.txt'}",
                                 f"{me('--printed', t, old, new)} > {t / 'order.sh'}", f". {t / 'order.sh'}")),
-         "the answers are typed in a terminal, and Claude Code is a stand-in: no login, no plan usage. Then the script "
+         "the answers are typed in a terminal. The agent program and its model are stand-ins: no plan usage. Then the script "
          "runs the commands it printed, but for `sia open`, which keeps a page open"),
-        (re.compile(r"^sia claude-login$"), lambda run: typed(SIGN_IN[1:], run.replace("sia", "bin/sia", 1)),
-         "the sign-in is typed in a terminal, to the same stand-in"),
+        (re.compile(r"^sia cursor-login$"), lambda run: typed(model, run.replace("sia", "bin/sia", 1)),
+         "the answers are typed in a terminal, for the same stand-ins"),
         (re.compile(r"^sia init "), lambda run: f'rm -rf "$SIA_HOME"\n{run}',
          "the home that `sia start` made is deleted first, to set up again by hand"),
         (re.compile(r"--body-file order\.md"),
@@ -166,12 +155,12 @@ def bumped(version: str) -> str:
 
 
 def prepare(t: Path, ref: str, old: str) -> Path:
-    """A HOME with Claude Code's stand-in and a scratch project in ~/code/my-app, and a copy of this repository with
+    """A HOME with the agent program's stand-in and a scratch project in ~/code/my-app, and a copy of this repository with
     v<old> at ref."""
     home = t / "home"
-    claude = home / ".local" / "bin" / "claude"
-    claude.parent.mkdir(parents=True)
-    subprocess.run(["cc", "-x", "c", "-", "-o", str(claude)], input=CLAUDE, text=True, check=True)
+    program = home / ".local" / "bin" / "agent-host"
+    program.parent.mkdir(parents=True)
+    subprocess.run(["cc", "-x", "c", "-", "-o", str(program)], input=PROGRAM, text=True, check=True)
     app = home / "code" / "my-app"
     app.mkdir(parents=True)
     for name, text in demo.PROJECT.items():
@@ -235,7 +224,9 @@ def main() -> int:
         return 1
     old = version_at(a.ref)
     new = bumped(old)
-    t = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-clean-home-")))
+    t = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-clean-home-", dir="/tmp")))  # short, as a home's path has to be
+    model_service.certify(t / "certificate")
+    (t / "address").write_text(model_service.Service(certificate=t / "certificate").address)
     home = prepare(t, a.ref, old)
     rules = deviations(t, old, new)
     lines = [x for file, sections in FOLLOWED  # each as it is now, so an uncommitted break fails too
@@ -244,7 +235,7 @@ def main() -> int:
     (t / "readme.sh").write_text(script)
     (t / "tmp").mkdir()  # the demo's folder goes in it, and away with the rest
     env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "en_US.UTF-8",
-           "TMPDIR": str(t / "tmp"), **{k: os.environ[k] for k in ("USER", "LOGNAME") if k in os.environ}}
+           "TMPDIR": str(t / "tmp"), "SSL_CERT_FILE": str(t / "certificate"), **{k: os.environ[k] for k in ("USER", "LOGNAME") if k in os.environ}}
     head = [f"clean_home: {' and '.join(dict.fromkeys(f for f, _ in FOLLOWED))} as in {REPO}, code of "
             f"{git('-C', str(REPO), 'rev-parse', '--short', a.ref)}, on "
             f"{sys.platform}, Python {sys.version.split()[0]}, {git('--version')}",

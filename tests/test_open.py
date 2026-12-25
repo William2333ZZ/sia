@@ -74,7 +74,7 @@ LINK = r"http://127\.0\.0\.1:\d+/#key=[\w-]{43}"
 
 class Case(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        tmp = Path(os.path.realpath(tempfile.mkdtemp(dir="/tmp")))  # a home's path may only be so long (model_login.no_room)
         # More than once if it takes that: nothing waits for a browser, so one may still be writing here
         self.addCleanup(lambda: self.until(lambda: shutil.rmtree(tmp, ignore_errors=True) or not tmp.exists()))
         self.person = tmp / "some on\u00e9"

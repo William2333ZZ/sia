@@ -25,11 +25,14 @@ Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
 `sia start <your project's folder>` sets SIA up for one project. It says what each step does, and asks before it changes
 anything:
 
-1. It checks this machine: Python, the sandbox, `git` and Claude Code.
-2. It makes a home for SIA, `~/sia-home` unless you name another folder outside your git repositories. You set the two
-   caps of a Run: minutes, and dollars at public prices. The dollars are a backstop; what you spend is your plan's usage.
-3. Claude Code signs you in, in your browser, and makes a token for SIA's agents. SIA never sees your password, and
-   your own Claude Code login stays as it is.
+1. It checks this machine: Python, the sandbox, `git` and Cursor's agent. The agent comes from x.ai and calls itself
+   grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it.
+2. It makes a home for SIA, `~/sia-home` unless you name another folder outside your git repositories. You set how many
+   minutes a Run may take.
+3. It asks which model the agents work with: a model service's base URL, the name of a model there, and an API key.
+   Then you set two limits in tokens, for one Run and for a day. If you pay for what you use, the limit for a day is
+   what bounds your bill. SIA asks the model for one word before it stores anything, and says in plain words what is
+   wrong when no answer comes.
 4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. One check asks an agent for one word,
    which uses a little of your plan.
 5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
@@ -38,6 +41,11 @@ anything:
 
 Answer `n` to stop. It then prints the command that goes on from there and skips what is done.
 
+`sia start --agent claude-code` makes a home where Claude Code does the work instead. You then set a cap in dollars at
+public prices beside the minutes. That cap is a backstop; what you spend is your plan's usage. In place of the model,
+Claude Code signs you in, in your browser, and makes a token for SIA's agents. SIA never sees your password, and your
+own Claude Code login stays as it is. A home that is there already keeps its agents.
+
 ## Set up by hand
 
 To script the steps of `sia start`, or to choose more, run them in a clone of SIA:
@@ -45,23 +53,34 @@ To script the steps of `sia start`, or to choose more, run them in a clone of SI
 ```bash
 export SIA_HOME="$HOME/sia-home"
 alias sia="python3 '$PWD/bin/sia'"
-sia init "$SIA_HOME" --usd 5 --minutes 60
-sia claude-login
+sia init "$SIA_HOME" --minutes 60
+sia cursor-login
 sia doctor
 sia project onboard ~/code/my-app --check "python3 -m unittest"
 ```
 
-- `sia init` refuses a home inside a git repository: the login token is kept in the home, and git could pick it up
-  there. It writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Claude Code as implementer and
+- `sia init` refuses a home inside a git repository: the login is kept in the home, and git could pick it up
+  there. It writes `$SIA_HOME/kernel/config.json` and nothing else: one seat, Cursor as implementer and
   reviewer, the local queue, pull requests left for you to merge, and the caps for each Run. `--minutes` caps a
-  Run's time. `--usd` is a backstop spend cap at public prices; your plan's usage is what you actually spend.
-  Add `--proxy http://HOST:PORT` if this machine reaches the internet only through an HTTP proxy.
+  Run's time. Add `--proxy http://HOST:PORT` if this machine reaches the internet only through an HTTP proxy. The
+  model service is not reached through it. A home where Cursor works needs a short path, at most 61 bytes in all:
+  `sia init` refuses a longer one.
+- `sia init "$SIA_HOME" --agent claude-code --usd 5 --minutes 60` makes a home where Claude Code does the work. `--usd`
+  is a backstop spend cap at public prices; your plan's usage is what you actually spend. Cursor reports no dollars, so
+  its homes need no such cap: nothing there can reach it. Then `sia claude-login` takes the place of `sia cursor-login`.
+- `sia cursor-login` asks which model Cursor works with: the service's base URL, the model's name, the API key and two
+  limits in millions of tokens. The key does not show as you type; you can also name a file that holds it, and SIA copies
+  it. SIA then asks the model for one word, and stores nothing until it answers. Run it again to change the model, the URL
+  or the key: Enter keeps what is there, and the limits stay.
+- **Choose the limits**: every request sends the whole conversation again, so tokens add up fast. A Run for one very small
+  change took 14 requests and about 4.4 million tokens, most of them read from the service's cache. The limit for a
+  day is what bounds the bill of a service that you pay by use. It cannot be lower than the limit for a Run.
 - `sia claude-login` gives agents a Claude login of their own, kept in the Kernel store; run it yourself, once.
   Do not let them use your personal login: without this one they read your login keychain, which also holds your
   GitHub login, so a misled agent could push or merge anywhere you can. SIA refuses Runs for projects until it
   is stored. A home whose seats do not include Claude Code reads no keychain at all and needs no such login.
-- `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, Claude Code and disk space, then
-  makes one tiny call to check the agents' login. Each failure prints its fix. `--no-login-check` skips the call.
+- `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, the agent program and disk space, then
+  has the agent program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
 - Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
   `/usr/bin/python3` that ships with macOS is too old.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
@@ -78,7 +97,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 
 | Command | What it does |
 |---|---|
-| `start [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
+| `start [--agent claude-code] [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order from request to merged result, with scripted agents, in a new temporary folder; takes no `--home` |
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer. With no home named it shows `~/sia-home` |
 | `status` | Runs, the queue, paused programs, projects and plan usage, in plain words |
@@ -96,7 +115,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
 | `keeper report`, `triage` | What the keeper and triage agents did |
 | `service install`, `uninstall`, `status` | Keep `serve` running under launchd or systemd |
-| `doctor`, `claude-login`, `mcode-login`, `init`, `publish` | Check the machine, store SIA's Claude login or sign in to SIA's MiniMax Code data directory, make a home, send pending GitHub writes |
+| `doctor`, `init`, `publish` | Check the machine, make a home, send pending GitHub writes |
+| `cursor-login`, `claude-login`, `mcode-login` | Say which model Cursor works with, store SIA's Claude login, sign in to SIA's MiniMax Code data directory |
 
 Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
 
@@ -268,21 +288,31 @@ installed as a plugin).
 
 ## Cursor as the worker
 
-A seat may use `cursor`, Cursor's own agent (`cursor-agent`), as its `implementer` or `reviewer` (macOS only). It runs
+A new home's seat uses `cursor`, Cursor's own agent (`cursor-agent`), as its `implementer` and `reviewer`, on macOS and
+Linux. It runs
 headless (`cursor-agent -p`), and the Kernel gives it what it gives the other programs: the sandbox, the prompt, the
 session to resume, and the Kernel's own copies of the skills (the prompts say where the files are, and pstack is loaded
 as a plugin it finds by itself).
 
-- **Install it**: `curl https://cursor.com/install -fsS | bash`. The Kernel looks for `cursor-agent` in `~/.local/bin`
-  and then on its `PATH`; to use another file, name it in the Kernel config as `"tools": {"cursor":
+- **Install it**: `curl -fsSL https://x.ai/cli/unified/install.sh | bash`. It needs no account and no Node.js. It installs
+  `agent-host`, one native program that calls itself grok, and links `cursor-agent` to it. The command line from
+  `cursor.com/install` is another program with the same name: a script that takes other options and asks for a Cursor
+  login. SIA cannot run that one, and the two can be installed side by side. The Kernel looks for `agent-host` and then `cursor-agent` in `~/.local/bin`, and
+  last for `cursor-agent` on its `PATH`; to use another file, name it in the Kernel config as `"tools": {"cursor":
   "/absolute/path"}`. The installer's own place works even though the sandbox hides your home folder, because a native
   program gets a read rule for that one file.
-- **`cursor` in the Kernel config** names the model endpoint, the key file and three token limits, and may name the
-  model and a model per role: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key",
-  "model": "MiniMax-M4", "models": {"implementer": "model-a", "reviewer": "model-b"},
-  "limits": {"per_call": N, "per_run": N, "per_day": N}}`. Each limit is a whole number of tokens above 0.
-  `model` is optional and is `MiniMax-M4` when it is left out; write the name of another model the endpoint serves to
-  have that one asked for instead. `models` is optional too. It is an object whose keys are role names and whose values
+- **Where `x.ai` cannot be reached**, take the same script from its mirror:
+  `curl -fsSL https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/install.sh | bash`. It tries `x.ai`
+  first and goes to the mirror by itself. On a network that drops `x.ai` without an answer, that takes some minutes.
+- **Disk**: the program unpacks itself for each call, about 400 MB in the instance's home. SIA deletes that when the Run
+  ends, so a Run of ten calls holds about 4 GB until then. `sia doctor` notes less than 6 GB free where Cursor works, and fails under 2 GB.
+- **`cursor` in the Kernel config** names the model endpoint, the key file, the model and three token limits, and may name
+  a model per role: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key",
+  "model": "model-a", "models": {"reviewer": "model-b"},
+  "limits": {"per_call": N, "per_run": N, "per_day": N}}`. `sia cursor-login` writes it, all but `models`. Each limit is a
+  whole number of tokens above 0, and tokens the service read from its cache count too. The Kernel connects to the
+  endpoint directly, over `https` only, and never through a proxy.
+  A config from before `sia cursor-login` may leave `model` out; it is then `MiniMax-M4`. `models` is optional. It is an object whose keys are role names and whose values
   are model names, and the Kernel knows the roles `implementer`, `reviewer`, `triage` and `keeper`. A call in a role
   named there asks for that model, and a role left out uses `model`, except `keeper` (see below). A model name, for `model` and for each value in
   `models`, is 1 to 128 characters with no spaces, quotes, backslashes or control characters. The name is written into
@@ -293,8 +323,16 @@ as a plugin it finds by itself).
   sandbox and puts the real key into the request itself. What the instance gets is its own `GROK_HOME` with a
   `config.toml` the Kernel writes before each call: the gateway's address inside the sandbox and a key that is none.
   So `key_file` has to be where no instance can read it: a regular file you own with mode 600, no symbolic link,
-  in a folder the sandbox hides (in the SIA home only under `kernel/`). No `sia` command stores this key: you
-  write the file yourself.
+  in a folder the sandbox hides (in the SIA home only under `kernel/`). `sia cursor-login` writes each key to a new file,
+  `kernel/credentials/cursor-key-...`, names it in the config once the model answered with it, and removes the ones
+  it wrote before. A key file of your own stays where it is.
+- **What the service says** reaches a record or your terminal on one line and without terminal codes. When it shows a
+  part of the key, even a masked one, SIA leaves the words out. SIA does not follow a redirect: `base_url` has to be the
+  final address. A count of tokens that no single request can reach is not believed.
+- **`sia doctor` asks once for each model that the config names** (one for `triage` or `keeper` that fails is a note,
+  as Orders go on without it), then has the program itself answer one word in the
+  sandbox. So it can tell a fault of the service from a wrong setting and from a program that is too old or another one,
+  and names the fix for each. With the day's limit used up it asks nothing and says so.
 - **The pstack skills load as a plugin**: `cursor-agent` has no `--plugin-dir` like Claude Code, so before each call the
   Kernel copies its own pstack copy into the instance's `GROK_HOME` (`.grok/installed-plugins/`), registers it there
   and enables it in `config.toml`. The instance then finds those skills by itself, and its prompt names this copy: the
@@ -418,24 +456,27 @@ To cut one:
 5. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
 
 Not set up, and each needs the maintainer's own account or decision: a package on PyPI (an account and a
-`pyproject.toml`), GitHub Releases pages, CI that runs the clean-home check on macOS and Linux runners, and a
-real Linux run.
+`pyproject.toml`), GitHub Releases pages, and CI that runs the clean-home check on macOS and Linux runners.
 
 ## Linux
 
-Linux is experimental. It was built and unit-tested on macOS with Linux mocked and has not run on a real
-machine. `docs/linux/vm-test.sh` is the test that would prove it, and `tests/clean_home.py`, which follows the README on a
-clean home, has passed on macOS only.
+Linux is experimental. On one real machine (Ubuntu 22.04, x86_64, bubblewrap 0.6.1) the tests of the Linux sandbox pass,
+and Cursor works in it: it reads the pstack guide, edits files, reaches nothing but the Kernel's model gateway, leaves no
+process and goes on with its session (`tests/test_live_cursor.py`). There a new home went from `sia start` to a merged
+first Order with the real program and a scripted model, and `tests/clean_home.py`, which follows the README on a clean
+home, passed. The whole matrix, `docs/linux/vm-test.sh`, has not run yet.
 
 - Install bubblewrap (`sudo apt-get install bubblewrap`). `sia doctor` checks that the sandbox starts and
   prints the fix when it does not, such as an AppArmor profile on Ubuntu 24.04. Containers are not supported.
 - The sandbox has no network. List any read-only folder a Run needs, such as build tools, in `sandbox_read`.
+- Cursor is what `sia start` sets up, as on macOS, with the same `cursor` section (see "Cursor as the worker"). Its
+  installer needs no Node.js and no account.
 - OpenCode runs with an `opencode` section in the config: the program's path, a model gateway's `https://`
   address, and a key file the Kernel reads outside the sandbox. The Kernel counts tokens against
   `opencode.limits` (`per_call`, `per_run`, `per_day`).
 - Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and
   `kernel.yama.ptrace_scope` set to 1 or more. It reaches only `api.anthropic.com` through the Kernel's relay.
-- Codex, MiniMax Code and Cursor do not run on Linux.
+- Codex and MiniMax Code do not run on Linux.
 - `sia service install` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
   after you log out.
 

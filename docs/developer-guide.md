@@ -39,8 +39,8 @@ A running home (`$SIA_HOME`) is someone's live system. Read it if you need to; c
 commands its owner would run. To try a change end to end, make a throwaway home:
 
 ```bash
-export SIA_HOME="$(mktemp -d)/home"
-python3 bin/sia init "$SIA_HOME" --usd 5 --minutes 60
+export SIA_HOME="$(mktemp -d /tmp/sia.XXXXXX)/home"  # macOS's own temp folder is too long for a home
+python3 bin/sia init "$SIA_HOME" --minutes 60
 python3 tests/clean_home.py --fake-agent "$SIA_HOME/kernel/config.json"
 ```
 
