@@ -35,6 +35,7 @@ BEFORE_MARK = {"": "", STAYS: "    ", OUT: "out ", IN: " in "}  # and what stand
 MIN_COLUMNS = 10    # no terminal is narrower
 MIN_FOLDED = 4      # lines far from any change; fewer are printed as well
 BY_AGENT = "The text with a border was written by AI, not by the Kernel."
+ONLY_ONCE = "Left out here: the same Order once more, as SIA's programs read it. It says nothing else. `sia inbox --json` has it."
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 # What a yes to an Order that changes the Kernel leads to, as the Kernel config has the Kernel Line now (kernel_gate.Settings).
 STARTS_ONLY = "That yes only starts the work: the finished change needs another approval before SIA uses it (`sia kernel-pending` shows it)."
@@ -141,10 +142,12 @@ class Shown:
     answers: tuple[str, ...]
     full: list[Line]
     change: dict[str, Changes] = field(default_factory=dict)
+    once: list[Line] | None = None  # `full` without what stands in it twice
 
-    def below(self, listed: bool = True) -> list[Line]:
-        """listed: with the change in it, as a person reads it. A program gets that apart."""
-        return [Line(f"Why you are asked: {self.why}"), *map(Line, self.answers), Line(""), *(_listed(self.change) if listed else []), *self.full]
+    def below(self, printed: bool = True) -> list[Line]:
+        """printed: as a person reads it, with the change in it, and nothing twice. A program gets the change apart, and all of the rest."""
+        return [Line(f"Why you are asked: {self.why}"), *map(Line, self.answers), Line(""), *(_listed(self.change) if printed else []),
+                *(self.once if printed and self.once else self.full)]
 
 
 # ====================================================================== the inbox, for a program and printed
@@ -394,6 +397,10 @@ def _proposed(item: dict, run: dict | None, here: Home) -> Shown:
     _, why, note, body = parts
     draft = keeper.draft_in(body)
     changes_kernel = draft is not None and bool(order_drafts.kernel_order(draft))
+    once = order_drafts.without_draft(body, draft, line[2])
+
+    def whole(lines: list[Line]) -> list[Line]:
+        return [Line(f"The whole Order. {BY_AGENT}"), *lines, *([Line(""), Line("SIA's note on that round:"), *theirs(note)] if note else [])]
     return Shown(
         f"Approve this Order{' to change the Kernel' if changes_kernel else ''}? {_named(line[1], _whole_title(line[2], draft))}",
         " ".join([f"SIA chose this as its next work in {_run_name(item)}.", _reason(why, draft),
@@ -401,8 +408,7 @@ def _proposed(item: dict, run: dict | None, here: Home) -> Shown:
                   else "Only a person can approve this one.", *(["SIA's note on that round is at the end."] if note else [])]),
         (f"If you accept: {here.first}{FIXED}{f' {here.kernel_change}' if changes_kernel else ''}",
          f"If you reject: {here.first}the Order is closed and nothing is built. SIA reads your reason when it next looks for work."),
-        [Line(f"The whole Order. {BY_AGENT}"), *theirs(body),
-         *([Line(""), Line("SIA's note on that round:"), *theirs(note)] if note else [])])
+        whole(theirs(body)), once=None if once is None else whole([*theirs(once), Line(ONLY_ONCE)]))
 
 
 def _follow_up(item: dict, run: dict | None, here: Home) -> Shown:
