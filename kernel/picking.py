@@ -213,6 +213,11 @@ def _picked(attempts: list[dict]) -> dict[int, dict]:
     return {r["issue"]: r for a in _rounds(attempts) for r in _results(a) if r.get("issue")}
 
 
+def deliverables(attempts: list[dict]) -> dict[int, str]:
+    """{Order number: what it delivers}, of the Orders that picking filed under another title than that."""
+    return {n: r["delivers"] for n, r in _picked(attempts).items() if r.get("delivers") and r["delivers"] != r.get("title")}
+
+
 def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
     """Whether to stop and wait for a person now: (which kind, why in plain words) if so, else ("", ""). Derived from the
     records only, so a rerun gives the same. Runs that ended before the decision maker's `sia unpause` no longer count."""
@@ -890,21 +895,18 @@ def _op_intake(k, a: dict, op: dict):
     auto_done = 0
     for i in passed:
         order = order_drafts.parse(drafts[i]["text"])
-        names = order_drafts.names(order) if order else []
-        if not names:
+        if not order or not order_drafts.delivers(order):
             drop(i, "the Kernel cannot read what this draft is to deliver")
             continue
-        title, alike = names[0], [order_drafts.same(x) for x in names]
-        results[i]["title"] = title
-        if names[1:]:
-            results[i]["also"] = names[1]
+        title, alike = order_drafts.title(order), [order_drafts.same(x) for x in order_drafts.names(order)]
+        results[i].update(title=title, delivers=order_drafts.delivers(order))
         if order_drafts.serves(order):
             results[i]["serves"] = order_drafts.serves(order)
         if order.get("status") != "draft":  # picked Orders can only be drafts; the source is the Kernel's record, whatever the draft says
             drop(i, f"a picked draft can only be status: draft; this one says {brief(repr(order.get('status')), 40)}")
             continue
         if before := next((seen[x] for x in alike if x in seen), None):
-            drop(i, f"same title as {before}; not raised again as it is")
+            drop(i, f"it has the title of {before}, or delivers the same; not raised again as it is. Other work needs another title")
             continue
         seen.update(dict.fromkeys(alike, "another draft of this round"))
         body = order_drafts.body(order, a["id"])
@@ -1335,10 +1337,10 @@ def _approve(k, desk, a: dict, n: int, why: str, auto: bool, note: str = "", exp
 
 
 def _known_titles(k, gh, a: dict) -> dict[str, str]:
-    """{order_drafts.same(name): which Order it is}: Orders open now, plus those every picking round proposed (whatever
-    became of them), by each of their names."""
+    """{order_drafts.same(name): which Order it is}: Orders open now, by their titles, plus those every picking round
+    proposed (whatever became of them), by their titles and by what they deliver."""
     out = {order_drafts.same(name): f"#{n}, proposed by picking before"
-           for n, r in _picked(k.runs.all()).items() for name in (r.get("title"), r.get("also")) if name}
+           for n, r in _picked(k.runs.all()).items() for name in (r.get("title"), r.get("delivers")) if name}
     out.update({order_drafts.same(i["title"]): f"open Order #{i['number']}" for i in gh.list_issues() if i["state"] == "open"})
     return out
 

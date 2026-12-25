@@ -585,7 +585,7 @@ def _whole_title(name: str, draft: dict | None) -> str:
     deliverable says more."""
     draft = draft or {}
     lines, start = _lines(str(draft.get("deliverable", ""))), name.removesuffix("…")
-    if draft.get("title") or not (start and lines and lines[0].startswith(start)):
+    if order_drafts.own_title(draft) or not (start and lines and lines[0].startswith(start)):
         return name
     return _sentence(lines[0], len(start), more=len(lines) > 1)
 

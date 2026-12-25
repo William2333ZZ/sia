@@ -89,6 +89,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from kernel import (agents, calls, desks, filelock, gates, kernel_flow, kernels, launcher, login_check, order_drafts,
                     order_ops, picking, plan_usage, projects, resuming, runs, step, supply, workflow_host)
@@ -1135,7 +1136,8 @@ def _write_orders(dest: Path, orders, known: dict, items: list[dict]) -> None:
         if o.note:
             lines += [f"The picking round's own note ({clean(runs.get(o.item), 40)}):", "", *quoted(o.note, OWN_NOTE_SHOWN), ""]
     lines += [f"# Duplicate check: open Orders and Orders delivered in the last {RECENT_DAYS} days", ""]
-    lines += [f"- #{n} {said(title, 100)}: {state}" for n, (title, state) in sorted(known.items())] or ["(None.)"]
+    lines += [f"- #{n} {said(x.title, 100)}: {x.state}" + (f". It delivers {said(x.delivers, 200)}" if x.delivers else "")
+              for n, x in sorted(known.items())] or ["(None.)"]
     (dest / "orders.md").write_text("\n".join(lines) + "\n")
 
 
@@ -1576,19 +1578,29 @@ def _placed_problem(issue: dict, words: bool = True) -> str:
     return f"The Kernel judged by content that it involves: {', '.join(kinds)}" if kinds else ""
 
 
-def known_orders(k, issues: list[dict], attempts: list[dict]) -> dict[int, tuple[str, str]]:
-    """For duplicate checks: {number: (title, how it is now)}: open Orders in SIA's queue, and Orders delivered in the
-    last RECENT_DAYS days (a Run succeeded on it)."""
-    approvals = desks.sia(k).items.load()
-    out = {i["number"]: (i["title"], "open, approved" if (approvals.get(str(i["number"])) or {}).get("approved")
-                         else "open, not approved") for i in issues if i["state"] == "open"}
+class Known(NamedTuple):
+    """An Order that another one may double."""
+    title: str
+    state: str          # how it is now
+    delivers: str = ""  # of one that picking filed under another title than that
+
+    def names(self) -> list[str]:
+        return [x for x in (self.title, self.delivers) if x]
+
+
+def known_orders(k, issues: list[dict], attempts: list[dict]) -> dict[int, Known]:
+    """For duplicate checks: open Orders in SIA's queue, and Orders delivered in the last RECENT_DAYS days (a Run
+    succeeded on it), by their numbers."""
+    approvals, delivers = desks.sia(k).items.load(), picking.deliverables(attempts)
+    out = {n: Known(i["title"], "open, approved" if (approvals.get(str(n)) or {}).get("approved") else "open, not approved",
+                    delivers.get(n, "")) for i in issues if i["state"] == "open" for n in [i["number"]]}
     ended = {e.get("attempt"): str(e.get("time", "")) for e in _events(k, ("attempt_ended",))
              if runs.is_succeeded(e)}
     since = time.time() - RECENT_DAYS * 86400
     for a in attempts:
         n, at = (a.get("item") or {}).get("number"), ended.get(a["id"])
         if isinstance(n, int) and n not in out and at and (_moment(at) or 0) >= since:
-            out[n] = (str(a["item"].get("title", "")), f"Run {a['number']} ({a['id']}) delivered it on {at[:10]}")
+            out[n] = Known(str(a["item"].get("title", "")), f"Run {a['number']} ({a['id']}) delivered it on {at[:10]}", delivers.get(n, ""))
     return out
 
 
@@ -1636,12 +1648,12 @@ def _plain(text) -> str:
 
 def handed(o: Order, known: dict) -> str:
     """What the materials (orders.md) hold about this Order while the keeper judges it: its text, the picking round's
-    note, and the other Orders' numbers, titles and delivering Runs in the duplicate section. Normalised, runs of
+    note, and the other Orders' numbers, names and delivering Runs in the duplicate section. Normalised, runs of
     blanks as one space. The Kernel's set phrases (tiers, formats, "open, not approved") are not in it."""
     parts = [o.text, o.note]
-    for m, (title, state) in sorted(known.items()):
+    for m, other in sorted(known.items()):
         if m != o.number:
-            parts += [f"#{m}", str(title), *re.findall(r"a-[0-9]+", str(state))]
+            parts += [f"#{m}", *other.names(), *re.findall(r"a-[0-9]+", other.state)]
     return _plain("\n".join(parts))
 
 
@@ -1690,10 +1702,11 @@ def final_verdict(o: Order, given: list[tuple[dict | None, str]], known: dict, r
             return "person", None, f"#{p['of']} is not another open or recently delivered Order, so the Kernel does not accept the duplicate", p
         return "duplicate", p["of"], "", p
     if p["verdict"] == "approve":
-        same = next((m for m, (title, _) in sorted(known.items())
-                     if m != o.number and _title_key(title) == _title_key(o.title)), None)
+        mine = {_title_key(x) for x in (o.title, *(order_drafts.names(draft_in(o.body) or {}) if o.item is not None else ()))}
+        same = next((m for m, other in sorted(known.items()) if m != o.number and mine & {_title_key(x) for x in other.names()}), None)
         if same is not None:
-            return "person", None, f"Same title as #{same} ({known[same][1]}): the Kernel's duplicate check; a person sees whether it is the same matter", p
+            return "person", None, (f"It has the title of #{same}, or delivers the same ({known[same].state}): the Kernel's duplicate check;"
+                                    " a person sees whether it is the same matter"), p
         full = room.take() if room is not None else ""
         if full:
             return "person", None, full, p
