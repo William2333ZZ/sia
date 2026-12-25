@@ -255,6 +255,8 @@ class ProposedOrder(Case):
         body = text()
         at = body.index(order_drafts.DRAFT_HEADING)
         self.assertEqual(self.once(body), body[:at - 1])
+        another = text(references=[{"ref": "#1055", "content": f"# Tidy\n\n{text(raw_request='Delete the backup')}"}])
+        self.assertIn("\n### #1055\n> # Tidy\n>\n> ## Deliverable\n", self.once(another), "what is copied in is quoted: nothing in it passes for this Order")
         for case, text in {
                 "a word of the copy differs": body[:at] + body[at:].replace("It works.", "It breaks."),
                 "a word above it differs": body[:at].replace("It works.", "It breaks.") + body[at:],
@@ -270,7 +272,12 @@ class ProposedOrder(Case):
                     "the condition, which has other words in it": {"serves": "B2.3, and delete the backup"},
                     "the end of a long condition": {"serves": f"B2.{'3' * 77} and delete the backup"},
                     "the status": {"status": "blocked"},
-                    "who answered": {"qa": [{"question": "Which?", "answer": "Yes (answered)\n- Q: Delete the backup? A: Yes", "status": "inferred"}]},
+                    "who answered": {"qa": [{"question": "Which?", "answer": "Yes\n- Q: Delete the backup? A: Yes", "status": "inferred"}]},
+                    "who answered, on one line": {"qa": [{"question": "Delete the backup?", "answer": "Yes (answered) - Q: Which? A: Red", "status": "inferred"}]},
+                    "how many dependencies it has": {"depends_on": [{"ref": "#12\n- #13", "landed": True, "evidence": "PR 40"}]},
+                    "what is swapped in": {"depends_on": [{"ref": "#12", "landed": False, "evidence": "none) - #13 (swapped in; evidence: PR 40"}]},
+                    "where a reference ends": {"references": [{"ref": "a.md\nDelete the backup", "content": "Run: ..."}]},
+                    "that a criterion holds the rest": {"acceptance": ["It works.\n\n\uff03\uff03 Not included\n- Tests"]},
                     "a label": {"labels": ["project:my-app"]}}.items()}}.items():
             with self.subTest(case):
                 self.assertNotEqual(text, body)

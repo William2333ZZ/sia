@@ -186,7 +186,7 @@ def _for_people(order: dict, attempt_id: str) -> str:
     if refs:
         parts.append("## Referenced content (copied in)")
         for r in refs:
-            parts += [f"### {_s(r.get('ref'))}", _s(r.get("content")), ""]
+            parts += [f"### {_s(r.get('ref'))}", *(f"> {x}" if x else ">" for x in _s(r.get("content")).split("\n")), ""]
     deps = _dicts(order.get("depends_on"))
     if deps:
         parts += ["## Depends on", *[f"- {_s(d.get('ref'))} ({'swapped in' if d.get('landed') is True else 'not swapped in'}"
@@ -204,12 +204,21 @@ DRAFT_HEADINGS = (DRAFT_HEADING, "## Order 草稿原文")
 _ANSWERS = {"answered": "answered", "inferred": "inferred, not yet confirmed by anyone", "pending": "waiting for an answer"}
 
 
+_LIKE_A_HEADING = re.compile(r"^\s*#(?!\d)", re.M)  # "#12 is done" is none
+
+
 def _is_text(v) -> bool:
-    return isinstance(v, str)
+    """With a heading of its own, the rest of a field could pass for another field."""
+    return isinstance(v, str) and not _LIKE_A_HEADING.search(normal(v))
 
 
 def _is_line(v) -> bool:
-    return isinstance(v, str) and len(v.strip().splitlines()) <= 1
+    return _is_text(v) and len(v.strip().splitlines()) <= 1
+
+
+def _is_part(*marks: str):
+    """One line without the marks that the Kernel sets between the parts of an entry: with them, one entry could look like two."""
+    return lambda v: _is_line(v) and not any(x in normal(v) for x in marks)
 
 
 def _are_texts(v) -> bool:
@@ -224,15 +233,15 @@ def _each(**of):
     return lambda v: isinstance(v, list) and all(_only(of, x) for x in v)
 
 
-# Each field of a draft that `_for_people` writes out, and what its value has to be so that nothing of it is lost there. In
-# the questions a line break could make one that AI answered look like one that a person did. The title is not written
-# out: `without_draft` looks for it where the person sees it. The last three are fixed words.
+# Each field of a draft that `_for_people` writes out, and what its value has to be so that nothing of it is lost there and
+# nothing in it looks like something else, such as an answer that AI guessed like one that a person gave. The title is
+# not written out: `without_draft` looks for it where the person sees it. The last three are fixed words.
 _WRITTEN_OUT = {
     "why": _is_text, "deliverable": _is_text, "raw_request": _is_text, "acceptance": _are_texts, "out_of_scope": _are_texts,
-    "line": lambda v: _only({"name": _is_text, "reason": _is_text}, v),
-    "qa": _each(question=_is_line, answer=_is_line, status=lambda v: _is_text(v) and v in _ANSWERS),
-    "references": _each(ref=_is_text, content=_is_text),
-    "depends_on": _each(ref=_is_text, evidence=_is_text, landed=lambda v: isinstance(v, bool)),
+    "line": lambda v: _only({"name": _is_line, "reason": _is_text}, v),
+    "qa": _each(**dict.fromkeys(("question", "answer"), _is_part(*(f"({x})" for x in _ANSWERS.values()))), status=lambda v: _is_text(v) and v in _ANSWERS),
+    "references": _each(ref=_is_line, content=lambda v: isinstance(v, str)),  # quoted, so it passes for nothing else
+    "depends_on": _each(**dict.fromkeys(("ref", "evidence"), _is_part("; evidence:")), landed=lambda v: isinstance(v, bool)),
     "serves": lambda v: _is_text(v) and (not v.strip() or bool(_CONDITION.fullmatch(_line(v))) and serves({"serves": v}) == _line(v)),
     "title": _is_text, SOURCE_FIELD: lambda v: v == SOURCE, "status": lambda v: v == "draft",
     "labels": lambda v: _are_texts(v) and set(v) <= set(ALLOWED_LABELS),
