@@ -419,6 +419,19 @@ class LaterWord(Case):
         self.order("back", 1)
         self.said("approve", "1")
 
+    def test_an_order_done_once_and_failed_since_is_not_done(self):
+        self.home.setup({1: writes(1)}, parallel=2)
+        self.approve(1)
+        self.serve()
+        self.home.gh.reopen(1)
+        self.said("approve", "1")
+        self.home.setup({1: FAILS}, parallel=2)
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded", "failed"])
+        self.home.gh.close(1, "by hand")
+        self.assertIn("#1 is closed. `sia order back 1` opens it again", self.order("drop", 1, expect=2))
+        self.assertIn("#1 is open again", self.order("back", 1))
+
     def test_an_answered_question_does_not_carry_a_held_run_on(self):
         self.home.setup({1: ASKS}, parallel=2, decision=CLI)
         self.approve(1)

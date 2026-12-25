@@ -86,10 +86,15 @@ def order_problem(desk: desks.Desk, n: int, issue: dict | None) -> str:
 
 
 def done(desk: desks.Desk, n: int, issue: dict) -> bool:
-    """Whether SIA did this closed Order. "Completed" alone does not say so: Kernels from before `sia order` closed the
-    Orders that were turned down that way too, and so may the person."""
-    return issue.get("state_reason") == "completed" and \
-        any(desks.where(a) == (desk.name, n) and runs.is_succeeded(a) for a in desk.k.runs.all())
+    """Whether SIA did this closed Order, which its last Run says. "Completed" alone does not: Kernels from before
+    `sia order` closed the Orders that were turned down that way too, and so may the person."""
+    last = last_run(desk, n)
+    return issue.get("state_reason") == "completed" and last is not None and runs.is_succeeded(last)
+
+
+def last_run(desk: desks.Desk, n: int) -> dict | None:
+    """The last Run on Order n; None when there was none."""
+    return next((a for a in reversed(desk.k.runs.all()) if desks.where(a) == (desk.name, n)), None)
 
 
 def run_on(desk: desks.Desk, n: int) -> dict | None:
