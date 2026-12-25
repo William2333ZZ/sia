@@ -274,6 +274,7 @@ def _logins(k, raw: dict) -> list[Check]:
             stopped = model_login.check(k, name)
             if stopped is None:
                 out.append(Check(True, f"{plain} reaches its model and answers in the sandbox"))
+                out += [Check(None, f"Orders do not need this model: {x.why}", x.fix) for x in model_login.spare(k, name)]
             elif stopped.until:  # nothing to mend: it goes on by itself
                 out.append(Check(None, f"{plain} was not asked: {stopped.why} It goes on tomorrow",
                                  f"To go on today, raise that limit in {k.config.real}."))
@@ -314,7 +315,7 @@ def _disk(home: Path, programs: list[str]) -> Check:
     unpacked = max((supply.program(p).a_run_gb for p in programs), default=0)
     least = LEAST_FREE_BYTES + unpacked * 1024 ** 3
     if free < least:
-        return Check(False, says, f"Free at least {least // 1024 ** 3} GB: each Run copies a repository" + (
+        return Check(False if free < LEAST_FREE_BYTES else None, says, f"Free at least {least // 1024 ** 3} GB: each Run copies a repository" + (
             f", and its agents' program unpacks itself for each call, about {unpacked} GB in ten calls." if unpacked else "."))
     return Check(True, says)
 

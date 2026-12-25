@@ -305,7 +305,7 @@ as a plugin it finds by itself).
   `curl -fsSL https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/install.sh | bash`. It tries `x.ai`
   first and goes to the mirror by itself. On a network that drops `x.ai` without an answer, that takes some minutes.
 - **Disk**: the program unpacks itself for each call, about 400 MB in the instance's home. SIA deletes that when the Run
-  ends, so a Run of ten calls holds about 4 GB until then. `sia doctor` asks for 6 GB free in a home where Cursor works.
+  ends, so a Run of ten calls holds about 4 GB until then. `sia doctor` notes less than 6 GB free where Cursor works, and fails under 2 GB.
 - **`cursor` in the Kernel config** names the model endpoint, the key file, the model and three token limits, and may name
   a model per role: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key",
   "model": "model-a", "models": {"reviewer": "model-b"},
@@ -329,7 +329,8 @@ as a plugin it finds by itself).
 - **What the service says** reaches a record or your terminal on one line and without terminal codes. When it shows a
   part of the key, even a masked one, SIA leaves the words out. SIA does not follow a redirect: `base_url` has to be the
   final address. A count of tokens that no single request can reach is not believed.
-- **`sia doctor` asks once for each model that the config names**, then has the program itself answer one word in the
+- **`sia doctor` asks once for each model that the config names** (one for `triage` or `keeper` that fails is a note,
+  as Orders go on without it), then has the program itself answer one word in the
   sandbox. So it can tell a fault of the service from a wrong setting and from a program that is too old or another one,
   and names the fix for each. With the day's limit used up it asks nothing and says so.
 - **The pstack skills load as a plugin**: `cursor-agent` has no `--plugin-dir` like Claude Code, so before each call the

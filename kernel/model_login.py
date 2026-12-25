@@ -291,6 +291,7 @@ def _refusal(k, config, program: str, role: str) -> agents.Unready | None:
     return agents.Unready(why, fix)
 
 
+ORDER_ROLES = ("implementer", "reviewer")
 # Why no connection was made, by the name of the error the gateway gives.
 NO_CONNECTION = {"gaierror": "no such host name was found", "ConnectionRefusedError": "nothing answers there",
                  "SSLCertVerificationError": "its certificate is not valid, so nobody can tell whose it is",
@@ -314,8 +315,9 @@ class _OneWord:
 def check(k, program: str) -> agents.Unready | None:
     """Whether the program can work with this home's settings: None, or what is wrong and what a person does about it.
 
-    First SIA itself asks each model that the settings name for a role. What the service, the URL, the key or a model's name
-    is at fault for shows there, so when the program then fails at the same one word in the sandbox, it is the program.
+    First SIA itself asks the models of the two roles that every Order needs. What the service, the URL, the key or a
+    model's name is at fault for shows there, so when the program then fails at the same one word in the sandbox, it is the
+    program. OpenCode can be set to an interface that this question does not use (api): then only the program asks.
     It works in a folder of its own under run/, with a name no longer than a Run's (a socket's path may only be so long),
     and leaves nothing there. A second check waits for the first. The tokens count for the day; with the day's used up,
     nothing is asked."""
@@ -325,17 +327,26 @@ def check(k, program: str) -> agents.Unready | None:
             if capped := adapter.capped(k, ""):
                 return capped
             tried = set()
-            for role in agents.MODELS:
+            for role in ORDER_ROLES if getattr(adapter.settings, "api", "chat") == "chat" else ():
                 model = agents.asked_for(adapter.settings, role)[0]
                 if model not in tried and (refused := _refusal(k, k.config, program, role)):
                     return refused
                 tried.add(model)
-            return _own_word(k, adapter)
+            return _own_word(k, adapter, bool(tried))
         except limits.ConfigError as e:
             return agents.Unready(limits.refusal_reason(e))
 
 
-def _own_word(k, adapter: agents.Adapter) -> agents.Unready | None:
+def spare(k, program: str) -> list[agents.Unready]:
+    """What is wrong with the models that the settings name for the other roles. Orders go on without those."""
+    settings = agents.from_config(k.config.checked().agent).adapters[program].settings
+    named = getattr(settings, "models", {})
+    works = {agents.asked_for(settings, role)[0] for role in ORDER_ROLES}
+    return [refused for role in agents.MODELS if role not in ORDER_ROLES and role in named and named[role] not in works
+            and (refused := _refusal(k, k.config, program, role))]
+
+
+def _own_word(k, adapter: agents.Adapter, model_answers: bool) -> agents.Unready | None:
     program, run = adapter.name, k.home / "run"
     for left in run.glob("d-*"):
         shutil.rmtree(left, ignore_errors=True)
@@ -371,7 +382,7 @@ def _own_word(k, adapter: agents.Adapter) -> agents.Unready | None:
     more = f" It printed: {last.rstrip('.')}." if last and last.removeprefix("Error: ") not in why else ""
     p = supply.program(program)
     return agents.Unready(
-        f"{why}{more} The model itself answers, so what fails is the program.",
+        f"{why}{more}" + (" The model itself answers, so what fails is the program." if model_answers else ""),
         f"Install it again, which also brings it up to date{f': {p.install}' if p.install else '.'}\n{p.whose}".strip())
 
 

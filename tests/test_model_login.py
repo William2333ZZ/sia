@@ -413,6 +413,17 @@ if "--version\"""", 1)
         self.assertRegex(out, r"FAIL  Cursor cannot work: cursor\.models\.reviewer names the model gone-3.*not that model \(HTTP 404\)"
                               r".*\n        fix: Name a model that the service has in cursor\.models\.reviewer, in ")
 
+    def test_a_model_that_no_order_needs_does_not_fail_a_home_that_works(self):
+        self.change(model="never-asked", models={"implementer": MODEL, "reviewer": MODEL})  # as homes made by hand are
+        code, out = self.doctor()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("never-asked", out)
+        self.change(models={"implementer": MODEL, "reviewer": MODEL, "keeper": "gone-3"})
+        code, out = self.doctor()
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"note  Orders do not need this model: cursor\.models\.keeper names the model gone-3.*\n"
+                              r"        fix: Name a model that the service has in cursor\.models\.keeper, in ")
+
     def test_two_at_once_do_not_disturb_each_other(self):
         self.program.write_text(self.program.read_text().replace("body = ", "import time; time.sleep(1.5)\nbody = ", 1))
         env = {"HOME": str(self.person), "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8"}

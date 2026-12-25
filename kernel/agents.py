@@ -1859,7 +1859,7 @@ def cursor_login_problem(k) -> str:
 
 def cursor_what_to_do(k) -> str:
     """What a person does when cursor cannot start: its login is the endpoint, the model and the key of its section."""
-    return (f"Run `sia --home {shlex.quote(str(k.home))} cursor-login` in a terminal: it asks for the endpoint's address, the "
+    return (f"Run `sia --home {shlex.quote(str(k.home))} cursor-login` in a terminal: it asks for the service's base URL, the "
             "model and the key again, and tries them. Or correct them in the Kernel config: cursor.base_url, cursor.model "
             "and the file that cursor.key_file names.\n")
 
