@@ -233,7 +233,8 @@ def git_dir(folder: Path) -> Path:
 def agents_folder(k, folder: Path) -> str:
     """Why a folder that a person named is not one of their own: SIA's agents write there, or in the repository it belongs to.
     "" for any other. Asked before git reads anything in the folder: git starts programs that a repository names, as the person.
-    k: None while there is no home yet."""
+    It finds a person's mistake, not every trick: agents can make a link in their repository lead elsewhere while SIA looks. That
+    no program of theirs starts from here is up to _ISOLATE. k: None while there is no home yet."""
     if _agents_write(k, folder):
         return f"{folder} is where SIA's agents work. Name your own folder of the project"
     # A git worktree's own part is always in the repository that it was made from. The --git-common-dir is what a file there says.
