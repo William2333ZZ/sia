@@ -72,9 +72,11 @@ class OneCall(unittest.TestCase):
         self.assertEqual(self.answer(json.dumps(DONE), file='{"handoff": '), DONE)
         self.assertIsNone(self.answer(json.dumps(DONE), ending="error"))
 
-    def test_the_reply_beside_a_question_is_no_answer(self):
-        # The program goes on once it has its answer, and may say something else then.
-        self.assertIsNone(self.answer('{"verdict": "pass"}', question="Is this meant?", prompt='Write {"verdict": "pass" | "fail"}.'))
+    def test_what_is_said_beside_a_question_is_no_answer_yet(self):
+        # The program goes on once it has its answer, and may judge otherwise then.
+        asked, passed = {"question": "Is this meant?", "prompt": 'Write {"verdict": "pass" | "fail"}.'}, '{"verdict": "pass"}'
+        self.assertIsNone(self.answer(passed, **asked))
+        self.assertIsNone(self.answer("", file=passed, **asked))
 
     def test_a_reply_that_holds_nothing_the_prompt_names_is_no_answer(self):
         for reply in ('{"status": "working"}', '{"": 1}', "{}"):

@@ -268,7 +268,8 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
             extra["result"] = said
             k.record.event("result_in_reply", a["id"], role=role, session=session)
         return extra
-    extra["question"] = question
+    # It goes on once it has its answer, and may judge otherwise then: what it wrote until now is no result yet.
+    extra["result"], extra["question"] = None, question
     k.record.event("question_asked", a["id"], role=role, session=session, question=brief(question, 500))
     return extra  # pending_resume fetches the answer (the decision maker may answer only later)
 
