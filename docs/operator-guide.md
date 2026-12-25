@@ -83,11 +83,12 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
   `/usr/bin/python3` that ships with macOS is too old.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
-  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD. That
-  copy does not follow your folder. When the two differ, `sia start <your folder>` and `sia project onboard` say so and
-  print the two `git` commands that bring them together. A second folder with the same name whose history parted from
-  the copy can be the same project or another one: `sia start` asks, and `sia project onboard` refuses and says how to
-  go on in both cases.
+  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD, with the
+  history that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that
+  lacks files of older commits it takes the last commit alone. That copy does not follow your folder.
+  When the two differ, `sia start <your folder>` and `sia project onboard` say so and print the `git` commands that
+  bring them together. A second folder with the same name whose history parted from the copy can be the same project or
+  another one: `sia start` asks, and `sia project onboard` refuses and says how to go on in both cases.
 - SIA's page also lists the git worktrees that you made yourself, once SIA knows your own folder of the project. That is the
   folder you connect. For a repository on GitHub, add `--folder ~/code/my-app` to `sia project onboard`, or say it at any
   time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.

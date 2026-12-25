@@ -243,16 +243,20 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool) -> list[Step]:
         return []
     p, src = plan.p, plan.seed
     mine, copy = head_of(src), project_tree.local_copy(k, p.name)
+    refetch = f"git -C {shlex.quote(str(src))} fetch --refetch --no-filter"
     at_head = f"SIA has its own copy of the project: branch {p.branch}, at the last commit of {src} ({mine[:12]})"
     there = refs.get(f"refs/heads/{p.branch}")
     if there is None:
         if problem := project_tree.missing_branch(p, set(refs)):
             raise Refused(f"{p.repo}: {problem}. If the branch name is wrong, run it again with --branch")
+        if project_tree.lacks(src, mine, "--no-walk"):
+            raise Refused(f"{src} is a partial clone without some files of its last commit. Fetch them with "
+                          f"`{refetch}` and do this again")
         plan.seed_commit = mine
         return [Step(at_head, True, f"Undo: by hand, delete that copy, {copy}")]
     related = "one" if there == mine else project_tree.history(k, p, src, mine, there)
     if not related:
-        raise NeedsName(f"There is a project {p.name} already, and {project_tree.unrelated(p, src)}. If it is another project, "
+        raise NeedsName(f"There is a project {p.name} already, and {project_tree.unrelated(k, p, src)}. If it is another project, "
                         "give it another name with --name")
     pull = f"git -C {shlex.quote(str(src))} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}"
     if related == "parted" and not same and not project_tree.started_from(k, p, src):
@@ -263,10 +267,13 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool) -> list[Step]:
     plan.seed = None
     if there == mine:
         return [Step(at_head)]
+    commands = [pull, f"git -C {shlex.quote(str(src))} push {shlex.quote(str(copy))} HEAD:{p.branch}"]
+    if project_tree.brings_older(k, p, src, mine, there):
+        commands = [*([refetch] if project_tree.lacks(src, mine) else []),
+                    pull, f"git -C {shlex.quote(str(copy))} fetch --unshallow {shlex.quote(str(src))} HEAD:{p.branch}"]
     return [Step(f"SIA's copy of the project is at commit {there[:12]}, and {src} is at {mine[:12]}. Orders start from "
-                 "SIA's copy, and it was left as it is. To bring the two together:\n"
-                 f"    {pull}\n"
-                 f"    git -C {shlex.quote(str(src))} push {shlex.quote(str(copy))} HEAD:{p.branch}", note=True)]
+                 "SIA's copy, and it was left as it is. To bring the two together:"
+                 + "".join(f"\n    {x}" for x in commands), note=True)]
 
 
 def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
