@@ -58,6 +58,8 @@ On `master` since 0.2.0:
   a Run failed at its last step when Cursor only replied, and its finished work was lost.
 - What SIA asks you says which Run asks, what a yes and a no do, and what happens next. It no longer speaks of agents with
   roles, such as "the picking agent".
+- An Order that the keeper left to you is off `sia status` and `sia inbox` once you approve it, take it back or close it on
+  GitHub. Before, it went on asking for your yes until you ran `sia keeper read`.
 - On macOS, Cursor's file tools work in the sandbox. Before, they refused every write, and Cursor changed each file through
   its shell.
 - Your home keeps its versions. To move one to the version a release starts from, run
