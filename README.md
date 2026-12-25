@@ -243,8 +243,8 @@ it is based on. Both are free, under the MIT license. If something here is wrong
 
 SIA is free. You pay for the model. With Cursor, your model service charges you for the tokens at its own prices. Tokens
 add up fast: a Run for one very small change took over four million, most of them read from the service's cache, which many
-services charge less for. With Claude Code, Runs use your Claude subscription, and `sia status` shows how much of your
-plan is used.
+services charge less for. With Claude Code, Runs use your Claude subscription, and `sia status --all` shows how much of
+your plan is used.
 
 ### How long does a Run take?
 
