@@ -85,10 +85,10 @@ NOTE = """## What changed
 app.py takes --version and prints the version.
 
 ## What ran
-python3 -m unittest, on the reviewed copy. It passed.
+python3 -m unittest, on the reviewed copy: 1 test passed, 1 new.
 
 ## What did not run
-Nothing else: test_version.py is the project's only test.
+Nothing.
 
 ## Returns
 0
