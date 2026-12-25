@@ -633,7 +633,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
     cost = result.session_total_usd or Decimal("0")
     calls.spend(a, cost, {"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                           "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
-                          **({"tokens": result.tokens} if result.tokens else {}), **result.reads()})
+                          **({"tokens": result.tokens} if result.tokens else {}), **result.seen()})
     k.runs.save(a)
     k.record.event("call_finished", a["id"], role=core_review.ROLE, outcome=ending, cost_usd=str(cost),
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))

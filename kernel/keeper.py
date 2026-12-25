@@ -844,7 +844,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
         ending, result = calls.call(k, a, team.adapters[name], inst, prompt(s, bool(orders)), cfg.limits.per_attempt_usd, cfg,
                                     lambda: limit - (time.monotonic() - started))
     extra.update(seconds=round(time.monotonic() - started, 2), tokens=result.tokens, session=result.session_id,
-                 model=result.model or None, **result.reads())
+                 model=result.model or None, **result.seen())
     words = brief(f"{result.output}: {result.error}" if model and result.error else result.output, 200)
     if ending == "stopped":
         return "stopped", "It was stopped", extra

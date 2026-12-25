@@ -178,7 +178,7 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
     calls.spend(a, cost, {"role": role, **station, "program": program, "outcome": ending, "cost_usd": str(cost),
                           **({"usage": result.usage} if result.usage else {}),
                           **({"tokens": result.tokens} if result.tokens else {}),
-                          **({"quota": result.quota} if result.quota else {}), **result.reads(),
+                          **({"quota": result.quota} if result.quota else {}), **result.seen(),
                           "seconds": round(seconds, 2), "max_budget_usd": str(budget),
                           "model": result.model,
                           "session": result.session_id,

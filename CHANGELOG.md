@@ -45,6 +45,10 @@ On `master` since 0.2.0:
   answer, SIA asks you again, and shows what differs from the text that was approved and from the one that stands there now.
   Before, the edit was lost without a word.
 - One very long line, such as thousands of underscores, no longer holds up `sia inbox` and the page.
+- SIA says when a program's own tools can write no file: in `sia status` after the third time in a row, in the Run, and to
+  itself when it looks for its next work. Cursor had this on macOS from 16 to 25 December. Its agents got by with commands,
+  so most Runs ended well, and nobody saw it until finished work was lost.
+- A Run no longer fails because its program printed a number of thousands of digits, or open brackets without an end.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.
