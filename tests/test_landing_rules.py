@@ -168,7 +168,7 @@ class KernelFilesAreHandedBack(Case):
         self.serve()
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "failed")
-        self.assertIn("handed back to the implementer once already, and it still touched them", a["reason"])
+        self.assertIn("sent back to Implement once already, and it still touched them", a["reason"])
 
 
 # ====================================================================== both sides see the decision maker's answers

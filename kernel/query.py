@@ -22,7 +22,9 @@ from pathlib import Path as _Path
 
 from kernel import (agents as _agents, decision as _decision, inbox as _inbox, limits as _limits, plan_usage as _plan,
                     runs as _runs, supply as _supply, versions as _versions)
-from kernel.records import ROLE_PLAIN as _ROLE, STATUS_PLAIN as _STATUS, brief as _brief, phase_plain as _phase
+from kernel.records import STATUS_PLAIN as _STATUS, brief as _brief, phase_plain as _phase
+
+_ROLE = {"implementer": "implementer", "reviewer": "reviewer", "triage": "triage agent", "keeper": "keeper"}  # RunInfo.role
 
 
 @_dataclass(frozen=True)

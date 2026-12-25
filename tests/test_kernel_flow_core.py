@@ -98,7 +98,7 @@ class PassedReviewThenApproval(Case):
         self.assertIn(f"`{CORE}` (other core)", text)
         self.assertIn("tests.test_kernel_approval", text)
         self.assertIn("pass on the candidate", text)
-        self.assertIn("the reviewer did not follow it", text)
+        self.assertIn("the review did not follow it", text)
         self.assertIn("1. 防得住：看了改动的那几行，核对还在。", text)
         self.assertIn("added_by_a_run", text)
         self.assertRegex(text, r"(?m)^- core_review: passed \(\S+ to \S+\)$")
@@ -217,7 +217,7 @@ class NotPassed(Case):
     def test_a_run_that_already_used_both_families_is_refused_not_reviewed_by_one_of_them(self):
         self.begin(writes(GOOD), slots=[{"implementer": "fake", "reviewer": "fake-codex"}])
         a = self.rejected()
-        self.assertIn("on a seat where implementer and reviewer use the same program", a["reason"])
+        self.assertIn("on a seat that has one program for both", a["reason"])
         self.assertEqual(self.reviews(), [])
 
 
@@ -261,7 +261,7 @@ class ReviewerStopped(Case):
         self.serve()
         a = self.run_()
         self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "plan"), a["reason"])
-        self.assertIn("The plan usage of fake Codex, used by the core reviewer, is used up", a["reason"])
+        self.assertIn("The plan usage of fake Codex, which works at the Core review station, is used up", a["reason"])
         self.assertEqual([c["outcome"] for c in self.reviews()], ["quota"])
         self.assertEqual((self.records(), self.waiting()), ([], []), "no review is recorded: the tree is not refused")
         self.assertEqual(list(gates.exhausted_until(Kernel(self.home.path))), ["fake-codex"])
@@ -280,7 +280,7 @@ class ReviewerStopped(Case):
         self.serve()
         a = self.run_()
         self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "model"), a["reason"])
-        self.assertIn("The model service of fake Codex, used by the core reviewer", a["reason"])
+        self.assertIn("The model service of fake Codex, which works at the Core review station", a["reason"])
         self.assertEqual((self.records(), self.waiting()), ([], []), "no review is recorded: the tree is not refused")
 
     def change(self, reviewer: dict, **config) -> None:

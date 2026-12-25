@@ -708,7 +708,7 @@ KIND_EN = dict(zip((kind for kind, _ in _SENSITIVE), ("limits or permissions", "
                                                        "deleting data", "money or accounts", "repository visibility")))
 # Every reason the screen gives for a person, those above and the ones no single word gives.
 REASON_EN = {**KIND_EN, KERNEL: "the Kernel", DISGUISE: "text that looks disguised",
-             INFERRED: "an answer that an agent guessed and nobody confirmed"}
+             INFERRED: "an answer that AI guessed and nobody confirmed"}
 
 
 def _texts(v) -> list[str]:

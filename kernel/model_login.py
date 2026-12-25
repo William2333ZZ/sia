@@ -102,8 +102,8 @@ def _set_up(k, program: str, new: Path) -> str:
     kept = {name: had[name] for name in ("base_url", "model", "limits") if name in had and _reads(program, name, had[name])}
     say(f"  {p.plain} does the work with a model that you choose. You need no {p.plain} account. You need a model service that",
         "  takes OpenAI's \"chat completions\" requests, and three things from it: its base URL, the name of a model, an API key.",
-        "  SIA keeps the key in a file that only you can read, and never shows it. The agents never get it: the Kernel",
-        "  puts it into each request, outside their sandbox.", "")
+        f"  SIA keeps the key in a file that only you can read, and never shows it. {p.plain} never gets it: the Kernel",
+        "  puts it into each request, outside the sandbox.", "")
     url, model, key, caps = kept.get("base_url", ""), kept.get("model", ""), _read(had.get("key_file")), kept.get("limits")
     while True:
         url = ask(f"  The service's base URL{_keeps(url) or ', such as https://api.example.com/v1'}: ",
@@ -121,7 +121,7 @@ def _set_up(k, program: str, new: Path) -> str:
     return "\n".join([
         f"  Stored: {p.plain} works with {model} from now on{f', except as: {own}' if own else ''}.",
         *([f"  {p.settings}.models in the Kernel config names those. `sia doctor` tries every model."] if own else []),
-        *([] if _seated(k, program) else [f"  But no agent of this home is {p.plain}: agent in the Kernel config says who they are."]),
+        *([] if _seated(k, program) else [f"  But {p.plain} works at no station of this home: agent in the Kernel config says which program does."]),
         f"  `sia {p.login}` changes the model, the URL or the key.",
         f"  The limits are under {p.settings} in {k.config.real}."])
 
@@ -172,7 +172,7 @@ def _clear_keys(k, program: str, new: Path) -> None:
 
 
 def _limits(k, p: supply.Program) -> dict:
-    say("", "  Now two limits on what the agents may use. SIA counts them in tokens, as the service does. Each request sends",
+    say("", "  Now two limits on what SIA may use. It counts them in tokens, as the service does. Each request sends",
         "  the whole conversation again: a Run for one very small change took 14 requests and 4.4 million tokens, most of",
         "  them read from the service's cache. If you pay for what you use, the limit for a day is what bounds your bill.",
         "  You can change both later.")

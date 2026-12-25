@@ -389,8 +389,8 @@ class RunStore:
                 self.end_segment(a, paused)
             elif a["status"] == "running" and not pid_alive(a.get("supervisor_pid")):
                 self.k.kill_run(a)
-                self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended the agents "
-                                                   "left behind and treated it as stopped."))
+                self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended what was "
+                                                   "still running and treated it as stopped."))
 
     def pending(self, number: int | None = None, one: bool = False) -> dict:
         """The Runs stopped part-way. number: which Run; one: without a number, only one may be stopped (in parallel several can be)."""

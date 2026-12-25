@@ -239,7 +239,7 @@ def _after_review(k, a: dict) -> landing.Outcome | None:
     problem = project_tree.shape_problems(repo, base_tree, tree)
     if problem:
         if a.get("project_shape_handed_back") or a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
-            return landing.Rejected(f"The candidate {problem} (handed back to the implementer once already, and it is still so)"
+            return landing.Rejected(f"The candidate {problem} (sent back to Implement once already, and it is still so)"
                                     if a.get("project_shape_handed_back") else f"The candidate {problem}")
         a["project_shape_handed_back"] = True
         k.record.event("project_shape_handed_back", a["id"], reason=brief(problem, 300))
@@ -249,7 +249,7 @@ def _after_review(k, a: dict) -> landing.Outcome | None:
                    "refuses the delivery.", content_dir=impl)
         return landing.Again()
     if tree != base_tree and not _reviewed(a, tree):
-        return landing.Rejected("The copy to push does not match the one the reviewer reviewed: some content was not reviewed")
+        return landing.Rejected("The copy to push is not the one that passed Review: some of its content was not reviewed")
     if tree == base_tree:
         k.record.event("no_candidate", a["id"], project=p.name)
         return landing.Done(runs.Finished.succeeded((a.get("reason") or "").rstrip("。.")
@@ -307,7 +307,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             if conflicts:
                 if a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
                     return landing.Rejected(f"It does not merge with other changes on {p.branch} (" + project_tree.listed(conflicts)
-                                            + f"). It was handed back to the implementer {landing.MAX_HAND_BACKS} times, and is not handed back again")
+                                            + f"). It was sent back to Implement {landing.MAX_HAND_BACKS} times, and is not sent back again")
                 k.record.event("project_merge_conflict", a["id"], paths=[project_tree.show(x) for x in conflicts[:20]], head=head)
                 _hand_back(k, a, head, f"Kernel note: merge conflict. While you worked, other changes were merged into {p.branch}. "
                                        "Both sides changed these files and they do not merge: "
@@ -370,7 +370,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
                            content_tree=final)
                 return landing.Again()
             rounds = a.get("merge_rounds", 0)
-            return landing.Rejected(failure + (f" (handed back to the implementer {rounds} times, and not handed back again)" if rounds else ""))
+            return landing.Rejected(failure + (f" (sent back to Implement {rounds} times, and not sent back again)" if rounds else ""))
         if k.stop_requested():  # stopped after the checks and before the push: do not push
             return landing.Parked(runs.Paused.stopped())
         try:
@@ -450,17 +450,16 @@ def _body(k, a: dict, p: project_tree.Project, merge: bool) -> str:
     item = desks.order_of(a) or {}
     sia_repo = (a.get("order") or k.config.raw().get("github") or {}).get("repo")
     ref = f"{sia_repo}#{item['number']}" if sia_repo and item else (f"#{item['number']} (a SIA Order)" if item else "none")
-    programs = a.get("programs") or {}
-    lines = [a.get("change_note") or "(the reviewer wrote no change note)", "", "---", "",
+    lines = [a.get("change_note") or "(no change note was written)", "", "---", "",
              f"- The Order: {ref}",
-             f"- Implementer: {programs.get('implementer', 'unknown')}; reviewer: {programs.get('reviewer', 'unknown')}",
+             publish.by_ai(a),
              f"- Run {a['number']} ({a['id']}), started from {str(a['project'].get('first_base') or 'an empty repo')[:12]} on {p.branch}",
              f"- Check command `{p.check_text}`: the Kernel ran it in the sandbox on the tree to merge, and it passed",
              *(f"- {x}" for x in a["project"].get("remote_notes") or []),
              "- SIA's Kernel pushed and opened this PR" + (" and merged it" if merge else "; a person merges it")
-             + "; the instances have no push rights to this repo."]
+             + "; the programs above cannot push to this repo."]
     if a.get("pr_body"):
-        lines += ["", "## The implementer's PR description", "", a["pr_body"]]
+        lines += ["", publish.FROM_IMPLEMENT, "", a["pr_body"]]
     return "\n".join(lines)[:publish.COMMENT_LIMIT]
 
 

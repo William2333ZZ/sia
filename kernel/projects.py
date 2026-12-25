@@ -231,7 +231,7 @@ def set_goal(k, name: str, goal: str) -> tuple[bool, str]:
     except config.Unchanged as e:
         return False, f"Nothing changed: {e}."
     k.record.event("project_goal_set", None, project=name, goal=goal.strip())
-    return True, f"{name}'s goal is recorded. The triage agent reads it when it judges this project's next Orders."
+    return True, f"{name}'s goal is recorded. SIA goes by it when it gives its first opinion on this project's next Orders."
 
 
 def set_queue(k, name: str, queue: str) -> tuple[bool, str]:

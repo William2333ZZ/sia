@@ -500,9 +500,8 @@ def trace(k, a: dict, n: int, key: str, what: str, ok: bool | None, note: str) -
     verdict = "" if ok is None else ("approved" if ok else "not approved")
     if who == "triage":
         p = (dm.record_for(key) or {}).get("proposal") or {}
-        text = (f"Triage agent's decision (for the decision maker) on \"{what}\": "
-                f"{p.get('decision_text', verdict)}\n"
-                f"Rules: {p.get('rule', '')}\nReason: {p.get('reason', '')}\n"
+        text = (f"SIA decided on \"{what}\" without asking the decision maker: {p.get('decision_text', verdict)}\n"
+                f"Rules: {p.get('rule', '')}\nReason, written by AI: {p.get('reason', '')}\n"
                 "(If you disagree, change it with `sia overrule`.)")
     else:
         text = (f"The decision maker's decision on \"{what}\": {verdict or 'answer'}\n"

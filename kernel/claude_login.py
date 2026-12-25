@@ -161,5 +161,5 @@ def run(kernel_dir, binary, env: dict | None = None, out=None, stdin_fd: int | N
         return 3, ("\nNo token received: claude setup-token did not finish (or its output format changed). Nothing was "
                    "written to the Kernel store. You can run `sia claude-login` again.")
     save_token(kernel_dir, token)
-    return 0, (f"\n{SAVED_NOTE}\nClaude Code's own long-lived login is saved. SIA's Claude instances log in with it from "
+    return 0, (f"\n{SAVED_NOTE}\nClaude Code's own long-lived login is saved. SIA's Runs log in with it from "
                "now on and no longer read the keychain. Your own Claude Code login in your terminal is not affected.")

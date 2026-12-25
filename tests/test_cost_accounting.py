@@ -77,7 +77,7 @@ class ResumedSessionsAreChargedOnce(Case):
         text = attempt_text(a)
         # Dollar figures stay in the internal record for reference; the report for people speaks of plan usage (#38).
         self.assertNotIn("$", text)
-        self.assertIn("1. implementer: done, took", text)
+        self.assertIn("1. Implement: done, took", text)
         self.assertNotIn(OLD_COST_NOTE, text)
         # This version's cost in the version list is the new method's figure too.
         installed = self.home.events("version_installed")

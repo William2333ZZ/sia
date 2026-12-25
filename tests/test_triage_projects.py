@@ -52,7 +52,7 @@ class On(Case):
         self.assertEqual(self.home.gh.list_issues(), [], "not one reached SIA's repository")
         self.assertFalse((self.home.kernel / "state" / "items.json").exists())
         comments = "\n".join(self.project_gh().get_issue(2)["comments"])
-        self.assertIn("Triage agent's decision (for the decision maker) on \"label #2 ready-for-agent\": 批准", comments)
+        self.assertIn("SIA decided on \"label #2 ready-for-agent\" without asking the decision maker: 批准", comments)
         self.assertIn("Rules: 规则 A", comments)
         [rec] = self.records()
         self.assertEqual((rec["issue"], rec["ref"], rec["project"], rec["repo"]),
@@ -61,15 +61,15 @@ class On(Case):
         log = json.dumps([e for e in self.home.decision_log() if e.get("event") == "triage_proposed"])
         self.assertIn("front#2", log)
         status = self.home.sia("status", "--all").stdout
-        self.assertIn("Follow-up Orders of outside projects (front): the triage agent is in on mode; its decisions take "
-                      "effect directly", status)
+        self.assertIn("Follow-up Orders of outside projects (front): SIA decides on them by itself, except what "
+                      "always goes to you.", status)
         self.assertIn("[triage 1] front#2 approve", status)
         self.assertIn("[triage 1] front#2 “批准”: ", self.inbox())
         box = json.loads(self.home.sia("inbox", "--json").stdout)
         self.assertEqual((box["items"], [(d["number"], d["order"], d["decision"], d["run"]) for d in box["decided"]]),
                          ([], [(1, "front#2", f"“{rec['proposal']['decision_text']}”", rec["attempt"])]))
         stats = self.home.sia("triage").stdout
-        self.assertIn("outside projects' (projects, now in on mode)", stats)
+        self.assertIn('Outside projects\' follow-up Orders (projects is "on": SIA decides by itself', stats)
 
     def test_overrule_an_approval_by_the_projects_number(self):
         self.follow_up(ON, expect=3, second=writes(2, ask="Which color?"))
@@ -280,14 +280,14 @@ class NotOn(Case):
         self.assertEqual(rec["ref"], "front#2")
         self.assertEqual([i["order"] for i in json.loads(self.home.sia("inbox", "--json").stdout)["items"]], ["front#2"])
         self.assertFalse(self.front_items().get("2", {}).get("approved"))
-        self.assertIn("suggestions only", self.home.sia("status", "--all").stdout)
+        self.assertIn("SIA gives its first opinion, and you decide.", self.home.sia("status", "--all").stdout)
         self.triage(ON, answers())  # switched to on while waiting for a person: this one is still a person's
         self.serve(expect=3)
         self.assertIsNone(self.records()[0].get("final"))
         self.triage(SHADOW, answers())
         self.assertEqual(self.home.sia("accept", str(self.open_number()), "fine").returncode, 0)
         stats = self.home.sia("triage").stdout
-        ours, theirs = stats.split("outside projects' (projects, now in shadow mode)")
+        ours, theirs = stats.split("Outside projects' follow-up Orders")
         self.assertNotIn("agreement 100%", ours)
         self.assertIn("agreement 100%", theirs)
 
@@ -297,7 +297,7 @@ class NotOn(Case):
         self.assertEqual(rec["human_only"], "a matter of the front project: a person always decides")
         self.assertEqual(set(rec) & {"project", "repo", "ref"}, set())
         self.assertNotIn("Follow-up Orders of outside projects (front)", self.home.sia("status", "--all").stdout)
-        self.assertNotIn("outside projects", self.home.sia("triage").stdout)
+        self.assertNotIn("Outside projects", self.home.sia("triage").stdout)
 
 
 APPROVE = "决定：批准\n规则：规则 A\n理由：小。"

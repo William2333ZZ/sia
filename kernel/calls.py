@@ -313,7 +313,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
         return triage.doc_text(path) if path else None
     role, policy = doc("role", triage.ROLE_DOC), doc("policy", "docs/agents/decision-policy.md")
     if role is None or policy is None:
-        return None, "", "The current version has no role doc or decision rules for the triage agent. The Kernel did not call it"
+        return None, "", "the current version lacks the role doc or the decision rules that it goes by"
     project = (a.get("order") or {}).get("desk", "")
     goal = (projects.goal_of(k, project) or f"(The project {project} has no goal written yet.)") if project else \
         doc("goal", triage.GOAL_DOC) or "(There is no goal document.)"
@@ -328,7 +328,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     name = spec.get("program") or (a.get("programs") or {}).get("reviewer") or team.slots[0]["reviewer"]
     adapter = team.adapters.get(name)
     if adapter is None:
-        return None, policy, f"The program {name!r} the triage agent should use is not among the agents in the Kernel config"
+        return None, policy, f"the program {name!r}, which should give it, has no seat in the Kernel config"
     inst = new_instance(k, a, launcher.TRIAGE, supply.program(adapter.name).family, Path(os.path.realpath(ws)))
     budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     prompt = triage.prompt(kind, project)
@@ -348,5 +348,5 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
                    seconds=round(time.monotonic() - started, 2), output=brief(result.output))
     answer = filelock.read_note(ws / "review", "answer.md")  # does not follow links: its text goes into records and comments
     if not answer:
-        return None, policy, f"The triage agent did not write answer.md (its last words: {brief(result.output, 150)})"
+        return None, policy, f"the program that should give it wrote no answer.md (its last words: {brief(result.output, 150)})"
     return answer, policy, ""

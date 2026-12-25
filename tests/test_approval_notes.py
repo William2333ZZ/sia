@@ -8,13 +8,17 @@ Fake agents and fake GitHub only. Rerun with one command: python3 -m unittest te
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 
+from kernel import desks, keeper, order_ops
+from kernel.supervisor import Kernel
 from tests.test_parallel import impl_writes, reviewer_note
 from tests.test_triage import Case, answers, suggests_ready
 
 SECTION = "## 决定方批准时的说明"
+SIA_SAID, OLDER_KERNEL_SAID = desks.BY_SIA
 
 
 class ApprovalNotes(Case):
@@ -57,9 +61,26 @@ class ApprovalNotes(Case):
         self.serve() if self.home.attempts()[0]["status"] != "succeeded" else None
         body = self.items()["2"]["lock"]["body"]
         self.assertIn(SECTION, body)
-        self.assertIn("分诊 Agent（代决定方）", body)
+        self.assertIn(f"（{SIA_SAID}", body)
         self.assertIn("批准（只做第 1 条）", body)
         self.assertIn("批准（只做第 1 条）", self.prompts_for(2, "implementer"))
+
+    def test_a_note_that_an_older_kernel_wrote_for_sia_is_the_same_note(self):
+        """A try that was cut off wrote it, and the Kernel was switched before the next one."""
+        self.run_follow_up("on", answers())
+        body = self.items()["2"]["lock"]["body"]
+        older, note = body.replace(SIA_SAID, OLDER_KERNEL_SAID), body.split("\n\n")[2]
+        self.assertNotEqual(older, body)
+        self.assertEqual(desks.with_note(older, note, desks.BY_SIA), older)
+        asked = {**self.home.gh.get_issue(2), "body": "Work to do later."}
+        self.home.gh.edit_body(2, older)
+        desk = desks.sia(Kernel(self.home.path))
+        approve = functools.partial(order_ops.approve_and_lock, desk, 2, "x", None, by=desks.BY_SIA, screened=keeper.item_digest(asked))
+        approve(note=note)
+        self.assertEqual(self.items()["2"]["lock"]["body"], older)
+        self.home.gh.edit_body(2, older + " And more.")
+        with self.assertRaises(desks.ItemChanged):
+            approve(note=note)
 
 
 # ====================================================================== in the same Run: changing the Order (amend)
@@ -104,7 +125,7 @@ class AmendInTheSameRun(OrchCase):
         a = self.run_amend(impl)
         self.assertTrue(self.home.events("item_locked"))
         self.assertEqual(a["status"], "failed")
-        self.assertIn("After the locked Order was changed and locked again, the reviewer did not review the new locked text with code-review", a["reason"])
+        self.assertIn("After the locked Order was changed and locked again, the work did not pass Review (code-review) against the new locked text", a["reason"])
 
 
 # ====================================================================== #379: a body that needs the Kernel's help: tell the decision maker

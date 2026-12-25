@@ -75,9 +75,9 @@ def checks(k, login: bool = True) -> list[Check]:
              _disk(k.home, _real_programs(k, raw))]
     if raw is not None and programs[1:]:
         if not login:
-            found.append(Check(None, "the agent programs' login was not checked (--no-login-check)"))
+            found.append(Check(None, "the program that does the work was not asked for a word (--no-login-check)"))
         elif any(c.ok is False for c in found):
-            found.append(Check(None, "the agent programs' login is checked once the checks above pass"))
+            found.append(Check(None, "the program that does the work is asked for a word once the checks above pass"))
         else:
             found += _logins(k, raw)
     return found
@@ -114,7 +114,7 @@ def _python() -> Check:
     if sys.version_info < MINIMUM_PYTHON:
         return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
     if why := launcher.python_problem():
-        return Check(False, f"{here}: {why}, and agents' orchestration and checks run on it there", fix)
+        return Check(False, f"{here}: {why}, and SIA's own part and the checks run on it there", fix)
     return Check(True, here)
 
 
@@ -123,7 +123,7 @@ def _sandbox() -> list[Check]:
         return [Check(False, f"sandbox: {why}", launcher.sandbox_fix())]
     out = [Check(True, "sandbox: a program runs in it")]
     if launcher.SYSTEM == "linux" and not launcher.userns_disabled():
-        out.append(Check(None, "sandbox: this bubblewrap cannot stop agents from making user namespaces of their own "
+        out.append(Check(None, "sandbox: this bubblewrap cannot stop what runs in it from making user namespaces of its own "
                                "(--disable-userns needs bubblewrap 0.8 or newer)",
                          "Install bubblewrap 0.8 or newer (Debian 12 and Ubuntu 24.04 have it)."))
     return out
@@ -165,7 +165,7 @@ def _home(k, raw: dict | None, installed: bool) -> list[Check]:
         return out
     if program := model_login.missing(k):
         p = supply.program(program)
-        out.append(Check(False, f"{p.plain}, which this home's agents are, has no model to work with yet",
+        out.append(Check(False, f"{p.plain}, which does the work here, has no model to work with yet",
                          f"Say which: {sia(k.home, p.login)}"))
         return out
     try:
@@ -214,10 +214,10 @@ def _forwards_here(p: launcher.Proxy) -> Check:
                     decoy.accept()[0].close()
             except OSError:
                 continue
-            return Check(None, f"the proxy {p.url} forwards to this machine's own addresses: agents reach services "
-                               "on this machine through it, though the sandbox closes them",
+            return Check(None, f"the proxy {p.url} forwards to this machine's own addresses: through it a program in "
+                               "the sandbox reaches services on this machine, though the sandbox closes them",
                          "Make the proxy refuse loopback and private destinations (127.0.0.0/8, ::1 and this "
-                         "machine's own addresses), or accept that agents can use local services that ask for no "
+                         "machine's own addresses), or accept that the AI at work can use local services that ask for no "
                          "password. The page of `sia open` asks for its link.")
     return Check(True, f"the proxy {p.url} does not forward to this machine")
 
@@ -320,7 +320,7 @@ def _disk(home: Path, programs: list[str]) -> Check:
     least = LEAST_FREE_BYTES + unpacked * 1024 ** 3
     if free < least:
         return Check(False if free < LEAST_FREE_BYTES else None, says, f"Free at least {least // 1024 ** 3} GB: each Run copies a repository" + (
-            f", and its agents' program unpacks itself for each call, about {unpacked} GB in ten calls." if unpacked else "."))
+            f", and the program that does the work unpacks itself for each call, about {unpacked} GB in ten calls." if unpacked else "."))
     return Check(True, says)
 
 
@@ -417,7 +417,7 @@ def make_home(home: Path, usd: int | float | None, minutes: int | float, proxy: 
 def init(argv: list[str]) -> int:
     """`sia init <home> --minutes N [--agent NAME] [--usd N] [--proxy URL]`: make_home, then the next commands."""
     p = argparse.ArgumentParser(prog="sia init", description=(
-        "Make a new SIA home with a minimal Kernel config: one seat, one agent program as implementer and reviewer, "
+        "Make a new SIA home with a minimal Kernel config: one seat, one program for every station, "
         "the local queue (nothing on GitHub), project pull requests left for you to merge, your caps for each Run. It "
         "creates nothing on GitHub and changes no login."))
     p.add_argument("home", help="the folder to make, such as ~/sia-home")
@@ -438,8 +438,8 @@ def init(argv: list[str]) -> int:
         return 2
     me, shell = sia(home), shell_proxy_names()
     caps = f"${args.usd} and {args.minutes} minutes" if agent.dollars else f"{args.minutes} minutes"
-    lines = [f"Made the SIA home {home}. Its Kernel config, {file}, has one seat with {agent.plain} as implementer "
-             f"and reviewer, the local queue, Runs capped at {caps}, and "
+    lines = [f"Made the SIA home {home}. Its Kernel config, {file}, has one seat, where "
+             f"{agent.plain} does the work, the local queue, Runs capped at {caps}, and "
              + (f"the proxy {args.proxy}." if args.proxy else "a direct connection to the internet."),
              "On GitHub, SIA opens each project's pull request and leaves the merge to you (merge_projects). Picking "
              "its own work, the keeper and changes to the Kernel stay off until you turn them on."]
@@ -465,5 +465,5 @@ def agent_option(p: argparse.ArgumentParser) -> None:
     """--agent, for the commands that make a home."""
     first, *others = (supply.program(x) for x in supply.STARTERS)
     p.add_argument("--agent", choices=supply.STARTERS, help=(
-        f"the agent program that does the work in a new home: {first.name}, the default, or "
+        f"the program that does the work in a new home: {first.name}, the default, or "
         + " or ".join(f"{x.name} for {x.plain}" for x in others)))

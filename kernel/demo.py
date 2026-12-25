@@ -104,10 +104,10 @@ CONFIG = {"limits": {"per_attempt_usd": 1, "per_attempt_minutes": 5}, "agent": A
           "github": {"kind": "local"}, "decision_maker": {"kind": "cli"}}
 # The Kernel's record of the Run, as it is written: the event that ends each stage, and what a person reads then.
 STAGES = {
-    "kernel_op": "The implementer changed the code, in a sandbox.",  # its one Kernel op here: the copy to review
-    "candidate_checks_started": "The reviewer, a separate agent in its own sandbox, got that exact copy and passed it.",
-    "candidate_checks_passed": "The Kernel ran the project's tests on the result, in a sandbox. They passed.",
-    "project_pr_merged": "The Kernel merged it into main.",
+    "kernel_op": "The Implement station changed the code, in a sandbox.",  # its one Kernel op here: the copy to review
+    "candidate_checks_started": "The Review station got that exact copy, in a sandbox of its own, and passed it.",
+    "candidate_checks_passed": "The Check station ran the project's tests on the result, in a sandbox. They passed.",
+    "project_pr_merged": "The Deliver station merged it into main.",
 }
 
 
@@ -122,9 +122,9 @@ def options(p: argparse.ArgumentParser) -> None:
 
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="sia demo", description=(
-        "Try SIA with no account, no key and no model: one Order goes from request to merged result in a new folder of "
-        "its own. The two agents are scripted; everything else is the real SIA. It asks you to approve the Order, and at the "
-        "end whether to show the result in your browser."))
+        "Try SIA with no account and no key: one Order goes through the stations of a Line to a merged result, in a new "
+        "folder of its own. No AI works in the demo. The change and its review come from a script; everything else is the "
+        "real SIA. It asks you to approve the Order, and at the end whether to show the result in your browser."))
     options(p)
     args = p.parse_args(argv)
     missing = [c for c in doctor.machine() if c.ok is False]
@@ -159,8 +159,9 @@ def main(argv: list[str]) -> int:
 def _play(root: Path, yes: bool) -> bool:
     """The whole demo in root. False when the person did not approve the Order."""
     say("SIA demo: one Order, from request to merged result.",
-        "The two agents are scripted: they give fixed answers, and no model runs. No account, key or network is used.",
-        "The rest is the real SIA: the sandboxes, the separate review, the checks and the merge.", "")
+        "It goes through the four stations of a Line: Implement, Review, Check and Deliver.",
+        "No AI works in this demo. The change and its review come from a script: no account, key or network is used.",
+        "The rest is the real SIA: the sandboxes, the exact copy for the review, the tests and the merge.", "")
     app, home = root / APP, root / "sia-home"
     for d in (app, home / "kernel", root / "user", root / "tmp"):
         d.mkdir(parents=True)
@@ -198,7 +199,7 @@ def _play(root: Path, yes: bool) -> bool:
     diff = subprocess.run([*git, "diff", "ORIG_HEAD", "HEAD"], env=_env(root), capture_output=True, text=True, check=True)
     say("", f"The merged change, now in {app}:", "", diff.stdout,
         f"The project:  {app}",
-        f"SIA's record: {home / 'kernel' / 'records' / 'summary.md'} (its token counts are made up, like the agents)",
+        f"SIA's record: {home / 'kernel' / 'records' / 'summary.md'} (the token counts in it are made up)",
         f"Remove it:    {_removal(root)}", "",
         f"To see it in your browser, which takes Node.js {console.OLDEST_NODE} or newer:", f"  {doctor.sia(home, 'open')}", "",
         f"For work on your own project you need {supply.program(supply.FIRST).plain} and a model for it. This sets both up, "

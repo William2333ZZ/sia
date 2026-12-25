@@ -332,7 +332,7 @@ class Doctor(Case):
                 mock.patch("kernel.login_check.check", login):
             code, out = self.doctor()  # the config lacks the network line: no call
             self.assertEqual((code, asked), (1, []))
-            self.assertIn("note  the agent programs' login is checked once the checks above pass", out)
+            self.assertIn("note  the program that does the work is asked for a word once the checks above pass", out)
             self.rewrite(network={"proxy": None})
             code, out = self.doctor()
             self.assertEqual((code, asked), (0, ["claude-code"]), out)
@@ -342,7 +342,7 @@ class Doctor(Case):
             with mock.patch.object(github_channel, "gh_account", lambda: (found, "someone", "")):
                 code, out, _ = self.sia("--home", str(self.home), "doctor", "--no-login-check")
             self.assertEqual((code, asked), (0, ["claude-code"]), out)
-            self.assertIn("note  the agent programs' login was not checked (--no-login-check)", out)
+            self.assertIn("note  the program that does the work was not asked for a word (--no-login-check)", out)
 
     def test_proxy_variables_the_shell_sets_are_named_and_not_used(self):
         env = {k: v for k, v in os.environ.items() if k not in doctor.SHELL_PROXY}
@@ -392,7 +392,7 @@ class OnAStrangersMachine(Case):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn(f"Cursor is not installed (looked in {empty}/.local/bin/agent-host, {empty}/.local/bin/cursor-agent, "
                       "PATH (/usr/bin:/bin))", p.stdout)
-        self.assertRegex(p.stdout, "Cursor, which this home's agents are, has no model to work with yet\n        fix: Say which: "
+        self.assertRegex(p.stdout, "Cursor, which does the work here, has no model to work with yet\n        fix: Say which: "
                                    f".*{re.escape(f'--home {self.home} cursor-login')}\n")
         self.assertNotIn("Traceback", p.stdout + p.stderr)
 
