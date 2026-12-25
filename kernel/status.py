@@ -275,8 +275,8 @@ def _lately(home: _Home) -> Iterator[Row]:
 # ---------------------------------------------------------------- what is held up
 
 def _trouble(home: _Home) -> Iterator[Row]:
-    for read in (_pause, _not_running, _guard, _held_programs, _login, _github, _damage, _not_dispatched, _settings, _held_orders,
-                 _behind):
+    for read in (_pause, _not_running, _guard, _held_programs, _login, _no_writes, _github, _damage, _not_dispatched, _settings,
+                 _held_orders, _behind):
         try:
             yield from (Row(r.name, _begins(r.words)) for r in read(home))
         except UNREADABLE as e:
@@ -337,6 +337,21 @@ def _login(home: _Home) -> Iterator[Row]:
     for name in sorted(login_check.broken(home.k)):
         p = supply.program(name)
         yield Row(f"sia {p.login}" if p.login else "sia doctor", f"The login of {p.plain} does not work")
+
+
+def _no_writes(home: _Home) -> Iterator[Row]:
+    """A program of this home whose own tools are let write no file. One file can be locked for a reason, so it takes the last
+    three calls that were to write, of whatever Run. The first that can write takes this away."""
+    try:
+        programs = config.check(home.k.config.file)[1].programs
+    except limits.ConfigError:  # said above
+        return
+    tried = [(datetime.fromisoformat(c["writes"]["at"]), a["id"], c) for a in home.attempts for c in a["calls"] if c.get("writes")]
+    for program in sorted(programs):
+        last = sorted((x for x in tried if x[2].get("program") == program), key=lambda x: x[0])[-3:]
+        if len(last) == 3 and not any(c["writes"]["made"] for _, _, c in last):
+            yield Row(f"sia status {last[-1][1]}", f"{supply.program(program).plain}'s own tools could write no file the last three times. Its agents "
+                                                   "get by, but can lose their work")
 
 
 def _github(home: _Home) -> Iterator[Row]:

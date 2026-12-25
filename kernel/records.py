@@ -300,6 +300,16 @@ def run_heading(a: dict) -> str:
     return f"## Run {a['number']} ({a['id']})"
 
 
+def warnings(a: dict) -> list[str]:
+    """What went wrong in a Run without ending it: its agents got by, and nobody else says so. The Kernel's own words."""
+    closed = [c["pstack_unreadable"] for c in a["calls"] if c.get("pstack_unreadable")]
+    out = [f"calls that could not be shown to read the pstack guide they were told to: {len(closed)} ({closed[-1]})"] if closed else []
+    writes = [c["writes"] for c in a["calls"] if c.get("writes")]
+    if refused := sum(w["refused"] for w in writes):
+        out.append(f"with its own tools a program was not let write a file {refused} of {refused + sum(w['made'] for w in writes)} times")
+    return out
+
+
 def attempt_text(a: dict) -> str:
     from kernel import runs
     lines = [run_heading(a),
@@ -319,10 +329,9 @@ def attempt_text(a: dict) -> str:
         counted = [c["pstack_reads"] for c in a["calls"] if isinstance(c.get("pstack_reads"), int)]
         if counted:  # calls of programs whose tool calls the Kernel reads (agents.claude_tool_calls_under)
             lines.append(f"- Tool calls that named a pstack file: {sum(counted)}")
-        closed = [c["pstack_unreadable"] for c in a["calls"] if c.get("pstack_unreadable")]
-        if closed:
-            lines.append(f"- WARNING: calls that could not be shown to read the pstack guide they were told to: "
-                         f"{len(closed)} ({closed[-1]})")
+        lines += [f"- WARNING: {x}" for x in warnings(a)]
+        if why := next((c["writes"]["why"] for c in reversed(a["calls"]) if c.get("writes") and c["writes"]["refused"]), ""):
+            lines.append(f"- What it said of the last of these files: “{why}”")
         lines.append(f"- A program was called {len(a['calls'])} times, at these stations:")
         by_program = program_usage(a)
         for i, c in enumerate(a["calls"], 1):

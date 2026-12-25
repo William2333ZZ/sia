@@ -96,7 +96,7 @@ class TheRealProgram(Case):
 
             first = self.ask(inst, "Change code.txt.", model)
             self.assertTrue(first.ok, first)
-            self.assertEqual((first.output, file.read_text()), ("the edit is done", "new line\n"))
+            self.assertEqual((first.output, file.read_text(), first.writes), ("the edit is done", "new line\n", agents.Writes(made=1)))
             self.assertIn("A-FILE", heard[-1])
             for word in ("THE-KEY", "WAY-OUT", self.key.read_text().strip()):
                 self.assertNotIn(word, heard[-1])
