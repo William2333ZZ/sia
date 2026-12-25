@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
+from kernel import publish, start
 from kernel.supervisor import Kernel
 from tests.linux_pretend import pretend_linux
 from tests.test_line_package import Case as LineCase
@@ -590,6 +591,24 @@ class LocalQueue(Case):
                 for said in (self.folder("front", str(work), expect=2), self.onboard(str(work), expect=2)):
                     self.assertEqual(now(), before)
                     self.assertIn("shares no commit with SIA's copy of front", said)
+
+    def test_a_folder_that_git_cannot_read_is_refused(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        before = self.snapshot()
+        with mock.patch.object(publish, "GIT_TIMEOUT_SECONDS", 0.0001):
+            k = Kernel(self.home.path)
+            for code, said in (k.project("folder", "front", str(work), "", None), k.onboard(str(work))):
+                self.assertEqual(code, 2)
+                self.assertRegex(said, r"git rev-parse did not finish within 0\.0001 seconds\.( Nothing was changed\.)?$")
+            self.assertRaisesRegex(ValueError, "did not finish", start.startable, work, k)
+        for name in ("two", "three"):
+            git(work, "commit", "-q", "--allow-empty", "-m", name)
+        two = git(work, "rev-parse", "HEAD~1").strip()
+        (work / ".git/objects" / two[:2] / two[2:]).unlink()
+        for said in (self.folder("front", str(work), expect=2), self.onboard(str(work), expect=2)):
+            self.assertIn(f"Could not read {two}", said)
+        self.assertEqual(self.snapshot(), before)
 
     def test_a_directory_seeds_the_local_repo_and_the_first_order_lands(self):
         work = self.local_home({1: impl_writes({"app.txt": "home page\n"})})

@@ -505,6 +505,16 @@ class AnExistingHome(Case):
         code, out = self.start("start", str(self.app))
         self.assertNotIn("bring the two together", out)
 
+    def test_a_folder_whose_history_git_cannot_read_is_refused(self):
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        for name in ("two.txt", "three.txt"):
+            self.commit(self.app, name)
+        two = self.git(self.app, "rev-parse", "HEAD~1")
+        (self.app / ".git/objects" / two[:2] / two[2:]).unlink()
+        code, out = self.start("start", str(self.app))
+        self.assertEqual(code, runs.EXIT_REFUSED, out)
+        self.assertRegex(out, f"Not connected: .*Could not read {two}")
+
     def test_a_project_connected_before_sia_kept_their_folder_is_asked_for_it_once(self):
         self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
         now = self.raw()

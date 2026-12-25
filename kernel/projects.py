@@ -292,9 +292,9 @@ def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
     """The decision maker's `sia project folder <name> [<folder>]`: which folder is their own checkout of this project.
     Without a folder SIA forgets it."""
     path, reg = None if folder is None else Path(folder).resolve(), registered(k)
-    if path and name in reg and (why := project_tree.not_a_checkout(k, reg[name], path)):
-        return False, f"Nothing changed: {why}."
     try:
+        if path and name in reg and (why := project_tree.not_a_checkout(k, reg[name], path)):
+            return False, f"Nothing changed: {why}."
         with k.config.rewrite() as raw:
             _registered_in(raw, name)
             was = folder_of(raw["projects"][name])
@@ -302,8 +302,8 @@ def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
                 raw["projects"][name]["folder"] = str(path)
             else:
                 raw["projects"][name].pop("folder", None)
-    except config.Unchanged as e:
-        return False, f"Nothing changed: {e}."
+    except (config.Unchanged, ConfigError) as e:
+        return False, f"Nothing changed: {str(e).rstrip('.')}."
     k.record.event("project_folder_set", None, project=name, folder=str(path) if path else None)
     if path:
         return True, f"SIA knows {path} as your own folder of {name}, so that its page lists your git worktrees. Nothing else uses it."

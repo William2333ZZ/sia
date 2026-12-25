@@ -95,8 +95,8 @@ def command(k, target: str | None, name: str | None = None, check: str | None = 
     """`sia project onboard <owner/repo or directory> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--folder] [--dry-run]`."""
     try:
         plan = look(k, target or "", name, check, branch, queue, seats, line, folder)
-    except Refused as e:
-        return EXIT_REFUSED, f"Not connected: {e}. Nothing was changed."
+    except (Refused, ConfigError) as e:
+        return EXIT_REFUSED, f"Not connected: {str(e).rstrip('.')}. Nothing was changed."
     return (EXIT_OK, _report(plan, dry_run)) if dry_run else connect(k, plan)
 
 
@@ -118,7 +118,8 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
          queue: str | None = None, seats: int | None = None, line: str | None = None, folder: str | None = None,
          same: bool = False) -> Plan:
     """What connecting target would change, changing nothing. Refused when it cannot be done (NeedsName and
-    NeedsCheck: until a name or the check command is given; NeedsSame: until the person said it is the same project)."""
+    NeedsCheck: until a name or the check command is given; NeedsSame: until the person said it is the same project), and
+    ConfigError when git cannot read the folder or SIA's copy."""
     raw = k.config.raw()
     reg, problem = projects.registry(raw)
     if problem:

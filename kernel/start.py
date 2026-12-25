@@ -224,8 +224,8 @@ class Guide:
             self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x))), k))
         try:
             plan = self.look(k, about)
-        except onboard.Refused as e:
-            raise Stopped(runs.EXIT_REFUSED, f"Not connected: {e}.") from None
+        except (onboard.Refused, limits.ConfigError) as e:
+            raise Stopped(runs.EXIT_REFUSED, f"Not connected: {str(e).rstrip('.')}.") from None
         self.project, self.alone = plan.p, self.by_hand(plan.p.name)
         notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note]
         changes = [f"  {onboard.told(s, True)}" for s in plan.steps if s.change]
@@ -378,8 +378,11 @@ def startable(folder: Path, k: Kernel | None) -> Path:
     """A project folder SIA can start from; ValueError with what to do for anything else. k: None while there is no home yet."""
     if not folder.is_dir():
         raise AnotherFolder(f"There is no folder {folder}.")
-    if why := project_tree.agents_folder(k, folder):
-        raise AnotherFolder(f"{why}.")
+    try:
+        if why := project_tree.agents_folder(k, folder):
+            raise AnotherFolder(f"{why}.")
+    except limits.ConfigError as e:
+        raise ValueError(f"Cannot read {folder}: {e}") from None
     try:
         onboard.head_of(folder)
     except onboard.Refused as e:

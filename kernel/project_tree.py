@@ -103,7 +103,7 @@ def git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = No
                            timeout=publish.GIT_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         raise ConfigError(f"git {publish.verb(args)} did not finish within {publish.GIT_TIMEOUT_SECONDS} seconds"
-                          " (most likely it cannot reach GitHub).") from None
+                          + (" (most likely it cannot reach GitHub)." if network else ".")) from None
     if p.returncode not in ok:
         raise ConfigError(f"git {publish.verb(args)} failed: {p.stderr.decode(errors='replace').strip()[-300:]}")
     return (p.returncode, p.stdout) if ok != (0,) else (p.stdout if binary else p.stdout.decode(errors="surrogateescape"))
