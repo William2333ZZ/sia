@@ -93,7 +93,7 @@ from pathlib import Path
 from kernel import (agents, calls, desks, filelock, gates, kernel_flow, kernels, launcher, login_check, order_drafts,
                     order_ops, picking, plan_usage, projects, resuming, runs, step, supply, workflow_host)
 from kernel.limits import ConfigError
-from kernel.records import STATUS_PLAIN, KeyTwice, attempt_text, brief, duration, now, once, run_heading
+from kernel.records import STATUS_PLAIN, KeyTwice, attempt_text, brief, duration, follow, now, once, run_heading
 
 REPO = Path(__file__).resolve().parent.parent
 POLICY_FILE = Path(__file__).with_name("keeper_policy.md")
@@ -386,10 +386,11 @@ def resume_problem(a: dict, verdict: resuming.Verdict | None, taken=(), halted: 
     return verdict.why
 
 
-def _facts(k, busy=()) -> dict:
+def _facts(k, busy=(), attempts: list[dict] | None = None) -> dict:
+    """attempts: every Run, unless the caller has the ones it needs."""
     dm = _dm(k)
     items = dm.open_items() if dm is not None else []
-    attempts = k.runs.all()
+    attempts = k.runs.all() if attempts is None else attempts
     asked = {i.get("attempt") for i in items}
     return {"attempts": attempts, "items": items, "asked": asked, "verdicts": resuming.verdicts(k, attempts, asked),
             "taken": {*busy, *resuming.requested(k)}, "halted": resuming.guard_halted(k)}
@@ -397,8 +398,8 @@ def _facts(k, busy=()) -> dict:
 
 def look(k, cfg, busy=(), facts: dict | None = None, orders=()) -> Look:
     """orders: numbers of the Orders waiting for approval (computed by waiting_orders, which reads GitHub; the caller fetches them)."""
-    f = facts or _facts(k, busy)
-    paused = gates.failure_streak(k, cfg.pause_after_failures, f["attempts"])
+    f = facts or _facts(k, busy, k.runs.current())  # only a paused Run is resumable
+    paused = gates.failure_streak(k, cfg.pause_after_failures, facts and facts["attempts"])
     resumable = tuple(a["id"] for a in f["attempts"] if a["id"] in f["verdicts"]
                       and not resume_problem(a, f["verdicts"][a["id"]], f["taken"], f["halted"]))
     return Look(paused, resumable, tuple(orders))
@@ -498,9 +499,13 @@ def born_at(pid) -> str:
         return ""
 
 
-def same_process(pid, born) -> bool:
-    """Whether pid is still the process recorded."""
-    return isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and bool(born) and born_at(pid) == born
+def same_process(pid, born, unsure: bool = False) -> bool:
+    """Whether pid is still the process recorded. unsure: the answer when ps does not say since when the one there runs:
+    it can be too slow or fail to start."""
+    if not (isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and born):
+        return False
+    since = born_at(pid)
+    return since == born if since else unsure
 
 
 def _kill_group(pgid, born=None) -> None:
@@ -724,7 +729,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
             _update(self.k, change)
 
     k = Kernel(Path(home))
-    k.runs = RoundRuns(k, k.runs.interrupted, k.runs.ended)
+    k.runs = RoundRuns(k, k.runs.interrupted, k.runs.ended, k.runs.seated)
     k.worker = True  # the dispatcher clears the stop switch; this only reads it
     k.catch_stop_signals()
     with filelock.hold(_state_file(k).with_suffix(".lock")):  # wait for the dispatcher to record this round
@@ -1101,11 +1106,11 @@ def _run_outcome(a: dict, installed: dict) -> str:
 
 def _succeeded_since(k, program: str, at: str) -> bool:
     """Whether this program had a successful Run (one that swapped in a new version) after at."""
-    ended, installed = gates.ended_runs(k)
+    log = follow(k, gates.Ended)
     by_id = {a["id"]: a for a in k.runs.all()}
-    return any(runs.is_succeeded(e) and e.get("attempt") in installed and str(e.get("time", "")) > at
+    return any(runs.is_succeeded(e) and e.get("attempt") in log.installed and str(e.get("time", "")) > at
                and ((by_id.get(e.get("attempt")) or {}).get("programs") or {}).get("implementer") == program
-               for e in ended)
+               for e in log.ends)
 
 
 def _project_of(labels, rec: dict) -> str | None:

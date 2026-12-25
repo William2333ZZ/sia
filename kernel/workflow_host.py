@@ -41,7 +41,7 @@ from pathlib import Path
 
 from kernel import calls, decision, desks, github_channel, launcher, line_packages, ownership, runs, sandbox_run
 from kernel.limits import ConfigError
-from kernel.records import STATUS_PLAIN, brief
+from kernel.records import STATUS_PLAIN, Follower, brief, follow
 
 
 QUESTION_FILE = "question.md"  # both in the instance area's .sia/
@@ -556,28 +556,26 @@ def duplicate_of(k, a: dict) -> dict | None:
                  and o["number"] < a["number"] and runs.unfinished(o)), None)
 
 
+class Filed(Follower):
+    """Which Run filed which Order: the file_issue operations that succeeded."""
+
+    KINDS = ("kernel_op",)
+
+    def forget(self) -> None:
+        self.orders: list[tuple[str, int, str]] = []  # (queue, number, Run)
+
+    def take(self, e: dict) -> None:
+        data = e.get("data")
+        if e.get("op") != "file_issue" or not e.get("ok") or not isinstance(data, dict) or not e.get("attempt"):
+            return
+        if isinstance(data.get("issue"), int):
+            self.orders.append((desks.SIA, data["issue"], e["attempt"]))
+        queue, _, n = str(data.get("ref") or "").rpartition("#")
+        if n.isdigit():
+            self.orders.append((queue, int(n), e["attempt"]))
+
+
 def filed_by(k, name: str = desks.SIA) -> dict[int, str]:
-    """{issue number on this desk: the Run that filed it}, from the file_issue operations that succeeded in the
-    delivery record. Kernels older than #100 (and Runs that started and finished on an old Kernel) did not record the
-    source when filing follow-ups; this fills it in."""
-    out: dict[int, str] = {}
-    f = k.kernel_dir / "records" / "events.jsonl"
-    if not f.is_file():
-        return out
-    for line in f.read_text(errors="replace").splitlines():
-        if '"file_issue"' not in line:
-            continue
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        data = e.get("data") if isinstance(e, dict) else None
-        if e.get("event") != "kernel_op" or e.get("op") != "file_issue" or not e.get("ok") \
-                or not isinstance(data, dict) or not e.get("attempt"):
-            continue
-        ref = str(data.get("ref") or "")
-        if name == desks.SIA and isinstance(data.get("issue"), int):
-            out[data["issue"]] = e["attempt"]
-        elif ref.startswith(f"{name}#"):
-            out[int(ref.rsplit("#", 1)[1])] = e["attempt"]
-    return out
+    """{issue number on this desk: the Run that filed it}, from the delivery record. Kernels older than #100 (and Runs
+    that started and finished on an old Kernel) did not record the source when filing follow-ups; this fills it in."""
+    return {n: run for queue, n, run in follow(k, Filed).orders if queue == name}

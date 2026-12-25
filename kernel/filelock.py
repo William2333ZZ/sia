@@ -50,6 +50,19 @@ def replace_text(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def stamp(path: Path) -> tuple[int, int, int] | None:
+    """The identity of the file at path now. None: there is none."""
+    try:
+        return identity(path.stat())
+    except OSError:
+        return None
+
+
+def identity(st: os.stat_result) -> tuple[int, int, int]:
+    """What tells this writing of a file from every other: each replace_text makes a new file."""
+    return st.st_mtime_ns, st.st_size, st.st_ino
+
+
 @contextmanager
 def rewriting(path: Path, load, indent: int | None = None):
     """Read, change and atomically rewrite one JSON state file while holding its lock.

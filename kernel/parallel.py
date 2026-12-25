@@ -200,12 +200,12 @@ class Pool:
     @classmethod
     def open(cls, k, cfg, desk, dm, resume: list[str], resident: bool = False) -> Pool:
         k.catch_stop_signals()
-        if not any(runs.is_running(a) for a in k.runs.all()):
+        if not any(runs.is_running(a) for a in k.runs.current()):
             k.stop_switch.unlink(missing_ok=True)  # a stop no one took up before does not apply to this one
         # Supervisors still running that the last dispatcher left when it exited by accident: adopt them; they keep
         # their slots, which are refilled when they finish (#39).
         k.runs.recover()
-        adopted = {a["id"]: a["supervisor_pid"] for a in k.runs.all() if runs.is_running(a)}
+        adopted = {a["id"]: a["supervisor_pid"] for a in k.runs.current() if runs.is_running(a)}
         if adopted:
             k.record.event("workers_adopted", None, attempts=sorted(adopted))
         return cls(k, desk, dm, resume, resident, cfg, conf=InUse(k, cfg), queues=project_queues.Queues(k),
@@ -380,13 +380,14 @@ class Pool:
                 proc.stdout.close()
 
     def count_seats(self) -> list[dict]:
-        """This round's seats (and workers an earlier dispatcher started that took over just now). Returns the Runs."""
+        """This round's seats (and workers an earlier dispatcher started that took over just now). Returns the Runs that
+        may carry on."""
         k = self.k
         if self.team.assigned:
             for aid, pid in seats.strays(k, {*self.workers, *self.adopted}).items():
                 self.adopted[aid] = pid
                 self.touched.append(aid)
-        attempts = k.runs.all()
+        attempts = k.runs.current(also=self.resume)
         self.room = seats.room(k, self.cfg, self.team, self.workers, self.adopted)
         if self.team.assigned:
             if len(self.room.runs) < self.held:
@@ -464,7 +465,7 @@ class Pool:
                 dm.report("The agents' login works again. SIA dispatches again, and work that stopped for the login carries on by itself.")
             can_spawn = login_ok
             if login_ok:  # Runs that stopped for the login: carry on once it works (the same Run, the same session)
-                for a in k.runs.all():
+                for a in k.runs.current():
                     if runs.is_stopped(a) and a.get("stop_kind") == "login" \
                             and a["id"] not in self.workers and a["id"] not in self.adopted:
                         seat = room.resume_seat(a)
@@ -489,7 +490,7 @@ class Pool:
         k, dm, room = self.k, self.dm, self.room
         # Runs stopped at a plan limit (#38): carry on at the reset time (the same Run, the same session); still at the
         # limit, they stop and wait again. Runs started before dispatch went by seat: carry on once there is a seat (ADR-0027).
-        for a in k.runs.all():
+        for a in k.runs.current():
             wait = a.get("plan_wait") or {}
             if runs.is_stopped(a) and a.get("stop_kind") in ("plan", "seat") and wait.get("until", 0) <= time.time() \
                     and a["id"] not in self.workers and a["id"] not in self.adopted:
@@ -510,7 +511,7 @@ class Pool:
         # cause has passed and carrying on cannot make it worse, carry on by themselves (the same Run, the same
         # session), with a cap on the count. Whether and when is decided only by resuming.decide (ADR-0033).
         busy = {*self.workers, *self.adopted, *resuming.requested(k)}
-        for a, v in self.resumer.verdicts(k.runs.all(), busy, can_spawn, closed):
+        for a, v in self.resumer.verdicts(k.runs.current(), busy, can_spawn, closed):
             if v.used_up:
                 self.resumer.hand_over(a, v, dm)
             if not v.resume or room.full:
@@ -738,7 +739,7 @@ def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[i
 
 def _resumable(k, cfg, workers: dict, adopted: dict) -> list[str]:
     """Runs the decision maker asked to resume while SIA runs (in the order asked)."""
-    attempts = {a["id"]: a for a in k.runs.all()}
+    attempts = {a["id"]: a for a in k.runs.current()}
     out = [aid for aid in resuming.requested(k) if aid in attempts and runs.is_pending(attempts[aid])]
     for aid in resuming.requested(k):  # ones that need no resume any more (done, abandoned) are dropped from the requests
         if aid not in out:

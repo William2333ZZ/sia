@@ -1026,8 +1026,9 @@ def catch_up(k, dm) -> None:
     handing in the candidate and opening the PR (a-0362 was withdrawn at exactly that moment)."""
     try:
         d = kernel_gate.state_dir(k)
-        by_id = {a["id"]: a for a in k.runs.all() if a.get("kind") == KIND}
-        for p in kernel_approval.pending(d):
+        waiting = kernel_approval.pending(d)
+        by_id = {a["id"]: a for a in k.runs.current(also={p["run"] for p in waiting}) if a.get("kind") == KIND}
+        for p in waiting:
             a = by_id.get(p["run"])
             if a is None or runs.unfinished(a):
                 continue

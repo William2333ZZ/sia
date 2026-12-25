@@ -18,7 +18,7 @@ from kernel.limits import ConfigError
 
 def doing(k, live=()) -> list[dict]:
     """The Runs that hold their Order: not finished yet (waiting, paused, landing), or `live` in this dispatcher."""
-    return [a for a in k.runs.all() if runs.unfinished(a) or a["id"] in live]
+    return [a for a in k.runs.current(also=live) if runs.unfinished(a) or a["id"] in live]
 
 
 def begin(k, cfg, item: dict) -> dict | None:

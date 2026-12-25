@@ -577,7 +577,7 @@ class EventLog(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="sia-resume-"))
         self.log = self.dir / "events.jsonl"
-        self.history = resuming.History(SimpleNamespace(record=SimpleNamespace(events_file=self.log)))
+        self.history = resuming.History(self.log)
 
     def tearDown(self) -> None:
         import shutil

@@ -92,16 +92,22 @@ def claimed_by(a: dict) -> int | None:
 
 def occupied(a: dict, live: set[str]) -> bool:
     """This Run holds a seat now. live: this dispatcher's supervisors that have not exited."""
-    return runs.is_running(a) or a["id"] in live or _promised(a)
+    return runs.is_running(a) or a["id"] in live or promised(a)
 
 
-def _promised(a: dict) -> bool:
+def promised(a: dict) -> bool:
     """A supervisor sits in the seat, or one another dispatcher just started may be about to sit."""
     if claimed_by(a) is not None:
         return True
     holder = a.get("seat_holder") or {}
     return bool(holder) and not holder.get("worker") \
         and 0 <= time.time() - holder.get("at", 0) < TAKEOVER_SECONDS and holder.get("dispatcher") != _me()
+
+
+def perhaps_seated(a: dict) -> bool:
+    """promised(a), or nobody can tell just now whether its supervisor is still there. A Run without one is put to rest
+    and not asked about again (runs.RunStore.current), so one ps that gives no answer must not do that."""
+    return promised(a) or _alive((a.get("seat_holder") or {}).get("worker"), unsure=True)
 
 
 def _me() -> dict:
@@ -111,9 +117,9 @@ def _me() -> dict:
     return {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}
 
 
-def _alive(who) -> bool:
+def _alive(who, unsure: bool = False) -> bool:
     from kernel import keeper
-    return isinstance(who, dict) and keeper.same_process(who.get("pid"), who.get("born"))
+    return isinstance(who, dict) and keeper.same_process(who.get("pid"), who.get("born"), unsure)
 
 
 def _lock(k):
@@ -145,7 +151,7 @@ class Counted:
             return False
         if not closed:
             return True
-        busy = {a["slot"] for a in self.k.runs.all() if "slot" in a
+        busy = {a["slot"] for a in self.k.runs.current(also=self.live) if "slot" in a
                 and (runs.is_running(a) or a["id"] in self.live)}
         usable, _ = gates.blocked_slots(self.team, busy, self.cfg.parallel_attempts, closed)
         return bool(usable)
@@ -165,7 +171,7 @@ class Assigned:
 
     def __init__(self, k, cfg, team, live) -> None:
         self.k, self.team, self.live = k, team, set(live)
-        holding = [a for a in k.runs.all() if occupied(a, live)]
+        holding = [a for a in k.runs.current(also=live) if occupied(a, live)]
         self.runs = {a["id"] for a in holding}
         self.taken = {a["slot"] for a in holding if "slot" in a}
         self.left = cfg.parallel_attempts - len(holding)  # just switched to seats, or just lowered: more may run than there are seats
@@ -200,10 +206,10 @@ class Assigned:
         """Look once more under the lock before sitting: since this round began, a supervisor the last dispatcher started may have just taken over."""
         token = uuid.uuid4().hex
         with filelock.hold(_lock(self.k)):
-            everyone = self.k.runs.all()
+            everyone = self.k.runs.current(also={attempt_id, *self.live})
             a = next(x for x in everyone if x["id"] == attempt_id)
             running_elsewhere = runs.is_running(a) and a.get("supervisor_pid") != os.getpid()
-            if running_elsewhere or a["id"] in self.live or _promised(a):
+            if running_elsewhere or a["id"] in self.live or promised(a):
                 return False, None  # a supervisor works on this Run already (or is about to)
             if any(x.get("slot") == seat and occupied(x, self.live) for x in everyone if x["id"] != attempt_id):
                 return False, None  # another Run just took the seat
@@ -225,7 +231,7 @@ class Assigned:
 def strays(k, live: set[str]) -> dict[str, int]:
     """Supervisors the last dispatcher started that only just took over: {Run: process id}. A new dispatcher cannot see them at start; it adopts them later."""
     out = {}
-    for a in k.runs.all():
+    for a in k.runs.current():
         pid = claimed_by(a) if a["id"] not in live else None
         if pid is not None:
             out[a["id"]] = pid
