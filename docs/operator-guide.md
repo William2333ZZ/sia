@@ -141,6 +141,27 @@ either in lines of its own, which start with "│ ", or in quote marks (“ ”)
 in those words are shown as '. In a terminal every row of a long line starts with "│ " too, and "↳ " starts a row that
 goes on a line of the Kernel's. When the output goes into a pipe or a file, the lines are whole.
 
+A request to change an approved Order shows the change in its place, before the reason. The Kernel compares the texts
+itself, line by line:
+
+```
+What changes in the approved text, as the Kernel compared the two:
+5 lines stay as they are.
+    │ ## Done when
+    │ - The list opens.
+out │ - It prints on paper.
+ in │ - It opens on a phone too.
+    │ 
+6 lines stay as they are.
+```
+
+Lines that stay are left out only where nothing changes in their part of the Order. A line can say something of the lines
+below it, as "Not needed now:" does, so all that stands under the same heading is there, but for the copy of SIA's draft
+as data that an Order of SIA's own holds. The whole Order is there when the change could reach further than that: when an
+HTML tag stands near it, when a code block begins or ends in it, or when the Order has a footnote or the address of a link
+on a line of its own. When somebody edited the Order after it was approved, there are two comparisons: with the approved
+text, and with the one that stands there now. The whole new text follows below.
+
 A yes covers what the item shows. An item that approves Orders holds each one's title and whole text, and an Order that
 changed since is not locked: you are asked again, with the text it has now. What the item says of a yes, of a no and of
 who may answer goes by your settings as they are now. A yes to an Order that changes the Kernel, for example, only starts
@@ -165,6 +186,13 @@ quote marks (“ ”); only `triage` holds nothing else and has none.
   title, and `about` is the Order or the request its Run works on, or empty.
   - `approval` says what a yes approves: `order`, `follow_up`, `split`, `spec`, `change`, `already_done` or `other`; null
     for a question.
+  - `change` is what a change to an approved Order does to its text, as the Kernel compared the two; null for everything
+    else. `text` does not repeat it. It is a list of one comparison, or of two when somebody edited the Order since: `of`
+    is `approved` or `now`, the text it was compared with. `says` is what the Kernel says of the comparison. `lines` is
+    the Order line by line, and empty only when the Kernel could not compare: show the whole text then.
+    - `pieces` are the words of a line in order, each with `how` (`stays`, `out` or `in`) and `text`. Without those that
+      go `out` the lines are the new text, without those that come `in` the old one. No word in them is the Kernel's.
+    - `far` is true for a line that stays, in a part of the Order in which nothing changes. Fold away no other line.
   - `damaged` is true for a record that could not be read. It can still have its number. Offer no answer for it.
   - `marked` is true: each line in `text` that AI wrote starts with "│ ". Without it, as from an older Kernel, "│ " in
     a text means nothing, because AI can write it too.

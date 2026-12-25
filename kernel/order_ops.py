@@ -15,6 +15,7 @@ from kernel.records import exactly_now
 READY = "ready-for-agent"
 FAILED_LABEL = "sia-failed"
 TAKEN_BACK = "taken back"  # the memo of a yes that came to nothing (desks.TakenBack); other memos hold a sentence
+LONGEST_ORDER = 60_000  # characters. GitHub takes 65,536, and a note from the decision maker comes on top
 TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfix")
 
 
@@ -301,22 +302,43 @@ def op_amend(k, a, op):
         raise workflow_host.OpError(f"only the locked text of the Order this Run works on can be changed, and #{n} is not that Order")
     if not desk.items.get(n).get("lock"):
         raise workflow_host.OpError(f"#{n} is not locked, so it needs no amend")
+    if len(body) > LONGEST_ORDER:  # said before a person is asked for what could not be done
+        raise workflow_host.OpError(f"the changed text of an Order can have {LONGEST_ORDER:,} characters at most, and that of #{n} has more")
     if not isinstance(reason, str) or not reason.strip():
         k.record.event("amend_refused", a["id"], **desk.ref(n), why="no reason given")
         return False, {"issue": n}, f"A change to the locked Order #{n} needs a reason. Without one the Kernel does not ask the decision maker."
-    ok, note = dm.approve(decision.CHANGE, f"{desk.show(n)} reason: {reason}\n\nAfter the change:\n{body}", workflow_host.key(a, "amend"),
-                          **desk.ref(n))
-    workflow_host.once(k, a, "trace", lambda: workflow_host.trace(k, a, n, workflow_host.key(a, "amend"), f"change to locked #{n}", ok, note))
-    if not ok:
-        k.record.event("amend_rejected", a["id"], **desk.ref(n), reason=reason, note=note)
-        return False, {"issue": n, "approved": False, "note": note}, f"The decision maker did not approve the change to #{n}: {note}"
-    body = desks.with_note(body, note)  # the decision maker's note on approving the change becomes part of the locked Order too (live a-0157 / #363)
-    gh.edit_body(n, body)
+
+    def stands() -> dict:
+        issue = gh.get_issue(n) or {}
+        return {"title": issue.get("title") or "", "body": issue.get("body") or ""}
+
+    def replace(asked: dict, new: str) -> bool:
+        if stands() not in (asked, {**asked, "body": new}):  # the new text stands there when this step was cut off right after it
+            k.record.event("order_changed_after_screening", a["id"], **desk.ref(n))
+            return False
+        gh.edit_body(n, new)
+        return True
+
+    # A yes writes over what stands on GitHub, where people edit too. So it counts only while that is what it was asked about.
+    lock, key, again = desk.items.get(n)["lock"], workflow_host.key(a, "amend"), None  # again: the note of a yes that came too late
+    while True:
+        now = workflow_host.once(k, a, f"stands:{key}", stands)
+        change = {"reason": reason, "approved": lock["body"], "after": body, "again": again,
+                  **({"now": now["body"]} if now["body"] != lock["body"] else {}), **({"title": now["title"]} if now["title"] != lock["title"] else {})}
+        ok, note = dm.approve(decision.CHANGE, f"{desk.show(n)} reason: {reason}\n\nAfter the change:\n{body}", key, change=change, **desk.ref(n))
+        workflow_host.once(k, a, f"trace:{key}", lambda: workflow_host.trace(k, a, n, key, f"change to locked #{n}", ok, note))
+        if not ok:
+            k.record.event("amend_rejected", a["id"], **desk.ref(n), reason=reason, note=note)
+            return False, {"issue": n, "approved": False, "note": note}, f"The decision maker did not approve the change to #{n}: {note}"
+        noted = desks.with_note(body, note)  # the note on approving the change becomes part of the locked Order too (live a-0157 / #363)
+        if workflow_host.once(k, a, f"replaced:{key}", lambda: replace(now, noted)):
+            break
+        key, again = key + ":changed", note or ""
+    body = noted
     desks.put(desk, a["id"], "comment", n, body=f"Changed after locking. Reason: {reason} (approved again by the decision maker)")
-    issue = gh.get_issue(n)
-    version = desk.items.lock(n, issue["title"], body, reason)
+    version = desk.items.lock(n, now["title"], body, reason)
     k.record.event("item_locked", a["id"], **desk.ref(n), version=version, reason=reason)
-    workflow_host.warn_kernel_reach(desk, a["id"], n, body, "relocking", issue.get("labels"))
+    workflow_host.warn_kernel_reach(desk, a["id"], n, body, "relocking", (gh.get_issue(n) or {}).get("labels"))
     desks.order_of(c)["body"] = body
     return True, {"issue": n, "approved": True, "version": version, "note": note, "rereview": True}, (
         f"The decision maker approved the change to #{n}. It is locked again (version {version})."
