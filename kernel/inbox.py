@@ -26,7 +26,6 @@ from kernel import decision, desks, keeper, kernel_gate, kernel_line, order_draf
 from kernel.records import brief
 
 TITLE_CHARS = 300   # a title is whole; this only stops a page of text without a full stop
-SHORT_TITLE = 30    # a first sentence shorter than this ("Question.") takes the next one along
 MAX_BLANKS = 16     # columns; more than any list or code in an Order needs
 MAX_STACKED = 8     # accents on one letter; more than any written language needs
 MARK, GOES_ON = "│ ", "↳ "  # what starts every row of an agent's line, and a row that goes on a line of the Kernel's
@@ -41,7 +40,6 @@ CHECKS_DECIDE = ("That yes only starts the work. SIA uses the finished change wi
 LINE_IS_OFF = ("As this home is set now, that work ends at once: SIA refuses the Order before any agent works on it, because the Kernel "
                "Line, the only way to change the Kernel, is off (kernel_line in the Kernel config).")
 KEPT = "your answer is kept until SIA works on several Runs at a time (parallel_attempts is 1 in this home now). Then "
-_SENTENCE_END = re.compile(r"[.!?](?=\s|$)|[\u3002\uff01\uff1f]")
 _ORDER_LINE = re.compile(r"([\w.-]*#\d+) (.*)")
 _CHANGED_TO = "\n\nAfter the change:\n"
 _HANDED_ORDER = re.compile(r'#(\d+) "(.*)" is yours to decide: (.*)')  # as the keeper hands up an Order (keeper.settle_order)
@@ -567,28 +565,27 @@ def _reason(why: str, draft: dict | None = None) -> str:
 
 
 def _whole_title(name: str, draft: dict | None) -> str:
-    """Picking makes a title from the first line of the deliverable and cuts it at 80 characters (order_drafts.title). A
-    cut title is written on here to the end of its sentence, and one that is not all of the deliverable ends in "…"."""
-    lines = _lines(str((draft or {}).get("deliverable", "")))
-    whole = bool(lines) and lines[0] == name
-    if not whole and not (lines and name.endswith("…") and lines[0].startswith(name[:-1])):
+    """Picking makes a title from the first sentence of the deliverable (order_drafts.title); before, it cut the first line
+    at 80 characters. Here the title goes to the end of its sentence, and ends in "…" when the deliverable says more."""
+    lines, start = _lines(str((draft or {}).get("deliverable", ""))), name.removesuffix("…")
+    if not (start and lines and lines[0].startswith(start)):
         return name
-    return _sentence(lines[0], len(lines[0]) if whole else len(name) - 1, more=len(lines) > 1)
+    return _sentence(lines[0], len(start), more=len(lines) > 1)
 
 
 def _start(words: str) -> str:
     """The first sentence of what an agent wrote."""
     lines = [y for x in _lines(str(words)) if (y := re.sub(r"^#+(?: |$)", "", x))]  # "## Question", not "#420 is done"
     n = 1
-    while n < len(lines) and len(" ".join(lines[:n])) < SHORT_TITLE:
+    while n < len(lines) and len(" ".join(lines[:n])) < order_drafts.SHORT_TITLE:
         n += 1
-    return _sentence(" ".join(lines[:n]), SHORT_TITLE, more=n < len(lines))
+    return _sentence(" ".join(lines[:n]), order_drafts.SHORT_TITLE, more=n < len(lines))
 
 
 def _sentence(line: str, least: int, more: bool) -> str:
     """line up to the end of its first sentence of at least so many characters. more: words follow the line. It ends in
     "…" whenever words follow what is shown."""
-    end = next((m.end() for m in _SENTENCE_END.finditer(line) if m.end() >= least), len(line))
+    end = next((m.end() for m in order_drafts.SENTENCE_END.finditer(line) if m.end() >= least), len(line))
     first = brief(line[:end], TITLE_CHARS)
     return f"{first} …" if (more or line[end:].strip()) and not first.endswith("…") else first
 
