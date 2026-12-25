@@ -293,11 +293,10 @@ class Settings(unittest.TestCase):
         self.assertIn("Issue: #12", body)
         self.assertTrue(body.endswith("## Description from the Implement station\n\nthe implementer's note"))
 
-    def test_programs_are_named_per_role(self):
-        self.assertEqual(publish._program({"adapter": "claude-code"}, "implementer"), "Claude Code")
-        agent = {"adapter": "claude-code", "roles": {"implementer": {"adapter": "codex", "model": "gpt-5"}}}
-        self.assertEqual(publish._program(agent, "implementer"), "Codex (gpt-5)")
-        self.assertEqual(publish._program(agent, "reviewer"), "Claude Code")
+    def test_the_programs_are_the_ones_that_the_run_used(self):
+        said = publish.by_ai({"programs": {"implementer": "codex", "reviewer": "claude-code"}})
+        self.assertIn("Codex made the change at the Implement station; Claude Code reviewed it at the Review station", said)
+        self.assertIn("a program not recorded made the change", publish.by_ai({}))
 
 
 @unittest.skipUnless(os.environ.get("SIA_LIVE_GITHUB") == "1",

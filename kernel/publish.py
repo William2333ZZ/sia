@@ -431,11 +431,10 @@ def _title(a: dict) -> str:
 
 
 def _body(k, a: dict) -> str:
-    agent = k.config.raw().get("agent") or {}
     item = a.get("item")
     lines = [a.get("change_note") or "(no change note)", "", "---", "",
              "- Issue: " + (f"#{item['number']}" if item else f"none (the one-line request of `sia run`: {brief(a['request'], 200)})"),
-             by_ai(_program(agent, "implementer"), _program(agent, "reviewer")),
+             by_ai(a),
              f"- Run {a['number']} ({a['id']}), based on current version {a.get('first_base', a['base_version'])}",
              "- The SIA Kernel published this PR as the public mirror of SIA's version store (SIA's own version store "
              "is the truth). The Kernel merges it when the new version is swapped in, and closes it with the reason "
@@ -448,20 +447,13 @@ def _body(k, a: dict) -> str:
 FROM_IMPLEMENT = "## Description from the Implement station"
 
 
-def by_ai(implement: str, review: str) -> str:
+def by_ai(a: dict) -> str:
     """The line of a PR's text that says what of it AI wrote, and with which programs."""
+    names = a.get("programs") or {}
+    implement, review = (supply.program(names[r]).plain if names.get(r) in supply.PROGRAMS else "a program not recorded"
+                         for r in ("implementer", "reviewer"))
     return (f"- Written by AI: {implement} made the change at the Implement station; {review} reviewed it at the Review station "
             "and wrote the note above")
-
-
-def _program(agent: dict, role: str) -> str:
-    """Which program works in this role: a per-role setting first, then the shared adapter."""
-    own = (agent.get("roles") or {}).get(role) if isinstance(agent.get("roles"), dict) else agent.get(role)
-    own = own if isinstance(own, dict) else {}
-    kind = own.get("adapter") or agent.get("adapter") or "unknown"
-    model = own.get("model") or agent.get("model")
-    name = supply.program(kind).plain if kind in supply.PROGRAMS else str(kind)
-    return f"{name} ({model})" if model else name
 
 
 def _review_report(a: dict) -> str:

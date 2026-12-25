@@ -450,11 +450,9 @@ def _body(k, a: dict, p: project_tree.Project, merge: bool) -> str:
     item = desks.order_of(a) or {}
     sia_repo = (a.get("order") or k.config.raw().get("github") or {}).get("repo")
     ref = f"{sia_repo}#{item['number']}" if sia_repo and item else (f"#{item['number']} (a SIA Order)" if item else "none")
-    programs = a.get("programs") or {}
     lines = [a.get("change_note") or "(no change note was written)", "", "---", "",
              f"- The Order: {ref}",
-             publish.by_ai(*(supply.program(programs[r]).plain if programs.get(r) in supply.PROGRAMS else "a program not recorded"
-                             for r in agents.ROLES)),
+             publish.by_ai(a),
              f"- Run {a['number']} ({a['id']}), started from {str(a['project'].get('first_base') or 'an empty repo')[:12]} on {p.branch}",
              f"- Check command `{p.check_text}`: the Kernel ran it in the sandbox on the tree to merge, and it passed",
              *(f"- {x}" for x in a["project"].get("remote_notes") or []),
