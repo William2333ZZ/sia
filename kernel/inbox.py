@@ -302,7 +302,7 @@ def _items_printed(items: list[dict], decided: list[dict], held_up: str) -> list
             parts[-1].append(Line(f'Answer: sia answer {n} "your answer"' if asked else
                                   f'Accept: sia accept {n} ["note"]; reject: sia reject {n} "reason"'))
     if decided:
-        parts.append([Line(f"Decided by SIA's triage without asking you (the latest {len(decided)}; if you disagree, change it: "
+        parts.append([Line(f"SIA decided these without asking you (the latest {len(decided)}; if you disagree, change one: "
                            'sia overrule <number> "reason"):'),
                       *(Line(f"[triage {r['number']}] {r['order'] + ' ' if r['order'] else ''}{r['decision']}: {r['about']}"
                              + (f" (Run {r['run']}; {r['rule']})" if r["run"] else "")) for r in decided)])

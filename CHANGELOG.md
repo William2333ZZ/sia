@@ -10,14 +10,14 @@ On `master` since 0.2.0:
   show a part of your key. The key is now also taken out of an answer that spells it in `\uXXXX` escapes.
 - **Security:** a model service can no longer fill the day's tokens by reporting a count that no request can reach, nor
   keep SIA reading an answer without an end.
-- A new home's agents are Cursor's, on macOS and Linux. `sia start` asks for the model they work with: a service's base
+- In a new home Cursor does the work, on macOS and Linux. `sia start` asks for the model it works with: a service's base
   URL, a model's name, an API key and two token limits. It asks the model for one word before it stores anything.
   `sia cursor-login` does that step alone. For Claude Code, use `sia start --agent claude-code` or
-  `sia init --agent claude-code`. A home you have keeps its agents.
+  `sia init --agent claude-code`. A home you have keeps the program it works with.
 - `sia doctor` has Cursor and OpenCode answer one word in the sandbox, and tries each model that the config names. Its fix depends
   on what is at fault: the settings, the service, the day's limit or the program. It had only read Cursor's settings, and
   had called OpenCode not installed. Where Cursor works it now notes less than 6 GB of free space.
-- `sia init` needs `--usd` only for an agent that reports dollars.
+- `sia init` needs `--usd` only for a program that reports dollars.
 - Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
   now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
@@ -27,7 +27,7 @@ On `master` since 0.2.0:
 - `sia demo` offers to show its result there, and `sia start` names the command.
 - SIA can know which folder on your computer is your own checkout of a project, so that its page lists the git worktrees you
   made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
-  `sia project onboard ... --folder <folder>`. SIA only shows it. It takes no folder that its agents write, such as the one
+  `sia project onboard ... --folder <folder>`. SIA only shows it. It takes no folder that SIA works in, such as the one
   of a Run, neither here nor as the project you connect.
 - A shallow clone (`git clone --depth 1`) or a partial one (`--filter=blob:none`) can be connected. Before, the first Order in
   a shallow one stopped with "Cannot fetch branch", and a partial one was not connected. If a project of yours stopped that
@@ -43,12 +43,12 @@ On `master` since 0.2.0:
   newest version.
 - You can change your mind about one Order: `sia order drop` stops its work and closes it, `sia order hold` takes your yes
   back and keeps the work, `sia order back` opens a dropped one again, and `sia order first` puts one at the front.
-  `sia pause` starts nothing new until `sia unpause`, and `sia approve --note` adds a note to the text the agents get.
+  `sia pause` starts nothing new until `sia unpause`, and `sia approve --note` adds a note to the Order's text.
   See [Change your mind](docs/operator-guide.md#change-your-mind).
 - `sia status` fits on one screen: what waits for you, what is at work, what comes next, what is held up and what to do
   about it, and the last results, at most 30 lines. `sia status 12` tells about one Order, `sia status a-0012` about one
   Run. The whole record, which it printed before, is `sia status --all`: change a script that reads it.
-- An Order that is turned down, by you in the inbox or by the keeper or the triage agent, is now closed on GitHub as not
+- An Order that is turned down, by you in the inbox or by SIA itself, is now closed on GitHub as not
   planned, no longer as completed.
 - An Order labelled `kernel-line` is refused at once while the Kernel Line is off. Before, an ordinary Run worked on it
   and could not finish it.
@@ -58,6 +58,9 @@ On `master` since 0.2.0:
   a Run failed at its last step when Cursor only replied, and its finished work was lost.
 - What SIA asks you says which Run asks, what a yes and a no do, and what happens next. It no longer speaks of agents with
   roles, such as "the picking agent".
+- What SIA says speaks of a factory: Orders pass the stations of a Line. Commands, comments on issues and pull requests
+  name the station (Implement, Review, Check, Deliver) and the program that did the work, and say "SIA" for what SIA decided
+  by itself. Commands, options, config keys and labels keep their names.
 - Your home keeps its versions. To move one to the version a release starts from, run
   `sia switch-sia <tag> --repo .` in your clone. That drops the changes SIA made to its own part in your home;
   `sia switch-sia --back` returns.
