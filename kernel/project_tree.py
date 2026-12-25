@@ -230,6 +230,26 @@ def git_dir(folder: Path) -> Path:
     return folder / ".git" if (folder / ".git").exists() else folder
 
 
+def agents_folder(folder: Path) -> str:
+    """Why a folder that a person named is not one of their own: SIA's agents write there, or in the repository it belongs to.
+    "" for any other. Asked before git reads anything in the folder: git starts programs that a repository names, as the person."""
+    if _agents_write(folder):
+        return f"{folder} is where SIA's agents work. Name your own folder of the project"
+    code, common = git(git_dir(folder), "rev-parse", "--git-common-dir", ok=(0, 128))  # git starts nothing for this answer
+    if code == 0 and _agents_write(Path(os.fsdecode(common).removesuffix("\n"))):
+        return f"The repository of {folder} is where SIA's agents work. Name your own folder of the project"
+    return ""
+
+
+def _agents_write(path: Path) -> bool:
+    """Whether it is in one of the three folders of a SIA home, this one or another, that agents write in. What has
+    kernel/config.json is a home, and no agent can make or hide that file."""
+    real = Path(os.path.realpath(path))
+    # A disk of a Mac takes WORK for work, and realpath keeps the word as it was written
+    return any(x.name.casefold() in ("work", "run", "commands") and os.path.isfile(x.parent / "kernel" / "config.json")
+               for x in (real, *real.parents))
+
+
 # How a remote on GitHub is written: https, ssh, and ssh through the port of https. Any other form, such as a host that
 # only the person's ssh config knows, is not guessed at.
 GITHUB_URL = re.compile(r"(?:https://(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?github\.com:/?|"
@@ -241,6 +261,8 @@ def not_a_checkout(k, p: Project, folder: Path) -> str:
     be p's repo; a project on the local queue has to share commits with SIA's copy."""
     if not os.path.isdir(folder):
         return f"There is no folder {folder}"
+    if why := agents_folder(folder):
+        return why
     own = git_dir(folder)
     if git(own, "rev-parse", "--git-dir", ok=(0, 128))[0]:
         return f"{folder} is not a git repository. Name the folder that has .git in it"

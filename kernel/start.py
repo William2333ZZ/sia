@@ -116,7 +116,7 @@ class Guide:
             try:
                 startable(self.folder)
             except ValueError as e:
-                self.folder = self.folder if self.folder.is_dir() else None
+                self.folder = None if isinstance(e, AnotherFolder) else self.folder
                 raise Stopped(runs.EXIT_REFUSED, f"{e}", "Nothing was changed.") from None
 
     def make_home(self) -> None:
@@ -370,10 +370,16 @@ def _caps(raw: dict) -> str:
     return " or ".join([f"{raw['limits']['per_attempt_minutes']} minutes", *dollars, *tokens])
 
 
+class AnotherFolder(ValueError):
+    """Nothing done in this folder makes SIA start from it: another one has to be named."""
+
+
 def startable(folder: Path) -> Path:
     """A project folder SIA can start from; ValueError with what to do for anything else."""
     if not folder.is_dir():
-        raise ValueError(f"There is no folder {folder}.")
+        raise AnotherFolder(f"There is no folder {folder}.")
+    if why := project_tree.agents_folder(folder):
+        raise AnotherFolder(f"{why}.")
     try:
         onboard.head_of(folder)
     except onboard.Refused as e:

@@ -8,11 +8,13 @@ One command reruns it: python3 -m unittest tests.test_onboard -v
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 from kernel.supervisor import Kernel
 from tests.linux_pretend import pretend_linux
@@ -92,6 +94,37 @@ class Case(LineCase):
             self.assertFalse(ran.exists(), ran.exists() and ran.read_text())
             return {str(p): (p.lstat().st_mtime_ns, p.lstat().st_ctime_ns, p.lstat().st_size) for p in (work, *work.rglob("*"))}
         return now
+
+    def where_agents_write(self, work: Path) -> list[Path]:
+        """Copies of work in the folders of this home and of another one that agents write in, other ways to them, and a git
+        worktree somewhere else whose repository is there."""
+        impl, other, link, away = (self.home.path / x for x in ("work/a-0001/impl", "other home", "link", "away"))
+        (other / "kernel").mkdir(parents=True)
+        (other / "kernel/config.json").write_text("{}")
+        copies = [impl, *(self.home.path / x for x in ("run/a-0001/001/tmp/x", "commands/7/x")), other / "work/a-0001/impl"]
+        for copy in copies:
+            shutil.copytree(work, copy)
+        (impl / "src").mkdir()
+        link.symlink_to(impl)
+        git(impl, "worktree", "add", "-q", str(away))
+        shouted = self.home.path / "WORK/a-0001/impl"
+        return [*copies, impl / "src", link, away, *([shouted] if shouted.exists() else [])]
+
+    def refused_unread(self, said: str, folder: Path, command) -> None:
+        """command() is refused with that text and changes nothing, and git was asked nothing about folder. Where its repository
+        is may be asked, when only that one is where agents write: git starts nothing for the answer."""
+        told, program = self.home.path / "told", self.home.path / "bin/git"
+        told.write_text("")
+        program.parent.mkdir(exist_ok=True)
+        program.write_text(f"#!/bin/sh\necho \"$*\" >> {shlex.quote(str(told))}\nexec {shlex.quote(shutil.which('git'))} \"$@\"\n")
+        program.chmod(0o755)
+        before = self.snapshot()
+        with mock.patch.dict(os.environ, PATH=f"{program.parent}:{os.environ['PATH']}"):
+            code, out = command()
+        self.assertEqual((code, self.snapshot()), (2, before), out)
+        self.assertIn(said, out)
+        asked = [x for x in told.read_text().splitlines() if str(folder) in x or str(folder.resolve()) in x]
+        self.assertEqual([x.split()[-2:] for x in asked], [["rev-parse", "--git-common-dir"]] if folder.name == "away" else [])
 
 
 class Onboarding(Case):
@@ -349,6 +382,17 @@ class YourOwnFolder(Case):
                 self.assertIn(said, self.folder(*args, expect=2))
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_folder_that_agents_write_is_refused_before_git_reads_it(self):
+        self.onboard(*FRONT)
+        k = Kernel(self.home.path)
+        for folder in self.where_agents_write(self.mine):
+            for command in (lambda: k.project("folder", "front", str(folder), "", None),
+                            lambda: k.onboard(FRONT[0], folder=str(folder)), lambda: k.onboard(FRONT[0], folder=str(folder), dry_run=True)):
+                with self.subTest(folder=folder):
+                    self.refused_unread("is where SIA's agents work. Name your own folder", folder, command)
+        shutil.copytree(self.mine, self.home.path / "code/work/front")  # a folder of that name that is in no home
+        self.folder("front", str(self.home.path / "code/work/front"))
+
     def test_registering_it_again_keeps_the_folder_only_for_the_same_repository(self):
         self.onboard(*FRONT, "--folder", str(self.mine))
         for repo, kept in (("someone/sia-front", str(self.mine)), ("someone/another", None)):
@@ -442,6 +486,14 @@ class LocalQueue(Case):
         pull = re.search(r"`(git -C .+ pull .+)`", out).group(1)             # the same one
         git(self.home.path, *shlex.split(pull)[1:])
         self.assertIn("Nothing changed", self.onboard(str(other), "--check", CHECK))
+
+    def test_a_directory_that_agents_write_is_not_connected(self):
+        k = Kernel(self.home.path)
+        for folder in self.where_agents_write(self.local_home()):
+            for dry_run in (True, False):
+                with self.subTest(folder=folder, dry_run=dry_run):
+                    self.refused_unread("is where SIA's agents work. Name your own folder", folder,
+                                        lambda: k.onboard(str(folder), name="front", check=CHECK, dry_run=dry_run))
 
     def test_the_directory_connected_is_your_own_folder(self):
         work = self.local_home()
