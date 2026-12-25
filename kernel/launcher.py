@@ -946,6 +946,12 @@ def build_profile(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         "(allow default)",
         # ---- read
         "(deny file-read* " + " ".join(f"(subpath {q(r)})" for r in READ_DENY_ROOTS) + ")",
+        # Cursor's file tools never write a few folders of the machine, one of them in /tmp, and look up where each one is first. When
+        # that is forbidden (EPERM) they refuse every write (measured 2026-12-25 on cursor-agent 2.0.21), so an instance had to change
+        # each file through its shell. A folder that is not there is no problem for them. This stays a deny, with another error, and
+        # opens nothing. It stands before the next rule, which lets a home below /tmp be reached.
+        *(['(deny file-read-metadata (with errno ENOENT) (literal "/private/tmp"))']
+          if launch.relay and inst.program == "cursor" else []),
         "(allow file-read-metadata " + " ".join(f"(literal {q(p)})" for p in metadata_paths) + ")",
         "(allow file-read* " + " ".join(rd) + ")",
         f"(allow file-read* (subpath {q(str(inst.attempt_dir))}) (subpath {q(str(inst.state_dir))}))",

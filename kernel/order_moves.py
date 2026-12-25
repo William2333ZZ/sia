@@ -14,7 +14,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Callable
 
-from kernel import decision, desks, keeper, landing, order_ops, order_queue, picking, resuming, runs, workflow_host
+from kernel import decision, desks, landing, order_ops, order_queue, picking, resuming, runs, workflow_host
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -173,10 +173,6 @@ def _settle_inbox(desk: desks.Desk, n: int) -> str:
                     and dm.item(i["key"])["status"] == "open":
                 dm.reply(i["number"], "reject", "The decision maker dropped this Order.")
                 gone.append(i["number"])
-        if desk.is_sia:
-            for x in keeper.open_escalations(k):
-                if x.get("key") == f"order:{n}":
-                    keeper.mark_read(k, str(x["number"]))
     except ConfigError:
         return ""
     except decision.Damaged as e:

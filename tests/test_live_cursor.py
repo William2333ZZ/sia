@@ -51,7 +51,7 @@ def scripted(gateway, path: str, headers: dict, body: bytes):
 
 @unittest.skipUnless(os.environ.get("SIA_LIVE_CURSOR") == "1", "set SIA_LIVE_CURSOR=1 to run the installed cursor-agent")
 class TheRealProgram(Case):
-    TEMP = os.path.realpath("/tmp")  # short enough for the gateway's socket
+    TEMP = os.path.expanduser("~")  # as a real home: not below /tmp, where the sandbox lets every program look up /tmp itself
 
     def setUp(self) -> None:
         super().setUp()

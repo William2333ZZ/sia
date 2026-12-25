@@ -837,6 +837,44 @@ class Hazards(Case):
         self.assertEqual(dm.item("a-0008:label")["approved"], False, "the Run that waits for it gets its answer")
         self.assertEqual([x["key"] for x in keeper.open_escalations(k)], ["other"])
 
+    def handed_up(self, n: int) -> None:
+        """The keeper leaves Order n to the person."""
+        keeper.escalate(self.kernel(), f'#{n} "tiny" is yours to decide: unsure', f"order:{n}", None)
+
+    def test_the_question_about_an_order_leaves_the_inbox_once_the_person_decides_on_the_order(self):
+        for decides in ("approve", "drop", "hold"):
+            with self.subTest(decides):
+                self.setUp()
+                self.home.setup({}, parallel=2, decision=CLI)
+                for title in ("tiny", "other"):
+                    self.home.gh.create_issue(title, "Acceptance.")
+                self.handed_up(1)
+                self.handed_up(2)
+                self.assertIn("sia approve 1", self.said("inbox"))
+                self.assertIn(self.said(*(("approve", "1") if decides == "approve" else ("order", decides, "1"))).split()[0], ("#1", "SIA"))
+                left = self.said("inbox")
+                self.assertNotIn("sia approve 1", left)
+                self.assertIn("sia approve 2", left, "nobody decided on this one")
+
+    def test_a_question_that_comes_after_the_yes_is_not_asked(self):
+        """The keeper looks at an Order, then comments on GitHub, then hands it up: the person can approve it meanwhile."""
+        self.home.setup({}, parallel=2, decision=CLI)
+        self.approve(1)
+        self.handed_up(1)
+        self.assertNotIn("sia approve 1", self.said("inbox"))
+
+    def test_the_question_about_an_order_closed_on_github_leaves_the_inbox(self):
+        self.home.setup({}, parallel=2, decision=CLI)
+        for title in ("tiny", "other"):
+            self.home.gh.create_issue(title, "Acceptance.")
+        self.handed_up(1)
+        self.handed_up(2)
+        self.home.gh.close(1, "", not_planned=True)
+        keeper.Watch(self.kernel()).settle_closed()
+        left = self.said("inbox")
+        self.assertNotIn("sia approve 1", left)
+        self.assertIn("sia approve 2", left, "this one is still open")
+
     def test_the_question_of_a_dropped_orders_run_leaves_the_inbox(self):
         self.home.setup({1: ASKS}, parallel=2, decision=CLI)
         self.approve(1)

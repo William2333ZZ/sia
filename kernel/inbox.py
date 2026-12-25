@@ -155,8 +155,8 @@ def in_short(k, dm) -> list[tuple[str, str]]:
     got = _gather(k, dm)
     items = [("sia inbox" if got["held_up"] or i["damaged"] else f'sia answer {i["number"]} "..."' if i["kind"] == "question" else
               f"sia accept {i['number']}", i["title"].words) for i in got["items"]]
-    orders = [re.fullmatch(r"order:(\d+)", str(x.get("key"))) for x in keeper.open_escalations(k)]
-    return items + [(f"sia approve {order[1]}" if order else f"sia keeper read {x['number']}", x["title"].words)
+    orders = map(keeper.order_of, keeper.open_escalations(k))
+    return items + [(f"sia approve {order}" if order else f"sia keeper read {x['number']}", x["title"].words)
                     for order, x in zip(orders, got["handed_up"])]
 
 
