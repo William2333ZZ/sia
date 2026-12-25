@@ -69,10 +69,10 @@ them.
 You can check each of these in the code.
 
 - **Your tests decide.** The Kernel runs your test command itself before it delivers anything. The command is in the
-  Kernel's settings, so no agent and no Order can change it or leave it out
+  Kernel's settings, so no station and no Order can change it or leave it out
   ([ADR-0025](docs/adr/README.md#adr-0025-runs-for-registered-projects)). It runs on the files that Review passed.
   If your branch has moved since, the Kernel merges the newer work in, tests the result and delivers it without a second
-  review. The tests are files of your project, and an agent can edit those.
+  review. The tests are files of your project, and Implement can edit those.
   [What the sandbox does not stop](SECURITY.md#what-it-does-not-stop) says what helps.
 
   <picture>
@@ -87,8 +87,8 @@ You can check each of these in the code.
   it gets the finished change without the plan, the notes or the commit messages of Implement
   ([kernel/review_copy.py](kernel/review_copy.py)). For a bug fix it also gets the output that Implement reports from
   before and after the fix, and runs that check again.
-- **Agents do not push.** In a home that `sia start` sets up, no agent holds a login that reaches your GitHub account.
-  The Kernel pushes, after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
+- **The AI does not push.** In a home that `sia start` sets up, the program that does the work holds no login that reaches
+  your GitHub account. The Kernel pushes, after its own checks ([SECURITY.md](SECURITY.md#what-the-sandbox-stops)).
 - **It works on itself, and you can go back.** SIA's prompts and the order of its steps are SIA's own part: code that
   Runs can change. The Kernel tests each new version of that part, has it make one small change to prove that it still
   can, and keeps every old one. `sia rollback <version>` brings an old version of SIA's own part back, and leaves your
@@ -110,21 +110,21 @@ You can check each of these in the code.
 |---|---|
 | Run the demo | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
 | See it in your browser | Also Node.js 22 or newer |
-| Work on your project | Also Cursor's agent program and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
+| Work on your project | Also Cursor and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
 | Get pull requests on GitHub | Also `gh`, logged in. The repository must be private. |
 | Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 25 December 2026, on a real Ubuntu 22.04 server (x86_64), the tests of the Linux sandbox passed, and a new home went from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. Claude Code on Linux is an experiment that you turn on yourself. |
 
-**Cursor's agent program** does the work, with the pstack guide that SIA brings along. It comes from x.ai and calls itself
+**Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
 grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it. If you do not have the right one,
 `sia start` shows the line that installs it. You need no Cursor account. The program unpacks itself each time it starts,
 which is what the disk space is for.
 
-**A model service** runs AI models and lets your programs use them over the internet. The agents think with one of its
+**A model service** runs AI models and lets your programs use them over the internet. Cursor thinks with one of its
 models. Pick any service that takes requests in OpenAI's "chat completions" format; many call that "OpenAI-compatible".
 It gives you three things: a web address for programs, called the base URL, the names of its models, and an API key, which
-is a password for programs. Most charge by the token, which is a piece of a word. The key stays with the Kernel: no agent
-sees it.
+is a password for programs. Most charge by the token, which is a piece of a word. The key stays with the Kernel: Cursor
+never sees it.
 
 ## Use it on your project
 
@@ -150,7 +150,7 @@ from there. This is what they do:
 
 1. The first line tells `sia`, in this terminal, where SIA's own folder is.
 2. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
-   agents see only this text and the project.
+   stations work from this text and the project alone.
 3. `sia approve` approves it. Nothing runs before that.
 4. `sia serve --until-idle` does the work, and `sia status` says how it went.
 5. `git pull` brings the merged change from SIA's copy into your folder.
@@ -161,21 +161,21 @@ and answer its questions. To get a pull request instead, see
 
 ## Safety limits
 
-- Every agent runs in a sandbox of the operating system. It cannot read your home folder, apart from a short list of
-  paths, and it writes only in its own folders. On macOS it can reach the internet, so what an agent can read, it can
-  also send. [SECURITY.md](SECURITY.md) says what the sandbox stops and what it does not.
-- Each Run stops at the minutes that you set, each agent call at 30 minutes, and each agent program at 80 calls per Run.
+- The program that does the work runs in a sandbox of the operating system. It cannot read your home folder, apart from
+  a short list of paths, and it writes only in its own folders. On macOS it can reach the internet, so what it can read,
+  it can also send. [SECURITY.md](SECURITY.md) says what the sandbox stops and what it does not.
+- Each Run stops at the minutes that you set, each call of a program at 30 minutes, and each program at 80 calls per Run.
   With Cursor, a Run also stops at the tokens that you set, and new work waits for tomorrow once the day's are used up.
   With Claude Code you set a spend cap instead, and one call can go past it before the Kernel stops it. After 5 failed
   Runs in a row, new work waits until you run `sia unpause`.
 - Only you can loosen a limit: by editing `$SIA_HOME/kernel/config.json` yourself, or by approving a change to the
-  Kernel. Agents cannot reach that file, and nothing in an Order, a Line package or SIA's own code can change it.
-- SIA's page opens only with the link that `sia open` prints. The link is new at each start, and SIA gives it to no
-  agent.
+  Kernel. The sandbox keeps that file out of reach, and nothing in an Order, a Line package or SIA's own code can change it.
+- SIA's page opens only with the link that `sia open` prints. The link is new at each start, and SIA keeps it from the
+  AI at work.
 - On GitHub, SIA opens the pull request and stops. It merges by itself only if you set
   [`merge_projects`](docs/operator-guide.md#config).
-- Off until you turn them on in that file: picking its own work, the keeper and triage agents, which can decide for you,
-  and changes to the Kernel itself.
+- Off until you turn them on in that file: picking its own work, deciding small matters for you (the keeper and triage), and
+  changes to the Kernel itself.
 - `sia stop` stops every Run and keeps its work.
 
 ## Should you use SIA, LoopForge or a coding agent by itself?
@@ -197,14 +197,14 @@ project's own tests, with nothing to host.
 | | LoopForge | SIA |
 |---|---|---|
 | To start | [Docker and Python 3][lf-start]. A script starts a database and a web service, and you create an account | `git` and Python, and one line that installs SIA. No server to run, and no account |
-| To try it without a model | [A workflow of a script and an approval][lf-demo] | A whole request, from approval to merge, with scripted agents |
-| Agent programs | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Cursor or Claude Code. With more settings, Codex or MiniMax Code on a Mac, and OpenCode on Linux |
+| To try it without a model | [A workflow of a script and an approval][lf-demo] | A whole request, from approval to merge, with a change and a review from a script |
+| Programs that can do the work | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Cursor or Claude Code. With more settings, Codex or MiniMax Code on a Mac, and OpenCode on Linux |
 | Your own workflow | [A visual designer][lf-designer], with scripts, approvals and four built-in workflows to start from | JSON files that you write. No designer |
-| Review by a second agent | [In all four built-in workflows][lf-review], and where you add one | Always, before it delivers a change |
+| A separate review | [In all four built-in workflows][lf-review], and where you add one | Always, before it delivers a change |
 | Your tests | [An agent runs them][lf-steps] in the three built-in coding workflows. You can add [a script step][lf-script] or [a command check][lf-check], which need no agent | The Kernel runs them, before it delivers |
-| Who pushes | An agent. [In a chat][lf-chat], it does so after you allow it, which is [the default][lf-ask]. In the three built-in coding workflows, [after a person accepts the work][lf-steps] | The Kernel. Agents have no GitHub login |
+| Who pushes | An agent. [In a chat][lf-chat], it does so after you allow it, which is [the default][lf-ask]. In the three built-in coding workflows, [after a person accepts the work][lf-steps] | The Kernel. The program that does the work has no GitHub login |
 | Your approval | [At any step][lf-gate] of a workflow | Before the work starts, and on GitHub at the pull request |
-| While it works | [Steer it, pause it, take it over, or rerun it from any step][lf-steer] | Answer an agent's question, or stop every Run and resume it later. No steering, and no rerun from a step |
+| While it works | [Steer it, pause it, take it over, or rerun it from any step][lf-steer] | Answer a question, or stop every Run and resume it later. No steering, and no rerun from a step |
 | On a schedule | [Recurring tasks][lf-schedule] | No |
 | Sandbox | [Docker containers][lf-sandbox], or the operating system's sandbox [on a machine of your own][lf-native] | The operating system's own sandbox |
 | People | [A team][lf-team], with accounts, projects and members | One person, one computer |
@@ -261,8 +261,9 @@ it. Only if you turn on [`merge_projects`](docs/operator-guide.md#config) does S
 
 ### Where does my code go?
 
-To the model service of your agents, as when you use a coding agent by itself, and to GitHub if you connect it. SIA has no
-server of its own. On macOS an agent can reach the internet, so a misled one could send your code elsewhere.
+To your model service, as when you use a coding agent by itself, and to GitHub if you connect it. SIA has no
+server of its own. On macOS the program that does the work can reach the internet, so AI that was misled could send
+your code elsewhere.
 
 ### Which projects does it work with?
 
@@ -296,12 +297,12 @@ Run the line that installs it again. A home that has done work keeps its Kernel 
 | Give a project its own steps | [docs/build-your-own-line.md](docs/build-your-own-line.md) |
 | Know what the sandbox does and does not stop | [SECURITY.md](SECURITY.md) |
 | See the decisions the Kernel holds | [docs/adr/README.md](docs/adr/README.md) |
-| Change SIA's code, as a person or an agent | [docs/developer-guide.md](docs/developer-guide.md) and [CODING_STANDARDS.md](CODING_STANDARDS.md) |
+| Change SIA's code, yourself or with a coding agent | [docs/developer-guide.md](docs/developer-guide.md) and [CODING_STANDARDS.md](CODING_STANDARDS.md) |
 
 ## Credits and license
 
 SIA follows ideas from Lauren Tan (poteto), above all her pstack skills: rules go into structure and checks before
-prose. The Kernel loads its own pinned copy of pstack into its Cursor and Claude Code agents, and one of Matt Pocock's
+prose. The Kernel loads its own pinned copy of pstack into Cursor and Claude Code, and one of Matt Pocock's
 mattpocock-skills into Claude Code. Both keep their MIT licenses in `kernel/vendor/`. This project is not affiliated with
 or endorsed by either author.
 
