@@ -184,6 +184,13 @@ class PickedTestsOnly(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(os.listdir(d), ["one"])
 
+    def test_a_name_that_no_test_has_is_told_of_and_the_others_run(self):
+        """The Kernel's checks give names that a change may have taken away, so it is no failure (kernel_flow)."""
+        r = subprocess.run([sys.executable, "bin/test", "tests.test_pick_tests:Named", "tests.test_pick_tests.Named"], cwd=REPO,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("\nNot run, because no test has this name: tests.test_pick_tests:Named\nRan 2 tests in ", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

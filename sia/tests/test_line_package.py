@@ -278,7 +278,8 @@ class Prompts(Base):
         self.assertIn('Write .sia/result.json: {"verdict": "pass" | "fail", "report": "<the full review>", '
                       '"followups": [{"title": "...", "body": "..."}]}. Followups are optional: what you found outside '
                       "the acceptance criteria. On fail, name each problem in the report: it goes verbatim to the station "
-                      "the work is sent back to.\n\n", p)
+                      "the work is sent back to. On fail add \"why\": one plain sentence (at most 160 characters, no "
+                      "names from the code) on what does not work yet.\n\n", p)
 
     def test_review_after_a_fail_carries_the_previous_conclusion_verbatim(self):
         h = [ANALYZED, TRANSPILED, kern(), FAIL, TRANSPILED, kern()]
