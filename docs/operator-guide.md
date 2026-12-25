@@ -201,19 +201,25 @@ These work on GitHub and in the local queue, while `sia serve` runs and while it
 
 - `sia order drop <N>`: SIA does not do this Order. If a Run works on it, that Run stops and is given up; its workspace is
   kept. The Order is closed as not planned. If the Run's change is in already, SIA says so and does not close the Order.
-- `sia order hold <N>`: you take your yes back. If a Run works on the Order, that Run stops and is kept, and
-  `sia resume <Run>` goes on with it. Otherwise `sia approve <N>` has it done.
-- `sia order back <N>`: a dropped Order is open again and waits for your yes. One that is done stays closed: open a new
+  An approved Order that waited for this one waits no longer.
+- `sia order hold <N>`: SIA leaves this Order alone, also one that you have not approved. If a Run works on it, that Run
+  stops and is kept, and `sia resume <Run>` goes on with it. Otherwise `sia approve <N>` has it done.
+- `sia order back <N>`: a closed Order is open again and waits for your yes. One that SIA did stays closed: open a new
   Order to change it.
 - `sia order first <N>`: SIA takes this approved Order before the others. Of two, the one you named last goes first. It
   still waits for a seat, and for the Orders that it depends on.
 - `sia pause` starts nothing new: no Order, no picking, and no yes from the keeper to a new Order. What is in work goes
-  on to its end, and you can still answer and approve. It lasts until `sia unpause`, also when SIA starts again.
+  on to its end, and you can still answer and approve. It lasts until `sia unpause`, also when SIA starts again. A Kernel
+  from before this command does not know it: after `sia switch-kernel --back` to one, approved Orders start.
+
+Your later word counts. Once you hold, drop or bring back an Order, a yes that you gave in the inbox before that starts
+nothing, and neither does one of the keeper or of the triage agent. That lasts until you say yes again, also when the
+Order is closed and somebody opens it again on GitHub.
 
 If GitHub does not answer, SIA still keeps its hands off the Order. It says what is not done yet, and the same command
 again does the rest. `sia status` names the Orders you hold or put first, and your pause. For a program that reads the
-records: `held` and `first` in the Order's entry in `items.json` hold the time, and `kernel/state/paused.json` is there
-while your pause lasts.
+records: `held` and `first` in the Order's entry in `items.json` hold the time, and so does `no`, your last hold, drop or
+back while you have not said yes since. `kernel/state/paused.json` is there while your pause lasts.
 
 With `parallel_attempts` 1, `sia serve` ends when you stop its Run. While you hold that Run, SIA starts nothing else.
 

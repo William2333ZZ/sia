@@ -27,7 +27,7 @@ class At(Enum):
     RESUMES = "its Run is stopped part-way and goes on by itself"
     PAUSED = "its Run is stopped part-way until a person acts"
     FAILED = "it failed, and is not approved any more"
-    DROPPED = "closed as not planned"
+    DROPPED = "closed, and not done"
     DONE = "done"
 
 
@@ -50,7 +50,7 @@ def stands(desk: desks.Desk, n: int) -> tuple[At, dict | None]:
     if issue is None:
         raise runs.Refused(order_ops.order_problem(desk, n, None))
     if issue["state"] != "open":
-        return (At.DONE if order_ops.done(issue) else At.DROPPED), None
+        return (At.DONE if order_ops.done(desk, n, issue) else At.DROPPED), None
     if rec["approved"]:
         return At.LINE, None
     return (At.FAILED if order_ops.FAILED_LABEL in issue["labels"] else At.OPEN), None
@@ -122,9 +122,8 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
             desk.gh.remove_label(n, order_ops.READY)
             left = ""
         except ConfigError as e:
-            left = f" On GitHub it still has the label {order_ops.READY} ({brief(str(e), 200)})."
-        return runs.EXIT_OK, (f"Your approval of {shown} is taken back. SIA does not work on it until you say so: "
-                              f"`sia approve {arg}`.{left}")
+            left = f" On GitHub it may still have the label {order_ops.READY} ({brief(str(e), 200)})."
+        return runs.EXIT_OK, f"SIA does not work on {shown} until you say so: `sia approve {arg}`.{left}"
     run = f"Run {a['number']}"
     if not runs.is_pending(a):
         desk.items.let_go(n)
@@ -135,7 +134,7 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
     if _goes_on(k, a):
         resuming.withdraw(k, a["id"])
         k.runs.end_segment(a, runs.Paused.stopped())
-    return runs.EXIT_OK, (f"{run} is stopped and kept part-way. SIA does not go on with {shown} until you say so: "
+    return runs.EXIT_OK, (f"{run} is kept part-way. SIA does not go on with {shown} until you say so: "
                           f"`sia resume {a['number']}` goes on, `sia order drop {arg}` gives it up."
                           + (" Until then SIA starts nothing else, because it does one Run at a time."
                              if _one_at_a_time(k) else ""))
@@ -143,8 +142,7 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
 
 def _back(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]:
     shown, arg = desk.show(n), _arg(desk, n)
-    desk.items.set_approved(n, False)
-    desk.items.let_go(n)
+    desk.items.wait_for_yes(n)
     try:
         for label in (order_ops.FAILED_LABEL, order_ops.READY):
             desk.gh.remove_label(n, label)
@@ -199,32 +197,25 @@ Move = Callable[[desks.Desk, int, dict | None, str], tuple[int, str]]
 
 _CLOSED = "{order} is closed. `sia order back {arg}` opens it again."
 _IS_DONE = "{order} is done. To change what it did, open a new Order."
+_WORKS = "{order} is in work already: Run {run} works on it."
 _STOPPED = "{order} is in work already: Run {run} is stopped part-way. "
 
 MOVES: dict[str, dict[At, Move | str]] = {
     "drop": {**dict.fromkeys(At, _drop), At.DROPPED: _CLOSED, At.DONE: _IS_DONE},
-    "hold": {
-        At.OPEN: "{order} is not approved, so it waits for your yes already. `sia order drop {arg}` closes it.",
-        At.LINE: _hold, At.WORK: _hold, At.RESUMES: _hold,
-        At.PAUSED: "Nothing works on {order} now: Run {run} is stopped part-way and waits for you. `sia resume {run}` goes on "
-                   "with it, `sia order drop {arg}` gives it up.",
-        At.FAILED: "Nothing works on {order} now: it failed, and SIA takes it again only when you approve it. "
-                   "`sia order drop {arg}` closes it.",
-        At.DROPPED: _CLOSED, At.DONE: _IS_DONE,
-    },
+    "hold": {**dict.fromkeys(At, _hold), At.DROPPED: _CLOSED, At.DONE: _IS_DONE},
     "back": {
         At.OPEN: "{order} is open. `sia approve {arg}` has SIA do it.",
         At.LINE: "{order} is open and approved, and waits in line. `sia order first {arg}` puts it at the front.",
-        At.WORK: "{order} is open, and Run {run} works on it.",
-        At.RESUMES: "{order} is open. Run {run} on it is stopped part-way and goes on by itself.",
-        At.PAUSED: "{order} is open. Run {run} on it is stopped part-way: `sia resume {run}` goes on with it.",
+        At.WORK: _WORKS,
+        At.RESUMES: _STOPPED + "It goes on by itself.",
+        At.PAUSED: _STOPPED + "`sia resume {run}` goes on with it.",
         At.FAILED: "{order} is open. It failed: `sia approve {arg}` has SIA try it again.",
         At.DROPPED: _back, At.DONE: _IS_DONE,
     },
     "first": {
         At.OPEN: "{order} does not wait in line yet: approve it first with `sia approve {arg}`.",
         At.LINE: _first,
-        At.WORK: "{order} is in work already: Run {run} works on it.",
+        At.WORK: _WORKS,
         At.RESUMES: _STOPPED + "It goes on by itself, before new work.",
         At.PAUSED: _STOPPED + "`sia resume {run}` goes on with it.",
         At.FAILED: "{order} failed, so it does not wait in line: approve it again first with `sia approve {arg}`.",

@@ -226,11 +226,9 @@ class GitHubBlips(Case):
         def said(what: str) -> int:
             return json.dumps(self.home.decision_log(), ensure_ascii=False).count(what)
         self.home.wait_for(lambda: said("SIA cannot see whether there is new work"), 150)
-        self.home.wait_for(lambda: self.home.events("github_unavailable") and not any(
-            a["status"] == "running" for a in self.home.attempts()), 150)
-        first = next(a for a in self.home.attempts() if a["item"]["number"] == 1)
-        self.assertEqual(first["status"], "succeeded")  # the Order in progress finishes and is swapped in as usual
-        self.assertEqual(self.home.running_files()["sia/one.py"], "A = 1\n")
+        self.home.wait_for(lambda: self.home.events("github_unavailable"), 150)
+        self.home.wait_for(lambda: self.home.running_files().get("sia/one.py") == "A = 1\n", 150)  # the Order in progress is swapped in as usual
+        self.home.wait_for(lambda: [a["status"] for a in self.home.attempts()] == ["succeeded"], 60)
         # The resident dispatcher does not stop because GitHub is unreachable: with no work in progress it keeps trying,
         # says so once, and dispatches again by itself when GitHub is back.
         time.sleep(45)  # at least one more try

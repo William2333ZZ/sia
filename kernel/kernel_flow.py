@@ -35,7 +35,7 @@ import time
 from contextlib import ExitStack
 from pathlib import Path
 
-from kernel import (agents, calls, candidate_checks, core_review, filelock, gates, kernel_approval, kernel_box, kernel_checks,
+from kernel import (agents, calls, candidate_checks, core_review, desks, filelock, gates, kernel_approval, kernel_box, kernel_checks,
                     kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
                     review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
@@ -914,6 +914,8 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
     except kernels.SwitchRefused as e:
         return landing.Rejected(f"{e}; not swapped")
     stored = kernels.path_of(k, kid)
+    if desks.held(k, a) and not line.get("merged"):  # the last look before the change is in
+        return landing.Parked(runs.Paused.stopped())
     try:
         kernel_pr.merge_pr(k, a, st, base, stored, verdict.note)
     except ConfigError as e:
@@ -1181,8 +1183,9 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
 
 
 def _landed(k, a: dict) -> bool:
+    """A merged change is in, also while this home does not run it yet: a resume switches to it."""
     installed = a["kernel_line"].get("installed")
-    return bool(installed) and kernels.current(k) == installed
+    return bool(installed) and installed == kernels.current(k) or kernel_pr.merged(k, a)
 
 
 LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims,
