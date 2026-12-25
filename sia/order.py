@@ -13,7 +13,10 @@
 - references：引用的别的工作项 [{"ref", "content"}]，content 是把内容抄进来的正文；
 - status：状态，"draft" / "ready" / "blocked"；
 - source：来源（可选，缺省按 "requester"）："requester"（有 Requester 的需求）或 "picking"（选活 Run 自提，#289）；
-- serves：这张单让哪个自举验收条件变化（可选；选活来源必填，#341），写 docs/bootstrap-acceptance.md 里的编号如 "B2.3"。
+- serves：这张单让哪个自举验收条件变化（可选；选活来源必填，#341），写 docs/bootstrap-acceptance.md 里的编号如 "B2.3"；
+- labels：草稿的标签（可选，目前只许 "kernel-line"，#676）；
+- title：做完以后对用 SIA 的人好在哪里（可选；选活来源必填），一句话；
+- why：今天哪里不行、对谁不行、记录里有次数就写次数（可选；选活来源必填），一段话。
 
 读取时报缺什么、类型对不对（check_format）。能不能派由 judge 回答：不能派时列出每一条原因（Reason）。
 本模块只判断，不派单：真正由 Intake 派单是 #178 的后续步骤。
@@ -34,9 +37,14 @@ STATUSES = ("draft", "ready", "blocked")
 QA_STATUSES = ("answered", "inferred", "pending")
 FIELDS = ("raw_request", "qa", "deliverable", "out_of_scope", "acceptance", "line", "depends_on", "references",
           "status")
-OPTIONAL_FIELDS = ("source", "serves", "labels")
+OPTIONAL_FIELDS = ("source", "serves", "labels", "title", "why")
 KERNEL_LINE_LABEL = "kernel-line"
 LABELS = (KERNEL_LINE_LABEL,)  # 草稿目前只许带这一个标签（#676）
+MAX_TITLE = 70  # 字
+MAX_WHY = 400  # 字
+TITLE_BAD_CHARS = ("`", "/", "\\", "_", "#", "(", ")")
+_TITLE_DOT_ALNUM = re.compile(r"[.。](?=[^\W_])")  # 句号后面紧跟字母或数字（Unicode 字母算字母）
+_LINE_BREAKS = ("\n", "\r", "\v", "\f", "\x85", "\u2028", "\u2029")
 NO_KERNEL_FILES = "kernel_names_file"  # kernel-line 草稿写了改哪个文件：选活读不到 Kernel 代码，只写行为和验收
 # 文件路径的样子：带目录的路径，或常见代码/配置后缀的文件名
 # 只按 ASCII 判边界：汉字算 \w，会让“在kernel/keeper.py里”这类夹在中文中间的路径漏过。
@@ -71,6 +79,16 @@ REAL_ONLY_NOT_B28 = "real_only_not_b28"  # serves 指向“只能靠真实运行
 NO_PICKED_REFERENCE = "no_picked_reference"  # 第二类单要抄进所取的攒着的工作项（references 里带 #编号）
 NO_PRIORITY = "no_priority"  # 第二类单要在 references 里写明所取工作项的优先级（p0/p1/p2）
 SECOND_CLASS_SERVES = "B2.8"
+NO_TITLE = "no_title"  # 选活来源没写 title 或为空
+NO_WHY = "no_why"  # 选活来源没写 why 或为空
+TITLE_MULTILINE = "title_multiline"  # title 不是一行
+TITLE_TOO_LONG = "title_too_long"  # title 超过 70 个字
+TITLE_ENDS_FULL_STOP = "title_ends_full_stop"  # title 以句号结尾
+TITLE_BAD_CHAR = "title_bad_char"  # title 含反引号、/、\、_、#、(、) 之一
+TITLE_DOT_IN_WORD = "title_dot_in_word"  # title 里句号后面紧跟字母或数字
+TITLE_HAS_EVIDENCE = "title_has_evidence"  # title 含“实测”
+WHY_MULTILINE = "why_multiline"  # why 有换行
+WHY_TOO_LONG = "why_too_long"  # why 超过 400 个字
 BAD_FORMAT = "bad_format"
 
 # 命令行退出码：Python 自己不会用 3（找不到模块、读不了脚本是 1 或 2），所以 3 只可能是“不能派”。
@@ -234,6 +252,9 @@ def check_format(obj) -> list:
         bad("serves", "必须是验收清单里的条件编号，如 B2.3")
     if "labels" in obj and not (isinstance(obj["labels"], list) and all(x in LABELS for x in obj["labels"])):
         bad("labels", f"必须是列表，只能写 {'、'.join(LABELS)}")
+    for k in ("title", "why"):
+        if k in obj and not isinstance(obj[k], str):
+            bad(k, "必须是字符串")
     if "qa" in obj:
         qa = obj["qa"]
         if not isinstance(qa, list):
@@ -298,6 +319,47 @@ def known_lines() -> set:
     return set(lines._load_lines())
 
 
+def _has_line_break(s: str) -> bool:
+    return any(ch in s for ch in _LINE_BREAKS)
+
+
+def _title_why_reasons(obj: dict) -> list:
+    """title、why 的检查：选活来源必填且非空；写了就查规则 2 到 4。"""
+    out: list[Reason] = []
+    picking = obj.get("source") == "picking"
+    title, why = obj.get("title"), obj.get("why")
+    if picking and not (isinstance(title, str) and title.strip()):
+        out.append(Reason(NO_TITLE, "选活自提的单要写 title：做完以后对用 SIA 的人好在哪里，一句话、不超过 70 个字，结尾不要句号"))
+    if picking and not (isinstance(why, str) and why.strip()):
+        out.append(Reason(NO_WHY, "选活自提的单要写 why：今天哪里不行、对谁不行，记录里有次数就写次数，一段话、不超过 400 个字"))
+    if isinstance(title, str):
+        t = title.strip()
+        if _has_line_break(title):
+            out.append(Reason(TITLE_MULTILINE, "title 只能写一行，不能有换行：写做完以后对用 SIA 的人好在哪里"))
+        if len(title) > MAX_TITLE:
+            out.append(Reason(TITLE_TOO_LONG,
+                              f"title 太长（{len(title)} 个字，最多 {MAX_TITLE} 个字）：删短到 {MAX_TITLE} 个字以内，写做完以后对用 SIA 的人好在哪里"))
+        if t.endswith((".", "。")):
+            out.append(Reason(TITLE_ENDS_FULL_STOP, "title 结尾不要句号（. 或 。）：写成一句不加句号的短语，写做完以后对用 SIA 的人好在哪里"))
+        found = [c for c in TITLE_BAD_CHARS if c in title]
+        if found:
+            out.append(Reason(TITLE_BAD_CHAR,
+                              f"title 里不能有这些字符：反引号、/、\\、_、#、(、)（出现了：{'、'.join(found)}）；用大白话写做完以后对用 SIA 的人好在哪里，文件和编号放进 deliverable"))
+        m = _TITLE_DOT_ALNUM.search(title)
+        if m:
+            out.append(Reason(TITLE_DOT_IN_WORD,
+                              f"title 里句号后面不能紧跟字母或数字（出现了：{title[m.start():m.start() + 8]}）：不要写文件名或版本号，用大白话写做完以后对用 SIA 的人好在哪里"))
+        if "实测" in title:
+            out.append(Reason(TITLE_HAS_EVIDENCE,
+                              "title 里不能写“实测”：证据和编号放进 deliverable 或 references，title 写做完以后对用 SIA 的人好在哪里"))
+    if isinstance(why, str):
+        if _has_line_break(why):
+            out.append(Reason(WHY_MULTILINE, "why 只能写一段，不能有换行：写今天哪里不行、对谁不行，记录里有次数就写次数"))
+        if len(why) > MAX_WHY:
+            out.append(Reason(WHY_TOO_LONG, f"why 太长（{len(why)} 个字，最多 {MAX_WHY} 个字）：删短到 {MAX_WHY} 个字以内，写今天哪里不行、对谁不行"))
+    return out
+
+
 def judge(obj, lines: set | None = None, goal: str | None = None, conditions: dict | None = None,
           real_only: set | None = None) -> Judgement:
     """给一份 Order 草稿，回答能不能派；不能派时列出每一条原因。lines：现有 Line 的键，不给就读 sia/definitions；
@@ -359,6 +421,8 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
         if not (isinstance(oos, list) and any(isinstance(x, str) and x.strip() for x in oos)):
             reasons.append(Reason(EMPTY_OUT_OF_SCOPE, "选活自提的单 out_of_scope 不能为空：写明不在本项内的是什么"))
 
+    reasons += _title_why_reasons(obj)
+
     if obj.get("source") == "picking" and isinstance(obj.get("labels"), list) and KERNEL_LINE_LABEL in obj["labels"]:
         # 选活读不到 Kernel 代码：deliverable、acceptance 只写行为和可观察的验收，不写改哪个文件
         parts = [obj.get("deliverable")]
@@ -380,7 +444,7 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
             reasons.append(Reason(PLACEHOLDER_REFERENCE,
                                   f"引用 {r['ref']} 的内容太短（少于 {MIN_REF_CONTENT} 个字），像占位，请真的抄进来"))
     mentioned: list[str] = []
-    texts = [obj.get("raw_request"), obj.get("deliverable")]
+    texts = [obj.get("raw_request"), obj.get("deliverable"), obj.get("title"), obj.get("why")]
     if isinstance(obj.get("line"), dict):
         texts.append(obj["line"].get("reason"))
     for d in obj.get("depends_on") if isinstance(obj.get("depends_on"), list) else []:

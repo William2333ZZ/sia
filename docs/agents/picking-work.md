@@ -6,6 +6,9 @@ SIA 在“有空位且队列为空”时开“选活”Run，读 [目标](../goa
 2. **每张单写清三件事：** 要什么；怎么算做成（可检查的条件）；不在本项内的是什么。
    - 做成的条件必须含“全部测试通过”；改代码的单必须至少有一条新测试的描述（测什么、怎样算过）。
    - **说现有测试保持不动时，写“现有测试全部保留、断言不改”，** 不要写“现有测试一条不删”“没有删掉现有测试”“不删现有测试”（#786）。原因：内核的内容筛查见到“删”字就把整张单交给人批（故意从严，不改它）；这句套话里的“删”会让本来可以由批准 Agent 直接判的单白白交给人。**这条只管“测试保持不动”这一句：** 真要删东西的单（删文件、删测试、删代码、删数据）照旧写明要删什么，不许为了躲筛查换说法。
+   - **`title`（标题）和 `why`（理由）写给做决定的人看，也是用 SIA 的人最先看到的两句。** `title` 说做完以后什么变好，`why` 说今天哪里不行、对谁不行，记录里有次数就写次数。`title` 不写文件、不写函数、不写 Order（工作项）或条件的编号、不写证据的编号（“实测1”这类），也不含反引号、`/`、`\`、`_`、`#`、括号、“实测”字样、句号后面紧跟字母或数字；准确的做法和证据都留在 `deliverable` 和 `references` 里。`title` 一行、最多 70 个字、结尾不加句号；`why` 一段话、最多 400 个字。两栏选活来源必填且不能为空，`judge` 会查。两对坏与好的 `title`：
+     - 坏：`Make state cleanup before an agent starts tolerate a folder whose removal the operating system denies with PermissionError`；好：`SIA starts its work even when an old folder cannot be deleted`
+     - 坏：`Repair the stored mixed-language behaviour on a project's own Line package (see 实测1 and 实测2)`；好：`On your own Lines SIA answers in one language`
    - `source` 写 `picking`；`raw_request` 固定写成“选活 Run 自提：goal.md 第三节第 2 条”（格式固定为“第N节第M条”或“附录第M条”，条号紧跟在 goal.md 后；不认“三.2”“§3”），后面把那一条的原文**整条照抄**（`judge` 核对：去掉空白后，原文必须包含在 `raw_request` 里，否则报 `goal_text_mismatch`；“附录第M条”的原文是附录里“### M.”的标题文字）；`status` 只能写 `draft`（写 `ready` 或 `blocked` 的 `judge` 都不放行）。
    - **`serves` 必填：** 写这张单让 [验收清单](../bootstrap-acceptance.md) 里哪个条件变化，一个编号，如 `B2.3`。`judge` 核对：编号存在（否则 `no_serves`，缺了也是它）、未作废（否则 `serves_void`）。两层编号各管各的：`raw_request` 里 goal.md 的条号说这张单属于第三节六条里的哪一条；`serves` 说它让哪个 B 条件变化。
    - **`out_of_scope` 不许为空：** 写明不在本项内的是什么；`judge` 对选活来源的空列表（或只有空白）报 `empty_out_of_scope`。
