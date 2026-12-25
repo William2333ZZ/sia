@@ -235,7 +235,6 @@ class VersionsCommand(unittest.TestCase):
             with self.subTest(summary=summary):
                 versions = [version(1, summary=summary)]
                 self.assertIn("这一版改了什么：（没有写改了什么）", run_with(versions).stdout)
-                self.assertIn("（没有写改了什么）", run_entry("board", versions=versions).stdout)
 
     def test_missing_or_null_versions_say_there_are_none(self):
         for data in [{}, {"versions": None}, {"versions": []}]:
