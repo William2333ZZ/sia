@@ -1,113 +1,91 @@
-"""The glossary: short, in today's words, with a table for the Chinese words still in use."""
+"""Check that readers can find product terms and their existing names."""
 
 from pathlib import Path
 import re
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-GLOSSARY = ROOT / "GLOSSARY.md"
 
-PRODUCT_WORDS = (
-    "Order", "Line", "Station", "Workflow", "Run", "Deliverable", "Kernel", "Agency",
-    "seat", "Capacity", "Requester", "Line designer", "decision maker",
-)
-CHANGE_WORDS = (
-    "version", "candidate", "the check before the swap", "change note", "review copy",
-    "follow-up", "triage",
-)
-# Chinese words the old glossary defined, or named in bold as names for a product word.
-OLD_CHINESE_WORDS = (
-    "智能体", "需求方", "成品", "验收", "自举", "种子", "自举阶段", "版本", "运行版本",
-    "候选版本", "防砖化检查", "决定方", "动手方", "把关方", "内核变更申请", "受保护的内核",
-    "长期目标", "考题", "出题方", "公开考题", "隐藏考题", "变更说明", "资源上限", "领域",
-    "编排方案", "审查副本", "提问通道", "席位", "产线", "对象说明", "工位数", "尝试", "需求",
-)
-SCAN_DIRS = ("sia", "docs")
+def parse_definitions(section):
+    """Map each bold term to its text; accept full- or half-width colons."""
+    return dict(re.findall(
+        r"^\*\*([^\n]+?)\*\*[：:]([\s\S]*?)(?=^\*\*[^\n]+?\*\*[：:]|^#|\Z)",
+        section,
+        re.MULTILINE,
+    ))
 
 
-def text():
-    return GLOSSARY.read_text(encoding="utf-8")
+class ProductVocabulary(unittest.TestCase):
+    def test_parser_accepts_both_colons(self):
+        text = "**Agency**:\n整个部门，**SIA**。\n\n**Line**：一条线。\n"
+        definitions = parse_definitions(text)
+        self.assertEqual(set(definitions), {"Agency", "Line"})
+        self.assertIn("**SIA**", definitions["Agency"])
+        self.assertNotIn("一条线", definitions["Agency"])
 
+    def test_missing_term_still_detected(self):
+        definitions = parse_definitions("**Line**:\n一条线。\n")
+        self.assertNotIn("Agency", definitions)
 
-def entries():
-    """Map each bold entry term to its definition text."""
-    return dict(re.findall(r"^\*\*([^*\n]+)\*\*: ([^\n]+)$", text(), re.MULTILINE))
+    def test_seat_layout_matches_decider_facts(self):
+        text = (Path(__file__).resolve().parents[2] / "GLOSSARY.md").read_text(
+            encoding="utf-8")
+        section = text.partition("## 产品词汇\n")[2]
+        self.assertTrue(section)
+        current_line = section.partition("### 当前的 Line")[2]
+        self.assertTrue(current_line)
+        current_line = re.split(r"^#", current_line, maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertNotIn("Capacity 4", current_line)
+        seat = parse_definitions(section)["席位（seat）"]
+        for needle in ("slots", "其余 7 个归 SIA", "Codex"):
+            self.assertIn(needle, seat)
+        self.assertIn("ADR-0027", text)
 
+    def test_capacity_means_plan_quota_not_run_limit(self):
+        root = Path(__file__).resolve().parents[2]
+        section = (root / "GLOSSARY.md").read_text(
+            encoding="utf-8").partition("## 产品词汇\n")[2]
+        capacity = parse_definitions(section)["Capacity"]
+        self.assertIn("套餐的额度", capacity)
+        self.assertIn("席位数", capacity)
+        self.assertNotIn("Run 数量上限", capacity)
+        product = (root / "docs" / "product.md").read_text(encoding="utf-8")
+        self.assertNotIn("由 Capacity 决定", product)
 
-def table():
-    """Map each Chinese word in the last table to its English word."""
-    out = {}
-    for line in text().splitlines():
-        m = re.match(r"^\| ([^|]+?) \| ([^|]+?) \|$", line)
-        if m and m.group(1) not in ("Chinese word", "---"):
-            out[m.group(1).strip()] = m.group(2).strip()
-    return out
-
-
-def sentences(body):
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", body.replace("\n", " ")) if s.strip()]
-
-
-def chinese_in_use():
-    """Every old Chinese word that appears in sia/ or docs/, outside GLOSSARY.md."""
-    found = {}
-    for folder in SCAN_DIRS:
-        for path in (ROOT / folder).rglob("*"):
-            if not path.is_file() or "__pycache__" in path.parts or path == Path(__file__).resolve():
-                continue
-            try:
-                body = path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
-            for word in OLD_CHINESE_WORDS:
-                if word in body:
-                    found.setdefault(word, []).append(path.relative_to(ROOT).as_posix())
-    return found
-
-
-class Glossary(unittest.TestCase):
-    def test_at_most_90_lines(self):
-        self.assertLessEqual(len(text().splitlines()), 90)
-
-    def test_agent_only_in_file_and_setting_names(self):
-        for line in text().splitlines():
-            pieces = line.split("`")
-            for i, piece in enumerate(pieces):
-                if i % 2 == 0:
-                    self.assertNotRegex(piece, r"(?i)agent", f"prose names an agent: {line}")
-                else:
-                    self.assertRegex(piece, r"[/.]", f"code span with agent is not a path: {piece}")
-
-    def test_every_product_word_has_an_entry(self):
-        found = entries()
-        for word in PRODUCT_WORDS + CHANGE_WORDS + ("Program",):
-            self.assertIn(word, found, f"missing entry: {word}")
-        self.assertNotIn("Agent", found)
-
-    def test_no_sentence_word_for_word(self):
-        seen = {}
-        for term, body in entries().items():
-            for sentence in sentences(body):
-                self.assertNotIn(sentence, seen, f"{term} repeats the sentence of {seen.get(sentence)}")
-                seen[sentence] = term
-
-    def test_program_entry_and_settings_names(self):
-        found = entries()
-        self.assertIn("power supply", found["Program"])
-        self.assertIn("Implementer and reviewer are the names in the settings", text())
-
-    def test_chinese_words_in_use_are_in_the_table(self):
-        listed = table()
-        for word, places in chinese_in_use().items():
-            self.assertIn(word, listed, f"{word} is still used in {places[:3]}, add it to the table")
-        for word in listed:
-            self.assertIn(word, OLD_CHINESE_WORDS, f"{word} was not a word of the old glossary")
-
-    def test_unused_words_are_left_out(self):
-        listed = table()
-        for word in OLD_CHINESE_WORDS:
-            if word not in chinese_in_use():
-                self.assertNotIn(word, listed, f"{word} is no longer used, leave it out of the table")
-
-    def test_no_count_of_seats(self):
-        self.assertNotRegex(text(), r"\d", "the glossary gives a number a setting can change")
+    def test_terms_and_existing_names(self):
+        glossary = Path(__file__).resolve().parents[2] / "GLOSSARY.md"
+        section = glossary.read_text(encoding="utf-8").partition("## 产品词汇\n")[2]
+        self.assertTrue(section, "在 GLOSSARY.md 中加入产品词汇一节")
+        definitions = parse_definitions(section)
+        existing_names = {
+            "Agency": ("SIA",),
+            "Line": (),
+            "Station": ("动手方", "把关方"),
+            "Workflow": ("编排方案",),
+            "Agent": ("智能体",),
+            "Kernel": ("受保护的内核",),
+            "Order": ("需求",),
+            "Deliverable": ("成品",),
+            "Run": ("尝试",),
+            "Capacity": ("工位数",),
+            "Line designer": (),
+            "Requester": ("需求方",),
+        }
+        for term, needles in {
+            "Agency": ("ADR-0027", "用户还没有对“项目也叫 Agency”表态"),
+            "席位（seat）": ("seat", "slot", "ADR-0027"),
+            "产线": (
+                "我现在需要看一下 产线的进展（不叫席位）",
+                "2026-12-10",
+                "决定方的理解",
+                "**Line**",
+            ),
+        }.items():
+            with self.subTest(term=term):
+                self.assertIn(term, definitions)
+                for needle in needles:
+                    self.assertIn(needle, definitions[term])
+        for term, names in existing_names.items():
+            with self.subTest(term=term):
+                self.assertIn(term, definitions)
+                for name in names:
+                    self.assertIn(f"**{name}**", definitions[term])

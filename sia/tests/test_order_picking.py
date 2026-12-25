@@ -22,6 +22,9 @@ PICKING.update({
     "status": "draft",
     "depends_on": [],
     "references": [],
+    "title": "SIA asks a person only for decisions that are theirs to make",
+    "why": "Every Order waits for a person to approve it, even when nothing about it is an exception. The owner is asked for "
+           "decisions that are not theirs to make.",
 })
 
 
@@ -106,13 +109,14 @@ class Rehearsal(unittest.TestCase):
 
     EXPECTED = {
         # #341 之后：演练时没有 serves、没有照抄 goal.md 原文的核对，新 judge 一律拦下
-        "01-goal-appendix-stale.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES],
+        "01-goal-appendix-stale.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES, order.NO_TITLE, order.NO_WHY],
         # #737 之后：这张照抄的是旧的第三节第 1 条，第三节改成主人的六条后原文对不上了
-        "02-cross-run-pause.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES],
-        "03-batch-picking-check.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES],
+        "02-cross-run-pause.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES, order.NO_TITLE, order.NO_WHY],
+        "03-batch-picking-check.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES, order.NO_TITLE, order.NO_WHY],
         "04-quota-wait.json": [order.STATUS_BLOCKED, order.GOAL_TEXT_MISMATCH, order.NO_SERVES,
-                               order.DEPENDENCY_NOT_LANDED],
-        "05-kernel-picking-trigger.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES, order.NO_LINE],
+                               order.NO_TITLE, order.NO_WHY, order.DEPENDENCY_NOT_LANDED],
+        "05-kernel-picking-trigger.json": [order.GOAL_TEXT_MISMATCH, order.NO_SERVES, order.NO_TITLE, order.NO_WHY,
+                                           order.NO_LINE],
     }
 
     def test_rerun(self):
@@ -272,7 +276,7 @@ class Docs(unittest.TestCase):
         """bootstrap-acceptance.md 的“把握”一段列的“满足”，要和各条“现在”一栏对得上。"""
         import re
         text = (ROOT / "docs" / "bootstrap-acceptance.md").read_text(encoding="utf-8")
-        actual = {m.group(1) for m in re.finditer(r"^- \*\*(B\d+\.\d+) .*?现在：(?:满足|met)", text, re.MULTILINE)}
+        actual = {m.group(1) for m in re.finditer(r"^- \*\*(B\d+\.\d+) .*?现在：满足", text, re.MULTILINE)}
         para = re.search(r"\*\*把握\*\*：.*?现在能证实“满足”的只有([^（\n]*)", text).group(1)
         listed = set()
         for part in re.split(r"、", para):
@@ -344,7 +348,11 @@ class Docs(unittest.TestCase):
             "kernel-line", "kernel_line.scope", "all", '"labels": ["kernel-line"]', "deliverable", "acceptance",
             "kernel_names_file", "sia.order.open_kernel_items(open-items.md 全文)",
             "planning/goal.md", "planning/owner.md", "docs/goal.md", "GOAL.md", "picking.goal_repo",
-            "from-owner", "plan",
+            "from-owner", "plan", "title", "why", "/", "\\", "_", "#",
+            "Make state cleanup before an agent starts tolerate a folder whose removal the operating system denies with PermissionError",
+            "SIA starts its work even when an old folder cannot be deleted",
+            "Repair the stored mixed-language behaviour on a project's own Line package (see 实测1 and 实测2)",
+            "On your own Lines SIA answers in one language",
             '{"note": "为什么不提"}', '{"note": "材料不全：缺 <哪份>"}',
         }
         self.assertTrue(set(keys) <= sect_keys, sect_keys)
