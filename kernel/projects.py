@@ -293,7 +293,7 @@ def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
     Without a folder SIA forgets it."""
     path, reg = None if folder is None else Path(folder).resolve(), registered(k)
     try:
-        if path and name in reg and (why := project_tree.not_a_checkout(k, reg[name], path)):
+        if folder is not None and name in reg and (why := project_tree.not_a_checkout(k, reg[name], folder)):
             return False, f"Nothing changed: {why}."
         with k.config.rewrite() as raw:
             _registered_in(raw, name)

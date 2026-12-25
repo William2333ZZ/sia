@@ -362,7 +362,7 @@ def _folder_step(k, plan: Plan, seed: Path | None, named: str | None) -> list[St
     now = Path(named).resolve() if named is not None else Path(was) if was and os.path.isdir(was) else seed
     if now is None:
         return []
-    if named is not None and (why := project_tree.not_a_checkout(k, plan.p, now)):
+    if named is not None and (why := project_tree.not_a_checkout(k, plan.p, named)):
         raise Refused(why)
     plan.entry["folder"] = str(now)
     plan.folder = Step(f"SIA knows {now} as your own folder of it, so that its page lists your git worktrees", str(now) != was,

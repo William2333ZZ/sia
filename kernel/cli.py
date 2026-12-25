@@ -288,6 +288,9 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.onboard(args.name, name=args.as_name, check=args.check, branch=args.branch,
                                       queue=args.queue, seats=args.seats, line=args.line, folder=args.folder,
                                       dry_run=args.dry_run)
+    elif args.cmd == "project" and args.folder is not None:
+        code, report = 2, ("Not changed: --folder goes with `sia project onboard`. For a project that is connected already, write "
+                           "`sia project folder <name> <your folder>`.")
     elif args.cmd == "project":
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
     elif args.cmd == "line":

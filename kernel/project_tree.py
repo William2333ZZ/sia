@@ -261,9 +261,12 @@ GITHUB_URL = re.compile(r"(?:https://(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?githu
                         r"ssh://(?:[^/@]+@)?(?:github\.com|ssh\.github\.com:443)/)([^/]+/[^/]+?)(?:\.git)?/?", re.I)
 
 
-def not_a_checkout(k, p: Project, folder: Path) -> str:
-    """Why the folder is not a person's own checkout of p, in plain words; "" when it is. On GitHub one of its remotes has to
-    be p's repo; a project on the local queue has to share commits with SIA's copy."""
+def not_a_checkout(k, p: Project, named: str) -> str:
+    """Why the folder a person named is not their own checkout of p, in plain words; "" when it is. On GitHub one of its remotes
+    has to be p's repo; a project on the local queue has to share commits with SIA's copy."""
+    if not named:  # as a path it would be the folder the command is typed in
+        return "The folder is empty text, as a shell variable that is not set gives it"
+    folder = Path(named).resolve()
     if not os.path.isdir(folder):
         return f"There is no folder {folder}"
     if why := agents_folder(k, folder):

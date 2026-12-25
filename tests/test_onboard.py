@@ -384,9 +384,11 @@ class YourOwnFolder(Case):
         before = self.snapshot()
         for args, said in ((("front", str(self.home.path / "nowhere")), "There is no folder"),
                            (("front", str(self.mine / "src")), "is not a git repository. Name the folder that has .git in it"),
-                           (("back", str(self.mine)), "project back is not registered"), ((), "sia project folder <name> <your folder>")):
+                           (("back", str(self.mine)), "project back is not registered"), ((), "sia project folder <name> <your folder>"),
+                           (("front", ""), "The folder is empty text"), (("front", "--folder", str(self.mine)), "--folder goes with `sia project onboard`")):
             with self.subTest(said):
-                self.assertIn(said, self.folder(*args, expect=2))
+                self.assertIn(said, self.folder(*args, expect=2, cwd=self.mine))
+        self.assertIn("The folder is empty text", self.onboard(*FRONT, "--folder", "", expect=2))
         self.assertEqual(self.snapshot(), before)
 
     def test_a_folder_that_agents_write_is_refused_before_git_reads_it(self):
@@ -423,7 +425,7 @@ class YourOwnFolder(Case):
         (a,) = self.home.attempts()
         self.assertEqual((a["status"], now()), ("succeeded", before), a["reason"])
         said_in = {str(p.relative_to(self.home.path)) for p in self.home.path.rglob("*") if p.is_file() and self.mine not in p.parents
-                   and self.mine.name.encode() in p.read_bytes()}
+                   and str(self.mine).encode() in p.read_bytes()}
         self.assertEqual(said_in, {"kernel/config.json", "kernel/records/events.jsonl"})
 
     def test_a_folder_written_wrong_by_hand_stops_no_order(self):
