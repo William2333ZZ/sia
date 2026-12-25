@@ -488,6 +488,26 @@ class LocalQueue(Case):
         whole.rename(self.home.path / "far away")
         return clone
 
+    def with_older(self, clone: Path) -> None:
+        """Merges a branch there that starts before the last commit it was cloned with."""
+        git(clone, "checkout", "-q", "-B", "old", "HEAD~2")
+        (clone / "old.md").write_text("from before SIA's copy starts\n")
+        git(clone, "add", "-A")
+        git(clone, "commit", "-q", "-m", "old")
+        git(clone, "checkout", "-q", "main")
+        git(clone, "merge", "-q", "--no-edit", "old")
+
+    def bring_together(self, folder: Path, does: list[str]) -> None:
+        """Types the git commands that SIA prints for it, which do these things. SIA's copy is at the folder's commit then."""
+        copy, before = self.home.kernel / "state/projects/front/local.git", self.on_disk(folder)
+        commands = [shlex.split(x) for x in re.findall("^    git (.+)$", self.onboard(str(folder)), re.M)]
+        self.assertEqual(self.on_disk(folder), before)
+        self.assertEqual([x[2] for x in commands], does)
+        for command in commands:
+            git(self.home.path, *command)
+        self.assertEqual(git(copy, "rev-parse", "main"), git(folder, "rev-parse", "HEAD"))
+        self.assertIn("Nothing changed", self.onboard(str(folder)))
+
     def test_looking_makes_nothing_in_the_kernel(self):
         work = self.local_home()
         before = tree(self.home.kernel)
@@ -677,20 +697,54 @@ class LocalQueue(Case):
         self.assertEqual(now(), before)
 
     def test_a_shallow_clone_that_got_the_rest_later_stays_the_same_project(self):
-        clone, copy = self.far_away(self.local_home(), "--depth", "1"), self.home.kernel / "state/projects/front/local.git"
+        clone = self.far_away(self.local_home(), "--depth", "1")
         self.onboard(str(clone), "--check", CHECK)
-        other = self.workdir(self.home.path / "elsewhere/front", {"OTHER.md": "another project\n"})
-        self.assertIn("shares no commit with SIA's copy of front", self.onboard(str(other), expect=2))
         git(clone, "fetch", "-q", "--unshallow", str(self.home.path / "far away"))
-        git(clone, "checkout", "-q", "-b", "old", "HEAD~2")
-        git(clone, "commit", "-q", "--allow-empty", "-m", "from before SIA's copy starts")
+        self.with_older(clone)
+        git(clone, "checkout", "-q", "old")
         self.assertIn("SIA's copy of the project is at commit", self.onboard(str(clone)))
         git(clone, "checkout", "-q", "main")
-        git(clone, "merge", "-q", "--no-edit", "old")
-        for command in re.findall("^    git (.+)$", self.onboard(str(clone)), re.M):  # what it says to do
-            git(self.home.path, *shlex.split(command))
-        self.assertEqual(git(copy, "rev-parse", "main"), git(clone, "rev-parse", "HEAD"))
-        self.assertIn("Nothing changed", self.onboard(str(clone)))
+        self.bring_together(clone, ["pull", "fetch"])
+
+    def test_a_partial_clone_that_lacks_nothing_is_like_any_other(self):
+        clone = self.far_away(self.local_home(), "--filter=blob:limit=1m")
+        self.onboard(str(clone), "--check", CHECK)
+        self.with_older(clone)
+        self.bring_together(clone, ["pull", "push"])
+
+    def test_a_partial_clone_fetches_what_it_lacks_only_to_bring_in_older_commits(self):
+        whole = self.local_home()
+        clone = self.far_away(whole, "--filter=blob:none")
+        self.onboard(str(clone), "--check", CHECK)
+        git(clone, "commit", "-q", "--allow-empty", "-m", "four")
+        self.bring_together(clone, ["pull", "push"])
+        (self.home.path / "far away").rename(whole)
+        self.with_older(clone)
+        self.bring_together(clone, ["fetch", "pull", "fetch"])
+        self.with_older(clone)
+        self.bring_together(clone, ["pull", "push"])
+
+    def test_a_folder_that_ends_before_a_shallow_copy_starts_is_told_to_fetch(self):
+        whole = self.local_home()
+        behind = self.home.path / "behind/front"
+        git(self.home.path, "clone", "-q", str(whole), str(behind))
+        for name in ("two", "three"):
+            git(whole, "commit", "-q", "--allow-empty", "-m", name)
+        shallow = self.home.path / "shallow/front"
+        git(self.home.path, "clone", "-q", "--depth", "1", f"file://{whole}", str(shallow))
+        self.onboard(str(shallow), "--check", CHECK)
+        before = self.snapshot()
+        for command in (self.folder, self.onboard):
+            said = command(*(["front"] if command == self.folder else []), str(behind), expect=2)
+            self.assertIn("so nothing shows whether both are one project", said)
+            self.assertNotIn("shares no commit", said)
+        self.assertEqual(self.snapshot(), before)
+        git(self.home.path, *shlex.split(re.search("`git (.+?)`", said)[1]))  # what it says to do
+        self.bring_together(behind, ["pull", "fetch"])
+        self.folder("front", str(behind))
+        git(behind, "checkout", "-q", "--orphan", "new")
+        git(behind, "commit", "-q", "-m", "another history")
+        self.assertIn("shares no commit with SIA's copy of front", self.folder("front", str(behind), expect=2))
 
     def test_a_clone_without_all_files_of_its_last_commit_is_told_to_fetch_them(self):
         whole = self.local_home()
