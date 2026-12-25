@@ -1127,7 +1127,9 @@ def _write_orders(dest: Path, orders, known: dict, items: list[dict]) -> None:
             continue
         # The whole text, and the copy the Kernel screened (order_drafts.normal): an Order longer than ORDER_SHOWN is already a person's, never cut.
         lines += [*quoted(order_drafts.normal(o.text), ORDER_SHOWN), ""]
-        draft = draft_in(o.text) if o.item is not None else None
+        draft = draft_in(o.body) if o.item is not None else None
+        if draft is not None and draft_in(o.text) is None:
+            lines += [order_drafts.LEFT_OUT, ""]
         warn = kernel_note(order_drafts.draft_text(draft) if draft is not None else o.text)
         if warn:
             lines += [warn, ""]
@@ -1424,11 +1426,21 @@ def screened_body(content: str, n: int, title: str) -> str | None:
     return parts[3] if parts and parts[0] == f"#{n} {title}" else None
 
 
+def _to_judge(item: dict) -> str:
+    """The request for an Order that picking proposed, as the keeper gets it: without the copy for programs at its end, when
+    that says nothing else (order_drafts.without_draft). So it still sees all that a yes locks, and an Order is not too long
+    only because it stands there twice."""
+    content = str(item.get("content", ""))
+    parts = picking.order_ask_parts(content)
+    once = order_drafts.without_draft(parts[3], draft_in(parts[3]), parts[0].partition(" ")[2]) if parts else None
+    return content if once is None else content.removesuffix(parts[3]) + once
+
+
 def _draft_problem(item: dict, issue: dict, rec: dict, words: bool = True) -> str:
     """Why the keeper may not judge this Order picking proposed, as it is on GitHub now (issue); "" if it may.
     The copy screened in the inbox is the copy judged and locked: title and whole body compared word for word."""
     n = issue["number"]
-    if len(order_drafts.normal(item.get("content", ""))) > ORDER_SHOWN:  # counted on the copy handed in
+    if len(order_drafts.normal(_to_judge(item))) > ORDER_SHOWN:  # counted on the copy handed in
         return TOO_LONG
     if _project_of(issue.get("labels"), rec) is not None:
         return f"#{n} is an outside project's Order (ADR-0025); project matters are all left to people"
@@ -1503,7 +1515,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
         hits = screen_hits(issue, item is not None, taken) if screen == "agent" and not person else ()
         if len(hits) > MAX_HITS:
             person, hits = TOO_MANY_HITS, ()
-        text = "" if person else str(item.get("content", "")) if item else order_text(issue["title"], issue["body"])
+        text = "" if person else _to_judge(item) if item else order_text(issue["title"], issue["body"])
         note = _picking_note(k, item) if item and not person else ""
         out.append(Order(n, issue["title"], issue["body"], item_digest(issue), item["number"] if item else None,
                          person, text, note, screen, hits))

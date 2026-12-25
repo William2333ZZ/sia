@@ -248,6 +248,10 @@ _WRITTEN_OUT = {
 }
 
 
+# What stands in the place of the draft for whoever gets the text without it.
+LEFT_OUT = "Left out here: the same Order once more, as SIA's programs read it. It says nothing else."
+
+
 def without_draft(text: str, order: dict | None, title: str) -> str | None:
     """An Order's text without the draft at its end, when the draft says nothing that the person does not see without it;
     None otherwise. order: the draft as the Kernel reads it in that text (keeper.draft_in). title: the one that they see.

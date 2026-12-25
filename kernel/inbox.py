@@ -35,7 +35,7 @@ BEFORE_MARK = {"": "", STAYS: "    ", OUT: "out ", IN: " in "}  # and what stand
 MIN_COLUMNS = 10    # no terminal is narrower
 MIN_FOLDED = 4      # lines far from any change; fewer are printed as well
 BY_AGENT = "The text with a border was written by AI, not by the Kernel."
-ONLY_ONCE = "Left out here: the same Order once more, as SIA's programs read it. It says nothing else. `sia inbox --json` has it."
+ONLY_ONCE = f"{order_drafts.LEFT_OUT} `sia inbox --json` has it."
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 # What a yes to an Order that changes the Kernel leads to, as the Kernel config has the Kernel Line now (kernel_gate.Settings).
 STARTS_ONLY = "That yes only starts the work: the finished change needs another approval before SIA uses it (`sia kernel-pending` shows it)."
