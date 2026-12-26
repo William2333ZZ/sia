@@ -84,9 +84,7 @@ def _check_ok(c) -> bool:
             and all(isinstance(x, str) and x and len(x) <= MAX_CHECK_ARG and "\0" not in x for x in c))
 
 
-QUOTED = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)  # what a shell takes as it is
-HIDES = re.compile(r"\|\|?|;|\n|(?<![&<>])&(?![&>])")  # after these a shell goes on although the program before it failed
-SHELL = re.compile(r"[&<>()`*?$]|(?<!\S)[~#]")            # these mean something only to a shell
+SHELL = re.compile(r"[&<>()`*?$]|(?<!\S)[~#]")  # these mean something only to a shell
 SETS = re.compile(r"\w+=")
 # Each runs what stands after its name. Alone it reads an empty input, and ends well.
 RUNS_ANOTHER = re.compile(r"(env|sh|bash|dash|zsh|python|node|ruby|perl|php)[\d.]*")
@@ -96,13 +94,12 @@ def test_command(k, typed: str, at: tuple[Path, str] | None = None) -> list[str]
     """The words of a project's test command, which does what it would do in the person's terminal; ValueError, with what to do, for
     one that cannot run, or that passes every change. SIA starts it without a shell, so one that needs a shell gets it here.
     at: the repository and the commit where a script of the project is looked for; None when they are not here."""
-    words, bare = shlex.split(typed), QUOTED.sub("x", typed.strip())
+    words = shlex.split(typed)
     if not words:
         raise ValueError("SIA needs a command that says whether a change is good.")
-    if found := HIDES.search(bare):
-        sign = "a second line" if found[0] == "\n" else found[0]
+    if sign := project_tree.hides_a_failure(typed.strip()):
         raise ValueError(f"With {sign}, a test that fails would not count. Join the steps with &&, or put them in a script and name it.")
-    if SHELL.search(bare) or SETS.match(words[0]):
+    if SHELL.search(project_tree.unquoted(typed)) or SETS.match(words[0]):
         words = ["sh", "-c", typed.strip()]
     if not _check_ok(words):
         raise ValueError(f"It can have at most {MAX_CHECK_ARGS} words, none of them empty or longer than {MAX_CHECK_ARG} letters. "
@@ -387,7 +384,7 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
     if there is None or there.check != now.check:
         tests_found(k, now, None)
     hint = _branch_hint(k, now)
-    return True, (f"Registered project {name}: branch {branch} of {repo}, check command `{shlex.join(argv)}`. "
+    return True, (f"Registered project {name}: branch {branch} of {repo}, check command `{now.check_text}`. "
                   f"Label an Order {LABEL_PREFIX}{name}, and once approved it goes to this project." + hint)
 
 

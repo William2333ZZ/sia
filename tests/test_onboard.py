@@ -673,7 +673,7 @@ class Trying(Case):
         self.assertEqual((self.snapshot(), self.home.attempts()), (before, []))
         r = self.home.sia("project", "try", "front")
         self.assertEqual((r.returncode, r.stdout.splitlines()[1:]), (0, [f"It passed. {QUIET}"]), r.stdout + r.stderr)
-        self.assertIn(f"SIA tries `{CHECK}` once", r.stdout)
+        self.assertIn("SIA tries `test -f app.txt` once", r.stdout)
 
     def seed_more(self, name: str) -> None:
         with tempfile.TemporaryDirectory() as d:

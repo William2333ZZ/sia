@@ -29,6 +29,17 @@ from kernel.records import brief
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
+def unquoted(typed: str) -> str:
+    """A command line with an x in place of what a shell takes as it is."""
+    return re.sub(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", "x", typed, flags=re.S)
+
+
+def hides_a_failure(typed: str) -> str:
+    """The first sign after which a shell goes on although the program before it failed; "" when the line has none."""
+    found = re.search(r"\|\|?|;|\n|(?<![&<>])&(?![&>])", unquoted(typed))
+    return "" if found is None else "a second line" if found[0] == "\n" else found[0]
+
+
 @dataclass(frozen=True)
 class Project:
     name: str
@@ -47,7 +58,9 @@ class Project:
 
     @property
     def check_text(self) -> str:
-        return shlex.join(self.check)
+        """The check command as a person types it (projects.test_command)."""
+        in_a_shell = self.check[2] if len(self.check) == 3 and self.check[:2] == ("sh", "-c") else ""
+        return in_a_shell if in_a_shell and not hides_a_failure(in_a_shell) else shlex.join(self.check)
 
     def orchestrator_field(self, empty: bool) -> dict:
         """The project key in the orchestration input (its shape is fixed in ADR-0025 section 2)."""

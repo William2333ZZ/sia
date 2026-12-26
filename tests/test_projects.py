@@ -106,7 +106,7 @@ class Registry(Case):
         self.home.setup({}, parallel=2)
         self.register()
         out = self.home.sia("project", "list").stdout
-        self.assertIn("front: branch main of someone/sia-front, check command `sh -c 'test -f app.txt'`", out)
+        self.assertIn("front: branch main of someone/sia-front, check command `test -f app.txt`,", out)
         cfg = json.loads((self.home.kernel / "config.json").read_text())
         self.assertEqual(cfg["projects"]["front"]["check"], ["sh", "-c", "test -f app.txt"])
 
@@ -154,6 +154,11 @@ class Registry(Case):
             with self.subTest(typed):  # ./test.sh: whether a repository on GitHub has it, nothing here can say
                 self.register(check=typed)
                 self.assertEqual(json.loads((self.home.kernel / "config.json").read_text())["projects"]["front"]["check"], words)
+        for typed, shown in (("cd web && npm test", ""), ("sh -c 'cd web && npm test'", "cd web && npm test"), ("sh -c 'one; two'", ""),
+                             ("env CI=1 ./test.sh", "")):
+            with self.subTest("shown as a person types it", typed=typed):
+                said = self.home.sia("project", "add", "front", "someone/sia-front", "--check", typed).stdout
+                self.assertIn(f"check command `{shown or typed}`", said)
 
     def test_an_address_on_github_names_the_repository_too(self):
         self.home.setup({}, parallel=2)
@@ -1323,9 +1328,14 @@ class PublicByThePersonsWord(PublicCase):
         self.home.setup({}, parallel=2)
         self.register()
         self.say("yes")
-        for repo, kept in (("someone/sia-front", True), ("Someone/Sia-Front", True), ("someone/new", False),
-                           ("someone/sia-front", False)):  # it does not come back with the old repo
-            self.assertEqual(self.home.sia("project", "add", "front", repo, "--check", CHECK).returncode, 0)
+        for repo, taken_off, kept in (("someone/sia-front", False, True), ("Someone/Sia-Front", False, True), ("someone/new", True, False),
+                                      ("someone/sia-front", True, False)):  # it does not come back with the old repo
+            add = "project", "add", "front", repo, "--check", CHECK
+            if taken_off:
+                r = self.home.sia(*add)
+                self.assertEqual((r.returncode, "take that one off first with `sia project remove front`" in r.stdout), (2, True), r.stdout)
+                self.assertEqual(self.home.sia("project", "remove", "front").returncode, 0)
+            self.assertEqual(self.home.sia(*add).returncode, 0)
             self.assertEqual("everyone may read" in self.home.sia("project", "list").stdout, kept, repo)
 
     def test_an_order_goes_all_the_way_on_a_public_repo(self):
