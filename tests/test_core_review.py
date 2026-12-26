@@ -17,6 +17,7 @@ from pathlib import Path
 
 from kernel import core_review, kernel_approval as ka, kernel_flow, kernel_gate, kernel_line, kernel_summary
 from tests.test_kernel_line_open import Real
+from tests.test_language import REPO, held_back
 
 RULES = kernel_line.RULES
 ORDINARY = "kernel/own_commands.py"  # the only .py in the "other core" kind (the rest are in the gate's trusted base, see TrustedBase)
@@ -150,10 +151,9 @@ class Checklist(unittest.TestCase):
                 self.assertTrue(e["prevents"] and e["asks"])
 
     def test_every_listed_test_module_exists(self):
-        repo = Path(__file__).resolve().parent.parent
-        for rel, e in core_review.CHECKLIST.items():
-            for name in e["tests"]:
-                self.assertTrue((repo / (name.replace(".", "/") + ".py")).is_file(), (rel, name))
+        """Also in the copy that the checks of a change run in: it lacks the files of tests/added/, where the tests of a new file go."""
+        listed = {name.replace(".", "/") + ".py" for e in core_review.CHECKLIST.values() for name in e["tests"]}
+        self.assertEqual(sorted(f for f in listed - held_back() if not (REPO / f).is_file()), [])
 
     def test_a_file_inside_a_listed_directory_uses_the_directory_entry_and_unknown_files_the_default(self):
         self.assertIs(core_review.entry("kernel/vendor/skills/x.md"), core_review.CHECKLIST["kernel/vendor/"])
