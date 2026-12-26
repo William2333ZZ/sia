@@ -384,11 +384,13 @@ def _guard(home: _Home) -> Iterator[Row]:
         yield Row("the guard", f"It is stopped. To have it watch SIA again: `python3 {home.k.kernel_dir / 'guard'} resume --home {home.k.home}`")
 
 
-def _opens(g: gates.Gate) -> str:
-    """The command with which a person opens this gate; "" for one that opens by itself."""
+def _opens(g: gates.Gate) -> str | None:
+    """The command with which a person opens this gate; "" for one that opens by itself; None when no command does, but the config."""
     if g.kind == "login":
         login = supply.program(g.program).login
         return f"sia {login}" if login else "sia doctor"
+    if g.gone or g.kind == "picking-config":
+        return None
     return "" if g.until else "sia unpause"
 
 
@@ -406,7 +408,7 @@ def _held_programs(home: _Home) -> Iterator[Row]:
         if g.until:
             yield Row(BY_ITSELF, f"{supply.program(g.program).plain}'s plan is used up, or it is rate limited, until {_clock(g.until)}")
         else:
-            yield Row(FIX_CONFIG if g.kind == "picking-config" else _opens(g), f"SIA paused {what}: {why}. {g.recover}")
+            yield Row(_opens(g) or FIX_CONFIG, f"SIA paused {what}: {why}. {g.recover}")
 
 
 def _no_writes(home: _Home) -> Iterator[Row]:
@@ -686,13 +688,14 @@ def for_a_program(k) -> str:
     """`sia status --json`: each Run at work, with its station and what goes on there. `now` is null where the program's output
     tells nothing. Each project that SIA takes no Orders for now: since when, why, and the command that settles it
     (project_queues.settled_by). Each whose tests SIA has not seen pass (projects.tests_to_pass). And each program that gets no new
-    work now, with why and the command that changes it."""
+    work now, or whose login is on record as not working, with why and the command that changes it: "" when it changes by itself, null
+    when the config has to be changed."""
     k.runs.recover()  # as for a person: a Run whose process died is not at work
     log = _Log.read(k)
     try:
         shut = {**gates.logins(k), **gates.paused(k, k.config.checked(), None)}.values()
     except limits.ConfigError:  # then nothing starts at all, and what a person types says why
-        shut = ()
+        shut = gates.logins(k).values()
     return json.dumps({"at_work": [
         {"run": a["id"], "station": log.station.get(a["id"], ""), "now": (d := doing.now(a, agents.STEPS)) and {
             "steps": d.steps, "going": [vars(s) for s in d.going], "last": [vars(s) for s in d.last], "since": d.since,

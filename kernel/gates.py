@@ -55,6 +55,7 @@ class Gate:
     what: str = ""        # what is paused; empty means "new work for this program"
     outage: bool = False  # "failures" only: open but for the Runs whose model service, or model, was not there
     trying: bool = False  # "login" only: open, and the next call tells whether it works
+    gone: bool = False    # "failures" only: for a model that is not there, which the Kernel config names
 
 
 def _file(k):
@@ -339,7 +340,7 @@ def _failures(k, n: int) -> dict[str, Gate]:
             why = f"the model {gone['model']} is not there, as its endpoint itself answered (Run {numbers[-1]})"
             recover = (f"{gone['fix']}, and it reopens by itself. If the endpoint offers this model again, run `sia resume "
                        f"{numbers[-1]}`, and `sia unpause` to reopen it before that Run is done")
-        out[program] = Gate(program, "failures", why, recover, None, outage=program not in without_outages)
+        out[program] = Gate(program, "failures", why, recover, None, outage=program not in without_outages, gone=bool(gone))
     return out
 
 

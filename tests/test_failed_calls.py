@@ -543,6 +543,9 @@ class GoneModel(GatesCase):
                          [("stopped", "cursor"), ("succeeded", "fake"), ("succeeded", "fake")])
         self.assertEqual([(e["program"], e["gate"]) for e in self.home.events("dispatch_paused")], [("cursor", "failures")])
         self.assertEqual(self.home.events("self_resumed"), [])
+        held, = json.loads(self.home.sia("status", "--json").stdout)["held_programs"]
+        self.assertEqual((held["kind"], held["settled_by"]), ("failures", None), "`sia unpause` brings no model back")
+        self.assertRegex(self.home.sia("status").stdout, r"edit config\.json +SIA paused new work for Cursor")
         self.write(cursor={**cursor, "model": "another"})
         self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")], [("model_gone", 1)])

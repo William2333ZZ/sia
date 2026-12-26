@@ -739,6 +739,13 @@ class OnRecord(Case):
             self.assertTrue(login_check.look(self.k, claude, None))
             self.assertEqual((list(self.on_record()), self.announced()), (on_record, ([], [])))
 
+    def test_a_config_that_cannot_be_read_hides_none(self):
+        self.refuse()
+        for broken in ("{", json.dumps({**json.loads(self.config.read_text()), "agent": 7})):
+            self.config.write_text(broken)
+            held, = json.loads(self.sia("status", "--json"))["held_programs"]
+            self.assertEqual((held["name"], held["kind"], "401 Unauthorized" in held["why"]), ("codex", "login", True))
+
     def test_what_the_person_does_counts_at_once_and_from_the_beginning(self):
         for _ in range(4):
             self.refuse()
