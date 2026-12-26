@@ -328,6 +328,8 @@ class Guide:
             f'    sia order add --project {p.name} --title "<the change in one line>" --body-file order.md',
             f"    sia approve {number}",
             "    sia serve --until-idle", "",
+            "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
+            "  `sia service install` has the system do that.", "",
             "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at",
             f"  {_caps(k.config.raw())}. `sia status` says how it went. Then bring the result into your folder:",
             f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "",

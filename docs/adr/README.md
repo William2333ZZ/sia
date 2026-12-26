@@ -105,6 +105,8 @@ under a lock, with a three-way merge (`kernel/merge.py`). A failed check or a me
 implementer at most `landing.MAX_HAND_BACKS` (2) times. An Order has at most one unfinished Run.
 Parallel work is cheap; two writers to the store are not.
 A change may not let two Runs land at once.
+Amended 2026-12-26: there is one serve loop, `kernel/parallel.py`, also for one seat. What a home does must not depend
+on how many seats it has. Before, a home with one seat had a loop of its own, which ended when a Run waited.
 Enforced by `kernel/parallel.py`, `kernel/landing.py`, `tests/test_parallel.py`, `tests/test_landing_rules.py`
 and `tests/test_one_run_per_item.py`.
 
@@ -145,7 +147,7 @@ People see calls, time, tokens and plan windows, never dollars. Each Run is capp
 `limits.per_attempt_minutes`, by `limits.per_attempt_usd` as a backstop at public prices, and by
 `plan_limits.<program>.per_attempt_calls` (default 80). New dispatch for one program pauses after
 `pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`, and while its plan's quota is used
-up, until the reset.
+up, until the reset. While the quota of one is used up, a seat that names two programs works with the other.
 The owner pays for a plan, not by the token, and normal work should never meet a gate.
 A Run paused because its model service was not there (ADR-0033) counts like a failed one, once however often it tries,
 so an outage does not run through the queue. One paused because its model is gone (ADR-0033) closes the gate alone, for
@@ -196,8 +198,8 @@ Enforced by `kernel/projects.py`, `kernel/project_tree.py`, `kernel/project_flow
 The keeper is an agent the Kernel wakes every `keeper.interval_minutes` (30). It proposes actions; the Kernel
 checks and does them. `keeper.mode` is `off` (default), `shadow` or `on`, and `keeper.allow` lists what it may
 do: `unpause`, `resume`, `close_issue`. With `keeper.orders` set to `act` and `keeper.mode` `on`, it approves
-Orders, at most `orders_per_round` (2) a round and `orders_per_day` (10) a day. Rounds run only in a parallel
-`sia serve` (`parallel_attempts` 2 or more).
+Orders, at most `orders_per_round` (2) a round and `orders_per_day` (10) a day. Rounds run only while `sia serve`
+runs.
 Routine care should not need a person on watch.
 The Kernel decides first which Orders only a person may approve, each verdict must cite evidence the Kernel finds
 in the materials, and the keeper never touches project or Kernel Line work. Its policy is the Kernel file
@@ -257,7 +259,7 @@ Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself
 
-In a parallel `sia serve`, a Run stopped by a crash, by the service manager, by GitHub not answering, or by an agent
+While `sia serve` runs, a Run stopped by a crash, by the service manager, by GitHub not answering, or by an agent
 program's model service not being there resumes by itself, at most `self_resume.max_per_run` (3) times, with growing
 waits.
 The model service was not there (`agents.Unavailable`) when a call failed and upstream answered the program's last
@@ -267,8 +269,7 @@ comes first: the gateway cannot tell a request the agent made itself from the pr
 stays `error`, because a Kernel this one is rolled back to knows no new word there.
 Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, as a Run waiting for its plan does:
 otherwise each would wait for the other. The core review (ADR-0023) likewise asks its program when only such pauses
-closed that gate. A serial `sia serve` stops at any of these pauses, and the reason says to run
-`sia resume`.
+closed that gate.
 A model that is gone (`agents.Gone`) is no outage: the endpoint answered, with the error code `model_not_found` and any
 HTTP status, for the model the call asks for. Only that code is read, never the words. The gateway ends the call at the
 second such answer in a row, or the program does at the first. No timer carries such a Run on, because waiting changes

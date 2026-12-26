@@ -97,7 +97,7 @@ You can check each of these in the code.
   branch `sia-live`. What you install starts from a version that SIA made this way.
 - **It can pick its own next work, on itself.** When its queue is empty, SIA can draft Orders that make SIA better. At
   first it drafts only fixes for faults that its own records show, and you can give it a goal of your own. It does not
-  look for work in your project. Picking is off until you turn it on, and it needs `parallel_attempts` at 2 or more: see
+  look for work in your project. Picking is off until you turn it on: see
   [Let SIA pick its own work](docs/operator-guide.md#let-sia-pick-its-own-work). You approve each Order unless you also
   turn on automatic approval ([ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)).
 - **There is nothing to host.** SIA needs Python and one folder. It has no database and no packages to install
@@ -155,6 +155,9 @@ from there. This is what they do:
    [change your mind](docs/operator-guide.md#change-your-mind): `sia order drop` stops the work and closes the Order.
 4. `sia serve --until-idle` does the work, and `sia status` says how it went.
 5. `git pull` brings the merged change from SIA's copy into your folder.
+
+To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes each Order you approve.
+`sia service install` has the system do that.
 
 The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run
 and answer its questions. To get a pull request instead, see
@@ -275,8 +278,8 @@ cannot count on a `node_modules` folder or a virtual environment.
 
 ### Do I have to keep a terminal open?
 
-No. Set `parallel_attempts` to 2 or more, then run `sia service install`. SIA then keeps running after a crash or a
-restart. See [Keep it running](docs/operator-guide.md#keep-it-running).
+No. Run `sia service install`. SIA then keeps running after a crash or a restart. See
+[Keep it running](docs/operator-guide.md#keep-it-running).
 
 ### How finished is it?
 

@@ -10,6 +10,14 @@ On `master` since 0.2.0:
   show a part of your key. The key is now also taken out of an answer that spells it in `\uXXXX` escapes.
 - **Security:** a model service can no longer fill the day's tokens by reporting a count that no request can reach, nor
   keep SIA reading an answer without an end.
+- `sia serve` stays up in every home until `sia stop`, and takes each Order that you approve. While it works it takes your
+  answers, carries on by itself a Run that a crash cut off, and does the next Order while one waits for you. Before, a home
+  with `parallel_attempts` at 1, as a new home has, had a loop that did none of these three, and that ended when nothing was
+  left to do or when a Run waited. If you count on that end, in a script for example, use `sia serve --until-idle`.
+- `sia service install`, picking and the keeper work with one seat too.
+- A seat that names two programs goes on with one while the other has used up its plan. Before, only a home with one seat
+  did that. When a used-up plan or failed Runs keep `sia serve --until-idle` from every Order, it now says so, and exits
+  with 3.
 - In a new home Cursor does the work, on macOS and Linux. `sia start` asks for the model it works with: a service's base
   URL, a model's name, an API key and two token limits. It asks the model for one word before it stores anything.
   `sia cursor-login` does that step alone. For Claude Code, use `sia start --agent claude-code` or
