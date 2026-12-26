@@ -111,15 +111,24 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
 
 
 def registered(k) -> dict[str, project_tree.Project]:
-    """The registered projects. Whether everyone may read what SIA writes in one (public) is settled here for every caller: by the
-    config in force and by the real file (config.Config.still)."""
-    return {name: replace(p, public=k.config.still(lambda raw: _may_be_read(raw, p))) if p.public else p
-            for name, p in registry(k.config.raw())[0].items()}
+    """The registered projects. Whether everyone may read what SIA writes in one (public) is settled here for every caller (word)."""
+    return {name: replace(p, public=word(k, name, p.repo)) if p.public else p for name, p in registry(k.config.raw())[0].items()}
 
 
-def _may_be_read(raw: dict, p: project_tree.Project) -> bool:
-    """Whether this config, right or wrong in its other parts, says so of the project p and its repository."""
-    return everyone_reads(_entry(raw, p.name), p.repo)
+def word(k, name: str, repo: str) -> bool | None:
+    """Whether the person said that everyone may read what SIA writes in this repository of this project: by the real file
+    (config.Config.still) and by the config in force. None while nobody can tell: that file cannot be read, or its list of projects
+    is wrong (wrong_list). An entry of the project without the word is a no all the same."""
+    def said(raw: dict) -> bool | None:
+        entry = _entry(raw, name)
+        return None if registry(raw)[1] and (entry is None or "public" in entry) else everyone_reads(entry, repo)
+    return k.config.still(said) and said(k.config.raw())
+
+
+def wrong_list(k) -> str:
+    """What is wrong with the list of projects in the real file; "" when nothing is, or that file cannot be read."""
+    wrong = k.config.still(lambda raw: registry(raw)[1])
+    return f"projects in the Kernel config is written wrong ({wrong})" if wrong else ""
 
 
 def _entry(raw: dict, name: str) -> dict | None:
@@ -381,7 +390,7 @@ def own_queue_problem(k, p: project_tree.Project) -> str:
         seen = project_tree.channel(k, p).visibility()
     except (ConfigError, ValueError) as e:
         return f"Cannot tell whether {p.repo} is a private repo and has issues turned on ({brief(str(e), 200)})."
-    if not desks.may_write(p, seen["private"]):
+    if not (seen["private"] or p.public):
         return (f"{p.repo} is a public repo. The Kernel writes reasons and your answers on its Orders, and in a public repo that is publishing"
                 + desks.the_word(p) + ".")
     if not seen["issues"]:

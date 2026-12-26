@@ -249,7 +249,7 @@ def _reach(k, plan: Plan) -> tuple[Step, dict]:
         private = gh.visibility()["private"]
     except (ConfigError, OSError, KeyError, ValueError) as e:
         raise Refused(f"Cannot reach {p.repo} ({brief(str(e), 200)})") from None
-    if not desks.may_write(p, private):
+    if not (private or p.public):
         raise NeedsWord(p.repo)
     if p.own_queue and (plan.old_entry or {}).get("queue") != "own":
         if why := projects.own_queue_problem(k, p):

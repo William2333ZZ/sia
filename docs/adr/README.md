@@ -193,8 +193,8 @@ writes there: `"public": "<owner>/<repo>"` in `projects.<name>`, set by `sia pro
 other, also not when somebody changes `repo` by hand, and no agent, Line, Order or label can set it. Without it SIA
 writes nothing in a public repository, approves no Order for it and starts none. A word that is taken back in the
 Kernel config counts no more at once, also while another setting there is wrong and SIA goes by the config from
-before. While that file cannot be read, SIA writes nothing in a public repository and tries again. The same holds for
-`github.public`.
+before. While that file cannot be read, or its list of projects is wrong, nobody can tell whether the word still stands:
+SIA writes nothing in a public repository and tries again. `github.public` counts in the same way.
 What SIA writes shows the owner's reasons and the text of Orders, so to publish it is the owner's decision.
 One Run loop should deliver to any repository, not only to SIA.
 The check command comes from the Kernel config, never from the repository; changes to `.github/`, links that

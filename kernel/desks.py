@@ -63,18 +63,20 @@ def registration(k, name: str, repo: str):
     return p if p is not None and p.repo.lower() == repo.lower() else None
 
 
-def may_write(p, private: bool) -> bool:
+def may_write(k, name: str, repo: str, private: bool) -> bool:
     """The one rule for a project's repository, for its code and its Orders alike (ADR-0010, ADR-0036): SIA writes there when
-    it is private, or when the person said that everyone may read what SIA writes there ("public" in its registration names
-    it). p: that registration, None for none. private: what GitHub says now. Raises as _allowed."""
-    return private or (p is not None and _allowed(p.public, p.repo))
+    it is private, or when the person said that everyone may read what SIA writes there (projects.word). private: what GitHub
+    says now. Raises as _allowed."""
+    from kernel import projects
+    return private or _allowed(projects.word(k, name, repo), repo, projects.wrong_list(k))
 
 
-def _allowed(said: bool | None, where: str) -> bool:
-    """The person's word that everyone may read what SIA writes there. Raises NotPrivate while nobody can tell (None)."""
+def _allowed(said: bool | None, where: str, wrong: str = "") -> bool:
+    """The person's word that everyone may read what SIA writes there. Raises NotPrivate while nobody can tell (None): for what is
+    wrong in the Kernel config, else because it cannot be read."""
     if said is None:
-        raise NotPrivate(f"Cannot tell whether everyone may still read what SIA writes in {where}, because the Kernel config file cannot "
-                         "be read now, so SIA writes nothing there for now")
+        raise NotPrivate(f"Cannot tell whether everyone may still read what SIA writes in {where}, because "
+                         f"{wrong or 'the Kernel config file cannot be read now'}, so SIA writes nothing there for now")
     return said
 
 
@@ -170,9 +172,9 @@ class Desk:
                 raise NotPrivate("SIA's repository is public now, but the Kernel config does not say github.public: true. What the Kernel writes "
                                  "(reasons, replies) would be published, so no new Order is approved for now. If it should be public, add "
                                  "\"public\": true under github in the Kernel config (ADR-0036)", public=True)
-        elif not may_write(p := registration(self.k, self.name, self.repo), private):
+        elif not may_write(self.k, self.name, self.repo, private):
             raise NotPrivate(f"{self.repo} is a public repository, so everyone could read what SIA writes there, and SIA writes nothing"
-                             + the_word(p), public=True)
+                             + the_word(registration(self.k, self.name, self.repo)), public=True)
 
     def why_not_writable(self) -> str:
         """Why the Kernel cannot write on this repository's Orders now; an empty string if it can."""

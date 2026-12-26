@@ -289,8 +289,8 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
                 return landing.Rejected(f"Branch {p.branch} of the project repo {p.repo} is gone")
             if head is None:
                 head = _initial_commit(k, p, gh, repo)
-        except desks.NotPrivate:
-            return landing.Parked(runs.Paused.stopped(project_tree.public_reason(k, a)))
+        except desks.NotPrivate as e:
+            return _may_not_write(k, a, e)
         except project_tree.NoBranch as e:
             return landing.Rejected(f"Project repo {p.repo}: {e}")
         except ConfigError as e:
@@ -387,8 +387,8 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         merge = cfg.merge_projects or local
         try:
             number = _deliver(k, a, p, gh, repo, head, final, merge)
-        except desks.NotPrivate:
-            return landing.Parked(runs.Paused.stopped(project_tree.public_reason(k, a)))
+        except desks.NotPrivate as e:
+            return _may_not_write(k, a, e)
         except ConfigError as e:
             return landing.Parked(runs.Paused.for_github(f"The delivery to the project repo {p.repo} failed: {brief(str(e), 200)}. "
                                                          "Run `sia resume` to go on with the delivery"))
@@ -401,6 +401,13 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         return _done(a, f"Merged into branch {p.branch} of the project repo {p.repo} (PR #{number}).")
     return landing.Parked(runs.Paused.stopped(f"{p.branch} moved {MAX_MOVES} times in a row during the checks, so this was not "
                                               "merged. Run `sia resume` to try again"))
+
+
+def _may_not_write(k, a: dict, e: desks.NotPrivate) -> landing.Parked:
+    """Without the person's word the Run waits for them. While nobody can tell, it goes on by itself later, as when GitHub does
+    not answer."""
+    return landing.Parked(runs.Paused.stopped(project_tree.public_reason(k, a)) if e.public else
+                          runs.Paused.for_github(f"{e}. The delivery goes on by itself once that is put right"))
 
 
 def _initial_commit(k, p: project_tree.Project, gh, repo: Path) -> str:

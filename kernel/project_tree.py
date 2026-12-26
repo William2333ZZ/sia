@@ -42,7 +42,7 @@ class Project:
     line: str | None = None  # the installed Line its Runs run on; None follows the home's "line" (line_of)
     # The person said of this repository that everyone may read what SIA writes there (desks.may_write). Only they write it
     # (`sia project onboard`, `sia project public`). A Run's record leaves it out: each write reads it in the Kernel config
-    # (projects.registered). None: nobody can tell now, as that file does not read.
+    # (projects.word). None: nobody can tell now.
     public: bool | None = False
 
     @property
@@ -130,7 +130,7 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     raw = k.config.raw()
 
     def may_write(private: bool) -> bool:
-        return desks.may_write(desks.registration(k, p.name, p.repo), private)
+        return desks.may_write(k, p.name, p.repo, private)
     gh = raw.get("github") or {}
     if gh.get("kind") == "fake":
         fake = github_channel.FakeGitHub(project_dir(k, p.name) / "fake-github.json", p.repo, github_channel.allowlist(raw))
@@ -161,11 +161,7 @@ class _PrivateRepo:
             private = self._chan.visibility()["private"]
         except (ConfigError, KeyError, ValueError) as e:
             raise ConfigError(f"Cannot tell whether {self._repo_name} is a private repo ({brief(str(e), 150)}), so nothing is written to it yet") from None
-        try:
-            allowed = self._may_write(private)
-        except desks.NotPrivate as e:  # nobody can tell: as when GitHub does not answer, so that the Run goes on by itself
-            raise ConfigError(str(e)) from None
-        if not allowed:
+        if not self._may_write(private):
             raise desks.NotPrivate(f"{self._repo_name} is a public repo now", public=True)
 
     def __getattr__(self, name):

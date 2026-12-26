@@ -1077,17 +1077,53 @@ class PublicByThePersonsWord(PublicCase):
         for what, change in (("half of the file", lambda: f.write_text(json.dumps(said)[:-9])), ("no file", f.unlink)):
             with self.subTest(what):
                 change()
-                with self.assertRaisesRegex(config.limits.ConfigError, "Cannot tell whether everyone may still read") as code:
-                    project_tree.channel(k, projects.registered(k)["front"]).must_be_private()
-                self.assertNotIsInstance(code.exception, desks.NotPrivate, "that would stop the Run for a person")
-                with self.assertRaisesRegex(desks.NotPrivate, "Cannot tell whether everyone may still read") as orders:
-                    desks.Desk(k, name="front", repo="someone/sia-front").check_writable()
-                self.assertFalse(orders.exception.public)
+                self.nobody_can_tell(k, "the Kernel config file cannot be read now")
                 self.make_public(False)
                 desks._private.clear()
                 self.assertEqual(self.writable(k), (True, True), "a private repo needs no word")
                 self.make_public()
                 desks._private.clear()
+
+    def nobody_can_tell(self, k, why: str) -> None:
+        """Neither code nor an Order goes to someone/sia-front, for this reason, and it is not taken for a no of the person's."""
+        for ask in (project_tree.channel(k, project_tree.Project("front", "someone/sia-front", "main", ("true",))).must_be_private,
+                    desks.Desk(k, name="front", repo="someone/sia-front").check_writable):
+            with self.assertRaisesRegex(desks.NotPrivate, "Cannot tell whether everyone may still read") as said:
+                ask()
+            self.assertIn(why, str(said.exception))
+            self.assertFalse(said.exception.public)
+
+    def test_while_the_list_of_projects_is_wrong_nobody_can_tell(self):
+        self.home.setup({}, parallel=2)
+        self.register()
+        self.make_public()
+        self.say("yes")
+        f, k = self.home.kernel / "config.json", Kernel(self.home.path)
+        good, other = json.loads(f.read_text()), {"other": {"repo": "nonsense"}}
+        front = good["projects"]["front"]
+        for what, entries, wrong in (
+                ("another project", {"front": front, **other}, "Project other's repo must be written as"),
+                ("another part of this one", {"front": {**front, "check": "npm test"}}, "Project front's check must be"),
+                ("the word itself", {"front": {**front, "public": True}}, "Project front's public must name the repository"),
+                ("this one's name", {"Front": front}, "The project name 'Front' is not valid"),
+                ("all of it", [], "projects in the Kernel config must be written as")):
+            for more in ({}, {"parallel_attempts": "3 at once"}):  # with the second one the dispatcher goes by an older config
+                with self.subTest(what, **more):
+                    k.config.keep_last_good(json.dumps(good))
+                    k.config.follow_last_good = True
+                    f.write_text(json.dumps({**good, "projects": entries, **more}))
+                    self.nobody_can_tell(k, wrong)
+                    self.make_public(False)
+                    desks._private.clear()
+                    self.assertEqual(self.writable(k), (True, True), "a private repo needs no word")
+                    self.make_public()
+                    desks._private.clear()
+                    if isinstance(entries, dict) and "front" in entries:  # a no is one all the same
+                        taken_back = {**other, "front": {key: x for key, x in entries["front"].items() if key != "public"}}
+                        f.write_text(json.dumps({**good, "projects": taken_back, **more}))
+                        with self.assertRaises(desks.NotPrivate) as no:
+                            desks.Desk(k, name="front", repo="someone/sia-front").check_writable()
+                        self.assertTrue(no.exception.public)
 
     def deliver(self, meanwhile) -> dict:
         """One Order for front, whose repo everyone may read; meanwhile(): while its Run is at work. The Run's record."""
@@ -1114,20 +1150,33 @@ class PublicByThePersonsWord(PublicCase):
         self.assertEqual(self.project_gh()._load()["prs"], {})
         self.assertNotIn("sia/", git(self.remote(), "for-each-ref"))
 
-    def test_a_file_that_somebody_saves_just_then_is_no_no(self):
+    def waits_for_the_file(self, change, why: str) -> None:
+        """While a Run is at work change() is made to the text of the config. The Run waits, saying why, and goes on by itself once
+        the text is as it was."""
         f = self.home.kernel / "config.json"
 
-        def saving() -> None:
+        def meanwhile() -> None:
             text = f.read_text()
-            f.write_text(text[:-9])
+            f.write_text(change(text))
             self.home.wait_for(lambda: self.home.attempts()[0]["status"] == "stopped")
             (a,) = self.home.attempts()
             self.assertEqual(a["stop_kind"], "github", a["reason"])
             self.assertIn("Cannot tell whether everyone may still read", a["reason"])
+            self.assertIn(why, a["reason"])
             self.assertEqual(self.project_gh()._load()["prs"], {})
             f.write_text(text)
-        a = self.deliver(saving)
+        a = self.deliver(meanwhile)
         self.assertEqual(a["status"], "succeeded", a["reason"])
+
+    def test_a_file_that_somebody_saves_just_then_is_no_no(self):
+        self.waits_for_the_file(lambda text: text[:-9], "because the Kernel config file cannot be read now")
+
+    def test_neither_is_a_mistake_at_another_project(self):
+        def mistake(text: str) -> str:
+            raw = json.loads(text)
+            raw["projects"]["other"] = {"repo": "nonsense", "check": ["true"]}
+            return json.dumps(raw)
+        self.waits_for_the_file(mistake, 'Project other\'s repo must be written as "owner/repo"')
 
     def test_the_command_says_it_and_takes_it_back(self):
         self.home.setup({}, parallel=2)

@@ -571,6 +571,9 @@ there as a pull request into a `sia-live` branch.
   `sia status` says so. When the repository turns public while a Run is at work, SIA stops at its next push, pull request
   or merge, because each of them asks GitHub first. For issues SIA keeps what GitHub said for one minute, so an issue, a
   comment or a label can still go out there in that minute.
+- While SIA cannot read the Kernel config, or an entry in its list of projects is wrong, it writes nothing in a public
+  repository. A Run that comes to its delivery then waits, says what is wrong there, and goes on by itself once you put that
+  right.
 - Before you say it, read a pull request that SIA made. It names your private Orders repository, the check command and the
   Run. It also holds what the agents wrote, and that can name a path of your computer. SIA takes none of that out.
 - The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
