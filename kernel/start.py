@@ -341,6 +341,8 @@ class Guide:
     def app(self) -> bool:
         """Whether a click opens the page of this home, once the person who has no app was asked for one. All else is done by
         now, so nothing here ends in anything but a yes or a no."""
+        if os.environ.get("SSH_CONNECTION"):  # a click would open the page where they do not sit
+            return False
         try:
             other = desktop.opens()
             if other is None and os.isatty(0) and not console.no_node() and ask(

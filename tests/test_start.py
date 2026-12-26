@@ -352,6 +352,18 @@ class CarryingOn(Case):
                               rf".*sia'? --home '{re.escape(str(second))}' open --app\n")
         self.assertRegex(out, r"type this in a second terminal.*\n    .* open\n$")
 
+    def test_over_ssh_it_offers_no_app_on_a_computer_that_they_do_not_sit_at(self):
+        self.node("v22.4.1")
+        ssh = {"DISPLAY": ":0", "SSH_CONNECTION": "10.0.0.2 50000 10.0.0.1 22"}
+        code, out = self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT), **ssh)
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertNotIn(APP, out)
+        self.assertRegex(out, r"type this in a second terminal.*\n    .* open\n$")
+        code, out = self.start("open", "--app", **ssh)
+        self.assertRegex(out, r"^SIA is among your apps\.", "they asked for it")
+        code, out = self.start("start", str(self.app), **ssh)
+        self.assertRegex(out, r"type this in a second terminal.*\n    .* open\n$", "the app is there and they are not")
+
     def test_ctrl_c_at_the_question_about_an_app_is_a_no(self):
         self.node("v22.4.1")
         code, out = self.start("start", str(self.app), answers=[*self.answered(*HOME, TEST, CONNECT), (APP, "\x03")], DISPLAY=":0")
