@@ -211,22 +211,15 @@ def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row
     for at, title, failed in _without_yes(home):
         command = f"sia approve {_show(at).lstrip('#')}"
         if not {at} & {*home.on, *home.held, *settled_there} and command not in dict(asked):
-            yield Row(command, f"{'It failed. Try it again?' if failed else 'Approve this Order?'} {_show(at)} {title}")
+            yield Row(command, f"{order_ops.asks_for_yes(failed)} {_show(at)} {title}")
 
 
 def _without_yes(home: _Home) -> Iterator[tuple[tuple[str, int], str, bool]]:
-    """The open Orders that need the person's yes: (which one, its title, whether it failed). GitHub is not asked here, and of
-    the Orders there only those that failed are recorded."""
-    if not home.local:
-        yield from ((at, _order_title(rec), True) for at, rec in home.orders.items() if rec.get("failed"))
-        return
+    """The open Orders that need the person's yes: (which one, its title, whether it failed)."""
     for desk in desks.every(home.k):
-        proposed = workflow_host.filed_by(home.k, desk.name)
-        for issue in desk.gh.list_issues():
-            at = desk.name, issue["number"]
-            rec = home.orders.get(at, {})
-            if issue["state"] == "open" and issue["number"] not in proposed and not rec.get("approved"):
-                yield at, inbox.quoted(issue["title"]), order_ops.failed(rec, issue)
+        records = {n: rec for (queue, n), rec in home.orders.items() if queue == desk.name}
+        for n, title, failed in order_ops.without_yes(desk, records, desk.gh.list_issues() if home.local else None):
+            yield (desk.name, n), inbox.quoted(title), failed
 
 
 def _stopped(a: dict, v: resuming.Verdict) -> str:

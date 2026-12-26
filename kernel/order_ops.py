@@ -7,6 +7,7 @@ the keeper and picking.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import suppress
 
 from kernel import decision, desks, runs, triage, workflow_host
@@ -26,6 +27,24 @@ def failed(rec: dict, issue: dict) -> bool:
     decides. The label on GitHub tells people. It can come late or never, so SIA goes by it only for a failure that the
     record does not know, and never against a yes."""
     return bool(rec.get("failed")) or not rec.get("approved") and FAILED_LABEL in (issue.get("labels") or ())
+
+
+def without_yes(desk: desks.Desk, records: dict[int, dict], issues: list[dict] | None) -> Iterator[tuple[int, str, bool]]:
+    """The open Orders in this queue that need the person's yes: (which one, its title, whether it failed). issues: the
+    queue; None where GitHub holds it. It is not asked here, and of the Orders there only those that failed are recorded."""
+    if issues is None:
+        yield from ((n, (rec.get("lock") or {}).get("title") or "", True) for n, rec in records.items() if rec.get("failed"))
+        return
+    proposed = workflow_host.filed_by(desk.k, desk.name)
+    for issue in issues:
+        n, rec = issue["number"], records.get(issue["number"], {})
+        if issue["state"] == "open" and n not in proposed and not rec.get("approved"):
+            yield n, issue["title"], failed(rec, issue)
+
+
+def asks_for_yes(failed: bool) -> str:
+    """What the person is asked about such an Order."""
+    return "It failed. Try it again?" if failed else "Approve this Order?"
 
 
 def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, note: str = "",
@@ -178,7 +197,7 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
     return ok, "\n".join(lines)
 
 
-def _as_shown(desk: desks.Desk, n: int, issue: dict) -> str:
+def as_shown(desk: desks.Desk, n: int, issue: dict) -> str:
     """Order n's title and whole text, for the inbox item that approves it: only the Order's own lines start with "│ ",
     and its title is one line, so that no Order can write a line of the item."""
     return f"{desk.show(n)} {triage.said(' '.join((issue.get('title') or '').split()))}\n{triage.quoted(issue.get('body') or '')}"
@@ -303,7 +322,7 @@ def op_submit_tickets(k, a, op):
     def ask(issues: dict, again: str, changed: str) -> tuple[bool, str]:
         item = workflow_host.key(a, "tickets") + again
         shown = [f"Orders split from spec {desk.show(parent)}, each with its whole text:" + (f"\nAsked again: {changed}." if changed else ""),
-                 *(_as_shown(desk, n, issue) for n, issue in issues.items())]
+                 *(as_shown(desk, n, issue) for n, issue in issues.items())]
         ok, note = dm.approve(decision.ORDERS, "\n\n".join(shown), item, shows_orders=True, **desk.ref(parent))
         workflow_host.once(k, a, "trace" + again, lambda: workflow_host.trace(k, a, parent, item, f"Orders split from spec #{parent}", ok, note))
         return ok, note
@@ -443,7 +462,7 @@ def op_suggest_label(k, a, op):
                         f"The suggestion says that it changes Kernel files ({', '.join(touched[:5])}): a person decides" if touched else "")
             ok, dm_note = dm.approve(
                 decision.LABEL_APPROVAL, f"{desk.show(n)}, as the review suggests it:\n{triage.quoted(note)}" + (f"\nKernel note: {reach}" if reach else "")
-                + (f"\nAsked again: {changed}." if changed else "") + f"\n\nThe Order, with its whole text:\n\n{_as_shown(desk, n, issue)}",
+                + (f"\nAsked again: {changed}." if changed else "") + f"\n\nThe Order, with its whole text:\n\n{as_shown(desk, n, issue)}",
                 key, shows_orders=True, attempt=a, issue=desk.issue(n), escalate=escalate,
                 screen=f"{issue.get('title', '')}\n{note}" + ("" if desk.is_sia else f"\n{issue.get('body') or ''}"),
                 matter=matter, open_items=open_items, ref="" if desk.is_sia else desk.show(n))
