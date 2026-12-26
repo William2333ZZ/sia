@@ -441,8 +441,13 @@ class Items:
         self.lock_file = where / "items.lock"  # with several Runs at once, each one's supervisor may change it
         self._held: tuple = (None, frozenset())
 
-    def load(self) -> dict:
+    def load(self, damaged: list[str] | None = None) -> dict:
+        """damaged: for a reader that can do without an Order whose record, or the lock in it, is no object. The records come
+        without it, and its number goes in here. Any other reader stops at it."""
         data = json.loads(self.file.read_text()) if self.file.exists() else {}
+        if damaged is not None:
+            damaged += [n for n, rec in data.items() if not (isinstance(rec, dict) and isinstance(rec.get("lock") or {}, dict))]
+            data = {n: rec for n, rec in data.items() if n not in damaged}
         for rec in data.values():
             if rec.get("approved"):  # a Kernel from before these approves without taking them out
                 for field in ("held", "no", "failed"):

@@ -360,15 +360,16 @@ CHECKLIST = {
                     "repo's owner and github.trusted_authors, by the login GitHub reports (ADR-0036). A stranger's "
                     "issue is never queued, judged or approved, a stranger's comment never reaches a prompt, and a "
                     "fork's pull request is never found.",
-        "asks": ("Does every read of issues and comments (get_issue, list_issues, in GhGitHub and FakeGitHub) still "
-                 "pass through trusted_view, and does a missing author still count as untrusted?",
+        "asks": ("Does every read of issues and comments (get_issue, list_issues, list_finished, in GhGitHub and "
+                 "FakeGitHub) still pass through trusted_view or trusts, and does a missing author still count as untrusted?",
                  "Does find_pr still drop pull requests from forks (isCrossRepository) and by untrusted accounts?",
                  "Is the trusted set still the repo's owner plus github.trusted_authors only, and does a bad "
                  "trusted_authors still stop the channel instead of trusting a guess?",
                  "Is there a new gh read, or a read that fetches comments or reviews, that GH_READS in "
                  "tests/test_boundaries.py does not pin?",
-                 "Does list_issues still ask for each trusted login's issues alone (--author), fail at LIST_LIMIT "
-                 "instead of returning a shorter list, and read whole an issue listed with LIST_COMMENTS comments?"),
+                 "Do list_issues and list_finished still ask for each trusted login's issues alone (--author) and fail "
+                 "at LIST_LIMIT instead of returning a shorter list, and does list_issues read whole an issue listed "
+                 "with LIST_COMMENTS comments?"),
         "tests": ("tests.test_trusted_authors", "tests.test_real_channels", "tests.test_boundaries"),
     },
     "kernel/project_queues.py": {
@@ -610,6 +611,24 @@ CHECKLIST = {
         "prevents": "The keeper's rules: what it may do itself and what it must pass up.",
         "asks": ("Do the rules widen what it may do itself?",),
         "tests": ("tests.test_keeper",),
+    },
+    "kernel/advice.py": {
+        "prevents": "What the keeper would answer in the person's place only stands beside the thing: it answers nothing, and "
+                    "it never shows beside a text that it is not about (ADR-0046).",
+        "asks": ("Does anything here, or anything that reads an advice, answer an item or approve an Order?",
+                 "Does an advice still show only while its digest is that of the thing as it is known, and does a yes to an Order "
+                 "whose text is another one by now still lock nothing the first time?",
+                 "Does `alone` still hold everything back from a click on several that the Kernel or the keeper sees only a "
+                 "person may decide?",
+                 "Is what looks like a key still taken out before a text is handed to the keeper?",
+                 "Does what goes wrong with the advice still touch no verdict, no chore and no advice on another thing?"),
+        "tests": ("tests.test_advice",),
+    },
+    "kernel/advice_policy.md": {
+        "prevents": "The advice serves the person: a yes for what serves the goal, a no with its reason for the rest, and "
+                    "what only the person may decide is named.",
+        "asks": ("Do the rules lead to a yes for something that weakens a check, a limit or a rule?",),
+        "tests": ("tests.test_advice",),
     },
     "kernel/kernels.py": {
         "prevents": "Every Kernel copy is kept, a swap is done in one step, and the previous copy can be gone back "

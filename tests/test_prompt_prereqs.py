@@ -22,7 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, calls, keeper, launcher, picking, records, review_copy, supervisor, supply, triage
+from kernel import advice, agents, calls, keeper, launcher, picking, records, review_copy, supervisor, supply, triage
 
 REPO = Path(__file__).resolve().parent.parent
 PSTACK = launcher.PLUGINS["pstack"].copy
@@ -268,12 +268,14 @@ class KernelRoleKickoffs(Case):
         return {"picking": ("reviewer", picking._prompt(picking.Settings(goal_repo="owner/goal"))),
                 "keeper": (launcher.KEEPER, keeper.prompt(keeper.Settings())),
                 "keeper with Orders": (launcher.KEEPER, keeper.prompt(keeper.Settings(), orders=True)),
+                "keeper with what waits": (launcher.KEEPER, advice.prompt(keeper.Settings())),
                 "triage approval": (launcher.TRIAGE, triage.prompt("approval")),
                 "triage question": (launcher.TRIAGE, triage.prompt("question", "front"))}
 
     def test_each_starts_with_its_marker_and_worker_md_and_names_the_file_the_kernel_reads(self):
         reads = {"picking": (picking.ORDERS_DIR, picking.NOTES_FILE, ".sia/result.json", '"waiting_on"'),
                  "keeper": (keeper.OUTPUT, "policy.md"), "keeper with Orders": (keeper.OUTPUT, '"verdict"', "orders.md"),
+                 "keeper with what waits": (keeper.OUTPUT, '"answer"', "waiting.md", "orders.md", advice.POLICY_FILE.name),
                  "triage approval": ("answer.md", "Decision", "Rules", "Reason"),
                  "triage question": ("answer.md", "your answer to the agent", "outside project front")}
         marks = {"picking": picking.MARK, "keeper": keeper.MARK, "triage": triage.MARK}

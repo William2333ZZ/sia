@@ -41,6 +41,7 @@ ORDERS, LABEL_APPROVAL = "Orders", "label the Order ready-for-agent"
 SPEC, CHANGE = "spec", "change to a locked Order"  # the other two approvals a Run may ask for (kernel/order_ops.py)
 TEXT_NOT_SHOWN = ("(The text of the Orders is not shown here: this was asked before the inbox held it. Read each Order where it "
                   "is kept before you approve: a yes locks it with the text it has then.)")
+NO_OPINION = "SIA has no usable opinion"  # how an item's "triage_note" starts when the triage agent gave no decision that can be used
 REPAIR = "docs/operator-guide.md, Repair a damaged record,"
 REPLY_KINDS = {"answer": "question", "accept": "approval", "reject": "approval"}
 

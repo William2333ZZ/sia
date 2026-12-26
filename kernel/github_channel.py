@@ -25,7 +25,7 @@ Without it, commands that need GitHub cannot run. The publish settings are writt
 kernel/publish.py).
 
 Who counts (ADR-0036). GitHub data enters the Kernel only through this file, and only what a trusted account wrote
-gets past it: an issue opened by anyone else is not there (get_issue is None, list_issues leaves it out), a comment
+gets past it: an issue opened by anyone else is not there (get_issue is None, a listing leaves it out), a comment
 by anyone else is dropped, and find_pr never names a pull request from a fork or by anyone else. Trusted on a repo
 is the account that owns it plus github.trusted_authors in the Kernel config, by the login GitHub reports, never by
 text. No login (a deleted account, a field gh left out) is not trusted. The local queue has no other writer and
@@ -74,6 +74,10 @@ class GitHubChannel(Protocol):
         caller picks by "state" itself.
         Issues someone untrusted opened are left out; see get_issue. An issue whose comments could not all be read
         carries "comments_incomplete": True. A list that may be cut off is a ConfigError, never a shorter list."""
+
+    def list_finished(self, since: str) -> list[dict]:
+        """The issues closed as completed on the day since (UTC, YYYY-MM-DD) or later, each only
+        {"number", "title", "closed_at"}. Whose issues, and a list that may be cut off: as list_issues."""
 
     def read_file(self, path: str, ref: str) -> str | None:
         """The content of one file on branch ref of the repository; None when there is no such file."""
@@ -249,6 +253,12 @@ class FakeGitHub:
         self._maybe_fail("list_issues")
         seen = map(self._visible, sorted(self._load()["issues"].values(), key=lambda i: i["number"]))
         return [i for i in seen if i]
+
+    def list_finished(self, since):
+        self._maybe_fail("list_finished")
+        seen = map(self._visible, sorted(self._load()["issues"].values(), key=lambda i: i["number"]))
+        return [{x: i[x] for x in ("number", "title", "closed_at")} for i in seen
+                if i and i.get("state_reason") == "completed" and (i.get("closed_at") or "")[:10] >= since]
 
     def read_file(self, path, ref):
         self._maybe_fail("read_file")
@@ -629,15 +639,28 @@ class GhGitHub:
         for who in sorted(self.trusted):
             raw = json.loads(self._run("issue", "list", "--state", state, f"--author={who}", "-L", str(LIST_LIMIT),
                                        "--json", self.FIELDS))
-            if len(raw) >= LIST_LIMIT:
-                raise ConfigError(f"{who} has opened {LIST_LIMIT} or more Orders on {self.repo}, more than the Kernel "
-                                  "reads at once: this round does not act on a list that may be cut off (ADR-0036).")
-            for r in raw:
+            for r in self._whole(who, raw):
                 if (issue := self._issue(r)) is None:
                     continue
                 found[issue["number"]] = self._all_comments(issue) if len(r.get("comments") or []) >= LIST_COMMENTS \
                     else issue
         return sorted(found.values(), key=lambda i: i["number"])
+
+    def list_finished(self, since):
+        found: dict[int, dict] = {}
+        for who in sorted(self.trusted):
+            raw = json.loads(self._run("issue", "list", "--state", "closed", f"--author={who}",
+                                       "--search", f"closed:>={since} reason:completed", "-L", str(LIST_LIMIT),
+                                       "--json", "number,title,closedAt,author"))
+            found.update({r["number"]: {"number": r["number"], "title": r["title"], "closed_at": r["closedAt"]}
+                          for r in self._whole(who, raw) if trusts(self.trusted, _login(r))})
+        return [found[n] for n in sorted(found)]
+
+    def _whole(self, who: str, raw: list) -> list:
+        if len(raw) >= LIST_LIMIT:
+            raise ConfigError(f"{who} has opened {LIST_LIMIT} or more Orders on {self.repo}, more than the Kernel "
+                              "reads at once: this round does not act on a list that may be cut off (ADR-0036).")
+        return raw
 
     def _all_comments(self, issue: dict) -> dict:
         """The listing gave only an issue's first LIST_COMMENTS comments, the oldest, so anyone could push a trusted
@@ -748,7 +771,7 @@ class Retrying:
     """Adds retries to a GitHub channel's read-only operations and to the writes that are safe to redo; every other
     operation passes through as is."""
 
-    READS = ("get_issue", "list_issues", "find_pr", "get_pr", "read_file", "labels")
+    READS = ("get_issue", "list_issues", "list_finished", "find_pr", "get_pr", "read_file", "labels")
     WRITES = ("add_label", "remove_label", "comment", "reopen")
 
     def __init__(self, inner) -> None:

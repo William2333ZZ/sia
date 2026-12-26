@@ -295,9 +295,10 @@ LAYERS = {
     "order_queue": (5, ("desks", "runs")), "dispatch": (5, ("landing", "order_queue", "gates", "seats")),
     "order_moves": (5, ("order_queue", "picking", "resuming")),
     "parallel": (5, ("dispatch", "kernels", "keeper", "picking")),
-    "picking": (5, ()), "keeper": (5, ()), "triage": (5, ()), "publish": (5, ()), "kernels": (5, ()),
+    "picking": (5, ()), "keeper": (5, ("advice",)), "triage": (5, ()), "publish": (5, ()), "kernels": (5, ()),
     "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
     "inbox": (5, ("keeper", "picking", "triage")),  # not in the table: what `sia inbox` says about their records
+    "advice": (5, ("inbox", "keeper", "picking")),  # not in the table: what the keeper would answer to what stands there
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
     "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "desktop", "status", "changes", "tidy")),
@@ -345,6 +346,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: what_to_do, _check_claude, _blocked_text",
     ("kernel/login_check.py", "claude_login"): "L2 -> L2, same layer: what_to_do, _check_claude",
     ("kernel/login_check.py", "launcher"): "L2 -> L2, same layer: what_to_do, _check_claude, _check_codex",
+    ("kernel/order_ops.py", "advice"): "L3 -> L5, local import (cycle): approve",
     ("kernel/order_ops.py", "keeper"): "L3 -> L5, local import (cycle): approve_and_lock, _approve_as_shown",
     ("kernel/order_ops.py", "projects"): "L3 -> L4, local import (cycle): _own_project",
     ("kernel/order_ops.py", "triage"): "L3 -> L5, upward: op_suggest_label.ask",
@@ -407,12 +409,15 @@ LOCAL_IMPORTS = {
     ("kernel/desks.py", "wrong_projects", "projects"): "projects -> desks",
     ("kernel/desks.py", "_registered", "projects"): "projects -> desks",
     ("kernel/desks.py", "project_problem", "projects"): "projects -> desks",
+    ("kernel/keeper.py", "Watch._waiting", "advice"): "advice -> keeper",
+    ("kernel/keeper.py", "round_main", "advice"): "advice -> keeper",
     ("kernel/keeper.py", "perform", "parallel"): "parallel -> keeper",
     ("kernel/keeper.py", "round_main", "supervisor"): "supervisor -> keeper",
     ("kernel/landing.py", "lines", "kernel_flow"): "kernel_flow -> landing",
     ("kernel/landing.py", "lines", "project_flow"): "project_flow -> landing",
     ("kernel/landing.py", "lines", "version_flow"): "version_flow -> landing",
     ("kernel/limits.py", "_plan_limits", "plan_usage"): "plan_usage -> limits",
+    ("kernel/order_ops.py", "approve", "advice"): "advice -> order_ops",
     ("kernel/order_ops.py", "_own_project", "projects"): "projects -> project_queues -> order_queue -> order_ops",
     ("kernel/order_ops.py", "approve_and_lock", "keeper"): "keeper -> order_ops",
     ("kernel/order_ops.py", "_approve_as_shown", "keeper"): "keeper -> order_ops",
@@ -680,8 +685,8 @@ class SupplierNames(unittest.TestCase):
 # tests/test_trusted_authors.py (RealChannel) calls each one with untrusted content in every answer.
 GH_READS = {
     "visibility": {("repo", "view")}, "labels": {("label", "list")}, "get_issue": {("issue", "view")},
-    "list_issues": {("issue", "list")}, "read_file": {("api", "?")}, "find_pr": {("pr", "list")},
-    "get_pr": {("pr", "view")},
+    "list_issues": {("issue", "list")}, "list_finished": {("issue", "list")}, "read_file": {("api", "?")},
+    "find_pr": {("pr", "list")}, "get_pr": {("pr", "view")},
 }
 GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),
              ("label", "create"),

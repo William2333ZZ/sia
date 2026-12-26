@@ -189,6 +189,13 @@ changed since is not locked: you are asked again, with the text it has now. What
 who may answer goes by your settings as they are now. A yes to an Order that changes the Kernel, for example, only starts
 the work, and the item says whether the finished change needs another approval (`kernel_line`).
 
+Where [the keeper](#what-sia-would-answer) is on, what waits for your yes or no also says what SIA would answer, and why:
+
+```
+SIA would say no.
+│ The list would stop after ten entries. That hides what you asked to see.
+```
+
 What you could not see is written out, in the inbox only: a character such as `\u202e`, a long run of blanks as
 `[60 blank characters]`, a pile of accents on one letter as `[300 accents]`. The record keeps the text as it was asked.
 
@@ -199,8 +206,8 @@ SIA would then ask or decide that matter again, as if you had never answered it.
 to put it right.
 
 A program reads `sia inbox --json`, never the printed inbox, where a question that AI wrote can look like another item.
-It is one object with four lists, each made from the Kernel's records. In a field of one line, what AI wrote stands in
-quote marks (“ ”); only `triage` holds nothing else and has none.
+It is one object with five lists, each made from the Kernel's records. In a field of one line, what AI wrote stands in
+quote marks (“ ”); only `triage` and `why` hold nothing else and have none.
 
 - `items` wait for you: `number` (0 for a damaged record without one that can be used), `kind`
   (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`, `text`, and `triage`, SIA's
@@ -221,6 +228,12 @@ quote marks (“ ”); only `triage` holds nothing else and has none.
 - `decided`: what SIA decided by itself, the latest 10.
 - `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
+- `advice`: what SIA would answer, one for each thing that waits and has it. `item` is the number in `items`, or `order`
+  names an Order without a yes that is no item, such as `#12`; the other one is null. `answer` is `yes` or `no`, `why`
+  the reason in SIA's words, `at` the time. `title` is what the answer is about: the `about` of the item, or the title that the
+  Order had when SIA read it. That can be a newer one than you show. `alone` is empty, or says why this one needs a look of
+  your own: do not offer to answer it together with others in one click. `sia approve` compares the text of an Order with the
+  latest answer only, so before you send a yes, compare what you showed with what is here now.
 
 ### How SIA stands
 
@@ -534,6 +547,29 @@ as a plugin it finds by itself).
   the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run pauses at
   once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on by
   themselves. If the endpoint offers the model again, run `sia resume <number>`.
+
+### What SIA would answer
+
+Where `keeper.mode` is `on` or `shadow`, SIA also says what it would answer to each thing that waits for your yes or no: an
+item of `sia inbox` that asks you to approve something, an Order that failed, and an Order without a yes. It says why in
+one or two sentences. You still decide: no setting makes an answer of it. Questions of a Run, stopped Runs, changes in
+`sia kernel-pending` and what waits in the queue of another project have none.
+
+It takes one more call of the keeper's program or model when something new waits, for up to ten things. SIA asks again about
+what still waits when its answer is more than six hours old and SIA has finished an Order since: that work can have changed
+the answer. The old answer stays until the new one is there. When no answer comes that can be read, SIA asks again, at most
+three times for each text; `sia keeper report` says what came of it. When the model does not answer at all, SIA asks less and
+less often, after one interval at first and once a day at last, until an answer comes. What is new is asked about at once. In a
+home without a keeper nothing is asked.
+
+When somebody edits an Order on GitHub, SIA sees it at the keeper's next look: after up to `keeper.interval_minutes`, or
+longer while you have paused new work or the keeper's model cannot be asked. Until then the inbox shows what SIA said about
+the old text. A yes looks at the text itself. If that is another one than SIA's latest answer is about, `sia approve` says so
+and approves nothing; read the Order again, and if you still want it, run the command again. SIA does not know which answer
+you read: when a newer one is there by then, your yes counts for the new text.
+
+An Order that failed or was handed up stands in the inbox with the title that it had then. When it has another title on
+GitHub by now, the answer names it: `SIA would say yes to “Send the list to every visitor”.`
 
 ### A model as the keeper
 

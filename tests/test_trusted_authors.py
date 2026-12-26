@@ -50,7 +50,7 @@ with open(sys.argv[0] + ".log", "a") as f:
     f.write(json.dumps(args) + "\n")
 def issue(n, author, body, comments=()):
     return {"number": n, "title": f"t{n}", "body": body, "state": "OPEN", "labels": [{"name": "ready-for-agent"}],
-            "blockedBy": {"nodes": []}, **({"author": {"login": author}} if author else {}),
+            "blockedBy": {"nodes": []}, "closedAt": None, **({"author": {"login": author}} if author else {}),
             "comments": [{"body": b, **({"author": {"login": a}} if a else {"author": None})} for a, b in comments]}
 ISSUES = [issue(1, "own", "the owner's order", [("own", "OWN-COMMENT"), ("mallory", "MARK-STRANGER-COMMENT"),
                                                 (None, "MARK-NOBODY-COMMENT"), ("friend", "FRIEND-COMMENT")]),
@@ -92,7 +92,7 @@ class RealChannel(unittest.TestCase):
     def test_nothing_an_untrusted_account_wrote_comes_out_of_any_read(self):
         gh = self.channel()
         seen = {"get_issue": [gh.get_issue(n) for n in (1, 2, 3, 4)],
-                "list_issues": [gh.list_issues(), gh.list_issues(state="all")],
+                "list_issues": [gh.list_issues(), gh.list_issues(state="all")], "list_finished": gh.list_finished("2026-01-01"),
                 "find_pr": gh.find_pr("sia/a-0001"), "get_pr": gh.get_pr(12),
                 "visibility": gh.visibility(), "labels": gh.labels(), "read_file": gh.read_file("GOAL.md", "main")}
         self.assertEqual(set(seen), set(GH_READS), "the sweep calls every read pinned in test_boundaries.GH_READS")
@@ -101,6 +101,7 @@ class RealChannel(unittest.TestCase):
         self.assertEqual((one["comments"], one["comment_authors"]), (["OWN-COMMENT"], ["own"]))
         self.assertEqual((stranger, nobody, friend), (None, None, None), "opened by a stranger, by no one, by a friend")
         self.assertEqual([[i["number"] for i in x] for x in seen["list_issues"]], [[1], [1]])
+        self.assertEqual([i["number"] for i in seen["list_finished"]], [1])
         self.assertEqual(seen["find_pr"], 12, "not the fork's, not the stranger's, not one gh said nothing about")
         self.assertNotIn("comments", seen["get_pr"])
         log = [json.loads(x) for x in Path(str(self.gh_path) + ".log").read_text().splitlines()]
@@ -151,7 +152,7 @@ with open(sys.argv[0] + ".log", "a") as f:
     f.write(json.dumps(args) + "\n")
 def issue(n, who, comments=()):
     return {"number": n, "title": f"t{n}", "body": "b", "state": "OPEN", "labels": [], "blockedBy": {"nodes": []},
-            "author": {"login": who}, "comments": [{"body": b, "author": {"login": a}} for a, b in comments]}
+            "closedAt": None, "author": {"login": who}, "comments": [{"body": b, "author": {"login": a}} for a, b in comments]}
 noise = [("mallory", f"MARK-STRANGER-{c}") for c in range(100)]
 ISSUES = [issue(1, "own", noise + [("own", "OWNER-ANSWER")])] + [issue(n, "mallory") for n in range(2, 1002)]
 if args[:2] == ["issue", "list"]:
@@ -201,10 +202,13 @@ class Flood(unittest.TestCase):
         self.assertIn(picking.COMMENTS_INCOMPLETE, owner)  # followups.md: StrangerCommentsInPicking
 
     def test_a_listing_that_may_be_cut_off_is_an_error_not_a_shorter_list(self):
-        with self.assertRaisesRegex(limits.ConfigError, "more than the Kernel reads at once"):
-            GhGitHub("own/r", gh=str(self.gh_path), allow=("mallory",)).list_issues()  # 1000 issues: the limit
-        with mock.patch.object(github_channel, "LIST_LIMIT", 1001):
-            self.assertEqual(len(GhGitHub("own/r", gh=str(self.gh_path), allow=("mallory",)).list_issues()), 1001)
+        gh = GhGitHub("own/r", gh=str(self.gh_path), allow=("mallory",))
+        for name, listing in (("list_issues", gh.list_issues), ("list_finished", lambda: gh.list_finished("2026-01-01"))):
+            with self.subTest(name):
+                with self.assertRaisesRegex(limits.ConfigError, "more than the Kernel reads at once"):
+                    listing()  # 1000 issues: the limit
+                with mock.patch.object(github_channel, "LIST_LIMIT", 1001):
+                    self.assertEqual(len(listing()), 1001)
 
 
 class ApprovalsNeedEvidence(ParallelCase):

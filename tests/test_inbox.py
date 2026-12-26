@@ -572,13 +572,13 @@ class AgentsCannotPose(Case):
                   *(self.home / "kernel" / "records").glob("*")):
             f.unlink()
         desk, order = mock.Mock(show=lambda n: f"#{n}"), {"title": f"T {words}", "body": words}
-        shown = "\n\n".join(order_ops._as_shown(desk, n, order) for n in (7, 8))
+        shown = "\n\n".join(order_ops.as_shown(desk, n, order) for n in (7, 8))
         self.run_record(item={"number": 5, "title": "T", "body": f"# {words}\nBefore. {words}"})
         self.propose(order=draft(f"Do it. {words}", acceptance=[words], line={"name": words, "reason": words}), own=words, title=f"T {' '.join(words.split())}")
         for n, (what, content, more) in enumerate((
                 (decision.SPEC, f"#3 T {words}\n\n{words}", {"issue": 3}), (decision.CHANGE, f"#5 reason: {words}\n\nAfter the change:\n{words}", {"issue": 5}),
                 (decision.LABEL_APPROVAL, f"#7, as the reviewer suggests it:\n{triage.quoted(words)}\nKernel note: K.\nAsked again: A.\n\n"
-                                          f"The Order, with its whole text:\n\n{order_ops._as_shown(desk, 7, order)}", {"issue": 7, "shows_orders": True}),
+                                          f"The Order, with its whole text:\n\n{order_ops.as_shown(desk, 7, order)}", {"issue": 7, "shows_orders": True}),
                 (decision.ORDERS, f"Orders split from spec #3, each with its whole text:\nAsked again: A.\n\n{shown}", {"issue": 3, "shows_orders": True}),
                 (decision.LABEL_APPROVAL, f"#6: {words}", {"issue": 6}), (picking.DONE_BY_WHAT, "Please close #7, done by #6", {"title": words}),
                 (words, words, {}), (decision.CHANGE, words, {"issue": 5, "change": {"reason": words, "approved": f"# {words}\nBefore. {words}", "after": words,
