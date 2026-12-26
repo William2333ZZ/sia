@@ -143,7 +143,7 @@ class Counted:
         return None if self.full else 0
 
     def new_seat(self, agency: str, closed: dict) -> int | None:
-        return None if self.full else 0
+        return 0 if self.can_start(closed) else None
 
     def can_start(self, closed: dict) -> bool:
         """Whether a place can take new work (one no dispatch gate holds back)."""
@@ -153,7 +153,7 @@ class Counted:
             return True
         busy = {a["slot"] for a in self.k.runs.current(also=self.live) if "slot" in a
                 and (runs.is_running(a) or a["id"] in self.live)}
-        spent = {p for p, g in closed.items() if g.kind == "quota"}
+        spent = {p for p, g in closed.items() if g.kind in ("quota", "login")}
         return any(self.team.works(i, closed, spent) for i in self.team.free(busy))
 
     def has_own_seats(self, agency: str) -> bool:

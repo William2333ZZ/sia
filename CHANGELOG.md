@@ -27,13 +27,12 @@ On `master` since 0.2.0:
 - `sia start` asks at its end whether SIA shall keep running in the background. After a yes, an Order that you approve needs
   no further command.
 - `sia service start` starts SIA again after `sia stop`, also where the guard is installed. It answers once SIA works, or
-  says why it does not. SIA's page has a button for it. A login that you repaired counts at the next start. Before, SIA
-  could refuse for up to five minutes with what its last check had found.
+  says why it does not. SIA's page has a button for it.
 - Between `sia stop` and `sia service start` the later one counts, also while SIA still starts or stops. Before, SIA could
   forget a stop while it still checked its logins.
 - A seat that names two programs goes on with one while the other has used up its plan. Before, only a home with one seat
-  did that. When a used-up plan or failed Runs keep `sia serve --until-idle` from every Order, it now says so, and exits
-  with 3. When a login or the set-up does, it says what to do, and exits with 2.
+  did that. When a used-up plan, failed Runs or a login keep `sia serve --until-idle` from every Order, it now says so, and
+  exits with 3. When the set-up does, it says what to do, and exits with 2.
 - In a new home Cursor does the work, on macOS and Linux. `sia start` asks for the model it works with: a service's base
   URL, a model's name, an API key and two token limits. It asks the model for one word before it stores anything.
   `sia cursor-login` does that step alone. For Claude Code, use `sia start --agent claude-code` or
@@ -41,9 +40,12 @@ On `master` since 0.2.0:
 - `sia doctor` has Cursor and OpenCode answer one word in the sandbox, and tries each model that the config names. Its fix depends
   on what is at fault: the settings, the service, the day's limit or the program. It had only read Cursor's settings, and
   had called OpenCode not installed. Where Cursor works it now notes less than 6 GB of free space.
-- When a model service refuses your key, SIA starts no new work and says so once. For Cursor, `sia status` and `sia inbox`
-  name the command that takes a new key, `sia cursor-login`. SIA goes on by itself when the key works. Before, SIA started
-  the same Run of Cursor about once a second for as long as the key was refused, and said that nothing waited for you.
+- When the login of one of your programs stops working, SIA says so once, with the command that repairs it, and starts
+  nothing with that program. The same holds for a key that its model service refuses. Your other programs work on. SIA
+  looks again every five minutes, when it starts, and at once when you wrote a new key, and then goes on by itself, also
+  with the Runs that stopped. `sia status` and `sia inbox` name the program, the command and what was said last. Before,
+  one login that did not work held up every program and kept `sia serve` from starting, a login that you had repaired
+  could count only five minutes later, and with a refused key SIA started the same Run of Cursor about once a second.
 - `sia init` needs `--usd` only for a program that reports dollars.
 - Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA

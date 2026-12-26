@@ -6,7 +6,7 @@
 1. `next_step`: the checks before anything (stop switch, survivors, a duplicate Run, the time limit), then the answer
    the decision maker gave (handed back to the same session) or the orchestrator's next step: a Kernel operation, a
    call, or done;
-2. `gate_before_call`: the budget for the call, the Order check, the seat and the plan gate;
+2. `gate_before_call`: the budget for the call, the Order check, the seat, the plan gate and a login on record as broken;
 3. `calls.call_agent` runs the agent in the sandbox;
 4. `record_call`: what it cost the Run and what the orchestrator sees of it;
 5. `ending_after_call`: whether the call ended the segment.
@@ -160,7 +160,7 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
                                                            "wait for the plan usage to reset, keeping the workspace and the "
                                                            f"approval. {goes_on('at that time')}")
         return runs.Paused.limit_reached(f"{held.why} The Kernel stopped and kept the workspace. To carry on, {held.fix}, then run `sia resume`.")
-    return budget
+    return login_holds(k, station_of(a, nxt), a.get("programs", {}).get(role, ""), team) or budget
 
 
 def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, seconds: float, inst_dir) -> str:
@@ -236,6 +236,23 @@ def goes_on(when: str) -> str:
     return f"The running SIA carries on by itself {when}; if SIA is not running, use `sia resume`."
 
 
+def login_holds(k, station: str, program: str, team) -> runs.Paused | None:
+    """How a Run pauses instead of calling a program whose login does not work. One that is on record as that is looked at
+    first, so that a repaired login counts at once and no program is started in vain."""
+    if program not in login_check.broken(k) or program not in team.adapters or k.login_works(team.adapters[program]):
+        return None
+    return runs.Paused.stopped() if k.stop_requested() else _login_pause(k, station, program)
+
+
+def _login_pause(k, station: str, program: str) -> runs.Paused:
+    """A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused."""
+    return runs.Paused.for_login(program, (
+        f"The login of {supply.program(program).plain}, which works at the {station} station, has a problem: {login_check.said(k, program)}. "
+        "This work did not go wrong: the Kernel treated it as stopped and kept the workspace and the approval. "
+        f"{login_check.what_to_do(k, program)} "
+        f"{goes_on('once the login is fixed')}"))
+
+
 def supplier_pause(k, a: dict, station: str, program: str, result) -> runs.Paused:
     """How a Run pauses when something other than the work stopped the call (result.stop), never failing it. station: where
     it worked, as a person reads it."""
@@ -266,12 +283,7 @@ def supplier_pause(k, a: dict, station: str, program: str, result) -> runs.Pause
             f"Kernel stopped and kept the workspace and the approval. {gone.fix}. "
             f"{goes_on('once that is changed')} If the endpoint offers this model again, run `sia resume {a['number']}`.",
             dataclasses.asdict(gone))
-    # A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused.
-    return runs.Paused.for_login(
-        f"The login of {supply.program(program).plain}, which works at the {station} station, has a problem (it said: {brief(result.output, 160)}). "
-        "This work did not go wrong: the Kernel treated it as stopped and kept the workspace and the approval. "
-        f"{login_check.what_to_do(k, program)} "
-        f"{goes_on('once the login is fixed')}")
+    return _login_pause(k, station, program)
 
 
 def hold(k, a: dict, program: str, result) -> float | None:

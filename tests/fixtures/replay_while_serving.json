@@ -11,7 +11,8 @@
  "events": [
   ["", "item_locked", {"issue": 1, "version": 1}],
   ["", "item_approved", {"issue": 1}],
-  ["", "login_check_passed", {"programs": ["fake", "fake-codex"]}],
+  ["", "login_check_passed", {"programs": ["fake"]}],
+  ["", "login_check_passed", {"programs": ["fake-codex"]}],
   ["", "serve_started", {"parallel": 2}],
   ["", "dispatch_paused", {"program": "fake-codex", "gate": "quota"}],
   ["", "work_picked", {"issue": 1}],

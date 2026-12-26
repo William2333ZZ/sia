@@ -19,7 +19,7 @@ from datetime import datetime
 from functools import cached_property
 
 from kernel import (agents, candidate_checks, config, decision, desks, doing, gates, inbox, keeper, kernel_approval, kernel_gate, limits,
-                    login_check, order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, service, supply,
+                    order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, service, supply,
                     workflow_host)
 from kernel.records import attempt_text, brief
 
@@ -200,9 +200,9 @@ def _waiting(home: _Home) -> Iterator[Row]:
 
 def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row]:
     k = home.k
-    for name in sorted(login_check.broken(k).keys() & agents.GATEWAY_SETTINGS.keys()):  # only a person has another key
-        p = supply.program(name)
-        yield Row(f"sia {p.login}" if p.login else "sia doctor", f"The model service of {p.plain} refused the key, so no new work starts")
+    for name, gate in gates.logins(k).items():  # only a person can repair a login
+        login = supply.program(name).login
+        yield Row(f"sia {login}" if login else "sia doctor", _begins(gate.why))
     by_id = {a["id"]: a for a in home.attempts}
     for p in kernel_approval.pending(kernel_gate.state_dir(k)):
         yield Row("sia kernel-pending", f"Use this change to the Kernel? {about(by_id[p['run']]) if p['run'] in by_id else p['run']}")
@@ -337,7 +337,7 @@ def _lately(home: _Home) -> Iterator[Row]:
 # ---------------------------------------------------------------- what is held up
 
 def _trouble(home: _Home) -> Iterator[Row]:
-    for read in (_pause, _not_running, _guard, _held_programs, _login, _no_writes, _github, _damage, _tests, _not_dispatched, _settings,
+    for read in (_pause, _not_running, _guard, _held_programs, _no_writes, _github, _damage, _tests, _not_dispatched, _settings,
                  _held_orders, _behind):
         try:
             yield from (Row(r.name, _begins(r.words)) for r in read(home))
@@ -391,6 +391,8 @@ def _held_programs(home: _Home) -> Iterator[Row]:
     except limits.ConfigError:  # said above
         return
     for g in closed.values():
+        if g.kind == "login":  # it is above, with what waits for the person
+            continue
         # The Kernel's reason for this one repeats an agent's words, unmarked.
         why = "its last rounds proposed nothing that passes. `sia status --all` says why" if g.kind == "picking-empty" else g.why
         what = g.what or f"new work for {supply.program(g.program).plain}"
@@ -398,12 +400,6 @@ def _held_programs(home: _Home) -> Iterator[Row]:
             yield Row(BY_ITSELF, f"{supply.program(g.program).plain}'s plan is used up, or it is rate limited, until {_clock(g.until)}")
         else:
             yield Row(FIX_CONFIG if g.kind == "picking-config" else "sia unpause", f"SIA paused {what}: {why}. {g.recover}")
-
-
-def _login(home: _Home) -> Iterator[Row]:
-    for name in sorted(login_check.broken(home.k).keys() - agents.GATEWAY_SETTINGS.keys()):  # a refused key is above
-        p = supply.program(name)
-        yield Row(f"sia {p.login}" if p.login else "sia doctor", f"The login of {p.plain} does not work")
 
 
 def _no_writes(home: _Home) -> Iterator[Row]:

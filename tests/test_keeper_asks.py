@@ -410,7 +410,7 @@ class TheAnswer(Asked, test_picking.Case):
                 self.assertEqual(gates.exhausted_until(self.kernel()), {}, "one refusal does not pause the program's other work")
                 if name == "the key was refused":
                     self.assertEqual(self.round(), [], "it asked again with a key that the service refuses")
-                    login_check.gate(self.kernel(), types.SimpleNamespace(programs={"cursor"}), lambda k, program: "")
+                    login_check.forget(self.kernel(), ["cursor"])
         self.assertNotIn(f"#{n} ", self.sia_ok("inbox"))
         self.assertEqual(len(self.home.events("gateway_refused")), 1)
         self.assertIn(f"{len(none)} paused for plan usage, login or no answer", self.sia_ok("keeper", "report"))

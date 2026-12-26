@@ -277,10 +277,10 @@ class OnePlace(Case):
         agent = json.loads((self.home.kernel / "config.json").read_text())["agent"]
         self.config(agent={**agent, "behaviors": {**agent["behaviors"], "login_check": "fail"}})
         login = self.home.kernel / "state" / "login.json"
-        login.write_text(json.dumps({**json.loads(login.read_text()), "ok_at": 0}))  # an hour later: the check is due
+        login.write_text("{}")  # an hour later: the check is due
         out, err = proc.communicate(timeout=120)
-        self.assertEqual((proc.returncode, [a["status"] for a in self.home.attempts()]), (2, ["succeeded"]), out + err)
-        self.assertIn("a program cannot log in", out)
+        self.assertEqual((proc.returncode, [a["status"] for a in self.home.attempts()]), (3, ["succeeded"]), out + err)
+        self.assertIn("the login of fake Claude does not work", out)
         self.assertIn("claude-login", out)
         self.assertNotIn("No approved work is left", out)
 

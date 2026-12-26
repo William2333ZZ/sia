@@ -1,14 +1,15 @@
-"""Login check, and "stop dispatching new work while a login is broken" (protected Kernel; locked Order #22).
+"""Each program's login: what is on record about it, and the look at it (protected Kernel; locked Order #22).
 
-- Before a new Run is dispatched, check that every agent program it needs can log in: Claude Code makes one tiny call
-  in the sandbox, logged in the same way as an instance (cheapest model, one-character answer); Codex checks SIA's
-  own login with `codex login status`. After a pass, no check for CHECK_EVERY_SECONDS. The login of a program that works
-  through the Kernel's model gateway is a key, and only its model service can say whether it still takes it. So nothing is
-  asked before a call was refused; then the model is asked for one word (model_login.still_refused, which gate is given).
-- When a call fails on login or credentials (the call result's stop is agents.Login), that Run ends as stopped (it can
-  resume; the approval stays). The Kernel records "login broken", stops dispatching new work and tells the decision
-  maker what to do. It then checks again every RECHECK_SECONDS; once a check passes it dispatches again and resumes
-  the Runs that stopped on login.
+- A call that fails on login or credentials (the call result's stop is agents.Login) puts its program on record as one whose
+  login does not work. Its Run stops (it can resume; the approval stays), and a dispatch gate holds new work for that
+  program until the record goes (kernel/gates.py). The other programs work on.
+- A look says whether a program can log in. Claude Code makes one tiny call in the sandbox, logged in the same way as an
+  instance (cheapest model, one-character answer); Codex checks SIA's own login with `codex login status`. That is done
+  before new work, and after a pass not again for CHECK_EVERY_SECONDS. The login of a program that works through the
+  Kernel's model gateway is a key, and only its model service can say whether it still takes it. So nothing is asked before
+  a call was refused; then the model is asked for one word (model_login.key_works, which look is given).
+- A program on record is looked at every RECHECK_SECONDS, at once when SIA starts or its key was written, and by each Run
+  before that calls it. What a look finds is written down: the record says what is true now.
 - `sia mcode-login`, which the user runs once in a terminal: it runs the CLI's own login on SIA's data directory.
 """
 
@@ -23,8 +24,9 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, claude_login, filelock, launcher, supply
+from kernel import agents, claude_login, filelock, launcher, plan_usage, supply
 from kernel.limits import ConfigError
+from kernel.records import brief
 
 CHECK_EVERY_SECONDS = 3600
 RECHECK_SECONDS = 300
@@ -52,16 +54,34 @@ def _update(k, fn) -> dict:
 
 
 def broken(k) -> dict:
-    """{program: note}: the programs whose login is recorded as broken."""
+    """{program: note}: the programs whose login is on record as not working. A note has when that was found ("at") and the
+    words for it ("output"); "since" has the same of a later look that could not tell."""
     return _load(k).get("broken") or {}
 
 
 def mark_broken(k, program: str, a: dict, output: str) -> None:
-    def fn(st):
-        st.setdefault("broken", {})[program] = {"at": time.time(), "attempt": a["id"], "output": output[:300]}
-        st.pop("ok_at", None)
-    _update(k, fn)
+    note = {"at": time.time(), "attempt": a["id"], "output": output[:300]}
+    _update(k, lambda st: st.setdefault("broken", {}).update({program: note}))
     k.record.event("login_broken", a["id"], program=program, output=output[:300])
+
+
+def forget(k, programs) -> None:
+    """These programs can log in again, or no seat names them any more."""
+    def fn(st):
+        for name in programs:
+            for part in ("broken", "looked"):
+                st.get(part, {}).pop(name, None)
+    _update(k, fn)
+
+
+def said(k, program: str) -> str:
+    """What is on record about a login that does not work: what was said last, and when."""
+    def quoted(note: dict) -> str:
+        words = brief(note.get("output", ""), 300).replace('"', "'").rstrip(".")
+        return f'"{words}" ({plan_usage.when(note.get("at")).strip()})'
+    note = broken(k).get(program, {})
+    since = note.get("since")
+    return quoted(note) + (f". SIA looked again, and that could not tell: {quoted(since)}" if since else "")
 
 
 def what_to_do(k, program: str) -> str:
@@ -102,12 +122,15 @@ def check(k, program: str, root: Path | None = None) -> str:
         return _check_mcode(k)
     if missing := agents.not_installed(program):
         return f"{missing.why}. {missing.fix}"
-    return _check_claude(k, root) if program == "claude-code" else _check_codex(k)
-
-
-def _check_claude(k, root: Path | None = None) -> str:
-    """One tiny call in the sandbox, logged in the same way as an instance. Returns an empty string when it passes."""
+    if program == "codex":
+        return _check_codex(k)
     root = root or k.home / "run" / "login-check"
+    with filelock.hold(root.with_name(f"{root.name}.lock")):  # the dispatcher and a Run may look at the same time
+        return _check_claude(k, root)
+
+
+def _check_claude(k, root: Path) -> str:
+    """One tiny call in the sandbox, logged in the same way as an instance. Returns an empty string when it passes."""
     shutil.rmtree(root, ignore_errors=True)
     (root / "ws" / "impl").mkdir(parents=True)
     (root / "ws" / "review").mkdir()
@@ -189,13 +212,8 @@ def sign_in(k, command: str) -> tuple[int, str]:
     code, said = (_mcode_sign_in(k) if command == supply.program("mcode").login else
                   claude_login.run(k.kernel_dir, launcher.find("claude-code"), launcher.outside_env()))
     if code == 0:
-        look_again(k)
+        forget(k, [supply.LOGINS[command]])
     return code, said
-
-
-def look_again(k) -> None:
-    """A person may have repaired a login since the last check: the next one looks for itself, however short ago that was."""
-    _update(k, lambda st: st.pop("tried_at", None))
 
 
 def _mcode_sign_in(k) -> tuple[int, str]:
@@ -223,67 +241,61 @@ def _mcode_sign_in(k) -> tuple[int, str]:
     return 0, f"Signed in. For SIA, MiniMax Code uses the login in {settings.data_dir}."
 
 
-def _check(k, team, recorded: dict, still_refused) -> dict[str, str]:
-    """recorded: the programs whose login is on record as broken."""
-    problems = {}
-    for program in sorted(team.programs):
-        if program in REAL:
-            why = check(k, program)
-        elif program in agents.GATEWAY_SETTINGS:
-            why = still_refused(k, program) if program in recorded else ""
-        else:  # fake program: tests use behaviors.login_check in the Kernel config to fake a broken login
-            adapter = team.adapters[program]
-            why = "fake login failed" if (getattr(adapter, "behaviors", {}) or {}).get("login_check") == "fail" else ""
-        if why:
-            problems[program] = why
-    return problems
+# ---------------------------------------------------------------- look
+
+def due(k, team) -> list[str]:
+    """The programs of team whose login is looked at now."""
+    if gone := broken(k).keys() - team.programs:
+        forget(k, gone)  # no seat names them, so nothing would ever look at them again
+    st, now, out = _load(k), time.time(), []
+    for name, adapter in sorted(team.adapters.items()):
+        last = st.get("looked", {}).get(name, {})
+        since = now - last.get("at", 0)
+        if name in st.get("broken", {}):
+            if since >= RECHECK_SECONDS or last.get("files") != _files(k, adapter):
+                out.append(name)
+        elif name not in agents.GATEWAY_SETTINGS and since >= CHECK_EVERY_SECONDS:
+            out.append(name)
+    return out
 
 
-def gate(k, team, still_refused, force: bool = False) -> tuple[bool, str, bool]:
-    """Ask before a new Run is dispatched: may we dispatch? Returns (may dispatch, the plain reason when not, whether
-    this just recovered from "login broken"). still_refused(k, program): model_login.still_refused, which this file cannot
-    import."""
-    st = _load(k)
-    now = time.time()
-    was_broken = bool(st.get("broken"))
-    if not force and not was_broken and now - st.get("ok_at", 0) < CHECK_EVERY_SECONDS:
-        return True, "", False
-    if was_broken and not force and now - st.get("tried_at", 0) < RECHECK_SECONDS and not new_settings(k):
-        return False, _blocked_text(k, st["broken"]), False
-    problems = _check(k, team, st.get("broken") or {}, still_refused)
-    if problems:
-        def fn(s):
-            s["tried_at"] = now
-            for program, why in problems.items():
-                s.setdefault("broken", {}).setdefault(program, {"at": now, "attempt": None, "output": why})
-        st = _update(k, fn)
-        k.record.event("login_check_failed", None, problems=problems)
-        return False, _blocked_text(k, st["broken"]), False
-
-    def ok(s):
-        s.update(ok_at=now, broken={}, tried_at=now)
-    _update(k, ok)
-    k.record.event("login_check_passed", None, programs=sorted(team.programs & set(REAL)) or sorted(team.programs))
-    if was_broken:
-        k.record.event("login_restored", None)
-    return True, "", was_broken
+def look_again(k) -> None:
+    """A person may have repaired what is on record: it is due now, however short ago the last look was."""
+    _update(k, lambda st: [st.get("looked", {}).pop(name, None) for name in st.get("broken", {})])
 
 
-def new_settings(k) -> bool:
-    """Whether the Kernel config, which names the key, was written since the last check of a key that was refused."""
-    st = _load(k)
-    if not any(program in agents.GATEWAY_SETTINGS for program in st.get("broken") or {}):
+def _files(k, adapter) -> str:
+    """What changes when a person writes the key, or the Kernel config, which names it. "" for a login that is no key."""
+    if adapter.name not in agents.GATEWAY_SETTINGS:
+        return ""
+    return f"{filelock.stamp(k.config.real)} {filelock.stamp(Path(adapter.settings.key_file))}"
+
+
+def look(k, adapter: agents.Adapter, key_works) -> bool:
+    """Look whether a program can log in now, write down what was found, and say it. key_works(k, adapter):
+    model_login.key_works, which this file cannot import."""
+    name, at = adapter.name, time.time()
+    seen = {"at": at, "files": _files(k, adapter)}  # written first: a look that dies is not repeated at once
+    _update(k, lambda st: st.setdefault("looked", {}).update({name: seen}))
+    settled = True  # whether the login itself is what fails, not something in the way of it
+    if name in agents.GATEWAY_SETTINGS:
+        why, settled = key_works(k, adapter)
+    elif name in REAL:
+        why = check(k, name)
+    else:  # fake program: tests use behaviors.login_check in the Kernel config to fake a broken login
+        why = "fake login failed" if (getattr(adapter, "behaviors", {}) or {}).get("login_check") == "fail" else ""
+    if k.stop_requested():  # it may have cut the look short: what that found says nothing about the login
         return False
-    try:
-        return k.config.real.stat().st_mtime > st.get("tried_at", 0)
-    except OSError:
-        return False
+    note = {"at": at, "output": why[:300]}
 
-
-def _blocked_text(k, br: dict) -> str:
-    lines = ["SIA paused dispatching new work: a program cannot log in. Work in progress finishes as usual; "
-             "dispatch resumes on its own once the login is fixed."]
-    for program, info in sorted(br.items()):
-        lines.append(f"- {supply.program(program).plain}: {str(info.get('output', ''))[:200]}")
-        lines.append("  " + what_to_do(k, program).strip())
-    return "\n".join(lines)
+    def fn(st):
+        on_record = st.setdefault("broken", {})
+        if not why:
+            on_record.pop(name, None)
+        elif settled:
+            on_record[name] = note
+        elif name in on_record:
+            on_record[name]["since"] = note
+    _update(k, fn)
+    k.record.event("login_check_failed", None, problems={name: why}) if why else k.record.event("login_check_passed", None, programs=[name])
+    return not why

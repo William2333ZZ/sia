@@ -2,7 +2,7 @@
 
 - `doing`: the Runs that hold their Order, so an Order never gets a second unfinished Run;
 - `begin`: an Order becomes a new Run;
-- `in_line`: whether an approved Order waits for its Run;
+- `in_line`: whose approved Orders wait for their Run;
 - `nothing_to_do`: why the loop takes no Order any more.
 """
 
@@ -34,11 +34,11 @@ def begin(k, cfg, item: dict) -> dict | None:
     return a
 
 
-def in_line(k) -> bool:
-    """Whether an approved Order waits that no Run has taken. The approval of one that is done can still be there."""
+def in_line(k) -> set[str]:
+    """The Agencies with an approved Order that no Run has taken. The approval of one that is done can still be there."""
     taken = [a for a in k.runs.all() if runs.unfinished(a) or runs.is_succeeded(a)]
-    return any(rec.get("approved") and int(n) not in desks.on(desk, taken)
-               for desk in desks.every(k) for n, rec in desk.items.load().items())
+    return {(rec.get("lock") or {}).get("project") or desk.name for desk in desks.every(k)
+            for n, rec in desk.items.load().items() if rec.get("approved") and int(n) not in desks.on(desk, taken)}
 
 
 def nothing_to_do(k) -> str:

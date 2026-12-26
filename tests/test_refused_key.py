@@ -23,7 +23,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, doctor, gates, login_check, model_login, runs
+from kernel import agents, doctor, gates, kernel_checks, kernel_flow, login_check, model_login, parallel, runs
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
 from tests.model_service import KEY, MODEL
@@ -112,6 +112,7 @@ class Case(unittest.TestCase):
             if p.poll() is None:
                 self.sia("stop")
             self.assertNotIn("Traceback", p.communicate(timeout=60)[0])
+        self.addCleanup(p.kill)
         self.addCleanup(end)
         return p
 
@@ -257,8 +258,7 @@ class OneOfTwoPrograms(Case):
             self.assertIn("sia claude-login", page)
 
     def test_a_run_goes_on_when_its_own_program_can_log_in_again(self):
-        self.two_programs(login_check="fail", implementer={"login_error": True})
-        self.write(agent={**json.loads(self.config.read_text())["agent"], "behaviors": {"implementer": {"login_error": True}}})
+        self.two_programs(implementer={"login_error": True})
         self.orders("One", "Two")
         self.service.says = REFUSED
         self.serving()
@@ -354,6 +354,43 @@ class WhatIsAsked(Case):
         self.mark()
         self.assertEqual(login_check.due(self.k, self.team()), ["cursor"])
 
+    def test_again_after_five_minutes_and_at_once_when_the_key_or_the_config_was_written(self):
+        self.mark()
+        self.service.says = REFUSED
+        for write, due in ((lambda: None, []), (lambda: self.key.write_text("another-key-of-this-service\n"), ["cursor"]),
+                           (lambda: self.write(call_timeout_seconds=99), ["cursor"])):
+            self.look()
+            write()
+            self.assertEqual(login_check.due(self.k, self.team()), due)
+        self.look()
+        with mock.patch.object(time, "time", return_value=time.time() + 301):
+            self.assertEqual(login_check.due(self.k, self.team()), ["cursor"])
+
+    def test_a_question_that_a_stop_cut_short_says_nothing(self):
+        self.mark()
+        before = self.on_record()
+        self.service.says = SILENT
+        with mock.patch.object(Kernel, "stop_requested", return_value=True):
+            self.assertFalse(self.look())
+        self.assertEqual(self.on_record(), before)
+
+    def test_a_core_review_waits_for_the_login_of_the_program_that_does_it(self):
+        self.two_programs()
+        self.mark()
+        self.service.says = REFUSED
+        cfg, a = self.k.config.checked(), self.k.runs.create("One")
+        a.update(programs={"implementer": "fake", "reviewer": "fake"}, kernel_line={"fingerprint": "f" * 64})
+        with mock.patch.multiple(kernel_flow, _bound=mock.DEFAULT, _other_family=mock.Mock(return_value=("cursor", ""))), \
+                mock.patch.multiple(kernel_flow.kernel_approval, core_review_for=mock.Mock(return_value=None), core_reviews_today=lambda *a, **kw: 0):
+            out = kernel_flow._core_review(self.k, a, cfg, mock.Mock(per_day=9), REPO, REPO, "f" * 64, ["kernel/runs.py"],
+                                           kernel_checks.begin(a, "core_review"))
+        self.k.runs.end_segment(a, out.ending)
+        self.assertEqual((a["stop_kind"], self.starts()), ("login", []))
+        pool = mock.Mock(k=self.k, no_start="")
+        self.assertFalse(parallel.Pool.wait_is_over(pool, a), "its own programs can log in, the one that reviews cannot")
+        login_check.forget(self.k, ["cursor"])
+        self.assertTrue(parallel.Pool.wait_is_over(pool, a))
+
     def test_only_a_refusal_of_the_key_counts_as_one(self):
         for says, held, words in ((REFUSED, True, ["(HTTP 401)"]), ((403, "no"), True, ["refused the key (HTTP 403)"]),
                                   ((503, "in repair"), True, ["(HTTP 401)", "(HTTP 503)"]), (SILENT, True, ["(HTTP 401)", "in time"]),
@@ -386,11 +423,13 @@ class WhatIsAsked(Case):
                 self.write(agent={"slots": [{"implementer": "opencode", "reviewer": "opencode"}]}, opencode={**opencode, "api": api})
                 self.mark("opencode")
                 self.service.questions.clear()
-                self.service.says, program_asks.return_value = REFUSED, agents.Unready("refused")
-                self.assertFalse(self.look("opencode"))
+                for self.service.says, program_asks.return_value in ((REFUSED, agents.Unready("The model service refused the key (HTTP 401)")),
+                                                                     ((503, "no"), agents.Unready("it did not answer in time"))):
+                    self.assertFalse(self.look("opencode"))
+                self.assertIn("(HTTP 401)", gates.logins(self.k)["opencode"].why)
                 self.service.says = program_asks.return_value = None
                 self.assertTrue(self.look("opencode"))
-                self.assertEqual((self.said(), program_asks.call_count), (([401, 200], 0) if api == "chat" else ([], 2)))
+                self.assertEqual((self.said(), program_asks.call_count), (([401, 503, 200], 0) if api == "chat" else ([], 3)))
 
 
 if __name__ == "__main__":

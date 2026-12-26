@@ -618,11 +618,9 @@ class LoginAndStatus(Case):
         step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "cursor", result)
         team = agents.from_config({"adapter": "cursor", "cursor": {**GOOD, "key_file": str(self.key)}})
         with self.ready():
-            ok, why, restored = login_check.gate(self.k, team, lambda k, program: "HTTP 503", force=True)
-            self.assertEqual((ok, restored, sorted(login_check.broken(self.k))), (False, False, ["cursor"]))
-            self.assertIn("key_file", why)
-            self.assertNotIn("login_restored", self.k.record.seen)
-            self.assertEqual(login_check.gate(self.k, team, lambda k, program: "", force=True), (True, "", True))
+            for answer, works in ((("HTTP 503", False), False), (("", False), True)):
+                self.assertEqual((login_check.look(self.k, team.adapters["cursor"], lambda k, adapter: answer),
+                                  sorted(login_check.broken(self.k))), (works, [] if works else ["cursor"]))
         self.assertEqual(login_check.broken(self.k), {})
 
     def test_another_programs_login_stop_is_recorded_and_recovered_as_before(self):
