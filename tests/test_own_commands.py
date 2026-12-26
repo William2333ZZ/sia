@@ -104,10 +104,10 @@ class SeedEntry(OwnCommandsCase):
         self.assertEqual(self.command_events()[-1]["outcome"], "finished")
         self.assert_kernel_commands_still_work()
 
-    def test_before_any_version_exists_only_kernel_commands_are_there(self):
+    def test_where_no_home_is_nothing_runs_and_nothing_is_written(self):
         r = self.home.sia("hello")
-        self.assert_plain(r, 1, "There is no command \"hello\"", "SIA has no current version yet", "sia --help")
-        self.assertFalse((self.home.path / "kernel").exists(), "with no current version nothing should be written")
+        self.assert_plain(r, 2, f"There is no SIA home at {self.home.path}", "\"hello\" needs one", "sia --help")
+        self.assertFalse((self.home.path / "kernel").exists())
 
     def test_running_version_without_an_entry_is_explained_plainly(self):
         self.install(None)

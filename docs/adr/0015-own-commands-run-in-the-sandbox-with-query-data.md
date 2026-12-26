@@ -9,7 +9,8 @@ The other decisions in force are in [README.md](README.md).
 - A word that `kernel/cli.py` knows, or one that starts with `-`, is the Kernel's. Every other word goes to SIA.
   SIA cannot hide `sia stop` or any other Kernel command.
 - The entry is `sia/commands.py` of the current version. The Kernel copies that version's `sia/` into a
-  throwaway folder of the home and runs it as the module `sia.commands` with `python -I`.
+  throwaway folder of the home and runs it as the module `sia.commands` with `python -I`. Before its first Run a home has
+  no version. Then it is the `sia/` that the Kernel carries, which that Run stores as version 1.
 - It runs in the sandbox as `launcher.ORCHESTRATOR`: it reads its own copy and the read allowlist, and writes
   only its own state folder. No sandbox rule was added for it.
 - Standard output goes to the person, and the command's exit code is `sia`'s exit code. Standard error goes to

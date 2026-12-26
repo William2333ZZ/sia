@@ -32,6 +32,7 @@ class Help(unittest.TestCase):
         code, page = self.sia()
         self.assertEqual(code, runs.EXIT_OK)
         self.assertLessEqual(len(page.splitlines()), 40)
+        self.assertIn("the SIA home at ~/sia-home. For another one, write\n`sia --home <folder> <command>`, or name it in SIA_HOME", page)
         for first in ("sia demo", "sia start", "sia order add", "sia approve", "sia status", "sia inbox", "sia serve"):
             self.assertIn(f"  {first} ", page)
         self.assertNotIn("sia triage-note", page)
@@ -50,6 +51,7 @@ class Help(unittest.TestCase):
         page = self.sia("help", "--all")[1]
         for form in forms:
             self.assertEqual(page.count(f"\n  sia {form} "), 1, form)
+        self.assertEqual([line for line in page.splitlines() if len(line) > 80 and not line.startswith("Here `sia` is: ")], [])
 
     def test_sias_own_part_has_the_commands_that_the_page_names(self):
         own = (ROOT / "sia" / "commands.py").read_text()
@@ -62,6 +64,16 @@ class Help(unittest.TestCase):
             self.assertEqual((code, text), self.sia(*words, "--help"), words)
             self.assertEqual(code, runs.EXIT_OK)
             self.assertIn(f"usage: sia {' '.join(words)} ", text)
+        for words in (("help",), ("--all",), ("help", "--all")):
+            self.assertEqual(self.sia("help", *words), self.sia("help", *("--all",) * ("--all" in words)), words)
+        self.assertEqual(self.sia("help", "--all", "status"), self.sia("status", "--help"))
+
+    def test_help_for_a_command_of_sias_own_part_needs_no_home(self):
+        for name in cli.OWN:
+            code, text = self.sia("help", name)
+            self.assertEqual((code, text.splitlines()[0][:len(f"usage: sia {name} [")]), (runs.EXIT_OK, f"usage: sia {name} ["))
+            for same in ((name, "--help"), (name, "-h"), ("--home", "/no/home/there", name, "--help")):
+                self.assertEqual(self.sia(*same), (code, text), same)
 
     def test_an_unknown_word_gets_one_sentence(self):
         code, text = self.sia("help", "no-such-command")

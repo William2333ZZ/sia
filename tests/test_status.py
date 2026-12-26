@@ -76,6 +76,7 @@ class AsItHappens(ParallelCase):
             shown = parts(self.said("status"))
             self.assertEqual(shown[status.WAITS][0], "sia approve 1  Approve this Order? #1 “Add a flag”")
             self.assertEqual(shown[""], ["4 things wait for you, no Run is at work, no Order is in line."])
+            self.assertEqual(self.said("inbox").splitlines(), ["Waiting for you:", *("  " + line for line in shown[status.WAITS])])
         self.said("approve", "1", "2", "3")
         with self.subTest("in line"):
             shown = parts(self.said("status"))
@@ -89,6 +90,8 @@ class AsItHappens(ParallelCase):
                 'sia answer 1 "..."  Answer this question about Order #3 “Paint it”? “Which colour?”',
                 "sia approve 2       It failed. Try it again? #2 “Break it”",
                 "sia approve 4       Approve this Order? #4 “Later”"])
+            self.assertIn("\n\nThese wait for you too:\n  sia approve 2  It failed. Try it again? #2 “Break it”\n"
+                          "  sia approve 4  Approve this Order? #4 “Later”\n", self.said("inbox"))
         with self.subTest("what ended"):
             self.assertRegex(shown[status.ENDED][0] + shown[status.ENDED][1], r"#2  “Break it” +failed, \d min ago")
             self.assertRegex(shown[status.ENDED][0] + shown[status.ENDED][1], r"#1  “Add a flag” +done, \d min ago")
@@ -528,6 +531,9 @@ class HeldUp(MadeUp):
         shown = parts(self.shown())
         self.assertIn("1 Run is at work, it is not known what is in line", shown[""][0])
         self.assertTrue(shown[status.IN_LINE][0].startswith("Not known: "))
+        self.assertIn("  sia doctor  SIA cannot read its own records: ", self.k.inbox(beside=status.beside_the_inbox)[1])
+        self.config(decision_maker={})
+        self.assertEqual(self.k.inbox(beside=status.beside_the_inbox)[0], runs.EXIT_REFUSED)
 
     def test_a_damaged_inbox_still_shows_what_waits(self):
         self.ask(self.run_on(5, status="waiting"))

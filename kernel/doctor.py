@@ -29,7 +29,6 @@ MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/t
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
 ENTRY = launcher.KERNEL_CODE_DIR.parent / "bin" / "sia"
 INSTALL_GIT = "Install git: `xcode-select --install` on macOS, or your package manager's git."
-INIT_FORM = "Write it as: sia init <home> --minutes N [--agent NAME] [--usd N] [--proxy http://HOST:PORT], the home first."
 USUAL_HOME = "~/sia-home"  # where `sia start` makes a home when nobody names a place, and where a command that names none looks
 SHELL_PROXY = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
 
@@ -70,10 +69,10 @@ def no_home(at: Path | None = None) -> str:
 
 
 def elsewhere(home: Path) -> str:
-    """What to say below commands that name no home, when `sia` alone, typed here, would work on another home than this one."""
-    if (meant := home_meant()) and os.path.realpath(meant) == os.path.realpath(home):
+    """What to say with commands that name no home, when `sia` alone, typed here, would work on another home than this one."""
+    if not is_home(home) or os.path.realpath(home_meant() or os.devnull) == os.path.realpath(home):
         return ""
-    return f"This is about the SIA home at {home}. In the commands above, write `{sia(home)}` in place of `sia`."
+    return f"This is about the SIA home at {home}. For its commands, write `{sia(home)}` in place of `sia`."
 
 
 def sia(home: Path | None = None, *words: str) -> str:

@@ -4,6 +4,7 @@ test's own:
     python3 -m unittest tests.test_which_home
 """
 
+import json
 import os
 import subprocess
 import tempfile
@@ -13,6 +14,11 @@ from unittest import mock
 
 from kernel import doctor, runs, versions
 from tests.test_kernel_skeleton import SIA
+
+
+def how_to_write_them(home: str) -> str:
+    """What stands with an answer about a home that `sia` alone would not work on."""
+    return rf"This is about the SIA home at {home}\. For its commands, write `\S+ \S+bin/sia --home {home}` in place of `sia`\."
 
 
 class WhichHome(unittest.TestCase):
@@ -49,8 +55,8 @@ class WhichHome(unittest.TestCase):
         other, third = str(self.make("other")), str(self.make("third"))
         self.assertEqual(self.sia("lines", SIA_HOME=other)[1], "other\n")
         for named in (("--home", third), (f"--home={third}",)):
-            self.assertEqual(self.sia(*named, "lines", SIA_HOME=other)[1], "third\n")
-            self.assertEqual(self.sia(*named, "lines")[1], "third\n")
+            self.assertEqual(self.sia(*named, "lines", SIA_HOME=other)[1].splitlines()[0], "third")
+            self.assertEqual(self.sia(*named, "lines")[1].splitlines()[0], "third")
 
     def test_without_a_home_every_command_says_in_one_sentence_how_to_get_one(self):
         for argv in (("status",), ("serve",), ("lines",), ("open", "--no-browser"), ("order", "drop", "1", "--", "-h")):
@@ -70,20 +76,49 @@ class WhichHome(unittest.TestCase):
         self.make("sia-home")
         other = str(self.make("other"))
         for words in (("lines", "--home", other), ("lines", f"--home={other}")):
-            self.assertEqual(self.sia(*words), (runs.EXIT_OK, "other\n"))
+            code, out = self.sia(*words)
+            self.assertEqual((code, out.splitlines()[0]), (runs.EXIT_OK, "other"))
         self.assertIn(f"SIA home {other}\n", self.sia("doctor", "--no-login-check", "--home", other)[1])
 
-    def test_below_commands_for_another_home_stands_how_to_write_them(self):
-        """`sia unpause` in what SIA says about one home would end the pause of another one."""
+    def test_each_answer_about_another_home_ends_with_how_to_write_its_commands(self):
+        """`sia accept 1` in what SIA says about one home would accept what waits in another one."""
         self.make("sia-home")
         other = str(self.make("other"))
-        self.sia("--home", other, "pause")
-        code, out = self.sia("--home", other, "status")
-        self.assertIn("  sia unpause  ", out)
-        self.assertRegex(out, rf"\n\nThis is about the SIA home at {other}\. In the commands above, write `\S+ \S+bin/sia --home "
-                              rf"{other}` in place of `sia`\.\n\Z")
-        for argv, env in ((("--home", other, "status"), {"SIA_HOME": other}), (("status",), {})):
-            self.assertNotIn("in place of", self.sia(*argv, **env)[1])
+        for says, *words in (("Nothing is going on", "status"), ("Nothing is waiting", "inbox"), ("no item 1 waits", "accept", "1"),
+                             ("other\n", "lines"), ("usage: sia order drop", "order", "drop", "--", "--home")):
+            with self.subTest(words):
+                out = self.sia("--home", other, *words)[1]
+                self.assertIn(says, out)
+                (self.assertNotRegex if says.startswith("usage") else self.assertRegex)(out, rf"\n\n{how_to_write_them(other)}\n\Z")
+        for argv, env in ((("--home", other, "status"), {"SIA_HOME": other}), (("status",), {}), (("--home", other, "inbox", "--json"), {}),
+                          (("--home", str(self.person / "no home"), "status"), {})):
+            self.assertNotIn("in place of", self.sia(*argv, **env)[1], argv)
+
+    def test_a_kernel_that_is_too_old_to_say_it_gets_it_said_above_its_answer(self):
+        """As after an update, while the home still works with the Kernel that it had."""
+        self.make("sia-home")
+        other = self.make("other")
+        old = other / "kernel" / "kernels" / "old"
+        for file, text in (("bin/sia", "print('Write `sia unpause`.')\n"), ("kernel/supervisor.py", ""), ("kernel/doctor.py", "")):
+            (old / file).parent.mkdir(parents=True, exist_ok=True)
+            (old / file).write_text(text)
+        (old.parent / "current.json").write_text(json.dumps({"current": old.name}))
+        self.assertRegex(self.sia("--home", str(other), "status")[1], rf"\A{how_to_write_them(str(other))}\n\nWrite `sia unpause`\.\n\Z")
+        self.assertEqual(self.sia("--home", str(other), "inbox", "--json")[1], "Write `sia unpause`.\n")
+        (old / "kernel" / "doctor.py").write_text("def elsewhere(home):\n")
+        self.assertEqual(self.sia("--home", str(other), "status")[1], "Write `sia unpause`.\n")
+
+    def test_a_home_that_never_ran_has_the_lines_and_versions_of_a_new_one(self):
+        doctor.make_home(self.usual, 5, 60, None)
+        self.assertIn("Implement → Review", self.sia("lines")[1])
+        self.assertEqual(self.sia("versions"), (runs.EXIT_OK, "SIA has no versions yet.\n"))
+        self.assertIsNone(versions.VersionStore(self.usual / "kernel").current())
+
+    def test_the_place_of_a_new_home_may_be_named_as_every_other_home_is(self):
+        for n, words in enumerate((("--home", "{}", "init"), ("init", "--home", "{}"), ("init", "{}"))):
+            home = self.person / str(n)
+            code, out = self.sia(*(word.format(home) for word in words), "--minutes", "60")
+            self.assertEqual((code, doctor.is_home(home)), (runs.EXIT_OK, True), out)
 
     def test_help_and_the_version_need_no_home(self):
         for argv, says in (((), "SIA is "), (("status", "--help"), "usage: sia status "), (("--version",), "SIA ")):

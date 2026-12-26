@@ -2,7 +2,8 @@
 ADR-0015; Order #32).
 
 When the word in `sia <word> ...` is not one of the Kernel's own commands, the Kernel:
-1. copies the current version's sia/ into a one-off workspace (<SIA home>/commands/<number>/, deleted after use);
+1. copies the current version's sia/ into a one-off workspace (<SIA home>/commands/<number>/, deleted after use). Before
+   its first Run a home has no version, and then it is this Kernel's seed, which that Run stores as version 1;
 2. gets data through the read-only query interface (kernel/query.py) and writes it with the command-line arguments as
 JSON to standard input;
 3. runs the fixed entry sia/commands.py as the Workflow's sandbox identity (launcher.ORCHESTRATOR: it can read this
@@ -30,7 +31,7 @@ from pathlib import Path
 
 from kernel import config, launcher, limits, ownership, query, versions
 from kernel.records import Record
-from kernel.runs import EXIT_FAILED
+from kernel.runs import EXIT_FAILED, EXIT_REFUSED
 
 PROTOCOL = 1
 ENTRY = "sia/commands.py"
@@ -92,13 +93,13 @@ def run(home: Path, argv: list[str], kernel_commands) -> tuple[int, str]:
     """Run SIA's own command argv in the sandbox. Return (exit code, the output for the user)."""
     home = Path(os.path.realpath(home))
     name = argv[0]
-    store = versions.VersionStore(home / "kernel")
+    store, settings = versions.VersionStore(home / "kernel"), config.Config(home / "kernel")
     number = store.current()
-    if number is None:
-        return EXIT_FAILED, (f"There is no command \"{name}\". SIA has no current version yet (the Kernel stores the seed version"
-                             " at the first `sia run`), so there are only the Kernel's own commands. See `sia --help`.\n")
+    if number is None and not settings.file.is_file():
+        return EXIT_REFUSED, f"There is no SIA home at {home}, and \"{name}\" needs one. See `sia --help`.\n"
+    tree = ownership.KERNEL_SOURCE if number is None else store.tree(number)
     record = Record(home / "kernel")
-    if not (store.tree(number) / ENTRY).is_file():
+    if not (tree / ENTRY).is_file():
         record.event("own_command", None, command=name, version=number, outcome="no_entry")
         return EXIT_FAILED, (f"There is no command \"{name}\": the running version {number} has no command entry {ENTRY}, "
                              "so SIA has no commands of its own now. For the Kernel's own commands see `sia --help`.\n")
@@ -111,9 +112,8 @@ def run(home: Path, argv: list[str], kernel_commands) -> tuple[int, str]:
     site = home / "commands" / f"{os.getpid()}-{secrets.token_hex(4)}"
     try:
         code_root = site / "code"
-        shutil.copytree(store.tree(number) / "sia", code_root / "sia",
-                        ignore=shutil.ignore_patterns(*ownership.NOISE))
-        config.Config(home / "kernel").read_machine()  # the sandbox's way out, as for every instance
+        shutil.copytree(tree / "sia", code_root / "sia", ignore=shutil.ignore_patterns(*ownership.NOISE))
+        settings.read_machine()  # the sandbox's way out, as for every instance
         inst = launcher.Instance(launcher.ORCHESTRATOR, code_root, site / "state",
                                  keychain=config.reads_keychain(home / "kernel"))
         launcher.prepare_state(inst, (home / "kernel",))
