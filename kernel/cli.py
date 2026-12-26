@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, publish, tidy, version_flow
-from kernel import console, demo, doctor, model_login, runs, service, sia_switch, start, status, supply
+from kernel import changes, console, demo, doctor, model_login, runs, service, sia_switch, start, status, supply
 from kernel.supervisor import Kernel
 
 
@@ -76,7 +76,7 @@ GUIDE = {
               ("init <home>", *supply.LOGINS)),
     "Give it work": (("order add", "approve <N>", "order drop <N>"),
                      ("order hold <N>", "order back <N>", "order first <N>", "order list", "run \"<request>\"", "project", "line")),
-    "See and answer": (("status", "inbox", "lines"),
+    "See and answer": (("status", "inbox", "changes <N>", "lines"),
                        ("answer <item> \"<answer>\"", "accept <item>", "reject <item> \"<why>\"", "overrule <N>", "triage",
                         "triage-note", "keeper")),
     "Keep it running": (("serve", "service install", "pause", "rollback <version>", "doctor"),
@@ -157,6 +157,9 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     st.add_argument("which", nargs="?", help="only this Order (12, my-app#3) or this Run (a-0012)")
     st.add_argument("--all", action="store_true", help="the whole record: every Run, the queue, the programs and plan usage")
     st.add_argument("--json", action="store_true", help="for a program: what goes on at the stations now")
+    ch = command("changes", "What a finished Order changed, line by line")
+    ch.add_argument("which", help="an Order (12, my-app#3) or a Run (a-0012)")
+    ch.add_argument("--json", action="store_true", help="the same for a program")
     command("serve", "Do the approved work, until `sia stop`").add_argument(
         "--until-idle", action="store_true", help="stop when nothing is left to do or in progress")
     # Several Runs may be stopped at once: give the Run number. resume with no number resumes every Run that can resume.
@@ -403,6 +406,8 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.reply(args.number, args.cmd, args.text)
     elif args.cmd == "inbox":
         code, report = kernel.inbox(args.json, _columns(), status.beside_the_inbox)
+    elif args.cmd == "changes":
+        code, report = changes.command(kernel, args.which, args.json)
     elif args.cmd == "status" and args.which:
         code, report = status.one(kernel, args.which)
     elif args.cmd == "status" and args.json:

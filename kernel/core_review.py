@@ -725,6 +725,16 @@ CHECKLIST = {
                  "Is it still quick with an output of tens of megabytes?"),
         "tests": ("tests.test_doing", "tests.test_status"),
     },
+    "kernel/changes.py": {
+        "prevents": "What a person is shown as a finished change is what the Kernel delivered, all of it or with a word of what is "
+                    "left out, and nothing that an agent wrote in it acts on their terminal or makes git start a program.",
+        "asks": ("Does it still read only what the Kernel keeps (the version store, its own copy of a project), and never a Run's "
+                 "working copy?",
+                 "Can a .gitattributes, a file's name or a file's text still hide a file or a line, or have git start a program?",
+                 "Is every character that nobody can see, or that a terminal obeys, written out: in names, in lines and in --json?",
+                 "Are the counts those of the whole change, and is each cut and each file left out said?"),
+        "tests": ("tests.test_changes",),
+    },
     "kernel/records.py": {
         "prevents": "The delivery record and events are append-only and recorded truly; the Line gate and dispatch gates read from them.",
         "asks": ("Could events be changed, deleted or recorded too few?",

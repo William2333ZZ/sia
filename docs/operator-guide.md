@@ -107,6 +107,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
 | `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now, for a program |
+| `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
 | `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The local queue |
@@ -257,6 +258,44 @@ More: `sia status <Order or Run>` tells about one, `sia status --all` about ever
 - An Order that failed waits for you until you approve it again, hold it, drop it or close its issue.
 - It does not ask GitHub. Of the issues there it knows those that failed. One without a yes for another reason is not in it, while one
   of the local queue is. A failed one that you close on GitHub goes when SIA looks there again.
+
+### What a finished Order changed
+
+`sia changes` takes an Order or a Run, as `sia status` does:
+
+```
+#12 “Fix the parser”: 3 files changed, 41 lines added and 7 removed, in Run 34.
+
+  new      src/parse.py  +38
+  changed  src/app.py    +3 -5
+  deleted  src/old.py    -2
+
+=== src/parse.py ===
+@@ -0,0 +1,38 @@
++import re
+...
+```
+
+- Of an Order it shows the Run that delivered it, else the one whose finished change waits for you to merge it.
+- It reads the change from the Kernel's own storage: the versions of SIA's own part, and SIA's copy of a project. It needs no
+  GitHub and no workspace. A change to SIA's Kernel is on GitHub, so it gives the address of the pull request.
+- It tells about at most 100 files. Of one file it shows the first 500 lines or 30,000 characters of the diff, and 300,000
+  characters of all files together. It says where it cuts. The counts are always those of the whole change.
+- Characters that you cannot see, or that would act on your terminal, are written out, such as `\x1b` or `\u202e`.
+- When there is nothing to show, it says why.
+
+`sia changes 12 --json` gives the same to a program:
+
+```json
+{"run": "a-0034", "order": "#12", "more": 0, "files": [
+  {"path": "src/app.py", "how": "changed", "plus": 3, "minus": 5, "diff": "@@ -1,9 +1,7 @@\n import re\n...", "cut": false}]}
+```
+
+- `how` is `new`, `changed` or `deleted`. `plus`, `minus` and `diff` are null for a file that is not text.
+- `diff` starts at its first `@@`. When a file became a program or a link, or is no longer one, a line such as `new mode 100755`
+  stands before that. `cut` is true when the diff goes on. `more` counts the files that are left out.
+- `why` is there only when there is nothing to show, and says why. `files` is empty then. `run` and `order` are null when no Run
+  worked on it, and `order` also when the Run has no Order.
 
 ### Repair a damaged record
 

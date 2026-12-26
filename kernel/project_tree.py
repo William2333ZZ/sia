@@ -627,6 +627,17 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
         return git(repo, "write-tree", index=index).strip()
 
 
+def put(repo: Path, root: Path, paths: list[str]) -> str:
+    """Store these plain files of the directory root, which is the Kernel's own, as they are in a tree of repo; return its id.
+    A name that git does not take, such as .GIT, is a ConfigError: with --index-info git would leave that file out without a word."""
+    shas = _hash_files(repo, root, paths)
+    rows = [f"{'100755' if os.lstat(root / x).st_mode & 0o111 else '100644'},{shas[x]},{x}" for x in paths]
+    with tempfile.TemporaryDirectory(prefix="sia-tree-") as tmp:
+        index = Path(tmp) / "index"
+        git(repo, "update-index", "--add", *(x for row in rows for x in ("--cacheinfo", row)), index=index)
+        return git(repo, "write-tree", index=index).strip()
+
+
 def candidate_tree(k, a: dict, src: Path) -> str:
     """The tree stored from src (the work copy, or a copy the Kernel holds) as this Run's candidate."""
     repo = mirror(k, project(a))
