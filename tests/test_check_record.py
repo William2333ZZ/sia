@@ -190,7 +190,8 @@ class WithoutTheProcesses(unittest.TestCase):
         self.assertEqual(self.checked({self.A: {"status": "ok"}}, cand=cand), "")
         self.assertRegex(shown(self.a)["new_tests"], r"^not run: .*another system.*: tests/added/test_zz_there\.py$")
         (cand / "tests" / "added" / "test_zz.py").write_text(ADDED)
-        self.assertEqual(self.checked({self.A: {"status": "ok"}, one: {"status": "ok"}}, cand=cand), "")
+        with mock.patch.object(kernel_box, "SANDBOX_EXEC", sys.executable):  # it is not started, only looked for
+            self.assertEqual(self.checked({self.A: {"status": "ok"}, one: {"status": "ok"}}, cand=cand), "")
         self.assertRegex(shown(self.a)["new_tests"], rf"^incomplete \({TIMES}\): 1 test passed.*another system.*: tests/added/test_zz_there\.py$")
 
     def test_half_a_character_in_a_name_or_a_reason_can_be_saved(self):

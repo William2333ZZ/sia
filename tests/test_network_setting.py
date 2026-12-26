@@ -78,6 +78,7 @@ class TheSetting(Case):
         self.assertEqual(found, [], "the owner's proxy port is nobody else's")
 
 
+@mock.patch.object(launcher, "SYSTEM", "darwin")  # the profile and the environment of the macOS sandbox
 class Instances(Case):
     def test_a_proxy_on_this_machine_opens_its_port_and_is_in_the_environment(self):
         self.use(HERE)
@@ -167,18 +168,25 @@ class TheKernelsOwnPrograms(Case):
 
 
 class Homes(Case):
-    def home(self, programs, network=launcher.UNSAID) -> Path:
+    def home(self, programs, network=launcher.UNSAID, **more) -> Path:
         home = self.d / "home"
         (home / "kernel").mkdir(parents=True, exist_ok=True)
         raw = {"limits": {"per_attempt_usd": 5, "per_attempt_minutes": 60},
                "agent": {"slots": [{"implementer": p, "reviewer": p} for p in programs]},
-               **({} if network is launcher.UNSAID else {"network": network})}
+               **({} if network is launcher.UNSAID else {"network": network}), **more}
         (home / "kernel" / "config.json").write_text(json.dumps(raw))
         return home
 
     def test_a_home_with_a_real_program_must_say_and_one_of_test_programs_need_not(self):
-        k = Kernel(self.home(["claude-code"]))
-        with self.assertRaises(limits.ConfigError) as e:
+        claude = self.d / "claude"
+        claude.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(60))  # a Mach-O header: SIA only looks at the file here
+        claude.chmod(0o755)
+        k = Kernel(self.home(["claude-code"], tools={"claude-code": str(claude)}))
+        self.addCleanup(launcher.use_tools, dict(launcher._tools))
+        # As on a Mac, where this temporary folder is hidden from the sandbox: on Linux it says first that Claude Code is an
+        # experiment there.
+        with mock.patch.multiple(launcher, SYSTEM="darwin", READ_DENY_ROOTS=(*launcher.READ_DENY_ROOTS, str(self.d))), \
+                self.assertRaises(limits.ConfigError) as e:
             k.config.startable(k)
         self.assertIn('Add "network": {"proxy": "http://HOST:PORT"}', str(e.exception))
         k = Kernel(self.home(["fake"]))
@@ -199,7 +207,7 @@ class Homes(Case):
                 mock.patch("builtins.print") as said:
             self.assertEqual(cli.main(["--home", str(home), "claude-login"]), 2)
             self.assertEqual(got, [])
-            self.assertIn("does not say how this machine reaches the internet", said.call_args[0][0])
+            self.assertIn("does not say how this machine reaches the internet", "".join(call.args[0] for call in said.call_args_list))
             self.home(["fake"], DIRECT)
             self.assertEqual(cli.main(["--home", str(home), "claude-login"]), 0)
         self.assertEqual(got, [{"PATH": "/usr/bin:/bin", "NO_PROXY": "localhost"}])

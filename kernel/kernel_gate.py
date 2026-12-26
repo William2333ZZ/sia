@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from kernel import filelock, kernel_approval, kernel_line, publish
+from kernel import filelock, kernel_approval, kernel_line, launcher, publish
 
 
 @dataclass(frozen=True)
@@ -64,8 +64,15 @@ SCOPE_ALL_CHECKS = ('kernel_line.approver "checks" cannot go with kernel_line.sc
 _MINIMUM = {"max_waiting": 1, "per_day": 1, "checks_timeout_seconds": 10, "tests_start_within_seconds": 10}
 
 
+def not_here() -> str:
+    """Why SIA cannot change its own Kernel on this computer, whatever the config says; "" where it can."""
+    return "" if launcher.SYSTEM == "darwin" else (
+        "SIA can change its own Kernel on a Mac only, because the sandbox that checks a finished change comes with macOS")
+
+
 def settings(raw: dict) -> tuple[Settings, str]:
-    """kernel_line in the Kernel config. If it is wrong, treat it as off and return how to fix it (plain words)."""
+    """kernel_line in the Kernel config. If it is wrong, or on where it cannot work, treat it as off and return how to fix it
+    (plain words)."""
     spec = raw.get("kernel_line") if isinstance(raw, dict) else None
     off = Settings()
     if spec is None:
@@ -99,9 +106,12 @@ def settings(raw: dict) -> tuple[Settings, str]:
     if not isinstance(names, list) or not all(isinstance(n, str) and n.startswith("tests.") for n in names):
         return off, "kernel_line.suite_names in the Kernel config must be a group of names that start with tests.; the Kernel Line is off for now."
     try:
-        return Settings(**{**spec, "approver": mode, "suite_names": tuple(names)}), ""
+        st = Settings(**{**spec, "approver": mode, "suite_names": tuple(names)})
     except ValueError as e:
         return off, f"{e}; the Kernel Line is off for now."
+    if st.enabled and (why := not_here()):
+        return replace(st, enabled=False), f"kernel_line.enabled in the Kernel config must be false on this computer. {why}."
+    return st, ""
 
 
 def status_line(k) -> str:

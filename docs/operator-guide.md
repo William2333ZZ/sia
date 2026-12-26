@@ -1,8 +1,10 @@
 # Operator guide
 
-How to run SIA day to day once [the README](../README.md) got you to a first Run. Every command below is
-`sia --home <home> <command>`, or `sia <command>` with `SIA_HOME` set. In a clone that is not installed, `bin/sia` stands
-for `sia`. Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
+How to run SIA day to day once [the README](../README.md) got you to a first Run. Every command below is `sia <command>`,
+and works on the home at `~/sia-home`. For a home elsewhere, set `SIA_HOME`, or add `--home <home>` to the command. Below,
+`$SIA_HOME` stands for the home's folder. In a clone that is not installed, `bin/sia` stands for `sia`. `sia` alone shows the
+commands for every day, `sia help --all` shows each one, and `sia help <command>` says more about one. Exit codes: 0 done,
+1 failed, 2 refused, 3 stopped partway.
 
 ## Words
 
@@ -102,9 +104,10 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 |---|---|
 | `start [--agent claude-code] [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
-| `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer. With no home named it shows `~/sia-home` |
+| `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
-| `status <Order or Run>`, `status --all` | One Order (`12`, `my-app#3`) or one Run (`a-0012`); the whole record: every Run, the queue, programs, projects and plan usage |
+| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now, for a program |
+| `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
 | `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The local queue |
@@ -113,6 +116,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `serve [--until-idle]` | Work approved Orders and wait for more, until `stop`; with `--until-idle`, stop when nothing is left to do |
 | `run "<request>"` | One Run on SIA itself, without an Order |
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
+| `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
 | `project onboard`, `add`, `list`, `queue`, `goal`, `line`, `folder` | Register and configure projects |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
@@ -215,7 +219,7 @@ Waits for you
   sia resume 4        Run 4 reached its limit, so raise the limit first: #8 “Speed up the search”
 
 At work
-  #14  “Add a --json flag”  Run 6, at Review, 12 min
+  #14  “Add a --json flag”  Run 6, at Review, 12 min, now runs a command, for 4 min
 
 In line (3 of 4)
   #17  “Write the reasons into the summary”  you put it first
@@ -236,6 +240,45 @@ More: `sia status <Order or Run>` tells about one, `sia status --all` about ever
 - An Order that failed waits for you until you approve it again, hold it, drop it or close its issue.
 - It does not ask GitHub. Of the issues there it knows those that failed. One without a yes for another reason is not in it, while one
   of the local queue is. A failed one that you close on GitHub goes when SIA looks there again.
+
+### What a finished Order changed
+
+`sia changes` takes an Order or a Run, as `sia status` does:
+
+```
+#12 “Fix the parser”: 3 files changed, 41 lines added and 7 removed, in Run 34.
+
+  new      src/parse.py  +38
+  changed  src/app.py    +3 -5
+  deleted  src/old.py    -2
+
+=== src/parse.py ===
+@@ -0,0 +1,38 @@
++import re
+...
+```
+
+- Of an Order it shows the Run that delivered it, else the one whose finished change waits for you to merge it.
+- It reads the change from the Kernel's own storage: the versions of SIA's own part, and SIA's copy of a project. It needs no
+  GitHub and no workspace. A change to SIA's Kernel is on GitHub, so it gives the address of the pull request.
+- It tells about at most 100 files. Of one file it shows the first 500 lines or 30,000 characters of the diff, and 300,000
+  characters of all files together. It says where it cuts. The counts are always those of the whole change.
+- Characters that you cannot see, or that would act on your terminal, are written out, such as `\x1b` or `\u202e`.
+- When there is nothing to show, it says why.
+
+`sia changes 12 --json` gives the same to a program:
+
+```json
+{"run": "a-0034", "order": "#12", "more": 0, "files": [
+  {"path": "src/app.py", "how": "changed", "plus": 3, "minus": 5, "diff": "@@ -1,9 +1,7 @@\n import re\n...", "cut": false}]}
+```
+
+- `how` is `new`, `changed` or `deleted`. `plus` and `minus` are null for a file that is not text.
+- `diff` starts at its first `@@`. When a file became a program or a link, or is no longer one, a line such as `new mode 100755`
+  stands before that, also for a file that is not text. For any other such file `diff` is null. `cut` is true when the diff goes on.
+  `more` counts the files that are left out.
+- `why` is there only when there is nothing to show, and says why. `files` is empty then. `run` and `order` are null when no Run
+  worked on it, and `order` also when the Run has no Order.
 
 ### Repair a damaged record
 
@@ -299,15 +342,33 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
 
   ```bash
-  python3 ~/.local/share/sia/guard install --home "$SIA_HOME"
-  python3 "$SIA_HOME/kernel/guard" launchd --home "$SIA_HOME"
+  python3 ~/.local/share/sia/guard install --home ~/sia-home
+  python3 ~/sia-home/kernel/guard launchd --home ~/sia-home
   ```
 
   In a clone that is not installed, the first path is the clone's own `guard` folder. The second command only prints a
   launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load it with `launchctl`. On Linux, `systemd` in
   place of `launchd` prints a user service and timer.
-- To stop everything at once, run `sia stop`. With the guard installed, `python3 "$SIA_HOME/kernel/guard" stop
-  --home "$SIA_HOME"` ends every process of the home without any Kernel code.
+- To stop everything at once, run `sia stop`. With the guard installed, `python3 ~/sia-home/kernel/guard stop
+  --home ~/sia-home` ends every process of the home without any Kernel code.
+
+### Tidy
+
+Each Run keeps its copies of the project. After a few hundred Runs they take gigabytes. `sia tidy` deletes those of Runs that
+succeeded and ended more than 14 days ago, or another number of days with `--days N`. For each such Run it deletes:
+
+- `work/<Run>` and `work/<Run>-<something>`, its copies of the project. `work/<Run>-before-<time>` stays, because
+  nobody can tell what is in it;
+- `run/<Run>`, the homes of its programs with their conversations;
+- `kernel/state/baselines/<Run>` and `kernel/state/baselines/<Run>-<something>`, what a check compares with.
+
+It says how many of these Runs still have copies and how much space they take, names the ten largest, and asks once. `--yes`
+deletes without asking. Ctrl+C ends it at any moment, and the next `sia tidy` deletes the rest.
+
+Everything else stays. That is the record and the logs, so `sia status`, the page and the keeper still know what was done; the
+copies of Runs that failed or were given up; and any folder that has no record, or is a link. A folder that cannot be deleted is
+named at the end with the reason. The command exits with 1 then, with 2 when there was no terminal to ask in, and with 3 when
+you stopped it.
 
 ## Where things are
 
@@ -345,7 +406,7 @@ the modules it names.
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
-| `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel |
+| `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it |
 
 ## Let SIA pick its own work
@@ -568,11 +629,15 @@ Not set up, and each needs the maintainer's own account or decision: a package o
 
 ## Linux
 
-Linux is experimental. On one real machine (Ubuntu 22.04, x86_64, bubblewrap 0.6.1) the tests of the Linux sandbox pass,
-and Cursor works in it: it reads the pstack guide, edits files, reaches nothing but the Kernel's model gateway, leaves no
+Linux is experimental. On one real machine (Ubuntu 22.04, x86_64, bubblewrap 0.6.1, git 2.34) the whole test suite passes,
+and Cursor works in the sandbox: it reads the pstack guide, edits files, reaches nothing but the Kernel's model gateway, leaves no
 process and goes on with its session (`tests/test_live_cursor.py`). There a new home went from `sia start` to a merged
 first Order with the real program and a scripted model, and `tests/clean_home.py`, which follows the README on a clean
 home, passed. The whole matrix, `docs/linux/vm-test.sh`, has not run yet.
+
+`bin/test` leaves out there what needs a Mac, and says why at each test: the sandbox and the keychain of macOS, SIA's changes
+to its own Kernel, and a home of the very first Kernel. As on a Mac, tests with a real model or a real GitHub run only when
+you ask for them.
 
 - Install bubblewrap (`sudo apt-get install bubblewrap`). `sia doctor` checks that the sandbox starts and
   prints the fix when it does not, such as an AppArmor profile on Ubuntu 24.04. Containers are not supported.
@@ -585,6 +650,9 @@ home, passed. The whole matrix, `docs/linux/vm-test.sh`, has not run yet.
 - Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and
   `kernel.yama.ptrace_scope` set to 1 or more. It reaches only `api.anthropic.com` through the Kernel's relay.
 - Codex and MiniMax Code do not run on Linux.
+- SIA cannot change its own Kernel on Linux, because the sandbox that checks a finished change comes with macOS. Leave
+  `kernel_line` off. An Order for such a change is refused before any work is done, and `sia status` says why when
+  `kernel_line` is on.
 - `sia service install` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
   after you log out.
 

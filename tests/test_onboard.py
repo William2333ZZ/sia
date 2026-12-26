@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from kernel import publish, start
+from kernel import project_tree, publish, start
 from kernel.supervisor import Kernel
 from tests.linux_pretend import pretend_linux
 from tests.test_line_package import Case as LineCase
@@ -502,7 +502,7 @@ class LocalQueue(Case):
         copy, before = self.home.kernel / "state/projects/front/local.git", self.on_disk(folder)
         commands = [shlex.split(x) for x in re.findall("^    git (.+)$", self.onboard(str(folder)), re.M)]
         self.assertEqual(self.on_disk(folder), before)
-        self.assertEqual([x[2] for x in commands], does)
+        self.assertEqual([next(w for w in x if w in ("fetch", "pull", "push")) for x in commands], does)
         for command in commands:
             git(self.home.path, *command)
         self.assertEqual(git(copy, "rev-parse", "main"), git(folder, "rev-parse", "HEAD"))
@@ -755,9 +755,17 @@ class LocalQueue(Case):
         for args in ((), ("--dry-run",)):
             said = self.onboard(str(clone), "--check", CHECK, *args, expect=2)
             self.assertIn("is a partial clone without some files of its last commit. Fetch them with `git", said)
+        with mock.patch.object(project_tree, "git_is", return_value=False):
+            older = Kernel(self.home.path).onboard(str(clone), check=CHECK)[1]
         self.assertEqual(self.snapshot(), before)
         (self.home.path / "far away").rename(whole)
-        git(self.home.path, *shlex.split(re.search("`git (.+?)`", said)[1]))  # what it says to do
+        # what it says for a git before 2.36, such as the 2.34 of Ubuntu 22.04, which any git can do
+        other = self.home.path / "other/front"
+        shutil.copytree(clone, other, symlinks=True)
+        self.assertNotIn("--refetch", older)
+        git(self.home.path, *shlex.split(re.search("`git (.+?)`", older)[1].replace(str(clone), str(other))))
+        self.assertFalse(project_tree.lacks(other, git(other, "rev-parse", "HEAD").strip()))
+        git(self.home.path, *shlex.split(re.search("`git (.+?)`", said)[1]))  # and what it says for the git here
         self.onboard(str(clone), "--check", CHECK)
 
 

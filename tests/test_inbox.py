@@ -24,8 +24,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import (decision, desks, doctor, inbox, keeper, kernel_approval, kernel_flow, ops, order_changes, order_drafts, order_ops, picking,
-                    triage, workflow_host)
+from kernel import (decision, desks, doctor, inbox, keeper, kernel_approval, kernel_flow, launcher, ops, order_changes, order_drafts, order_ops,
+                    picking, triage, workflow_host)
 from kernel.supervisor import Kernel
 from tests import test_ask_once, test_picking
 
@@ -132,7 +132,8 @@ class ProposedOrder(Case):
     def test_an_order_that_changes_the_kernel_says_so(self):
         order = draft(labels=["kernel-line"])
         self.propose(order=order, why=order_drafts.kernel_order(order))
-        [item] = self.shown()
+        with mock.patch.object(launcher, "SYSTEM", "darwin"):
+            [item] = self.shown()
         self.assertTrue(item["about"].startswith("Approve this Order to change the Kernel? #1080 "))
         self.assertIn("Only a person can approve this one.", item["text"].split("\n")[0])
         self.assertIn(f" {inbox.LINE_IS_OFF}", item["text"].split("\n")[1])
@@ -143,10 +144,14 @@ class ProposedOrder(Case):
         keeper.escalate(self.k, '#5 "A" is yours to decide: Only a person may decide: #5 is an Order that changes the Kernel', "order:5", None, by="kernel")
         run = {"id": "a-0001", "item": {"labels": ["kernel-line"]}}
         passed = {name: True for name in kernel_approval.REQUIRED_EVIDENCE}
-        for spec, says in ((None, inbox.LINE_IS_OFF), ({"enabled": False, "approver": "checks"}, inbox.LINE_IS_OFF),
-                           ({"enabled": True}, inbox.STARTS_ONLY), ({"enabled": True, "approver": "shadow"}, inbox.STARTS_ONLY),
-                           ({"enabled": True, "approver": "checks"}, inbox.CHECKS_DECIDE)):
-            with self.subTest(spec):
+        mac_only = "On this computer that work ends at once: SIA refuses the Order before any work is done on it. SIA can change " \
+                   "its own Kernel on a Mac only, because the sandbox that checks a finished change comes with macOS."
+        for system, spec, says in (("darwin", None, inbox.LINE_IS_OFF), ("darwin", {"enabled": False, "approver": "checks"}, inbox.LINE_IS_OFF),
+                                   ("darwin", {"enabled": True}, inbox.STARTS_ONLY),
+                                   ("darwin", {"enabled": True, "approver": "shadow"}, inbox.STARTS_ONLY),
+                                   ("darwin", {"enabled": True, "approver": "checks"}, inbox.CHECKS_DECIDE),
+                                   ("linux", None, mac_only), ("linux", {"enabled": True, "approver": "checks"}, mac_only)):
+            with self.subTest(system=system, spec=spec), mock.patch.object(launcher, "SYSTEM", system):
                 self.config(**({"kernel_line": spec} if spec else {}))
                 got = json.loads(self.k.inbox(as_json=True)[1])
                 self.assertTrue(got["items"][0]["text"].split("\n")[1].endswith(f" {says}"))
@@ -155,7 +160,8 @@ class ProposedOrder(Case):
                 self.assertTrue(kernel_flow.claims(self.k, run))
                 kernel_flow.prepare(self.k, run, None)  # with the Line on it is refused too, for want of a stored Kernel here
                 self.assertEqual("The Kernel Line is off" in run["kernel_refused"], says == inbox.LINE_IS_OFF)
-                if says != inbox.LINE_IS_OFF:
+                self.assertEqual("on a Mac only" in run["kernel_refused"], says == mac_only)
+                if says not in (inbox.LINE_IS_OFF, mac_only):
                     mode = spec.get("approver", "coordinator")
                     decided = [kernel_approval.decide(self.home / mode / str(n), "a-0001", "f" * 64, mode, evidence, core=core).approved
                                for n, (evidence, core) in enumerate(((passed, False), ({}, False), (passed, True)))]
@@ -634,7 +640,8 @@ class AgentsCannotPose(Case):
         ours, its = pty.openpty()
         self.addCleanup(os.close, ours)
         fcntl.ioctl(its, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
-        sia = subprocess.Popen([sys.executable, str(Path(inbox.__file__).parents[1] / "bin" / "sia"), "--home", str(self.home), "inbox"], stdout=its)
+        sia = subprocess.Popen([sys.executable, str(Path(inbox.__file__).parents[1] / "bin" / "sia"), "--home", str(self.home), "inbox"], stdout=its,
+                               env={**os.environ, "SIA_HOME": str(self.home)})
         os.close(its)
         got = b""
         try:
@@ -751,7 +758,8 @@ class HandedUp(Case):
             keeper._update(self.k, lambda st: st.update(escalations=[], next_escalation=1))
 
     def test_an_order_that_changes_the_kernel_says_what_a_yes_leads_to(self):
-        text = self.handed('#5 "A" is yours to decide: Only a person may decide: #5 is an Order that changes the Kernel', "order:5", "kernel")
+        with mock.patch.object(launcher, "SYSTEM", "darwin"):
+            text = self.handed('#5 "A" is yours to decide: Only a person may decide: #5 is an Order that changes the Kernel', "order:5", "kernel")
         self.assertIn(f" {inbox.LINE_IS_OFF}", text.split("\n")[2])
 
     def test_words_of_the_keeper_cannot_pass_for_an_order_the_kernel_hands_up(self):
@@ -882,7 +890,8 @@ class ADamagedRecordStopsEveryDecision(Case):
         self.dm, self.file = decision.CommandLineDecisionMaker(home / "kernel"), Path(os.path.realpath(home)) / "kernel" / "channel" / "inbox.json"
 
         def sia(*words: str) -> tuple[int, str]:
-            r = subprocess.run([sys.executable, "-B", str(REPO / "bin" / "sia"), "--home", str(home), *words], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, "-B", str(REPO / "bin" / "sia"), "--home", str(home), *words], capture_output=True, text=True,
+                               env={**os.environ, "SIA_HOME": str(home)})
             return r.returncode, r.stdout + r.stderr
         return Kernel(home), sia
 

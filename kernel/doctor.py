@@ -29,7 +29,7 @@ MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/t
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
 ENTRY = launcher.KERNEL_CODE_DIR.parent / "bin" / "sia"
 INSTALL_GIT = "Install git: `xcode-select --install` on macOS, or your package manager's git."
-INIT_FORM = "Write it as: sia init <home> --minutes N [--agent NAME] [--usd N] [--proxy http://HOST:PORT], the home first."
+USUAL_HOME = "~/sia-home"  # where `sia start` makes a home when nobody names a place, and where a command that names none looks
 SHELL_PROXY = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")
 
 
@@ -40,15 +40,50 @@ class Check:
     fix: str = ""
 
 
+def is_home(folder: Path) -> bool:
+    """A kernel folder alone does not make a home: a clone of SIA has one too."""
+    return (folder / "kernel" / "config.json").is_file()
+
+
+def usual_home() -> Path:
+    return Path(os.path.realpath(os.path.expanduser(USUAL_HOME)))
+
+
+def home_meant() -> str:
+    """The home that a command means which names none: SIA_HOME, else the usual one when it is there. "" for no home; an
+    empty SIA_HOME asks for that, as install.sh does."""
+    return os.environ.get("SIA_HOME", str(usual_home()) if is_home(usual_home()) else "")
+
+
+def needs_no_name(home: Path) -> bool:
+    """Whether a command that names no home means this one, here and in a new terminal."""
+    return bool(home_meant()) and {os.path.realpath(home), os.path.realpath(home_meant())} == {str(usual_home())}
+
+
+def no_home(at: Path | None = None) -> str:
+    """Why there is no home to work on: at, or for a command that names none, the usual one."""
+    if at is None and is_home(usual_home()):  # then SIA_HOME is there, and empty
+        return "SIA_HOME is empty, which means no home: name one with --home, or take SIA_HOME out of this terminal."
+    return (f"There is no SIA home at {at or usual_home()}: name yours with --home or SIA_HOME, or make one with "
+            f"`{sia(None, 'start')}` for your project or `{sia(None, 'demo')}` for a sample.")
+
+
+def elsewhere(home: Path) -> str:
+    """What to say with commands that name no home, when `sia` alone, typed here, would work on another home than this one."""
+    if not is_home(home) or os.path.realpath(home_meant() or os.devnull) == os.path.realpath(home):
+        return ""
+    return f"This is about the SIA home at {home}. For its commands, write `{sia(home)}` in place of `sia`."
+
+
 def sia(home: Path | None = None, *words: str) -> str:
     """The command line that runs this SIA (on that home, with those words), quoted to paste into a shell. It says `sia`
     where that word starts this very SIA, as after install.sh. Else it names the file, with `python3` when that is the
-    Python running now, or that Python's own path."""
+    Python running now, or that Python's own path. It names the home only where `sia` would mean another one."""
     entry, named = str(kernels.entry()), shutil.which("sia")
     start = ["python3" if is_python3() else sys.executable, entry]
     if is_python3() and named and os.path.isabs(named) and os.path.realpath(named) == os.path.realpath(entry):  # its first line asks for python3
         start = ["sia"]
-    return shlex.join([*start, *(["--home", str(home)] if home else []), *words])
+    return shlex.join([*start, *(["--home", str(home)] if home and not needs_no_name(home) else []), *words])
 
 
 def is_python3() -> bool:
@@ -109,7 +144,8 @@ def shown(checks: list[Check]) -> list[str]:
 
 def _python() -> Check:
     here = f"Python {'.'.join(map(str, sys.version_info[:3]))} at {sys.executable}"
-    fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's (`brew install python`): "
+    fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's on macOS (`brew install python`) or your "
+           "package manager's on Linux: "
            "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, shlex.quote(str(kernels.entry()))))
     if sys.version_info < MINIMUM_PYTHON:
         return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
@@ -142,7 +178,7 @@ def _gh(raw: dict | None) -> list[Check]:
     required = bool(queue) and queue.get("kind") != "local"
     found, login, why = github_channel.gh_account()
     only = "" if required else "Only Orders or projects on GitHub need it. "
-    there = _tool(found.name, required, f"{only}Install it (https://cli.github.com; `brew install gh`), then "
+    there = _tool(found.name, required, f"{only}Install it (https://cli.github.com; on macOS `brew install gh`), then "
                                         "`gh auth login`.", found)
     if not there.ok:
         return [there]
@@ -242,6 +278,8 @@ def _programs(k, raw: dict | None) -> list[Check]:
     except limits.ConfigError:
         team = None  # the config check says why
     for name in _real_programs(k, raw):
+        if launcher.SYSTEM == "linux" and supply.program(name).linux == supply.NO:
+            continue  # _on_linux says so; no install or login would change it
         if team is not None and supply.program(name).settings:
             # the Kernel config names its programs: the adapter says whether it can start, as startable does before a Run
             unready = team.adapters[name].unready(k)
@@ -442,7 +480,8 @@ def init(argv: list[str]) -> int:
              f"{agent.plain} does the work, the local queue, Runs capped at {caps}, and "
              + (f"the proxy {args.proxy}." if args.proxy else "a direct connection to the internet."),
              "On GitHub, SIA opens each project's pull request and leaves the merge to you (merge_projects). Picking "
-             "its own work, the keeper and changes to the Kernel stay off until you turn them on."]
+             + ("its own work and the keeper" if kernel_gate.not_here() else "its own work, the keeper and changes to the Kernel")
+             + " stay off until you turn them on."]
     if shell and not args.proxy:
         lines.append(f"Your shell sets {', '.join(shell)}, which SIA does not use: this config connects directly. If "
                      'this machine needs a proxy, set "network" in the config to {"proxy": "http://HOST:PORT"}. Only '

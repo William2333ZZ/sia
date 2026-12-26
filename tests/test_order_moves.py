@@ -752,6 +752,8 @@ class Hazards(Case):
                 self.assertIn(f"the change of Run 1 is in already. `sia resume 1`", self.order("drop", order, expect=2))
                 self.said("resume", "1")
                 self.assertEqual(self.run_on(order)["status"], "succeeded")
+                if dropped:
+                    self.assertTrue(self.run_on(order)["project"].get(dropped), "else `sia changes` says that it waits for a merge")
 
     def test_a_kernel_run_that_waits_to_try_its_remote_check_again(self):
         self.home.setup({}, parallel=2)

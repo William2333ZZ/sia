@@ -97,8 +97,8 @@ class Home:
         (self.kernel / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
 
     def sia(self, *args: str, timeout: float = 120) -> subprocess.CompletedProcess:
-        return subprocess.run([*SIA, "--home", str(self.path), *args], capture_output=True, text=True,
-                              timeout=timeout)
+        return subprocess.run([*SIA, "--home", str(self.path), *args], env={**os.environ, "SIA_HOME": str(self.path)},
+                              capture_output=True, text=True, timeout=timeout)
 
     def file_and_approve(self, title="给 SIA 加一条 hello 命令", body="验收条件：运行 hello 输出 hi。",
                          blocked_by=()) -> int:

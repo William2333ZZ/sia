@@ -29,7 +29,7 @@ PSTACK = launcher.PLUGINS["pstack"].copy
 
 # Run inside the sandbox with the pstack copy's path: read worker.md and poteto-mode's SKILL.md, every markdown link
 # in them, every playbook and every principle leaf skill; say what could not be read, whether SIA_AGENT is set, and
-# whether the folder around the copy stays unlisted (so it ran sandboxed).
+# what can be seen of the Kernel's code around the copy.
 READ = r"""
 import json, os, re, sys
 root = sys.argv[1]
@@ -54,12 +54,13 @@ for path in wanted:
             f.read(1)
     except OSError as e:
         missing.append(f"{path}: {e.strerror}")
-try:
-    os.listdir(os.path.dirname(root))  # the Kernel's code around the copy: the sandbox keeps it unlisted
-    walled = False
-except OSError:
-    walled = True
-print(json.dumps({"read": len(wanted), "missing": missing, "agent": os.environ.get("SIA_AGENT"), "walled": walled}))
+around = []
+for folder in (os.path.dirname(root), os.path.dirname(os.path.dirname(root))):
+    try:
+        around += os.listdir(folder)
+    except OSError:
+        pass
+print(json.dumps({"read": len(wanted), "missing": missing, "agent": os.environ.get("SIA_AGENT"), "around": around}))
 sys.exit(1 if missing else 0)
 """
 
@@ -98,6 +99,8 @@ class EveryRoleGetsAReadablePstackPath(Case):
     """Builder (implementer), reviewer (picking runs as one), triage (core review runs as one) and keeper."""
 
     def test_the_path_in_the_prompt_is_readable_in_that_roles_sandbox_with_poteto_modes_links(self):
+        # The macOS sandbox lists neither folder around the copy. The Linux one shows the way to the copies and nothing else.
+        around = [] if launcher.SYSTEM == "darwin" else sorted(["vendor", *launcher.PLUGINS])
         for role in ("implementer", "reviewer", launcher.TRIAGE, launcher.KEEPER):
             with self.subTest(role=role):
                 ending, _, rec = self.call(role, {"run": [[sys.executable, "-I", "-c", READ, str(PSTACK)]]},
@@ -111,7 +114,7 @@ class EveryRoleGetsAReadablePstackPath(Case):
                 self.assertEqual(seen["missing"], [])
                 self.assertGreater(seen["read"], 40)  # worker.md, SKILL.md, its link, playbooks, principle leaves
                 self.assertEqual(seen["agent"], "1")  # an agent call: bin/test refuses the whole suite there
-                self.assertTrue(seen["walled"])  # it ran in the sandbox
+                self.assertEqual(sorted(seen["around"]), around)  # it ran in the sandbox
 
 
 # Stands in for the program of a seat that is not Claude Code: takes the worker.md path out of the prompt on its standard
@@ -124,10 +127,10 @@ told=$(/usr/bin/tee prompt.txt | /usr/bin/sed -n 's/.*Read \\([^ ]*worker[.]md\\
 """
 
 
-@unittest.skipUnless(launcher.SYSTEM == "darwin", "Cursor and MiniMax Code run on macOS only")
 class TheProgramReadsTheGuideItIsTold(Case):
     """Through calls.call, in each role's real sandbox, with a stand-in for the program: no model, no login."""
-    TEMP = "/private/tmp"  # short enough for the model gateway's socket, and closed to the sandbox like a real home
+    # short enough for the model gateway's socket, and closed to the sandbox like a real home
+    TEMP = "/tmp"
 
     def setUp(self) -> None:
         super().setUp()
@@ -155,7 +158,7 @@ class TheProgramReadsTheGuideItIsTold(Case):
 
     def test_in_every_role_the_path_resolves_and_opens(self):
         guide = (PSTACK / "skills/poteto-mode/worker.md").read_text()
-        for program in self.adapters:
+        for program in ("cursor", "mcode") if launcher.SYSTEM == "darwin" else ("cursor",):  # MiniMax Code does not run on Linux
             for role in ("implementer", "reviewer", launcher.TRIAGE):
                 with self.subTest(program=program, role=role):
                     resolved, opened = self.told(program, role)
@@ -163,6 +166,7 @@ class TheProgramReadsTheGuideItIsTold(Case):
                     self.assertEqual(opened, guide)
                     self.assertNotIn(calls.PSTACK, (self.inst.write_zone / "prompt.txt").read_text())
 
+    @unittest.skipUnless(launcher.SYSTEM == "darwin", "on Linux the sandbox leaves open the way to each file that it shows")
     def test_a_guide_the_program_cannot_reach_is_said_in_the_record_and_the_call_goes_on(self):
         self.told("cursor", "reviewer")
         self.assertEqual(self.said(), [])

@@ -14,9 +14,11 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from kernel import core_review, kernel_approval as ka, kernel_flow, kernel_gate, kernel_line, kernel_summary
+from kernel import core_review, kernel_approval as ka, kernel_flow, kernel_gate, kernel_line, kernel_summary, launcher
 from tests.test_kernel_line_open import Real
+from tests.test_language import REPO, held_back
 
 RULES = kernel_line.RULES
 ORDINARY = "kernel/own_commands.py"  # the only .py in the "other core" kind (the rest are in the gate's trusted base, see TrustedBase)
@@ -150,10 +152,9 @@ class Checklist(unittest.TestCase):
                 self.assertTrue(e["prevents"] and e["asks"])
 
     def test_every_listed_test_module_exists(self):
-        repo = Path(__file__).resolve().parent.parent
-        for rel, e in core_review.CHECKLIST.items():
-            for name in e["tests"]:
-                self.assertTrue((repo / (name.replace(".", "/") + ".py")).is_file(), (rel, name))
+        """Also in the copy that the checks of a change run in: it lacks the files of tests/added/, where the tests of a new file go."""
+        listed = {name.replace(".", "/") + ".py" for e in core_review.CHECKLIST.values() for name in e["tests"]}
+        self.assertEqual(sorted(f for f in listed - held_back() if not (REPO / f).is_file()), [])
 
     def test_a_file_inside_a_listed_directory_uses_the_directory_entry_and_unknown_files_the_default(self):
         self.assertIs(core_review.entry("kernel/vendor/skills/x.md"), core_review.CHECKLIST["kernel/vendor/"])
@@ -317,7 +318,8 @@ class ApprovalNeedsAPassRecord(unittest.TestCase):
 
 class Settings(unittest.TestCase):
     def settings(self, **line):
-        return kernel_gate.settings({"kernel_line": {"enabled": True, **line}})
+        with mock.patch.object(launcher, "SYSTEM", "darwin"):
+            return kernel_gate.settings({"kernel_line": {"enabled": True, **line}})
 
     def test_the_core_tier_is_off_unless_the_config_says_on(self):
         st, why = self.settings()
@@ -424,9 +426,9 @@ class TrustedBase(unittest.TestCase):
         base = reachable(self.ROOTS, self.REPO) | set(self.DYNAMIC)
         kernel = {f.relative_to(self.REPO).as_posix() for f in self.REPO.glob("kernel/*.py")}
         outside = sorted(kernel - base)
-        want = ["kernel/console.py", "kernel/demo.py", "kernel/doctor.py", "kernel/fake_agent.py", "kernel/model_login.py",
+        want = ["kernel/changes.py", "kernel/console.py", "kernel/demo.py", "kernel/doctor.py", "kernel/fake_agent.py", "kernel/model_login.py",
                 "kernel/own_commands.py", "kernel/query.py", "kernel/questions.py", "kernel/service.py", "kernel/sia_switch.py",
-                "kernel/start.py", "kernel/status.py"]
+                "kernel/start.py", "kernel/status.py", "kernel/tidy.py"]
         self.assertEqual(outside, want)
         ordinary = sorted(f for f in kernel if RULES.kind_of(f) == "core")
         self.assertEqual(ordinary, ["kernel/own_commands.py"])

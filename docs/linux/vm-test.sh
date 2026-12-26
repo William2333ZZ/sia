@@ -81,7 +81,7 @@ print(why or "starts", "\n", launcher.sandbox_fix())
 sys.exit(1 if why else 0)'
 row 2 "Linux test modules" python3 -m unittest tests.test_linux_isolation tests.test_linux_launcher \
   tests.test_linux_leftovers tests.test_egress -v
-row 3 "whole suite minus the macOS list" python3 tests/test_linux_skips.py
+row 3 "whole suite" bin/test
 row 4 "no user namespace inside the sandbox (needs bubblewrap 0.8+)" \
   python3 -m unittest tests.test_linux_isolation.Hardening -v
 row 5 "the relay opens only the program's hosts, by address, through a fake proxy" \

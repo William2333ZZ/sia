@@ -178,8 +178,13 @@ def public_reason(p: Project) -> str:
             "Make the repo private again and run `sia resume` to go on with the delivery; to give up the delivery, run `sia abandon <number>`")
 
 
+def mirror_at(k, name: str) -> Path:
+    """Where the Kernel's mirror of a project is, once there is one (mirror)."""
+    return project_dir(k, name) / "mirror.git"
+
+
 def mirror(k, p: Project) -> Path:
-    repo = project_dir(k, p.name) / "mirror.git"
+    repo = mirror_at(k, p.name)
     if not (repo / "HEAD").exists():
         repo.mkdir(parents=True, exist_ok=True)
         git(repo, "init", "-q", "--bare")
@@ -354,6 +359,9 @@ def history(k, p: Project, src: Path, head: str, tip: str) -> str:
         for said, ask in (("one", ("--is-ancestor", tip, head)), ("one", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
             if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
                 return said
+        # An older git (2.34) takes a commit that it cannot read for the end of the history; this stops there. That head is
+        # not there at all, as in a partial clone, is no fault.
+        git(both, "rev-list", "--quiet", "--ignore-missing", head, tip)
     return ""
 
 
@@ -617,10 +625,26 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
                            stdin=os.fsencode(os.readlink(copy / path))).strip()
                 info.append(f"120000 {sha}\t{path}")
             else:
-                mode = "100755" if os.lstat(copy / path).st_mode & 0o111 else "100644"
+                mode = "100755" if is_program(copy / path) else "100644"
                 info.append(f"{mode} {shas[path]}\t{path}")
         if info:
             git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(info) + "\0")
+        return git(repo, "write-tree", index=index).strip()
+
+
+def is_program(file: Path) -> bool:
+    """Whether git would keep that this file can be run."""
+    return bool(os.lstat(file).st_mode & 0o111)
+
+
+def put(repo: Path, root: Path, paths: list[str]) -> str:
+    """Store these plain files of the directory root, which is the Kernel's own, as they are in a tree of repo; return its id.
+    A name that git does not take, such as .GIT, is a ConfigError: with --index-info git would leave that file out without a word."""
+    shas = _hash_files(repo, root, paths)
+    rows = [f"{'100755' if is_program(root / x) else '100644'},{shas[x]},{x}" for x in paths]
+    with tempfile.TemporaryDirectory(prefix="sia-tree-") as tmp:
+        index = Path(tmp) / "index"
+        git(repo, "update-index", "--add", *(x for row in rows for x in ("--cacheinfo", row)), index=index)
         return git(repo, "write-tree", index=index).strip()
 
 
@@ -641,10 +665,14 @@ def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, lis
     return parts[0], ([x for x in parts[1:] if x] if code == 1 else [])
 
 
-def _git_can_merge(repo: Path) -> bool:
-    """merge-tree --merge-base needs git 2.40; servers often have 2.34."""
+def git_is(repo: Path, major: int, minor: int) -> bool:
+    """Whether git is at least this version; servers often have 2.34."""
     m = re.search(r"(\d+)\.(\d+)", git(repo, "version"))
-    return bool(m) and (int(m[1]), int(m[2])) >= (2, 40)
+    return bool(m) and (int(m[1]), int(m[2])) >= (major, minor)
+
+
+def _git_can_merge(repo: Path) -> bool:
+    return git_is(repo, 2, 40)  # merge-tree --merge-base
 
 
 def _merge_trees_old_git(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:

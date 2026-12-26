@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from kernel import claude_login, cli, config, doctor, github_channel, kernels, launcher
+from kernel.supervisor import Kernel
 
 REPO = Path(__file__).resolve().parent.parent
 CURSOR = {"base_url": "https://models.example.com/v1", "key_file": "/nowhere/key", "model": "a-model",
@@ -181,12 +182,6 @@ class Init(Case):
         self.assertEqual((code, self.home.exists()), (2, False))
         self.assertIn("add --usd N", err)
 
-    def test_with_home_first_it_says_the_form(self):
-        code, out, _ = self.sia("--home", str(self.home), "init")
-        self.assertEqual(code, 2)
-        self.assertIn("sia init <home>", out)
-        self.assertFalse(self.home.exists())
-
 
 class PrintedCommands(Case):
     def test_they_run_the_clone_and_not_the_homes_stored_kernel_which_may_be_the_broken_one(self):
@@ -278,6 +273,13 @@ class Doctor(Case):
         self.assertIn("the Kernel Line is off for now", out)
         code, out, _ = self.sia("--home", str(self.home), "status", "--all")
         self.assertEqual(out.count(why), 1, out)
+
+    def test_on_linux_nobody_is_told_to_install_a_program_that_does_not_run_there(self):
+        self.make(agent={"slots": [{"implementer": "codex", "reviewer": "codex"}]})
+        with mock.patch.object(launcher, "SYSTEM", "linux"):
+            _, *checks = doctor._programs(Kernel(self.home), self.raw())
+        self.assertEqual([c.says for c in checks], ["Codex does not run on Linux yet. Name a program that does (cursor or opencode) "
+                                                    "in its place, under agent in the Kernel config."])
 
     def test_no_config_is_named_with_the_command_that_makes_one(self):
         code, out = self.doctor()
@@ -387,6 +389,7 @@ class OnAStrangersMachine(Case):
         p = subprocess.run([*sia, "init", str(self.home), "--minutes", "60"], env=env,
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual("changes to the Kernel stay off until you turn them on" in p.stdout, launcher.SYSTEM == "darwin")
         p = subprocess.run([*sia, "--home", str(self.home), "doctor"], env=env, capture_output=True, text=True,
                            timeout=120)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)

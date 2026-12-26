@@ -10,6 +10,9 @@ On `master` since 0.2.0:
   show a part of your key. The key is now also taken out of an answer that spells it in `\uXXXX` escapes.
 - **Security:** a model service can no longer fill the day's tokens by reporting a count that no request can reach, nor
   keep SIA reading an answer without an end.
+- `sia tidy` deletes the copies that Runs which succeeded and ended long ago keep: their work folders, the homes of
+  their programs and their baselines. It names how many Runs and how much space first, and asks once; records, logs and
+  everything else stay.
 - `sia serve` stays up in every home until `sia stop`, and takes each Order that you approve. While it works it takes your
   answers, carries on by itself a Run that a crash cut off, and does the next Order while one waits for you. Before, a home
   with `parallel_attempts` at 1, as a new home has, had a loop that did none of these three, and that ended when nothing was
@@ -32,11 +35,23 @@ On `master` since 0.2.0:
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
   now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
 - `sia open` shows a home in your browser with one command. You see what waits for you and answer it there, what is in work,
-  what comes next, and each Line with its stations: which issue is at which one, and what came off. Each station has a colour
+  what comes next, and each Line with its stations: which issue is at which one, and what came off. An issue in work says what
+  goes on at its station right now, and a finished one shows what it changed, line by line. Each station has a colour
   of its own, and what waits for you is amber. SIA downloads the page the first time, checks that it is the one this SIA was
   made for, and runs it on this computer only. The page answers only who has the link that the command prints, which is new
   at each start. It needs Node.js 22 or newer.
 - `sia demo` offers to show its result there, and `sia start` names the command.
+- A command that names no home works on the one at `~/sia-home`, where `sia start` makes it. So a new terminal needs no
+  `export SIA_HOME=...` first. `SIA_HOME` and `--home` go before it, as they did. Without any home, a command says in one
+  sentence how to get one. Before, it printed all its usage. `--home` may stand behind the command too. What SIA says about
+  another home than the one `sia` alone works on ends with how to write its commands for that one.
+- `sia` alone shows on one page what SIA is and the commands for every day, each with what it is for. `sia help --all` shows
+  every command, and `sia help <command>` says more about one. Before, `sia` printed an error.
+- `sia inbox` also names what waits for you and is no question and no request, such as an Order without your yes. Before, it
+  said that nothing was waiting.
+- `sia lines` and `sia versions` work in a new home. Before its first Run they were refused as unknown commands.
+- `sia lines <name>` exits with 1 when that Line is not installed or cannot run. Before, it said so and exited with 0, so a script
+  took a broken Line for a good one.
 - SIA can know which folder on your computer is your own checkout of a project, so that its page lists the git worktrees you
   made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
   `sia project onboard ... --folder <folder>`. SIA only shows it. It takes no folder that SIA works in, such as the one
@@ -70,11 +85,27 @@ On `master` since 0.2.0:
 - `sia status N` says at which station a Run at work is, and how long it has been at work. Before, it said "Ran for 0 s" until the Run
   stopped, and "No program has been called yet" while the first one was at work. The last station is called Deliver there too, as on
   the page.
+- `sia status` says what goes on at a station right now, such as "now runs a command, for 5 min" or "now thinks". `sia status 12` lists
+  the last steps with their files, and the list that the program keeps of what it has to do. This works for Cursor and Claude Code.
+  No text of a command is shown, because one may hold a secret. `sia status --json` gives the same to a program.
+- `sia changes 12` shows what a finished Order changed: each file, how many lines came in and went out, and the lines. It works for
+  SIA's own part and for a project, with GitHub and without, also while the change waits for you to merge it. Before, SIA gave
+  a note and a version number, or sent you to GitHub. `sia changes 12 --json` gives the same to a program.
+- Keys of Google and Slack are taken out of what a program said, like the others that SIA knows by their form.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.
-- The demo and the Linux sandbox's tests passed on a real Ubuntu 22.04 server. Linux stays experimental.
-- A new home starts from version 299 of SIA's own part. Before, it started from the first one. So a project's own Line
+- The whole test suite passes on a real Ubuntu 22.04 machine. It leaves out what needs a Mac, and says so at each test. Linux
+  stays experimental.
+- On Linux SIA says at once that it cannot change its own Kernel there, in `sia status`, in the inbox and when it refuses the
+  Order. Before, the Order went through every station, and only then failed.
+- With the git of Ubuntu 22.04 (2.34), what SIA tells the owner of a partial clone to run now works, and a folder with a damaged
+  history is called damaged. Before, SIA named an option which that git does not have, and called the folder another project.
+- On Linux SIA no longer tells you to install or log in to Codex or MiniMax Code, which do not run there, and names the programs
+  that do. Where it names Homebrew, it says what to use on Linux.
+- A word of more than 255 characters after one of SIA's own commands no longer ends it with an error. An older Python, such as the
+  3.10 of Ubuntu 22.04, stopped at it.
+- A new home starts from version 311 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
   newest version.
 - When Review sends an issue back, it says why in one plain sentence. The page shows it under the issue, and the station reads the whole

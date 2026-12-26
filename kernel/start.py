@@ -24,7 +24,6 @@ from kernel import projects, questions, runs, supply
 from kernel.questions import Stopped, agree, ask, positive, say
 from kernel.supervisor import Kernel
 
-SUGGESTED = "~/sia-home"
 QUOTED = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)  # what a shell takes as it is
 SHELL = re.compile(r"&&|\|\||[;|&<>()$`*]|(?<!\S)~")
 
@@ -41,11 +40,11 @@ def main(argv: list[str]) -> int:
         "command that carries on. It ends with the commands for your first Order and runs none of them."))
     options(p)
     args = p.parse_args(argv)
-    return run(os.environ.get("SIA_HOME"), args.project, args.agent)
+    return run(doctor.home_meant(), args.project, args.agent)
 
 
-def run(home: str | None, project: str | None, agent: str | None) -> int:
-    """home: the one the person named (--home or SIA_HOME), or None. agent: the program they named for a new home."""
+def run(home: str, project: str | None, agent: str | None) -> int:
+    """home: "" when there is none yet and nobody named one. agent: the program they named for a new home."""
     guide = Guide(home, project, agent)
     try:
         guide.go()
@@ -66,9 +65,8 @@ def run(home: str | None, project: str | None, agent: str | None) -> int:
 class Guide:
     """One run of `sia start`: what it knows so far. Each step looks at the home first and does only what is missing."""
 
-    def __init__(self, home: str | None, folder: str | None, agent: str | None) -> None:
-        usual = _full(SUGGESTED)
-        self.home = _full(home) if home else usual if is_home(usual) else None
+    def __init__(self, home: str, folder: str | None, agent: str | None) -> None:
+        self.home = _full(home) if home else None
         self.folder = Path(os.path.abspath(os.path.expanduser(folder))) if folder else None
         self.named, self.agent = agent is not None, supply.program(agent or supply.FIRST)
         self.project: project_tree.Project | None = None
@@ -90,7 +88,7 @@ class Guide:
         self.first_order()
 
     def there(self) -> bool:
-        return self.home is not None and is_home(self.home)
+        return self.home is not None and doctor.is_home(self.home)
 
     def again(self) -> str:
         return doctor.sia(self.home, *self.words())
@@ -134,11 +132,11 @@ class Guide:
             except ValueError as e:
                 say(f"  {e}")
                 self.home = None
-        self.alone = self.init_line(self.home or _full(SUGGESTED))
+        self.alone = self.init_line(self.home or doctor.usual_home())
         if not self.home:
-            self.home = ask(f"  Where? (Enter for {SUGGESTED}) ", lambda x: _home(x, self.agent.name), SUGGESTED)
+            self.home = ask(f"  Where? (Enter for {doctor.USUAL_HOME}) ", lambda x: _home(x, self.agent.name), doctor.USUAL_HOME)
             self.alone = self.init_line(self.home)
-            if is_home(self.home):
+            if doctor.is_home(self.home):
                 say(f"  That is a SIA home already. It is left as it is: {self.home}")
                 return self.hand_over()
         say("", "  A Run is the work on one Order. It stops when it reaches a cap that you set. You can change it later in",
@@ -308,8 +306,8 @@ class Guide:
         if re.match(r"\w+=", words[0]):
             raise ValueError(f"No shell runs it, so write it as: env {answer}")
         if not doctor.sandbox_has(Kernel(self.home), words[0], self.folder):
-            raise ValueError(f"The sandbox finds no program {words[0]}. It has Homebrew's and the system's programs, and the "
-                             "scripts in your project.")
+            raise ValueError(f"The sandbox finds no program {words[0]}. It has the system's programs, Homebrew's on macOS, and "
+                             "the scripts in your project.")
         return answer
 
     def first_order(self) -> None:
@@ -318,11 +316,13 @@ class Guide:
         number = "<the number it gave>" if desk.gh.list_issues() else desk.show(1).lstrip("#")
         copy = project_tree.local_copy(k, p.name)
         into = shlex.quote(str(self.folder)) if self.folder else "<your project folder>"
+        home = [] if doctor.needs_no_name(self.home) else [f"    export SIA_HOME={shlex.quote(str(self.home))}"]
         alias = [] if doctor.sia() == "sia" else [f"    alias sia={shlex.quote(doctor.sia())}"]
-        use = "These two lines make `sia` a command in this terminal. To keep it, add them" if alias else \
+        use = "These two lines make `sia` a command in this terminal. To keep it, add them" if home and alias else \
+              "This line makes `sia` a command in this terminal. To keep it, add it" if alias else \
               "This line tells `sia` in this terminal which home to use. To keep it, add it"
         say("", "6. Your first Order", f"  SIA is ready for {p.name}. The rest is yours: this command runs none of it.", "",
-            f"  {use} to your shell's start-up", "  file:", f"    export SIA_HOME={shlex.quote(str(self.home))}", *alias, "",
+            *([f"  {use} to your shell's start-up", "  file:", *home, *alias, ""] if home or alias else []),
             "  Write the Order in a file, order.md, in the folder where you type these commands: one thing to change,",
             "  where it is, and what counts as done. SIA works from this text alone. Then file it, approve it and run it:",
             f'    sia order add --project {p.name} --title "<the change in one line>" --body-file order.md',
@@ -331,7 +331,8 @@ class Guide:
             "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
             "  `sia service install` has the system do that.", "",
             "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at",
-            f"  {_caps(k.config.raw())}. `sia status` says how it went. Then bring the result into your folder:",
+            f"  {_caps(k.config.raw())}. `sia status` says how it went, and `sia changes {number}` what it changed.",
+            "  Then bring the result into your folder:",
             f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "",
             "  To watch all this in your browser, type this in a second terminal and leave it running. It needs Node.js:",
             f"    {doctor.sia(self.home, 'open')}")
@@ -343,14 +344,9 @@ def _full(path: str) -> Path:
     return Path(os.path.realpath(os.path.expanduser(path)))
 
 
-def is_home(folder: Path) -> bool:
-    """A kernel folder alone does not make a home: a clone of SIA has one too."""
-    return (folder / "kernel" / "config.json").is_file()
-
-
 def new_or_home(folder: Path, agent: str) -> Path:
     """A folder that can become a home for this agent program, or is a home; ValueError for anything else."""
-    if is_home(folder):
+    if doctor.is_home(folder):
         return folder
     if why := doctor.no_new_home(folder, agent):
         raise ValueError(why)
@@ -361,7 +357,7 @@ def new_or_home(folder: Path, agent: str) -> Path:
 
 def _home(answer: str, agent: str) -> Path:
     if answer.lower() in ("y", "yes"):
-        raise ValueError(f"Write a folder, or press Enter for {SUGGESTED}.")
+        raise ValueError(f"Write a folder, or press Enter for {doctor.USUAL_HOME}.")
     return new_or_home(_full(_typed(answer)), agent)
 
 

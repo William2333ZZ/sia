@@ -104,10 +104,10 @@ class SeedEntry(OwnCommandsCase):
         self.assertEqual(self.command_events()[-1]["outcome"], "finished")
         self.assert_kernel_commands_still_work()
 
-    def test_before_any_version_exists_only_kernel_commands_are_there(self):
+    def test_where_no_home_is_nothing_runs_and_nothing_is_written(self):
         r = self.home.sia("hello")
-        self.assert_plain(r, 1, "There is no command \"hello\"", "SIA has no current version yet", "sia --help")
-        self.assertFalse((self.home.path / "kernel").exists(), "with no current version nothing should be written")
+        self.assert_plain(r, 2, f"There is no SIA home at {self.home.path}", "\"hello\" needs one", "sia --help")
+        self.assertFalse((self.home.path / "kernel").exists())
 
     def test_running_version_without_an_entry_is_explained_plainly(self):
         self.install(None)
@@ -121,6 +121,12 @@ class SeedEntry(OwnCommandsCase):
         env = {**os.environ, "SIA_HOME": str(self.home.path)}
         r = subprocess.run([*SIA, "hi"], capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual((r.returncode, r.stdout), (0, "hello\n"), r.stderr)
+
+    def test_a_command_is_told_the_words_that_the_kernel_knows(self):
+        self.install(ENTRY.format(body="COMMANDS = {'hi': lambda args, data: print(*data['kernel_commands']) or 0}"))
+        words = self.home.sia("hi").stdout.split()
+        self.assertIn("approve", words)
+        self.assertNotIn("hi", words)
 
     def test_options_after_the_command_name_belong_to_the_command(self):
         self.install(ENTRY.format(body="COMMANDS = {'echo': lambda args, data: print(*args) or 0}"))
@@ -291,7 +297,7 @@ class KernelStaysInCharge(OwnCommandsCase):
                 "    pass")  # the entry hangs as soon as it starts and never reads a byte of standard input
         self.install(ENTRY.format(body=body), config={"command_timeout_seconds": 2})
         started = time.monotonic()
-        r = self.home.sia("hang", "x" * 300_000)  # far bigger than the pipe buffer
+        r = self.home.sia("hang", "x" * 100_000)  # more than a pipe holds (65,536), less than Linux takes in one argument (131,072)
         self.assertLess(time.monotonic() - started, 20)
         self.assert_plain(r, 1, "did not finish in time")
 

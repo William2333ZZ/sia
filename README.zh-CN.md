@@ -75,7 +75,7 @@ sia demo
 | 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目得是 git 仓库，并且有一条能测试它的命令。请留出 6 GB 的空闲磁盘空间。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
 | 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。仓库必须是私有的。 |
-| 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 25 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，Linux 沙箱的测试通过了，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。在 Linux 上用 Claude Code 是一项要你自己打开的实验。 |
+| 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 26 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，凡是能在那里运行的测试全部通过了。在同一台机器上，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。在 Linux 上用 Claude Code 是一项要你自己打开的实验。 |
 
 **Cursor** 负责干活，用的是 SIA 自带的 pstack 指南。这个程序来自 x.ai，自称 grok。cursor.com 安装的 Cursor 程序是另外一个，SIA 用不了。如果你还没装对的那个，`sia start` 会给出安装它的那一行命令。不需要 Cursor 账号。它每次启动都会把自己解压一遍，磁盘空间就是留给它的。
 
@@ -100,11 +100,12 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 最后，`sia start` 会打印出提交第一条 Order 要用的命令，里面已经填好了你的文件夹和编号，照着复制就行。它们做的事是：
 
-1. 第一行告诉这个终端里的 `sia`，SIA 自己的文件夹在哪里。
-2. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。每一站只照这段文字和项目本身干活。
-3. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
-4. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果。
-5. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
+1. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。每一站只照这段文字和项目本身干活。
+2. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
+3. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果，`sia changes` 告诉你改了什么。
+4. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
+
+这些命令在哪个终端里都能自己找到 `~/sia-home`。如果你给 SIA 另外指定了文件夹，`sia start` 会先打印一行，告诉终端它在哪里。
 
 想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service install` 把这件事交给系统。
 

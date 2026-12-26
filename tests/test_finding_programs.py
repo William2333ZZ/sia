@@ -29,7 +29,9 @@ class Case(unittest.TestCase):
         launcher.use_tools({})
         self.home = self.d / "person"  # an empty home folder: nothing installed there
         self.home.mkdir()
+        # The sandbox of a Mac hides this temporary folder. One of another system may lie elsewhere.
         for patch in (mock.patch.object(launcher, "HOME", self.home),
+                      mock.patch.object(launcher, "READ_DENY_ROOTS", (*launcher.READ_DENY_ROOTS, str(self.d))),
                       mock.patch.dict(os.environ, {"PATH": str(self.d / "nowhere")})):
             patch.start()
             self.addCleanup(patch.stop)
@@ -137,7 +139,8 @@ class NotInstalledIsNotALoginFailure(Case):
 
     def test_startable_refuses_with_where_it_looked(self):
         k = self.kernel("claude-code")
-        with self.assertRaises(limits.ConfigError) as e:
+        # On Linux it says first that Claude Code is an experiment there.
+        with mock.patch.object(launcher, "SYSTEM", "darwin"), self.assertRaises(limits.ConfigError) as e:
             k.config.startable(k)
         self.assertIn(f"Claude Code is not installed (looked in {self.d / 'gone'})", str(e.exception))
 
@@ -187,7 +190,7 @@ class AnInstallTheSandboxCannotRead(Case):
         raw = json.loads(k.config.real.read_text())
         del raw["tools"]
         k.config.real.write_text(json.dumps(raw))
-        with mock.patch.object(login_check, "_check_claude") as live:
+        with mock.patch.object(login_check, "_check_claude") as live, mock.patch.object(launcher, "SYSTEM", "darwin"):
             checks = doctor._programs(k, raw)
         live.assert_not_called()
         self.assertFalse(checks[0].ok)
@@ -196,6 +199,7 @@ class AnInstallTheSandboxCannotRead(Case):
         self.assertIn("Install the native build", checks[1].fix)
 
 
+@mock.patch.object(launcher, "SYSTEM", "darwin")  # the profile and the folders of the macOS sandbox
 class TheSandboxGetsExactlyTheFileFound(Case):
     def setUp(self) -> None:
         super().setUp()

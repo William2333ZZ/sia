@@ -64,9 +64,11 @@ def prepare(k, a: dict, cfg) -> None:
     st, off = kernel_gate.settings(k.config.raw())
     a.update(kind=KIND, kernel_line={"approver": st.approver})
     if not st.enabled:
+        never = kernel_gate.not_here()
         a["kernel_refused"] = (f"This Order is labelled {LABEL}, and only the Kernel Line may change the Kernel. "
-                               + (off.rstrip(".") or "The Kernel Line is off in this home. To turn it on, set kernel_line.enabled in the "
-                                                     "Kernel config; else close this Order"))
+                               + (f"{never}. Close this Order" if never else off.rstrip(".") or
+                                  "The Kernel Line is off in this home. To turn it on, set kernel_line.enabled in the "
+                                  "Kernel config; else close this Order"))
         return
     closed = kernel_gate.gate_state(k)["closed"]
     if closed:

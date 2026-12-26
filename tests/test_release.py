@@ -39,7 +39,7 @@ class Release(unittest.TestCase):
 
     def test_sia_version_says_it_without_a_home(self):
         out = subprocess.run([sys.executable, str(REPO / "bin" / "sia"), "--version"], capture_output=True, text=True,
-                             env={"PATH": "/usr/bin:/bin"}, timeout=60)
+                             env={"PATH": "/usr/bin:/bin", "HOME": "/no/home/there"}, timeout=60)
         self.assertEqual((out.returncode, out.stdout.strip()), (0, kernels.about()))
         self.assertRegex(out.stdout, rf"^SIA {re.escape(kernels.VERSION)}(\+\S+)? \(Kernel code at ")
 

@@ -243,7 +243,11 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool) -> list[Step]:
         return []
     p, src = plan.p, plan.seed
     mine, copy = head_of(src), project_tree.local_copy(k, p.name)
-    refetch = f"git -C {shlex.quote(str(src))} fetch --refetch --no-filter"
+    refetch = (f"git -C {shlex.quote(str(src))} "
+               + ("fetch --refetch --no-filter" if project_tree.git_is(project_tree.git_dir(src), 2, 36) else
+                  # An older git has no --refetch. Asked for the whole history by one who says nothing of what is there, the
+                  # server sends all of it.
+                  "-c fetch.negotiationAlgorithm=noop fetch --depth=2147483647 --no-filter"))
     at_head = f"SIA has its own copy of the project: branch {p.branch}, at the last commit of {src} ({mine[:12]})"
     there = refs.get(f"refs/heads/{p.branch}")
     if there is None:

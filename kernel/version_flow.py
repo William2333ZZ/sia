@@ -165,7 +165,7 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
         publish.candidate(kernel, a, f"It was sent back to Implement (time {rounds}) and passed Review again" if rounds
                           else "It passed Review and queues for the swap", reworked=bool(rounds))
         kernel.runs.save(a)
-    if a["phase"] == "check" and (number := _version_of(kernel, a)):  # its process was gone right after the swap
+    if a["phase"] == "check" and (number := version_of(kernel, a)):  # its process was gone right after the swap
         _installed(kernel, a, number)
         publish.flush(kernel)
         return landing.Recorded()
@@ -631,14 +631,14 @@ def rollback(kernel, target: str) -> tuple[int, str]:
                         f"The next Run starts from a fresh copy of version {number}.")
 
 
-def _version_of(kernel, a: dict) -> int | None:
+def version_of(kernel, a: dict) -> int | None:
     """The version this Run swapped in; None when it did not."""
     st = store(kernel)
     return next((n for n in reversed(st.numbers()) if st.meta(n).get("attempt") == a["id"]), None)
 
 
 def _landed(kernel, a: dict) -> bool:
-    return _version_of(kernel, a) is not None
+    return version_of(kernel, a) is not None
 
 
 LINE = landing.Line(kind=None, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed)

@@ -113,7 +113,7 @@ You can check each of these in the code.
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
 | Get pull requests on GitHub | Also `gh`, logged in. The repository must be private. |
-| Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 25 December 2026, on a real Ubuntu 22.04 server (x86_64), the tests of the Linux sandbox passed, and a new home went from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. Claude Code on Linux is an experiment that you turn on yourself. |
+| Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. Claude Code on Linux is an experiment that you turn on yourself. |
 
 **Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
 grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it. If you do not have the right one,
@@ -148,13 +148,15 @@ there. The [operator guide](docs/operator-guide.md#what-sia-start-does) lists ea
 At its end, `sia start` prints the commands for your first Order, with your own folder and numbers in them. Copy them
 from there. This is what they do:
 
-1. The first line tells `sia`, in this terminal, where SIA's own folder is.
-2. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
+1. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
    stations work from this text and the project alone.
-3. `sia approve` approves it. Nothing runs before that. You can still
+2. `sia approve` approves it. Nothing runs before that. You can still
    [change your mind](docs/operator-guide.md#change-your-mind): `sia order drop` stops the work and closes the Order.
-4. `sia serve --until-idle` does the work, and `sia status` says how it went.
-5. `git pull` brings the merged change from SIA's copy into your folder.
+3. `sia serve --until-idle` does the work. `sia status` says how it went, and `sia changes` what it changed.
+4. `git pull` brings the merged change from SIA's copy into your folder.
+
+Each of them finds `~/sia-home` by itself, in every terminal. If you named another folder for SIA, `sia start` first prints
+a line that tells the terminal where it is.
 
 To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes each Order you approve.
 `sia service install` has the system do that.
