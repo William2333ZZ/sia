@@ -6,7 +6,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from kernel import line_packages, projects, supervisor, workflow_host
+from kernel import line_packages, projects, query, supervisor, workflow_host
 from tests.linux_pretend import pretend_linux
 from tests.test_orchestration import SMALL_WORKFLOW
 from tests.test_parallel import impl_writes
@@ -304,6 +304,37 @@ class OwnLine(OnLinux):
             with self.subTest(line):
                 _, problem = projects.registry({"projects": {"a": {"repo": "a/b", "check": ["x"], "line": line}}})
                 self.assertIn("line", problem)
+
+
+class WhatSiaIsTold(Case):
+    """`sia lines` is a command of SIA's own part. The Kernel tells it which Lines there are, and who uses them."""
+
+    def told(self):
+        return [(x.name, x.projects, dict(x.files)) for x in query.lines(self.home.path)]
+
+    def on(self, **line_of):
+        self.config(projects={name: {"repo": f"someone/{name}", "check": ["true"], **({"line": line} if line else {})} for name, line in line_of.items()})
+
+    def test_the_lines_of_the_home_and_their_projects(self):
+        self.home.setup({}, parallel=1)
+        self.assertEqual(self.told(), [(None, (), {})])
+        station = {"stations/draw.json": '{"name": "draw"}'}
+        self.install(self.package({**station, "tools/data.json": "[]", "tools/a.sh": "x"}))
+        self.on(front="pages", back=None, lost="forms")
+        pages = ("pages", ("front",), {"definition.json": '{"name": "pages"}', **station})
+        self.assertEqual(self.told(), [(None, ("back",), {}), ("forms", ("lost",), {}), pages])
+        self.config(line="pages")
+        self.assertEqual(self.told(), [(None, (), {}), ("forms", ("lost",), {}), ("pages", ("back", "front"), pages[2])])
+
+    def test_settings_in_a_wrong_form_do_not_stop_a_command(self):
+        self.home.setup({}, parallel=1)
+        self.on(back=None)
+        for line in (["x"], 5, "../versions", ""):
+            with self.subTest(line):
+                self.config(line=line)
+                self.assertEqual(self.told(), [(None, (), {}), (str(line), ("back",), {})])
+        self.config(projects={"back": 5})
+        self.assertEqual(self.told(), [(None, (), {})])
 
 
 if __name__ == "__main__":

@@ -47,6 +47,21 @@ def line_files(k, name: str, n: int) -> Path:
     return lines(k) / name / str(n) / "line"
 
 
+def installed(k) -> list[str]:
+    """The names of the Lines in the Kernel store."""
+    return sorted(x.name for x in lines(k).glob("*") if x.is_dir() and NAME_RE.fullmatch(x.name))
+
+
+def texts(k, name: str) -> tuple[tuple[str, str], ...]:
+    """((path, text), ...) of what describes a Line, from the copy in use; () when none is."""
+    n = line_current(k, name) if NAME_RE.fullmatch(name) else None
+    if n is None:
+        return ()
+    root = line_files(k, name, n)
+    return tuple((f.relative_to(root).as_posix(), f.read_text(encoding="utf-8", errors="replace"))
+                 for f in sorted([*root.glob("*.json"), *root.glob("stations/*.json")]) if f.is_file())
+
+
 def _digest(root: Path) -> tuple[str, int]:
     """(fingerprint, byte count)."""
     import hashlib

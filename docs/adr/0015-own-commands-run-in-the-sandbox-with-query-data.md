@@ -26,7 +26,8 @@ The Kernel writes one UTF-8 JSON object to the command's standard input, then cl
   "data": {
     "versions": [{"version": 1, "installed_at": "2026-12-09T14:04:07+08:00", "summary": "...",
                   "cost_usd": "0", "current": true, "self_check": true}],
-    "progress": {"runs": [], "questions": [], "lines": [], "quota": []},
+    "lines": [{"name": null, "projects": ["my-app"], "files": []},
+              {"name": "web", "projects": ["my-site"], "files": [["definition.json", "..."]]}],
     "cwd": "/the/person/s/folder",
     "files": {"<word>": {"path": "/abs/path", "text": "..."}},
     "output_dir": "/a/folder/the/command/writes"
@@ -35,12 +36,16 @@ The Kernel writes one UTF-8 JSON object to the command's standard input, then cl
 ```
 
 - `argv` is everything after `sia`, the command name first.
-- `versions` is `kernel.query.versions()` and `progress` is `kernel.query.progress()`. Both are fresh copies;
-  nothing the command does reaches the version store.
+- `versions` is `kernel.query.versions()` and `lines` is `kernel.query.lines()`. Both are fresh copies;
+  nothing the command does reaches the Kernel store.
+- `lines` has the default Line first. Its `name` is null, because it is in SIA's own part. After it comes each Line
+  that is installed or that the settings name, with the projects that use it and the files that describe it. A Line
+  without files is not installed. `lines` is null when a setting or a file of a Line cannot be read.
 - `files` holds the existing plain files the person named on the command line, read by the Kernel.
 - Files the command writes into `output_dir` are moved into `cwd` after an exit code of 0, never over an
   existing file.
 - A new key may be added to `data`. A key never changes its meaning; a change of meaning raises `protocol`.
+  `progress` is gone since `sia board`, its only reader, is.
 
 ## Limits
 

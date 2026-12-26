@@ -396,9 +396,7 @@ class QueryTest(VersionTestCase):
         # The interface only reads; it has no write at all.
         public = {n for n, v in vars(query).items()
                   if not n.startswith("_") and callable(v) and getattr(v, "__module__", "") == query.__name__}
-        self.assertEqual(public, {"versions", "VersionInfo",  # the progress data (ADR-0015 addendum) is read only too:
-                                  "progress", "Progress", "RunInfo", "QuestionInfo", "SlotInfo", "LineInfo",
-                                  "WindowInfo", "QuotaInfo"})
+        self.assertEqual(public, {"versions", "VersionInfo", "lines", "LineInfo"})
 
     def test_empty_home_gives_nothing_and_creates_nothing(self):
         empty = Home()

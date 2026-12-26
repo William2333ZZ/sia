@@ -294,7 +294,7 @@ LAYERS = {
     "order_moves": (5, ("order_queue", "picking", "resuming")),
     "parallel": (5, ("dispatch", "kernels", "keeper", "picking")),
     "picking": (5, ()), "keeper": (5, ()), "triage": (5, ()), "publish": (5, ()), "kernels": (5, ()),
-    "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ("inbox",)),
+    "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
     "inbox": (5, ("keeper", "picking", "triage")),  # not in the table: what `sia inbox` says about their records
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
