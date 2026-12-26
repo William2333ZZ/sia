@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.linux_pretend import MARK
+
 FAKE_BWRAP = """#!{python} -I
 import os, sys
 argv = sys.argv[1:]
@@ -70,11 +72,10 @@ class Remote:
                 "disk_mb": 50, **extra}
 
     def patch(self, entry: Path) -> None:
-        """Make an entry script like pretend_linux's (one that has not imported cli yet) use this fake machine."""
-        text = entry.read_text()
-        entry.write_text(text.replace("from kernel import cli", (
+        """Make pretend_linux's entry script use this fake machine."""
+        entry.write_text(entry.read_text().replace(MARK, (
             f"launcher.SSH = {str(self.ssh)!r}\nfrom kernel import candidate_checks\n"
-            f"candidate_checks.REQUEST_EXTRA['bwrap'] = {str(self.bwrap)!r}\nfrom kernel import cli")))
+            f"candidate_checks.REQUEST_EXTRA['bwrap'] = {str(self.bwrap)!r}\n{MARK}"), 1))
 
     def leftovers(self) -> list[str]:
         return [x.name for x in self.root.glob("rc-*")]
