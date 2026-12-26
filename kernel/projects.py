@@ -30,6 +30,7 @@ Fetching the repo and checking out happen in this Run's
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
@@ -256,12 +257,17 @@ def lines_text(k) -> str:
     return "\n".join(["Installed Lines:", *out]) if out else "No Line is installed yet (`sia line install <directory>`)."
 
 
-def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool, str]:
+def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple[bool, str]:
     """The decision maker's `sia project add`: written into the Kernel config."""
     try:
         argv = test_command(k, check)
     except (ValueError, ConfigError) as e:
         return False, f"Not registered: the check command cannot run. {str(e).rstrip('.')}."
+    if not branch:
+        branch = "main"
+        if name not in registered(k) and (new := registry({"projects": {name: {"repo": repo, "check": argv}}})[0]):
+            with contextlib.suppress(ConfigError, OSError):  # when it cannot be asked, _branch_hint says so
+                branch = project_tree.default_branch(k, new[name])
     try:
         with k.config.rewrite() as raw:
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}

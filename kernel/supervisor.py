@@ -204,7 +204,7 @@ class Kernel:
                                   "itself, except what always goes to you.")
         return runs.EXIT_OK, dm.stats_text()
 
-    def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str) -> tuple[int, str]:
+    def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str | None) -> tuple[int, str]:
         """The decision maker's `sia project add <name> <owner/repo> --check "<command>"` / `sia project list` (ADR-0025)."""
         if action == "list":
             return runs.EXIT_OK, projects.list_text(self)
@@ -237,7 +237,7 @@ class Kernel:
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return runs.EXIT_REFUSED, "Not registered: write `sia project add <name> <owner/repo> --check \"<command>\"`."
-        ok, text = projects.add(self, name, repo, check, branch or "main")
+        ok, text = projects.add(self, name, repo, check, branch)
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def onboard(self, target: str | None, **how) -> tuple[int, str]:

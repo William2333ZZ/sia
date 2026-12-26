@@ -146,6 +146,22 @@ class Registry(Case):
                 self.register(check=typed)
                 self.assertEqual(json.loads((self.home.kernel / "config.json").read_text())["projects"]["front"]["check"], words)
 
+    def test_a_new_project_takes_the_default_branch_of_its_repository(self):
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"}, branch="trunk")
+        git(self.remote(), "symbolic-ref", "HEAD", "refs/heads/trunk")
+
+        def branch(*args: str, name: str = "front") -> str:
+            r = self.home.sia("project", "add", name, f"someone/{name}", "--check", CHECK, *args)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("Hint", r.stdout if name == "front" and not args else "")
+            return json.loads((self.home.kernel / "config.json").read_text())["projects"][name]["branch"]
+        self.assertEqual(branch(), "trunk")
+        self.assertEqual(branch("--branch", "dev"), "dev")
+        self.assertEqual(branch(name="empty"), "main")
+        self.project_gh("away")._write({**self.project_gh("away")._load(), "fail": {"git_remote": -1}})
+        self.assertEqual(branch(name="away"), "main", "nobody can ask it now, and that stops nothing")
+
     def test_an_item_for_an_unregistered_project_is_not_dispatched(self):
         self.home.setup({1: impl_writes({"app.txt": "hi\n"})}, parallel=2)
         self.file_for("nobody")

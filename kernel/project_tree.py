@@ -213,12 +213,24 @@ def project_refs(k, p: Project, gh) -> set[str]:
 def remote_refs(url: str, auth: tuple[str, ...] = (), repo: Path | None = None) -> dict[str, str]:
     """{ref name: commit} in the repo at url ({} when it is empty), asked from git dir `repo`, else from a throwaway
     one so nothing of the Kernel's is made just to look."""
+    return {name: sha for sha, name in _ls_remote(url, auth=auth, repo=repo)}
+
+
+def default_branch(k, p: Project) -> str:
+    """The branch that p's repo has as its own default; "main" while it has none, as an empty one."""
+    remote = channel(k, p).look_remote()
+    said = _ls_remote("--symref", remote[0], "HEAD", auth=remote[1]) if remote else []
+    return next((to.removeprefix("ref: refs/heads/") for to, name in said if name == "HEAD" and to.startswith("ref: refs/heads/")), "main")
+
+
+def _ls_remote(*asked: str, auth: tuple[str, ...], repo: Path | None = None) -> list[list[str]]:
+    """What git ls-remote answers, each line in the two halves that a tab parts."""
     with tempfile.TemporaryDirectory(prefix="sia-ls-remote-") as tmp:
         if repo is None:
             repo = Path(tmp)
             git(repo, "init", "-q", "--bare")
-        out = git(repo, *auth, "ls-remote", url, network=True)
-    return {name: sha for sha, name in (line.split("\t", 1) for line in out.splitlines() if "\t" in line)}
+        out = git(repo, *auth, "ls-remote", *asked, network=True)
+    return [line.split("\t", 1) for line in out.splitlines() if "\t" in line]
 
 
 def seed_branch(k, p: Project, src: Path, commit: str) -> None:

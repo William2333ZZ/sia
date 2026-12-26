@@ -202,7 +202,7 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name; "
                                             "for folder, your own checkout; for public, yes or no")
     sp.add_argument("--check", default="", help="the check command, for example \"npm test\" (the Kernel runs only this; it reads none from the repo)")
-    sp.add_argument("--branch", default=None, help="the branch to deliver to (default main)")
+    sp.add_argument("--branch", default=None, help="the branch to deliver to (default: the repository's own default branch)")
     sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard: the project name (default from the repo name; "
                                                                         "a registered project is found by its repo)")
     sp.add_argument("--queue", choices=("sia", "own"), help="onboard: put Orders in SIA's queue (sia, the default) or in the project's own repository (own)")
