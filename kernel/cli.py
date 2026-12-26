@@ -129,6 +129,30 @@ def _named(form: str) -> str:
     return " ".join(words[:2]) if words[0] == "order" else words[0]
 
 
+# The options of `sia project` that another action than onboard, which takes all of them, takes too.
+PROJECT_OPTIONS = {"add": ("check", "branch"), "try": ("json",)}
+# What onboard's say of a project that is connected already.
+CONNECTED = {"folder": "folder <name> <your folder>", "public": "public <name> yes", "queue": "queue <name> own", "line": "line <name> <Line>"}
+
+
+def _not_with(args) -> str:
+    """What was typed after `sia project <action>` that this action does nothing with; "" when it takes all of it."""
+    if args.repo is not None and args.action in ("onboard", "try", "remove", "list"):
+        if args.action == "onboard" and args.check:
+            return (f"{args.repo} stands apart from the test command. Put the whole command in quotes, such as "
+                    f"--check \"{args.check} {args.repo}\".")
+        return f"`sia project {args.action}` does nothing with {args.repo}."
+    if args.action == "onboard":
+        return ""
+    for name in ("check", "branch", "queue", "seats", "line", "folder", "same", "public", "dry_run", "json", "as_name"):
+        if getattr(args, name) not in ("", None, False) and name not in PROJECT_OPTIONS.get(args.action, ()):
+            option = "--" + {"as_name": "name", "dry_run": "dry-run"}.get(name, name)
+            goes_with = " or ".join(f"`sia project {x}`" for x in ("onboard", *(x for x, takes in PROJECT_OPTIONS.items() if name in takes)))
+            return f"{option} goes with {goes_with}." + (
+                f" For a project that is connected already, write `sia project {CONNECTED[name]}`." if name in CONNECTED else "")
+    return ""
+
+
 def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     """The parser, the Kernel's commands, and what each is for in one line, which is also how its own help begins."""
     what: dict[str, str] = {}
@@ -397,16 +421,12 @@ def _main(argv: list[str]) -> int:
         code, report = getattr(kernel, args.cmd)(args.number)
     elif args.cmd == "triage-note":
         code, report = kernel.triage_note(args.number, args.verdict == "agree", args.text)
+    elif args.cmd == "project" and (wrong := _not_with(args)):
+        code, report = runs.EXIT_REFUSED, f"Not changed: {wrong}"
     elif args.cmd == "project" and args.action == "onboard":
         code, report = kernel.onboard(args.name, name=args.as_name, check=args.check, branch=args.branch,
                                       queue=args.queue, seats=args.seats, line=args.line, folder=args.folder,
                                       same=args.same, public=args.public, dry_run=args.dry_run, as_json=args.json)
-    elif args.cmd == "project" and args.folder is not None:
-        code, report = 2, ("Not changed: --folder goes with `sia project onboard`. For a project that is connected already, write "
-                           "`sia project folder <name> <your folder>`.")
-    elif args.cmd == "project" and args.public:
-        code, report = 2, ("Not changed: --public goes with `sia project onboard`. For a project that is connected already, write "
-                           "`sia project public <name> yes`.")
     elif args.cmd == "project" and args.action == "try":
         code, report = doctor.try_command(kernel, args.name, args.json)
     elif args.cmd == "project":
