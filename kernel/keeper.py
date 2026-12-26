@@ -104,6 +104,9 @@ from kernel.records import STATUS_PLAIN, KeyTwice, attempt_text, brief, duration
 
 REPO = Path(__file__).resolve().parent.parent
 POLICY_FILE = Path(__file__).with_name("keeper_policy.md")
+# Two pstack principles a model the Kernel asks itself gets in its question (messages), from the Kernel's own copy of
+# the plugin. Before every round the Kernel verifies that copy (launcher.verify_plugin_copies), so both files are there.
+PSTACK_PRINCIPLES = ("skills/principle-fix-root-causes/SKILL.md", "skills/principle-attack-the-premise/SKILL.md")
 KIND = "keeper"
 MARK = "[keeper]"
 MODES = ("off", "shadow", "on")
@@ -1038,25 +1041,31 @@ def prompt(s: Settings, orders: bool = False, asked: bool = False) -> str:
         start = f"{MARK} "
         rules = ("policy.md, below, says what you may propose and when a person decides. The next message is this round's "
                  "records: ")
+        principles = (" The two pstack texts below are for judging an Order that repairs something; policy.md wins where "
+                      "they differ.")
         answer = "Answer with only a JSON array, no code fence and no words around it,"
     else:
         start = f"{MARK} {calls.WORKER}\n"
         rules = ("Read ../materials/policy.md first: what you may propose and when a person decides. It wins over worker.md "
                  "where they differ. The rest of ../materials/ is this round's records: ")
+        principles = ""
         answer = f"Write ./{OUTPUT}: a JSON array"
     return (f"{start}Goal: do the decision-maker's routine chores. You propose; the Kernel checks each proposal and decides.\n"
-            f"{rules}status.md, paused.md, stopped.md, inbox.md, runs.md{judge}. {QUOTES}\n"
+            f"{rules}status.md, paused.md, stopped.md, inbox.md, runs.md{judge}. {QUOTES}{principles}\n"
             f"{answer} of at most {s.max_actions_per_round} entries "
             '{"action": "unpause" | "resume" | "close_issue" | "escalate", "target": ..., "reason": "<one plain sentence>", '
             '"evidence": [...]}; [] when nothing is due.' + verdicts)
 
 
 def messages(s: Settings, orders: bool, materials: Path) -> list[dict]:
-    """The question for a model the Kernel asks itself: the kickoff and the Kernel's policy as the system message; the
-    records, which quote what others wrote, apart from them as the user message."""
+    """The question for a model the Kernel asks itself: the kickoff, the two pstack principles and the Kernel's policy
+    as the system message; the records, which quote what others wrote, apart from them as the user message."""
     policy = materials / "policy.md"
     records = [f"===== {f.name} =====\n\n{f.read_text()}" for f in sorted(materials.iterdir()) if f != policy]
-    return [{"role": "system", "content": f"{prompt(s, orders, asked=True)}\n\n===== policy.md =====\n\n{policy.read_text()}"},
+    copy = launcher.PLUGINS["pstack"].copy
+    principles = [f"===== {name} =====\n\n{(copy / name).read_text(encoding='utf-8')}" for name in PSTACK_PRINCIPLES]
+    system = "\n\n".join([prompt(s, orders, asked=True), *principles, f"===== policy.md =====\n\n{policy.read_text()}"])
+    return [{"role": "system", "content": system},
             {"role": "user", "content": "\n".join(records)}]
 
 
