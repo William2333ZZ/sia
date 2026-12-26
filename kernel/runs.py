@@ -143,6 +143,10 @@ class Refused(Exception):
     """A command was refused; str() is a plain explanation for a person."""
 
 
+class Busy(Refused):
+    """Another command is at work in this home, so this one did not begin."""
+
+
 def ctx(a: dict) -> dict:
     """Which request, history, workspace and code this segment uses: the check's own copy during the self-change check (kernel/version_flow.py)."""
     return a["check"] if a.get("phase") == "check" else a

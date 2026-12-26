@@ -12,6 +12,7 @@ import fcntl
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from kernel import doctor, service
-from kernel.supervisor import Kernel
+from kernel.supervisor import DISPATCHES, Kernel
 
 REPO = Path(__file__).resolve().parent.parent
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
@@ -73,11 +74,31 @@ class Case(unittest.TestCase):
         self.user = throwaway("sia-service-user-")
         for d in (self.home, self.user):
             self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        self.kernel = Kernel(self.home)
+        self.kernel, self.lock = Kernel(self.home), None
 
     def service(self, action: str, manager: Manager, system: str = "darwin", begins=None) -> tuple[int, str]:
-        manager.begins = begins or (lambda: self.kernel.record.event("serve_started"))
+        """`begins`: what the dispatcher does that a start brings up. Left out, it works, until `over`."""
+        manager.begins = begins or self.works
         return service.command(self.kernel, action, run=manager, system=system, user_home=self.user, environ=ENV)
+
+    def holds(self) -> None:
+        """A dispatcher takes the run lock. It has not said yet how its start went."""
+        self.over()
+        (self.home / "kernel").mkdir(exist_ok=True)
+        self.lock = open(self.home / "kernel" / "supervisor.lock", "w")
+        self.addCleanup(self.lock.close)
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        self.lock.write(DISPATCHES)
+        self.lock.flush()
+
+    def works(self) -> None:
+        self.holds()
+        Kernel(self.home).record.event("serve_started")
+
+    def over(self) -> None:
+        """The dispatcher has ended."""
+        if self.lock:
+            self.lock.close()
 
     def job(self, system: str = "darwin") -> service.Unit:
         return service.unit(self.home, system=system, user_home=self.user, environ=ENV)
@@ -184,13 +205,17 @@ class Install(Case):
             for by in ("guard stop", ""):                       # "": a mark that does not say who left it
                 with self.subTest(action, by=by):
                     mine, guards, m = self.mark("service"), self.mark("guard", by=by), Manager(print=ABSENT)
-                    code, said = self.service(action, m)
+                    code, said = self.service(action, m, begins=lambda: None)
                     self.assertEqual(code, 1, said)
                     self.assertFalse(mine.exists())
                     self.assertTrue(guards.exists())            # only a person lifts that one (guard resume)
                     self.assertNotIn("resume", [a for c in m.calls for a in c])
                     self.assertIn("SIA did not start", said)
                     self.assertIn(f"{guards.parent} resume --home {self.home}", said)
+        self.works()  # one started by hand is not held by that mark, but the service is
+        code, said = self.service("start", Manager(print=LOADED), begins=lambda: None)
+        self.assertEqual(code, 1, said)
+        self.assertTrue(said.startswith("SIA works, started by hand, and the service does not take over: "), said)
 
     def test_start_lifts_what_sia_stop_left_before_the_job_starts(self):
         """With the real guard, whose own command lifts its mark and notes when the stop was."""
@@ -204,10 +229,10 @@ class Install(Case):
         r = subprocess.run([*SIA, "--home", str(self.home), "stop"], capture_output=True, text=True, timeout=60)
         self.assertEqual(stops[0].read_text(), guards)
         self.assertIn(f"emergency stop is still in force. A person lifts it with `python3 {guard} resume", r.stdout)
-        self.assertEqual(self.service("start", Manager(print=ABSENT))[0], 1)
+        self.assertEqual(self.service("start", Manager(print=ABSENT), begins=lambda: None)[0], 1)
         stops[0].unlink()
         subprocess.run([*SIA, "--home", str(self.home), "stop"], capture_output=True, timeout=60)
-        begins = lambda: (left.extend(f for f in stops if f.exists()), self.kernel.record.event("serve_started"))  # noqa: E731
+        begins = lambda: (left.extend(f for f in stops if f.exists()), self.works())  # noqa: E731
         code, said = self.service("start", Manager(print=ABSENT), begins=begins)
         self.assertEqual((code, said.splitlines()[0], left), (0, "SIA works in the background now.", []))
         self.assertIn("resumed_at", json.loads((guard / "last-stop.json").read_text()))
@@ -226,11 +251,13 @@ class Install(Case):
         file = self.job().file
         self.assertEqual(file.read_text(), service.render(self.job()))
         file.write_text(file.read_text() + "\n<!-- by another terminal -->\n")
+        self.over()
         m = Manager(print=LOADED)
         code, said = self.service("start", m)
         self.assertEqual((code, m.verbs()), (0, ["print", "bootout", "bootstrap"]), said)
         self.assertIn("another terminal", file.read_text())
         self.assertNotIn("PATH", said)
+        self.over()
         self.service("install", Manager(print=LOADED))
         self.assertEqual(file.read_text(), service.render(self.job()))
 
@@ -242,6 +269,7 @@ class Install(Case):
             for damage in (lambda t: t.replace(sys.executable, "/gone/python3"), lambda t: t.replace("/bin/sia", "/gone/sia"),
                            lambda t: t[:40]):
                 with self.subTest(system, damage=damage(whole)[:400]):
+                    self.over()
                     u.file.parent.mkdir(parents=True, exist_ok=True)
                     u.file.write_text(damage(whole))
                     code, said = self.service("start", Manager(**asks), system=system)
@@ -253,7 +281,13 @@ class Install(Case):
         self.service("start", Manager(print=ABSENT))
         mark, looks = self.mark("service"), [RUNNING, RUNNING, LOADED]
         m = Manager()
-        m.answers = mock.Mock(get=lambda verb, none: (self.assertTrue(mark.exists()), looks.pop(0))[1] if verb == "print" else none)
+
+        def looked():
+            self.assertTrue(mark.exists())
+            if looks[0] is LOADED:
+                self.over()
+            return looks.pop(0)
+        m.answers = mock.Mock(get=lambda verb, none: looked() if verb == "print" else none)
         code, said = self.service("start", m)
         self.assertEqual((code, said.splitlines()[0], looks), (0, "SIA works in the background now.", []))
         self.assertEqual(m.verbs(), ["print"] * 3 + ["bootout", "bootstrap"])
@@ -266,33 +300,71 @@ class Install(Case):
             self.assertIn("SIA works in the background already", self.service(action, Manager(print=RUNNING), begins=lambda: None)[1])
 
     def test_a_dispatcher_that_was_started_by_hand_after_a_stop_is_no_stop_under_way(self):
-        self.mark("service")
-        os.utime(self.home / "kernel" / "service" / "stopped", (time.time() - 60,) * 2)
-        self.kernel.record.event("serve_started")
-        with open(self.home / "kernel" / "supervisor.lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            m = Manager(print=ABSENT)
-            code, said = self.service("start", m, begins=lambda: None)
+        os.utime(self.mark("service"), (time.time() - 60,) * 2)
+        self.works()
+        m = Manager(print=ABSENT)
+        code, said = self.service("start", m, begins=lambda: None)
         self.assertEqual((code, "started by hand" in said), (0, True), said)
         self.assertEqual(m.verbs().count("print"), 1, "it waited for nothing")
 
+    def refused(self, why: str = "No login.", request: str = "serve") -> None:
+        self.kernel.record.event("start_refused", None, request=request, reason=why)
+
     def test_a_start_that_takes_long_says_that_it_goes_on(self):
-        """The dispatcher holds its lock and checks that the programs can log in. It has not said yet how that went."""
-        self.service("start", Manager(print=ABSENT))  # an earlier start that worked says nothing of this one
-        with open(self.home / "kernel" / "supervisor.lock", "w") as lock, mock.patch.object(service, "START_SECONDS", 0.1):
-            begins = lambda: fcntl.flock(lock, fcntl.LOCK_EX)  # noqa: E731
-            for m in (Manager(print=ABSENT), Manager(print=RUNNING)):  # and again, while it is still at it
-                code, said = self.service("start", m, begins=begins)
+        """The dispatcher holds its lock and checks that the programs can log in. It has not said yet how that went. The word of the one
+        before it, which worked, says nothing of this one, whoever started this one: a person, or the system after a crash."""
+        self.service("start", Manager(print=ABSENT))
+        self.over()
+        time.sleep(1.1)  # the words carry whole seconds
+        with mock.patch.object(service, "START_SECONDS", 0.1):
+            for answer, begins in ((ABSENT, self.holds), (RUNNING, lambda: None), (LOADED, lambda: None)):  # again, and one started by hand
+                code, said = self.service("start", Manager(print=answer), begins=begins)
                 self.assertEqual((code, said.splitlines()[0][:16]), (0, "SIA is starting."), said)
-            self.kernel.record.event("start_refused", None, request="serve", reason="No login.")
-            begins = lambda: self.kernel.record.event("start_refused", None, request="serve", reason="No login.")  # noqa: E731
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            code, said = self.service("start", Manager(print=LOADED), begins=begins)
+            self.refused()
+            self.over()
+            code, said = self.service("start", Manager(print=LOADED), begins=self.refused)
             self.assertEqual((code, said.splitlines()[0]), (1, "SIA did not start: No login."))
+
+    def test_a_start_ends_with_a_stop_that_comes_meanwhile(self):
+        """Nobody said that SIA works, and nothing tries again."""
+        for began in (lambda: None, self.holds, self.works):
+            with self.subTest(began=began):
+                self.over()
+                at = time.monotonic()
+                code, said = self.service("start", Manager(print=ABSENT), begins=lambda: (began(), self.mark("service")))
+                self.assertEqual((code, said), (1, "SIA did not start: it was stopped again."))
+                self.assertLess(time.monotonic() - at, service.START_SECONDS / 2)
+
+    def test_a_start_waits_for_a_process_that_was_refused_and_is_still_ending(self):
+        """It starts nothing while that is there, and would then wait in vain for its word."""
+        self.refused("An old reason.")
+        looks = [RUNNING, RUNNING, LOADED]
+        m = Manager()
+        m.answers = mock.Mock(get=lambda verb, none: looks.pop(0) if verb == "print" else none)
+        code, said = self.service("start", m, begins=self.refused)
+        self.assertEqual((code, said.splitlines()[0], looks), (1, "SIA did not start: No login.", []))
+
+    def test_a_login_that_was_repaired_in_whatever_way_is_looked_at_again(self):
+        state = self.home / "kernel" / "state" / "login.json"
+        state.parent.mkdir(parents=True)
+        for held, want in (({"broken": {"codex": {}}, "tried_at": 5}, {"broken": {"codex": {}}}), ([1], {})):
+            state.write_text(json.dumps(held))
+            self.over()
+            self.service("start", Manager(print=ABSENT))
+            self.assertEqual(json.loads(state.read_text()), want)
+
+    def test_a_file_that_cannot_be_written_is_said(self):
+        agents = self.job().file.parent
+        agents.mkdir(parents=True)
+        agents.chmod(0o500)
+        self.addCleanup(agents.chmod, 0o700)
+        code, said = self.service("start", Manager(print=ABSENT))
+        self.assertEqual(code, 1)
+        self.assertRegex(said, rf"^SIA did not start, because {re.escape(str(agents))}/\S+ cannot be read or written \(Permission denied\)\.$")
 
     def test_two_starts_at_the_same_moment_go_one_after_the_other(self):
         first, inside, go_on = Manager(print=ABSENT), threading.Event(), threading.Event()
-        begins = lambda: (inside.set(), go_on.wait(20), self.kernel.record.event("serve_started"))  # noqa: E731
+        begins = lambda: (inside.set(), go_on.wait(20), self.works())  # noqa: E731
         second = Manager(print=RUNNING)
         with concurrent.futures.ThreadPoolExecutor() as pool:
             one = pool.submit(self.service, "start", first, begins=begins)
@@ -305,8 +377,8 @@ class Install(Case):
                              ["SIA works in the background now.", "SIA works in the background already (process 4242)."])
 
     def test_it_says_that_sia_works_only_on_the_dispatchers_word_and_else_why_not(self):
-        self.kernel.record.event("start_refused", None, request="serve", reason="An old reason.")
-        refused = lambda request, why: lambda: self.kernel.record.event("start_refused", None, request=request, reason=why)  # noqa: E731
+        self.refused("An old reason.")
+        refused = lambda request, why: lambda: self.refused(why, request)  # noqa: E731
         silent = "its dispatcher said nothing for 0.1 seconds."
         for begins, want in ((refused("serve", "GitHub did not answer."), "GitHub did not answer."),
                              (refused("serve", "SIA did not start: no login."), "no login."),
@@ -319,11 +391,8 @@ class Install(Case):
         self.assertEqual(self.service("start", Manager(print=LOADED))[0], 0)
 
     def test_install_says_so_when_a_dispatcher_started_by_hand_holds_the_lock(self):
-        lock = self.home / "kernel" / "supervisor.lock"
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        with open(lock, "w") as held:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            code, said = self.service("install", Manager(print=ABSENT))
+        self.works()
+        code, said = self.service("install", Manager(print=ABSENT), begins=lambda: None)
         self.assertEqual(code, 0, said)
         self.assertIn("takes over", said)
 
@@ -370,6 +439,7 @@ class Install(Case):
         said = self.service("status", Manager(print=LOADED))[1]
         self.assertIn("sia stop", said)
         self.assertIn("sia service start", said)
+        self.over()
         self.service("install", Manager(), system="linux")
         self.assertIn("4242", self.service("status", Manager(show=UNIT_RUNNING), system="linux")[1])
 
@@ -453,16 +523,50 @@ class StopRule(Case):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertEqual([e["event"] for e in self.started()], ["start_refused"])
 
-    def test_a_damaged_inbox_is_a_reason_not_to_start_and_no_crash_after_it(self):
-        home = Path(self.home)
-        doctor.make_home(home, 5, 60, None)
-        subprocess.run([sys.executable, str(REPO / "tests" / "clean_home.py"), "--fake-agent", str(home / "kernel" / "config.json")],
+    def working_home(self) -> None:
+        """A home whose agents are the test suite's fake ones."""
+        self.home = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-h-", dir="/tmp")))  # Cursor needs a short path
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        doctor.make_home(self.home, 5, 60, None)
+        subprocess.run([sys.executable, str(REPO / "tests" / "clean_home.py"), "--fake-agent", str(self.home / "kernel" / "config.json")],
                        check=True, capture_output=True, timeout=60)
-        (home / "kernel" / "channel").mkdir(exist_ok=True)
-        (home / "kernel" / "channel" / "inbox.json").write_text(json.dumps({"items": [{"number": 1}]}))
-        r = self.sia("serve", by_service=True)
-        self.assertEqual((r.returncode, [e["event"] for e in self.started()]), (2, ["start_refused"]), r.stdout + r.stderr)
-        self.assertIn("Item 1 in ", self.started()[0]["reason"])
+
+    def test_a_damaged_record_is_a_reason_not_to_start_and_no_crash_after_it(self):
+        self.working_home()
+        for file, held, want in (("channel/inbox.json", json.dumps({"items": [{"number": 1}]}), "Item 1 in "),
+                                 ("state/items.json", "{", "says which Orders are approved, and it is damaged"),
+                                 ("state/items.json", "[1]", "says which Orders are approved, and it is damaged")):
+            with self.subTest(file, held=held):
+                f = self.home / "kernel" / file
+                f.parent.mkdir(exist_ok=True)
+                f.write_text(held)
+                r = self.sia("serve", by_service=True)
+                self.assertEqual((r.returncode, self.started()[-1]["event"]), (2, "start_refused"), r.stdout + r.stderr)
+                self.assertIn(want, self.started()[-1]["reason"])
+                f.unlink()
+
+    def test_a_stop_counts_while_the_dispatcher_still_checks_the_logins_and_an_older_one_does_not(self):
+        self.working_home()
+        k = Kernel(self.home)
+        k.stop_switch.parent.mkdir(exist_ok=True)
+        k.stop_switch.write_text("all")  # of a dispatcher that is gone
+        seen, late = [], threading.Timer(10, lambda: (seen.append("late"), k.stop_switch.write_text("all")))  # else it stays up for ever
+        late.start()
+
+        def checks():
+            seen.append(k.stop_switch.exists())
+            k.stop_switch.write_text("all")  # `sia stop`
+        with mock.patch.object(k, "preflight", checks), mock.patch.object(k, "catch_stop_signals"):
+            code, said = k.serve()
+        late.cancel()
+        self.assertEqual((seen, k.stop_switch.exists()), ([False], False), said)
+
+    def test_a_serve_beside_one_that_works_leaves_no_word_on_a_start(self):
+        self.working_home()
+        self.works()
+        r = self.sia("serve")
+        self.assertEqual((r.returncode, "it already runs in this home" in r.stdout + r.stderr), (2, True))
+        self.assertEqual([e["event"] for e in self.started()], ["serve_started"])
 
     def test_the_operator_starting_serve_by_hand_is_not_held(self):
         self.mark("service")

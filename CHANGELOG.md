@@ -25,6 +25,7 @@ On `master` since 0.2.0:
 - `sia service start` starts SIA again after `sia stop`, also where the guard is installed. It answers once SIA works, or
   says why it does not. SIA's page has a button for it. A login that you repaired counts at the next start. Before, SIA
   could refuse for up to five minutes with what its last check had found.
+- `sia stop` counts from the first second of a start. Before, SIA could forget it while it still checked its logins.
 - A seat that names two programs goes on with one while the other has used up its plan. Before, only a home with one seat
   did that. When a used-up plan or failed Runs keep `sia serve --until-idle` from every Order, it now says so, and exits
   with 3. When a login or the set-up does, it says what to do, and exits with 2.

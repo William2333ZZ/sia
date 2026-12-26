@@ -140,7 +140,7 @@ class Kernel:
         try:
             fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise runs.Refused(busy) from None
+            raise runs.Busy(busy) from None
         self.lock_file.truncate(0)
         self.lock_file.write(DISPATCHES if dispatches else "")
         self.lock_file.flush()
@@ -526,7 +526,8 @@ class Kernel:
             if not self.run_lock_held():
                 return runs.EXIT_OK, "SIA has stopped: the `sia serve` waiting for new work has exited."
             time.sleep(sandbox_run.POLL_SECONDS)
-        return runs.EXIT_REFUSED, "Stop requested, but the `sia serve` waiting for new work did not exit in time. Press Ctrl-C in its terminal."
+        return runs.EXIT_REFUSED, ("Stop requested. `sia serve` has not ended yet. It ends when what it does at this moment is over, such as "
+                                   "the check that its programs can log in. Ctrl-C ends it at once, if it runs in a terminal.")
 
     def run_lock_held(self) -> bool:
         """Whether another process holds the run lock (say, a serve waiting for new work). Only looks; does not take it."""

@@ -37,9 +37,10 @@ def _file(k) -> Path:
 
 def _load(k) -> dict:
     try:
-        return json.loads(_file(k).read_text())
+        st = json.loads(_file(k).read_text())
     except (OSError, ValueError):
         return {}
+    return st if isinstance(st, dict) else {}
 
 
 def _update(k, fn) -> dict:
@@ -185,9 +186,14 @@ def sign_in(k, command: str) -> tuple[int, str]:
         return 2, unread
     code, said = (_mcode_sign_in(k) if command == supply.program("mcode").login else
                   claude_login.run(k.kernel_dir, launcher.find("claude-code"), launcher.outside_env()))
-    if code == 0:  # what an earlier check found is over: the next start looks for itself
-        _update(k, lambda st: st.pop("tried_at", None))
+    if code == 0:
+        look_again(k)
     return code, said
+
+
+def look_again(k) -> None:
+    """A person may have repaired a login since the last check: the next one looks for itself, however short ago that was."""
+    _update(k, lambda st: st.pop("tried_at", None))
 
 
 def _mcode_sign_in(k) -> tuple[int, str]:

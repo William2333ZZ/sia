@@ -453,6 +453,14 @@ class Items:
                 rec.setdefault("no", rec["held"])
         return data
 
+    def readable(self) -> None:
+        """Refuse the start where the record is damaged. Whoever needs it then would end with a traceback."""
+        try:
+            self.load()
+        except (OSError, ValueError, AttributeError) as e:
+            raise ConfigError(f"SIA did not start: {self.file} says which Orders are approved, and it is damaged ({e}). Put a good copy "
+                              "of it there, or move it away: then each Order waits for your yes again.") from e
+
     def stamp(self):
         """What changes with each write of the records."""
         try:
