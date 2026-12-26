@@ -85,7 +85,7 @@ PROCESS_STARTERS = {
     "kernel/service.py": "when the decision maker runs `sia service start|install|uninstall|status`, runs launchctl or systemctl "
                          "--user outside the sandbox, touching only this home's one resident service, and the resume of this home's "
                          "guard (ADR-0031); dispatch, the keeper and Runs never call it",
-    "kernel/login_check.py": "the login self-check before dispatch: one tiny Claude call with launcher's sandbox arguments, "
+    "kernel/login_check.py": "the login self-check before dispatch, and what is on record of it: one tiny Claude call with launcher's sandbox arguments, "
                              "and codex login status on SIA's own login outside the sandbox (#22); when the user runs "
                              "`sia mcode-login`, the CLI's own login on SIA's data directory",
 }
@@ -343,7 +343,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/landing.py", "project_flow"): "L4 -> L4, local import (cycle): lines",
     ("kernel/landing.py", "version_flow"): "L4 -> L4, local import (cycle): lines",
     ("kernel/limits.py", "plan_usage"): "L0 -> L0, local import (cycle): _plan_limits",
-    ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: what_to_do, _check_claude, _blocked_text",
+    ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: what_to_do, _check_claude, due, look",
     ("kernel/login_check.py", "claude_login"): "L2 -> L2, same layer: what_to_do, _check_claude",
     ("kernel/login_check.py", "launcher"): "L2 -> L2, same layer: what_to_do, _check_claude, _check_codex",
     ("kernel/order_ops.py", "advice"): "L3 -> L5, local import (cycle): approve",

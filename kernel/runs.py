@@ -50,12 +50,14 @@ class Paused:
     reason: str
     stop_kind: str = ""  # "": nothing named the cause; a person decides
     plan_wait: dict | None = None  # {"program", "until"}: only with stop_kind "plan"
+    login_of: str = ""  # the program whose login it waits for: only with stop_kind "login"
     gone_model: dict | None = None  # agents.Gone as a dict: only with stop_kind "model_gone"
 
     def __post_init__(self) -> None:
         if self.status not in PENDING or (self.stop_kind and self.status != "stopped") \
                 or (self.plan_wait is None) == (self.stop_kind == "plan") \
-                or (self.gone_model is None) == (self.stop_kind == "model_gone"):
+                or (self.gone_model is None) == (self.stop_kind == "model_gone") \
+                or bool(self.login_of) != (self.stop_kind == "login"):
             raise ValueError(f"not a pause: {self!r}")
 
     @classmethod
@@ -78,9 +80,9 @@ class Paused:
         return cls("stopped", reason, "plan", {"program": program, "until": until})
 
     @classmethod
-    def for_login(cls, reason: str) -> Paused:
+    def for_login(cls, program: str, reason: str) -> Paused:
         """A program's login broke: the dispatcher carries the Run on once the login works again (#22)."""
-        return cls("stopped", reason, "login")
+        return cls("stopped", reason, "login", login_of=program)
 
     @classmethod
     def for_seat(cls) -> Paused:
@@ -366,6 +368,8 @@ class RunStore:
                 a["plan_wait"] = dict(ending.plan_wait)
             if ending.gone_model is not None:
                 a["gone_model"] = dict(ending.gone_model)
+            if ending.login_of:
+                a["login_of"] = ending.login_of
         # With more segments to come this process goes on (the version flow): record it, so other processes see it is alive.
         owner = os.getpid() if (more and not paused) else None
         if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k.stopped_by_service():

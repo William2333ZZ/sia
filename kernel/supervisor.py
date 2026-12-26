@@ -43,7 +43,7 @@ from typing import Callable
 
 from kernel import (advice, agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, order_moves, picking,
+from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, model_login, onboard, order_moves, picking,
                     project_flow, projects,
                     resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
@@ -151,7 +151,13 @@ class Kernel:
             self.lock()
             if paused := gates.pause_text(self):
                 raise runs.Refused(f"SIA did not start a new Run. {paused}")
+            on_record = login_check.broken(self)
             self.preflight()
+            for name in sorted(on_record.keys() & adapter.programs):  # a person may have repaired it, and waits for this Run
+                self.login_works(adapter.adapters[name])
+            shut = gates.logins(self)
+            if shut and seats.room(self, cfg, adapter, (), ()).new_seat(seats.SIA, shut) is None:
+                raise runs.Refused("\n".join(["SIA did not start a new Run.", *map(gates.text, shut.values())]))
         except (limits.ConfigError, runs.Refused) as e:
             self.record.event("start_refused", None, request=request, reason=str(e))
             return runs.EXIT_REFUSED, str(e)
@@ -429,9 +435,17 @@ class Kernel:
         """Before new work. Another Run is no reason to refuse it: one that waits or is stopped part-way holds only its own
         Order, and one that a dead dispatcher left at work is taken over by the next (#39)."""
         self.runs.recover()
-        ok, why, _ = login_check.gate(self, self.config.startable(self)[1])  # the login check before work starts (#22)
-        if not ok:
-            raise runs.Refused(why)
+        # The login check before work starts (#22). What is on record as not working holds nobody up: the dispatch loop looks at
+        # that beside its work.
+        team = self.config.startable(self)[1]
+        login_check.look_again(self)
+        for name in login_check.due(self, team):
+            if name not in login_check.broken(self):
+                self.login_works(team.adapters[name])
+
+    def login_works(self, adapter) -> bool:
+        """Look whether this program can log in now. What was found is on record then."""
+        return login_check.look(self, adapter, model_login.key_works)
 
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
@@ -691,9 +705,6 @@ class Kernel:
             self.config.startable(self)
         except limits.ConfigError as e:
             return str(e).rstrip(".")
-        names = ", ".join(supply.program(p).plain for p in sorted(login_check.broken(self)))
-        if names:
-            return f"the login of {names} does not work"
         closed = {p: g for p, g in gates.paused(self, cfg, None).items() if p in team.programs}
         room = seats.room(self, cfg, team, (), ())
         if closed and (not room.can_start(closed) or room.new_seat(seats.SIA, closed) is None):

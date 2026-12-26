@@ -1,6 +1,6 @@
 """Dispatch gates (ADR-0021): with no one watching, pause new work only on a real problem; never cut off a Run in progress.
 
-Kept per program (one Line, one program: Claude Code, Codex); one program paused does not touch the other. Two gates:
+Kept per program (one Line, one program: Claude Code, Codex); one program paused does not touch the other. Three gates:
 
 - Failed in a row (kind "failures"): the last N Runs this program ended (Kernel config pause_after_failures,
   default 5) all failed (a refused candidate counts). Runs the decision maker abandoned, and Runs that succeeded with
@@ -15,6 +15,8 @@ Kept per program (one Line, one program: Claude Code, Codex); one program paused
 - Plan limit hit (kind "quota"): a call reports its plan usage used up or rate limited. That Run is treated as
   stopped (kernel.supervisor). The program reopens by itself at the reset time (fifteen minutes later if unknown),
   and the dispatcher carries on the Runs that stopped for it.
+- Login not working (kind "login"): it is on record as that (kernel/login_check.py). The program reopens by itself once a look
+  finds that it can log in, and the dispatcher carries on the Runs that stopped for it.
 
 One Order failing again and again is not handled here: after one failure the Kernel withdraws its approval and adds
 sia-failed, and it is not dispatched again by itself (order_queue.settle_item). Plan usage readings are only shown
@@ -22,7 +24,7 @@ to a person; no decision here uses them.
 
 SIA's own picking (ADR-0024) stopping to wait for a person is a gate here too, named "picking" rather than a program.
 kernel/picking.py decides whether it stops; how the decision maker is told and how it reopens (`sia unpause`) are the
-same as for the two gates above. It holds back no slot.
+same as for the gates above. It holds back no slot.
 
 `sia pause` is the person's own pause of new work, for every program (`person_pause`). It is no Gate: a Gate also holds
 back Runs that would carry on by themselves, and this one leaves everything in work alone.
@@ -34,7 +36,7 @@ import json
 import time
 from dataclasses import dataclass
 
-from kernel import agents, filelock, limits, plan_usage, supply
+from kernel import agents, filelock, limits, login_check, plan_usage, supply
 from kernel.records import Follower, brief, follow, now
 
 DEFAULT_PAUSE_AFTER_FAILURES = 5
@@ -45,7 +47,7 @@ PICKING = "picking"
 @dataclass(frozen=True)
 class Gate:
     program: str          # adapter name ("claude-code", "codex"; in tests "fake", "fake-codex")
-    kind: str             # "failures" / "quota"
+    kind: str             # "failures" / "quota" / "login"
     why: str              # plain words: which gate, and the numbers behind it
     recover: str          # plain words: how it reopens
     until: float | None   # reopens by itself at this time; None means it waits for the decision maker
@@ -202,8 +204,8 @@ def failed_in_a_row(k) -> dict[str, list[int]]:
 
 
 def paused_programs(k) -> set[str]:
-    """Programs the dispatch gates hold back (limit hit, failed in a row): new Runs are not put on their slots."""
-    return set(exhausted_until(k)) | set(failed_in_a_row(k))
+    """Programs the dispatch gates hold back (limit hit, failed in a row, no login): new Runs are not put on their slots."""
+    return set(exhausted_until(k)) | set(failed_in_a_row(k)) | set(login_check.broken(k))
 
 
 def _quota_marks(k) -> dict:
@@ -292,10 +294,11 @@ def pause_text(k) -> str:
 
 def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
     """Programs whose dispatch is paused now, and why. The caller passes the picking gate (kernel/picking.py's gate, or None to leave it out)."""
-    out: dict[str, Gate] = {}
+    out = logins(k)
     for program, until in exhausted_until(k).items():
-        out[program] = Gate(program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
-                            f"It reopens by itself at about {_when(until)}, and work that stopped for it carries on then", until)
+        out.setdefault(program, Gate(
+            program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
+            f"It reopens by itself at about {_when(until)}, and work that stopped for it carries on then", until))
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
     rests_on = follow(k, Ended).changes, k.config.raw()
     for program, g in k.runs.kept(("failures", n), rests_on, lambda: _failures(k, n)).items():
@@ -303,6 +306,14 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
     if picking_gate is not None:
         out[picking_gate.program] = picking_gate
     return out
+
+
+def logins(k) -> dict[str, Gate]:
+    """The programs whose login is on record as not working. Before the other gates: only a person can open this one."""
+    return {program: Gate(program, "login", f"the login of {supply.program(program).plain} does not work: {login_check.said(k, program)}",
+                          " ".join(login_check.what_to_do(k, program).split()).rstrip(".")
+                          + ". SIA looks again by itself every five minutes, and work that stopped for it carries on once it works", None)
+            for program in sorted(login_check.broken(k))}
 
 
 def _failures(k, n: int) -> dict[str, Gate]:

@@ -450,14 +450,17 @@ class Install(Case):
         code, said = self.service("start", m, begins=self.refused)
         self.assertEqual((code, said.splitlines()[0], looks), (1, "SIA did not start: No login.", []))
 
-    def test_a_login_that_was_repaired_in_whatever_way_is_looked_at_again(self):
+    def test_a_start_says_which_login_does_not_work_and_how_to_repair_it(self):
+        """It works in the background then, and starts nothing with that program: a person who reads only this knows why."""
         state = self.home / "kernel" / "state" / "login.json"
         state.parent.mkdir(parents=True)
-        for held, want in (({"broken": {"codex": {}}, "tried_at": 5}, {"broken": {"codex": {}}}), ([1], {})):
-            state.write_text(json.dumps(held))
-            self.over()
-            self.service("start", Manager(print=ABSENT))
-            self.assertEqual(json.loads(state.read_text()), want)
+        for held, says in (({"broken": {"codex": {"at": 5, "output": "Not logged in"}}}, True), ({}, False), ([1], False)):
+            with self.subTest(held=held):
+                state.write_text(json.dumps(held))
+                self.over()
+                code, said = self.service("start", Manager(print=ABSENT))
+                self.assertEqual(code, 0, said)
+                self.assertEqual(["Not logged in" in said, "log in to SIA's own Codex again" in said], [says, says], said)
 
     def test_a_file_that_cannot_be_written_is_said(self):
         agents = self.job().file.parent

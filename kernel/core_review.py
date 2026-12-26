@@ -306,7 +306,7 @@ CHECKLIST = {
                  "Does it still write no address, model or limit that the person did not give?",
                  "Does check still go through calls.call with the sandbox and the gateway of a Run, and leave nothing in "
                  "run/?"),
-        "tests": ("tests.test_model_login", "tests.test_start"),
+        "tests": ("tests.test_model_login", "tests.test_start", "tests.test_refused_key"),
     },
     "kernel/console.py": {
         "prevents": "`sia open` runs one commit of SIA console and nothing else, checked byte for byte at every start, "

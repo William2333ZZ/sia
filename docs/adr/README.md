@@ -146,8 +146,9 @@ Enforced by `kernel/kernels.py`, `tests/test_kernel_switch.py` and `tests/test_i
 People see calls, time, tokens and plan windows, never dollars. Each Run is capped by
 `limits.per_attempt_minutes`, by `limits.per_attempt_usd` as a backstop at public prices, and by
 `plan_limits.<program>.per_attempt_calls` (default 80). New dispatch for one program pauses after
-`pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`, and while its plan's quota is used
-up, until the reset. While the quota of one is used up, a seat that names two programs works with the other.
+`pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`; while its plan's quota is used
+up, until the reset; and while its login does not work, until SIA finds that it does. While the quota of one is used up
+or its login does not work, a seat that names two programs works with the other.
 The owner pays for a plan, not by the token, and normal work should never meet a gate.
 A Run paused because its model service was not there (ADR-0033) counts like a failed one, once however often it tries,
 so an outage does not run through the queue. One paused because its model is gone (ADR-0033) closes the gate alone, for
@@ -156,8 +157,8 @@ when the Kernel config asks for another model or at another address.
 The failure-streak gate pauses new dispatch only. A Run that succeeds breaks the streak and reopens it too. A
 used-up quota also pauses a running Run before its next call to that program, until the reset. `total_usd` and
 `stop_at_percent` are ignored.
-Enforced by `kernel/limits.py`, `kernel/gates.py`, `kernel/plan_usage.py`, `tests/test_gates.py` and
-`tests/test_plan_usage.py`.
+Enforced by `kernel/limits.py`, `kernel/gates.py`, `kernel/plan_usage.py`, `kernel/login_check.py`,
+`tests/test_gates.py`, `tests/test_plan_usage.py` and `tests/test_refused_key.py`.
 
 ## ADR-0022. The triage agent is off, shadow or on
 

@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from kernel import filelock, kernels, login_check, runs
+from kernel import filelock, gates, kernels, runs
 from kernel.records import Follower, follow
 from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
 
@@ -388,8 +388,6 @@ def _start(k, u: Unit, kind: str, anew: bool, run, asked: int | None) -> tuple[i
         tmp.replace(u.file)
         k.record.event("service_installed", None, name=u.name, file=str(u.file))
     stopped = held(k.home)
-    if not works:
-        login_check.look_again(k)  # what kept it from starting may be repaired since, by this person
     if failed := _apply(run, install_steps(u, state)):
         return EXIT_FAILED, "SIA did not start: " + failed
     if stopped:
@@ -404,6 +402,7 @@ def _start(k, u: Unit, kind: str, anew: bool, run, asked: int | None) -> tuple[i
              ("SIA works already, started by hand." if works else "Another command of SIA is at work in this home.")
              + f" The service tries every {RESTART_SECONDS} seconds and takes over when it ends." if by_hand else
              f"SIA works in the background already ({detail})." if works else "SIA works in the background now.",
+             *(f"{gates.text(g)} SIA looks now too: if it is repaired already, that is all." for g in gates.logins(k).values()),
              "The system starts it again after a crash, and when you log in after a restart of this computer. After `sia stop` it stays "
              "stopped until `sia service start`."]
     if writes:

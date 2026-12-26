@@ -398,6 +398,10 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   reboot too, and `sia service start` starts it again. The first start writes the job, with the `PATH` and proxy settings
   of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
   `sia service install` writes it anew.
+- When the login of a program stops working, or its model service refuses the key, SIA tells you once, with the command
+  that repairs it, such as `sia claude-login`. It starts nothing with that program until then. The other programs work on,
+  and a Run that stopped for the login keeps its place. SIA looks at the login again every five minutes, when it starts,
+  and before a Run that you resume by hand. Once it works, new work and the stopped Runs go on by themselves.
 - A Run stopped by a crash, the service manager, GitHub not answering, or its model service being down resumes by
   itself while `sia serve` runs, up to 3 times. A Run you stopped waits for you.
 - The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
@@ -573,7 +577,11 @@ as a plugin it finds by itself).
 - **It reports no dollars and no plan usage**: the Run's dollar cap does not bind it; the time cap, the call timeout,
   `plan_limits.cursor` and the token limits in `cursor.limits` do. When a call fails, the record gives the reason in
   Cursor's own last report on its standard error. That report never pauses a Run; what the endpoint answers does. An
-  HTTP 401 is a login stop: the key was refused, so a person fixes the key file or the endpoint. An HTTP 500 or above,
+  HTTP 401 is a login stop: the service refused the key. Cursor then gets no new work, and `sia status` and `sia inbox`
+  name `sia cursor-login`, which takes a new key; see [Keep it running](#keep-it-running). SIA asks the model for one word
+  every five minutes, and at once when the key file or the config was written. A 401 or 403 says that the key is still
+  refused. When the service does not answer, SIA tells you both: the key was refused, and nobody could tell since. Any
+  other answer means that the service takes the key, and SIA goes on by itself. In a call, an HTTP 500 or above,
   or no answer, means the model service is down: the Run pauses and goes on by itself, as after a crash. An answer with
   the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run pauses at
   once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on by

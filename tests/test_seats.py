@@ -177,12 +177,14 @@ class GatesPerAgency(Case):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({p: {"until": time.time() + 3600, "attempt": "a-0000"} for p in programs}))
 
-    def try_with(self, blocked: str) -> set[int]:
+    def try_with(self, blocked: str, **how) -> set[int]:
         self.front({1: impl_writes({"app.txt": "one\n"}), 2: impl_writes({"sia/two.py": "X = 2\n"})},
                    FAKE, {**CODEX, "agency": "front"})
         self.blocked(blocked)
         self.file_for(), self.item()
-        self.serve()
+        said = self.serve(expect=3).stdout
+        self.assertIn("SIA paused new work for", said, "an approved Order waits for that seat")
+        self.assertNotIn("No approved work is left", said)
         return set(self.runs())
 
     def test_the_projects_seat_gated_sia_goes_on(self):
@@ -190,6 +192,22 @@ class GatesPerAgency(Case):
 
     def test_sias_seat_gated_the_project_goes_on(self):
         self.assertEqual(self.try_with("fake"), {1})
+
+    def test_an_idle_sia_does_not_call_the_queue_empty_while_an_order_waits_for_a_shut_seat(self):
+        self.front({1: impl_writes({"app.txt": "one\n"}), 2: impl_writes({"sia/two.py": "X = 2\n"})}, FAKE, {**CODEX, "agency": "front"})
+        self.blocked("fake-codex")
+        idle = lambda: [e["text"] for e in self.home.decision_log() if "SIA can start no new work now" in e.get("text", "")]  # noqa: E731
+        empty = lambda: [e["text"] for e in self.home.decision_log() if "The queue is empty" in e.get("text", "")]  # noqa: E731
+        serve = self.home.background("serve")
+        self.addCleanup(serve.kill)
+        self.home.wait_for(empty)
+        two = self.item()
+        self.home.wait_for(lambda: self.runs().get(two, {}).get("status") == "succeeded" and len(empty()) == 2)
+        self.file_for(), self.item()
+        self.home.wait_for(idle)
+        self.assertEqual((len(empty()), len(self.runs())), (2, 2))
+        self.home.sia("stop")
+        serve.communicate(timeout=60)
 
     def test_with_every_seat_gated_sia_stays_up_round_after_round(self):
         self.front({1: impl_writes({"sia/one.py": "X = 1\n"})}, FAKE, {**CODEX, "agency": "front"})
@@ -579,6 +597,12 @@ class Choosing(unittest.TestCase):
         self.assertEqual(r.resume_seat(theirs), 2)
         full = self.room([FAKE, FRONT], self.run_(1, slot=1, project="front"))
         self.assertIsNone(full.resume_seat(theirs), "its own seats are taken: wait; SIA's are not lent")
+
+    def test_a_seat_of_two_programs_takes_work_while_one_of_them_cannot_log_in(self):
+        r = self.room([{"implementer": "fake", "reviewer": "fake-codex"}])
+        for kind, starts in (("login", 0), ("quota", 0), ("failures", None)):
+            gate = {"fake": SimpleNamespace(kind=kind)}
+            self.assertEqual((r.new_seat("sia", gate), r.can_start(gate)), (starts, starts is not None), kind)
 
     def test_a_run_whose_worker_is_still_coming_is_not_started_again(self):
         coming = self.run_(1, "waiting", slot=1, project="front", seat_holder={

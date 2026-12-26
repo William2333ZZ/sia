@@ -36,7 +36,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from kernel import (agents, calls, candidate_checks, core_review, desks, filelock, gates, kernel_approval, kernel_box, kernel_checks,
-                    kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
+                    kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, ops,
                     review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
@@ -704,10 +704,12 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
             "but the Kernel config names only one program under agent. "
             "The Kernel will not fall back to the same program: decision maker, add a seat of another "
             "program (for example Codex) in agent.slots, log in, then `sia resume`")))
+    if paused := step.login_holds(k, "Core review", name, team):
+        return unasked(landing.Parked(paused))
     # A gate only an outage closed does not hold the review: a Run the outage stopped goes on past it (ADR-0033), and
     # asking is how the Kernel learns whether the service is back.
     gate = gates.paused(k, cfg, None).get(name)
-    blocked = (login_check.broken(k).get(name) and "its login is broken") or (gate and not gate.outage and "its dispatch is paused") \
+    blocked = (gate and not gate.outage and "its dispatch is paused") \
         or ((unready := team.adapters[name].unready(k)) and f"it cannot start now: {unready.why}")
     if blocked:
         return unasked(landing.Parked(runs.Paused.stopped(

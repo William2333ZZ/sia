@@ -24,7 +24,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, filelock, launcher, limits, plan_usage, runs, sandbox_run, supply, versions
+from kernel import agents, filelock, launcher, limits, login_check, plan_usage, runs, sandbox_run, supply, versions
 from kernel.records import brief, duration, wiped
 
 
@@ -329,6 +329,8 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     adapter = team.adapters.get(name)
     if adapter is None:
         return None, policy, f"the program {name!r}, which should give it, has no seat in the Kernel config"
+    if name in login_check.broken(k) and not k.login_works(adapter):
+        return None, policy, f"the login of {supply.program(name).plain}, which should give it, does not work"
     inst = new_instance(k, a, launcher.TRIAGE, supply.program(adapter.name).family, Path(os.path.realpath(ws)))
     budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
     prompt = triage.prompt(kind, project)

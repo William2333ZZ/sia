@@ -2338,7 +2338,7 @@ class Gateway:
             if status < 300:
                 self.streak = 0
             if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
-                self._mark("login", "The model gateway answered HTTP 401: the model key was refused")
+                self._mark("login", "The model service refused the key (HTTP 401)")
             if status != 429:
                 return
             now = time.monotonic()
@@ -2616,7 +2616,7 @@ class Team:
 
     def works(self, i: int, held, spent) -> bool:
         """Whether slot i can take a new Run. held: the programs that the dispatch gates hold back (ADR-0021). For one in
-        spent, whose quota is used up, the other program that the slot names stands in."""
+        spent, whose quota is used up or whose login does not work, the other program that the slot names stands in."""
         pair = set(self.programs_at(i).values())
         return all(p not in held or (p in spent and OTHER.get(p) in pair.difference(held)) for p in pair)
 

@@ -1,0 +1,474 @@
+"""A login that no longer works: SIA notices it once, starts nothing in vain with that program, says what to do, lets every other
+program work on, and goes on by itself when the login works again.
+
+The real dispatcher (`sia serve`), its supervisors and the sandbox, with a model service and an agent program on this machine
+(tests/model_service.py). The service counts every question that reaches it, the refused ones too.
+
+python3 -m unittest tests.test_refused_key -v
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.client import HTTPConnection
+from pathlib import Path
+from unittest import mock
+
+from kernel import agents, calls, doctor, gates, kernel_checks, kernel_flow, login_check, model_login, parallel, runs
+from kernel.supervisor import Kernel
+from tests import at_terminal, model_service
+from tests.model_service import KEY, MODEL
+from tests.test_start import NAMED, SECRET, SERVICE
+
+REPO = Path(__file__).resolve().parent.parent
+REFUSED = 401, {"error": {"message": "no such key"}}
+SILENT = 0, "it takes the question and says nothing"
+DONE = '.sia/result.json {"done": "it is there"}'  # what the model has the stand-in program write
+# bin/sia and the supervisors it starts, with a service that speaks plain http and a script for an installed program.
+STAND_INS = model_service.PLAIN_HTTP + """import sys; sys.path.insert(0, {})
+from kernel import launcher; launcher.unreadable_in_sandbox = lambda found: ""
+"""
+SIA = (sys.executable, "-c", STAND_INS.format(repr(str(REPO))) + f"""import os
+from kernel import cli, login_check, parallel
+parallel.WORKER_BOOT = {STAND_INS.format("sys.argv[1]")!r} + parallel.WORKER_BOOT
+login_check.RECHECK_SECONDS = float(os.environ.get("RECHECK", login_check.RECHECK_SECONDS))
+sys.exit(cli.main(sys.argv[1:]))""")
+
+
+class Service(model_service.Service):
+    """says: what it answers now instead, as (status, body); None: as it should. does: what a Run's agent does when it is answered.
+    questions: (what it said, the question)."""
+
+    def __init__(self, test) -> None:
+        self.says, self.does, self.questions, self.over = None, DONE, [], threading.Event()
+        test.addCleanup(self.over.set)
+        super().__init__(test)
+
+    def answer(self, path: str, login: str, body: dict) -> tuple[int, dict | str]:
+        question = body["messages"][-1]["content"]
+        status, said = self.says or super().answer(path, login, body)
+        self.questions.append((status, question))
+        if status == 0:
+            self.over.wait()
+            return 503, "too late"
+        if status == 200 and isinstance(said, dict) and question != model_login.ONE_WORD:
+            said["choices"][0]["message"]["content"] = self.does
+        return status, said
+
+
+class Case(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")  # a home's path may only be so long (model_login.no_room)
+        self.addCleanup(tmp.cleanup)
+        self.person = Path(os.path.realpath(tmp.name))
+        self.home, self.key = self.person / "h", self.person / "h/kernel/credentials/a-key"
+        (self.person / "tmp").mkdir()
+        self.env = {"HOME": str(self.person), "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8", "TMPDIR": str(self.person / "tmp")}
+        self.service = Service(self)
+        model_service.install(self.person)
+        self.config = doctor.make_home(self.home, None, 60, None)
+        self.key.parent.mkdir()
+        self.key.write_text(KEY + "\n")
+        self.key.chmod(0o600)
+        self.write(sia_code_dir=str(REPO / "tests/fixtures/small_workflow"), cursor={
+            "base_url": self.service.address, "model": MODEL, "key_file": str(self.key),
+            "limits": dict.fromkeys(("per_call", "per_run", "per_day"), 10 ** 6)})
+
+    def write(self, **values) -> None:
+        self.config.write_text(json.dumps({**json.loads(self.config.read_text()), **values}))
+
+    def two_programs(self, **behaviors) -> None:
+        """One seat of Cursor and one of the fake Claude, whose Runs succeed."""
+        self.write(parallel_attempts=2, agent={
+            "slots": [{"implementer": p, "reviewer": p} for p in ("cursor", "fake")],
+            "behaviors": {"implementer": {"result": {"done": "it is there"}}, **behaviors}})
+
+    def sia(self, *args: str, expect: int = 0) -> str:
+        p = subprocess.run([*SIA, "--home", str(self.home), *args], env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, expect, p.stdout + p.stderr)
+        self.assertNotIn("Traceback", p.stdout + p.stderr)
+        return p.stdout
+
+    def orders(self, *titles: str) -> None:
+        body = self.person / "order.md"
+        body.write_text("Acceptance: it is there.")
+        for title in titles:
+            self.sia("approve", re.search(r"#(\d+)", self.sia("order", "add", "--title", title, "--body-file", str(body)))[1])
+
+    def serving(self, **env: str) -> subprocess.Popen:
+        p = subprocess.Popen([*SIA, "--home", str(self.home), "serve"], env={**self.env, **env}, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+
+        def end() -> None:
+            if p.poll() is None:
+                self.sia("stop")
+            self.assertNotIn("Traceback", p.communicate(timeout=60)[0])
+        self.addCleanup(p.kill)
+        self.addCleanup(end)
+        return p
+
+    def wait_for(self, check, seconds: float = 60) -> None:
+        end = time.monotonic() + seconds
+        while not check():
+            self.assertLess(time.monotonic(), end, f"waited {seconds} seconds in vain; the service said {self.said()}")
+            time.sleep(0.1)
+
+    def events(self, kind: str) -> list[dict]:
+        f = self.home / "kernel/records/events.jsonl"
+        return [e for e in map(json.loads, f.read_text().splitlines()) if e["event"] == kind] if f.exists() else []
+
+    def said(self) -> list[int]:
+        """What the service said to SIA's own questions."""
+        return [status for status, question in self.service.questions if question == model_login.ONE_WORD]
+
+    def starts(self) -> list[int]:
+        """What it said to those of an agent program: each time a Run started one."""
+        return [status for status, question in self.service.questions if question != model_login.ONE_WORD]
+
+    def told(self, words: str) -> list[str]:
+        """What SIA told the person by itself with these words in it."""
+        f = self.home / "kernel/channel/decision-log.jsonl"
+        told = [e["text"] for e in map(json.loads, f.read_text().splitlines()) if e["kind"] == "report"] if f.exists() else []
+        return [text for text in told if words in text]
+
+    def held(self) -> list[dict]:
+        return json.loads(self.sia("status", "--json"))["held_programs"]
+
+    def on_record(self) -> dict:
+        return login_check.broken(Kernel(self.home))
+
+    def refused(self, **env: str) -> subprocess.Popen:
+        """SIA serves, and the service refused a Run's call. Then wait long enough for that Run to start a few times more."""
+        self.service.says = REFUSED
+        p = self.serving(**env)
+        self.wait_for(lambda: self.events("attempt_paused"))
+        time.sleep(4)
+        return p
+
+    def done(self, program: str = "cursor") -> int:
+        """How many Runs of that program succeeded."""
+        return sum(runs.is_succeeded(a) for a in Kernel(self.home).runs.all() if a.get("programs", {}).get("implementer") == program)
+
+    def names_the_way_out(self, text: str) -> None:
+        text = " ".join(text.split())
+        self.assertIn("refused the key", text)
+        self.assertIn("cursor-login", text)
+        self.assertNotRegex(text, "[Nn]othing (waits|is waiting) for you")
+
+
+class WhileSiaServes(Case):
+    def test_it_is_noticed_once_and_a_new_key_carries_everything_on(self):
+        self.orders("One", "Two")
+        self.refused()
+        self.assertEqual((len(self.starts()), len(self.said())), (1, 1), "the Run's call, and SIA's own question")
+        told, = self.told("SIA paused new work for Cursor")
+        self.assertIn("every five minutes", told)
+        for text in (told, self.sia("status"), self.sia("inbox")):
+            self.names_the_way_out(text)
+        self.assertEqual(self.told("The queue is empty"), [], "an approved Order waits")
+        self.service.says = None
+        code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], [(SERVICE, ""), (NAMED, ""), (SECRET, KEY)],
+                                    self.env, self.person)
+        self.assertEqual(code, 0, out)
+        self.wait_for(lambda: self.done() == 2, 40)  # and not after RECHECK_SECONDS
+        self.assertEqual([len(self.events(kind)) for kind in ("dispatch_paused", "dispatch_resumed", "attempt_started")], [1, 1, 2])
+        self.assertEqual((len(self.told("SIA paused")), len(self.told("Cursor reopened"))), (1, 1))
+        self.assertNotIn("cursor-login", self.sia("status") + self.sia("inbox"))
+        self.wait_for(lambda: self.told("The queue is empty"))
+
+    def test_a_key_file_corrected_by_hand_counts_at_once(self):
+        self.key.write_text("another-key-that-is-not-known\n")
+        self.orders("One")
+        self.serving()
+        self.wait_for(lambda: self.said() == [401])
+        time.sleep(2)
+        self.key.write_text(KEY + "\n")
+        self.wait_for(lambda: self.done() == 1, 40)
+        self.assertEqual(self.said(), [401, 200])
+
+    def test_what_a_person_reads_is_true_now(self):
+        self.orders("One", "Two")
+        self.refused(RECHECK="1")
+        self.service.says = 503, "in repair"
+        self.wait_for(lambda: self.said()[-2:] == [503, 503])
+        self.assertEqual(len(self.starts()), 1, "nobody knows yet that the key works")
+        page = " ".join(self.sia("inbox").split())
+        self.assertIn("refused the key (HTTP 401)", page)
+        self.assertIn("HTTP 503", page)
+        cursor = json.loads(self.config.read_text())["cursor"]
+        self.service.says = None
+        self.write(cursor={**cursor, "model": "one-that-is-not-there"})
+        self.wait_for(lambda: self.starts()[1:] == [404])  # the key is taken, and what is wrong now is said by the Run
+        self.wait_for(lambda: "one-that-is-not-there" in self.sia("status"))
+        self.assertNotIn("refused", self.sia("status") + self.sia("inbox"))
+        self.assertEqual(self.on_record(), {})
+
+    def test_an_answered_question_starts_nothing_in_vain(self):
+        self.service.does = ".sia/question.md Which colour?"
+        self.orders("One")
+        self.serving()
+        self.wait_for(lambda: "Which colour?" in self.sia("inbox"))
+        self.service.says, self.service.does = REFUSED, DONE
+        self.orders("Two")
+        self.wait_for(lambda: self.on_record() and self.said())
+        self.assertEqual(self.starts(), [200, 401])
+        self.sia("answer", "1", "blue")
+        self.wait_for(lambda: len(self.events("attempt_paused")) == 3)
+        self.assertEqual((self.starts(), self.said()), ([200, 401], [401, 401]), "the Run asked for itself, and started no program")
+        self.names_the_way_out(Kernel(self.home).runs.get("a-0001")["reason"])
+        self.service.says = None
+        self.key.touch()
+        self.wait_for(lambda: self.done() == 2, 40)
+
+
+class OneOfTwoPrograms(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        self.two_programs()
+
+    def test_only_the_seat_of_the_refused_key_is_held(self):
+        self.orders("One", "Two", "Three", "Four")
+        self.refused()
+        self.wait_for(lambda: self.done("fake") == 3)
+        self.assertEqual((len(self.starts()), self.done()), (1, 0))
+        self.assertEqual([(e["program"], e["gate"]) for e in self.events("dispatch_paused")], [("cursor", "login")])
+        held, = self.held()
+        self.assertIn("The login of Cursor does not work", held.pop("why"))
+        self.assertEqual(held, {"name": "cursor", "label": "Cursor", "kind": "login", "until": None, "settled_by": "sia cursor-login"})
+        self.service.says = None
+        self.key.touch()
+        self.wait_for(lambda: self.done() == 1, 40)
+        self.assertEqual(self.held(), [])
+
+    def test_a_sign_in_that_ended_holds_only_its_program_too_and_each_is_named_once(self):
+        self.two_programs(login_check="fail")
+        self.orders("One", "Two")
+        serving = self.serving()
+        self.wait_for(lambda: self.done() == 2)
+        self.assertIsNone(serving.poll())
+        self.assertEqual(list(self.on_record()), ["fake"])
+        self.orders("Three")
+        self.service.says = REFUSED
+        self.wait_for(lambda: len(self.on_record()) == 2)
+        for page in (self.sia("status"), self.sia("inbox")):
+            self.assertEqual([len(re.findall(f"login of {name}", page)) for name in ("Cursor", "fake Claude")], [1, 1], page)
+            self.assertIn("sia cursor-login", page)
+            self.assertIn("sia claude-login", page)
+
+    def test_a_run_goes_on_when_its_own_program_can_log_in_again(self):
+        self.two_programs(implementer={"login_error": True})
+        self.orders("One", "Two")
+        self.service.says = REFUSED
+        self.serving()
+        self.wait_for(lambda: len(self.on_record()) == 2 and len(self.events("attempt_paused")) >= 2)
+        self.two_programs(login_check="fail")
+        self.service.says = None
+        self.wait_for(lambda: self.done() == 1, 40)
+        time.sleep(1)
+        self.assertEqual((self.done("fake"), list(self.on_record())), (0, ["fake"]))
+
+    def test_a_service_that_takes_the_question_and_says_nothing_holds_nobody_up(self):
+        self.orders("One", "Two")
+        for i, ends in enumerate((lambda p: self.sia("stop"), lambda p: p.send_signal(signal.SIGINT))):
+            with self.subTest(end=i):
+                self.service.says = REFUSED
+                p = self.serving(RECHECK="1")
+                self.wait_for(lambda: self.on_record() and self.done("fake") == i + 1)
+                self.service.says = SILENT
+                self.wait_for(lambda: self.said()[-1:] == [0])
+                self.orders(f"More {i}")
+                self.wait_for(lambda: self.done("fake") == i + 2, 20)
+                asked, began = len(self.said()), time.monotonic()
+                ends(p)
+                p.wait(30)
+                self.assertLess(time.monotonic() - began, 8)
+                self.assertEqual(len(self.said()), asked, "one question at a time")
+                self.assertEqual(list((self.person / "tmp").glob("sia-model-*")), [], "the question ended before SIA did")
+
+
+class StoppedAndStartedAgain(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        self.orders("One", "Two")
+        self.first = self.refused()
+        self.sia("stop")
+        self.first.wait(60)
+        self.asked = len(self.said())
+
+    def test_it_stays_up_and_looks_at_once(self):
+        again = self.serving()
+        self.wait_for(lambda: len(self.said()) == self.asked + 1, 20)
+        time.sleep(2)
+        self.assertIsNone(again.poll())
+        self.assertEqual((len(self.starts()), len(self.said()), len(self.told("SIA paused"))), (1, self.asked + 1, 1))
+        self.sia("stop")
+        again.wait(60)
+        self.assertIn("cursor-login", self.sia("status"))
+        self.service.says = None
+        self.serving()
+        self.wait_for(lambda: self.done() == 2, 40)
+
+    def test_every_command_that_cannot_work_names_the_way_out(self):
+        self.names_the_way_out(self.sia("serve", "--until-idle", expect=3))
+        self.assertEqual(len(self.said()), self.asked + 1)
+        self.names_the_way_out(self.sia("run", "Something else", expect=2))
+        self.names_the_way_out(self.sia("resume", expect=3))
+        self.assertEqual((len(self.starts()), len(self.events("attempt_started"))), (1, 1))
+
+    def test_a_resume_by_hand_goes_on_as_soon_as_the_key_works(self):
+        self.service.says = None
+        self.sia("resume")
+        self.assertEqual((self.done(), self.on_record()), (1, {}))
+        self.assertNotIn("refused the key", self.sia("status"))
+
+    def test_after_a_new_key_nothing_is_said_of_the_old_one_also_before_sia_starts(self):
+        self.service.says = None
+        code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], [(SERVICE, ""), (NAMED, ""), (SECRET, KEY)],
+                                    self.env, self.person)
+        self.assertEqual((code, self.on_record()), (0, {}), out)
+
+    def test_so_does_a_new_run_by_hand(self):
+        self.service.says = None
+        self.sia("run", "Something else")
+        self.assertEqual((self.done(), self.on_record()), (1, {}))
+
+
+class WhatIsAsked(Case):
+    """One look at a login (Kernel.login_works), and when it is due."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.k = Kernel(self.home)
+        for name, stand_in in (("kernel.model_login.TRY_SECONDS", 1), (
+                "http.client.HTTPSConnection", lambda host, port, timeout, context: HTTPConnection(host, port, timeout=timeout))):
+            patch = mock.patch(name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def look(self, program: str = "cursor") -> bool:
+        return self.k.login_works(self.team().adapters[program])
+
+    def team(self) -> agents.Team:
+        return agents.from_config(self.k.config.checked().agent)
+
+    def mark(self, program: str = "cursor") -> None:
+        login_check.mark_broken(self.k, program, {"id": "a-0001"}, "The model service refused the key (HTTP 401)")
+
+    def test_nothing_as_long_as_no_call_was_refused(self):
+        self.assertEqual(login_check.due(self.k, self.team()), [])
+        self.mark()
+        self.assertEqual(login_check.due(self.k, self.team()), ["cursor"])
+
+    def test_again_after_five_minutes_and_at_once_when_the_key_or_the_config_was_written(self):
+        self.mark()
+        self.service.says = REFUSED
+        for write, due in ((lambda: None, []), (lambda: self.key.write_text("another-key-of-this-service\n"), ["cursor"]),
+                           (lambda: self.write(call_timeout_seconds=99), ["cursor"])):
+            self.look()
+            write()
+            self.assertEqual(login_check.due(self.k, self.team()), due)
+        self.look()
+        with mock.patch.object(time, "time", return_value=time.time() + 301):
+            self.assertEqual(login_check.due(self.k, self.team()), ["cursor"])
+
+    def test_a_question_that_a_stop_cut_short_says_nothing(self):
+        self.mark()
+        before = self.on_record()
+        self.service.says = SILENT
+        with mock.patch.object(Kernel, "stop_requested", return_value=True):
+            self.assertFalse(self.look())
+        self.assertEqual(self.on_record(), before)
+
+    def test_sia_does_not_end_before_a_look_that_is_under_way(self):
+        """What the look started, a program in the sandbox perhaps, would be left behind."""
+        over = threading.Event()
+        self.addCleanup(over.set)
+        look = threading.Thread(target=over.wait)
+        look.start()
+        pool = mock.Mock(k=self.k, desk=None, workers={}, adopted={}, looks={"cursor": look})
+        self.assertTrue(parallel.Pool.wind_down(pool))
+        over.set()
+        look.join()
+        self.assertFalse(parallel.Pool.wind_down(pool))
+
+    def test_a_core_review_waits_for_the_login_of_the_program_that_does_it(self):
+        self.two_programs()
+        self.mark()
+        self.service.says = REFUSED
+        cfg, a = self.k.config.checked(), self.k.runs.create("One")
+        a.update(programs={"implementer": "fake", "reviewer": "fake"}, kernel_line={"fingerprint": "f" * 64})
+        with mock.patch.multiple(kernel_flow, _bound=mock.DEFAULT, _other_family=mock.Mock(return_value=("cursor", ""))), \
+                mock.patch.multiple(kernel_flow.kernel_approval, core_review_for=mock.Mock(return_value=None), core_reviews_today=lambda *a, **kw: 0):
+            out = kernel_flow._core_review(self.k, a, cfg, mock.Mock(per_day=9), REPO, REPO, "f" * 64, ["kernel/runs.py"],
+                                           kernel_checks.begin(a, "core_review"))
+        self.k.runs.end_segment(a, out.ending)
+        self.assertEqual((a["stop_kind"], self.starts()), ("login", []))
+        pool = mock.Mock(k=self.k, no_start="")
+        self.assertFalse(parallel.Pool.wait_is_over(pool, a), "its own programs can log in, the one that reviews cannot")
+        login_check.forget(self.k, ["cursor"])
+        self.assertTrue(parallel.Pool.wait_is_over(pool, a))
+
+    def test_only_a_refusal_of_the_key_counts_as_one(self):
+        for says, held, words in ((REFUSED, True, ["(HTTP 401)"]), ((403, "no"), True, ["refused the key (HTTP 403)"]),
+                                  ((503, "in repair"), True, ["(HTTP 401)", "(HTTP 503)"]), (SILENT, True, ["(HTTP 401)", "in time"]),
+                                  ((404, "no such model"), False, []), ((402, "top up first"), False, []),
+                                  ((429, "slow down"), False, []), ((200, "<html>welcome</html>"), False, []), (None, False, [])):
+            with self.subTest(says=says):
+                self.mark()
+                self.service.says = says
+                self.assertEqual((self.look(), list(self.on_record())), (not held, ["cursor"] if held else []))
+                self.assertEqual("cursor" in gates.logins(self.k), held)
+                for part in words:
+                    self.assertIn(part, gates.logins(self.k)["cursor"].why)
+
+    def test_a_second_refusal_takes_the_place_of_what_came_since_the_first(self):
+        self.mark()
+        for self.service.says in ((503, "in repair"), (403, "no")):
+            self.look()
+        self.assertNotRegex(gates.logins(self.k)["cursor"].why, "HTTP 401|HTTP 503")
+
+    def test_the_triage_agent_is_not_started_either(self):
+        self.mark()
+        self.service.says = REFUSED
+        a = {"id": "a-0001", "programs": {"implementer": "fake", "reviewer": "cursor"}, "workspace": str(self.person / "a-0001"), "spent_usd": "0"}
+        rules = self.person / "rules.md"
+        rules.write_text("Decide by these.")
+        self.write(decision_maker={"kind": "cli", "role": str(rules), "policy": str(rules)})
+        with mock.patch.object(calls, "call") as call:
+            answer, _, why = calls.run_triage(self.k, a, "question", "Which colour?")
+        self.assertEqual((answer, call.call_count), (None, 0))
+        self.assertIn("the login of Cursor, which should give it, does not work", why)
+
+    def test_a_program_that_no_seat_names_any_more_is_forgotten(self):
+        self.mark("opencode")
+        self.mark()
+        login_check.due(self.k, self.team())
+        self.assertEqual(list(self.on_record()), ["cursor"])
+
+    def test_opencode_is_asked_about_as_doctor_does(self):
+        opencode = {"binary": "/b", "provider": "gw", **json.loads(self.config.read_text())["cursor"]}
+        for api in ("chat", "responses"):  # the second is one that SIA's own question does not use
+            with self.subTest(api=api), mock.patch.object(model_login, "_own_word") as program_asks:
+                self.write(agent={"slots": [{"implementer": "opencode", "reviewer": "opencode"}]}, opencode={**opencode, "api": api})
+                self.mark("opencode")
+                self.service.questions.clear()
+                for self.service.says, program_asks.return_value in ((REFUSED, agents.Unready("The model service refused the key (HTTP 401)")),
+                                                                     ((503, "no"), agents.Unready("it did not answer in time"))):
+                    self.assertFalse(self.look("opencode"))
+                self.assertIn("(HTTP 401)", gates.logins(self.k)["opencode"].why)
+                self.service.says = program_asks.return_value = None
+                self.assertTrue(self.look("opencode"))
+                self.assertEqual((self.said(), program_asks.call_count), (([401, 503, 200], 0) if api == "chat" else ([], 3)))
+
+
+if __name__ == "__main__":
+    unittest.main()

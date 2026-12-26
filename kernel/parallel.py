@@ -28,6 +28,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -210,12 +211,13 @@ class Pool:
     github_fails: int = 0  # how many times in a row GitHub was unreachable when taking Orders
     idle_since: int | None = 0  # while resident: where in touched to count from since the last idle report; None means idle now (already reported)
     drain_told: bool = False
-    login_told: bool = False
+    no_start: str = ""  # why no worker could start, when that was last looked at
+    looks: dict[str, threading.Thread] = field(default_factory=dict)  # under way: a look at a login that is on record as broken
+    closed: dict[str, gates.Gate] = field(default_factory=dict)  # this round's closed dispatch gates
     told_waiting: str = ""  # the Kernel switch waits for the config to be fixed: which Kernel was already told
     asked_new: tuple = ()  # switch_first: (the Kernel asked, the config's stamp then, whether it reads that config)
     unsure: tuple = ()  # switch_first: (the Kernel, the stamp, asks in a row that gave no answer, not asked before)
     asking: tuple = ()  # switch_first: the ask still open: ((the Kernel, the stamp), its check process, when to give up)
-    kept_from: tuple[int, str] | None = None  # what kept the last look from taking any Order (login, set-up, gates): exit code, words
     held: int = 0  # when dispatching by seat: how many Runs held a seat last round
 
     @classmethod
@@ -240,7 +242,7 @@ class Pool:
         if self.github_error and not self.workers and not self.adopted and not self.stopping:
             code, text = _report(self.k, self.dm, self.touched, serving=False, stopped=False)
             return runs.EXIT_PAUSED, (self.github_error + "\n" + text).rstrip()
-        kept_from = None if self.stopping or gates.person_pause(self.k) or not dispatch.in_line(self.k) else self.kept_from
+        kept_from = None if self.stopping or gates.person_pause(self.k) or not dispatch.in_line(self.k) else self.kept_from()
         return _report(self.k, self.dm, self.touched, serving=self.desk is not None, stopped=self.stopping,
                        kept_from=kept_from)
 
@@ -255,13 +257,15 @@ class Pool:
             return True
         self.resume_answered(self.count_seats())
         look = self.look_around()
-        no_start, can_spawn = self.check_login(look)
+        can_spawn = self.desk is not None and look and not self.room.full and self.check_start()
+        self.look_at_logins(can_spawn)
         self.resume_requested()
-        closed, can_start = self.resume_paused(can_spawn) if self.desk is not None else ({}, False)
-        if look:
-            shut = [] if can_start else [gates.text(g) for g in closed.values() if g.program != gates.PICKING]
-            self.kept_from = (runs.EXIT_REFUSED, no_start) if no_start else (runs.EXIT_PAUSED, "\n".join(shut)) if shut else None
-        started = self.start_new(look and not no_start and can_start, closed)
+        if self.desk is not None:
+            self.resume_paused(can_spawn)
+        can_start = self.room.can_start(self.closed)
+        if can_spawn and not can_start:
+            self.next_look = time.monotonic() + ITEM_POLL_SECONDS  # a gate that opens before then has it look at once
+        started = self.start_new(can_spawn and can_start, self.closed)
         if started is None:
             return False
         return self.idle(look, started)
@@ -301,9 +305,10 @@ class Pool:
         return self.stopping
 
     def wind_down(self) -> bool:
-        """Stopping: wait until every worker (and the keeper's round) has stopped, then clear the switch. False: done."""
+        """Stopping: wait until every worker (and the keeper's round, and a look at a login) has stopped, then clear the
+        switch. False: done."""
         kept = self.desk is not None and self.keeping.wind_down()  # the keeper's round in progress stops too
-        if not self.workers and not self.adopted and not kept:
+        if not self.workers and not self.adopted and not kept and not any(x.is_alive() for x in self.looks.values()):
             self.k.stop_switch.unlink(missing_ok=True)
             return False
         time.sleep(POLL_SECONDS)
@@ -469,34 +474,33 @@ class Pool:
                 kernel_flow.catch_up(k, self.dm)  # withdraw Kernel candidates no one waits for; pass the guard's alerts to the decision maker (ADR-0023)
         return look
 
-    def check_login(self, look: bool) -> tuple[str, bool]:
-        """The login check before dispatching new Runs (#22). Returns (why no worker can start, "" when nothing says so;
-        checked this round, and one can start)."""
-        k, dm, room = self.k, self.dm, self.room
-        why, can_spawn = "", False
-        if self.desk is not None and not room.full and look:
-            # With a broken login nothing is dispatched, and the decision maker is told once; once fixed, Runs that stopped
-            # for the login carry on. Problems outside the config (a Codex login gone, a changed skill copy) are checked
-            # here too: a new supervisor would surely fail to start, so nothing is dispatched either.
-            why, restored = self.conf.why_not_start(), False
-            if not why:
-                _, why, restored = login_check.gate(k, self.team)
-            if why and not self.login_told:
-                dm.report(why)
-            self.login_told = bool(why)
-            if restored:
-                dm.report("The login works again. SIA dispatches again, and work that stopped for the login carries on by itself.")
-            can_spawn = not why
-            if can_spawn:  # Runs that stopped for the login: carry on once it works (the same Run, the same session)
-                for a in k.runs.current():
-                    if runs.is_stopped(a) and a.get("stop_kind") == "login" \
-                            and a["id"] not in self.workers and a["id"] not in self.adopted:
-                        seat = room.resume_seat(a)
-                        if seat is not None:
-                            self.launch(a["id"], "resume", seat)
-            else:
-                self.next_look = time.monotonic() + login_check.RECHECK_SECONDS
-        return why, can_spawn
+    def check_start(self) -> bool:
+        """Whether a new worker would come up. Problems outside the config (a Codex login gone, a changed skill copy) are looked
+        for here: it would surely fail to start, so nothing is dispatched, and the decision maker is told once."""
+        why = self.conf.why_not_start()
+        if why:
+            self.next_look = time.monotonic() + login_check.RECHECK_SECONDS
+            if not self.no_start:
+                self.dm.report(why)
+        self.no_start = why
+        return not why
+
+    def look_at_logins(self, before_new_work: bool) -> None:
+        """The looks that are due (#22). One on record as broken is looked at beside this loop: its model service may take the
+        question and say nothing, and the other programs get their work meanwhile. What is found goes on record, where the
+        dispatch gates read it."""
+        if self.desk is None:
+            return
+        self.looks = {name: x for name, x in self.looks.items() if x.is_alive()}
+        on_record = login_check.broken(self.k)
+        for name in login_check.due(self.k, self.team):
+            adapter = self.team.adapters[name]
+            if name not in on_record:
+                if before_new_work:
+                    self.k.login_works(adapter)
+            elif name not in self.looks:
+                self.looks[name] = threading.Thread(target=self.k.login_works, args=(adapter,), daemon=True)
+                self.looks[name].start()
 
     def resume_requested(self) -> None:
         """A `sia resume` the decision maker typed while SIA runs: resumed here."""
@@ -507,23 +511,21 @@ class Pool:
             if self.launch(aid, "resume", seat):
                 resuming.withdraw(self.k, aid)
 
-    def resume_paused(self, can_spawn: bool) -> tuple[dict, bool]:
-        """Runs paused for the plan, a seat, or a cause that passed, carry on; the dispatch gates are read and
-        announced. Returns (the closed gates, a new Run can start)."""
+    def resume_paused(self, can_spawn: bool) -> None:
+        """Runs paused for the plan, a seat, a login, or a cause that passed, carry on; the dispatch gates are read and
+        announced."""
         k, dm, room = self.k, self.dm, self.room
-        # Runs stopped at a plan limit (#38): carry on at the reset time (the same Run, the same session); still at the
-        # limit, they stop and wait again. Runs started before dispatch went by seat: carry on once there is a seat (ADR-0027).
         for a in k.runs.current():
-            wait = a.get("plan_wait") or {}
-            if runs.is_stopped(a) and a.get("stop_kind") in ("plan", "seat") and wait.get("until", 0) <= time.time() \
-                    and a["id"] not in self.workers and a["id"] not in self.adopted:
+            if runs.is_stopped(a) and self.wait_is_over(a) and a["id"] not in self.workers and a["id"] not in self.adopted:
                 seat = room.resume_seat(a)
                 if seat is not None:
                     self.launch(a["id"], "resume", seat)
         # Dispatch gates (ADR-0021): a held-back program gets no new work, others go on; work in progress is not cut
         # off. Newly held back and reopened are each told to the decision maker once.
-        closed = gates.paused(k, self.cfg, picking.gate(k))
+        closed = self.closed = gates.paused(k, self.cfg, picking.gate(k))
         new, reopened = gates.announce(k, closed)
+        if reopened:
+            self.next_look = 0.0
         for g in new:
             dm.report(gates.text(g))
             k.record.event("dispatch_paused", None, program=g.program, gate=g.kind, reason=g.why)
@@ -542,7 +544,26 @@ class Pool:
             seat = room.resume_seat(a)
             if seat is not None:
                 self.launch(a["id"], "resume", seat, v)
-        return closed, room.can_start(closed)
+
+    def wait_is_over(self, a: dict) -> bool:
+        """Whether what this stopped Run waited for is there again, for the waits that this loop decides (the same Run, the same
+        session, goes on): the reset of its plan (#38; still at the limit, it stops and waits again), a seat, for one started
+        before dispatch went by seat (ADR-0027), or the login of every program that it needs (#22)."""
+        if a.get("stop_kind") == "login":
+            needs = {a.get("login_of"), *(a.get("programs") or {}).values()}
+            return not self.no_start and not needs & login_check.broken(self.k).keys()
+        return a.get("stop_kind") in ("plan", "seat") and (a.get("plan_wait") or {}).get("until", 0) <= time.time()
+
+    def kept_from(self) -> tuple[int, str] | None:
+        """What keeps free seats from new work, as (exit status, words): a set-up with which nothing starts, or dispatch gates
+        that close every seat, or every one of an Agency whose approved Orders are in line. None: nothing."""
+        if self.no_start:
+            return runs.EXIT_REFUSED, self.no_start
+        closed = {p: g for p, g in self.closed.items() if p != gates.PICKING}
+        if not closed or self.room.can_start(closed) and all(
+                self.room.new_seat(x, closed) is not None for x in dispatch.in_line(self.k)):
+            return None
+        return runs.EXIT_PAUSED, "\n".join(map(gates.text, closed.values()))
 
     def start_new(self, now: bool, closed) -> bool | None:
         """The next Order, a project's Order, or a picking Run, on a free seat. Returns whether a Run was started;
@@ -613,13 +634,13 @@ class Pool:
             if self.idle_since is None:
                 self.idle_since = len(self.touched) - (1 if started else 0)
         if not self.workers and not self.adopted and not started and not self.resume and not kept \
-                and not self.queues.pending:
+                and not self.queues.pending and not self.looks:
             if not self.resident:
-                return False
+                return self.desk is not None and time.monotonic() >= self.next_look  # a gate opened just now: look for its Orders first
             # just went idle (with GitHub unreachable it is unknown whether the queue is empty, so say nothing): report
             # once, then wait quietly without repeating
             if self.idle_since is not None and not self.github_error:
-                _idle_report(self.k, self.dm, self.touched[self.idle_since:])
+                _idle_report(self.k, self.dm, self.touched[self.idle_since:], self.kept_from() is not None)
                 self.idle_since = None
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
         return True
@@ -826,12 +847,14 @@ def _said(proc) -> str:
     return lines[-1] if lines else ""
 
 
-def _idle_report(k, dm, touched: list[str]) -> None:
+def _idle_report(k, dm, touched: list[str], held: bool) -> None:
+    """held: no free slot may take new work now (Pool.kept_from). Why was told when that began."""
     mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
     done = [desks.where(a) for a in mine if desks.where(a) and runs.is_succeeded(a)]
     failed = [desks.where(a) for a in mine if desks.where(a) and runs.is_failed(a)]
-    lines = [gates.pause_text(k) or "The queue is empty and every slot is free. SIA stays and waits for new work: approve it with "
-             "`sia approve <number>`, and a free slot takes it at once."]
+    lines = [gates.pause_text(k) or ("SIA can start no new work now, so what you approve waits. `sia status` says why, and what to do." if held else
+             "The queue is empty and every slot is free. SIA stays and waits for new work: approve it with "
+             "`sia approve <number>`, and a free slot takes it at once.")]
     if done:
         lines.append("Done since the last idle: " + order_queue.names(done))
     if failed:
