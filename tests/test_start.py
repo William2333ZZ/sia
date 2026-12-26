@@ -215,6 +215,8 @@ class FromNothing(Case):
         self.assertNotIn("$", out.split("6. Your first Order")[1])
         self.assertEqual(self.events(), ["project_onboarded"], "no Order was filed, approved or run")
 
+        self.assertEqual(out.count("SIA works on its own copy of the project"), 1, "what to know first, said once")
+        self.assertLess(out.index("SIA works on its own copy of the project"), out.index(CONNECT))
         self.assertIn("ok    it passed", out)
         self.assertEqual(sorted(x.name for x in (self.home / "run").iterdir()), [], "the try left something behind")
 

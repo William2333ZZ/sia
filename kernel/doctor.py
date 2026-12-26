@@ -432,7 +432,7 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
     p, wrong = projects.registered(k).get(name), projects.registry(k.config.raw())[1]
     if p is None:
         code, passed, says = 2, None, (f"{projects.written_wrong(wrong)}." if wrong else
-                                       f"SIA has no project named {name}." if name else "Name the project whose test command SIA shall try.")
+                                       f"SIA has no project named {name}." if name else "Name the project whose test command SIA should try: `sia project try <name>`.")
     else:
         if not as_json:
             questions.say(f"SIA tries `{p.check_text}` once, in the sandbox, on its copy of {p.name}. This uses none of your plan. "
@@ -444,6 +444,8 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
         code = 0 if passed else 1
     if as_json:
         return code, json.dumps({"passed": passed, "says": says}, ensure_ascii=False)
+    if passed is False:
+        says += f"\nSIA takes no change until it passes. To give another command: `sia project onboard {p.repo} --check \"<command>\"`"
     return code, says or "It passed."
 
 

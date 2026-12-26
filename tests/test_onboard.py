@@ -155,6 +155,7 @@ class Onboarding(Case):
         self.seed({"README.md": "front end\n"})
         out = self.onboard(*FRONT)
         self.assertIn("Done: ", out)
+        self.assertIn("`sia project try front` runs it once", out)
         self.assertIn("The first Order", out)
         self.assertIn("project:front", out)
         self.assertEqual(self.raw()["projects"]["front"],
@@ -598,7 +599,8 @@ class Trying(Case):
         code, passed, says = self.tried(self.began())
         self.assertEqual((code, passed), (1, False))
         self.assertRegex(says, r"^It did not pass: exit code 1\. Its last lines:\n.*app\.txt")
-        self.onboard("someone/sia-front", "--check", CHECK)
+        fix = re.search("`sia (project onboard .+)`", self.home.sia("project", "try", "front").stdout)[1].replace("<command>", CHECK)
+        self.onboard(*shlex.split(fix)[2:])
         before = self.snapshot()
         self.seed_more("app.txt")
         self.assertEqual(self.tried(self.began()), (0, True, ""), "what is there now, not at the first look")
@@ -774,6 +776,19 @@ class LocalQueue(Case):
                        cwd=self.home.path, check=True, capture_output=True)
         self.assertEqual(self.raw()["projects"]["app"]["repo"], "local/app", "a folder is written that way too")
         self.assertIn("Nothing changed", self.onboard("local/app"))
+
+    def test_the_plan_says_first_what_sia_does_with_the_project(self):
+        work = self.local_home()
+        k = Kernel(self.home.path)
+        for system, reach in (("darwin", "can reach the internet"), ("linux", "reaches nothing outside but its model")):
+            with mock.patch.object(onboard.launcher, "SYSTEM", system):
+                note = onboard.look(k, str(work), check=CHECK).steps[0]
+            self.assertTrue(note.note)
+            for said in ("its own copy", "never writes in your folder", "starts from the last commit", f"reads all of the copy and {reach}"):
+                self.assertIn(said, note.text)
+            self.assertTrue(Path(note.text.split()[-1]).is_file(), note.text)
+        self.assertIn(f"- Note: {note.text}", self.onboard(str(work), "--check", CHECK))
+        self.assertNotIn("never writes in your folder", self.onboard(str(work)), "it is connected already")
 
     def test_no_reason_or_step_that_a_program_shows_names_an_option(self):
         """The page has a field or a button there. Each reason is told apart by its type, and by the command it names."""

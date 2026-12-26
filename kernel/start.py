@@ -209,18 +209,10 @@ class Guide:
             return say(f"  Already on SIA: {', '.join(there)}",
                        "  Orders start from SIA's copy of a project, which does not follow your folder. To see whether it is",
                        f"  behind, or to connect another project: {doctor.sia(self.home, 'start')} <its folder>")
-        reach = "reaches nothing outside but its model" if launcher.SYSTEM == "linux" else "can reach the internet"
-        about = [
-            "  SIA works on its own copy of the project, inside the home. It never writes in your folder: you bring",
-            "  finished work in yourself, with one git command. The copy starts from the last commit, so commit first",
-            f"  what it should have. The AI that works on it reads all of the copy and {reach}. What it",
-            f"  cannot do is in {kernels.entry().parent.parent / 'SECURITY.md'}."]
         if self.folder is None:
-            say(*about)
-            about = []
             self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x))), k))
         try:
-            plan = self.look(k, about)
+            plan = self.look(k)
         except (onboard.Refused, limits.ConfigError) as e:
             raise Stopped(runs.EXIT_REFUSED, f"Not connected: {str(e).rstrip('.')}.") from None
         self.project, self.alone = plan.p, self.by_hand(plan.p.name)
@@ -270,7 +262,7 @@ class Guide:
         named = ["--name", name] if name and name != onboard.slug(self.folder.name) else []
         return f'{doctor.sia(self.home, "project", "onboard", str(self.folder), *named)} --check "<test command>"'
 
-    def look(self, k, about: list[str]) -> onboard.Plan:
+    def look(self, k) -> onboard.Plan:
         """The plan for the folder, with what only the person knows asked for when it is missing."""
         name, check, same = None, None, False
         while True:
@@ -286,7 +278,7 @@ class Guide:
                 say("", f"  {e.says}.")
                 name = ask("  A short name for this project: ", _name)
             except onboard.NeedsCheck as e:
-                say(*about, "", textwrap.fill(f"{e.says}.", 108, initial_indent="  ", subsequent_indent="  "))
+                say("", textwrap.fill(f"{e.says}.", 108, initial_indent="  ", subsequent_indent="  "))
                 check = ask("  Which command tests the project, such as python3 -m unittest? ",
                             lambda typed: projects.test_command(k, typed, self.folder) and typed)
 

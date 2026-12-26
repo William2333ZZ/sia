@@ -30,7 +30,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kernel import config, desks, line_packages, project_tree, projects, questions
+from kernel import config, desks, launcher, line_packages, project_tree, projects, questions
 from kernel.limits import ConfigError, refusal_reason
 from kernel.records import brief
 from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
@@ -230,7 +230,8 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     reach, refs = _reach(k, plan)
     seats_step = _seats(k, raw, candidate, plan, seats)
     label = [] if local or plan.p.own_queue else [_label(k, plan)]
-    plan.steps = [reach, *_public_step(k, plan), *_seed_step(k, plan, refs, same, start), *install[1:],
+    about = [Step(_what_sia_does(plan), note=True)] if before is None else []
+    plan.steps = [*about, reach, *_public_step(k, plan), *_seed_step(k, plan, refs, same, start), *install[1:],
                   _register(plan, before), _queue(plan, before), _line_step(k, plan), seats_step,
                   *_folder_step(k, plan, seed, folder), *label]
     plan.first_order = _first_order(raw, plan.p, local, plan.p.line or projects.line_of(k, None),
@@ -243,6 +244,18 @@ WHAT_TESTS_IT = ("SIA tests each change with one command of yours, in a sandbox.
                  "an error, with exit code 0. The command sees the files that git holds. It does not see node_modules, a virtual "
                  "environment or programs in your home folder. No shell runs it: for more than one step, such as installing "
                  "packages first, name a script in the project")
+
+
+def _what_sia_does(plan: Plan) -> str:
+    """What a person should know before they connect a project."""
+    own = ("SIA works on its own copy of the project, inside its home. It never writes in your folder: you bring finished work in "
+           "yourself, with one git command. The copy starts from the last commit, so commit first what it should have"
+           if plan.seed else
+           f"SIA works on its own copy of the project. It never writes in a folder of yours: finished work comes as a pull request. "
+           f"The copy starts from the last commit of {plan.p.branch} on GitHub, so push first what it should have")
+    reach = "reaches nothing outside but its model" if launcher.SYSTEM == "linux" else "can reach the internet"
+    return (f"{own}. The AI that works on it reads all of the copy and {reach}. What it cannot do is in "
+            f"{launcher.KERNEL_CODE_DIR.parent / 'SECURITY.md'}")
 
 
 def slug(text: str) -> str:
@@ -499,6 +512,7 @@ def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | No
         how = (f"open an issue in {sia_repo}" if sia_repo else "open an issue in SIA's repo") \
             + f" with the label {projects.LABEL_PREFIX}{p.name}, then `sia approve <number>`"
     return ["The first Order:",
+            f"- See first whether the check command passes: `sia project try {p.name}` runs it once, and uses none of your plan.",
             f"- How to file it: {how}.",
             "- One Order does one thing (one page or one feature). The body says: which thing, and where it is in the "
             "source; the absolute paths and commit ids of reference material; "
