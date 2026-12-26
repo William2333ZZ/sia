@@ -94,7 +94,7 @@ class BootstrapCheck(unittest.TestCase):
         self.assertIn("B2.6：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
         self.assertIn("B2.8：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
         self.assertIn("B2.4：查不了——还没有自动检查；清单记录的“现在”是：不满足（清单记录，非自动检查）", out)
-        self.assertIn("B4.2：查不了——还没有自动检查\n", out)  # 查不了的不附清单记录
+        self.assertIn("B9.4：查不了——还没有自动检查\n", out)  # 查不了的不附清单记录
         self.assertIn("B3.3：查不了——还没有自动检查；清单记录的“现在”是：满足", out)
         self.assertNotIn("B3.5", out)  # 旧端到端已作废
         self.assertIn("B1.3：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
