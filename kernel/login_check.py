@@ -47,10 +47,9 @@ def _load(k) -> dict:
     return st if isinstance(st, dict) else {}
 
 
-def _update(k, fn) -> dict:
+def _update(k, fn) -> None:
     with filelock.rewriting(_file(k), lambda: _load(k)) as st:
         fn(st)
-    return st
 
 
 def broken(k) -> dict:

@@ -381,6 +381,18 @@ class WhatIsAsked(Case):
             self.assertFalse(self.look())
         self.assertEqual(self.on_record(), before)
 
+    def test_sia_does_not_end_before_a_look_that_is_under_way(self):
+        """What the look started, a program in the sandbox perhaps, would be left behind."""
+        over = threading.Event()
+        self.addCleanup(over.set)
+        look = threading.Thread(target=over.wait)
+        look.start()
+        pool = mock.Mock(k=self.k, desk=None, workers={}, adopted={}, looks={"cursor": look})
+        self.assertTrue(parallel.Pool.wind_down(pool))
+        over.set()
+        look.join()
+        self.assertFalse(parallel.Pool.wind_down(pool))
+
     def test_a_core_review_waits_for_the_login_of_the_program_that_does_it(self):
         self.two_programs()
         self.mark()
