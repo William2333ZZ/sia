@@ -113,6 +113,8 @@ On `master` since 0.2.0:
   its shell.
 - On macOS, here documents work in the sandbox, as in `python3 - <<X`. Before, each one failed, and every command that Cursor
   ran there carried three lines about it.
+- The first look that Review takes at a change works. SIA names the start of a change in its instructions, and now git knows
+  that name too. Before, the command failed in nearly every Run, and Review began again.
 - Your home keeps its versions. To move one to the version a release starts from, run
   `sia switch-sia <tag> --repo .` in your clone. That drops the changes SIA made to its own part in your home;
   `sia switch-sia --back` returns.
