@@ -261,8 +261,12 @@ class WhileSiaServes(Case):
         self.service.answer = lambda *args: next(breaks, None) or as_ever(*args)
         self.sia("answer", "1", "blue")
         self.wait_for(lambda: self.done() == 1, 40)
-        asked, = {e["session"] for e in self.events("question_answered")}
+        asked, = [e["session"] for e in self.events("question_answered")]
         self.assertEqual([e["resume"] for e in self.events("call_started")], [None, asked, None])
+        last = self.service.questions[-1][1]
+        for part in ("Order #1: One", "Acceptance: it is there.", "Which colour?", "blue"):
+            self.assertIn(part, last, "the new session gets the task, the question and the answer")
+        self.assertEqual(len(self.events("question_asked")), 1)
 
     def goes_on_in_the_session_that_asked(self) -> None:
         asked, = {e["session"] for e in self.events("question_answered")}
