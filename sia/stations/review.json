@@ -1,6 +1,6 @@
 {
   "name": "review",
-  "purpose": "独立审查上游交来的成果，找出不该通过的理由；通过就放行，不通过就把具体问题写明并退回。",
+  "purpose": "Reads the finished change without the notes from before. It cannot edit it.",
   "criteria": ["验收条件都满足", "不通过时结论写明具体问题和位置"],
   "runner": "agent",
   "reviews": true,

@@ -1,145 +1,182 @@
-"""`sia lines` 的检查（工作项 #174）：默认 Line 的关键内容、坏定义的两种情况、只读。"""
+"""`sia lines` tests: list and detail from the Kernel's `lines` data, package judging, edge cases."""
 
 import json
-import tempfile
+import re
 import unittest
-from pathlib import Path
-from unittest import mock
 
-from sia import lines
-from sia.tests.test_commands import run_entry
+from sia.tests.test_commands import VERSIONS, run_entry
 
-
-def order(text, *names):
-    """每个名字在文本里依次出现（按“第 N 站：名字”找）。"""
-    pos = [text.index(f"站：{n}") for n in names]
-    return pos == sorted(pos)
+CJK = re.compile(r"[\u3000-\u9fff]")
+FORBIDDEN = re.compile(r"\b(?:agents?|roles?|skills?)\b", re.I)
 
 
-class ThroughEntry(unittest.TestCase):
-    def test_list_shows_lines_and_stations(self):
-        r = run_entry("lines")
+def web_definition(name="web", purpose="A front-end change, looked at in a browser before it goes out.",
+                   nodes=None):
+    if nodes is None:
+        nodes = [
+            {"id": "build", "kind": "agent", "station": "implement", "produces": ["work_product"]},
+            {"id": "review", "kind": "agent", "station": "review", "needs": ["build"],
+             "reject_to": "build", "max_reworks": 2, "criteria": ["The report names what was looked at"]},
+        ]
+    return {"name": name, "purpose": purpose, "nodes": nodes}
+
+
+def files_for(obj):
+    return [["definition.json", json.dumps(obj, ensure_ascii=False)]]
+
+
+def sample_data():
+    return {"versions": VERSIONS, "lines": [
+        {"name": None, "projects": ["my-app"], "files": []},
+        {"name": "web", "projects": ["my-site"], "files": files_for(web_definition())},
+    ]}
+
+
+class Listing(unittest.TestCase):
+    def test_lists_every_line_with_its_projects_and_stations_in_order(self):
+        r = run_entry("lines", data=sample_data())
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("现在有 1 条 Line", r.stdout)
-        self.assertIn("\ndefault（", r.stdout)
-        self.assertNotIn("领域", r.stdout)
-        self.assertIn("没有 Agent，只跑程序", r.stdout)
-        for station in ("implement", "review", "check", "install", "intake", "requirement-clarify",
-                        "solution-design", "delivery-summary"):
-            self.assertIn(f"\n{station}\n", r.stdout)
+        self.assertEqual(r.stderr, "")
+        self.assertIn("SIA has 2 Lines. Each issue goes down one of them, from station to station.", r.stdout)
+        self.assertIn("default, for SIA itself and my-app", r.stdout)
+        self.assertIn("web, for my-site", r.stdout)
+        self.assertIn("Implement → Review → Check → Deliver", r.stdout)
+        self.assertIn("Build → Review → Check → Deliver", r.stdout)
+        self.assertLess(r.stdout.index("default, for"), r.stdout.index("web, for"))
         self.assertNotIn("Traceback", r.stdout + r.stderr)
 
-    def test_default_line(self):
-        r = run_entry("lines", "default")
+    def test_a_line_no_project_uses_says_so(self):
+        data = sample_data()
+        data["lines"].append({"name": "spare", "projects": [], "files": []})
+        out = run_entry("lines", data=data).stdout
+        self.assertIn("spare, for no project", out)
+
+    def test_default_line_alone_says_sia_itself(self):
+        data = {"versions": VERSIONS, "lines": [{"name": None, "projects": [], "files": []}]}
+        out = run_entry("lines", data=data).stdout
+        self.assertIn("SIA has 1 Line.", out)
+        self.assertIn("default, for SIA itself", out)
+
+    def test_review_copy_gate_is_not_shown_as_a_station(self):
+        nodes = [
+            {"id": "build", "kind": "agent", "station": "implement", "produces": ["work_product"]},
+            {"id": "review-copy", "kind": "gate", "role": "implementer", "needs": ["build"], "op": "review_copy"},
+            {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"],
+             "reject_to": "build", "max_reworks": 2},
+        ]
+        data = {"versions": VERSIONS, "lines": [
+            {"name": None, "projects": [], "files": []},
+            {"name": "web", "projects": ["my-site"], "files": files_for(web_definition(nodes=nodes))},
+        ]}
+        out = run_entry("lines", "web", data=data).stdout
+        self.assertIn("Build → Review → Check → Deliver", run_entry("lines", data=data).stdout)
+        self.assertNotIn("review copy", out.lower())
+        self.assertNotIn("Review copy", out)
+
+    def test_no_chinese_and_no_words_about_agents_roles_or_skills(self):
+        for argv in (("lines",), ("lines", "default"), ("lines", "web")):
+            with self.subTest(argv=argv):
+                out = run_entry(*argv, data=sample_data()).stdout
+                self.assertIsNone(CJK.search(out), out)
+                self.assertIsNone(FORBIDDEN.search(out), out)
+
+
+class Detail(unittest.TestCase):
+    def test_each_station_says_what_it_does(self):
+        out = run_entry("lines", "web", data=sample_data()).stdout
+        self.assertIn("web, for my-site", out)
+        self.assertIn("A front-end change, looked at in a browser before it goes out.", out)
+        self.assertIn("1. Build", out)
+        self.assertIn("Makes the change in a sandbox, on its own copy.", out)
+        self.assertIn("2. Review", out)
+        self.assertIn("Reads the finished change without the notes from before. It cannot edit it.", out)
+        self.assertIn("3. Check", out)
+        self.assertIn("Runs the checks on exactly what will be delivered.", out)
+        self.assertIn("4. Deliver", out)
+        self.assertIn("Puts the change in place: as SIA's next version, or in the project.", out)
+        positions = [out.index(f". {name}") for name in ("Build", "Review", "Check", "Deliver")]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_review_names_the_station_it_sends_work_back_to_and_the_cap(self):
+        out = run_entry("lines", "web", data=sample_data()).stdout
+        self.assertIn("sends it back to Build, 2 times at most.", out)
+
+    def test_line_added_requirements_are_listed_under_their_station(self):
+        out = run_entry("lines", "web", data=sample_data()).stdout
+        self.assertIn("This Line also asks:", out)
+        self.assertIn("- The report names what was looked at", out)
+
+    def test_default_line_review_sends_back_to_implement(self):
+        out = run_entry("lines", "default", data=sample_data()).stdout
+        self.assertIn("sends it back to Implement, 2 times at most.", out)
+
+    def test_a_node_without_a_station_uses_its_brief(self):
+        nodes = [{"id": "draft", "kind": "agent", "role": "writer", "brief": "Writes the first draft."}]
+        obj = {"name": "plain", "purpose": "Writes a draft.", "nodes": nodes}
+        data = {"versions": VERSIONS, "lines": [
+            {"name": None, "projects": [], "files": []},
+            {"name": "plain", "projects": [], "files": files_for(obj)},
+        ]}
+        out = run_entry("lines", "plain", data=data).stdout
+        self.assertIn("1. Draft", out)
+        self.assertIn("Writes the first draft.", out)
+
+
+class MissingOrRefused(unittest.TestCase):
+    def test_line_without_files_is_not_installed_and_exits_zero(self):
+        data = {"versions": VERSIONS, "lines": [
+            {"name": None, "projects": [], "files": []},
+            {"name": "draft", "projects": [], "files": []},
+        ]}
+        listing = run_entry("lines", data=data)
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertIn("This Line is not installed.", listing.stdout)
+        detail = run_entry("lines", "draft", data=data)
+        self.assertEqual(detail.returncode, 0, detail.stderr)
+        self.assertIn("draft, for no project", detail.stdout)
+        self.assertIn("This Line is not installed.", detail.stdout)
+
+    def test_refused_package_shows_the_loader_reason_and_exits_zero(self):
+        bad = {"name": "bad", "purpose": "x", "nodes": [
+            {"id": "a", "kind": "agent", "station": "no-such-station"}]}
+        data = {"versions": VERSIONS, "lines": [
+            {"name": None, "projects": [], "files": []},
+            {"name": "bad", "projects": ["p"], "files": files_for(bad)},
+        ]}
+        r = run_entry("lines", "bad", data=data)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(order(r.stdout, "implement", "review", "check", "install"))
-        self.assertIn("没有 Agent，只跑程序", r.stdout)
-        self.assertIn("可请求的技能：grill-with-docs", r.stdout)
-        from sia import workflow
-        self.assertIn(f"退回“implement”（交回动手方修复），最多退 {workflow.MAX_RETURNS} 次", r.stdout)
+        self.assertIn("bad, for p", r.stdout)
+        self.assertIn("no-such-station", r.stdout)
+        listing = run_entry("lines", data=data)
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertIn("no-such-station", listing.stdout)
 
-    def test_unknown_name(self):
-        r = run_entry("lines", "不存在")
+    def test_unknown_name_exits_two_and_lists_the_lines(self):
+        r = run_entry("lines", "nope", data=sample_data())
         self.assertEqual(r.returncode, 2)
-        self.assertIn("现有的 Line", r.stdout)
+        self.assertIn("No Line is called \"nope\"", r.stdout)
+        self.assertIn("default", r.stdout)
+        self.assertIn("web", r.stdout)
 
+    def test_missing_lines_key_shows_default_and_says_others_are_unknown(self):
+        for data in ({"versions": VERSIONS}, {"versions": VERSIONS, "lines": None}):
+            with self.subTest(data=data):
+                r = run_entry("lines", data=data)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("The Kernel could not say which other Lines there are.", r.stdout)
+                self.assertIn("default, for SIA itself", r.stdout)
+                self.assertIn("Implement → Review → Check → Deliver", r.stdout)
 
-class BadDefinitions(unittest.TestCase):
-    def render_bad(self, nodes, after=()):
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "bad.json").write_text(json.dumps({"name": "坏的", "nodes": nodes, "after": list(after)}),
-                                              encoding="utf-8")
-            with mock.patch.object(lines, "DEFINITIONS_DIR", Path(d)):
-                return lines.render_one("bad"), lines.render_all()
-
-    def test_missing_station_is_reported(self):
-        (text, code), listing = self.render_bad([
-            {"id": "a", "kind": "agent", "station": "implement"},
-            {"id": "b", "kind": "agent", "station": "没有这一站", "role": "某人", "needs": ["a"]}])
-        self.assertEqual(code, 0)
-        self.assertIn("引用了不存在的 Station：没有这一站", text)
-        self.assertIn("第 1 站：implement", text)
-        self.assertIn("定义有问题", listing)
-        self.assertIn("没有这一站", listing)
-
-    def test_mismatched_inputs_are_reported(self):
-        # review 要 work_product，前面是 requirement-clarify（只交出 requirement）
-        (text, code), listing = self.render_bad([
-            {"id": "a", "kind": "agent", "station": "requirement-clarify"},
-            {"id": "b", "kind": "agent", "station": "delivery-summary", "needs": ["a"]}])
-        self.assertEqual(code, 0)
-        self.assertIn("进出对不上", text)
-        self.assertIn("第 2 站：delivery-summary", text)
-        self.assertIn("定义有问题", listing)
-
-    def test_mismatched_after_is_reported(self):
-        (text, _), _ = self.render_bad([{"id": "a", "kind": "agent", "station": "requirement-clarify"}],
-                                       after=["install"])
-        self.assertIn("进出对不上", text)
-
-    def test_cycle_and_garbage_do_not_crash(self):
-        (text, code), _ = self.render_bad([
-            {"id": "a", "kind": "agent", "role": "x", "needs": ["b"]},
-            {"id": "b", "kind": "agent", "role": "x", "needs": ["a"]}, 7, {"id": 3}])
-        self.assertEqual(code, 0)
-        self.assertIn("定义有问题", text)
-
-
-class ReadOnly(unittest.TestCase):
-    def test_does_not_change_definitions(self):
-        root = Path(lines.__file__).parent
-        files = sorted(list((root / "definitions").glob("*")) + list((root / "stations").glob("*")))
-        before = {f: f.read_bytes() for f in files}
-        run_entry("lines")
-        run_entry("lines", "default")
-        self.assertEqual(before, {f: f.read_bytes() for f in files})
+    def test_bad_lines_shapes_do_not_crash(self):
+        for bad in ("坏", 7, {}, [None, 1, "x", [], {"projects": []}]):
+            with self.subTest(bad=bad):
+                r = run_entry("lines", data={"versions": VERSIONS, "lines": bad})
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(r.stderr, "")
+                self.assertNotIn("Traceback", r.stdout + r.stderr)
+                self.assertNotIn("None", r.stdout)
+                self.assertTrue(r.stdout.strip())
 
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class FollowUps180(unittest.TestCase):
-    """工作项 #180：退回目标按角色找、purpose 校验、角色文件坏了照实说、角色名用术语表。"""
-
-    def test_rework_target_follows_role_not_order(self):
-        from sia import definition, workflow
-        d = workflow.DEFAULT_DEFINITION
-        reordered = definition.Definition(d.name, tuple(reversed(d.nodes)), d.after, d.wrapup)
-        with mock.patch.object(workflow, "DEFAULT_DEFINITION", reordered):
-            text, _ = lines.render_one("default")
-        self.assertIn("退回“implement”（交回动手方修复）", text)
-
-    def test_default_roles_use_glossary_words(self):
-        text, _ = lines.render_one("default")
-        self.assertIn("角色 动手方", text)
-        self.assertIn("角色 把关方", text)
-        self.assertNotIn("角色 implementer", text)
-        self.assertNotIn("角色 reviewer", text)
-
-    def test_purpose_is_validated(self):
-        from sia import definition
-        node = {"id": "a", "kind": "agent", "station": "implement"}
-        self.assertEqual(definition.parse({"nodes": [node], "purpose": "干活"}).purpose, "干活")
-        with self.assertRaisesRegex(definition.DefinitionError, "purpose"):
-            definition.parse({"nodes": [node], "purpose": 3})
-        self.assertIn("purpose", definition.__doc__)
-
-    def test_order_shared_with_parse(self):
-        from sia import definition
-        items = [{"id": "b", "needs": ["a"]}, {"id": "a", "needs": []}]
-        ordered, left = definition.order_by_needs(items, lambda n: n["id"], lambda n: n["needs"])
-        self.assertEqual([n["id"] for n in ordered], ["a", "b"])
-        self.assertEqual(left, [])
-        _, left = definition.order_by_needs([{"id": "x", "needs": ["x"]}], lambda n: n["id"], lambda n: n["needs"])
-        self.assertEqual(len(left), 1)
-
-    def test_broken_roles_file_is_reported(self):
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "x.json").write_text(json.dumps({"name": "x", "nodes": [
-                {"id": "a", "kind": "agent", "station": "implement"}]}), encoding="utf-8")
-            (Path(d) / "x.roles.json").write_text("{坏的", encoding="utf-8")
-            with mock.patch.object(lines, "DEFINITIONS_DIR", Path(d)):
-                text, _ = lines.render_one("x")
-        self.assertIn("x.roles.json", text)
-        self.assertIn("定义有问题", text)

@@ -316,8 +316,7 @@ def open_kernel_items(open_items_md: str) -> list:
 
 
 def known_lines() -> set:
-    from sia import lines
-    return set(lines._load_lines())
+    return {"default"}
 
 
 def _has_line_break(s: str) -> bool:
@@ -363,7 +362,7 @@ def _title_why_reasons(obj: dict) -> list:
 
 def judge(obj, lines: set | None = None, goal: str | None = None, conditions: dict | None = None,
           real_only: set | None = None) -> Judgement:
-    """给一份 Order 草稿，回答能不能派；不能派时列出每一条原因。lines：现有 Line 的键，不给就读 sia/definitions；
+    """给一份 Order 草稿，回答能不能派；不能派时列出每一条原因。lines：现有 Line 的键，不给就只有 default；
     goal、conditions：goal.md 全文、{条件编号: 是否作废}，不给就读仓库里的 docs。"""
     reasons: list[Reason] = []
     problems = check_format(obj)

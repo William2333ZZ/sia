@@ -288,58 +288,10 @@ class VersionsCommand(unittest.TestCase):
         self.assertIn("换上的时间：2026年12月9日\n", out)
 
 
-class LinesFiles(unittest.TestCase):
-    """sia lines new/check 经真实入口的方式（data 里有 output_dir、files）。"""
-
-    def _good(self):
-        from sia import linedesign
-        return json.dumps(linedesign.starter("x"), ensure_ascii=False)
-
-    def test_new_writes_into_output_dir(self):
-        from sia import linedesign
-        with tempfile.TemporaryDirectory() as t:
-            r = run_entry("lines", "new", "x", data={"versions": VERSIONS, "output_dir": t})
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertEqual(json.loads((Path(t) / "x.json").read_text(encoding="utf-8")), linedesign.starter("x"))
-            self.assertNotIn("已生成", r.stdout)
-
-    def test_new_without_output_dir_fails_honestly(self):
-        with tempfile.TemporaryDirectory() as t:
-            r = subprocess.run([sys.executable, "-I", "-c",
-                                "import runpy, sys; sys.path.insert(0, sys.argv[1]); "
-                                "runpy.run_module('sia.commands', run_name='__main__')", str(TOP)],
-                               input=json.dumps({"protocol": 1, "argv": ["lines", "new", "x"],
-                                                 "data": {"versions": VERSIONS}}),
-                               capture_output=True, text=True, timeout=60, cwd=t)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertNotIn("已生成", r.stdout)
-            self.assertIn("output_dir", r.stdout)
-            self.assertEqual(os.listdir(t), [])
-
-    def test_check_uses_data_files_even_if_not_on_disk(self):
-        entry = {"path": "/no/such/dir/x.json", "text": self._good()}
-        r = run_entry("lines", "check", "x.json", data={"versions": VERSIONS, "files": {"x.json": entry}})
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("能用", r.stdout)
-        self.assertIn("没有检查", r.stdout)  # 角色文件没查，如实说
-
-    def test_check_bad_definition_exits_1(self):
-        entry = {"path": "/x.json", "text": json.dumps({"name": "x", "nodes": []})}
-        r = run_entry("lines", "check", "x.json", data={"versions": VERSIONS, "files": {"x.json": entry}})
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("不能用", r.stdout)
-        self.assertIn("怎么改", r.stdout)
-
-    def test_check_error_entry_exits_2_with_reason(self):
-        entry = {"path": "/x.json", "error": "文件太大了"}
-        r = run_entry("lines", "check", "x.json", data={"versions": VERSIONS, "files": {"x.json": entry}})
+    def test_unknown_name_exits_two(self):
+        r = run_entry("lines", "nope")
         self.assertEqual(r.returncode, 2)
-        self.assertIn("文件太大了", r.stdout)
-
-    def test_check_unnamed_file_gives_usage(self):
-        r = run_entry("lines", "check", "x.json", data={"versions": VERSIONS, "files": {}})
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("用法：sia lines check <定义文件>", r.stdout)
+        self.assertIn("default", r.stdout)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 {
   "name": "intake",
-  "purpose": "把 Requester 的原话变成可派的 Order：查背景，复述要交什么、不含什么、怎么算做成，选 Line，判断拆不拆，给出大白话摘要。",
+  "purpose": "Turns the Requester's words into an Order that can be sent down a Line: checks the background, restates what is wanted, what is not, and how it is judged done, picks a Line, and gives a plain summary.",
   "criteria": [
     "保留原话，并复述要交什么、不含什么、怎么算做成",
     "能改变交付结果的疑问只问 Requester，一次一个；能查到的自己查，不问怎么做",

@@ -366,14 +366,12 @@ class Review(unittest.TestCase):
         self.assertIn("不借复审扩大范围", text)
         self.assertIn("amend", text)
 
-    def test_review_station_states_the_line(self):
+    def test_review_station_holds_only_the_generic_layer(self):
         from sia import station
-        from sia import definition
-        node = next(n for n in workflow.DEFAULT_DEFINITION.nodes if n.station == "review")
-        crit = " ".join(c for c, _ in definition.effective_criteria(station.default_library()["review"], node.criteria))
-        self.assertIn("followups", crit)
-        self.assertIn("会让结果出错", crit)
-        self.assertNotIn("followups", " ".join(station.default_library()["review"].criteria))
+        lib = station.default_library()
+        crit = " ".join(lib["review"].criteria)
+        self.assertNotIn("followups", crit)
+        self.assertIn("验收条件都满足", crit)
 
 
 class Ending(unittest.TestCase):

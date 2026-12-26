@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OWN_PART = ("sia", "GLOSSARY.md", "CODING_STANDARDS.md", "AGENTS.md", "docs/goal.md", "docs/target.md",
-            "docs/order-format.md", "docs/line-designer.md", "docs/bootstrap-acceptance.md", "docs/agents", "docs/research",
+            "docs/order-format.md", "docs/bootstrap-acceptance.md", "docs/agents", "docs/research",
             "docs/adr")
 KERNEL_ADR_MAX = 1000
 KERNEL_NOTES = ("claude-code-measurements", "codex-measurements", "kernel-line-design", "plan-usage-measurements",
