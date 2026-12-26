@@ -337,7 +337,7 @@ class ProjectsInTrouble(Case):
         self.assertEqual(self.front_items(), {})
         f.write_text(good)
         self.assertEqual(self.home.sia("approve", f"front#{n}").returncode, 0)
-        self.assertIn("No queue is named nobody. Register the project first", self.home.sia("approve", "nobody#1").stdout)
+        self.assertIn("No queue is named nobody. Connect the project first (`sia project onboard`)", self.home.sia("approve", "nobody#1").stdout)
 
     def test_a_blocker_in_another_repository_is_not_dispatched(self):
         self.own({1: writes(1)})

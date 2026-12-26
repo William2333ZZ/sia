@@ -51,6 +51,10 @@ class Case(LineCase):
     def raw(self) -> dict:
         return json.loads((self.home.kernel / "config.json").read_text())
 
+    def to_pass(self) -> list[dict]:
+        """What a program hears of the projects whose tests have not passed yet."""
+        return json.loads(self.home.sia("status", "--json").stdout)["tests_to_pass"]
+
     def labels(self) -> list:
         return self.home.gh._load().get("labels", [])
 
@@ -754,10 +758,6 @@ class Trying(Case):
                 code, passed, says = self.tried(self.began())
                 self.assertEqual((code, passed), (2, None))
                 self.assertIn(why, says)
-
-    def to_pass(self) -> list[dict]:
-        """What a program hears of the projects whose tests have not passed yet."""
-        return json.loads(self.home.sia("status", "--json").stdout)["tests_to_pass"]
 
     def held_up(self) -> str:
         """What `sia status` says is in the way, without its line breaks."""
