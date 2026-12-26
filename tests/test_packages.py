@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import unittest
 from unittest import mock
 
@@ -47,7 +48,8 @@ OFFER, REASON = "If they install packages, let them:\n    sia project packages f
 
 class Case(ProjectCase):
     def setUp(self):
-        super().setUp()
+        with mock.patch.object(tempfile, "tempdir", "/tmp"):  # the way out is a socket in the home, and its path has a limit
+            super().setUp()
         pretend_linux(self, RESOLVES)
         self.internet = FakeProxy()
         self.addCleanup(self.internet.close)
