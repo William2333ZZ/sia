@@ -65,6 +65,13 @@ def _branch_ok(b) -> bool:
     return all(BRANCH_PART_RE.fullmatch(x) and not x.endswith((".lock", ".")) and ".." not in x for x in parts)
 
 
+def repo_of(typed: str) -> str:
+    """The owner/repo that a person means, written so or as the repository's address on GitHub; "" for neither."""
+    address = project_tree.GITHUB_URL.fullmatch(typed)
+    name = address[1] if address else typed.removesuffix(".git")
+    return name if REPO_RE.fullmatch(name) else ""
+
+
 def _check_ok(c) -> bool:
     return (isinstance(c, list) and 0 < len(c) <= MAX_CHECK_ARGS
             and all(isinstance(x, str) and x and len(x) <= MAX_CHECK_ARG and "\0" not in x for x in c))
@@ -259,6 +266,7 @@ def lines_text(k) -> str:
 
 def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple[bool, str]:
     """The decision maker's `sia project add`: written into the Kernel config."""
+    repo = repo_of(repo) or repo
     try:
         argv = test_command(k, check)
     except (ValueError, ConfigError) as e:

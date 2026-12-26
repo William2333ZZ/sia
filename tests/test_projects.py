@@ -146,6 +146,17 @@ class Registry(Case):
                 self.register(check=typed)
                 self.assertEqual(json.loads((self.home.kernel / "config.json").read_text())["projects"]["front"]["check"], words)
 
+    def test_an_address_on_github_names_the_repository_too(self):
+        self.home.setup({}, parallel=2)
+        for typed in ("https://github.com/someone/sia-front", "https://github.com/someone/sia-front.git", "https://github.com/someone/sia-front/",
+                      "git@github.com:someone/sia-front.git", "someone/sia-front.git"):
+            with self.subTest(typed):
+                r = self.home.sia("project", "add", "front", typed, "--check", CHECK)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(json.loads((self.home.kernel / "config.json").read_text())["projects"]["front"]["repo"], "someone/sia-front")
+        for typed in ("https://example.com/someone/sia-front", "https://github.com/someone", "https://github.com/someone/sia-front/issues"):
+            self.assertEqual(self.home.sia("project", "add", "other", typed, "--check", CHECK).returncode, 2, typed)
+
     def test_a_new_project_takes_the_default_branch_of_its_repository(self):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"}, branch="trunk")
