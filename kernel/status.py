@@ -434,7 +434,7 @@ def _tests(home: _Home) -> Iterator[Row]:
     for seen in projects.tests_to_pass(home.k):
         name, says = seen["name"], seen["says"].partition("\n")[0]
         yield Row(f"sia project try {name}", (
-            f"The tests of {name} did not pass {_ago(seen['at'])}, so SIA merges nothing for it. This tries them again" if seen["passed"] is False else
+            f"The tests of {name} did not pass {_ago(seen['at'])}, so SIA merges nothing for it. This tries them again, on the newest commits" if seen["passed"] is False else
             f"Nobody knows whether the tests of {name} pass. {says.rstrip('.')}" if says else
             f"SIA has not tried the tests of {name} yet. It merges nothing for it until they pass"))
 
@@ -448,7 +448,7 @@ def _not_dispatched(home: _Home) -> Iterator[Row]:
     for why, orders in held_by.items():
         yield Row(orders[0], (f"{len(orders)} Orders cannot start: " if len(orders) > 1 else "It cannot start: ") + why)
     if gone := projects.orphans(home.k):
-        yield Row("sia project add", f"Approved, but their project's queue is not there any more: {', '.join(gone)}")
+        yield Row("sia project onboard", f"Approved, but their project's queue is not there any more: {', '.join(gone)}")
 
 
 def _settings(home: _Home) -> Iterator[Row]:

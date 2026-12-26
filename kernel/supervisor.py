@@ -277,7 +277,7 @@ class Kernel:
                 return runs.EXIT_OK, "\n".join(lines) or "No Orders yet."
             p = projects.registered(self).get(project) if project else None
             if project and p is None:
-                raise runs.Refused(f"No Order opened: project {project} is not registered (first `sia project add`).")
+                raise runs.Refused(f"No Order opened: project {project} is not registered (first `sia project onboard`).")
             if not (title or "").strip() or not body_file:
                 raise runs.Refused("No Order opened: write `sia order add --title \"title\" --body-file file`.")
             try:

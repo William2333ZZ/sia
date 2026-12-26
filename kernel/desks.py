@@ -328,7 +328,7 @@ def named(k, name: str) -> Desk:
     if desk is None:
         if wrong := wrong_projects(k):
             raise ConfigError(f"SIA cannot look for the queue {name}, because {wrong}.")
-        raise ConfigError(f"No queue is named {name}. Register the project first (`sia project add`), then open it with `sia project queue {name} own`.")
+        raise ConfigError(f"No queue is named {name}. Connect the project first (`sia project onboard`), then open it with `sia project queue {name} own`.")
     return desk
 
 

@@ -85,18 +85,22 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   disk space, then has that program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
 - Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
   `/usr/bin/python3` that ships with macOS is too old.
-- `sia project onboard` takes your folder in a home that keeps its own Orders, as this one does. In a home whose Orders are
-  on GitHub it takes `<owner>/<repo>`, or the repository's address, and works on that repository's default branch unless
-  you give `--branch`. The folder has to be a git repository with a commit; for one without, it prints the line that makes
-  the first commit.
-- `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy. It uses none
-  of your plan and says whether the command passed, with the last lines that it printed. Read them once: a test program that
-  finds no tests can pass too. Until the command has passed, in a try or on the work of a Run, `sia status` says so. With
-  `--json` it prints one object for a program, `{"passed": true, "says": "Its last lines:\n…"}`. `passed` is `null` when
-  nobody knows, for example when the command took longer than a Run gives it. It exits with 0 when the command passed, with 1
-  when it did not or nobody knows, and with 2 for a project that is not registered.
-- `sia project remove my-app` takes a project off SIA again. It deletes nothing: SIA's copy, the Orders and what the Runs made
-  stay, and connecting the project again goes on from there. It refuses while an Order of the project is approved or at work.
+- `sia project onboard` takes your folder in a home that keeps its own Orders, as this one does. In a home whose Orders
+  are on GitHub it takes `<owner>/<repo>`, or the repository's address, and works on that repository's default branch
+  unless you give `--branch`. The folder has to be a git repository with a commit; for one without, it prints the line
+  that makes the first commit. The AI reads every file in that commit, so first name in a `.gitignore` what it should
+  not read, such as `.env`.
+- `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy, with the
+  newest commits. It takes these from GitHub, or from your folder as `sia project onboard` does. It uses none of your
+  plan and says whether the command passed, with the last lines that it printed. Read them once: a test program that
+  finds no tests can pass too. Until the command has passed once, in a try or on the work of a Run, `sia status` says
+  so. With `--json` it prints one object for a program, `{"passed": true, "says": "Its last lines:\n…", "notes": []}`.
+  `passed` is `null` when nobody knows, for example when the command took longer than a Run gives it. `notes` says what
+  it took from your folder first, or why it took nothing. It exits with 0 when the command passed, with 1 when it did
+  not or nobody knows, and with 2 for a project that is not registered.
+- `sia project remove my-app` takes a project off SIA again. It deletes nothing: SIA's copy, the Orders and what the
+  Runs made stay, and connecting the project again goes on from there. You then give its test command anew, and a goal
+  or a Line of its own if it had one. It refuses while an Order of the project is approved or at work.
 - `sia project onboard … --json` prints one object for a program in place of the report, with `--dry-run` and without:
   `{"name": "my-app", "repo": "local/my-app", "connected": false, "steps": [{"text": "…", "change": true, "undo": "…",
   "note": false}], "needs": "", "says": "", "command": ""}`. `steps` are what it would do or did. When there are none, `says`
@@ -105,22 +109,27 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   0 when there is a plan or the project is connected, with 2 when something is missing or it cannot be done, and with 1
   when connecting failed part-way.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
-  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD, with the
-  history that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that
-  lacks files of older commits it takes the last commit alone. That copy does not follow your folder by itself.
-  `sia project onboard <your folder>` and `sia start <your folder>` take the newer commits of your folder into it. When the
-  copy has work that your folder lacks, they print the `git` commands that bring the two together. A second folder with the
-  same name whose history parted from the copy can be the same project or another one: `sia start` asks, and
-  `sia project onboard` refuses and says how to go on in both cases.
+  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`. SIA works on the branch that your folder is
+  on when you connect it, or on the one that you name with `--branch`, and starts from its last commit, with the history
+  that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that lacks
+  files of older commits it takes the last commit alone. That copy does not follow your folder by itself. `sia project
+  onboard <your folder>`, `sia project try my-app` and `sia start <your folder>` take what is new on that branch into
+  it, and nothing from another branch. As long as SIA added no work to the copy, that holds for a commit that you
+  changed afterwards too (`git commit --amend`, `git rebase`). When the copy has work that your folder lacks, they print
+  the `git` commands that bring the two together. A second folder with the same name whose history parted from the copy
+  can be the same project or another one: `sia start` asks, and `sia project onboard` refuses and says how to go on in
+  both cases.
 - SIA's page also lists the git worktrees that you made yourself, once SIA knows your own folder of the project. That is the
   folder you connect. For a repository on GitHub, add `--folder ~/code/my-app` to `sia project onboard`, or say it at any
   time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.
 - A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
   `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
-- Write the check command as in a terminal, such as `cd web && npm test`. The merge happens only when it exits with 0. SIA
-  refuses a command that cannot run or that tests nothing, and one with `;`, `|` or `&`, where a test that fails would not
-  count. The command sees only the files that git holds: no `node_modules`, no virtual environment, no program from your home
-  folder. On macOS it can install what it needs first, as `npm ci && npm test` does. On Linux the sandbox has no network.
+- Write the check command as in a terminal, such as `cd web && npm test`. The merge happens only when it exits with 0.
+  SIA refuses a program that the sandbox does not have, a command such as `cd web` alone that tests nothing, and one
+  with `;`, `|` or `&`, where a test that fails would not count. It cannot see everything: when the command passes and
+  prints nothing, look once whether it runs your tests. The command sees only the files that git holds: no
+  `node_modules`, no virtual environment, no program from your home folder. On macOS it can install what it needs first,
+  as `npm ci && npm test` does. On Linux the sandbox has no network.
 
 ## Commands
 

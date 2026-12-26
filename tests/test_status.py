@@ -496,7 +496,7 @@ class HeldUp(MadeUp):
         self.assertRegex(shown, r"wait +Fake Claude's plan is used up, or it is rate limited, until (\d\d-\d\d )?\d\d:\d\d")
         self.assertRegex(shown, r"wait +GitHub does not answer since \d\d:\d\d\. SIA tries again by itself")
         self.assertRegex(shown, r"sia claude-login +The login of fake Claude does not work")
-        self.assertRegex(shown, r"#7 +It cannot start: The project it points to, my-app, is not registered")
+        self.assertRegex(shown, r"#7 +It cannot start: The project it points to, my-app, is not connected \(connect it with `sia project onboard`\)")
         self.k.record.event("github_back", None)
         self.assertNotIn("GitHub", self.held_up())
 

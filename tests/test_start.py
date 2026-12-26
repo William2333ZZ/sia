@@ -291,6 +291,7 @@ class FromNothing(Case):
             *self.answered(*HOME), (TEST, "./run.sh"), (CONNECT, "y")])
         self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app"]), out)
         self.assertRegex(out, r"note  It did not pass: exit code 3\. Its last lines:\n    no node_modules here\n")
+        self.assertIn("SIA merges nothing for my-app until its test command passes. Nothing runs before you approve it.", out)
         said = " ".join(out.split())
         self.assertLess(said.index("commit first what it should have"), said.index("SIA tests each change with one command"))
         self.assertEqual(said.count("commit first what it should have"), 1, "before the question, and only there")
@@ -300,6 +301,7 @@ class FromNothing(Case):
         code, out = self.start(*again, answers=[(OWN, "y")])
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertRegex(out, r"SIA takes the newer commits of .+(?s:.+)ok    It passed\. Its last lines:\n    1 test\n")
+        self.assertIn("SIA is ready for my-app. Nothing runs before you approve it.", out)
         self.assertNotIn("another command", out)
         self.assertNotIn("Now SIA tries", self.start(*again)[1], "it passed")
         subprocess.run([*SIA, *(w.replace("<test command>", "python3 -m unittest") for w in change)], env=self.env,

@@ -299,7 +299,10 @@ class Guide:
         use = "These two lines make `sia` a command in this terminal. To keep it, add them" if home and alias else \
               "This line makes `sia` a command in this terminal. To keep it, add it" if alias else \
               "This line tells `sia` in this terminal which home to use. To keep it, add it"
-        say("", "6. Your first Order", f"  SIA is ready for {p.name}. Nothing runs before you approve it.", "")
+        passes = all(seen["name"] != p.name for seen in projects.tests_to_pass(k))
+        say("", "6. Your first Order", (f"  SIA is ready for {p.name}." if passes else
+                                        f"  SIA merges nothing for {p.name} until its test command passes.")
+            + " Nothing runs before you approve it.", "")
         then, run, after = "file it and approve it", [], ["  SIA takes it at once, and each one that you approve later."]
         if self.background(k):
             pass

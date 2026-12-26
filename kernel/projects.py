@@ -84,36 +84,52 @@ def _check_ok(c) -> bool:
             and all(isinstance(x, str) and x and len(x) <= MAX_CHECK_ARG and "\0" not in x for x in c))
 
 
-SHELL = re.compile(r"[&<>()`*?$]|(?<!\S)[~#]")  # these mean something only to a shell
+SHELL = re.compile(r"[&<>()`*?$\[{]|(?<!\S)[~#!]")  # these mean something only to a shell
 SETS = re.compile(r"\w+=")
 # Each runs what stands after its name. Alone it reads an empty input, and ends well.
-RUNS_ANOTHER = re.compile(r"(env|sh|bash|dash|zsh|python|node|ruby|perl|php)[\d.]*")
+RUNS_ANOTHER = re.compile(r"(sh|bash|dash|zsh|python|node|ruby|perl|php)[\d.]*")
+
+
+def _steps(typed: str) -> list[list[str]]:
+    """The commands that a line joins, each as its words, without a comment, the variables that it sets, or the env that sets them."""
+    line = shlex.shlex(typed, posix=True, punctuation_chars="&()")
+    line.whitespace_split, line.commenters = True, ""  # it would take a # inside a word for a comment too
+    steps = [[]]
+    for word in itertools.takewhile(lambda x: not x.startswith("#"), line):
+        if set(word) <= set("&()"):
+            steps.append([])
+        elif steps[-1] or not (SETS.match(word) or Path(word).name == "env"):
+            steps[-1].append(word)
+    return [x for x in steps if x]
+
+
+def _tests_nothing(words: list[str]) -> str:
+    """Why a command that ends well says nothing about the project; "" when it can."""
+    name = Path(words[0]).name
+    if name == "cd":  # macOS has it as a program too
+        return "cd by itself tests nothing. Write after it what tests the project, such as cd web && npm test."
+    return f"{name} by itself tests nothing. Write after it what it should run." if len(words) == 1 and RUNS_ANOTHER.fullmatch(name) else ""
 
 
 def test_command(k, typed: str, at: tuple[Path, str] | None = None) -> list[str]:
     """The words of a project's test command, which does what it would do in the person's terminal; ValueError, with what to do, for
     one that cannot run, or that passes every change. SIA starts it without a shell, so one that needs a shell gets it here.
     at: the repository and the commit where a script of the project is looked for; None when they are not here."""
-    words = shlex.split(typed)
-    if not words:
+    words, steps = shlex.split(typed), _steps(typed)
+    if not steps:
         raise ValueError("SIA needs a command that says whether a change is good.")
     if sign := project_tree.hides_a_failure(typed.strip()):
         instead = "Write > and the file, and then 2>&1" if sign == "&>" else "Join the steps with &&, or put them in a script and name it"
         raise ValueError(f"With {sign}, a test that fails would not count. {instead}.")
+    if all(why := [_tests_nothing(x) for x in steps]):
+        raise ValueError(why[-1])
+    program = steps[0][0]
     if SHELL.search(project_tree.unquoted(typed)) or SETS.match(words[0]):
-        words = ["sh", "-c", typed.strip()]
+        program, words = "sh", ["sh", "-c", typed.strip()]
     if not _check_ok(words):
         raise ValueError(f"It can have at most {MAX_CHECK_ARGS} words, none of them empty or longer than {MAX_CHECK_ARG} letters. "
                          "Put the steps in a script and name it.")
-    command = words
-    if Path(words[0]).name == "env":  # it only sets variables for the program that it starts
-        command = [*itertools.dropwhile(SETS.match, words[1:])] or ["env"]
-    name = Path(command[0]).name
-    if name == "cd":  # macOS has it as a program too
-        raise ValueError("cd by itself tests nothing. Write after it what tests the project, such as cd web && npm test.")
-    if len(command) == 1 and RUNS_ANOTHER.fullmatch(name):
-        raise ValueError(f"{name} by itself tests nothing. Write after it what it should run.")
-    if not command[0].startswith("-") and (why := _not_there(k, command[0], at)):  # an option of env
+    if not program.startswith("-") and (why := _not_there(k, program, at)):  # an option of env
         raise ValueError(why)
     return words
 
@@ -130,19 +146,22 @@ def _not_there(k, program: str, at: tuple[Path, str] | None) -> str:
     if "/" not in program or program.startswith("/"):
         if sandbox_run.has(k, program):
             return ""
-        if repo and "/" not in program and project_tree.mode_of(repo, commit, program):
+        if repo and "/" not in program and project_tree.mode_of(repo, commit, program) in project_tree.FILE_MODES:
             return f"For the script in your project write ./{program}."
         return f"The sandbox finds no program {program}. {PROGRAMS}"
     path = os.path.normpath(program)
     if repo is None or path.startswith("../line/"):  # that is there only while the command runs
         return ""
-    how = "" if path.startswith("..") else project_tree.mode_of(repo, commit, path)
+    if path.startswith(".."):
+        return f"{program} is outside your project, and SIA sees only what is in it."
+    how = project_tree.mode_of(repo, commit, path)
     if how == "100644":
         return f"{program} is not executable. Write sh {program}, or run chmod +x {program} and commit that."
-    if how in ("100755", "120000"):
+    if how in project_tree.FILE_MODES:
         return ""
     if (repo / path).is_file():
-        return f"{program} is in your folder and in no commit, and SIA sees only what is committed. Commit it, or name a script that makes it."
+        return (f"{program} is in your folder and in no commit, and SIA sees only what is committed. If it is a script of yours, commit it. "
+                "If it came with a package, have the command install that first, as npm ci && npm test does.")
     return f"The project has no script {program}."
 
 
@@ -255,7 +274,7 @@ def not_dispatchable(k, item: dict) -> str:
     if problem:
         return f"{written_wrong(problem)}, so no project Order is dispatched"
     if name not in reg:
-        return f"The project it points to, {brief(name, 40)}, is not registered (register it with `sia project add`)"
+        return f"The project it points to, {brief(name, 40)}, is not connected (connect it with `sia project onboard`)"
     return line_problem(k, name)
 
 
@@ -326,7 +345,7 @@ def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "")
         file.parent.mkdir(parents=True, exist_ok=True)
         filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "at": time.time()},
                                                ensure_ascii=False))
-    elif _tests_said(k, p):
+    elif tests_said(k, p):
         file.unlink(missing_ok=True)
 
 
@@ -335,10 +354,10 @@ def tests_to_pass(k) -> list[dict]:
     "at"}, as tests_found kept it. A project from before this was kept is not among them, nor one whose test command is another
     now."""
     return [{"name": p.name, **{key: said[key] for key in ("passed", "says", "at")}}
-            for p in registered(k).values() if (said := _tests_said(k, p))]
+            for p in registered(k).values() if (said := tests_said(k, p))]
 
 
-def _tests_said(k, p: project_tree.Project) -> dict | None:
+def tests_said(k, p: project_tree.Project) -> dict | None:
     """What is kept about the test command that p has now."""
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
         said = json.loads(_tests_file(k, p.name).read_text())
@@ -414,7 +433,7 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     (ADR-0027)."""
     reg, problem = registry(k.config.raw())
     if problem or name not in reg:
-        return False, f"Nothing changed: {problem or f'project {name} is not registered (run `sia project add` first)'}."
+        return False, f"Nothing changed: {problem or f'project {name} is not registered (run `sia project onboard` first)'}."
     p = reg[name]
     if queue == "own" and (why := own_queue_problem(k, p)):
         return False, f"Nothing changed: {why}"
@@ -526,7 +545,7 @@ def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
 
 def remove(k, name: str) -> tuple[bool, str]:
     """The decision maker's `sia project remove <name>`: SIA works on this project no more. Only its registration goes, and
-    the seats it had alone go back. So connecting it again goes on from there."""
+    the seats it had alone go back. So connecting its folder or repository again goes on from SIA's copy."""
     reg, problem = registry(k.config.raw())
     if not problem and name not in reg:
         return False, f"SIA has no project named {brief(name, 40)}." + (f" It has {', '.join(sorted(reg))}." if reg else "")
@@ -544,8 +563,8 @@ def remove(k, name: str) -> tuple[bool, str]:
     except config.Unchanged as e:
         return False, f"Nothing changed: {e}."
     k.record.event("project_removed", None, project=name)
-    return True, (f"SIA works on {name} no more. Nothing was deleted: SIA's copy of it, its Orders and what its Runs made stay, and "
-                  "connecting it again goes on from there.")
+    return True, (f"SIA works on {name} no more. Nothing was deleted: SIA's copy of it, its Orders and what its Runs made stay. Connecting "
+                  "it again goes on from there, and asks for its test command. A goal or a Line of its own you then give it anew.")
 
 
 def own_queue_problem(k, p: project_tree.Project) -> str:
@@ -572,7 +591,7 @@ def _registered_in(raw: dict, name: str) -> None:
     """Inside `k.config.rewrite()`: the registry as it is now must be sound and hold `name`, else config.Unchanged."""
     reg, problem = registry(raw)
     if problem or name not in reg:
-        raise config.Unchanged(problem or f"project {name} is not registered (run `sia project add` first)")
+        raise config.Unchanged(problem or f"project {name} is not registered (run `sia project onboard` first)")
 
 
 def _unfinished(k, name: str) -> list[str]:
@@ -619,7 +638,7 @@ def _branch_hint(k, p: project_tree.Project) -> str:
         refs = project_tree.project_refs(k, p, project_tree.channel(k, p))
     except (ConfigError, OSError) as e:
         return f"\nHint: could not reach the project repo, so the branch was not checked ({brief(str(e), 200)})."
-    problem = project_tree.missing_branch(p, refs)
+    problem = project_tree.missing_branch(p.branch, refs)
     if problem:
         return f"\nHint: {problem}. Then nothing starts; if the branch name is wrong, register again with --branch."
     return "" if refs else "\nHint: the project repo is empty now. The Kernel creates this branch when the first Order is done."
@@ -680,8 +699,8 @@ def status_line(k) -> str:
             "Outside projects: " + (", ".join(f"{p.name} ({p.repo})" for p in reg.values()) or "none registered") + ".")
     if blocked:
         line += (" Approved Orders that point to unregistered projects are not dispatched: " + ", ".join(blocked)
-                 + " (dispatched by themselves after `sia project add`).")
+                 + " (dispatched by themselves after `sia project onboard`).")
     if lost:
         line += (" Approved, but that project's queue is no longer in that repo, so not dispatched: " + ", ".join(lost)
-                 + " (dispatched by themselves after `sia project add` or `sia project queue <name> own` points them back).")
+                 + " (dispatched by themselves after `sia project onboard` or `sia project queue <name> own` points them back).")
     return "\n".join([line, *down])

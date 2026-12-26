@@ -30,8 +30,9 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 def unquoted(typed: str) -> str:
-    """A command line with an x in place of what a shell takes as it is."""
-    return re.sub(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", "x", typed, flags=re.S)
+    """A command line with an x in place of what a shell takes as it is, and a $ after it where double quotes hold a sign that it
+    reads there too."""
+    return re.sub(r"""\\.|'[^']*'|"((?:\\.|[^"\\])*)\"""", lambda m: "x$" if re.search(r"[$`\\]", m[1] or "") else "x", typed, flags=re.S)
 
 
 def hides_a_failure(typed: str) -> str:
@@ -136,6 +137,11 @@ def local_copy(k, name: str) -> Path:
     return project_dir(k, name) / github_channel.LocalGitHub.REPO
 
 
+def local_copies(k) -> list[str]:
+    """The projects that have a local_copy, also one that was taken off since."""
+    return sorted(x.parent.name for x in project_dir(k, "").glob(f"*/{github_channel.LocalGitHub.REPO}"))
+
+
 def channel(k, p: Project) -> github_channel.GitHubChannel:
     """This project's GitHub channel. A fake GitHub (tests) has one per project, kept in the Kernel's storage.
     Changes to its code and PRs ask GitHub first whether the repo is private (_PrivateRepo); writes on its issues are
@@ -232,8 +238,35 @@ def remote_refs(url: str, auth: tuple[str, ...] = (), repo: Path | None = None) 
 def default_branch(k, p: Project) -> str:
     """The branch that p's repo has as its own default; "main" while it has none, as an empty one."""
     remote = channel(k, p).look_remote()
-    said = _ls_remote("--symref", remote[0], "HEAD", auth=remote[1]) if remote else []
-    return next((to.removeprefix("ref: refs/heads/") for to, name in said if name == "HEAD" and to.startswith("ref: refs/heads/")), "main")
+    return _head_of(_ls_remote("--symref", remote[0], "HEAD", auth=remote[1]) if remote else []) or "main"
+
+
+def _head_of(said: list[list[str]]) -> str:
+    """The branch that HEAD is, in what git ls-remote --symref answered; "" for none."""
+    return next((to.removeprefix("ref: refs/heads/") for to, name in said if name == "HEAD" and to.startswith("ref: refs/heads/")), "")
+
+
+@dataclass(frozen=True)
+class Folder:
+    """A person's folder of a project as git has it: the branch that it is on, "" for none, and the commit of each ref ({} without
+    a commit)."""
+    path: Path
+    on: str
+    refs: dict[str, str]
+
+    def has(self, branch: str) -> bool:
+        return f"refs/heads/{branch}" in self.refs
+
+    def at(self, branch: str) -> str:
+        """The commit that SIA's branch of this name starts from: the one of the folder's own branch of that name. Where it has none,
+        as on no branch, or in a project from before the two had one name, it is the commit that the folder is at."""
+        return self.refs[f"refs/heads/{branch}" if self.has(branch) else "HEAD"]
+
+
+def folder_at(path: Path) -> Folder:
+    """ConfigError when git cannot read it."""
+    said = _ls_remote("--symref", str(path), auth=())
+    return Folder(path, _head_of(said), {name: sha for sha, name in said if not sha.startswith("ref: ")})
 
 
 def _ls_remote(*asked: str, auth: tuple[str, ...], repo: Path | None = None) -> list[list[str]]:
@@ -249,27 +282,34 @@ def _ls_remote(*asked: str, auth: tuple[str, ...], repo: Path | None = None) -> 
 def seed_branch(k, p: Project, src: Path, commit: str, was: str = "") -> None:
     """A local queue's project whose files come from a directory on this machine: its commit becomes p's branch in the
     Kernel's local repo, with the history that the directory has, or that commit alone when files of older ones are missing
-    there. was: the commit that this branch is at, which the directory has too; "" while it is not there. Anything else is a
-    ConfigError: nothing is overwritten."""
+    there. was: the commit that this branch is at; "" while it is not there. Anything else is a ConfigError: nothing is
+    overwritten. What was taken before stays there too (TAKEN)."""
     gh = channel(k, p)
     gh.must_be_private()
     repo = Path(gh.git_remote()[0])
     # Without --update-shallow git only warns: it takes a shallow clone's commit but not the note that its history ends there
     git(repo, "fetch", "-q", "--no-tags", "--update-shallow", *(["--depth=1"] if lacks(src, commit) else []), str(src), commit)
     git(repo, "update-ref", f"refs/heads/{p.branch}", commit, was)
+    git(repo, "update-ref", TAKEN + commit, commit)
     git(repo, "config", SOURCE, str(src))
 
 
-# In the config of the Kernel's local repo: the directory it started from (seed_branch). It never changes; which folder is the
-# person's own now is projects.folder_of.
-SOURCE = "sia.source"
+# In the Kernel's local repo (seed_branch): in its config the directory that it took commits from last, which can be another than the
+# person's own folder now (projects.folder_of), and a ref for each commit that it took.
+SOURCE, TAKEN = "sia.source", "refs/sia/taken/"
 
 
-def started_from(k, p: Project, src: Path) -> bool:
-    """Whether the Kernel's local repo of p started from the directory src. No for one that is not there, or was made
+def started_from(k, name: str, src: Path) -> bool:
+    """Whether the commits in the Kernel's local repo of this project came from the directory src. No for one that is not there, or was made
     before this was kept."""
-    said = git(local_copy(k, p.name), "config", "--get", SOURCE, ok=(0, 1, 128))[1]
+    said = git(local_copy(k, name), "config", "--get", SOURCE, ok=(0, 1, 128))[1]
     return said.decode(errors="surrogateescape") == f"{src}\n"
+
+
+def untouched(k, p: Project, tip: str) -> bool:
+    """Whether p's branch in the Kernel's local repo, which is at tip, has only what came from the person's folder: SIA added
+    nothing to that. No for what an older Kernel took."""
+    return git(local_copy(k, p.name), "rev-parse", "-q", "--verify", TAKEN + tip, ok=(0, 1, 128))[0] == 0
 
 
 def git_dir(folder: Path) -> Path:
@@ -295,6 +335,8 @@ def agents_folder(k, folder: Path) -> str:
     no program of theirs starts from here is up to _ISOLATE. k: None while there is no home yet."""
     if _agents_write(k, folder):
         return f"{folder} is a folder that SIA works in. Name your own folder of the project"
+    if os.path.isfile(folder / "kernel" / "config.json"):
+        return f"{folder} is a home of SIA itself. Name your own folder of the project"
     # A git worktree's own part is always in the repository that it was made from. The --git-common-dir is what a file there says.
     code, at = git(git_dir(folder), "rev-parse", "--absolute-git-dir", ok=(0, 128))  # git starts nothing for this answer
     if code == 0 and _agents_write(k, Path(os.fsdecode(at).removesuffix("\n"))):
@@ -462,13 +504,13 @@ def reachable(k, a: dict) -> bool:
     return True
 
 
-def missing_branch(p: Project, refs: set[str]) -> str:
-    """When the registered branch is missing but the repo is not empty, say why; with no problem (it exists, or the
+def missing_branch(branch: str, refs) -> str:
+    """When this branch is missing but the repo is not empty, say why; with no problem (it exists, or the
     repo really is empty), an empty string."""
-    if not refs or f"refs/heads/{p.branch}" in refs:
+    if not refs or f"refs/heads/{branch}" in refs:
         return ""
     heads = sorted(x[len("refs/heads/"):] for x in refs if x.startswith("refs/heads/"))
-    return f"branch {p.branch} does not exist; the repo has {listed(heads) or 'other refs, but no branch'}"
+    return f"branch {branch} does not exist; the repo has {listed(heads) or 'other refs, but no branch'}"
 
 
 def fetch(k, p: Project, gh) -> str | None:
@@ -479,7 +521,7 @@ def fetch(k, p: Project, gh) -> str | None:
     refs = project_refs(k, p, gh)
     if not refs:
         return None
-    problem = missing_branch(p, refs)
+    problem = missing_branch(p.branch, refs)
     if problem:
         raise NoBranch(problem)
     repo = mirror(k, p)
@@ -491,6 +533,9 @@ def fetch(k, p: Project, gh) -> str | None:
 
 def tree_of(repo: Path, commit: str | None) -> str:
     return git(repo, "rev-parse", f"{commit}^{{tree}}").strip() if commit else EMPTY_TREE
+
+
+FILE_MODES = ("100644", "100755", "120000")  # a file, a program and a symbolic link, as git keeps them
 
 
 def mode_of(repo: Path, commit: str, path: str) -> str:

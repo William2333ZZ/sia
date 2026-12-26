@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import agents, candidate_checks, config, filelock, github_channel, kernel_gate, kernels, launcher, limits, line_packages
-from kernel import login_check, model_login, project_tree, projects, questions, sandbox_run, supply
+from kernel import login_check, model_login, onboard, project_tree, projects, questions, sandbox_run, supply
 
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
@@ -382,6 +382,7 @@ def try_tests(k, p) -> tuple[bool | None, str]:
     """The project's test command, tried once on the last commit of its branch, laid out as for a Run's checks. It uses no plan.
     (Whether it passed, None when nobody knows; its last lines, or why not.) What it found is kept (projects.tests_found)."""
     seconds, problem = candidate_checks.timeout_from(k.config.raw())
+    before = projects.tests_said(k, p)
     try:
         if problem:
             raise limits.ConfigError(problem)
@@ -392,7 +393,8 @@ def try_tests(k, p) -> tuple[bool | None, str]:
             passed, says = _tried(k, p, repo, commit, seconds)
     except (project_tree.BadTree, project_tree.NoBranch, limits.ConfigError, OSError, ValueError) as e:
         return None, f"Nobody knows yet whether it passes: {str(e).rstrip('.')}."
-    projects.tests_found(k, p, passed, says)
+    if projects.tests_said(k, p) == before:  # else SIA took other commits meanwhile, or the project got another command
+        projects.tests_found(k, p, passed, says)
     return passed, says
 
 
@@ -416,7 +418,7 @@ def _tried(k, p, repo: Path, commit: str, seconds: float) -> tuple[bool | None, 
     last = _last_lines(out)
     said = f"Its last lines:\n{last}" if last else "It printed nothing."
     if code == 0:
-        return True, said
+        return True, said if last else f"{said} If your tests print something when you run them, this command does not run them."
     missing = f" With 127, a shell says that it found no program of that name. {projects.PROGRAMS}" if code == 127 else ""
     return False, f"It did not pass: exit code {code}.{missing} {said}"
 
@@ -439,14 +441,14 @@ def _last_commit(k, p) -> tuple[Path, str | None]:
         return project_tree.mirror(k, p), project_tree.fetch(k, p, gh)
     remote = gh.look_remote()
     refs = project_tree.remote_refs(*remote) if remote else {}
-    if why := project_tree.missing_branch(p, set(refs)):
+    if why := project_tree.missing_branch(p.branch, refs):
         raise project_tree.NoBranch(why)
     return project_tree.local_copy(k, p.name), refs.get(f"refs/heads/{p.branch}")
 
 
 def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
-    """`sia project try <name> [--json]`: try_tests by itself. Exit 0 when it passed, 1 when it did not or when nobody knows, 2 for
-    a project that is not registered."""
+    """`sia project try <name> [--json]`: try_tests by itself, on the newest commits: what is on GitHub, or in the person's folder.
+    Exit 0 when it passed, 1 when it did not or when nobody knows, 2 for a project that is not registered."""
     def stop(*_) -> None:  # as at Ctrl-C, and a second one does not cut the clean-up short
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(s, signal.SIG_IGN)
@@ -460,24 +462,42 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
         there, wrong = {}, str(e)
     else:
         wrong = wrong and projects.written_wrong(wrong)
-    p = there.get(name)
+    p, notes = there.get(name), []
     if p is None:
         code, passed, says = 2, None, (f"{wrong}." if wrong else f"SIA has no project named {name}." if name else
                                        "Name the project whose test command SIA should try: `sia project try <name>`.")
     else:
-        if not as_json:
-            questions.say(f"SIA tries `{p.check_text}` once, in the sandbox, on its copy of {p.name}. This uses none of your plan. "
-                          "Ctrl-C ends it.")
+        local = (k.config.raw().get("github") or {}).get("kind") == "local"
+        mine = projects.folder_of(k.config.raw()["projects"][name]) if local else None
         try:
+            notes = _taken(k, name, mine)
+            if not as_json:
+                questions.say(*(onboard.told(s, False) for s in notes), f"SIA tries `{p.check_text}` once, in the sandbox, on its copy of "
+                              f"{p.name}. This uses none of your plan. Ctrl-C ends it.")
             passed, says = try_tests(k, p)
         except KeyboardInterrupt:
             passed, says = None, "It was stopped, so nobody knows yet whether it passes."
         code = 0 if passed else 1
     if as_json:
-        return code, json.dumps({"passed": passed, "says": says}, ensure_ascii=False)
+        return code, json.dumps({"passed": passed, "says": says, "notes": [s.text for s in notes]}, ensure_ascii=False)
     if passed is False:
-        says += f"\nSIA takes no change until it passes. To give another command: `sia project onboard {p.repo} --check \"<command>\"`"
+        repair = (f"Push a repair to {p.repo} and write this again" if not local else
+                  f"Commit a repair in {mine} and write this again" if mine else "Commit a repair in your folder and connect that again")
+        says += (f"\nSIA takes no change until it passes. {repair}, or give another command: "
+                 f"`sia project onboard {shlex.quote(mine or p.repo)} --check \"<command>\"`")
     return code, f"It passed. {says}" if passed else says
+
+
+def _taken(k, name: str, mine: str | None) -> list[onboard.Step]:
+    """What SIA took from the person's folder, if it knows one, and why it took nothing (onboard.catch_up)."""
+    if mine is None:
+        return []
+    try:
+        if not os.path.isdir(mine):
+            raise onboard.Refused("that folder is not there any more", f"Say where it is now: `sia project folder {name} <folder>`")
+        return onboard.catch_up(k, name, mine)
+    except (onboard.Refused, limits.ConfigError) as e:
+        return [onboard.Step(f"SIA took nothing from {mine}: {str(e).rstrip('.')}", note=True)]
 
 
 # ---------------------------------------------------------------- sia init

@@ -203,7 +203,7 @@ def _checkout(k, a: dict) -> landing.Parked | landing.Done | None:
                                                      "When the network is back, run `sia resume` to go on"))
     except project_tree.NoBranch as e:
         return landing.Done(runs.Finished.failed(f"Project repo {p.repo}: {e}. Nothing started. If the branch was "
-                                                 "registered wrong, register it again with `sia project add` and --branch."))
+                                                 "registered wrong, connect it again with `sia project onboard` and --branch."))
     impl = Path(a["workspace"]) / "impl"
     shutil.rmtree(impl, ignore_errors=True)
     line_packages.put_line(k, a, impl.parent)

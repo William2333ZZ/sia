@@ -136,11 +136,11 @@ class Registry(Case):
                             ("cd web", "cd by itself tests nothing"), ("/usr/bin/cd web", "cd by itself tests nothing"),
                             ("env CI=1 cd web", "cd by itself tests nothing"), ("env CI=1 nosuchprogram", "finds no program nosuchprogram"),
                             ("python3", "python3 by itself tests nothing. Write after it"), ("/bin/sh", "sh by itself tests nothing"),
-                            ("env", "env by itself tests nothing"), ("env CI=1 node", "node by itself tests nothing"),
+                            ("env", "SIA needs a command that says whether a change is good"), ("env CI=1 node", "node by itself tests nothing"),
                             ("npm test 2>&1 | tee log", "With |, a test"), ("make test &>log", "With &>, a test that fails would not count. Write > and the file, and then 2>&1."),
                             ("npm test &", "With &, a test"), ("npm test & true", "With &, a test"), ("sh -c 'exit 1", "No closing quotation"),
                             ("nosuchprogram", "finds no program nosuchprogram"),
-                            ("sh" + " x" * 20, "at most 20 words"), ("sh " + "x" * 501, "at most 20 words"), ("sh ''", "at most 20 words")):
+                            ("sh" + " x" * 20, "at most 20 words"), ("sh " + "x" * 501, "at most 20 words"), ("sh x ''", "at most 20 words")):
             with self.subTest(typed[:20]):
                 r = self.home.sia("project", "add", "front", "a/b", "--check", typed)
                 self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
