@@ -568,7 +568,9 @@ there as a pull request into a `sia-live` branch.
   the project and counts for the repository that it names, so when you change `repo`, say it again. It also needs
   `sia claude-login` where Claude Code works on a Mac, and what other people write there still does not count.
 - Without that word SIA writes nothing in a public repository. It approves no Order for it and starts none, and
-  `sia status` says so. A Run at work when the repository turns public stops before its next write there.
+  `sia status` says so. When the repository turns public while a Run is at work, SIA stops at its next push, pull request
+  or merge, because each of them asks GitHub first. For issues SIA keeps what GitHub said for one minute, so an issue, a
+  comment or a label can still go out there in that minute.
 - Before you say it, read a pull request that SIA made. It names your private Orders repository, the check command and the
   Run. It also holds what the agents wrote, and that can name a path of your computer. SIA takes none of that out.
 - The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
