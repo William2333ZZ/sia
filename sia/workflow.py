@@ -1240,7 +1240,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None) -> dict:
                      _wrapup_prompt(f"不通过，已到退回上限（{MAX_RETURNS} 次）", False,
                                     en=f"fail (returned to the builder {MAX_RETURNS} times, the limit)"), True)
     report = r.get("report") or h[-1].get("output", "")
-    return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item)), True)
+    return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item), last=fails == MAX_RETURNS), True)
 
 
 def _pending_followups(h: list[dict]) -> dict | None:

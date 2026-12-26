@@ -8,10 +8,7 @@ anchors the Kernel keeps. Any other Kernel doc may be linked only if it is one t
 import os
 import posixpath
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import unittest
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -30,7 +27,6 @@ KERNEL_DOCS = ("docs/adr/README.md", "docs/operator-guide*.md", "docs/build-your
 KEPT_DOCS = ("docs/adr/README.md", "docs/operator-guide.md", "docs/build-your-own-line.md",
              "docs/research/lauren-tan-engineering-philosophy.md")
 KEPT_NAMES = tuple(posixpath.basename(doc) for doc in KEPT_DOCS)
-KEPT_DECISIONS = (15, 23)
 ADR_PATH = re.compile(r"adr/(\d+)[\w.-]*")
 ADR_FILE = re.compile(r"(?<![\w-])(\d+)-[A-Za-z][\w-]*\.md")
 MD_LINE = re.compile(r"([\w./-]*\.md)(?::| lines? )\d+(?:-\d+)?")
@@ -38,7 +34,6 @@ ADR_LINE = re.compile(r"ADR-(\d+)(?:[ `]*:| lines? )\d+(?:-\d+)?")
 MD_PATH = re.compile(r"[A-Za-z0-9_./-]+\.md\b")
 # "orbis:docs/..." in a research note is a path inside another project's repository, not inside this one.
 OTHER_REPO_PATH = re.compile(r"(?<![\w/.])(?:orbis|orca|loopforge):[\w./-]+")
-NESTED = "SIA_KERNEL_DOCS_REMOVED"
 
 
 def decision_number(path: str):
@@ -53,10 +48,6 @@ def other_kernel_doc(path: str) -> bool:
 
 def kernel_owned(path: str) -> bool:
     return decision_number(path) is not None or other_kernel_doc(path)
-
-
-def kept_by_kernel(path: str) -> bool:
-    return decision_number(path) in KEPT_DECISIONS or path in KEPT_DOCS
 
 
 def in_own_part(path: str) -> bool:
@@ -173,33 +164,35 @@ class KernelCitationRule(unittest.TestCase):
             self.assertTrue(in_own_part(path), path)
 
 
-class RewrittenKernelDocs(unittest.TestCase):
-    def test_all_checks_pass_when_kernel_docs_are_gone(self):
-        """Every check passes on a copy that holds, of the Kernel's docs, only the ones the Kernel keeps, with the kept ones shortened."""
-        if os.environ.get(NESTED):
-            self.skipTest("already running inside the copy without the Kernel's docs")
-        with tempfile.TemporaryDirectory() as tmp:
-            copy = Path(tmp) / "tree"
-            shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", ".sia", "__pycache__"))
-            for path in sorted((copy / "docs").rglob("*.md")):
-                rel = path.relative_to(copy).as_posix()
-                if kernel_owned(rel) and not kept_by_kernel(rel):
-                    path.unlink()
-            adr = copy / "docs" / "adr"
-            (adr / "README.md").write_text("# Decisions\n\n## ADR-0012\n\nShort entry.\n", encoding="utf-8")
-            for command_doc in adr.glob("0015-*.md"):
-                lines = command_doc.read_text(encoding="utf-8").splitlines(keepends=True)
-                command_doc.write_text("".join(lines[:55]), encoding="utf-8")
-            for line_doc in adr.glob("0023-*.md"):
-                line_doc.write_text("# ADR-0023\n\nThe Kernel Line: the old Kernel gates the new one.\n", encoding="utf-8")
+def _reject_kernel_doc_open(event, args):
+    if event != "open" or not isinstance(args[0], (str, bytes, os.PathLike)):
+        return
+    try:
+        rel = Path(os.fsdecode(args[0])).resolve().relative_to(ROOT)
+    except (OSError, RuntimeError, ValueError):
+        return
+    path = rel.as_posix()
+    if kernel_owned(path):
+        raise AssertionError(
+            f"{path} is a Kernel-owned doc, and a test must not open it. "
+            "State the facts you need in SIA's own part.")
 
-            left = sorted(p.relative_to(copy).as_posix() for p in (copy / "docs").rglob("*.md"))
-            self.assertEqual([p for p in left if kernel_owned(p) and not kept_by_kernel(p)], [])
 
-            run = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "sia", "-t", "."], cwd=copy,
-                                 env={**os.environ, NESTED: "1"}, capture_output=True, text=True, timeout=600)
-            self.assertEqual(run.returncode, 0, run.stderr[-4000:])
-            self.assertRegex(run.stderr, r"Ran \d{3,} tests")
+sys.addaudithook(_reject_kernel_doc_open)
+
+
+class KernelDocOpenHook(unittest.TestCase):
+    def test_opening_a_decision_record_fails(self):
+        record = ROOT / ("docs/" + "adr/" + "0015" + "-own-commands-run-in-the-sandbox-with-query-data.md")
+        with self.assertRaises(AssertionError) as caught:
+            record.read_text(encoding="utf-8")
+        message = str(caught.exception)
+        self.assertIn("0015" + "-own-commands-run-in-the-sandbox-with-query-data.md", message)
+        self.assertIn("State the facts you need in SIA's own part", message)
+
+    def test_own_part_doc_still_opens(self):
+        text = (ROOT / "docs/order-format.md").read_text(encoding="utf-8")
+        self.assertTrue(text)
 
 
 if __name__ == "__main__":
