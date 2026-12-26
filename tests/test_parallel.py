@@ -139,6 +139,12 @@ class IndependentItems(Case):
         self.assertTrue(self.home.events("landing_queued"))
         self.assertTrue(all(i["state"] == "closed" for i in self.home.gh.list_issues()))
 
+    def test_an_order_with_a_line_separator_in_its_text_gets_done(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "A = 1\n"})}, parallel=2)
+        self.home.file_and_approve(title="Add a flag", body="Pasted from a web page.\u2028It has a line separator.")
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
+
     def test_status_shows_how_many_attempts_run_and_where_each_is(self):
         self.home.setup({n: impl_writes({f"sia/f{n}.py": "X = 1\n"}, sleep=3) for n in (1, 2)}, parallel=2)
         self.approve(2)

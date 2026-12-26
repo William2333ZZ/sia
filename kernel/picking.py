@@ -358,7 +358,7 @@ def _inputs(k, issues: list[dict], approvals: dict) -> dict:
     open_ = [i["number"] for i in issues if i["state"] == "open"]
     return {"open": open_, "approved": [n for n in open_ if approvals.get(str(n), {}).get("approved")],
             "installed": follow(k, _Installed).count,
-            "answers": sum('_answered"' in line for line in log.splitlines())}
+            "answers": sum('_answered"' in line for line in filelock.json_lines(log))}
 
 
 class _Installed(Follower):

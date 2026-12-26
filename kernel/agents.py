@@ -171,7 +171,7 @@ def parse_claude_json(stdout: str, exit_code: int) -> CallOutcome:
     With no result event, the session id comes from the init event at the start (a later resume of that session can
     still make up its cost)."""
     final, session = None, ""
-    for line in stdout.splitlines():
+    for line in filelock.json_lines(stdout):
         try:
             ev = json.loads(line, parse_float=Decimal)
         except (ValueError, RecursionError):  # not JSON, or a number or a nesting without an end
@@ -255,7 +255,7 @@ def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
     itself. HTTP 4xx is an answer, not an outage: a wrong model name, a request turned down. The first status in the
     reason counts: what follows it is the server's own text."""
     sid, answer, errors, usage, completed, failed, cut_off = "", "", [], {}, False, False, ""
-    for line in stdout.splitlines():
+    for line in filelock.json_lines(stdout):
         try:
             ev = json.loads(line)
         except (ValueError, RecursionError):  # not JSON, or a number or a nesting without an end
@@ -300,7 +300,7 @@ def parse_opencode_json(stdout: str, exit_code: int) -> CallOutcome:
     text. Tokens are summed over the steps (the main session only). OpenCode does not charge in dollars: cost counts
     as 0."""
     sid, texts, answer, reason, errors, tokens = "", [], "", "", [], {}
-    for line in stdout.splitlines():
+    for line in filelock.json_lines(stdout):
         try:
             ev = json.loads(line)
         except (ValueError, RecursionError):
@@ -395,7 +395,7 @@ def claude_tool_calls_under(stdout: str, root: Path) -> int:
     carries it (parent_tool_use_id). An indicator, not a proof: an agent can name the path without reading the file,
     or read it by a path that does not name the copy (after a cd, through a link)."""
     n = 0
-    for line in stdout.splitlines():
+    for line in filelock.json_lines(stdout):
         if '"tool_use"' not in line:
             continue
         try:
@@ -432,7 +432,7 @@ def parse_mcode_json(stdout: str, exit_code: int) -> CallOutcome:
     counts as 0 ("unknown" when no session opened). A failure says the status and the exit code; why it failed is on
     standard error (mcode_outcome)."""
     result = None
-    for line in stdout.splitlines():
+    for line in filelock.json_lines(stdout):
         if not line.startswith("{"):
             continue
         try:
@@ -764,7 +764,7 @@ def launch_claude(inst: launcher.Instance, prompt: str, max_budget_usd: Decimal 
     proc = launcher.run_sandboxed(inst, list(launch.argv), protected, cwd=inst.write_zone, timeout=timeout,
                                   launch=launch)
     events = []
-    for line in proc.stdout.splitlines():
+    for line in filelock.json_lines(proc.stdout):
         try:
             events.append(json.loads(line))
         except (ValueError, RecursionError):  # not JSON, or a number or a nesting without an end
@@ -1405,7 +1405,7 @@ def cursor_failure(stderr: str, started: bool, exit_code: int) -> tuple[str, str
     (CallOutcome.own_cause). cursor-agent prints no result line then: its reason is its last report on standard error,
     `Error: <why>` on one line or `Error: ... {"message", "http_status"}`. Only a report that ends the text counts, so
     what a command printed after one is not taken for the program's words."""
-    lines = stderr.strip().splitlines()
+    lines = filelock.json_lines(stderr.strip())
     if not started and lines and (port := PORT_IN_USE.search(lines[-1])):
         return (f"Cursor did not start: port {port[1]}, its way to the model gateway, was in use by another program on "
                 f"this machine.", f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who "
@@ -1439,7 +1439,7 @@ def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome
     if out.session_total_usd is None:
         why, fix, own = cursor_failure(stderr, bool(out.session_id), exit_code)
         out = dataclasses.replace(out, output=why, fix=fix, own_cause=own)
-    for line in stdout.splitlines():
+    for line in filelock.json_lines(stdout):
         try:
             ev = json.loads(line)
         except (ValueError, RecursionError):

@@ -5,6 +5,7 @@ Rerun with: python3 -m unittest tests.test_filelock -v
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -26,6 +27,24 @@ for _ in range(int(sys.argv[3])):
     with filelock.rewriting(f, lambda: json.loads(f.read_text()) if f.exists() else {"n": 0}) as data:
         data["n"] += 1
 """
+
+
+class JsonLines(unittest.TestCase):
+    def test_a_record_ends_at_a_line_break_and_nowhere_else(self) -> None:
+        records = [{"text": f"One.{sign}Two."} for sign in "\u2028\u2029\x85"]
+        for end in ("\n", "\r\n", "\r"):
+            lines = filelock.json_lines(end.join(json.dumps(r, ensure_ascii=False) for r in records))
+            self.assertEqual([json.loads(x) for x in lines], records)
+
+    def test_no_function_of_the_kernel_cuts_json_records_with_splitlines(self) -> None:
+        found, right = [], {"candidate_checks.read_result": "its own program writes that line, all in ASCII",
+                            "status.read": "it reads bytes, and bytes.splitlines() cuts at line breaks only"}
+        for file in sorted((REPO / "kernel").glob("*.py")):
+            for f in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+                calls = {n.func.attr for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+                if isinstance(f, ast.FunctionDef) and {"splitlines", "loads"} <= calls:
+                    found.append(f"{file.stem}.{f.name}")
+        self.assertEqual(found, list(right))
 
 
 class Rewriting(unittest.TestCase):

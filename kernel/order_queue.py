@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from contextlib import suppress
 
-from kernel import desks, order_ops, runs, workflow_host
+from kernel import desks, filelock, order_ops, runs, workflow_host
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -179,7 +179,7 @@ def _approved_after_end(k, rec: dict, attempt_id: str) -> bool:
     ended = ""
     f = k.kernel_dir / "records" / "events.jsonl"
     if f.is_file():
-        for line in f.read_text(errors="replace").splitlines():
+        for line in filelock.json_lines(f.read_text(errors="replace")):
             if attempt_id in line and '"attempt_ended"' in line:
                 try:
                     e = json.loads(line)

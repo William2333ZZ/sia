@@ -241,7 +241,7 @@ def _events(k, kinds: tuple[str, ...]) -> list[dict]:
         return []
     marks = tuple(f'"{x}"' for x in kinds)
     out = []
-    for line in f.read_text(errors="replace").splitlines():
+    for line in filelock.json_lines(f.read_text(errors="replace")):
         if not any(m in line for m in marks):
             continue
         try:
