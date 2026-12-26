@@ -140,7 +140,7 @@ READY_FOR_AGENT = ("You may suggest ready-for-agent for a follow-up you file; "
                    "triage decides, and escalates to a person only for the fixed categories.")
 WRAPUP = """\
 The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place ({{"file_issue": {{"title","body"}}}}), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}), or {{"skill": "retro"|"triage"}}. Nothing left: {{"done": true}}. """ + READY_FOR_AGENT
-# Lessons 2 (#44, #46): after a fail the review copy holds a candidate nobody adopted, and reviewers took it for the present state.
+# #44, #46: after a fail the review copy holds a candidate nobody adopted, and reviewers took it for the present state.
 NOT_ADOPTED = 'This change was not adopted: the running version is still "start". Reproduce on start before you file anything.'
 
 

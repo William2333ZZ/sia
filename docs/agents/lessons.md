@@ -1,13 +1,9 @@
-# 教训
+# Lessons
 
-只收已经被复盘确认过的教训，每条注明出处的工作项。能落成检查的不写在这里，去提单做检查（ADR-0013）。
-动手方和把关方开工时都会读到这份文档，人可以直接改。
+Only lessons confirmed by a retrospective belong here, each naming the Order it came from. A rule a check can hold is not written here; file an Order for the check instead (ADR-0013). Implement and Review both read this file at the start of every Run, and a person may edit it directly.
 
-1. 审查判定已由 `ROLE_BRIEF[REVIEWER]` 和 `followups` 把守（#45 复盘：只有 #37 因一句文档问题未通过；#34 因代码问题未通过，#44 因前提写错未尝试）。
-2. 未采用的候选版本已由不通过收尾时的 `NOT_ADOPTED` 提示把守（#44、#46）。
-3. **需求里有两句话互相矛盾或读不准时，动手前先问决定方，** 不要自己改写需求（#41）。是否有歧义、哪种解释会改变验收，需要结合工作项判断。边界：任务单的前提与基线不符时，下面三点同时满足，可以按事实改写、不必先问——① 前提错在“仓库里写了什么”，对照基线就能查实（不是对需求意图的猜测）；② 任务单要解决的问题不受前提错误影响，照样能解决；③ 改写只是不照着错前提的字面去做，不需要在几个结果不同的做法之间选一个。三点有任何一点不满足就先问（按 [decision-policy.md](decision-policy.md) 规则 H，在 Run 中途提问、交给分诊方）。无论问不问，变更说明里都写明“前提与基线不符：任务单说 X，基线实际是 Y；改为 Z”（#259、#449）。
-4. **大改动先用检查把现有行为钉住，再分小步改**（#40 复盘后拆成 #63、#64、#65）。哪些现有行为需要保留、每步怎样拆才便于验证，需要结合改动判断。
-5. 复审逐条核对已由 `_review_prompt` 把守（#41、#52）。
-6. **同一类漏洞第二次出现时，退回理由要说出这一类是什么，修法先给收窄**（只认算得对的值，其余报错），不要逐个给补写法；工作项写“可以算进去，或者报错”时，分诊就选报错（#129、#156）。
-7. **退回理由里引用原数据作证据时，逐字照抄，并注明出自哪个文件、哪一条、哪一栏**，不要转述或拼接；引用前先对着原数据核对一遍（#315）。哪些数据值得引用作证据，需要结合工作项判断。
-8. **交给把关方的审查副本里提交会被压成一个：带 `start` 标签的提交一个，加实现区当前内容一个提交（任务单 #N）。** 动手方自己的提交和提交顺序，把关方看不到，换上后的版本里也没有。所以不要拿提交顺序、提交说明当证据（例如证明“先写后看”）；需要过程证据时，把它放在产物本身里能查到的地方，例如在报告里记下事前那一节内容的哈希，并有测试核对（#325，来自 #315 复盘）。
+1. **Ask the decision maker before starting when two sentences of the Order contradict each other or cannot be read with confidence; do not rewrite the Order yourself** (#41). A Run corrects a wrong fact about the repository in an Order by itself when the goal still holds, and says so in the change note; otherwise it asks first (#259, #449).
+2. **Pin existing behavior with checks first, then change in small steps** (#40; split into #63, #64 and #65 after the retrospective). Which existing behavior to keep, and how to split the steps so each can be verified, depends on the change.
+3. **When the same kind of hole appears a second time, the rejection reason names the class, and the fix narrows first** (accept only values it can compute right, error on the rest) instead of patching each case; when an Order says "may be counted, or may error", triage chooses error (#129, #156).
+4. **When a rejection reason cites original data as evidence, copy it word for word and name the file, the item and the field it comes from**; do not paraphrase or splice, and check the citation against the original first (#315). Which data is worth citing as evidence depends on the Order.
+5. **In the review copy given to the reviewer, commits are squashed into one**: one commit tagged `start` and one for the implementation area's current contents (Order #N). The implementer's own commits and their order are invisible to the reviewer and absent from the swapped-in version, so do not cite commit order or commit messages as evidence; put process evidence where it can be found in the artifact itself, such as a hash of an earlier section recorded in the report and checked by a test (#325, from the #315 retrospective).
