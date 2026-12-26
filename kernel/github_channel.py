@@ -539,6 +539,18 @@ def _account(found: launcher.Found) -> tuple[str, str]:
     return p.stdout.strip(), ""
 
 
+# An @ in front of a name, or what is left as it is: a fenced block, inline code on one line, an address. GitHub calls
+# nobody from those.
+_CALLS = re.compile(r"(?P<kept>^ {0,3}(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*? {0,3}(?P=fence)[`~]*[ \t\r]*$"
+                    r"|(?<![`\\])`[^`\n]+`(?!`)|https?://[^\s<>()]+)|(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", re.MULTILINE)
+
+
+def calls_nobody(text: str) -> str:
+    """The text of a pull request, with a full-width @ in front of each name: GitHub sends a message to everybody whose
+    name stands in one, and programs write about code, where @media is a word of its own."""
+    return _CALLS.sub(lambda m: m["kept"] or "\uff20", text)
+
+
 class GhGitHub:
     """The real GitHub: one repository, through the gh logged in on this machine. When gh fails it raises a
     ConfigError (in plain words, with gh's own words)."""
@@ -717,7 +729,7 @@ class GhGitHub:
 
     def open_pr(self, title, body, head, base):
         url = self._run("pr", "create", "--base", base, "--head", head, "--title", title, "--body-file", "-",
-                        stdin=body).strip().splitlines()[-1]
+                        stdin=calls_nobody(body)).strip().splitlines()[-1]
         m = re.search(r"/pull/(\d+)$", url)
         if not m:
             raise ConfigError(f"GitHub opened the PR but gave no number (gh output: {url[-200:]}).")
@@ -743,10 +755,10 @@ class GhGitHub:
                 "head": raw["headRefName"], "base": raw["baseRefName"], "state": str(raw["state"]).lower()}
 
     def edit_pr(self, number, title, body):
-        self._run("pr", "edit", str(int(number)), "--title", title, "--body-file", "-", stdin=body)
+        self._run("pr", "edit", str(int(number)), "--title", title, "--body-file", "-", stdin=calls_nobody(body))
 
     def pr_comment(self, number, body):
-        self._run("pr", "comment", str(int(number)), "--body-file", "-", stdin=body)
+        self._run("pr", "comment", str(int(number)), "--body-file", "-", stdin=calls_nobody(body))
 
     def merge_pr(self, number, head_sha, subject, body):
         self._run("pr", "merge", str(int(number)), "--merge", "--match-head-commit", head_sha,
