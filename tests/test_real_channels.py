@@ -35,7 +35,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from kernel import agents, calls, decision, desks, launcher, limits, ops, order_queue, runs, supervisor, workflow_host  # noqa: E402
+from kernel import agents, calls, decision, desks, launcher, limits, ops, order_queue, resuming, runs, supervisor, workflow_host  # noqa: E402
 from kernel import github_channel  # noqa: E402
 from kernel.github_channel import FakeGitHub, GhGitHub  # noqa: E402
 from kernel.records import Record  # noqa: E402
@@ -317,6 +317,21 @@ class RecordsAndHousekeeping(Case):
             out = self.sia("approve", str(n), expect=0)
         self.assertIn(f"#{n} approved and locked", out)
         self.assertIn("ready-for-agent", self.home.gh.get_issue(n)["labels"])
+
+    def test_resume_beside_sia_run_hands_nothing_over(self):
+        self.home.config(implementer=implementer_ok())
+        k = supervisor.Kernel(self.home.path)
+        a = k.runs.create("cut off")
+        k.runs.end_segment(a, runs.Paused.stopped("You stopped it."))
+        k.lock()  # as `sia run` does
+        self.assertIn("Type `sia resume 1` again when it has ended", self.sia("resume", "1", expect=2))
+        self.assertEqual(resuming.requested(k), [])
+        k.lock_file.close()
+        k.lock(dispatches=True)  # as `sia serve` does
+        self.sia("serve", expect=2)
+        self.assertIn("SIA is running: Run 1 handed to it", self.sia("resume", "1", expect=0))
+        self.assertEqual(resuming.requested(k), [a["id"]])
+        k.lock_file.close()
 
 
 class SkillCopyCheck(unittest.TestCase):

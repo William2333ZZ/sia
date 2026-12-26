@@ -56,6 +56,8 @@ STOP_ACK_SECONDS = 8  # how long the stop command waits for the supervisor to co
 # way is recorded with stop_kind "service" (ADR-0033).
 SERVICE_STOP = "SIGTERM"
 
+DISPATCHES = "dispatches"  # in the run lock's file while a dispatcher holds it (Kernel.lock)
+
 
 class Kernel:
     def __init__(self, home: Path) -> None:
@@ -130,14 +132,18 @@ class Kernel:
 
     # ------------------------------------------------------------ commands
 
-    def lock(self, busy: str = "SIA did not start: it already runs in this home. `sia stop` stops it.") -> None:
-        """Only one process at a time drives Runs or swaps SIA's version; the lock is released when it exits."""
+    def lock(self, busy: str = "SIA did not start: it already runs in this home. `sia stop` stops it.", dispatches: bool = False) -> None:
+        """Only one process at a time drives Runs or swaps SIA's version; the lock is released when it exits. dispatches:
+        this one takes the Runs that a `sia resume` hands over, and the file says so."""
         self.kernel_dir.mkdir(parents=True, exist_ok=True)
-        self.lock_file = open(self.kernel_dir / "supervisor.lock", "w")
+        self.lock_file = open(self.kernel_dir / "supervisor.lock", "a")  # not "w": the holder's word stays when this is refused
         try:
             fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise runs.Refused(busy) from None
+        self.lock_file.truncate(0)
+        self.lock_file.write(DISPATCHES if dispatches else "")
+        self.lock_file.flush()
 
     def run(self, request: str) -> tuple[int, str]:
         try:
@@ -416,11 +422,14 @@ class Kernel:
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
             cfg, _ = self.config.startable(self)
-            self.lock()
+            self.lock(dispatches=True)
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
-        except runs.Refused:  # SIA is running: its dispatcher carries the Run on
-            return pool.request_resume(self, number)
+        except runs.Refused:
+            if (self.kernel_dir / "supervisor.lock").read_text() == DISPATCHES:
+                return pool.request_resume(self, number)
+            return runs.EXIT_REFUSED, ("Not resumed: a command that takes no other Run, such as `sia run`, is at work in this home. "
+                                       f"Type `sia resume{f' {number}' if number is not None else ''}` again when it has ended.")
         self.runs.recover()
         return pool.resume(self, cfg, number)
 

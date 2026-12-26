@@ -100,7 +100,7 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         cfg, _ = k.config.startable(k)
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
         _ = desk.gh  # a wrong config is refused here
-        k.lock()
+        k.lock(dispatches=True)
         k.preflight()
     except (limits.ConfigError, runs.Refused) as e:
         k.record.event("start_refused", None, request="serve", reason=str(e))
