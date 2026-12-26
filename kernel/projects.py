@@ -276,6 +276,9 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
         argv = test_command(k, check)
     except (ValueError, ConfigError) as e:
         return False, f"Not registered: the check command cannot run. {str(e).rstrip('.')}."
+    if (k.config.raw().get("github") or {}).get("kind") == "local" and not repo.startswith("local/"):
+        return False, (f"Not registered: this SIA keeps its Orders on this computer, and takes a project from a folder here. Write "
+                       f"`sia project onboard <your folder of {brief(repo, 80)}>`.")
     if not branch:
         branch = "main"
         if name not in registered(k) and (new := registry({"projects": {name: {"repo": repo, "check": argv}}})[0]):

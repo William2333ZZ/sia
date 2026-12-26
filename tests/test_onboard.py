@@ -360,10 +360,33 @@ class Onboarding(Case):
                 self.assertIn(said or "Nothing changed", self.onboard(FRONT[0], *(["--check", typed] if typed else []), expect=2 if typed else 0))
                 self.assertEqual(self.raw(), raw)
 
+    def test_a_new_project_takes_the_default_branch_of_its_repository(self):
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"}, branch="trunk")
+        git(self.remote(), "symbolic-ref", "HEAD", "refs/heads/trunk")
+        self.assertIn("Registered: branch trunk of someone/sia-front", self.onboard(*FRONT, "--dry-run"))
+        self.assertIn("branch dev does not exist; the repo has trunk", self.onboard(*FRONT, "--branch", "dev", expect=2))
+        self.onboard(*FRONT)
+        git(self.remote(), "branch", "next", "trunk")
+        git(self.remote(), "symbolic-ref", "HEAD", "refs/heads/next")
+        self.assertIn("Nothing changed", self.onboard(*FRONT), "a registered one keeps its own")
+        self.onboard("someone/empty", "--check", CHECK)
+        self.assertEqual({n: p["branch"] for n, p in self.raw()["projects"].items()}, {"front": "trunk", "empty": "main"})
+
+    def test_an_address_on_github_names_the_repository_too(self):
+        self.home.setup({}, parallel=2)
+        self.onboard("https://github.com/someone/shop.git", "--check", CHECK)
+        before = self.snapshot()
+        self.assertEqual(self.raw()["projects"]["shop"]["repo"], "someone/shop")
+        for typed in ("https://github.com/someone/shop", "https://github.com/someone/shop/", "someone/shop.git", "git@github.com:someone/shop.git"):
+            self.assertIn("Nothing changed: shop is connected already", self.onboard(typed))
+        self.assertIn("write owner/repo, or its address", self.onboard("https://example.com/someone/shop", expect=2))
+        self.assertEqual(self.snapshot(), before)
+
     def test_a_missing_branch_or_check_is_refused(self):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"}, branch="master")
-        self.assertIn("master", self.onboard(*FRONT, expect=2))
+        self.assertIn("master", self.onboard(*FRONT, "--branch", "main", expect=2))
         self.assertIn("--check", self.onboard("someone/sia-front", "--name", "front", "--branch", "master", expect=2))
         self.assertNotIn("projects", self.raw())
 
@@ -724,7 +747,8 @@ class LocalQueue(Case):
         git(self.home.path, "init", "-q", str(empty))
         before = self.snapshot()
         for folder, said in ((docs, f"is inside the git repository {work}. SIA takes a whole repository: name that folder"),
-                             (none, f"{none} is not a git repository. SIA starts from a git commit"), (empty, f"{empty} has no commit yet")):
+                             (none, f"{none} is not a git repository. SIA starts from a git commit"), (empty, f"{empty} has no commit yet"),
+                             (self.home.path / "gone", "There is no folder")):
             with self.subTest(said):
                 out = self.onboard(str(folder), expect=2)
                 self.assertIn(said, out)
@@ -736,6 +760,20 @@ class LocalQueue(Case):
         who = {f"GIT_{x}_{y}": "t@t" for x in ("AUTHOR", "COMMITTER") for y in ("NAME", "EMAIL")}
         subprocess.run(["sh", "-c", line], env={**os.environ, **who}, check=True, capture_output=True)
         self.onboard(str(none), "--check", "test -f a.txt")
+
+    def test_a_home_that_keeps_its_own_orders_takes_folders_only(self):
+        self.local_home()
+        before = self.snapshot()
+        out = self.onboard("ann/shop", "--check", CHECK, expect=2)
+        self.assertIn("name your own folder of it: `git clone https://github.com/ann/shop.git` makes one", out)
+        self.assertNotIn("can be reached", out)
+        self.assertIn("takes a project from a folder here", self.home.sia("project", "add", "shop", "ann/shop", "--check", CHECK).stdout)
+        self.assertEqual(self.snapshot(), before)
+        self.workdir(self.home.path / "code/app", {"README.md": "an app\n"})
+        subprocess.run([*SIA, "--home", str(self.home.path), "project", "onboard", "code/app", "--check", CHECK],
+                       cwd=self.home.path, check=True, capture_output=True)
+        self.assertEqual(self.raw()["projects"]["app"]["repo"], "local/app", "a folder is written that way too")
+        self.assertIn("Nothing changed", self.onboard("local/app"))
 
     def test_no_reason_or_step_that_a_program_shows_names_an_option(self):
         """The page has a field or a button there. Each reason is told apart by its type, and by the command it names."""

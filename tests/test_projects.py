@@ -823,7 +823,7 @@ class Robust(Case):
     def test_a_wrong_branch_name_is_not_taken_for_an_empty_repo(self):
         self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
         self.seed({"README.md": "front end\n"}, branch="master")
-        r = self.home.sia("project", "add", "front", "someone/sia-front", "--check", CHECK)
+        r = self.home.sia("project", "add", "front", "someone/sia-front", "--check", CHECK, "--branch", "main")
         self.assertEqual(r.returncode, 0)
         self.assertIn("branch main does not exist; the repo has master", r.stdout)
         self.file_for()

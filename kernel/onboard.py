@@ -170,8 +170,8 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     if problem:
         raise Refused(f"projects in the Kernel config is written wrong: {problem}")
     local = (raw.get("github") or {}).get("kind") == "local"
-    seed, start, repo = None, "", target if projects.REPO_RE.fullmatch(target) else ""
-    if target and not repo and Path(target).is_dir():
+    seed, start, repo = None, "", projects.repo_of(target)
+    if target and Path(target).is_dir() and (local or not repo):  # code/my-app is a folder too
         if not local:
             raise Refused("This SIA's Orders are on GitHub: write the project's owner/repo on GitHub, not a local directory")
         if folder is not None:
@@ -181,7 +181,12 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         name = name or _name_of(k, reg, seed)
         repo = f"local/{name or slug(seed.name)}"  # a local repo's name is only a label: it follows the project
     elif not repo:
-        raise Refused(f"{brief(target, 80) or '(not written)'} is neither owner/repo nor a directory")
+        if local:
+            raise Refused(f"There is no folder {brief(target, 80)}" if target else "Name your project's folder")
+        raise Refused(f"{brief(target, 80) or '(not written)'} is no repository on GitHub: write owner/repo, or its address")
+    elif local and not any(p.repo.lower() == repo.lower() for p in reg.values()):
+        raise Refused(f"This SIA takes a project from a folder on this computer, and there is no folder {repo} here. For the "
+                      f"repository {repo} on GitHub, name your own folder of it: `git clone https://github.com/{repo}.git` makes one")
     before = _registered(reg, repo, name, branch)
     name = name or (before.name if before else slug(repo.split("/", 1)[1]))
     if not name:
@@ -203,6 +208,11 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         raise NeedsCheck(WHAT_TESTS_IT, "Give it with --check \"<command>\"")
     if branch:
         entry["branch"] = branch
+    elif before is None and seed is None:
+        try:
+            entry["branch"] = project_tree.default_branch(k, project_tree.Project(name, repo, "main", tuple(entry["check"])))
+        except (ConfigError, OSError) as e:
+            raise _unreachable(repo, e) from None
     if queue and (queue == "own" or "queue" in entry):
         entry["queue"] = queue
     if public:
