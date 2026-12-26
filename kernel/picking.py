@@ -1290,7 +1290,7 @@ def _draft_answered(k, desk, a: dict, r: dict, dm, closed: set[int]) -> bool:
             if ok and not by_keeper and edited(item, issue, note):
                 raise desks.ItemChanged
             if failed:
-                desk.gh.remove_label(n, order_ops.FAILED_LABEL)  # as `sia approve` does
+                order_ops.take_label_off(desk, n)
             _apply_verdict(k, desk, a, r, ok, note, item["answered_at"],
                            keeper.item_digest(issue) if ok and not by_keeper else None)
         except desks.ItemChanged as e:  # not locked or dispatched: the decision maker is asked again, with the current text

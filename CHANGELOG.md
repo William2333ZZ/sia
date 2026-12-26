@@ -54,7 +54,8 @@ On `master` since 0.2.0:
 - SIA starts again after it was killed while it made a new Run's folder. Before, it stopped at that folder at every start.
 - When SIA is killed right after a Run is over, the next start closes that Run's Order or marks it failed. Before, SIA did the
   Order once more, also one that was done.
-- When the record of a Run is lost, no new Run takes the number of another one. Before, that could stop SIA from starting a Run.
+- A yes to a failed Order counts from the moment its Run is over, and also when GitHub does not let SIA change the label.
+- When the record of a Run is lost, no new Run takes the place of another one. Before, that could stop SIA from starting a Run.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.
