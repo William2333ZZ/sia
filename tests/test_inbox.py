@@ -640,7 +640,8 @@ class AgentsCannotPose(Case):
         ours, its = pty.openpty()
         self.addCleanup(os.close, ours)
         fcntl.ioctl(its, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
-        sia = subprocess.Popen([sys.executable, str(Path(inbox.__file__).parents[1] / "bin" / "sia"), "--home", str(self.home), "inbox"], stdout=its)
+        sia = subprocess.Popen([sys.executable, str(Path(inbox.__file__).parents[1] / "bin" / "sia"), "--home", str(self.home), "inbox"], stdout=its,
+                               env={**os.environ, "SIA_HOME": str(self.home)})
         os.close(its)
         got = b""
         try:
@@ -889,7 +890,8 @@ class ADamagedRecordStopsEveryDecision(Case):
         self.dm, self.file = decision.CommandLineDecisionMaker(home / "kernel"), Path(os.path.realpath(home)) / "kernel" / "channel" / "inbox.json"
 
         def sia(*words: str) -> tuple[int, str]:
-            r = subprocess.run([sys.executable, "-B", str(REPO / "bin" / "sia"), "--home", str(home), *words], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, "-B", str(REPO / "bin" / "sia"), "--home", str(home), *words], capture_output=True, text=True,
+                               env={**os.environ, "SIA_HOME": str(home)})
             return r.returncode, r.stdout + r.stderr
         return Kernel(home), sia
 

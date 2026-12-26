@@ -180,14 +180,16 @@ class Kernel:
             text += picking.settled_text(gone)
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
-    def inbox(self, as_json: bool = False, columns: int = 0) -> tuple[int, str]:
+    def inbox(self, as_json: bool = False, columns: int = 0,
+              beside: Callable[[Kernel], list[tuple[str, str]]] = lambda k: []) -> tuple[int, str]:
         """The decision maker's inbox: every item waiting for an answer or approval. as_json: the same, for a program.
-        columns: how wide the terminal is that shows it, if one does. kernel/inbox.py makes all of it, ready to be shown."""
+        columns: how wide the terminal is that shows it, if one does. beside: gives what else waits for them, for the printed one
+        (status.beside_the_inbox). kernel/inbox.py makes all of it, ready to be shown."""
         try:
             dm = workflow_host.decision_maker(self)
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
-        return runs.EXIT_OK, json.dumps(inbox.records(self, dm)) if as_json else inbox.text(self, dm, columns)
+        return runs.EXIT_OK, json.dumps(inbox.records(self, dm)) if as_json else inbox.text(self, dm, columns, beside(self))
 
     def triage(self) -> tuple[int, str]:
         """The decision maker's `sia triage`: the triage agent's running agreement rate with you, and the list of differences (ADR-0022)."""

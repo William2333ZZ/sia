@@ -130,7 +130,7 @@ told=$(/usr/bin/tee prompt.txt | /usr/bin/sed -n 's/.*Read \\([^ ]*worker[.]md\\
 class TheProgramReadsTheGuideItIsTold(Case):
     """Through calls.call, in each role's real sandbox, with a stand-in for the program: no model, no login."""
     # short enough for the model gateway's socket, and closed to the sandbox like a real home
-    TEMP = "/private/tmp" if launcher.SYSTEM == "darwin" else None
+    TEMP = "/tmp"
 
     def setUp(self) -> None:
         super().setUp()

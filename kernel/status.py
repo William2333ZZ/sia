@@ -174,10 +174,22 @@ def _about(a: dict) -> str:
 
 # ---------------------------------------------------------------- what waits for the person
 
+def beside_the_inbox(k) -> list[tuple[str, str]]:
+    """What waits for the person and is no item of the inbox, such as an Order without a yes: (the command that settles it, what
+    it is)."""
+    part = _part(lambda home: _beside_the_inbox(home, inbox.in_short(k, home.inbox)), _Home(k))
+    return [*((row.name, row.words) for row in part.rows),
+            *([("sia doctor", f"SIA cannot read its own records: {part.unknown}")] if part.unknown else [])]
+
+
 def _waiting(home: _Home) -> Iterator[Row]:
-    k = home.k
-    asked = inbox.in_short(k, home.inbox)
+    asked = inbox.in_short(home.k, home.inbox)
     yield from (Row(command, title) for command, title in asked)
+    yield from _beside_the_inbox(home, asked)
+
+
+def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row]:
+    k = home.k
     by_id = {a["id"]: a for a in home.attempts}
     for p in kernel_approval.pending(kernel_gate.state_dir(k)):
         yield Row("sia kernel-pending", f"Use this change to the Kernel? {_about(by_id[p['run']]) if p['run'] in by_id else p['run']}")

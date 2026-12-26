@@ -168,11 +168,12 @@ def records(k, dm) -> dict:
             "approved_past_screen": got["approved_past_screen"]}
 
 
-def text(k, dm, columns: int = 0) -> str:
+def text(k, dm, columns: int = 0, beside: list[tuple[str, str]] = []) -> str:
     """What `sia inbox` prints: the same, with the command that answers each item. columns: how wide the terminal is; 0 for
-    a pipe or a file, where a line stays whole."""
+    a pipe or a file, where a line stays whole. beside: what waits for the person and is no item here, such as an Order without a
+    yes: (the command that settles it, what it is)."""
     got = _gather(k, dm)
-    parts = [*([_own(dm.no_inbox)] if dm.no_inbox else _items_printed(got["items"], got["decided"], got["held_up"])),
+    parts = [*([_own(dm.no_inbox)] if dm.no_inbox else _items_printed(got["items"], got["decided"], got["held_up"], beside)),
              *_handed_up_printed(got["handed_up"]), *_past_screen_printed(got["approved_past_screen"], got["past_screen_total"])]
     lines = [line for part in parts for line in (Line(""), *part)][1:]
     return "\n".join(row for line in lines for row in (line.rows(columns) if columns else [line.whole()]))
@@ -306,10 +307,12 @@ def _lost_approval(e) -> dict:
     return {"order": "An approval that could not be read", "title": _said(json.dumps(e, ensure_ascii=False, default=str)), "round": "", "hits": []}
 
 
-def _items_printed(items: list[dict], decided: list[dict], held_up: str) -> list[list[Line]]:
-    """The items that wait, and what the triage agent decided itself: one part each. held_up: why no answer is taken now."""
-    parts = [[Line(f"{len(items)} item{'s wait' if len(items) > 1 else ' waits'} for you:" if items else
-                   "Nothing is waiting for your answer or approval."), *([Line(seen(held_up))] if held_up else [])]]
+def _items_printed(items: list[dict], decided: list[dict], held_up: str, beside: list[tuple[str, str]]) -> list[list[Line]]:
+    """The items that wait, what waits beside them, and what the triage agent decided itself: one part each. held_up: why no answer
+    is taken now."""
+    head = f"{len(items)} item{'s wait' if len(items) > 1 else ' waits'} for you:" if items else \
+        "" if beside else "Nothing is waiting for your answer or approval."
+    parts = [[Line(x) for x in (head, seen(held_up)) if x]] if head or held_up else []
     for i in items:
         n, asked = i["number"], i["kind"] == "question"
         parts.append([Line(f"[Item {n}] {i['title'].words}"), *i["printed"]])
@@ -318,6 +321,10 @@ def _items_printed(items: list[dict], decided: list[dict], held_up: str) -> list
         if n and not held_up:
             parts[-1].append(Line(f'Answer: sia answer {n} "your answer"' if asked else
                                   f'Accept: sia accept {n} ["note"]; reject: sia reject {n} "reason"'))
+    if beside:
+        wide = max(len(command) for command, _ in beside)
+        parts.append([Line("These wait for you too:" if items else "Waiting for you:"),
+                      *(Line(f"  {command:<{wide}}  {what}") for command, what in beside)])
     if decided:
         parts.append([Line(f"SIA decided these without asking you (the latest {len(decided)}; if you disagree, change one: "
                            'sia overrule <number> "reason"):'),

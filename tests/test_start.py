@@ -177,7 +177,7 @@ class FromNothing(Case):
 
         self.commit(self.app, "theirs.txt")  # while SIA works, they go on too
         *commands, watch = [x[4:] for x in out.split("6. Your first Order")[1].splitlines() if x.startswith("    ")]
-        self.assertTrue(watch.endswith(f"--home {shlex.quote(str(self.home))} open"), watch)  # tests.test_open runs it: it stays up until Ctrl-C
+        self.assertEqual(shlex.split(watch)[1:], [str(REPO / "bin" / "sia"), "open"])  # tests.test_open runs it: it stays up until Ctrl-C
         raw = self.raw()
         (self.home / "kernel/config.json").write_text(json.dumps({**raw, "agent": {**demo.AGENT, "adapter": "fake"}}))
         (self.person / "order.md").write_text(demo.ORDER)
@@ -195,13 +195,13 @@ class FromNothing(Case):
         code, out = self.start(answers=self.answered(*QUESTIONS))
         self.assertEqual(code, runs.EXIT_OK, out)
         commands = [x.strip() for x in out.split("6. Your first Order")[1].splitlines() if x.startswith("    ")]
-        self.assertEqual([x.split()[0] for x in commands], ["export", "sia", "sia", "sia", "git", "sia"], out)
-        self.assertIn("This line tells `sia`", out)
+        self.assertEqual([x.split()[0] for x in commands], ["sia", "sia", "sia", "git", "sia"], out)
+        self.assertNotIn("start-up", out)
         key, = (self.home / "kernel/credentials").iterdir()
         key.write_text("zz-a-key-from-last-year\n")
         code, out = self.start()
         self.assertEqual(code, runs.EXIT_FAILED, out)
-        self.assertRegex(out, r"To go on:\n  sia --home .* start\n")
+        self.assertRegex(out, r"To go on:\n  sia start\n")
         self.assertNotIn("Where a line above says", out)
 
     def test_an_answer_that_cannot_work_is_asked_again_with_the_reason(self):
@@ -336,8 +336,7 @@ class CarryingOn(Case):
                 code, out = self.start(*alone, answers=self.answered(*HOME[2:]))
                 self.assertEqual(code, runs.EXIT_OK, out)
             else:
-                self.assertEqual(alone, ["--home", str(self.home), "project", "onboard", str(self.app), "--check",
-                                         "<test command>"])
+                self.assertEqual(alone, ["project", "onboard", str(self.app), "--check", "<test command>"])
 
     def test_ctrl_c_stops_it_and_it_goes_on_later(self):
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.SIG_IGN))  # as under nohup
@@ -445,6 +444,8 @@ class AnExistingHome(Case):
                                CHECK_SAYS="")
         now = self.raw(old)
         self.assertEqual((code, list(now.pop("projects")), now), (runs.EXIT_OK, ["my-app"], was), out)
+        self.assertRegex(out, rf"These two lines make `sia` a command .*\n  file:\n    export SIA_HOME={re.escape(shlex.quote(str(old)))}\n    alias sia=")
+        self.assertTrue(out.rstrip().endswith(f" --home {shlex.quote(str(old))} open"), out)
         self.assertFalse(self.home.exists())
 
     def test_a_folder_named_for_the_home_that_is_none_leads_to_the_question_not_into_it(self):

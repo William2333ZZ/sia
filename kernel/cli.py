@@ -1,58 +1,7 @@
-"""SIA command line (the Kernel part): start a Run, stop it, resume, abandon, read the delivery record.
+"""SIA's command line (the Kernel part). _parser says in one line what each command is for, and GUIDE under which heading a
+person finds it. `sia` alone prints the first of them on one page, `sia help --all` prints every one.
 
-    sia demo  Try SIA: one Order goes through a Line to a merged result, in a folder of its own. No AI works in it (no --home)
-    sia start [project folder]  Set SIA up for your own project: it makes the home, stores what it takes to reach a model and
-        connects the project, asking before each step; run it again to carry on. Cursor does the work; --agent claude-code:
-        Claude Code
-    sia open  Show the home in your browser, on this computer only; Ctrl-C closes the page and SIA goes on. It needs
-        Node.js 22 or newer, and downloads the page from GitHub the first time (no --home: ~/sia-home)
-    sia --home <home> run "<request>"  Start a Run; returns when it finishes (or stops)
-    sia --home <home> stop  Stop the Run in progress (run it from another terminal)
-    sia --home <home> resume [N]  Resume a Run stopped partway (still the same Run; its usage adds up)
-    sia --home <home> abandon [N]  Abandon a Run stopped partway (the workspace is kept)
-    sia --home <home> tidy [--days N] [--yes]  Delete the copies that Runs which succeeded and ended more than N days
-        ago keep (14 without N): their work folders, their program homes and their baselines. Records and logs stay
-    sia --home <home> status  How SIA stands now, on one screen: what waits for you, what is at work, what comes next, what is
-        held up and what to do about it
-    sia --home <home> status <Order or Run>  One of them (12, my-app#3 or a-0012)
-    sia --home <home> status --all  The whole record: every Run, the queue, the programs and how much of your plan is used
-    sia --home <home> approve <number>... [--note "<note>"]  You approve and lock Orders (issues on GitHub); the note becomes
-        part of the Order's text
-    sia --home <home> order drop <number> ["<reason>"]  SIA does not do it: work on it stops, and it is closed as not planned
-    sia --home <home> order hold <number>  You take your approval back: SIA does not work on it until you say so
-    sia --home <home> order back <number>  Open a dropped Order again; it waits for your approval
-    sia --home <home> order first <number>  SIA takes this approved Order before the others that wait
-    sia --home <home> pause ["<why>"]  Start nothing new; what is in work goes on, and you can still answer and decide
-    sia --home <home> unpause  End your pause, and start work again that SIA paused because of failures
-    sia --home <home> serve  Keep running: do the approved work in dependency order, and take each Order you approve
-        (add --until-idle to stop when nothing is left to do)
-    sia --home <home> service install  Always on: the system's service manager (launchd on macOS, systemd on Linux) starts serve,
-        restarts it after a crash and starts it after login; after `sia stop` it does not start it again (ADR-0031)
-    sia --home <home> service uninstall|status  Remove the service / see how it is now
-    sia --home <home> rollback <version>  Roll the current version back to any old version (all old versions are kept)
-    sia --home <home> cursor-login  You run this once yourself: which model Cursor works with. It asks for the
-        service's base URL, the model's name and the API key (not shown; it goes into the Kernel), and tries them
-    sia --home <home> claude-login  You run this once yourself: a long-lived Claude Code login of SIA's own
-        (the token is not shown; it goes straight into the Kernel)
-    sia --home <home> mcode-login  You run this once yourself: a MiniMax Code login of SIA's own
-        (a browser; it is kept in the data directory the Kernel config's mcode section names)
-    sia --home <home> switch-kernel [version]  Switch the Kernel: new Runs use the new Kernel, Runs in progress finish
-        as they are (no version: the SIA you installed last; --back goes back to the previous one)
-    sia --home <home> switch-sia <commit or tag>  Switch SIA's own part to the version in that commit (--back goes back)
-    sia --home <home> publish  Send to GitHub now what is not published yet (PRs, merges, closes, send-back records)
-    sia --home <home> keeper report  What the keeper proposed, how that compares with what you did, its plan usage (ADR-0026)
-    sia --home <home> keeper read <number>  Mark an item the keeper escalated as read (all marks every one)
-    sia --home <home> <other word> ...  SIA's own commands: the current version runs them in the sandbox (ADR-0015)
-
-Your inbox (when the Kernel config has "decision_maker": {"kind": "cli"}; when a Run asks a question or needs your
-approval, it stops at "waiting for the decision maker", and the clock and plan usage stop too):
-    sia --home <home> inbox [--json]  See every item waiting for your answer or approval (--json: for a program)
-    sia --home <home> answer <item> "<answer>"  Answer a question
-    sia --home <home> accept <item> ["<note>"]  Approve
-    sia --home <home> reject <item> "<reason>"  Reject (write the reason; SIA changes the work to match)
-    After you reply, the running SIA takes the reply back to the same session. If SIA is not running, use sia resume.
-
-You can set the environment variable SIA_HOME instead of --home.
+A word that is no command of the Kernel is a command of SIA's own part (ADR-0015).
 Exit status: 0 done, 1 failed, 2 refused (for example, limits not filled in), 3 stopped partway (stopped, at a limit,
 or waiting for the decision maker).
 """
@@ -118,88 +67,129 @@ def _columns() -> int:
     return (os.get_terminal_size(sys.stdout.fileno()).columns or 80) if sys.stdout.isatty() else 0
 
 
-def main(argv: list[str]) -> int:
-    try:
-        return _main(argv)
-    except decision.Damaged as e:  # it stops whatever was asked, `serve` too
-        print(e, flush=True)
-        return runs.EXIT_REFUSED
+ABOUT = """SIA is a software factory on your computer. You write down what you want as an
+Order and say yes. SIA builds it, reviews it, runs your tests and hands you the
+finished change."""
+# Each heading, what `sia` alone shows under it, and what `sia help --all` adds. What a command is for stands in _parser.
+GUIDE = {
+    "Begin": (("demo", "start <project folder>", "open"),
+              ("init <home>", *supply.LOGINS)),
+    "Give it work": (("order add", "approve <N>", "order drop <N>"),
+                     ("order hold <N>", "order back <N>", "order first <N>", "order list", "run \"<request>\"", "project", "line")),
+    "See and answer": (("status", "inbox", "lines"),
+                       ("answer <item> \"<answer>\"", "accept <item>", "reject <item> \"<why>\"", "overrule <N>", "triage",
+                        "triage-note", "keeper")),
+    "Keep it running": (("serve", "service install", "pause", "rollback <version>", "doctor"),
+                        ("unpause", "stop", "resume", "abandon", "tidy", "publish", "versions")),
+    "Change SIA's Kernel": ((), ("switch-kernel", "switch-sia", "kernel-pending", "approve-kernel", "reject-kernel",
+                                 "reopen-kernel-line")),
+}
+# Commands of SIA's own part that a person looks for on the same page: what each is for, what may follow it, and what that does.
+OWN = {"lines": ("The Lines, and the stations of each", "[<name>]", "With the name of a Line: what each of its stations does"),
+       "versions": ("What each version of SIA's own part changed", "[--all]", "It shows the 10 newest, and with --all every one")}
 
 
-def _main(argv: list[str]) -> int:
-    # A serve started by the service manager after a deliberate stop exits 0 here, before the hand-over below,
-    # so whichever Kernel is current cannot skip the stop rule (ADR-0031).
-    held = service.held_back(argv)
-    if held:
-        print(held, flush=True)
+def _help(words: list[str]) -> int:
+    """`sia`, `sia help`, `sia help --all` and `sia help order drop`. The page comes from the SIA that is installed, so it is
+    there with no home and with a damaged one."""
+    _, commands, what = _parser()
+    names = [word for word in words if word not in ("--all", "help")]
+    if not names:
+        print(_guide({**what, **{name: text for name, (text, *_) in OWN.items()}}, "--all" in words), flush=True)
         return 0
-    if argv[:1] == ["init"]:  # a new home: no --home yet, and no Kernel in force to hand over to
-        return doctor.init(argv[1:])
-    if argv[:1] == ["demo"]:  # it makes a home of its own, whatever SIA_HOME says
-        return demo.main(argv[1:])
-    if argv[:1] == ["start"]:  # it finds or makes the home, and hands over to that home's Kernel itself
-        return start.main(argv[1:])
-    if argv[:1] == ["open"]:
-        argv = ["--home", console.home_of(argv[1:]), *argv]
-    kernels.hand_over(argv)  # when this entry is not the current Kernel, the current Kernel runs the whole command (no return)
-    if any(_cut_in_half(arg) for arg in argv):
-        print(HALF_CHARACTER, flush=True)
-        return runs.EXIT_REFUSED
-    p = argparse.ArgumentParser(prog="sia", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--home", default=os.environ.get("SIA_HOME"), required="SIA_HOME" not in os.environ,
-                   help="SIA home (the Kernel config, delivery record and workspaces live here)")
+    if names[0] in commands:
+        return _main([*names, "--help"])
+    if names[0] in OWN:
+        text, form, more = OWN[names[0]]
+        print(f"usage: sia {names[0]} {form}\n\n{text}. {more}.", flush=True)
+        return 0
+    print("There is no such command. `sia help --all` lists every command.", flush=True)
+    return runs.EXIT_REFUSED
+
+
+def _guide(what: dict[str, str], every: bool) -> str:
+    """The page of `sia`: what SIA is, and under each heading of GUIDE what a person types and what it is for."""
+    shown = {heading: front + (more if every else ()) for heading, (front, more) in GUIDE.items()}
+    wide = max(len(form) for forms in shown.values() for form in forms)
+    parts = ["\n".join([heading, *(f"  sia {form:<{wide}}  {what[_named(form)]}" for form in forms)])
+             for heading, forms in shown.items() if forms]
+    last = ["`sia help <command>` says more about one" + ("." if every else ", and `sia help --all` lists every one."),
+            f"The commands work on the SIA home at {os.environ.get('SIA_HOME') or doctor.USUAL_HOME}. For another one, write",
+            "`sia --home <folder> <command>`, or name it in SIA_HOME."]
+    if every:
+        last.append("`sia --version` says which SIA this is.")
+    if (here := doctor.sia()) != "sia":
+        last.append(f"Here `sia` is: {here}")
+    return "\n\n".join([ABOUT, *parts, "\n".join(last)])
+
+
+def _named(form: str) -> str:
+    """The command in a form of GUIDE: `order drop` in `order drop <N>`, `service` in `service install`."""
+    words = form.split(" ")
+    return " ".join(words[:2]) if words[0] == "order" else words[0]
+
+
+def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
+    """The parser, the Kernel's commands, and what each is for in one line, which is also how its own help begins."""
+    what: dict[str, str] = {}
+    p = argparse.ArgumentParser(prog="sia")
+    p.add_argument("--home", help="SIA home (the Kernel config, delivery record and workspaces live here). "
+                                  f"Without it: SIA_HOME, else {doctor.USUAL_HOME}")
     p.add_argument("--version", action=_Version, nargs=0,
-                   help="the release of the Kernel this home runs, and which Kernel it is")
-    sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("init", help="make a new home: sia init <home> --minutes N [--agent NAME] [--usd N] [--proxy URL] "
-                                "(sia init --help)")
-    demo.options(sub.add_parser("demo", help="try SIA: one Order goes through a Line to a merged result, in a folder "
-                                             "of its own. No AI works in it (no home, account or key)"))
-    start.options(sub.add_parser("start", help="set SIA up for your own project, one question at a time: the home, the "
-                                              "model, the project"))
-    console.options(sub.add_parser("open", help="show the home in your browser until Ctrl-C (it needs Node.js 22 or newer)"))
-    sub.add_parser("doctor", help="check this machine and the home, and say how to fix what is missing").add_argument(
+                   help="which SIA this is; with --home or SIA_HOME, which Kernel that home runs")
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="<command>")
+
+    def command(name: str, text: str, more: str = "", under=sub) -> argparse.ArgumentParser:
+        what[name] = text
+        return under.add_parser(name.split()[-1], description=f"{text}. {more}".rstrip())
+
+    command("init", "Make a home by hand, without any questions")
+    demo.options(command("demo", "See one Order go through SIA. No AI works in it"))
+    start.options(command("start", "Set SIA up for your project, step by step"))
+    console.options(command("open", "SIA's page in your browser, until Ctrl+C"))
+    command("doctor", "Check what is missing, and how to get it").add_argument(
         "--no-login-check", action="store_true", help="leave out the last check, which asks the program that does the work for a word")
-    sub.add_parser("run", help="start a Run").add_argument("request", help="the improvement request, in one sentence")
-    for name in ("stop", "publish"):
-        sub.add_parser(name)
-    st = sub.add_parser("status", help="how SIA stands now, on one screen").add_mutually_exclusive_group()
+    command("run", "Have SIA change itself once, without an Order").add_argument(
+        "request", help="the improvement request, in one sentence")
+    command("stop", "Stop SIA and the work that goes on", "`sia resume` goes on with it")
+    command("publish", "Send to GitHub now what is not there yet")
+    st = command("status", "What needs you, what is at work and what is next").add_mutually_exclusive_group()
     st.add_argument("which", nargs="?", help="only this Order (12, my-app#3) or this Run (a-0012)")
     st.add_argument("--all", action="store_true", help="the whole record: every Run, the queue, the programs and plan usage")
-    sub.add_parser("serve", help="do the approved work and wait for more, until `sia stop`").add_argument(
+    command("serve", "Do the approved work, until `sia stop`").add_argument(
         "--until-idle", action="store_true", help="stop when nothing is left to do or in progress")
-    ty = sub.add_parser("tidy", help="delete the copies that Runs which succeeded and ended long ago keep; records and "
-                                     "logs stay")
-    ty.add_argument("--days", type=int, default=tidy.DEFAULT_DAYS,
-                    help=f"Runs that ended more than this many days ago (default {tidy.DEFAULT_DAYS})")
-    ty.add_argument("--yes", action="store_true", help="delete without asking")
     # Several Runs may be stopped at once: give the Run number. resume with no number resumes every Run that can resume.
-    for name in ("resume", "abandon"):
-        sub.add_parser(name).add_argument("number", nargs="?", type=int, help="the Run number")
+    command("resume", "Go on with the Runs that were stopped", "With a number, only with that one").add_argument(
+        "number", nargs="?", type=int, help="the Run number")
+    command("abandon", "Give up a stopped Run. Its files stay").add_argument("number", nargs="?", type=int, help="the Run number")
+    ty = command("tidy", "Delete the copies that finished Runs keep", "Only of Runs that were delivered and ended long ago. It says how "
+                 "much space they take and asks once. Records and logs stay")
+    ty.add_argument("--days", type=int, default=tidy.DEFAULT_DAYS, help=f"Runs that ended more than this many days ago (default {tidy.DEFAULT_DAYS})")
+    ty.add_argument("--yes", action="store_true", help="delete without asking")
     which = "SIA's number, for example 541; for a project's own queue, write my-app#3"
-    ap = sub.add_parser("approve", help="you approve and lock Orders")
+    ap = command("approve", "Say yes to an Order. Nothing starts before that", "It locks the Order's text")
     ap.add_argument("numbers", nargs="+", type=_order, help=which)
     ap.add_argument("--note", default="", help="what you want to add: it becomes part of the Order's text")
-    sub.add_parser("rollback", help="roll back to any old version").add_argument("version", help="the version number, for example 1")
-    ib = sub.add_parser("inbox", help="see the items waiting for your answer or approval")
+    command("rollback", "Go back to an earlier version of SIA's own part", "Every version is kept").add_argument(
+        "version", help="the version number, for example 1")
+    ib = command("inbox", "What waits for you, and how to answer it")
     ib.add_argument("--json", action="store_true", help="the same for a program: read this, never the printed text")
-    sub.add_parser("pause", help="start nothing new until `sia unpause`; what is in work goes on, and you can still answer and "
-                                 "decide").add_argument("why", nargs="?", default="", help="why, for `sia status` to show")
-    sub.add_parser("unpause", help="end your own pause, and resume dispatch after it paused for repeated failures; read the reason first")
-    sub.add_parser("service", help="the always-on service (ADR-0031): install has the system's service manager start and watch serve, "
-                                   "uninstall removes it, status shows how it is now").add_argument(
+    command("pause", "Start nothing new, until `sia unpause`", "What is at work goes on, and you can still answer and decide").add_argument(
+        "why", nargs="?", default="", help="why, for `sia status` to show")
+    command("unpause", "Start new work again after a pause",
+            "The pause is yours, or SIA's own after repeated failures. Read the reason first: `sia status` shows it")
+    command("service", "Let the system keep `sia serve` running", "install has launchd on macOS or systemd on Linux start it after "
+            "a login and after a crash, but not after `sia stop`. uninstall ends that, and status shows how it is (ADR-0031)").add_argument(
         "action", choices=("install", "uninstall", "status"))
-    sub.add_parser("triage", help="how often SIA's first opinion has agreed with your decision so far, and where it did not")
-    sp = sub.add_parser("project", help="register outside projects (ADR-0025): add registers one, list lists them, "
-                                          "queue <name> own puts its Orders in its own repository (ADR-0027), "
-                                          "goal <name> \"goal\" writes what it should become, for SIA to go by when it judges the Orders, "
-                                          "line <name> <Line> sends its Orders through this installed Line (no Line goes back to the home default), "
-                                          "folder <name> <directory> says which one is your own checkout of it, so that SIA's page lists "
-                                          "your git worktrees (no directory forgets it), "
-                                          "onboard <owner/repo or directory> connects a project in one command: checks the repository, registers it, "
-                                          "sets its queue and seats, installs the Line, makes the labels, then says how to open the first Order "
-                                          "(running it again changes nothing)")
+    command("triage", "How often SIA's first opinion was yours too", "It lists where the two differ")
+    sp = command("project", "Connect a project, or change how SIA works on it",
+                 "onboard <owner/repo or directory> connects one in one step: it checks the repository, registers it, sets its queue "
+                 "and seats, installs its Line, makes the labels, and says how to open the first Order. Running it again changes "
+                 "nothing. Each of the others does one thing: add registers a project, and list shows them. queue <name> own puts its "
+                 "Orders in its own repository (ADR-0027). goal <name> \"<goal>\" says what it should become, and SIA goes by that when "
+                 "it judges the Orders. line <name> <Line> sends its Orders through that installed Line, and through the home's when "
+                 "no Line is named. folder <name> <directory> says which one is your own checkout, so that SIA's page lists your git "
+                 "worktrees, and no directory forgets it")
     sp.add_argument("action", choices=("add", "list", "queue", "goal", "line", "folder", "onboard"))
     sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
                                             "for onboard, owner/repo, or a directory for a local queue")
@@ -216,41 +206,43 @@ def _main(argv: list[str]) -> int:
                                     "or a Line package directory (installed if it is not yet)")
     sp.add_argument("--folder", help="onboard: your own checkout of the owner/repo, so that SIA's page lists your git worktrees")
     sp.add_argument("--dry-run", action="store_true", help="onboard: only say what it would do; change nothing")
-    ln = sub.add_parser("line", help="Line packages (ADR-0030): install <directory> installs one, list lists them, back <name> goes back to the previous one")
+    ln = command("line", "Install a Line, list them, or undo an install",
+                 "install <directory> takes the directory with line/ inside. back <name> goes back to the package before (ADR-0030)")
     ln.add_argument("action", choices=("install", "list", "back"))
     ln.add_argument("name", nargs="?", help="for install, the directory (with line/ inside); for back, the Line name")
-    od = sub.add_parser("order", help="what happens with one Order: drop, hold, back or first; and add or list Orders of the local queue"
-                        ).add_subparsers(dest="action", required=True, metavar="{drop,hold,back,first,add,list}")
-    for name, text in (("drop", "SIA does not do it: work on it stops, and it is closed as not planned"),
-                       ("hold", "take your approval back: work on it stops and is kept, and SIA does not go on until you say so"),
-                       ("back", "open a dropped Order again; it waits for your approval"),
-                       ("first", "SIA takes this approved Order before the others that wait")):
-        sp = od.add_parser(name, help=text, description=text)
+    od = sub.add_parser("order", description="File an Order, list them, or change your mind about one.").add_subparsers(
+        dest="action", required=True, metavar="{drop,hold,back,first,add,list}")
+    for name, text, more in (
+            ("drop", "Take it back: work on it stops", "It is closed as not planned"),
+            ("hold", "Take your yes back: work on it stops and is kept", "SIA does not go on until you say so"),
+            ("back", "Open a dropped Order again", "It waits for your approval"),
+            ("first", "Have this approved Order done before the others", "")):
+        sp = command(f"order {name}", text, more, under=od)
         sp.add_argument("number", type=_order, help=which)
         if name == "drop":
             sp.add_argument("why", nargs="?", default="", help="why; it goes into the comment on the closed Order")
-    sp = od.add_parser("add", help="open an Order in the local queue (Kernel config github.kind is local)")
+    sp = command("order add", "File an Order for what you want", "It goes into the home's own queue. When your Orders are issues on "
+                 "GitHub, open one there", under=od)
     sp.add_argument("--project", help="which registered project it is for; none means SIA itself")
-    sp.add_argument("--title", default="")
-    sp.add_argument("--body-file", help="the file that holds the body")
-    od.add_parser("list", help="show the Orders of the local queue")
-    kp = sub.add_parser("keeper", help="the keeper: report shows what it proposed, how that compares with what you did, and its plan usage; "
-                                       "read marks what it escalated as read")
+    sp.add_argument("--title", default="", help="the change in one line")
+    sp.add_argument("--body-file", help="the file that says what to change, where, and what counts as done")
+    command("order list", "Show the Orders of the home's own queue", under=od)
+    kp = command("keeper", "What the keeper did in your place",
+                 "report shows what it proposed, how that compares with what you did, and its plan usage. read marks an item as read")
     kp.add_argument("what", choices=("report", "read"))
     kp.add_argument("number", nargs="?", help="for read: the number of the escalated item (keeper N in sia inbox), or all")
-    st = sub.add_parser("triage-note", help="correct the comparison result for one item (the correction wins and is marked as corrected)")
+    st = command("triage-note", "Correct one comparison that `sia triage` counts", "The correction wins and is marked as corrected")
     st.add_argument("number", type=int, help="the triage record number (triage N in sia triage)")
     st.add_argument("verdict", choices=("agree", "disagree"), help="record it as agree / disagree")
     st.add_argument("text", nargs="?", default="", help="why you correct it")
-    so = sub.add_parser("overrule", help="overrule what SIA decided by itself")
+    so = command("overrule", "Overrule what SIA decided by itself")
     so.add_argument("number", type=_overruled, help="its number in the list at the end of sia inbox; "
                                                        "for a project's Order you may write my-app#3")
     so.add_argument("text", nargs="?", default="", help="why you overrule it")
-    for command, program in supply.LOGINS.items():
-        sub.add_parser(command, help=f"you run this once yourself: store what {supply.program(program).plain} needs to reach "
-                                     "its model for SIA")
-    sk = sub.add_parser("switch-kernel", help="switch the Kernel (for the decision maker; it rolls over without "
-                                              "stopping work when it can, otherwise it drains)")
+    for name, program in supply.LOGINS.items():
+        command(name, f"Store what {supply.program(program).plain} needs to reach its model", "You do this once")
+    sk = command("switch-kernel", "Move the home to the SIA you installed last", "With a version, it moves to that Kernel. It rolls over "
+                 "without stopping work when it can. Otherwise it first lets the work in progress end")
     sk.add_argument("version", nargs="?", help="a version in the Kernel repository (tag or commit), for example seed-launch-7; "
                                                   "without one, the SIA that install.sh put in place last")
     sk.add_argument("--back", action="store_true", help="go back to the previous Kernel")
@@ -258,28 +250,85 @@ def _main(argv: list[str]) -> int:
     sk.add_argument("--repo", help="the git repository to fetch the Kernel from (remembered after the first time)")
     sk.add_argument("--even-if-it-cannot-start", action="store_true", dest="anyway",
                     help="switch even when the target Kernel says it would not start with the Kernel config as it is")
-    ss = sub.add_parser("switch-sia", help="switch SIA's own part to the version in a given commit (refused while a Run is in progress)")
+    ss = command("switch-sia", "Move SIA's own part to a commit or tag", "It is refused while a Run is in progress")
     ss.add_argument("version", nargs="?", help="a commit or tag")
     ss.add_argument("--back", action="store_true", help="go back to the version from before the switch")
     ss.add_argument("--repo", help="the git repository to fetch from (default: the Kernel repository)")
-    for name, text_help in (("answer", "the answer"), ("accept", "a note (optional)"), ("reject", "why you reject it")):
-        sp = sub.add_parser(name)
+    for name, text, note in (("answer", "Answer a question", "the answer"), ("accept", "Say yes to an item that asks for it", "a note (optional)"),
+                             ("reject", "Say no to it, and why", "why you reject it")):
+        sp = command(name, text, "The running SIA takes your reply to the Run that waits. If SIA is not running, use `sia resume`")
         sp.add_argument("number", type=int, help="the inbox item number (from sia inbox)")
         # The Kernel checks the text (answer and reject need one), so a missing text gets a plain message, not a usage line.
-        sp.add_argument("text", nargs="?", default="", help=text_help)
+        sp.add_argument("text", nargs="?", default="", help=note)
     # Kernel Line (ADR-0023): the approver approves or rejects SIA's changes to its own Kernel by fingerprint, typed by hand.
-    sub.add_parser("kernel-pending", help="see the Kernel changes waiting for approval, with their summaries and checks"
-                   ).add_argument("run", nargs="?", help="only the checks of this Run's Kernel change, also after it has ended")
-    sub.add_parser("reopen-kernel-line", help="reopen the Kernel Line after the guard rolled the Kernel back and a person has dealt with it")
-    for name, note_help in (("approve-kernel", "a note (optional)"), ("reject-kernel", "why you reject it")):
-        sp = sub.add_parser(name, help=(
-            "approve a waiting Kernel change. Before you approve, read the full diff in `sia kernel-pending` as you would any code: "
-            "the static gate is only a rough filter; new tests run on this machine once approved" if name == "approve-kernel"
-            else "reject a waiting Kernel change"))
+    command("kernel-pending", "The changes to the Kernel that need your yes", "Their checks stand with them").add_argument(
+        "run", nargs="?", help="only the checks of this Run's Kernel change, also after it has ended")
+    command("reopen-kernel-line", "Let SIA change its Kernel again", "The guard ends that when it goes back to an older Kernel. Deal with "
+            "the reason first")
+    for name, text, more, note in (
+            ("approve-kernel", "Say yes to such a change", "Before you do, read the full diff in `sia kernel-pending` as you would any "
+             "code: the static gate is only a rough filter, and its new tests run on this machine after your yes", "a note (optional)"),
+            ("reject-kernel", "Say no to such a change, and why", "", "why you reject it")):
+        sp = command(name, text, more)
         sp.add_argument("run", help="the Run id, for example a-0137")
         sp.add_argument("fingerprint", help="the fingerprint from the summary (at least its first 12 characters)")
-        sp.add_argument("text", nargs="?", default="", help=note_help)
-    handed = own_commands.handoff(argv, sub.choices)  # the Kernel's own commands come first; the rest go to SIA
+        sp.add_argument("text", nargs="?", default="", help=note)
+    return p, sub.choices, what
+
+
+def main(argv: list[str]) -> int:
+    try:
+        code = _main(argv)
+    except decision.Damaged as e:  # it stops whatever was asked, `serve` too
+        print(e, flush=True)
+        code = runs.EXIT_REFUSED
+    if line := _elsewhere(argv):
+        print(f"\n{line}", flush=True)
+    return code
+
+
+def _elsewhere(argv: list[str]) -> str:
+    """What stands with the answer of every command that names another home than `sia` alone works on: SIA's answers name their
+    commands without a home. The commands that make or open a home name it themselves, and --json is for a program."""
+    home, words = own_commands.split(argv)
+    if home is None or "--json" in words or words[:1] in (["init"], ["start"], ["open"], ["demo"]):
+        return ""
+    return doctor.elsewhere(Path(home))
+
+
+def _main(argv: list[str]) -> int:
+    # A serve started by the service manager after a deliberate stop exits 0 here, before the hand-over below,
+    # so whichever Kernel is current cannot skip the stop rule (ADR-0031).
+    held = service.held_back(argv)
+    if held:
+        print(held, flush=True)
+        return 0
+    home, words = own_commands.split(argv)
+    if words[:1] == ["init"]:  # a new home, and no Kernel in force to hand over to
+        return doctor.init([*([] if home is None else [home]), *words[1:]])
+    if home is None and words[:1] == ["demo"]:  # it makes a home of its own, whatever SIA_HOME says
+        return demo.main(words[1:])
+    if home is None and words[:1] == ["start"]:  # it finds or makes the home, and hands over to that home's Kernel itself
+        return start.main(words[1:])
+    if not words or words[0] in ("help", "-h", "--help"):
+        return _help(words[1:])
+    if words[0] in OWN and {"-h", "--help"} & set(words):
+        return _help(words[:1])
+    if words[0] == "open":
+        home = console.home_of(words[1:]) or home
+    if home is None and words[0] != "--version":  # that alone asks which SIA is installed
+        home = doctor.home_meant() or None
+        if home is None and not {"-h", "--help"} & set(words[:[*words, "--"].index("--")]):  # what comes after -- is no option
+            print(doctor.no_home(), flush=True)
+            return runs.EXIT_REFUSED
+    argv = words if home is None else ["--home", home, *words]
+    # When this entry is not the current Kernel, the current Kernel runs the whole command (no return)
+    kernels.hand_over(argv, _elsewhere(argv))
+    if any(_cut_in_half(arg) for arg in argv):
+        print(HALF_CHARACTER, flush=True)
+        return runs.EXIT_REFUSED
+    p, commands, _ = _parser()
+    handed = own_commands.handoff(argv, commands)  # the Kernel's own commands come first; the rest go to SIA
     if handed is not None:
         return handed
     args = p.parse_args(argv)
@@ -295,8 +344,8 @@ def _main(argv: list[str]) -> int:
     if args.cmd in ("serve", "run", "resume") and kernels.keep_installed(kernel):
         kernels.hand_over(argv)  # no return
     kernel.config.read_machine()  # the Kernel's own gh and git: found and sent out as the config says
-    if args.cmd in ("init", "doctor"):
-        code, report = doctor.check(kernel, not args.no_login_check) if args.cmd == "doctor" else (2, doctor.INIT_FORM)
+    if args.cmd == "doctor":
+        code, report = doctor.check(kernel, not args.no_login_check)
     elif args.cmd == "run":
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":
@@ -352,7 +401,7 @@ def _main(argv: list[str]) -> int:
     elif args.cmd in ("answer", "accept", "reject"):
         code, report = kernel.reply(args.number, args.cmd, args.text)
     elif args.cmd == "inbox":
-        code, report = kernel.inbox(args.json, _columns())
+        code, report = kernel.inbox(args.json, _columns(), status.beside_the_inbox)
     elif args.cmd == "status" and args.which:
         code, report = status.one(kernel, args.which)
     elif args.cmd == "status" and not args.all:

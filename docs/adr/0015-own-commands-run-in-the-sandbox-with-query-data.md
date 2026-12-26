@@ -9,7 +9,8 @@ The other decisions in force are in [README.md](README.md).
 - A word that `kernel/cli.py` knows, or one that starts with `-`, is the Kernel's. Every other word goes to SIA.
   SIA cannot hide `sia stop` or any other Kernel command.
 - The entry is `sia/commands.py` of the current version. The Kernel copies that version's `sia/` into a
-  throwaway folder of the home and runs it as the module `sia.commands` with `python -I`.
+  throwaway folder of the home and runs it as the module `sia.commands` with `python -I`. Before its first Run a home has
+  no version. Then it is the `sia/` that the Kernel carries, which that Run stores as version 1.
 - It runs in the sandbox as `launcher.ORCHESTRATOR`: it reads its own copy and the read allowlist, and writes
   only its own state folder. No sandbox rule was added for it.
 - Standard output goes to the person, and the command's exit code is `sia`'s exit code. Standard error goes to
@@ -28,6 +29,7 @@ The Kernel writes one UTF-8 JSON object to the command's standard input, then cl
                   "cost_usd": "0", "current": true, "self_check": true}],
     "lines": [{"name": null, "projects": ["my-app"], "files": []},
               {"name": "web", "projects": ["my-site"], "files": [["definition.json", "..."]]}],
+    "kernel_commands": ["abandon", "accept", "..."],
     "cwd": "/the/person/s/folder",
     "files": {"<word>": {"path": "/abs/path", "text": "..."}}
   }
@@ -40,6 +42,7 @@ The Kernel writes one UTF-8 JSON object to the command's standard input, then cl
 - `lines` has the default Line first. Its `name` is null, because it is in SIA's own part. After it comes each Line
   that is installed or that the settings name, with the projects that use it and the files that describe it. A Line
   without files is not installed. `lines` is null when a setting or a file of a Line cannot be read.
+- `kernel_commands` are the words that the Kernel knows. With them SIA can answer a mistyped one with the right one.
 - `files` holds the existing plain files the person named on the command line, read by the Kernel.
 - A new key may be added to `data`. A key never changes its meaning; a change of meaning raises `protocol`.
   `progress` is gone since `sia board`, its only reader, is. So is `output_dir`, from which the Kernel moved files

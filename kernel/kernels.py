@@ -544,12 +544,14 @@ def should_reexec(k) -> Path | None:
     return target
 
 
-def hand_over(argv: list[str]) -> None:
+def hand_over(argv: list[str], elsewhere: str = "") -> None:
     """One-off commands (status, inbox, accept ...) also run on the current Kernel copy's code: when they come in through the entry bin/sia
     and the entry is not the current Kernel, run the same command again with the current Kernel's bin/sia. Before, only serve switched (in the live run
     sia-run stayed on seed-launch-7; after switching to seed-launch-10, `sia status` was still the old code and did not show the new Kernel's notes).
     switch-kernel does not switch: if the new Kernel is broken, the entry must still be able to switch back. While
-    draining (pending) it does not switch, like the dispatcher."""
+    draining (pending) it does not switch, like the dispatcher.
+    elsewhere: how to write the commands of this home (doctor.elsewhere). A Kernel that is too old to say it below its answer, as a
+    home may have after an update, gets it said above."""
     import argparse
     import sys
     pre = argparse.ArgumentParser(add_help=False)
@@ -581,6 +583,9 @@ def hand_over(argv: list[str]) -> None:
               f"(`sia switch-kernel{'' if archived(RUNNING_ROOT) else ' <version>'}`)" + (", or use its own `sia doctor` and `sia project onboard`."
                                                    if known.cmd == "start" else "."))
         sys.exit(runs.EXIT_REFUSED)
+    doctor = target / "kernel" / "doctor.py"
+    if elsewhere and not (doctor.is_file() and "def elsewhere(" in doctor.read_text(errors="replace")):
+        print(f"{elsewhere}\n")
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(sys.executable, [sys.executable, str(target / "bin" / "sia"), *argv])

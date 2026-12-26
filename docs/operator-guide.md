@@ -1,8 +1,10 @@
 # Operator guide
 
-How to run SIA day to day once [the README](../README.md) got you to a first Run. Every command below is
-`sia --home <home> <command>`, or `sia <command>` with `SIA_HOME` set. In a clone that is not installed, `bin/sia` stands
-for `sia`. Each takes `--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
+How to run SIA day to day once [the README](../README.md) got you to a first Run. Every command below is `sia <command>`,
+and works on the home at `~/sia-home`. For a home elsewhere, set `SIA_HOME`, or add `--home <home>` to the command. Below,
+`$SIA_HOME` stands for the home's folder. In a clone that is not installed, `bin/sia` stands for `sia`. `sia` alone shows the
+commands for every day, `sia help --all` shows each one, and `sia help <command>` says more about one. Exit codes: 0 done,
+1 failed, 2 refused, 3 stopped partway.
 
 ## Words
 
@@ -102,7 +104,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 |---|---|
 | `start [--agent claude-code] [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
-| `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer. With no home named it shows `~/sia-home` |
+| `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
 | `status <Order or Run>`, `status --all` | One Order (`12`, `my-app#3`) or one Run (`a-0012`); the whole record: every Run, the queue, programs, projects and plan usage |
 | `inbox` | Everything waiting for you |
@@ -318,15 +320,15 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
 
   ```bash
-  python3 ~/.local/share/sia/guard install --home "$SIA_HOME"
-  python3 "$SIA_HOME/kernel/guard" launchd --home "$SIA_HOME"
+  python3 ~/.local/share/sia/guard install --home ~/sia-home
+  python3 ~/sia-home/kernel/guard launchd --home ~/sia-home
   ```
 
   In a clone that is not installed, the first path is the clone's own `guard` folder. The second command only prints a
   launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load it with `launchctl`. On Linux, `systemd` in
   place of `launchd` prints a user service and timer.
-- To stop everything at once, run `sia stop`. With the guard installed, `python3 "$SIA_HOME/kernel/guard" stop
-  --home "$SIA_HOME"` ends every process of the home without any Kernel code.
+- To stop everything at once, run `sia stop`. With the guard installed, `python3 ~/sia-home/kernel/guard stop
+  --home ~/sia-home` ends every process of the home without any Kernel code.
 
 ## Where things are
 
