@@ -235,7 +235,7 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
         with k.config.rewrite() as raw:
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
             before = projects.get(name) if isinstance(projects.get(name), dict) else {}
-            stay = ("queue", "goal", "line", *(["folder", "public"] if before.get("repo") == repo else []))
+            stay = ("queue", "goal", "line", *(["folder", "public"] if str(before.get("repo")).lower() == repo.lower() else []))
             projects[name] = {"repo": repo, "branch": branch, "check": argv, **{key: before[key] for key in stay if key in before}}
             _, problem = registry({"projects": projects})
             if problem:

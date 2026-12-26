@@ -69,6 +69,11 @@ class StatusSaysSo(Case):
         self.assertNotIn(SAYS, self.status())
 
 
+    def test_what_an_older_dispatcher_wrote_down_is_said_as_it_said_it(self):
+        self.k.config.unread.write_text(json.dumps({"reason": "limits is missing"}))  # it had only this one thing to say
+        self.assertTrue(self.status().startswith(f"{SAYS}. Reason: limits is missing\n"), self.status())
+
+
 class Guarded(Case):
     def setUp(self) -> None:
         super().setUp()
@@ -174,6 +179,13 @@ class ReadsWellAndNoRunMayStart(Guarded):
             self.assertRegex(self.screen(), rf"sia doctor +{self.NO_RUN}: Its key is not stored\. Store it")
             self.assertNotIn("edit config.json", self.screen())
         self.goes_on(parallel_attempts=3)
+
+    def test_what_a_dispatcher_that_died_said_of_it_is_not_said_once_it_is_over(self):
+        with self.unready():
+            self.refused({"parallel_attempts": 3}, "Its key is not stored")
+        shown = self.screen(serving=False)
+        self.assertNotIn(self.NO_RUN, shown)
+        self.assertRegex(shown, r"sia serve +SIA is not running")
 
     def test_a_program_that_is_not_set_up_once_the_login_is_stored(self):
         self.k.record.event("github_unavailable", None)

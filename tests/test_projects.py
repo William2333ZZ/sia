@@ -22,8 +22,8 @@ from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import (claude_login, config, desks, order_ops, project_flow, project_queues, project_tree, projects, review_copy, runs,
-                    status, workflow_host)
+from kernel import (claude_login, config, desks, dispatch, order_ops, project_flow, project_queues, project_tree, projects, review_copy,
+                    runs, status, workflow_host)
 from kernel.github_channel import FakeGitHub
 from kernel.supervisor import Kernel
 from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_says
@@ -1269,11 +1269,10 @@ class PublicByThePersonsWord(PublicCase):
         self.home.setup({}, parallel=2)
         self.register()
         self.say("yes")
-        self.register()
-        self.assertTrue(projects.registered(Kernel(self.home.path))["front"].public)
-        for repo in ("someone/new", "someone/sia-front"):  # and it does not come back with the old repo
+        for repo, kept in (("someone/sia-front", True), ("Someone/Sia-Front", True), ("someone/new", False),
+                           ("someone/sia-front", False)):  # it does not come back with the old repo
             self.assertEqual(self.home.sia("project", "add", "front", repo, "--check", CHECK).returncode, 0)
-            self.assertFalse(projects.registered(Kernel(self.home.path))["front"].public)
+            self.assertEqual("everyone may read" in self.home.sia("project", "list").stdout, kept, repo)
 
     def test_an_order_goes_all_the_way_on_a_public_repo(self):
         self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=2)
@@ -1349,6 +1348,18 @@ class RefusedBeforeTheWork(PublicCase):
         self.serve()
         self.assertEqual({a["item"]["number"]: a["status"] for a in self.home.attempts()}, {1: "succeeded", 2: "succeeded"})
         self.assertEqual(self.files_on_main()["app.txt"], "home page\n")
+
+    def test_while_nobody_can_tell_what_was_said_of_it_last_still_stands(self):
+        k = self.ready({})
+        self.make_public()
+        self.assertFalse(project_queues.may_start(desks.for_dispatch(k, "front", "someone/sia-front")))
+        self.say("yes")
+        self.assertNotIn("SIA may not write", dispatch.nothing_to_do(k))
+        f = self.home.kernel / "config.json"
+        k.config.keep_last_good(f.read_text())  # as in the dispatcher
+        k.config.follow_last_good = True
+        f.write_text(f.read_text()[:-9])
+        self.assertIn("SIA may not write in front's repository since", dispatch.nothing_to_do(k))
 
     def test_the_person_is_told_once_and_once_more_when_it_is_over(self):
         k = self.ready({})

@@ -490,7 +490,7 @@ class YourOwnFolder(Case):
 
     def test_registering_it_again_keeps_the_folder_only_for_the_same_repository(self):
         self.onboard(*FRONT, "--folder", str(self.mine))
-        for repo, kept in (("someone/sia-front", str(self.mine)), ("someone/another", None)):
+        for repo, kept in (("someone/sia-front", str(self.mine)), ("Someone/Sia-Front", str(self.mine)), ("someone/another", None)):
             r = self.home.sia("project", "add", "front", repo, "--check", CHECK)
             self.assertEqual((r.returncode, self.kept()), (0, kept), r.stdout)
 
