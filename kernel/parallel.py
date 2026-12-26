@@ -211,6 +211,7 @@ class Pool:
     seen_approvals: list | None = None
     github_error: str = ""
     github_fails: int = 0  # how many times in a row GitHub was unreachable when taking Orders
+    said_held: dict[str, str] | None = None  # the gates {program: kind} that the last idle report was about; None: nothing held new work
     idle_since: int | None = 0  # while resident: where in touched to count from since the last idle report; None means idle now (already reported)
     drain_told: bool = False
     no_start: str = ""  # why no worker could start, when that was last looked at
@@ -644,10 +645,19 @@ class Pool:
             # just went idle (with GitHub unreachable it is unknown whether the queue is empty, so say nothing): report
             # once, then wait quietly without repeating
             if self.idle_since is not None and not self.github_error:
-                _idle_report(self.k, self.dm, self.touched[self.idle_since:], self.kept_from() is not None)
+                self.say_idle(self.touched[self.idle_since:])
                 self.idle_since = None
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
         return True
+
+
+    def say_idle(self, touched: list[str]) -> None:
+        """The idle report. While the same gates hold and no Run ended, the last one still says it all: a login that is tried again and
+        again opens its gate each time, for a call that is refused once more."""
+        held = {p: g.kind for p, g in self.closed.items()} if self.kept_from() else None
+        if held is None or held != self.said_held or not all(runs.is_pending(self.k.runs.get(i)) for i in touched):
+            _idle_report(self.k, self.dm, touched, held is not None)
+        self.said_held = held
 
 
 class InUse:

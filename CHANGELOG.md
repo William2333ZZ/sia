@@ -21,6 +21,8 @@ On `master` since 0.2.0:
   again.
 - When a program breaks off in the middle of a step, because its model service turned one request down for example, SIA does that
   step once more. Before, the Run failed at once and lost all that it had done.
+- With Claude Code a Run waits while the network is down or the model service has no room for it, and goes on by itself. Before,
+  it failed.
 - `sia service install`, picking and the keeper work with one seat too.
 - A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
   who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.

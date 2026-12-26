@@ -289,7 +289,7 @@ class ANight(Case):
             pages = [self.sia("status"), self.sia("inbox"), json.dumps(self.held())]
             silent += [page for page in pages if "does not work" not in " ".join(page.split())]
             time.sleep(0.3)
-        self.assertEqual(self.messages(), (1, 0))
+        self.assertEqual((self.messages(), len(self.told("SIA can start no new work now"))), ((1, 0), 1))
         return silent
 
     def messages(self) -> tuple[int, int]:
@@ -427,7 +427,7 @@ class StoppedAndStartedAgain(Case):
             said = self.sia(*command, expect=code)
             self.names_the_way_out(said)
             self.assertIn("if SIA is not running", " ".join(said.split()), "each of these has ended, and looks at nothing any more")
-            self.assertEqual(said.count("SIA first looks whether the login of Cursor works. This can take up to 30 seconds.\n"), 1, said)
+            self.assertEqual(said.count("SIA first looks whether the login of Cursor works. This can take up to 90 seconds.\n"), 1, said)
             if i == 0:
                 self.assertEqual(len(self.said()), self.asked + 1)
         self.assertEqual((len(self.starts()), len(self.events("attempt_started"))), (1, 1))
@@ -520,6 +520,19 @@ class WhatIsAsked(Case):
         over.set()
         look.join()
         self.assertFalse(parallel.Pool.wind_down(pool))
+
+    def test_the_idle_report_is_told_again_once_another_run_is_over(self):
+        self.mark()
+        pool = mock.Mock(k=self.k, closed=gates.paused(self.k, self.k.config.checked(), None), said_held=None)
+        waits, over = (self.k.runs.create(f"Order {n}", item={"number": n, "source": ""}) for n in (1, 2))
+        self.k.runs.end_segment(waits, runs.Paused.for_login("cursor", "its key was refused"))
+        parallel.Pool.say_idle(pool, [waits["id"]])
+        parallel.Pool.say_idle(pool, [waits["id"]])
+        self.assertEqual(pool.dm.report.call_count, 1)
+        self.k.runs.end_segment(over, runs.Finished.succeeded("it is there"))
+        parallel.Pool.say_idle(pool, [waits["id"], over["id"]])
+        self.assertEqual(pool.dm.report.call_count, 2)
+        self.assertIn("Done since the last idle: #2", pool.dm.report.call_args.args[0])
 
     def test_a_core_review_waits_for_the_login_of_the_program_that_does_it(self):
         self.two_programs()
@@ -616,9 +629,12 @@ class NoWord(Case):
         def claude(said: str) -> subprocess.CompletedProcess:
             return subprocess.CompletedProcess([], 1, json.dumps({"type": "result", "is_error": True, "result": said}), "")
         cut_off, signed_out = "API Error: Unable to connect to API (ConnectionRefused)", "Not logged in. Please run /login"
+        used_up, closed = "You've hit your weekly limit · resets 10pm (Asia/Shanghai)", "This organization has been disabled."
         for program, ran, words, settled in (
                 ("claude-code", subprocess.TimeoutExpired("claude", 120), "no result in 120 seconds", False),
                 ("claude-code", claude(cut_off), cut_off, False),
+                ("claude-code", claude(used_up), used_up, False),
+                ("claude-code", claude(closed), closed, True),  # in words that SIA does not know
                 ("claude-code", claude(signed_out), signed_out, True),
                 ("codex", subprocess.TimeoutExpired("codex", 120), "timed out", False),
                 ("codex", OSError("no more processes"), "no more processes", False),
@@ -759,11 +775,21 @@ class OnRecord(Case):
         self.login.write_text("what a call of Codex itself wrote there")
         self.refuse()
         self.assertFalse(self.due())
+        self.announced()
         self.login.write_text("the person signed in once more")
         self.assertTrue(self.due())
         self.assertTrue(self.look())
+        self.assertEqual((self.on_record(), self.announced()), ({}, ([], ["codex"])), "also while there is no work that could try it")
         self.refuse()
-        self.assertEqual(self.minutes(), 10)
+        self.assertEqual(self.minutes(), 5)
+
+    def test_a_clock_that_was_set_back_holds_nothing_up(self):
+        self.refuse()
+        self.now -= 7200
+        self.assertTrue(self.due())
+        self.assertTrue(self.look())
+        login_check.went_through(self.k, "codex", "ok", agents.CallOutcome(True, None, "done"), 5)
+        self.assertEqual(self.on_record(), {})
 
     def test_a_resume_by_hand_does_not_wait_for_the_next_look(self):
         self.refuse()
@@ -793,7 +819,7 @@ class OnRecord(Case):
     def test_a_record_that_an_older_kernel_wrote_goes_on(self):
         self.refuse()
         f = self.home / "kernel/state/login.json"
-        f.write_text(json.dumps({"looked": {"codex": {"at": self.now, "files": ""}}, "broken": {
+        f.write_text(json.dumps({"ok_at": self.now - 9000, "tried_at": self.now, "broken": {
             "codex": {"at": self.now, "attempt": "a-0001", "output": "401"}, "mcode": {"at": self.now, "output": "not signed in"}}}))
         self.assertEqual((self.look(), list(self.on_record()), "tried" in self.on_record()["codex"]), (True, ["codex", "mcode"], True))
         self.assertTrue(login_check.look(self.k, SimpleNamespace(name="mcode"), None))

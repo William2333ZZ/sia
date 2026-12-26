@@ -394,9 +394,11 @@ class Doctor(Case):
 
     def test_a_login_check_without_a_result_blames_no_login(self):
         self.make()
-        with mock.patch("kernel.login_check.check", side_effect=login_check.Untold("it had no result in 120 seconds")):
-            found, = doctor._logins(Kernel(self.home), self.raw())
-        self.assertEqual((found.ok, "no result in 120 seconds" in found.says, "login" in found.fix), (False, True, False))
+        for untold in (login_check.Untold("it had no result in 120 seconds"), login_check.Untold("its plan is used up", "Wait until it is back.")):
+            with self.subTest(str(untold)), mock.patch("kernel.login_check.check", side_effect=untold):
+                found, = doctor._logins(Kernel(self.home), self.raw())
+                self.assertEqual((found.ok, str(untold) in found.says, found.fix), (False, True, untold.fix))
+        self.assertNotIn("login", login_check.Untold("").fix)
 
     def test_a_login_that_works_and_is_still_on_record_is_said_and_left_there(self):
         self.make()

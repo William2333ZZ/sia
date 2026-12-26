@@ -243,8 +243,8 @@ class SessionLedger:
 # Where Codex words an HTTP status: "unexpected status 404 Not Found: ...", "HTTP error: 403", "client error (404 ...".
 CODEX_STATUS = re.compile(r"(?:\bstatus:? |\bHTTP error: |\bstatus (?:client|server) error \()(\d{3})\b")
 CODEX_RECONNECTING = re.compile(r"Reconnecting\.\.\. (\d+)/(\d+) \((.+)\)\Z", re.S)
-CODEX_CUT_OFF_FIX = ("If it keeps happening, check that this machine reaches the internet, and that the proxy the Kernel "
-                     "config's network names is running.")
+CUT_OFF_FIX = ("If it keeps happening, check that this machine reaches the internet, and that the proxy the Kernel "
+               "config's network names is running.")
 
 
 def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
@@ -354,7 +354,7 @@ def _opencode_error(raw) -> str:
 
 # How each program says its quota is used up (read only when a call failed, and only in the program's own error
 # report: CallOutcome.error). The program that ran out is noted, and new Runs use the other one for now (#95).
-QUOTA_EXHAUSTED = re.compile(r"usage limit|hit your limit|limit reached|out of credits|quota", re.I)
+QUOTA_EXHAUSTED = re.compile(r"usage limit|hit your (?:[\w-]+ ){0,3}limit|limit reached|out of credits|quota", re.I)
 
 
 # How each program says its login or credentials failed (likewise only when a call failed, and only in the program's
@@ -364,6 +364,8 @@ LOGIN_FAILED = re.compile(
     r"Failed to authenticate|Not logged in|Please run /login|OAuth (?:access )?token|can't save to the Keychain"
     r"|setup-token|refresh token|token_revoked|authentication_error|invalid_grant|401 Unauthorized"
     r"|Please log ?in|not logged in|access token could not be refreshed", re.I)
+# How Claude Code says that its model service was not there for it, or had no room (likewise).
+CLAUDE_CUT_OFF = re.compile(r"Unable to connect|Connection error|timed out|overloaded|temporarily limiting|API Error: (?:5\d\d|429)\b", re.I)
 
 
 def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOutcome:
@@ -386,6 +388,8 @@ def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
     calls opened the pstack copy."""
     out = _said(parse_claude_json(stdout, exit_code), plan_usage.claude_reading(stdout),
                 plan_usage.claude_tokens(stdout))
+    if out.stop is None and CLAUDE_CUT_OFF.search(out.error):
+        out = dataclasses.replace(out, stop=Unavailable(), fix=CUT_OFF_FIX)
     return dataclasses.replace(out, pstack_reads=claude_tool_calls_under(stdout, launcher.PLUGINS["pstack"].copy))
 
 
@@ -414,7 +418,7 @@ def codex_outcome(inst: launcher.Instance, stdout: str, exit_code: int) -> CallO
     out = parse_codex_json(stdout, exit_code)
     out = _said(out, plan_usage.codex_reading(codex_home(inst), out.session_id), plan_usage.codex_tokens(out.usage))
     if isinstance(out.stop, Unavailable):
-        out = dataclasses.replace(out, output=f"Its last try to reconnect failed: {out.output}.", fix=CODEX_CUT_OFF_FIX)
+        out = dataclasses.replace(out, output=f"Its last try to reconnect failed: {out.output}.", fix=CUT_OFF_FIX)
     return out
 
 

@@ -335,7 +335,7 @@ def _logins(k, raw: dict) -> list[Check]:
         try:
             why = login_check.check(k, name, root / "check")
         except login_check.Untold as e:
-            out.append(Check(False, f"nobody can tell whether {plain} works: {e}", "Look at this machine's network, then run this again."))
+            out.append(Check(False, f"nobody can tell whether {plain} works: {e}", e.fix))
             continue
         finally:
             shutil.rmtree(root, ignore_errors=True)

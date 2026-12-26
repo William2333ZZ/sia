@@ -35,7 +35,7 @@ CHECK_EVERY_SECONDS = 3600
 RECHECK_SECONDS = 300
 MOST_RESTS = 12  # of these between two looks: an hour
 CHECK_TIMEOUT_SECONDS = 120
-KEY_SECONDS = 30  # as long as a look at a key waits for its model service
+KEY_SECONDS = 90  # as long as a look at a key waits for its model service: a model of one's own may have to load first
 LIVE = ("claude-code", "codex")  # the check makes a call or asks the program itself
 REAL = (*LIVE, "mcode")          # ... and the programs whose stored login is checked without one
 
@@ -105,8 +105,14 @@ def went_through(k, program: str, ending: str, result: agents.CallOutcome, secon
     st = _load(k)
     since = (st.get("broken", {}).get(program) or {}).get("at") or st.get("answered", {}).get(program)
     answered = ending == "ok" or any((result.tokens or {}).values())
-    if since and answered and time.time() - seconds > since and not isinstance(result.stop, agents.Login):
+    if since and answered and _ago(since) > seconds and not isinstance(result.stop, agents.Login):
         forget(k, [program])
+
+
+def _ago(at: float) -> float:
+    """The seconds since then. A time still to come was written before the clock was set back, so it is long past."""
+    ago = time.time() - at
+    return ago if ago >= 0 else float("inf")
 
 
 def forget(k, programs) -> None:
@@ -165,7 +171,12 @@ def _sia(k) -> str:
 # ---------------------------------------------------------------- check
 
 class Untold(Exception):
-    """The check came to no result: it ran into its time limit, or the network was not there. That says nothing about the login."""
+    """The check came to no result: it ran into its time limit, or its model service was not there or has no room. That says
+    nothing about the login. fix: what a person does about it, when it stays so."""
+
+    def __init__(self, why: str, fix: str = "Look at this machine's network, then run this again.") -> None:
+        super().__init__(why)
+        self.fix = fix
 
 
 def check(k, program: str, root: Path | None = None) -> str:
@@ -213,7 +224,9 @@ def _check_claude(k, root: Path) -> str:
     out = agents.claude_outcome(p.stdout, p.returncode)
     if out.ok:
         return ""
-    if out.error and not isinstance(out.stop, agents.Login):  # its own report names another cause
+    if isinstance(out.stop, agents.Quota):
+        raise Untold(f"the plan of Claude Code is used up (it said: {out.error.strip()[:200]}).", "Wait until it is back. SIA does so by itself.")
+    if isinstance(out.stop, agents.Unavailable):
         raise Untold(f"Claude Code could not ask its model (it said: {out.error.strip()[:200]}).")
     return f"Claude Code cannot log in (it said: {(out.output or p.stderr).strip()[:200]})."
 
@@ -310,7 +323,7 @@ def due(k, team) -> list[str]:
 def _is_due(k, st: dict, adapter: agents.Adapter) -> bool:
     name = adapter.name
     note, last = st.get("broken", {}).get(name), st.get("looked", {}).get(name, {})
-    since = time.time() - last.get("at", 0)
+    since = _ago(last.get("at", 0))
     if note is None:
         return name not in agents.GATEWAY_SETTINGS and since >= CHECK_EVERY_SECONDS
     return _changed(last, _files(k, adapter)) or "tried" not in note and since >= RECHECK_SECONDS * min(2 ** note.get("tries", 0), MOST_RESTS)
@@ -387,7 +400,7 @@ def look(k, adapter: agents.Adapter, key_works, say=None) -> bool:
             on_record[name] = {**{x: was[x] for x in ("attempt", "role", "tries") if x in was}, **found}
         elif why and was:
             was["since"] = found
-        elif refused and not _asks(st, name):
+        elif refused and not anew and not _asks(st, name):
             was["tried"] = at
             was.pop("since", None)
         elif not why:
