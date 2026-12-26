@@ -137,7 +137,8 @@ class Registry(Case):
                             ("env CI=1 cd web", "cd by itself tests nothing"), ("env CI=1 nosuchprogram", "finds no program nosuchprogram"),
                             ("python3", "python3 by itself tests nothing. Write after it"), ("/bin/sh", "sh by itself tests nothing"),
                             ("env", "env by itself tests nothing"), ("env CI=1 node", "node by itself tests nothing"),
-                            ("npm test 2>&1 | tee log", "With |, a test"), ("sh -c 'exit 1", "No closing quotation"),
+                            ("npm test 2>&1 | tee log", "With |, a test"), ("make test &>log", "With &>, a test that fails would not count. Write > and the file, and then 2>&1."),
+                            ("npm test &", "With &, a test"), ("npm test & true", "With &, a test"), ("sh -c 'exit 1", "No closing quotation"),
                             ("nosuchprogram", "finds no program nosuchprogram"),
                             ("sh" + " x" * 20, "at most 20 words"), ("sh " + "x" * 501, "at most 20 words"), ("sh ''", "at most 20 words")):
             with self.subTest(typed[:20]):
@@ -148,7 +149,7 @@ class Registry(Case):
         for typed, words in (("sh -c 'cd web && npm test'", ["sh", "-c", "cd web && npm test"]), ('env CI=1 sh "a  b"', ["env", "CI=1", "sh", "a  b"]),
                              ("env -i sh x.sh", ["env", "-i", "sh", "x.sh"]), ("sh -c true '#1' a#b", ["sh", "-c", "true", "#1", "a#b"]),
                              ("true", ["true"]), ("env CI=1 ./test.sh", ["env", "CI=1", "./test.sh"]), (r"sh run \$A '&&'", ["sh", "run", "$A", "&&"]),
-                             *((x, ["sh", "-c", x]) for x in ("cd web && npm test", "CI=1 npm test", "make test 2>&1", "make test &>log", "ls *.py",
+                             *((x, ["sh", "-c", x]) for x in ("cd web && npm test", "CI=1 npm test", "make test 2>&1", "make test >log 2>&1", "ls *.py",
                                                               "npm test $ARGS", "npm test # all", "(cd web && npm test)", "npm test < /dev/null")),
                              ("./test.sh", ["./test.sh"]), ("sh -c 'one\ntwo' \n", ["sh", "-c", "one\ntwo"])):
             with self.subTest(typed):  # ./test.sh: whether a repository on GitHub has it, nothing here can say
@@ -226,7 +227,7 @@ class Delivered(Case):
         prs = list(json.loads((self.home.kernel / "state" / "projects" / "front" / "fake-github.json")
                               .read_text())["prs"].values())
         self.assertEqual([(p["head"], p["base"], p["state"]) for p in prs], [(f"sia/{a['id']}", "main", "merged")])
-        self.assertIn("Check command `sh -c 'test -f app.txt'`", prs[0]["body"])
+        self.assertIn("Check command `test -f app.txt`", prs[0]["body"])
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         self.assertFalse(any(e["event"].startswith("self_check") for e in self.home.events()))
         self.assertIn("Belongs to an external project: front (someone/sia-front)", self.home.sia("status", "--all").stdout)

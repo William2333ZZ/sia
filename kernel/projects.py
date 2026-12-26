@@ -98,7 +98,8 @@ def test_command(k, typed: str, at: tuple[Path, str] | None = None) -> list[str]
     if not words:
         raise ValueError("SIA needs a command that says whether a change is good.")
     if sign := project_tree.hides_a_failure(typed.strip()):
-        raise ValueError(f"With {sign}, a test that fails would not count. Join the steps with &&, or put them in a script and name it.")
+        instead = "Write > and the file, and then 2>&1" if sign == "&>" else "Join the steps with &&, or put them in a script and name it"
+        raise ValueError(f"With {sign}, a test that fails would not count. {instead}.")
     if SHELL.search(project_tree.unquoted(typed)) or SETS.match(words[0]):
         words = ["sh", "-c", typed.strip()]
     if not _check_ok(words):

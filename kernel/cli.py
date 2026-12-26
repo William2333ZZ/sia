@@ -135,12 +135,12 @@ PROJECT_OPTIONS = {"add": ("check", "branch"), "try": ("json",)}
 CONNECTED = {"folder": "folder <name> <your folder>", "public": "public <name> yes", "queue": "queue <name> own", "line": "line <name> <Line>"}
 
 
-def _not_with(args) -> str:
-    """What was typed after `sia project <action>` that this action does nothing with; "" when it takes all of it."""
+def _not_with(args, more: list[str]) -> str:
+    """What was typed after `sia project <action>` that this action does nothing with; "" when it takes all of it. `more` are the words
+    that no option takes. An older Python has the first of them there too, and a newer one takes it for args.repo."""
+    if apart := " ".join([args.repo] * (args.action == "onboard" and args.repo is not None) + more) if args.check else "":
+        return f"{apart} stands apart from the test command. Put the whole command in quotes, such as --check \"{args.check} {apart}\"."
     if args.repo is not None and args.action in ("onboard", "try", "remove", "list"):
-        if args.action == "onboard" and args.check:
-            return (f"{args.repo} stands apart from the test command. Put the whole command in quotes, such as "
-                    f"--check \"{args.check} {args.repo}\".")
         return f"`sia project {args.action}` does nothing with {args.repo}."
     if args.action == "onboard":
         return ""
@@ -374,7 +374,9 @@ def _main(argv: list[str]) -> int:
     handed = own_commands.handoff(argv, commands)  # the Kernel's own commands come first; the rest go to SIA
     if handed is not None:
         return handed
-    args = p.parse_args(argv)
+    args, more = p.parse_known_args(argv)
+    if more and not (args.cmd == "project" and args.check):
+        p.error(f"unrecognized arguments: {' '.join(more)}")
     if args.cmd == "demo":  # reached only with --home: the home named is left alone
         print(demo.FORM, flush=True)
         return runs.EXIT_REFUSED
@@ -421,7 +423,7 @@ def _main(argv: list[str]) -> int:
         code, report = getattr(kernel, args.cmd)(args.number)
     elif args.cmd == "triage-note":
         code, report = kernel.triage_note(args.number, args.verdict == "agree", args.text)
-    elif args.cmd == "project" and (wrong := _not_with(args)):
+    elif args.cmd == "project" and (wrong := _not_with(args, more)):
         code, report = runs.EXIT_REFUSED, f"Not changed: {wrong}"
     elif args.cmd == "project" and args.action == "onboard":
         code, report = kernel.onboard(args.name, name=args.as_name, check=args.check, branch=args.branch,

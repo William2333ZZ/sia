@@ -580,7 +580,9 @@ class YourOwnFolder(Case):
         self.assertEqual(self.snapshot(), before)
         self.onboard(*FRONT)
         before = self.snapshot()
-        for typed, said in ((("try", "front", "--check", "true"), "--check goes with `sia project onboard` or `sia project add`."),
+        for typed, said in ((("add", "front", "someone/sia-front", "--check", "npm", "run", "test"),
+                             'run test stands apart from the test command. Put the whole command in quotes, such as --check "npm run test".'),
+                            (("try", "front", "--check", "true"), "--check goes with `sia project onboard` or `sia project add`."),
                             (("remove", "front", "back"), "`sia project remove` does nothing with back."),
                             (("list", "--json"), "--json goes with `sia project onboard` or `sia project try`."),
                             (("add", "front", "someone/sia-front", "--check", CHECK, "--name", "other"), "--name goes with `sia project onboard`."),

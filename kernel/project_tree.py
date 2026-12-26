@@ -36,7 +36,7 @@ def unquoted(typed: str) -> str:
 
 def hides_a_failure(typed: str) -> str:
     """The first sign after which a shell goes on although the program before it failed; "" when the line has none."""
-    found = re.search(r"\|\|?|;|\n|(?<![&<>])&(?![&>])", unquoted(typed))
+    found = re.search(r"\|\|?|;|\n|(?<![&<>])&>?(?!&)", unquoted(typed))  # &> starts the program beside a plain sh, as & does
     return "" if found is None else "a second line" if found[0] == "\n" else found[0]
 
 
