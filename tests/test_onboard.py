@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from kernel import claude_login, onboard, project_tree, publish, start
+from kernel import claude_login, doctor, onboard, project_tree, projects, publish, start
 from kernel.supervisor import Kernel
 from tests import at_terminal
 from tests.linux_pretend import pretend_linux
@@ -340,6 +340,26 @@ class Onboarding(Case):
         self.assertEqual(code, 0, said)
         self.assertIn("Note: SIA starts no Run while its agents can read this computer's keychain", said)
 
+    def test_a_check_command_that_cannot_run_is_refused_with_the_reason(self):
+        """No shell runs it: `cd web && npm test` would start /usr/bin/cd, which ends with 0 whatever changed."""
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        new, before = FRONT[:3], self.snapshot()
+        self.assertIn("SIA tests each change with one command of yours", self.onboard(*new, expect=2))
+        for typed, said in (("cd web && npm test", "so && would not work. Put the steps in a script"), ("CI=1 true", "write it as: env CI=1 true"),
+                            ("sh -c 'exit 1", "No closing quotation"), ("nosuchprogram", "finds no program nosuchprogram")):
+            with self.subTest(typed):
+                self.assertIn(said, self.onboard(*new, "--check", typed, expect=2))
+        self.assertEqual(self.snapshot(), before)
+        self.onboard(*new, "--check", "./only-in-the-repository.sh")
+        for typed, said in (("npm test | tee log", "so | would not work"), ("", "")):
+            raw = self.raw()
+            raw["projects"]["front"]["check"] = ["nosuchprogram", "&&", "x"]
+            (self.home.kernel / "config.json").write_text(json.dumps(raw))
+            with self.subTest("one that is registered already stays, unless this run gives another", typed=typed):
+                self.assertIn(said or "Nothing changed", self.onboard(FRONT[0], *(["--check", typed] if typed else []), expect=2 if typed else 0))
+                self.assertEqual(self.raw(), raw)
+
     def test_a_missing_branch_or_check_is_refused(self):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"}, branch="master")
@@ -552,16 +572,17 @@ class Trying(Case):
 
     def test_a_repository_on_github_is_fetched_and_its_command_judged_by_its_exit_code(self):
         self.register(check="sh -c 'cat app.txt; test -f app.txt'")
-        before = self.snapshot()
         code, passed, says = self.tried(self.began())
         self.assertEqual((code, passed), (1, False))
         self.assertRegex(says, r"^It did not pass: exit code 1\. Its last lines:\n.*app\.txt")
+        self.onboard("someone/sia-front", "--check", CHECK)
+        before = self.snapshot()
         self.seed_more("app.txt")
         self.assertEqual(self.tried(self.began()), (0, True, ""), "what is there now, not at the first look")
         self.assertEqual((self.snapshot(), self.home.attempts()), (before, []))
         r = self.home.sia("project", "try", "front")
         self.assertEqual((r.returncode, r.stdout.splitlines()[1:]), (0, ["It passed."]), r.stdout + r.stderr)
-        self.assertIn("SIA tries `sh -c 'cat app.txt; test -f app.txt'` once", r.stdout)
+        self.assertIn(f"SIA tries `{CHECK}` once", r.stdout)
 
     def seed_more(self, name: str) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -575,6 +596,13 @@ class Trying(Case):
         self.assertEqual(self.tried(self.began())[:2], (1, False), "it goes through no Line yet")
         self.home.sia("project", "line", "front", "pages")
         self.assertEqual(self.tried(self.began()), (0, True, ""))
+
+    def test_the_command_gets_no_login_of_the_persons(self):
+        """A project's Run starts only where agents cannot read the keychain; a try has no Run that could be refused."""
+        self.register(check="sh -c 'test -z \"$GH_CONFIG_DIR\"'")
+        k = Kernel(self.home.path)
+        with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True):
+            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"]), (True, ""))
 
     def test_what_nobody_knows_is_not_called_a_failure(self):
         self.register(check="sleep 77")
@@ -686,6 +714,56 @@ class LocalQueue(Case):
             git(self.home.path, *command)
         self.assertEqual(git(copy, "rev-parse", "main"), git(folder, "rev-parse", "HEAD"))
         self.assertIn("Nothing changed", self.onboard(str(folder)))
+
+    def test_a_folder_that_sia_cannot_start_from_is_said_before_the_check_is_asked_for(self):
+        work = self.local_home()
+        docs, none, empty = work / "docs", self.home.path / "no 'git", self.home.path / "empty"
+        docs.mkdir()
+        none.mkdir()
+        (none / "a.txt").write_text("a\n")
+        git(self.home.path, "init", "-q", str(empty))
+        before = self.snapshot()
+        for folder, said in ((docs, f"is inside the git repository {work}. SIA takes a whole repository: name that folder"),
+                             (none, f"{none} is not a git repository. SIA starts from a git commit"), (empty, f"{empty} has no commit yet")):
+            with self.subTest(said):
+                out = self.onboard(str(folder), expect=2)
+                self.assertIn(said, out)
+                self.assertNotIn("--check", out)
+        (work / ".git/HEAD").rename(work / ".git/HEAD.was")
+        self.assertNotIn("git init", self.onboard(str(work), expect=2), "it has commits, and git cannot read them")
+        self.assertEqual(self.snapshot(), before)
+        line = re.search(r"^  (cd .+)$", self.onboard(str(none), expect=2), re.M)[1]
+        who = {f"GIT_{x}_{y}": "t@t" for x in ("AUTHOR", "COMMITTER") for y in ("NAME", "EMAIL")}
+        subprocess.run(["sh", "-c", line], env={**os.environ, **who}, check=True, capture_output=True)
+        self.onboard(str(none), "--check", "test -f a.txt")
+
+    def test_no_reason_or_step_that_a_program_shows_names_an_option(self):
+        """The page has a field or a button there. Each reason is told apart by its type, and by the command it names."""
+        work = self.local_home()
+        k = Kernel(self.home.path)
+        self.onboard(str(work), "--check", CHECK)
+        other, empty = self.workdir(self.home.path / "elsewhere/front", {"OTHER.md": "another project\n"}), self.home.path / "empty"
+        parted = self.home.path / "parted/front"
+        git(self.home.path, "clone", "-q", str(work), str(parted))
+        for folder in (work, parted):
+            git(folder, "commit", "-q", "--allow-empty", "-m", f"in {folder.parent.name}")
+        git(work, "push", "-q", str(self.home.kernel / "state/projects/front/local.git"), "HEAD:main")
+        git(self.home.path, "init", "-q", str(empty))
+        for how, needs in (((other, None), onboard.NeedsName), ((other, "sia"), onboard.NeedsName), ((other, "a" * 41), onboard.NeedsName),
+                           ((other, "other"), onboard.NeedsCheck), ((other, "other", "true; true"), onboard.NeedsCheck),
+                           ((parted, None), onboard.NeedsSame), ((empty, None), onboard.NeedsCommit),
+                           ((work, "front", CHECK, "dev"), onboard.Refused), ((work, "front", CHECK, None, None, -1), onboard.Refused)):
+            with self.subTest(how=how), self.assertRaises(onboard.Refused) as e:
+                onboard.look(k, str(how[0]), *how[1:])
+            self.assertIs(type(e.exception), needs, e.exception)
+            self.assertNotRegex(e.exception.says, r"(^|\s)--[a-z]")
+            self.assertEqual(e.exception.command.startswith(f"cd {empty} && git init"), needs is onboard.NeedsCommit)
+        self.slots(FAKE, FAKE)
+        for s in onboard.look(k, str(work), check="true", seats=1).steps:
+            self.assertNotRegex(f"{s.text} {s.undo}", r"(^|\s)--[a-z]")
+        said = onboard.NeedsWord("ann/shop")
+        self.assertNotIn("--", said.says)
+        self.assertIn("--public", str(said))
 
     def test_looking_makes_nothing_in_the_kernel(self):
         work = self.local_home()

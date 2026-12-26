@@ -103,6 +103,13 @@ def test_command(k, typed: str, folder: Path | None = None) -> list[str]:
     return words
 
 
+def name_problem(name) -> str:
+    """Why this cannot be a project's name; "" when it can."""
+    if not isinstance(name, str) or not line_packages.NAME_RE.fullmatch(name):
+        return f"The project name {brief(repr(name), 40)} is not valid (lowercase letters, digits and hyphens, at most 40 characters)"
+    return "A project cannot be called sia (that name is SIA's own)" if name == "sia" else ""
+
+
 def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
     """(The registered projects, the reason when the config is written wrong.) No projects written gives ({}, "").
     When it is wrong, none of it is used and no project Order is dispatched."""
@@ -113,10 +120,8 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
         return {}, "projects in the Kernel config must be written as {\"name\": {...}}"
     out = {}
     for name, p in projects.items():
-        if not isinstance(name, str) or not line_packages.NAME_RE.fullmatch(name):
-            return {}, f"The project name {brief(repr(name), 40)} is not valid (lowercase letters, digits and hyphens, at most 40 characters)"
-        if name == "sia":
-            return {}, "A project cannot be called sia (that name is SIA's own)"
+        if why := name_problem(name):
+            return {}, why
         if not isinstance(p, dict) or not isinstance(p.get("repo"), str) or not REPO_RE.fullmatch(p["repo"]):
             return {}, f"Project {name}'s repo must be written as \"owner/repo\""
         branch = p.get("branch", "main")

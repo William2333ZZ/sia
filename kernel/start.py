@@ -17,6 +17,7 @@ import os
 import re
 import shlex
 import sys
+import textwrap
 from pathlib import Path
 
 from kernel import agents, console, desks, desktop, doctor, kernels, launcher, limits, login_check, model_login, onboard
@@ -277,19 +278,15 @@ class Guide:
             try:
                 return onboard.look(k, str(self.folder), name, check, same=same)
             except onboard.NeedsSame as e:
-                say("", f"  {e.parted}.")
+                say("", f"  {e.says}.")
                 same = ask("  Is it the same project? [y/n: n asks for another name] ", questions.yes, no="")
                 if not same:
                     name = ask("  A short name for this project: ", _name)
             except onboard.NeedsName as e:
-                say("", f"  {e}.")
+                say("", f"  {e.says}.")
                 name = ask("  A short name for this project: ", _name)
-            except onboard.NeedsCheck:
-                say(*about, "",
-                    "  SIA tests each change with one command of yours, in a sandbox. It merges the change into its copy only",
-                    "  when the command exits with 0. The command sees the files that git holds. It does not see",
-                    "  node_modules, a virtual environment or programs in your home folder. No shell runs it: for more",
-                    "  than one step, such as installing packages first, name a script in the project.")
+            except onboard.NeedsCheck as e:
+                say(*about, "", textwrap.fill(f"{e.says}.", 108, initial_indent="  ", subsequent_indent="  "))
                 check = ask("  Which command tests the project, such as python3 -m unittest? ",
                             lambda typed: projects.test_command(k, typed, self.folder) and typed)
 
@@ -415,21 +412,13 @@ def startable(folder: Path, k: Kernel | None) -> Path:
     if not folder.is_dir():
         raise AnotherFolder(f"There is no folder {folder}.")
     try:
-        if why := project_tree.agents_folder(k, folder):
-            raise AnotherFolder(f"{why}.")
+        onboard.start_of(k, folder)
+    except onboard.NeedsCommit as e:
+        raise ValueError(f"{e}") from None
+    except onboard.Refused as e:
+        raise AnotherFolder(f"{e}.") from None
     except limits.ConfigError as e:
         raise ValueError(f"Cannot read {folder}: {e}") from None
-    try:
-        onboard.head_of(folder)
-    except onboard.Refused as e:
-        why = f"{e}."
-        if not (folder / ".git").exists():
-            why = f"{folder} is not a git repository."
-            if top := next((p for p in folder.parents if (p / ".git").exists()), None):
-                raise ValueError(f"{folder} is inside the git repository {top}. SIA takes a whole repository: name that "
-                                 "folder.") from None
-        raise ValueError(f"{why} SIA starts from a git commit. To make the first one in this folder:\n"
-                         f"  cd {shlex.quote(str(folder))} && git init && git add -A && git commit -m 'First commit'") from None
     return folder
 
 
