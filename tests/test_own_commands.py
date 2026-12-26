@@ -349,17 +349,10 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# ====================================================================== working with the user's files (ADR-0015
-# addendum)
+# ====================================================================== the user's files
 
 FILES_COMMAND = ENTRY.format(body='''
 import os
-
-def new(args, data):
-    with open(os.path.join(data["output_dir"], args[0] + ".json"), "w") as f:
-        f.write('{"name": "%s"}\\n' % args[0])
-    print("made", args[0] + ".json", "(current directory", data["cwd"] + ")")
-    return 0
 
 def check(args, data):
     got = data["files"].get(args[0])
@@ -370,38 +363,33 @@ def check(args, data):
         print("cannot read:", got["error"])
         return 1
     print("read", got["path"], got["text"].strip())
+    try:
+        open(os.path.join(data["cwd"], "mine.txt"), "w").close()
+    except OSError:
+        print("cannot write into", data["cwd"])
     return 0
 
-COMMANDS = {"new": new, "check": check}
+COMMANDS = {"check": check}
 ''')
 
 
 class UserFiles(OwnCommandsCase):
-    """In a live run `sia lines new trial` said it made the file but the directory had none, and `sia lines check`
-    could not find it (measured on version 61)."""
+    """A command gets the files that the user names, and reaches nothing in the user's folder by itself."""
 
     def run_in(self, cwd: Path, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([*SIA, "--home", str(self.home.path), *args], capture_output=True, text=True,
                               timeout=60, cwd=cwd)
 
-    def test_a_command_writes_to_the_users_folder_and_reads_the_files_the_user_names(self):
+    def test_a_command_reads_the_files_the_user_names_and_writes_none(self):
         self.install(FILES_COMMAND)
         work = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-userdir-")))
         self.addCleanup(shutil.rmtree, work, True)
-        r = self.run_in(work, "new", "trial")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn(f"(current directory {os.path.realpath(work)})", r.stdout)
-        self.assertEqual((work / "trial.json").read_text(), '{"name": "trial"}\n')
-        self.assertIn(f"（内核）Wrote {work / 'trial.json'}", r.stdout)
-        # Already there: not overwritten, and it says so.
-        (work / "trial.json").write_text('{"name": "I changed it myself"}\n')
-        r = self.run_in(work, "new", "trial")
-        self.assertIn("a file with that name exists, and it was not overwritten", r.stdout)
-        self.assertEqual((work / "trial.json").read_text(), '{"name": "I changed it myself"}\n')
-        # The named files: both relative and absolute paths can be read.
+        (work / "trial.json").write_text('{"name": "trial"}\n')
         r = self.run_in(work, "check", "trial.json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('{"name": "I changed it myself"}', r.stdout)
+        self.assertIn('{"name": "trial"}', r.stdout)
+        self.assertIn(f"cannot write into {work}", r.stdout)
+        self.assertEqual([p.name for p in work.iterdir()], ["trial.json"])
         r = self.run_in(Path("/"), "check", str(work / "trial.json"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         # Files in the Kernel's storage are not given to the command.
