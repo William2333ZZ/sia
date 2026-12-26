@@ -91,6 +91,8 @@ def test_command(k, typed: str, folder: Path | None = None) -> list[str]:
     if found := SHELL.search(QUOTED.sub("", typed.strip())):
         sign = "a second line" if found[0] == "\n" else found[0]
         raise ValueError(f"No shell runs it, so {sign} would not work. Put the steps in a script and name the script.")
+    if words[0] == "cd":  # macOS has it as a program too
+        raise ValueError("cd by itself tests nothing. Put the steps in a script and name the script.")
     if re.match(r"\w+=", words[0]):
         raise ValueError(f"No shell runs it, so write it as: env {typed}")
     if not _check_ok(words):

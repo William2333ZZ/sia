@@ -132,6 +132,7 @@ class Registry(Case):
         """`cd web && npm test` would start /usr/bin/cd, which ends with 0 whatever changed."""
         self.home.setup({}, parallel=2)
         for typed, said in (("cd web && npm test", "so && would not work. Put the steps in a script"), ("cd web\nnpm test", "so a second line would"),
+                            ("cd web", "cd by itself tests nothing"),
                             ("npm test | tee log", "so | would not work"), ("npm test ~/x", "so ~ would not work"), ("sh -c 'exit 1", "No closing quotation"),
                             ("CI=1 npm test", "write it as: env CI=1 npm test"), ("nosuchprogram", "finds no program nosuchprogram"),
                             ("sh" + " x" * 20, "at most 20 words"), ("sh " + "x" * 501, "at most 20 words"), ("sh ''", "at most 20 words")):
