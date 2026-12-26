@@ -1104,9 +1104,9 @@ class PublicByThePersonsWord(PublicCase):
         (a,) = self.home.attempts()
         return a
 
-    def test_a_no_reaches_a_run_at_work_while_another_setting_is_wrong(self):
+    def test_a_no_reaches_a_run_at_work_while_other_settings_are_wrong(self):
         def no() -> None:
-            self.config(lambda raw: raw.update(parallel_attempts="3 at once"))
+            self.config(lambda raw: (raw.update(parallel_attempts="3 at once"), raw["projects"].update(other={"repo": "nonsense"})))
             self.assertIn("only while it is private again", self.say("no"))
         a = self.deliver(no)
         self.assertEqual((a["status"], a.get("stop_kind")), ("stopped", None), a["reason"])
@@ -1146,6 +1146,31 @@ class PublicByThePersonsWord(PublicCase):
         for wrong in (("front",), ("front", "maybe"), ("nobody", "yes")):
             with self.subTest(wrong):
                 self.assertEqual(self.home.sia("project", "public", *wrong).returncode, 2)
+
+    def test_a_no_is_taken_whatever_else_is_wrong_in_the_settings(self):
+        self.home.setup({}, parallel=2)
+        self.register()
+        self.make_public()
+        self.say("yes")
+        f = self.home.kernel / "config.json"
+        good = f.read_text()
+        for what, change in (("another project", lambda projects: projects.update(other={"repo": "nonsense"})),
+                             ("its check", lambda projects: projects["front"].update(check="npm test")),
+                             ("its repo", lambda projects: projects["front"].pop("repo")),
+                             ("the word itself", lambda projects: projects["front"].update(public=True))):
+            with self.subTest(what):
+                f.write_text(good)
+                self.config(lambda raw: change(raw["projects"]))
+                self.assertEqual(self.home.sia("project", "public", "front", "yes").returncode, 2)
+                self.assertIn("SIA writes in front's repository only while it is private again", self.say("no"))
+                self.assertNotIn("public", json.loads(f.read_text())["projects"]["front"])
+                self.assertEqual(self.writable(), (False, False))
+        for entries, said in (({}, "project front is not registered"), ([], "projects in the Kernel config must be written as")):
+            with self.subTest(said):
+                self.config(lambda raw: raw.update(projects=entries))
+                r = self.home.sia("project", "public", "front", "no")
+                self.assertEqual((r.returncode, r.stderr), (2, ""), r.stdout)
+                self.assertIn(said, r.stdout)
 
     def test_the_word_names_its_repo_and_the_settings_say_how_to_write_it(self):
         self.home.setup({}, parallel=2)

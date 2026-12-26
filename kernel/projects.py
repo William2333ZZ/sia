@@ -119,8 +119,14 @@ def registered(k) -> dict[str, project_tree.Project]:
 
 def _may_be_read(raw: dict, p: project_tree.Project) -> bool:
     """Whether this config, right or wrong in its other parts, says so of the project p and its repository."""
+    return everyone_reads(_entry(raw, p.name), p.repo)
+
+
+def _entry(raw: dict, name: str) -> dict | None:
+    """What a config, right or wrong in its other parts, has at this project."""
     entries = raw.get("projects")
-    return everyone_reads(entries.get(p.name) if isinstance(entries, dict) else None, p.repo)
+    entry = entries.get(name) if isinstance(entries, dict) else None
+    return entry if isinstance(entry, dict) else None
 
 
 def everyone_reads(entry, repo: str) -> bool:
@@ -284,21 +290,22 @@ NOBODY_READS = "this SIA has no GitHub, so nobody else reads what it writes in a
 
 def set_public(k, name: str, public: bool) -> tuple[bool, str]:
     """The decision maker's `sia project public <name> yes|no`: whether everyone may read what SIA writes in this project's
-    repository (desks.may_write)."""
+    repository (desks.may_write). A no is taken whatever else is wrong in the config, as long as this project's entry is there."""
     try:
         with k.config.rewrite() as raw:
-            _registered_in(raw, name)
-            if (raw.get("github") or {}).get("kind") == "local":
+            entry = _entry(raw, name)
+            if public or entry is None:
+                _registered_in(raw, name)
+            if public and (raw.get("github") or {}).get("kind") == "local":
                 raise config.Unchanged(NOBODY_READS)
-            entry = raw["projects"][name]
-            repo, was = entry["repo"], entry.pop("public", None)
+            repo, was = entry.get("repo"), entry.pop("public", None)
             if public:
                 entry["public"] = repo
     except config.Unchanged as e:
         return False, f"Nothing changed: {e}."
     k.record.event("project_public_set", None, project=name, repo=repo, public=public)
     if not public:
-        return True, (f"SIA writes in {repo} only while it is private" + (" again. What it wrote there already stays." if was else ", as before."))
+        return True, (f"SIA writes in {name}'s repository only while it is private" + (" again. What it wrote there already stays." if was else ", as before."))
     return True, "\n".join([f"Everyone may read what SIA writes in {repo}: {WHAT_IT_WRITES}. To take that back: `sia project public {name} no`.",
                             *([why] if (why := stands_still(k)) else [])])
 
