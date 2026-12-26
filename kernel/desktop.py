@@ -75,10 +75,15 @@ def opens() -> Path | None:
     return _opens(_place())
 
 
+def here() -> bool:
+    """Whether the person sits at this computer. Over ssh a click would open the page where they are not."""
+    return not os.environ.get("SSH_CONNECTION")
+
+
 def hint(home: Path) -> str:
     """One line for a person who opens the page in a terminal and could click instead, else ""."""
     with contextlib.suppress(console.Refused):
-        if os.isatty(1) and not console.thrown_away(home) and opens() != home:
+        if os.isatty(1) and here() and not console.thrown_away(home) and opens() != home:
             return f"To open this page with a click from now on: {doctor.sia(home, 'open', '--app')}"
     return ""
 

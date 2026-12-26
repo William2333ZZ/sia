@@ -695,9 +695,11 @@ class AtATerminal(Case):
         first.wait(60)
         code, out = self.sia("open")
         self.assertRegex(out, rf"{hint}.* open --app\nSIA console: http")
+        over_ssh = self.sia("open", SSH_CONNECTION="10.0.0.2 50000 10.0.0.1 22")[1]
         self.app()
         self.assertNotIn(hint, self.sia("open")[1])
         self.assertNotIn(link, out)
+        self.assertNotIn(hint, over_ssh, "the click would open it where they do not sit")
         demo = self.person / "tmp" / "sia-demo-1" / "sia-home"
         doctor.make_home(demo, 5, 60, None)
         self.assertNotIn(hint, self.sia("--home", str(demo), "open")[1], "this one is thrown away")

@@ -265,7 +265,7 @@ def _already_up(held) -> tuple[str, str] | None:
 def _make_way(held) -> str | None:
     """The link of the page that has the lock of this file, once it answers; None once the lock is ours. A click has nobody
     who could end what is in its way, so it does: a page that another SIA's click started, at once, and all else that has
-    the lock when it has had the time that its step takes. No page keeps anything that would be lost."""
+    the lock when it has had the time that its step takes. What that costs is in ADR-0044."""
     while (text := _take(held)) is not None:
         found = FOUND.fullmatch(text)
         process, link = found.groups() if found else (None, None)
