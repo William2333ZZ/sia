@@ -4738,12 +4738,12 @@
  "wrapup/gave_up/done": {
   "kind": "done",
   "ok": false,
-  "summary": "Review did not pass the change."
+  "summary": "把关方审查没有通过（或动手方放弃），这一项按失败收尾。"
  },
  "wrapup/gave_up/empty": {
   "kind": "done",
   "ok": false,
-  "summary": "Review did not pass the change."
+  "summary": "把关方审查没有通过（或动手方放弃），这一项按失败收尾。"
  },
  "wrapup/gave_up/enter": {
   "continue": true,
@@ -4863,12 +4863,12 @@
  "wrapup/limit/done": {
   "kind": "done",
   "ok": false,
-  "summary": "Review did not pass the change."
+  "summary": "把关方审查没有通过（或动手方放弃），这一项按失败收尾。"
  },
  "wrapup/limit/empty": {
   "kind": "done",
   "ok": false,
-  "summary": "Review did not pass the change."
+  "summary": "把关方审查没有通过（或动手方放弃），这一项按失败收尾。"
  },
  "wrapup/limit/enter": {
   "continue": true,
@@ -4982,7 +4982,7 @@
  "wrapup/ok+fu/after_followup/ok=False/done": {
   "kind": "done",
   "ok": true,
-  "summary": "Review passed the change."
+  "summary": "把关方审查通过，动手方已收尾。"
  },
  "wrapup/ok+fu/after_followup/ok=False/file_issue": {
   "body": "正文",
@@ -4994,7 +4994,7 @@
  "wrapup/ok+fu/after_followup/ok=True/done": {
   "kind": "done",
   "ok": true,
-  "summary": "Review passed the change."
+  "summary": "把关方审查通过，动手方已收尾。"
  },
  "wrapup/ok+fu/after_followup/ok=True/file_issue": {
   "body": "正文",
@@ -5139,12 +5139,12 @@
  "wrapup/ok/done": {
   "kind": "done",
   "ok": true,
-  "summary": "Review passed the change."
+  "summary": "把关方审查通过，动手方已收尾。"
  },
  "wrapup/ok/empty": {
   "kind": "done",
   "ok": true,
-  "summary": "Review passed the change."
+  "summary": "把关方审查通过，动手方已收尾。"
  },
  "wrapup/ok/enter": {
   "continue": true,
