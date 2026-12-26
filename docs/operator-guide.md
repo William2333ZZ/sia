@@ -387,8 +387,9 @@ you stopped it.
 ## Config
 
 `$SIA_HOME/kernel/config.json` is one JSON object. While `sia serve` runs it rereads the file; if the new file
-is wrong it keeps the old one and records `config_reload_failed`. The exact rules are in `kernel/limits.py` and
-the modules it names.
+is wrong it keeps the old one and records `config_reload_failed`. A file that is right can still leave SIA unable to
+start a Run, for example when it allows a public repository while agents can read the keychain. `sia status` then says
+why, and SIA goes on by itself once that is put right. The exact rules are in `kernel/limits.py` and the modules it names.
 
 | Key | Default | What it sets |
 |---|---|---|

@@ -543,8 +543,8 @@ class Kernel:
 
     def status(self) -> tuple[int, str]:
         code, text = self._status()
-        why = self.config.why_unread()  # the dispatcher cannot read the config: said first, not in the middle of other status (#802)
-        return code, (f"{self.config.UNREAD}. Reason: {why}\n\n" if why else "") + text + f"\n\n{kernels.about()}"
+        head, why = self.config.why_unread()  # the dispatcher does not take in the config: said first, not in the middle of other status (#802)
+        return code, (f"{head}. Reason: {why}\n\n" if why else "") + text + f"\n\n{kernels.about()}"
 
     def _status(self) -> tuple[int, str]:
         self.runs.recover()

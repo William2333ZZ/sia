@@ -10,8 +10,9 @@ another Kernel handle (the command line is another process). No instance, no net
 import json
 import os
 import unittest
+from unittest import mock
 
-from kernel import kernel_flow, kernels, parallel
+from kernel import kernel_flow, kernel_gate, kernels, limits, parallel, status, survivors
 from kernel.supervisor import Kernel
 from tests.added import test_switch_before_config
 
@@ -67,7 +68,7 @@ class StatusSaysSo(Case):
         self.assertNotIn(SAYS, self.status())
 
 
-class OncePerReason(Case):
+class Guarded(Case):
     def setUp(self) -> None:
         super().setUp()
         (self.home / "kernel" / "guard").mkdir()  # the guard is installed: its folder is there
@@ -75,6 +76,8 @@ class OncePerReason(Case):
     def count(self) -> tuple:
         return len(self.events("config_reload_failed")), len(self.alerts()), len(self.dm.said)
 
+
+class OncePerReason(Guarded):
     def test_three_rounds_of_one_reason_are_one_event_and_one_alert_and_another_reason_one_more(self):
         first = self.break_it(parallel_attempts=0)
         self.assertEqual(self.count(), (1, 1, 1))
@@ -109,6 +112,52 @@ class OncePerReason(Case):
         self.assertIn(second, self.dm.said[2])
         self.assertEqual(len(self.alerts()), 3)
         self.assertEqual(self.events("kernel_line_catch_up_failed"), [])
+
+
+class ReadsWellAndNoRunMayStart(Guarded):
+    """Nothing is wrong with the file, and SIA may start no Run with it all the same. It says that, and goes on once it is over."""
+
+    NO_RUN = "SIA starts no Run now"
+
+    def refused(self, said: dict, *why: str) -> None:
+        reason = self.break_it(**said)
+        head = self.status().split("\n\n")[0]
+        for text in (head, self.alerts()[-1].partition("\n\n")[2], self.dm.said[-1]):
+            self.assertTrue(text.startswith(self.NO_RUN), text)
+            self.assertIn(limits.refusal_reason(limits.ConfigError(reason)).strip(), text)
+            for words in why:
+                self.assertIn(words, text)
+            self.assertNotIn("cannot be read", text)
+        self.assertEqual(self.count(), (1, 1, 1), "once, though each round looks again")
+
+    def screen(self, serving: bool = True) -> str:
+        with mock.patch.object(Kernel, "run_lock_held", return_value=serving):
+            return status.screen(Kernel(self.home), 200)
+
+    def beside_the_keychain(self, said: dict, why: str) -> None:
+        self.k.record.event("github_unavailable", None)  # `sia status` then goes by what the dispatcher found
+        with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True) as keychain:
+            self.refused({**said, "parallel_attempts": 3}, why, "claude-login")
+            self.assertRegex(self.screen(), rf"sia doctor +{self.NO_RUN}: the Kernel config says")
+            self.assertNotIn("edit config.json", self.screen() + self.screen(serving=False))
+            (kernel_gate.state_dir(self.k) / "alerts-seen").unlink()
+            kernel_flow.catch_up(self.k, self.dm)
+            self.assertTrue(self.dm.said[1].startswith(kernel_flow.DISPATCHER_SAYS), "not as the guard's")
+            keychain.return_value = False  # the login is stored, and the file stays as it is
+            self.rounds(1)
+            self.assertNotIn(self.NO_RUN, self.status() + self.screen())
+            self.assertEqual((self.pool.cfg.parallel_attempts, self.pool.conf.why_not()), (3, ""))
+
+    def test_a_project_that_everyone_may_read_beside_the_keychain(self):
+        front = {"repo": "own/front", "branch": "main", "check": ["true"], "public": "own/front"}
+        self.beside_the_keychain({"projects": {"front": front}}, "for the project front")
+
+    def test_a_public_queue_beside_the_keychain(self):
+        self.beside_the_keychain({"github": {"kind": "fake", "public": True}}, "github.public: true")
+
+    def test_a_home_where_nothing_can_be_cleared_up(self):
+        with mock.patch.object(survivors, "blind", return_value="SIA did not start: its home is in the wrong place"):
+            self.refused({"parallel_attempts": 3}, "Reason: its home is in the wrong place")
 
 
 class NoGuardInstalled(Case):

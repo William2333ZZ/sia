@@ -367,13 +367,17 @@ def _not_running(home: _Home) -> Iterator[Row]:
     except limits.ConfigError as e:
         yield Row(FIX_CONFIG, limits.refusal_reason(e))
         return
-    if unread := k.config.why_unread():
-        yield Row(FIX_CONFIG, f"{k.config.UNREAD}. {unread}")
+    head, why = k.config.why_unread()
+    if head == k.config.NO_RUN and home.running:  # else the look below says it, or that it is over
+        yield Row("sia doctor", f"{head}: {why}")
+        return
+    if head == k.config.UNREAD:
+        yield Row(FIX_CONFIG, f"{head}. {why}")
     try:
         if not away and not any(map(runs.in_work, home.attempts)):  # it may ask GitHub
             k.config.startable(k)
     except limits.ConfigError as e:
-        yield Row("sia doctor", limits.refusal_reason(e))
+        yield Row("sia doctor", f"{k.config.NO_RUN}: {limits.refusal_reason(e)}")
         return
     if not home.running:
         yield Row("sia serve", f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")

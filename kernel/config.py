@@ -31,6 +31,10 @@ class Unchanged(Exception):
     """Raised inside `Config.rewrite()` to leave the Kernel config as it was; the message says why, in plain words."""
 
 
+class NoRunMayStart(limits.ConfigError):
+    """The config reads well, and still no Run may start now: what has to change is not in the file, or not only there."""
+
+
 def check(f: Path) -> tuple[limits.KernelConfig, agents.Adapter]:
     """Read a Kernel config and check that it is written right; raise ConfigError if not."""
     cfg = limits.load(f)
@@ -55,6 +59,7 @@ def reads_keychain(kernel_dir: Path) -> bool:
 
 class Config:
     UNREAD = "The Kernel config cannot be read; dispatch stays on the old config"  # the alert and the head of `sia status` say the same
+    NO_RUN = "SIA starts no Run now"  # they say this of a config that reads well (NoRunMayStart)
 
     def __init__(self, kernel_dir: Path) -> None:
         self.real = kernel_dir / "config.json"
@@ -129,9 +134,9 @@ class Config:
     def startable(self, k) -> tuple[limits.KernelConfig, agents.Adapter]:
         cfg, team = check(self.file)
         if why := survivors.blind(k.home):
-            raise limits.ConfigError(why)
+            raise NoRunMayStart(why)
         if why := k.keychain_exposed:  # the owner's whole GitHub login in reach of a public repo (ADR-0036)
-            raise limits.ConfigError(why)
+            raise NoRunMayStart(why)
         agents.use_models(agents.checked_models(self.raw().get("models")))
         launcher.use_program_env(launcher.checked_program_env(self.raw().get("program_env")))
         launcher.use_tools(launcher.checked_tools(self.raw().get("tools")))  # before unready, which asks where they are
@@ -177,20 +182,23 @@ class Config:
     def drop_last_good(self) -> None:
         self.last_good.unlink(missing_ok=True)
 
-    def note_unread(self, reason: str) -> None:
+    def note_unread(self, head: str, reason: str) -> None:
+        """head: UNREAD or NO_RUN."""
         self.unread.parent.mkdir(parents=True, exist_ok=True)
-        filelock.replace_text(self.unread, json.dumps({"reason": reason}, ensure_ascii=False))
+        filelock.replace_text(self.unread, json.dumps({"head": head, "reason": reason}, ensure_ascii=False))
 
     def note_read(self) -> None:
         self.unread.unlink(missing_ok=True)
 
-    def why_unread(self) -> str:
-        """Why the dispatcher cannot read the real config now. Empty if it can, or if no dispatcher has recorded one."""
+    def why_unread(self) -> tuple[str, str]:
+        """Why the dispatcher does not take in the real config now, as (UNREAD or NO_RUN, the reason). Both empty if it does, or
+        if no dispatcher has recorded one."""
         try:
             data = json.loads(self.unread.read_text())
         except (OSError, ValueError):
-            return ""
-        return str(data.get("reason") or "") if isinstance(data, dict) else ""
+            return "", ""
+        why = str(data.get("reason") or "") if isinstance(data, dict) else ""
+        return (str(data.get("head") or self.UNREAD), why) if why else ("", "")
 
     @contextlib.contextmanager
     def rewrite(self):
