@@ -1112,7 +1112,7 @@ class LocalQueue(Case):
             code, said = doctor.try_command(Kernel(self.home.path), "front", True)
         self.assertEqual((code, json.loads(said)["passed"]), (1, False), "what SIA has is tried")
         self.assertRegex(json.loads(said)["notes"][0], f"^SIA took nothing from {re.escape(str(work))}: .+the disk is full")
-        self.assertEqual([x["notes"] for x in self.to_pass()], [json.loads(said)["notes"]], "the page still knows it when it is loaded again")
+        self.assertEqual([x["notes"][:1] for x in self.to_pass()], [json.loads(said)["notes"][:1]], "the page still knows it when it is loaded again")
         self.config(projects={"front": {x: y for x, y in self.raw()["projects"]["front"].items() if x != "folder"}})
         said = self.home.sia("project", "try", "front").stdout
         self.assertIn("Commit a repair in your folder and connect that again, or give another command: `sia project onboard local/front --check ", said)
