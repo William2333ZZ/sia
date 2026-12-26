@@ -33,7 +33,7 @@ PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
 PASS = 'The reviewer passed the change. Write {"done": "<one paragraph>"}.'
 FIX_REPRO = '\nThis is a bug fix: put "repro" (check, before, after) in the handoff again.'
 SHOWN = "The builder's repro: "
-RERUN = ". Rerun the check on 基线 and on HEAD."
+RERUN = ". Rerun the check on start and on HEAD."
 REPRO_LINE = SHOWN + json.dumps(REPRO, ensure_ascii=False) + RERUN
 
 

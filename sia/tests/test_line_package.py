@@ -16,7 +16,7 @@ CR = "/mattpocock-skills:code-review"
 # #897: what SIA says before the Line's role prompt, written out in full so a changed word fails.
 BUILDER_PREAMBLE = (
     'You are working on project "demo" (o/demo, branch main). '
-    'The repo in your current folder is a copy of it (git; the start commit is "基线").\n'
+    'The repo in your current folder is a copy of it (git; the start commit is "start").\n'
     "Check command: true\n"
     "The change must pass it. Do not weaken the scripts or settings it runs to get a pass.\n"
     "Do not change files under .github/; such a change is handed back.\n"
@@ -293,7 +293,7 @@ class Prompts(Base):
                 self.assertNotIn(old, p)
         for text in (BUILDER_PREAMBLE, REVIEWER_PREAMBLE):
             self.assertLess(len(text.encode("utf-8")), 600)
-            self.assertTrue(text.replace("基线", "").isascii())
+            self.assertTrue(text.isascii())
 
     def test_review_prompt_shape(self):
         out = self.decide(ANALYZED, TRANSPILED, kern())

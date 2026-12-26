@@ -323,8 +323,8 @@ class Review(unittest.TestCase):
         for h in (fails, gave_up):
             for item in (KL, None):
                 prompt = decide(*h, item=item)["next"]["prompt"]
-                self.assertIn('This change was not adopted: the running version is still "基线".', prompt)
-                self.assertIn("Reproduce on 基线 before you file anything.", prompt)
+                self.assertIn('This change was not adopted: the running version is still "start".', prompt)
+                self.assertIn("Reproduce on start before you file anything.", prompt)
 
     def test_passing_wrapup_has_no_not_adopted_note(self):
         h = [call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "做完了"})]

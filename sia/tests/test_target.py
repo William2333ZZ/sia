@@ -86,7 +86,7 @@ class ProjectPrompts(unittest.TestCase):
         self.assertIn("there is no start commit", impl)
         impl, _ = prompts(PROJECT)
         self.assertNotIn(skeleton, impl)
-        self.assertIn('the start commit is "基线"', impl)
+        self.assertIn('the start commit is "start"', impl)
 
     def test_implementer_rules(self):
         impl, _ = prompts(PROJECT)
