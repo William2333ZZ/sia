@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from sia import definition, domain, lines, station as stationlib
+from sia import definition, lines, station as stationlib
 
 def _library():
     try:
@@ -40,23 +40,6 @@ def _node_label(obj, nid) -> str:
                                               lambda n: [d for d in lines._strs(by_id[n["id"]], "needs") if d in by_id])
     return _label(ordered + left, nid, by_id[nid])
 
-def _registry_notice(p: Path, definitions_dir: Path | None = None, domains=None) -> list:
-    """放在 sia/definitions/ 里的 Line 没在某个 sia/domains/*.json 登记：只是 sia lines 按领域看不到它，
-    定义本身没问题（--definition 照样能跑），所以只是提示，不算问题。返回提示文字列表。
-    definitions_dir、domains（Domain 列表）可传入，测试用临时目录。"""
-    ddir = domain.DEFINITIONS_DIR if definitions_dir is None else definitions_dir
-    try:
-        if p.resolve().parent != Path(ddir).resolve() or p.name.endswith(".roles.json"):
-            return []
-        doms = domain.all_domains().values() if domains is None else domains
-        registered = {q.name for d in doms for q in d.lines().values() if q is not None}
-    except domain.DomainError as e:
-        return [f"没法确认领域登记：领域文件读不了（{e}）。先改好 sia/domains/ 里的领域文件。"]
-    if p.name in registered:
-        return []
-    return [f"{p.name} 还没有在任何领域里登记，所以 sia lines 按领域看不到它（用 --definition 照样能跑，定义本身没问题）。"
-            f"想让它出现在 sia lines 里：在 sia/domains/<领域>.json 的 lines 里加上 \"{p.stem}\": \"{p.name}\"。"]
-
 def _parse_problem(obj, e: definition.DefinitionError) -> tuple:
     """parse 的拒绝：带了位置和改法的照着报，没带的原话当一条报。"""
     fix = e.fix or "照这句话改；还不清楚就看 docs/line-designer.md"
@@ -67,7 +50,7 @@ def _parse_problem(obj, e: definition.DefinitionError) -> tuple:
     return ("整份定义", str(e), fix)
 
 CHECK_USAGE = "用法：sia lines check <定义文件>（直接写出这个文件的路径，文件要真的存在；内核会把它读好交给命令）"
-NOT_CHECKED = "提示：同目录的 .roles.json 角色文件和领域登记这两样在这里读不到，没有检查；定义本身的问题已经查过。"
+NOT_CHECKED = "提示：同目录的 .roles.json 角色文件在这里读不到，没有检查；定义本身的问题已经查过。"
 
 def check_named(word: str, data) -> tuple:
     """真实入口下的 check：内容只认内核放在 data.files[用户敲的那个词] 里的；不按路径自己读文件。"""
@@ -92,7 +75,7 @@ def check(path: str):
     return _check(p, text, side=True)
 
 def _check(p: Path, text: str, side: bool):
-    """side：能不能读文件系统旁路（同目录角色文件、领域登记）；不能时不查并如实说。"""
+    """side：能不能读文件系统旁路（同目录角色文件）；不能时不查并如实说。"""
     lib, lib_problem = _library()
     if lib_problem:
         return f"⚠ {lib_problem}，没法检查。", 1
@@ -122,9 +105,6 @@ def _check(p: Path, text: str, side: bool):
         return "\n".join(out), 1
     line = lines._load_file(p, lib, text=text, with_roles=side)
     out = f"{p.name} 能用。下面是它的样子（和 sia lines 讲现有 Line 的写法一样）：\n\n{lines.render_line(line, lib)}"
-    notes = _registry_notice(p) if side else []
-    if notes:
-        out += "\n\n提示（不影响能用）：\n" + "\n".join(f"- {n}" for n in notes)
     if not side:
         out += "\n\n" + NOT_CHECKED
     return out, 0

@@ -46,24 +46,16 @@ class CheckGood(unittest.TestCase):
         for s in ("第 1 站：implement", "第 2 站：review", "第 3 站：check", "最多退 2 次"):
             self.assertIn(s, text)
 
-    def test_existing_lines(self):
+    def test_every_shipped_line_definition_passes_check(self):
+        from sia import definition, workflow
+        definition.check_executable(workflow.DEFAULT_DEFINITION)
         d = TOP / "sia" / "definitions"
-        files = sorted(p for p in d.glob("*.json") if not p.name.endswith(".roles.json"))
-        self.assertTrue(files)
-        for p in files:  # SIA 自带的每一条 Line 定义都必须通过 check（逐个跑）
+        for p in sorted(d.glob("*.json")):
+            if p.name.endswith(".roles.json"):
+                continue
             text, code = linedesign.check(str(p))
             with self.subTest(p.name):
                 self.assertEqual(code, 0, text)
-
-    def test_every_line_in_every_domain_passes_check(self):
-        from sia import domain
-        for dname, dom in domain.all_domains().items():
-            for key, p in dom.lines().items():
-                if p is None:
-                    continue
-                text, code = linedesign.check(str(p))
-                with self.subTest(f"{dname}/{key}"):
-                    self.assertEqual(code, 0, text)
 
 
 class CheckBad(unittest.TestCase):
@@ -497,34 +489,6 @@ class TopLevelKeyTypo(unittest.TestCase):
         text, _ = run_check(node(variant(), 1, id="work"))
         self.assertIn("第 1 站（work", text)
         self.assertNotIn("节点 work：", text)
-
-    def test_unregistered_line_in_definitions_dir_is_only_a_notice(self):
-        from sia import domain
-        with tempfile.TemporaryDirectory() as t:
-            p = Path(t) / "zz-unregistered-test.json"
-            p.write_text(json.dumps(GOOD), encoding="utf-8")
-            notes = linedesign._registry_notice(p, Path(t), [])
-            self.assertEqual(len(notes), 1)
-            self.assertIn("还没有在任何领域里登记", notes[0])
-            self.assertIn("sia/domains/", notes[0])
-            reg = domain.Domain("d", {"z": p})
-            self.assertEqual(linedesign._registry_notice(p, Path(t), [reg]), [])
-            self.assertEqual(linedesign._registry_notice(p, Path(t) / "other", []), [])
-        text, code = linedesign.check(str(domain.DEFINITIONS_DIR / "product-delivery.json"))
-        self.assertNotIn("登记", text)
-
-    def test_unregistered_notice_keeps_exit_zero_and_shape(self):
-        from unittest import mock
-        with tempfile.TemporaryDirectory() as t:
-            p = Path(t) / "x.json"
-            p.write_text(json.dumps(GOOD), encoding="utf-8")
-            with mock.patch.object(linedesign.domain, "DEFINITIONS_DIR", Path(t)), \
-                 mock.patch.object(linedesign.domain, "all_domains", return_value={}):
-                text, code = linedesign.check(str(p))
-        self.assertEqual(code, 0, text)
-        self.assertIn("能用", text)
-        self.assertNotIn("现在不能用", text)
-        self.assertIn("还没有在任何领域里登记", text)
 
     def test_roles_label_only_names_stations_with_the_problem(self):
         d = variant()

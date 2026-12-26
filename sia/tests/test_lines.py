@@ -1,4 +1,4 @@
-"""`sia lines` 的检查（工作项 #174）：三条现有 Line 的关键内容、坏定义的两种情况、只读。"""
+"""`sia lines` 的检查（工作项 #174）：默认 Line 的关键内容、坏定义的两种情况、只读。"""
 
 import json
 import tempfile
@@ -20,12 +20,13 @@ class ThroughEntry(unittest.TestCase):
     def test_list_shows_lines_and_stations(self):
         r = run_entry("lines")
         self.assertEqual(r.returncode, 0, r.stderr)
-        for key in ("default", "product-delivery", "experiment-analysis"):
-            self.assertIn(key, r.stdout)
+        self.assertIn("现在有 1 条 Line", r.stdout)
+        self.assertIn("\ndefault（", r.stdout)
+        self.assertNotIn("领域", r.stdout)
         self.assertIn("没有 Agent，只跑程序", r.stdout)
-        # review 被好几条 Line 用：要求这几条在内（含 hardware-review），不写死全集（以后加 Line 不用改这条测试）
-        used = [ln for ln in r.stdout.splitlines() if '被这些 Line 用到：' in ln]
-        self.assertTrue(any(all(k in ln for k in ('default', 'hardware-review', 'intake-order', 'product-delivery')) for ln in used), used)
+        for station in ("implement", "review", "check", "install", "intake", "requirement-clarify",
+                        "solution-design", "delivery-summary"):
+            self.assertIn(f"\n{station}\n", r.stdout)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
 
     def test_default_line(self):
@@ -36,19 +37,6 @@ class ThroughEntry(unittest.TestCase):
         self.assertIn("可请求的技能：grill-with-docs", r.stdout)
         from sia import workflow
         self.assertIn(f"退回“implement”（交回动手方修复），最多退 {workflow.MAX_RETURNS} 次", r.stdout)
-
-    def test_product_delivery_line(self):
-        r = run_entry("lines", "product-delivery")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(order(r.stdout, "requirement-clarify", "solution-design", "review", "delivery-summary"))
-        self.assertIn("退回“solution-design”，最多退 2 次", r.stdout)
-
-    def test_experiment_analysis_line(self):
-        r = run_entry("lines", "experiment-analysis")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(order(r.stdout, "design", "analyze"))
-        self.assertIn("角色 设计员", r.stdout)
-        self.assertIn("一共 2 站", r.stdout)
 
     def test_unknown_name(self):
         r = run_entry("lines", "不存在")

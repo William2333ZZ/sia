@@ -1,14 +1,22 @@
-"""审查判定和退回由定义驱动（#155）：谁是审查站、退回到哪、最多退几次都读自定义，不按角色名或节点名认。
-示例 Line 是 product-delivery；另有一条自拟的 Line 让评审和后续站用同一个角色（上次漏掉的相接情形）。"""
+"""审查判定和退回由定义驱动（#155）：谁是审查站、退回到哪、最多退几次都读定义，不按角色名或节点名认。
+另有一条自拟的 Line 让评审和后续站用同一个角色（上次漏掉的相接情形）。"""
 
 import unittest
-from pathlib import Path
 
 from sia import definition, workflow
 
-DEFS = Path(__file__).resolve().parents[1] / "definitions"
-PD = definition.load(str(DEFS / "product-delivery.json"))
 CLARIFY, DESIGN, REVIEW, DELIVER = "需求定型", "方案设计", "独立评审", "交付汇总"
+
+PD_OBJ = {"name": "方案评审", "nodes": [
+    {"id": "clarify", "kind": "agent", "station": "requirement-clarify", "role": CLARIFY,
+     "produces": ["requirement"], "brief": "定需求。"},
+    {"id": "design", "kind": "agent", "station": "solution-design", "role": DESIGN, "needs": ["clarify"],
+     "produces": ["design"], "brief": "写方案。"},
+    {"id": "review", "kind": "agent", "station": "review", "role": REVIEW, "needs": ["design"],
+     "produces": ["review"], "reject_to": "design", "max_reworks": 2, "brief": "审查。"},
+    {"id": "deliver", "kind": "agent", "station": "delivery-summary", "role": DELIVER, "needs": ["review"],
+     "produces": ["delivery"], "brief": "汇总。"}]}
+PD = definition.parse(PD_OBJ)
 
 
 def entry(role, step, result=None, ok=True):
