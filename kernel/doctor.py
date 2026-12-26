@@ -210,6 +210,9 @@ def _home(k, raw: dict | None, installed: bool) -> list[Check]:
         else:
             config.check(k.config.real)
             launcher.use_network(k.config.network(required=True))
+    except limits.NoRunMayStart as e:
+        why, _, fix = limits.refusal_reason(e).partition("\n")
+        return [*out, Check(False, f"{k.config.NO_RUN}: {why}", fix)]
     except limits.ConfigError as e:
         return [*out, Check(False, "the Kernel config: " + " ".join(str(e).split()),
                             f"Edit {k.config.real} as it says.")]

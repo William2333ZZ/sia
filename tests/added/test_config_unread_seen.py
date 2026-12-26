@@ -7,12 +7,13 @@ fixed, the same reason records only one config_reload_failed and alerts only onc
 The dispatcher here is a Pool built directly and told to reread round after round; `sia status` is answered by
 another Kernel handle (the command line is another process). No instance, no network, no login.
 """
+import dataclasses
 import json
 import os
 import unittest
 from unittest import mock
 
-from kernel import kernel_flow, kernel_gate, kernels, limits, parallel, status, survivors
+from kernel import agents, kernel_flow, kernel_gate, kernels, launcher, limits, parallel, status, survivors
 from kernel.supervisor import Kernel
 from tests.added import test_switch_before_config
 
@@ -130,6 +131,12 @@ class ReadsWellAndNoRunMayStart(Guarded):
             self.assertNotIn("cannot be read", text)
         self.assertEqual(self.count(), (1, 1, 1), "once, though each round looks again")
 
+    def goes_on(self, **settings) -> None:
+        """What was in the way is put right, and SIA starts Runs again by itself, with the settings that the file has by then."""
+        self.rounds(1)
+        self.assertNotIn(self.NO_RUN, self.status() + self.screen())
+        self.assertEqual(({x: getattr(self.pool.cfg, x) for x in settings}, self.pool.conf.why_not()), (settings, ""))
+
     def screen(self, serving: bool = True) -> str:
         with mock.patch.object(Kernel, "run_lock_held", return_value=serving):
             return status.screen(Kernel(self.home), 200)
@@ -144,9 +151,7 @@ class ReadsWellAndNoRunMayStart(Guarded):
             kernel_flow.catch_up(self.k, self.dm)
             self.assertTrue(self.dm.said[1].startswith(kernel_flow.DISPATCHER_SAYS), "not as the guard's")
             keychain.return_value = False  # the login is stored, and the file stays as it is
-            self.rounds(1)
-            self.assertNotIn(self.NO_RUN, self.status() + self.screen())
-            self.assertEqual((self.pool.cfg.parallel_attempts, self.pool.conf.why_not()), (3, ""))
+            self.goes_on(parallel_attempts=3)
 
     def test_a_project_that_everyone_may_read_beside_the_keychain(self):
         front = {"repo": "own/front", "branch": "main", "check": ["true"], "public": "own/front"}
@@ -158,6 +163,47 @@ class ReadsWellAndNoRunMayStart(Guarded):
     def test_a_home_where_nothing_can_be_cleared_up(self):
         with mock.patch.object(survivors, "blind", return_value="SIA did not start: its home is in the wrong place"):
             self.refused({"parallel_attempts": 3}, "Reason: its home is in the wrong place")
+
+    def unready(self):
+        return mock.patch.object(agents.FakeAdapter, "unready", return_value=agents.Unready("Its key is not stored", "Store it"))
+
+    def test_a_program_that_is_not_set_up(self):
+        self.k.record.event("github_unavailable", None)  # `sia status` then goes by what the dispatcher found
+        with self.unready():
+            self.refused({"parallel_attempts": 3}, "Its key is not stored. Store it")
+            self.assertRegex(self.screen(), rf"sia doctor +{self.NO_RUN}: Its key is not stored\. Store it")
+            self.assertNotIn("edit config.json", self.screen())
+        self.goes_on(parallel_attempts=3)
+
+    def test_a_program_that_is_not_set_up_once_the_login_is_stored(self):
+        self.k.record.event("github_unavailable", None)
+        with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True) as keychain:
+            with self.unready():
+                self.refused({"github": {"kind": "fake", "public": True}, "parallel_attempts": 3}, "claude-login")
+                keychain.return_value = False
+                self.rounds(2)
+                self.assertIn(f"{self.NO_RUN}. Reason: Its key is not stored", self.status())
+                self.assertEqual(self.count(), (2, 2, 2))
+            self.goes_on(parallel_attempts=3)
+
+    # A program that is no stand-in for tests: any file does, as nothing here starts it.
+    CLAUDE = {"agent": {"adapter": "claude-code"}, "tools": {"claude-code": "/usr/bin/true"}, "network": {"proxy": None}}
+
+    def test_a_changed_copy_of_the_skills(self):
+        other = dataclasses.replace(launcher.PLUGINS["pstack"], sha256="0" * 64)
+        with mock.patch.dict(launcher.PLUGINS, pstack=other):
+            self.refused({**self.CLAUDE, "parallel_attempts": 3}, "the skill copy the Kernel holds (pstack", "restore the copy")
+        self.goes_on(parallel_attempts=3)
+
+    def test_what_linux_lacks(self):
+        with mock.patch.multiple(launcher, SYSTEM="linux", _sandbox_started=set(), sandbox_problem=lambda: "bwrap is not there"):
+            self.refused({"parallel_attempts": 3}, "it runs AI only in the sandbox, and bwrap is not there")
+        self.goes_on(parallel_attempts=3)
+
+    def test_a_program_that_linux_does_not_run_yet(self):
+        with mock.patch.multiple(launcher, SYSTEM="linux", _sandbox_started={launcher.BWRAP}):
+            self.refused({**self.CLAUDE, "parallel_attempts": 3}, "Claude Code on Linux is experimental", '"linux"')
+        self.goes_on(parallel_attempts=3)
 
 
 class NoGuardInstalled(Case):

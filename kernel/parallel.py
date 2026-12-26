@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kernel import (agents, config, decision, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
+from kernel import (agents, decision, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
                     login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text, brief
 
@@ -616,7 +616,7 @@ class InUse:
 
     def __init__(self, k, cfg) -> None:
         self.k, self.bad = k, ""  # bad: what is wrong with the real one now, or why no Run may start with it (outside)
-        self.outside = False  # config.NoRunMayStart: it can go away while the file stays as it is, so each round looks again
+        self.outside = False  # limits.NoRunMayStart: it can go away while the file stays as it is, so each round looks again
         self.cfg, self.team = cfg, agents.from_config(cfg.agent)
         k.config.drop_last_good()  # left by the last dispatcher when it exited by accident
         k.config.note_read()
@@ -655,7 +655,7 @@ class InUse:
         try:
             _, text, cfg, team = self._read()
         except Exception as e:  # noqa: BLE001 -- whatever the config is changed to, it must not bring dispatch down
-            self.outside = isinstance(e, config.NoRunMayStart)
+            self.outside = isinstance(e, limits.NoRunMayStart)
             self.stamp, was, self.bad = stamp, self.bad, (limits.refusal_reason(e) if self.outside else str(e)) or type(e).__name__
             if self.bad == was:  # the same reason: until it recovers, one record and one alert only (#802)
                 return

@@ -7,6 +7,7 @@ python3 -m unittest tests.test_doctor -v
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
@@ -24,7 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import claude_login, cli, config, doctor, github_channel, kernels, launcher
+from kernel import agents, claude_login, cli, config, doctor, github_channel, kernels, launcher
 from kernel.supervisor import Kernel
 
 REPO = Path(__file__).resolve().parent.parent
@@ -261,6 +262,30 @@ class Doctor(Case):
                 _, out = self.doctor()
                 self.assertIn(f"  {says}  {free}.0 GB free where the home is", out)
                 self.assertEqual("Free at least 6 GB" in out, program == "cursor" and free < 6, out)
+
+    def test_a_right_config_with_which_no_run_may_start_is_no_fault_of_the_file(self):
+        self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]})
+        claude_login.save_token(self.home / "kernel", b"sk-ant-oat01-" + b"made-up-" * 5)  # without it Claude Code is not ready on Linux
+        login = agents.Unready("SIA's own login is not stored yet", "Run this once in a terminal:\n  LOGIN=here log in\nThen run SIA again.")
+        copy = dataclasses.replace(launcher.PLUGINS["pstack"], sha256="0" * 64)
+        slots = [{"implementer": "fake", "reviewer": "fake"}, {"implementer": "claude-code", "reviewer": "claude-code"}]
+        for what, changes, broken, says in (
+                ("a program", {}, mock.patch.object(agents.FakeAdapter, "unready", return_value=login), (
+                    "SIA's own login is not stored yet. Run this once in a terminal:\n        fix:   LOGIN=here log in\n"
+                    "        fix: Then run SIA again.\n",)),
+                ("the copy of the skills", {"agent": {"slots": slots}, "tools": {"claude-code": "/usr/bin/true"},
+                                            "linux": {"experimental": ["claude-code"]}},
+                 mock.patch.dict(launcher.PLUGINS, pstack=copy), ("the skill copy the Kernel holds (pstack", "restore the copy")),
+                ("the keychain", {"github": {"kind": "fake", "public": True}},
+                 mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True), ("claude-login",))):
+            with self.subTest(what), broken:
+                self.rewrite(**changes)
+                code, out = self.doctor()
+                self.assertEqual(code, 1, out)
+                self.assertIn("  FAIL  SIA starts no Run now: ", out)
+                for words in says:
+                    self.assertIn(words, out.partition("SIA starts no Run now: ")[2])
+                self.assertNotIn("as it says", out)
 
     def test_a_kernel_line_setting_that_turns_the_line_off_is_said_by_doctor_and_status(self):
         self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]},
