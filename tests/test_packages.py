@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from kernel import launcher, projects
+from kernel import egress, launcher, projects
 from kernel.supervisor import Kernel
 from tests.linux_pretend import pretend_linux
 from tests.test_egress import PUBLIC4, FakeProxy
@@ -200,6 +200,46 @@ class TheWord(Case):
             self.assertEqual(projects.packages(k, "front"), (), "nobody can tell")
             self.assertEqual(projects.packages(k, "other"), ())
 
+    def test_a_yes_that_no_run_goes_by_yet_says_so_and_what_to_put_right(self):
+        """With another setting wrong, a running SIA goes by the config from before, and one that starts refuses."""
+        self.home_with()
+        self.config(lambda raw: raw.update(parallel_attempts="3 at once"))
+        for words in ((), (OURS,)):
+            said = self.packages("yes", *words)
+            self.assertRegex(said, r"^Allowed, but no Run goes by this change yet: another setting in the Kernel config is wrong\. .+ parallel_attempts, "
+                                   r".+ is '3 at once'\. It must be a whole number of 1 or more\.\nOnce that is right, the tests of front, and")
+            self.assertIn("registry.npmjs.org", said)
+        self.assertIn(OURS, self.named())
+        self.config(lambda raw: raw.update(parallel_attempts=1))
+        self.assertTrue(self.packages("yes").startswith("The tests of front, and the agents that work on it, may install packages."))
+
+    def test_what_is_said_after_tests_that_failed_goes_by_what_the_runs_reach(self):
+        self.home_with()
+        self.packages("yes")
+        file, k = self.home.kernel / "config.json", Kernel(self.home.path)
+        usual = json.loads(file.read_text())
+        without = json.loads(json.dumps(usual))
+        del without["projects"]["front"]["packages"]
+        both = json.loads(json.dumps(usual))
+        both["projects"]["front"]["packages"].append(OURS)
+        why = (", but SIA does not go by that yet. Another setting in the Kernel config is wrong, and until it is right SIA goes by the config "
+               "from before: in the Kernel config, parallel_attempts, ")
+        offer = f"The tests asked for {OTHER}, which is closed for this project. Allow it with:"
+        for before, now, missed, begins in ((without, usual, {}, f"You allowed packages for front{why}"),
+                                            (usual, both, {OURS: egress.UNLISTED}, f"You allowed {OURS}{why}"),
+                                            (usual, both, {OURS: egress.UNLISTED, OTHER: egress.UNLISTED}, offer),
+                                            (usual, usual, {}, None), (both, both, {OURS: egress.UNLISTED}, None),
+                                            (usual, usual, None, None), (without, None, {}, "Nobody can tell what you allowed for packages: ")):
+            k.config.keep_last_good(json.dumps(before))
+            file.write_text(json.dumps({**now, "parallel_attempts": "3 at once"}) if now else "{")
+            for k.config.follow_last_good in (True, False):  # a Run, and what a person types
+                with self.subTest(begins, missed=missed, a_run=k.config.follow_last_good), mock.patch.object(launcher, "SYSTEM", "linux"):
+                    said = projects.about_packages(k, "front", missed)
+                    self.assertEqual(len(said), 1 if begins else 0, said)
+                    for text, command in said:
+                        self.assertEqual((text[:len(begins)], command), (begins, ("project", "packages", "front", "yes", OTHER) if begins == offer else ()))
+                        self.assertNotIn(str(self.home.path), text, "a reason can stand where everyone reads it")
+
     def test_on_a_mac_it_changes_nothing(self):
         self.home_with()
         k = Kernel(self.home.path)
@@ -331,6 +371,23 @@ class TheTests(Case):
         self.assertTrue(a["reason"].endswith(". " + REASON), a["reason"])
         self.assertEqual(a["reason"].count("sia project packages"), 1)
         self.assertNotIn("sia project packages", a["merge_note"], "the agent cannot allow it")
+
+    def test_a_run_that_goes_by_the_config_from_before_the_word_says_that(self):
+        self.home_with(OURS, agent=impl_writes({"app.txt": "home page\n"}))
+        serve = self.home.background("serve")
+        self.addCleanup(serve.communicate)
+        self.addCleanup(self.home.sia, "stop")
+        self.home.wait_for((self.home.kernel / "state/config-in-use.json").is_file)
+        self.config(lambda raw: raw.update(parallel_attempts="3 at once"))
+        self.packages("yes", OURS)
+        self.assertNotIn("front may install packages", self.says("status"))
+        self.file_for()
+        self.home.wait_for(lambda: self.home.attempts() and self.home.attempts()[0]["status"] == "failed")
+        reason = self.home.attempts()[0]["reason"]
+        self.assertRegex(reason, r"You allowed packages for front, but SIA does not go by that yet\. Another setting in the Kernel config is wrong, "
+                                 r"and until it is right SIA goes by the config from before: in the Kernel config, parallel_attempts, .+ is "
+                                 r"'3 at once'\. It must be a whole number of 1 or more\.$")
+        self.assertNotIn("sia project packages", reason, "it is given already")
 
     def test_a_run_whose_check_asked_for_another_host_names_it(self):
         a = self.run_of(OURS, word=("yes",))

@@ -8,6 +8,7 @@ soon as it checks. A command typed on the command line always reads the real one
 `k.config` is the config of one home:
 - `file`: the file in force, decided afresh on every read;
 - `raw()`: that file as a dict, {} when it does not read as a JSON object; section parsers take this;
+- `for_runs`: the file that the Runs of a SIA at work go by, whoever asks; `trouble()`: why that is not the real one;
 - `still(said)`: whether the real file, too, says what only the person may allow (a repository that everyone may read, the
   hosts that a project's programs reach);
 - `checked()`: the limits and settings, ConfigError when they are wrong;
@@ -67,34 +68,37 @@ class Config:
         self.follow_last_good = False
         # Why the dispatcher's last reread failed, while it has not recovered. `sia status` is another process and reads it here (#802).
         self.unread = kernel_dir / "state" / "config-unread.json"
-        self._real_verdict = (None, True)  # ((mtime_ns, size) of the real file, whether it checked)
+        self._real_verdict = (None, "")  # ((mtime_ns, size) of the real file, what trouble() says of it)
         self._live_seen = None  # (mtime_ns of the file in force, what live() returned for it)
 
     @property
     def file(self) -> Path:
         """Which config to read now, decided at each read: the last good one while the real one is broken, the real
         one again as soon as it is fixed. A single command-line command always reads the real one."""
-        if not self.follow_last_good or self._real_checks() or not self.last_good.is_file():
-            return self.real
-        return self.last_good
+        return self.for_runs if self.follow_last_good else self.real
 
-    def _real_checks(self) -> bool:
+    @property
+    def for_runs(self) -> Path:
+        return self.last_good if self.trouble() and self.last_good.is_file() else self.real
+
+    def trouble(self) -> str:
+        """What is wrong with the real file, in plain words, so that a running SIA goes by the last good one; "" for nothing."""
         try:
             st = self.real.stat()
             stamp = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return False
+        except OSError as e:
+            return f"the Kernel config {self.real} cannot be read ({e.strerror})"
         if self._real_verdict[0] != stamp:
             try:
                 check(self.real)
-                self._real_verdict = (stamp, True)
-            except Exception:  # noqa: BLE001 -- whatever it says, it only counts as broken
-                self._real_verdict = (stamp, False)
+                self._real_verdict = (stamp, "")
+            except Exception as e:  # noqa: BLE001 -- whatever it says, it counts as broken
+                self._real_verdict = (stamp, " ".join(limits.refusal_reason(e).split()) or type(e).__name__)
         return self._real_verdict[1]
 
-    def raw(self) -> dict:
+    def raw(self, file: Path | None = None) -> dict:
         try:
-            raw = json.loads(self.file.read_text())
+            raw = json.loads((file or self.file).read_text())
         except (OSError, json.JSONDecodeError):
             return {}
         return raw if isinstance(raw, dict) else {}

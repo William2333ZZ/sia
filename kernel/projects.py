@@ -239,10 +239,20 @@ def packages(k, name: str) -> tuple[str, ...]:
     """The hosts that the tests of this project and the agents that work on it reach to install packages, read anew for each
     program that starts: those the person named, by the real file (config.Config.still) and by the config in force. None
     while nobody can read the real file, and none on macOS, where every program reaches the internet already (ADR-0047)."""
+    return _open(k, name, k.config.raw())
+
+
+def _open(k, name: str, raw: dict) -> tuple[str, ...]:
+    """packages for a program that goes by this config."""
     if launcher.SYSTEM != "linux":
         return ()
-    now = k.config.still(lambda raw: _hosts(_entry(raw, name))) or ()
-    return tuple(host for host in _hosts(_entry(k.config.raw(), name)) if host in now)
+    now = _allowed(k, name) or ()
+    return tuple(host for host in _hosts(_entry(raw, name)) if host in now)
+
+
+def _allowed(k, name: str) -> tuple[str, ...] | None:
+    """The hosts that the person named, by the real file; None while nobody can read that."""
+    return k.config.still(lambda raw: _hosts(_entry(raw, name)))
 
 
 def _hosts(entry: dict | None) -> tuple[str, ...]:
@@ -263,22 +273,32 @@ NOT_REACHED = {
 
 def about_packages(k, name: str, missed: dict[str, str] | None) -> list[tuple[str, tuple[str, ...]]]:
     """What the person hears of packages when the tests of this project ran and did not pass, each with the words after `sia` of the
-    command that goes with it, if there is one. It is made anew for each reader, because it goes by what is open now. missed: the
+    command that goes with it, if there is one. It is made anew for each reader, because it goes by what the Runs reach now. missed: the
     hosts that the tests asked for and did not reach, with the reasons (egress.Relay.missed); None when they passed or did not
     run. Whether they install anything nobody can tell without the word: a program that finds no network asks for no host."""
     if missed is None or launcher.SYSTEM != "linux":
         return []
     out = [(NOT_REACHED[why].format(host), ()) for host, why in missed.items() if why in NOT_REACHED]
-    given = packages(k, name)
-    closed = [host for host, why in missed.items() if why == egress.UNLISTED and host not in given]
-    allow = ("project", "packages", name, "yes", *closed)
-    if closed:
-        *most, last = closed
-        out.append((f"The tests asked for {', '.join(most)}{' and ' if most else ''}{last}, which {'are' if most else 'is'} closed for "
-                    f"this project. Allow {'them' if most else 'it'} with:", allow))
-    elif not given:
+    allowed, there = _allowed(k, name), _open(k, name, k.config.raw(k.config.for_runs))
+    closed = [host for host, why in missed.items() if why == egress.UNLISTED and host not in there]
+    new = [host for host in closed if host not in (allowed or ())]
+    allow = ("project", "packages", name, "yes", *new)
+    wrong = k.config.trouble().replace(f" {k.config.real}", "")  # everyone can read a reason in a public repository
+    if allowed is None:
+        out.append((f"Nobody can tell what you allowed for packages: {wrong}", ()))
+    elif new:
+        out.append((f"The tests asked for {_and(new)}, which {'are' if new[1:] else 'is'} closed for this project. "
+                    f"Allow {'them' if new[1:] else 'it'} with:", allow))
+    elif not allowed:
         out.append(("If the tests install packages, allow that with:", allow))
+    elif closed or not there:
+        out.append((f"You allowed {_and(closed) or f'packages for {name}'}, but SIA does not go by that yet. Another setting in the "
+                    f"Kernel config is wrong, and until it is right SIA goes by the config from before: {wrong}", ()))
     return out
+
+
+def _and(names: list[str]) -> str:
+    return ", ".join(names[:-1]) + (" and " if names[1:] else "") + "".join(names[-1:])
 
 
 def packages_notes(k, name: str, missed: dict[str, str] | None) -> list[str]:
@@ -287,11 +307,12 @@ def packages_notes(k, name: str, missed: dict[str, str] | None) -> list[str]:
 
 
 def packages_said(k) -> str:
-    """For `sia status`: the projects that install packages, and how to end that; "" for none."""
-    names = [name for name in registered(k) if packages(k, name)]
+    """For `sia status`: the projects whose Runs install packages, and how to end that; "" for none."""
+    raw = k.config.raw(k.config.for_runs)
+    names = [name for name in registered(k) if _open(k, name, raw)]
     if not names:
         return ""
-    return (f"{' and '.join(names)} may install packages from the internet. "
+    return (f"{_and(names)} may install packages from the internet. "
             f"To take that back: `sia project packages {'<name>' if names[1:] else names[0]} no`.")
 
 
@@ -576,6 +597,9 @@ def set_packages(k, name: str, allow: bool, more: tuple[str, ...] = ()) -> tuple
     who = f"The tests of {name}, and the agents that work on it,"
     if not allow:
         return True, f"{who} reach no host for packages from now on. A program that runs now keeps its way out until it ends."
+    if wrong := k.config.trouble():
+        who = (f"Allowed, but no Run goes by this change yet: another setting in the Kernel config is wrong. Put this right: {wrong}\n"
+               f"Once that is right, t{who[1:]}")
     return True, (f"{who} may install packages. They reach these hosts, over HTTPS: {', '.join(hosts)}.\n"
                   "Nothing else is open: no other host, and neither this computer nor its local network. The tests and the agents can also "
                   "send what they read to these hosts.\n"

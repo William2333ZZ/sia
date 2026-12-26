@@ -674,7 +674,8 @@ tests asked for in vain, ten at most, and the one command that allows them. For 
 same it says why (`egress.Relay.missed`), so that nobody allows it once more for nothing.
 The word is the person's alone. No Order, label, agent, Line or file of a project can set it, and a project gets none from another.
 It is read from the real config each time a program starts, so a `no` counts for the next one, also while another setting is wrong
-and SIA goes by the config from before. While that file cannot be read, nothing is open. A Run's record does not keep it.
+and SIA goes by the config from before. A `yes` counts for the Runs only once that setting is right. The answer to it and the
+reason of a Run say so, and name the setting. While that file cannot be read, nothing is open. A Run's record does not keep it.
 SIA's own checks, its own part's Runs, the orchestrator, the keeper and the triage agent get no such way out, and a project's
 tests do not get the address of any model.
 What an agent of the project can read, it can send to those hosts, because a registry also takes what somebody publishes. On macOS
