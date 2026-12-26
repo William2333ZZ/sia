@@ -111,9 +111,9 @@ class AgentsFile(unittest.TestCase):
         self.assertEqual(missing_paths(text), ["docs/agents", "docs/agents/lessons.md/"])
 
     def test_a_path_outside_the_repository_is_reported_even_when_it_exists(self):
-        self.assertTrue(Path("/etc/hosts").is_file(), "this test needs /etc/hosts on the machine")
-        text = "See `/etc/hosts`, `/etc/`, `../`, `docs/../../` and `docs/../sia/kickoff.py`.\n"
-        self.assertEqual(missing_paths(text), ["../", "/etc/", "/etc/hosts", "docs/../../"])
+        self.assertTrue(Path("/usr/bin/env").is_file(), "this test needs /usr/bin/env on the machine")
+        text = "See `/usr/bin/env`, `/usr/`, `../`, `docs/../../` and `docs/../sia/kickoff.py`.\n"
+        self.assertEqual(missing_paths(text), ["../", "/usr/", "/usr/bin/env", "docs/../../"])
         self.assertEqual(missing_paths(f"See `{AGENTS}`."), [str(AGENTS)])
 
     def test_prose_between_two_spans_is_not_a_span(self):
