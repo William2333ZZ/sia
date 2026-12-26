@@ -307,7 +307,7 @@ exec "{shutil.which("git")}" "$@"
 
     def test_only_a_link_with_a_key_is_the_pages(self):
         starts = "time.sleep(float"
-        (self.github / "server" / "main.js").write_text(test_open.PAGE.replace(
+        (self.github / "server" / "main.py").write_text(test_open.PAGE.replace(
             starts, f"print('It goes out through http://127.0.0.1:7890/ here.', flush=True)\n{starts}"))
         self.newer()
         self.app()
@@ -317,7 +317,7 @@ exec "{shutil.which("git")}" "$@"
 
     def test_what_a_click_says_is_for_a_person_without_a_terminal(self):
         """Each thing that can go wrong at a click, and the dialog about it."""
-        page, real, paused = self.github / "server" / "main.js", shutil.which("git"), []
+        page, real, paused = self.github / "server" / "main.py", shutil.which("git"), []
 
         def page_that(does: str) -> None:
             page.write_text(test_open.PAGE.replace("time.sleep(float", f"{does}\ntime.sleep(float"))
@@ -345,7 +345,7 @@ exec "{shutil.which("git")}" "$@"
             shutil.rmtree(self.kept)
             self.program("git", f"""#!/bin/sh
 "{real}" "$@"; code=$?
-for word in "$@"; do case "$word" in --work-tree=*) echo changed >> "${{word#--work-tree=}}/server/main.js";; esac; done
+for word in "$@"; do case "$word" in --work-tree=*) echo changed >> "${{word#--work-tree=}}/server/main.py";; esac; done
 exit $code
 """)
 
@@ -359,19 +359,12 @@ exit $code
         def back_to_this_kernel() -> None:
             (self.home / "kernel" / "kernels" / "current.json").unlink()
 
-        def node_is_well() -> None:
-            self.program("node", test_open.NODE)
-
         def page_is_well() -> None:
             page.write_text(test_open.PAGE)
             self.newer()
             (self.bin / "git").unlink(missing_ok=True)
         again = "make this app again with `.* open --app`"
         cases = (
-            ("an old Node.js", lambda: self.program("node", test_open.NODE.replace("v22.4.1", "v18.0.0")), node_is_well,
-             rf"at {re.escape(str(self.bin / 'node'))} is not new enough for the page \(v18\.0\.0\): in a terminal, {again}"),
-            ("no version of Node.js", lambda: self.program("node", "no program\n"), node_is_well,
-             rf"names no version\): in a terminal, {again}"),
             ("no home", lambda: self.home.rename(self.person / "moved"), lambda: (self.person / "moved").rename(self.home),
              f"put the folder {re.escape(str(self.home))} back"),
             ("an older Kernel", an_older_kernel, back_to_this_kernel, "older than SIA among your apps.*switch-kernel"),
@@ -406,27 +399,6 @@ exit $code
                 repairs()
         self.click()
         self.until(self.opened)
-
-    def test_a_nodejs_that_moved_is_found_again_as_the_dialog_says(self):
-        """The app keeps the PATH of the day it was made, so what they install or move since then changes nothing for a click."""
-        path, before, now = self.path_without_node(), self.person / "node-22.4", self.person / "node-24"
-        for system in self.both():
-            for folder in (before, now):
-                folder.mkdir(exist_ok=True)
-                self.program("node", test_open.NODE)
-            (self.bin / "node").rename(before / "node")
-            self.app(PATH=f"{before}:{path}")
-            (before / "node").rename(now / "node")
-            self.click()
-            (said,) = self.dialogs()
-            self.assertRegex(said, r"no longer finds.*[Cc]lick SIA again")
-            self.assertNotRegex(said, "this computer does not have|install")
-            command = re.search(r"in a terminal, make this app again with `([^`]+)`", said)[1]
-            subprocess.run(["/bin/sh", "-c", command], env={**self.env, "SYSTEM": system, "PATH": f"{now}:{path}"},
-                           cwd=self.person, stdin=subprocess.DEVNULL, capture_output=True, check=True)
-            self.click()
-            self.until(self.opened)
-            (now / "node").unlink()
 
     def test_a_home_that_the_app_may_not_read_is_not_called_gone(self):
         """As where macOS keeps an app out of Documents. It may see there which files there are, and open none."""
@@ -495,7 +467,7 @@ exit $code
 
     def test_a_page_that_does_not_come_up_says_so_and_does_not_stay(self):
         starts = 'print(f"SIA console'
-        (self.github / "server" / "main.js").write_text(test_open.PAGE.replace(starts, f"sys.exit('No room on the disk.')\n{starts}"))
+        (self.github / "server" / "main.py").write_text(test_open.PAGE.replace(starts, f"sys.exit('No room on the disk.')\n{starts}"))
         self.newer()
         self.app()
         self.click()
@@ -577,24 +549,18 @@ class TheApp(Case):
             self.assertEqual([x["--home"] for x in self.pages()], [str(other)])
 
     def test_a_program_that_runs_only_in_the_folder_where_they_stand_makes_no_app(self):
-        """As with nodenv, asdf and pyenv: a file of the folder says which version runs, and a click starts in another one."""
-        project, newer = self.project(), "python{}.{}".format(*sys.version_info)
-        self.program("real-node", test_open.NODE)
-        shim = '#!/bin/sh\n[ -f .versions ] && exec "{}" "$@"\necho "shim: no version is set for {}" >&2\nexit 126\n'
+        """As with asdf and pyenv: a file of the folder says which version runs, and a click starts in another one."""
+        project, names = self.project(), ("python3", "python{}.{}".format(*sys.version_info))
         (project / ".versions").touch()
-        cases = (({"node": shim.format(self.bin / "real-node", "node")}, r"SIA says: The Node\.js at .*install Node\.js 22 or newer"),
-                 ({name: shim.format(sys.executable, name) for name in ("python3", newer)},
-                  r"python3 says: shim: no version is set for python3\. Put a Python 3\.10 or newer"))
-        for programs, words in cases:
-            with self.subTest(sorted(programs)[0]):
-                for name, text in programs.items():
-                    self.program(name, text)
-                out = self.app(code=runs.EXIT_REFUSED)
-                self.assertRegex(out, rf"starts in the folder /.*{words}.*set the version for every folder")
-                self.assertIn("run this again", out)
-                self.assertFalse(self.at.exists() or (self.kept / self.commit).exists(), "it wrote something")
-                for name in programs:
-                    self.program(name, '#!/bin/sh\ncd / && exec "{}" "$@"\n'.format(self.bin / "real-node" if name == "node" else sys.executable))
+        for name in names:
+            self.program(name, f'#!/bin/sh\n[ -f .versions ] && exec "{sys.executable}" "$@"\necho "shim: no version is set for {name}" >&2\nexit 126\n')
+        out = self.app(code=runs.EXIT_REFUSED)
+        self.assertRegex(out, r"starts in the folder /.*python3 says: shim: no version is set for python3\. Put a Python 3\.10 or newer"
+                              r".*set the version for every folder")
+        self.assertIn("run this again", out)
+        self.assertFalse(self.at.exists() or (self.kept / self.commit).exists(), "it wrote something")
+        for name in names:
+            self.program(name, f'#!/bin/sh\ncd / && exec "{sys.executable}" "$@"\n')
         self.app()
         self.click()
         self.assertEqual((len(self.pages()), self.shown()), (1, []))
@@ -661,8 +627,6 @@ class TheApp(Case):
         self.assertFalse(self.at.exists())
 
     def test_what_sia_open_would_refuse_makes_no_app(self):
-        self.program("node", test_open.NODE.replace("v22.4.1", "v18.0.0"))
-        self.assertIn("is not new enough for the page", self.app(code=runs.EXIT_REFUSED))
         self.assertIn(f"There is no SIA home at {self.person}", self.app("--home", str(self.person), code=runs.EXIT_REFUSED))
         self.assertFalse(self.at.exists())
         code, out = self.sia("open", "--app", "--port", "8000", answers=())

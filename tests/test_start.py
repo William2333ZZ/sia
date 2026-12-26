@@ -84,7 +84,9 @@ WHERE, MINUTES, A_RUN, A_DAY = "Where?", "Minutes", "tokens a Run may use", "tok
 SERVICE, NAMED, SECRET = "The service's base URL", "The model's name", "The API key, or"
 FOLDER, NAME, TEST, CONNECT = "Which folder?", "A short name", "Which command", "Connect it?"
 SAME = "Is it the same project?"
-APP = "Put SIA among your apps"  # only with a Node.js and a desktop, and this computer may have both
+APP = "Put SIA among your apps"  # only where the person sits at a computer with a desktop, and this one may be such
+OVER_SSH = {"DISPLAY": ":0", "SSH_CONNECTION": "10.0.0.2 50000 10.0.0.1 22"}  # so no test is asked for an app that is not about one
+AT_HOME = {"SSH_CONNECTION": ""}
 KEEP = "Keep SIA running in the background?"
 OWN = "Do that?"  # keep where their folder is, for a project connected before SIA kept it
 HOME = (WHERE, MINUTES, SERVICE, NAMED, SECRET, A_RUN, A_DAY)  # what a new home asks for
@@ -110,24 +112,18 @@ class Case(unittest.TestCase):
         self.claude.chmod(0o755)
         (self.person / ".gitconfig").write_text("[user]\n\tname = a person\n\temail = person@example.invalid\n")
         self.app = self.project("my code/my app")
-        self.node("v18.0.0")
+        (self.person / "bin").mkdir()
         self.manager("#!/bin/sh\necho no manager here\nexit 9\n")
-        self.env = {"HOME": str(self.person), "PATH": f"{self.person / 'node'}:{os.environ['PATH']}", "LANG": "en_US.UTF-8",
-                    "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "GIT_CONFIG_NOSYSTEM": "1"}
+        self.env = {"HOME": str(self.person), "PATH": f"{self.person / 'bin'}:{os.environ['PATH']}", "LANG": "en_US.UTF-8",
+                    "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "GIT_CONFIG_NOSYSTEM": "1", **OVER_SSH}
         self.usual = {WHERE: "", MINUTES: "60", A_RUN: "20", A_DAY: "100", SERVICE: self.service.address, NAMED: MODEL,
                       SECRET: KEY, FOLDER: str(self.app), TEST: f"{shlex.quote(sys.executable)} -m unittest", CONNECT: "y",
                       DOLLARS: "5", SIGN_IN: "y", CODE: "1234"}
 
-    def node(self, version: str) -> None:
-        at = self.person / "node" / "node"
-        at.parent.mkdir(exist_ok=True)
-        at.write_text(f"#!/bin/sh\necho {version}\n")
-        at.chmod(0o755)
-
     def manager(self, text: str) -> None:
         """The system's service manager, which no test here may reach: this one is before it on the PATH."""
         for name in ("launchctl", "systemctl"):
-            at = self.person / "node" / name
+            at = self.person / "bin" / name
             at.write_text(text)
             at.chmod(0o755)
 
@@ -452,23 +448,20 @@ class CarryingOn(Case):
         self.assertEqual(self.raw(), before)
 
     def test_at_the_end_it_offers_an_app_and_then_names_what_the_person_has(self):
-        code, out = self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT), DISPLAY=":0")
-        self.assertEqual(code, runs.EXIT_OK, out)
-        self.assertNotIn(APP, out, "without Node.js a click opens nothing")
-        self.node("v22.4.1")
-        self.assertNotIn(APP, subprocess.run([*SIA, "start", str(self.app)], env={**self.env, "DISPLAY": ":0"}, check=True,
-                                             stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout)
+        self.env.update(AT_HOME)
         apps = [self.person / "Applications", self.person / ".local" / "share" / "applications"]
-        for answer, made in (("n", False), ("", True)):
-            code, out = self.start("start", str(self.app), answers=[(APP, answer)], DISPLAY=":0")
+        for asked, answer, made in (((*HOME, TEST, CONNECT), "n", False), ((), "n", False), ((), "", True)):
+            code, out = self.start("start", str(self.app), answers=[*self.answered(*asked), (APP, answer)])
             self.assertEqual((code, any(x.exists() for x in apps)), (runs.EXIT_OK, made), out)
             self.assertRegex(out, r"click SIA among your apps\.\n$" if made else r"type this in a second terminal.*\n    .* open\n$")
-        code, out = self.start("start", str(self.app), DISPLAY=":0")
+            self.assertNotIn(APP, subprocess.run([*SIA, "start", str(self.app)], env=self.env, check=True, stdin=subprocess.DEVNULL,
+                                                 capture_output=True, text=True).stdout, "nobody is there to answer")
+        code, out = self.start("start", str(self.app))
         self.assertNotIn(APP, out, "it is there already")
         self.assertRegex(out, r"click SIA among your apps\.\n$")
 
         second = self.person / "second-home"
-        code, out = self.start("--home", str(second), "start", str(self.app), DISPLAY=":0",
+        code, out = self.start("--home", str(second), "start", str(self.app),
                                answers=self.answered(*(q for q in HOME if q != WHERE), TEST, CONNECT))
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertNotIn(APP, out, "the app of the first home would open this one from now on")
@@ -477,20 +470,18 @@ class CarryingOn(Case):
         self.assertRegex(out, r"type this in a second terminal.*\n    .* open\n$")
 
     def test_over_ssh_it_offers_no_app_on_a_computer_that_they_do_not_sit_at(self):
-        self.node("v22.4.1")
-        ssh = {"DISPLAY": ":0", "SSH_CONNECTION": "10.0.0.2 50000 10.0.0.1 22"}
-        code, out = self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT), **ssh)
+        code, out = self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertNotIn(APP, out)
         self.assertRegex(out, r"type this in a second terminal.*\n    .* open\n$")
-        code, out = self.start("open", "--app", **ssh)
+        code, out = self.start("open", "--app")
         self.assertRegex(out, r"^SIA is among your apps\.", "they asked for it")
-        code, out = self.start("start", str(self.app), **ssh)
+        code, out = self.start("start", str(self.app))
         self.assertRegex(out, r"type this in a second terminal.*\n    .* open\n$", "the app is there and they are not")
 
     def test_ctrl_c_at_the_question_about_an_app_is_a_no(self):
-        self.node("v22.4.1")
-        code, out = self.start("start", str(self.app), answers=[*self.answered(*HOME, TEST, CONNECT), (APP, "\x03")], DISPLAY=":0")
+        self.env.update(AT_HOME)
+        code, out = self.start("start", str(self.app), answers=[*self.answered(*HOME, TEST, CONNECT), (APP, "\x03")])
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertRegex(out, rf"{APP}.*GitHub.*\[y/n")
         self.assertNotIn("Stopped", out)

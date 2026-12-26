@@ -31,7 +31,7 @@ sia demo
 
 演示会在一个新的临时文件夹里建一个小项目，请你批准一条请求。接着你会看到它依次通过每个工位，看到合并后的改动，还有一条能把这些全部删掉的命令。演示里没有调用模型，由脚本给出固定结果。沙箱、测试和合并都是真的。
 
-如果装了 [Node.js](https://nodejs.org) 22 或更新的版本，演示还会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
+演示结束时会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
 
 想先读代码再运行，就把它克隆下来：`git clone --depth 1 https://github.com/William2333ZZ/sia.git`。在克隆下来的文件夹里，`sh install.sh` 安装的就是这一份，`bin/sia demo` 则什么都不用装就能跑。
 
@@ -70,8 +70,7 @@ sia demo
 
 | 想做的事 | 需要 |
 |---|---|
-| 跑演示 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
-| 在浏览器里看 | 再加 Node.js 22 或更新的版本 |
+| 跑演示，并在浏览器里看 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
 | 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目得是 git 仓库，并且有一条能测试它的命令。请留出 6 GB 的空闲磁盘空间。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
 | 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。如果仓库是公开的，SIA 会先问你：它在那里写的内容，是不是谁都可以看。 |

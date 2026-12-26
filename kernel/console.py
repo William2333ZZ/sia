@@ -39,9 +39,8 @@ from urllib.parse import urlsplit
 from kernel import config, doctor, kernels, launcher, runs
 
 URL = "https://github.com/William2333ZZ/sia-console.git"
-COMMIT = "4150de05dc27b89121fb3b5b73f25bf9f7f174c6"  # docs/operator-guide.md, Releases, says when to move it
+COMMIT = "40eb525a0d61b8407eaf582038f70c8a44fde0fc"  # docs/operator-guide.md, Releases, says when to move it
 FOLDER = launcher.HOME / ".sia-open"  # the page as downloaded, and for each home the lock of its page
-OLDEST_NODE = 22
 DOWNLOAD_SECONDS = 60
 UNUSED_MINUTES = 24 * 60  # a page that a click opened ends after so long without a tab: browsers put one to sleep that nobody looks at
 # How long a click waits for what has the lock of its page, before it ends that and starts anew
@@ -95,7 +94,7 @@ def home_of(argv: list[str]) -> str:
     """The home that `sia open <argv>` names, or "": here it may stand after the command."""
     p = argparse.ArgumentParser(prog="sia open", description=(
         "Show a home in your browser until Ctrl+C: what waits for you, what is at work and what comes next. SIA goes on without "
-        "the page. It needs Node.js 22 or newer."))
+        "the page."))
     options(p)
     named = p.parse_args(argv)
     if named.app and (named.port != "0" or named.no_browser or named.console):
@@ -165,9 +164,8 @@ def click(home: Path, tell) -> int:
 
 
 def check(home: Path) -> int:
-    """Refuse a home that no page can show here, or a computer that can show none. It gets no page."""
+    """Refuse a home that no page can show here. It gets no page."""
     _lock_of(home)
-    _node()
     return runs.EXIT_OK
 
 
@@ -203,15 +201,6 @@ def told(show, say=say) -> int:
         else:
             say(f"The page cannot be shown ({why}).")
         return runs.EXIT_FAILED
-
-
-def no_node() -> str:
-    """Why this computer cannot show the page, with the fix; "" when it can."""
-    try:
-        _node()
-    except Refused as e:
-        return str(e)
-    return ""
 
 
 def thrown_away(home: Path) -> bool:
@@ -345,35 +334,18 @@ def _show(link: str, file: str, seconds: float = 0) -> bool:
         return False
 
 
-def _node() -> str:
-    fix = f"install Node.js {OLDEST_NODE} or newer from https://nodejs.org, then run this again."
-    # The app has the PATH of the day it was made, so it may not find what is here
-    again = (f"in a terminal, make this app again, then click SIA again. If there is no Node.js {OLDEST_NODE} or newer now, "
-             "that command says how to get one.")
-    if not (node := shutil.which("node")):
-        raise Refused(f"The page runs on Node.js, which this computer does not have: {fix}",
-                      f"The page runs on Node.js, which SIA's app no longer finds: {again}")
-    try:
-        said = subprocess.run([node, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
-    except OSError:  # a file by that name that is no program
-        said = ""
-    if not (m := re.match(r"v(\d+)\.", said)) or int(m[1]) < OLDEST_NODE:
-        why = f"The Node.js at {node} is not new enough for the page ({said or 'it names no version'})"
-        raise Refused(f"{why}: {fix}", f"{why}: {again}")
-    return node
-
-
 def _own(folder: str) -> Path:
     path = Path(os.path.realpath(os.path.expanduser(folder)))
-    if not (path / "server" / "main.js").is_file():
-        raise Refused(f"{path} is not a copy of SIA console, it has no server/main.js: name the folder you cloned {URL} into.")
+    if not (path / "server" / "main.py").is_file():
+        raise Refused(f"{path} is not a copy of SIA console, it has no server/main.py: name the folder you cloned {URL} into.")
     return path
 
 
 def _command(home: Path, port: str = "0", own: str | None = None, tell=say, turn=_already_up) -> list[str]:
-    """What runs the page of home, once Node and the page are here. turn: how it waits for another download of the page."""
+    """What runs the page of home, once the page is here. turn: how it waits for another download of the page."""
     kept = f"{launcher.PAGE_PORTS[0]}-{launcher.PAGE_PORTS[-1]}"
-    argv = [_node(), str((_own(own) if own else _downloaded(tell, turn)) / "server" / "main.js"), "--home", str(home),
+    # -B: Python writes nothing into the copy, which has to stay as it came (_whole)
+    argv = [sys.executable, "-B", str((_own(own) if own else _downloaded(tell, turn)) / "server" / "main.py"), "--home", str(home),
             "--sia", str(kernels.entry()), *(["--port", port] if own or port != "0" else ["--ports", kept])]
     if thrown_away(home):  # the page's data goes with it
         argv += ["--state", str(home.with_name(f"{home.name}-page"))]
