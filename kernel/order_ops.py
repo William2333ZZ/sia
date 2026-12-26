@@ -184,6 +184,11 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
             return False, f"Not approved: {why_not}" + (
                 "" if issue else " To do what someone else asked, open an Order of your own that says it clearly, and approve that one.")
         chosen.append((desk, n, issue))
+    from kernel import advice
+    if changed := [desk.show(n) for desk, n, issue in chosen if desk.is_sia and advice.outdated(k, n, issue)]:
+        them = "it" if len(changed) == 1 else "them"
+        return False, (f"Not approved: {' and '.join(changed)} changed after SIA said what it would answer. Read {them} again. "
+                       f"If you still want {them}, run this again.")
     ok, lines = True, []
     for desk, n, issue in chosen:
         try:

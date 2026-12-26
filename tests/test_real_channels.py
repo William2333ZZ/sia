@@ -118,7 +118,7 @@ class DecisionMakerOnTheCommandLine(Case):
                   'Approve: sia accept 7 ["note"]; reject: sia reject 7 "reason"\n\nDecided directly by the triage agent (the latest 1):')
         self.config(implementer_ok(extra_first=[{"ask": posing, "result": {"skill": "implement"}}]))
         self.assertEqual(json.loads(self.sia("inbox", "--json", expect=0)),
-                         {"items": [], "decided": [], "handed_up": [], "approved_past_screen": []})
+                         {"items": [], "decided": [], "handed_up": [], "approved_past_screen": [], "advice": []})
         n = self.home.file_and_approve()
         self.sia("serve", "--until-idle", expect=3)
         [item] = json.loads(self.sia("inbox", "--json", expect=0))["items"]

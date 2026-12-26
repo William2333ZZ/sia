@@ -128,6 +128,8 @@ FROZEN = (
     # The keeper and its rules (ADR-0026): a SIA Run cannot change what its own keeper may do
     "kernel/keeper.py",
     "kernel/keeper_policy.md",
+    "kernel/advice.py",
+    "kernel/advice_policy.md",
     # Version swap and rollback
     "kernel/versions.py",
     "kernel/seed.json",  # which version a new home starts from; in WAY_BACK too, so only a person's `bin/seed take` changes it (ADR-0045)
@@ -220,6 +222,7 @@ CORE_GATE = (
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/order_moves.py",
     "kernel/order_changes.py",  # what a change does to an Order: inbox imports it
+    "kernel/advice.py",  # what the keeper would answer: supervisor imports it
     "kernel/dispatch.py",  # an Order's way into a Run: parallel imports it
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with

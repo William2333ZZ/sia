@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, gates, github_channel, keeper, launcher, runs, sandbox_run
+from kernel import advice, agents, gates, github_channel, keeper, launcher, runs, sandbox_run
 from tests import test_keeper, test_live_screen, test_picking, test_screen_agent
 
 JUDGE, DEFAULT = "judge-model-1", "worker-model-9"
@@ -80,6 +80,12 @@ def breaks(error: Exception):
     return lambda body: (200, {"Content-Type": "application/json"}, chunks())
 
 
+def no_to_all(body: dict):
+    """The answer of a model that would say no to each thing it is asked for advice on (kernel/advice.py)."""
+    names = re.findall(r"(?m)^## (item \d+|#\d+)$", body["messages"][1]["content"])
+    return says([{"target": name, "answer": "no", "reason": "Not now.", "owner_only": [], "screen": []} for name in names])(body)
+
+
 class Asked(test_keeper.OrderMixin):
     """A home the keeper asks a model on, and its rounds run here: the dispatcher's own tick decides whether one starts,
     and what it would start as a process is called in this one."""
@@ -92,7 +98,8 @@ class Asked(test_keeper.OrderMixin):
     def keep(self, mode, behavior=None, **spec) -> None:
         super().keep(mode, behavior, **spec)
         self.endpoint = self.plays(behavior) if behavior else says("[]")
-        self.sent = getattr(self, "sent", [])
+        self.sent, self.sent_for_advice = getattr(self, "sent", []), getattr(self, "sent_for_advice", [])
+        self.adviser = no_to_all  # what answers the request for advice, which is not among those in `sent`
         key, program = self.home.kernel / "model.key", self.home.path / "cursor-agent"
         key.write_text(self.key + "\n")
         key.chmod(0o600)
@@ -137,8 +144,10 @@ class Asked(test_keeper.OrderMixin):
 
         def upstream(gw, path, headers, body):
             self.gateway = gw
-            self.sent.append((path, headers, json.loads(body)))
-            return self.endpoint(self.sent[-1][2])
+            sent = path, headers, json.loads(body)
+            for_advice = advice.POLICY_FILE.name in sent[2]["messages"][0]["content"]
+            (self.sent_for_advice if for_advice else self.sent).append(sent)
+            return (self.adviser if for_advice else self.endpoint)(sent[2])
 
         def no_process(*args, **kw):
             raise AssertionError("a round that asks a model starts no process")

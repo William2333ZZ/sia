@@ -148,6 +148,10 @@ On `master` since 0.2.0:
 - What an Order copies in from another document is quoted, so that a heading in it no longer passes for one of the Order's.
 - The keeper, too, reads a proposed Order once. Before, it was given both copies, so many an Order was longer than what it
   reads and went to you for that alone.
+- What waits for your yes or no says what SIA would answer, and why, in words for somebody who writes no code. You still
+  decide. It needs the keeper (`keeper.mode` on `on` or `shadow`), which makes one more call when something new
+  waits. `sia inbox --json` has it as `advice`. When an Order's text changed since, your yes is turned down once, so that
+  you can read it again.
 - The keeper knows an Order as done also when somebody did it by hand: what was closed as completed in the last 14 days
   counts. Before, only what a Run had delivered did.
 - When the keeper leaves a proposed Order to you, the inbox says why: its own reason, or the Kernel's. Before, it went on

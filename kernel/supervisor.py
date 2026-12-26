@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from kernel import (agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
+from kernel import (advice, agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, order_moves, picking,
                     project_flow, projects,
@@ -189,7 +189,8 @@ class Kernel:
             dm = workflow_host.decision_maker(self)
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
-        return runs.EXIT_OK, json.dumps(inbox.records(self, dm)) if as_json else inbox.text(self, dm, columns, beside(self))
+        would = advice.shown(self, dm)
+        return runs.EXIT_OK, json.dumps(inbox.records(self, dm, would)) if as_json else inbox.text(self, dm, columns, beside(self), would)
 
     def triage(self) -> tuple[int, str]:
         """The decision maker's `sia triage`: the triage agent's running agreement rate with you, and the list of differences (ADR-0022)."""

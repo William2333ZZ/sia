@@ -612,6 +612,24 @@ CHECKLIST = {
         "asks": ("Do the rules widen what it may do itself?",),
         "tests": ("tests.test_keeper",),
     },
+    "kernel/advice.py": {
+        "prevents": "What the keeper would answer in the person's place only stands beside the thing: it answers nothing, and "
+                    "it never shows beside a text that it is not about (ADR-0046).",
+        "asks": ("Does anything here, or anything that reads an advice, answer an item or approve an Order?",
+                 "Does an advice still show only while its digest is that of the thing as it is known, and does a yes to an Order "
+                 "whose text is another one by now still lock nothing the first time?",
+                 "Does `alone` still hold everything back from a click on several that the Kernel or the keeper sees only a "
+                 "person may decide?",
+                 "Is what looks like a key still taken out before a text is handed to the keeper?",
+                 "Does what goes wrong with the advice still touch no verdict, no chore and no advice on another thing?"),
+        "tests": ("tests.test_advice",),
+    },
+    "kernel/advice_policy.md": {
+        "prevents": "The advice serves the person: a yes for what serves the goal, a no with its reason for the rest, and "
+                    "what only the person may decide is named.",
+        "asks": ("Do the rules lead to a yes for something that weakens a check, a limit or a rule?",),
+        "tests": ("tests.test_advice",),
+    },
     "kernel/kernels.py": {
         "prevents": "Every Kernel copy is kept, a swap is done in one step, and the previous copy can be gone back "
                     "to at any time; what is stored is the same tree that was approved.",

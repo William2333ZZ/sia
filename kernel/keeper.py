@@ -64,6 +64,9 @@ When a round starts: only in the serve loop of `sia serve` (kernel/parallel.py).
 passed and there is something new to look at (a program paused after failing in a row, a Run that can resume, an Order
 waiting for approval in the inbox), a separate Kernel process runs one round (round_main). It is not a Run: it takes
 no slot and is not in the Run records, so it cannot count toward any program's failures in a row.
+After that request the same process puts another one: what it would answer to what waits for the person's yes or no
+(kernel/advice.py, ADR-0046). When only that is new, only that is asked. Neither touches the state of the other (_end_round),
+nor when the other is asked next.
 With nothing to look at, or the same things as last round, no instance starts and no plan usage is spent.
 
 A broken round (instance error, unreadable output, crashed process) is recorded once and backs off; three broken rounds
@@ -75,6 +78,8 @@ refused / shadow and why). State is in kernel/state/keeper.json (only the Kernel
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -86,6 +91,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -235,6 +241,18 @@ def _update(k, change) -> dict:
     return st
 
 
+def advices(k, part: str = "advice") -> dict:
+    """{a thing that waits for the person: its record}, as kernel/advice.py keeps it: the advice on it, or how often it was
+    asked about and got none ("unanswered")."""
+    kept = _load(k).get(part)
+    return kept if isinstance(kept, dict) else {}
+
+
+def keep_advices(k, change, part: str = "advice") -> None:
+    """change: makes the new records of the old ones."""
+    _update(k, lambda st: st.update({part: change(st[part] if isinstance(st.get(part), dict) else {})}))
+
+
 def _events(k, kinds: tuple[str, ...]) -> list[dict]:
     f = k.kernel_dir / "records" / "events.jsonl"
     if not f.is_file():
@@ -364,12 +382,21 @@ def approved_past_screen(given: list[dict]) -> list[dict]:
 def left_to_a_person(given: list[dict]) -> dict[int, tuple[bool, str]]:
     """The Orders in the inbox that these verdicts left to a person, by their item numbers: whether the reason is the
     keeper's own (else it is the Kernel's), and the reason. One that could not be carried out leaves them there too."""
-    left = {}
-    for e in given:
-        words = e.get("why") or e.get("reason") or ""
-        if type(e.get("item")) is int and isinstance(words, str) and ((e.get("verdict"), e.get("outcome")) == ("person", "done") or e.get("outcome") == "failed"):
-            left[e["item"]] = e.get("by") == KIND, words
-    return left
+    return {e["item"]: why for e in given if type(e.get("item")) is int and (why := _why_left(e))}
+
+
+def handed_up(given: list[dict]) -> dict[tuple[int, str], tuple[bool, str]]:
+    """The same for the Orders beside the inbox, by their numbers and the digest of the text that was judged; "" for that when
+    an older Kernel did not record it."""
+    return {(e["target"], str(e.get("digest") or "")): why for e in given
+            if e.get("item") is None and type(e.get("target")) is int and (why := _why_left(e))}
+
+
+def _why_left(e: dict) -> tuple[bool, str] | None:
+    words = e.get("why") or e.get("reason") or ""
+    if isinstance(words, str) and ((e.get("verdict"), e.get("outcome")) == ("person", "done") or e.get("outcome") == "failed"):
+        return e.get("by") == KIND, words
+    return None
 
 
 def mark_read(k, which: str) -> tuple[int, str]:
@@ -581,7 +608,7 @@ GONE = "This round's process exited unexpectedly (details in worker.log in the p
 LEFT_OVER = "This round's record was left by an earlier dispatcher and its process is gone. The Kernel cleared the record"
 
 
-ANEW = {"seen": [], "failures": 0, "backoff_until": 0}  # the state's part that is about one judge (_setup)
+ANEW = {"seen": [], "failures": 0, "backoff_until": 0, "unanswered": {}}  # the state's part that is about one judge (_setup)
 
 
 class Watch:
@@ -596,8 +623,8 @@ class Watch:
         self.in_flight = False   # a round was running on the last pass
         self.pid = None          # that round's process (to reap after it exits)
         self.known = None        # the round whose identity was checked: (round, pid). ps is asked once per round
-        self.orders = ()         # the Orders waiting for approval seen on GitHub last time (numbers)
-        self.orders_at = None    # when that was (monotonic); None means not looked yet
+        self.waits = (), False   # what waited when the Orders were last read from GitHub (_waiting)
+        self.waits_at = None     # when that was (monotonic); None means not looked yet
 
     def _guarded(self, fn, *args) -> str:
         try:
@@ -670,7 +697,7 @@ class Watch:
                 return "running"
             _crashed(k, running, why)  # if it wound down by itself, this changes nothing
         if self.in_flight:  # a round just finished: the Orders it judged no longer wait; look at GitHub again next pass
-            self.in_flight, self.next_check, self.orders_at = False, 0.0, None
+            self.in_flight, self.next_check, self.waits_at = False, 0.0, None
             return "finished"
         if s.mode == "off":
             return ""
@@ -681,37 +708,53 @@ class Watch:
             return ""
         self.next_check = time.monotonic() + CHECK_SECONDS
         st, at, setup = _load(k), time.time(), _setup(cfg)
-        if setup != st.get("setup", ""):  # what the state holds of failures and things looked at is about another judge
+        if anew := setup != st.get("setup", ""):  # what the state holds of failures and things looked at is about another judge
             st.update(ANEW)
-        if at < st.get("backoff_until", 0) or at < st.get("last_started", 0) + s.interval_minutes * 60:
+        every = s.interval_minutes * 60
+        # When nothing is asked about chores and Orders: for one interval after the last time, and for a while after a broken round.
+        started = st.get("last_started", 0)
+        rests, advises = at < max(st.get("backoff_until", 0), started + every), at >= st.get("last_advised", started) + every
+        if rests and not advises:
             return ""
         if k.stop_requested() or kernels_draining(k):
             return ""
         name, _ = judge(cfg)
         if name is None or name in gates.exhausted_until(k) or name in login_check.broken(k):
             return ""  # nothing to run on in the config, or it is at its plan limit or its login is broken: not now
-        seen = look(k, cfg, busy, orders=self._orders(s))
-        if not set(seen.things) - set(st.get("seen") or []):
+        orders, unadvised = self._waiting(s, rests, anew)
+        seen = look(k, cfg, busy, orders=orders)
+        chores = not rests and bool(set(seen.things) - set(st.get("seen") or []))
+        if not chores and not (unadvised and advises):
             return ""  # nothing to look at, or every thing was looked at last round
-        self._start(seen, busy, setup)
+        self._start(seen, busy, setup, chores)
         return "running"
 
-    def _orders(self, s: Settings) -> tuple:
-        """Numbers of all the Orders waiting for approval. Reads GitHub: at most once every ORDER_POLL_SECONDS; when it cannot,
+    def _waiting(self, s: Settings, rests: bool, anew: bool) -> tuple[tuple, bool]:
+        """(numbers of all the Orders waiting for approval, whether something waits for the person and has no advice). Reads
+        GitHub: at most once every ORDER_POLL_SECONDS, and once in an interval while only the advice needs it; when it cannot,
         there are none for now. None either while the person has paused new work."""
-        if s.order_tier == "off" or gates.person_pause(self.k):
-            return ()
-        if self.orders_at is None or time.monotonic() - self.orders_at >= ORDER_POLL_SECONDS:
-            self.orders_at = time.monotonic()
-            try:
-                dm = _dm(self.k)
-                self.orders = tuple(o.number for o in waiting_orders(
-                    self.k, dm.open_items() if dm is not None else [], desks.sia(self.k).gh.list_issues(), most=None))
-            except ConfigError:
-                self.orders = ()
-        return self.orders
+        from kernel import advice
+        k, verdicts = self.k, s.order_tier != "off" and not rests
+        if gates.person_pause(k):
+            return (), False
+        every = ORDER_POLL_SECONDS if verdicts else s.interval_minutes * 60
+        if self.waits_at is not None and time.monotonic() - self.waits_at < every:
+            return self.waits
+        dm = _dm(k)
+        items = dm.open_items() if dm is not None else []
+        if not verdicts and not advice.needs_queue(k, items):
+            return (), False
+        self.waits_at, self.waits = time.monotonic(), ((), False)
+        with contextlib.suppress(ConfigError):
+            issues = desks.sia(k).gh.list_issues()
+            orders = waiting_orders(k, items, issues, s.screen, most=None) if s.order_tier != "off" else []
+            things = advice.waiting(k, items, issues)
+            advice.drop_old(k, things)
+            self.waits = tuple(o.number for o in orders), bool(advice.to_ask(k, things, orders, anew))
+        return self.waits
 
-    def _start(self, seen: Look, busy, setup: str) -> None:
+    def _start(self, seen: Look, busy, setup: str, chores: bool) -> None:
+        """chores: whether something is new that is asked about first; else only the advice is asked for."""
         k = self.k
         # The round's process waits for this lock as soon as it starts: start the process first, record it with its pid and start time in one go, then let go.
         # If the dispatcher dies in between, the state has no such round; the process notices and exits by itself
@@ -728,9 +771,9 @@ class Watch:
             born = born_at(proc.pid)
             if setup != st.get("setup", ""):
                 st.update(ANEW, setup=setup)
-            st.update(next=n + 1, last_started=time.time(),
+            st.update(next=n + 1, last_advised=time.time(), **({"last_started": time.time()} if chores else {}),
                       running={"round": round_id, "started": now(), "started_at": time.time(), "things": seen.things,
-                               "pid": proc.pid, "born": born})
+                               "pid": proc.pid, "born": born, "advising": not chores})
             self.in_flight, self.pid, self.known = True, proc.pid, (round_id, proc.pid, born)
 
     def _wind_down(self) -> str:
@@ -771,6 +814,7 @@ def _crashed(k, running: dict, why: str = GONE, stopped: bool = False) -> None:
 def round_main(home: str, round_id: str, given: str = "{}") -> int:
     """Run one round: materials, instance, proposals, then check each and carry it out or only record it. Any error is
     caught here and recorded as a broken round."""
+    from kernel import advice
     from kernel.supervisor import Kernel
 
     class RoundRuns(runs.RunStore):
@@ -791,22 +835,31 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
     k.worker = True  # the dispatcher clears the stop switch; this only reads it
     k.catch_stop_signals()
     with filelock.hold(_state_file(k).with_suffix(".lock")):  # wait for the dispatcher to record this round
-        mine = (_load(k).get("running") or {}).get("round") == round_id
-    if not mine:
+        running = _load(k).get("running") or {}
+    if running.get("round") != round_id:
         return 1  # the state has no such round (the dispatcher died before recording it): do nothing
+    finished, outcome = functools.cache(lambda: finished_lately(k)), "ok"
+    if not running.get("advising"):
+        try:
+            info = json.loads(given)
+            outcome, why, extra = _round(k, round_id, info if isinstance(info, dict) else {}, finished)
+        except Exception as e:  # any error in this round only makes this round broken
+            outcome, why, extra = "failed", f"The Kernel's side failed ({e.__class__.__name__}: {brief(str(e), 300)})", {}
+        try:
+            _end_round(k, round_id, outcome, why, extra, goes_on=True)
+        except Exception:
+            return 1
     try:
-        info = json.loads(given)
-        outcome, why, extra = _round(k, round_id, info if isinstance(info, dict) else {})
-    except Exception as e:  # any error in this round only makes this round broken
-        outcome, why, extra = "failed", f"The Kernel's side failed ({e.__class__.__name__}: {brief(str(e), 300)})", {}
-    try:
-        _end_round(k, round_id, outcome, why, extra)
+        if outcome not in ("paused", "stopped"):  # else there is no model to ask, or no time
+            advice.give(k, round_id, finished)
+        _end_round(k, round_id, outcome, "", {})
     except Exception:
         return 1
     return 0 if outcome == "ok" else 1
 
 
-def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
+def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | None]) -> tuple[str, str, dict]:
+    """finished: finished_lately, asked once in a round."""
     raw = k.config.raw()
     s, problem = settings(raw)
     if problem or s.mode == "off":
@@ -819,15 +872,15 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
         return "failed", cannot_run(k), {}
     busy = [x for x in given.get("busy") or [] if isinstance(x, str)]
     facts = _facts(k, busy)
-    orders, known, finished = (), None, None
+    orders, known, done = (), None, None
     if s.order_tier != "off" and not gates.person_pause(k):
         try:
             reconcile_orders(k)  # first settle the verdicts the last round did not record an outcome for (the daily cap counts what was really approved)
             issues = desks.sia(k).gh.list_issues()
             most = SHRINK[min(_load(k).get("failures", 0), len(SHRINK) - 1)] if model else MAX_ORDERS
             orders = tuple(waiting_orders(k, facts["items"], issues, s.screen, most))
-            finished = finished_lately(k) if orders else None
-            known = known_orders(k, issues, facts["attempts"], finished or [])
+            done = finished() if orders else None
+            known = known_orders(k, issues, facts["attempts"], done or [])
         except ConfigError:
             orders = ()  # GitHub cannot be reached right now: no Order verdicts this round; next round looks again
     seen = look(k, cfg, busy, facts, tuple(o.number for o in orders))
@@ -847,7 +900,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     prune(state.parent.parent)
     shutil.rmtree(ws, ignore_errors=True)
     (ws / "review").mkdir(parents=True)
-    write_materials(k, cfg, facts, seen, ws / "materials", orders, known, finished is not None)
+    write_materials(k, cfg, facts, seen, ws / "materials", orders, known, done is not None)
     a = {"id": round_id, "kind": KIND, "agent_pgid": None, "log_dir": str(k.runs_dir / KIND / round_id)}
     started = time.monotonic()
     limit = float(cfg.limits.per_attempt_seconds)  # the per-Run time and cost limits and the call timeout hold for a keeper round too
@@ -895,18 +948,22 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     return "ok", "", extra
 
 
-def _end_round(k, round_id: str | None, outcome: str, why: str, extra: dict) -> None:
-    """End a round, once: record the event; update the state (a broken round backs off, several in a row escalate; a good one records what it looked at)."""
+def _end_round(k, round_id: str | None, outcome: str, why: str, extra: dict, goes_on: bool = False) -> None:
+    """End a round, once: record the event; update the state (a broken round backs off, several in a row escalate; a good one records what it looked at).
+    goes_on: only its part about chores and Orders ends. What comes of the advice, which is asked for next, is not in this."""
     raw = k.config.raw()
     s, _ = settings(raw)
     wrote: list[int] = []
 
     def change(st: dict) -> None:
-        if (st.get("running") or {}).get("round") != round_id:
+        running = st.get("running") or {}
+        if running.get("round") != round_id:
             return  # already ended
+        st["running"] = {**running, "advising": True, "started_at": time.time()} if goes_on else None  # each part has a round's whole time
+        if running.get("advising"):
+            return
         wrote.append(1)
-        seen = st["running"].get("things") or []
-        st["running"] = None
+        seen = running.get("things") or []
         st["last"] = {"round": round_id, "at": now(), "outcome": outcome, "why": why, "model": extra.get("model"),
                       "counts": extra.get("counts") or {}}
         if outcome == "ok":
@@ -1973,7 +2030,7 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
                 _carefully("escalating", escalate, k, f"The verdict on #{o.number} \"{o.title}\" was not carried out: {why}. Please decide.",
                            f"order:{o.number}", round_id, "kernel")
         k.record.event("order_verdict", None, round=round_id, target=o.number, title=clean(o.title, 200),
-                       source="picking" if o.item is not None else "placed", item=o.item, tier=tier,
+                       source="picking" if o.item is not None else "placed", item=o.item, digest=o.digest, tier=tier,
                        verdict=verdict, of=of, proposed=(p or {}).get("verdict", ""), **_whose(why, p),
                        evidence=(p or {}).get("evidence", []), found=len(grounded(o, p["evidence"], known)) if p else 0, outcome=outcome,
                        **({"screen": screen_record(o, p), "owner_only": (p or {}).get("owner_only")} if o.screen == "agent" else {}))
@@ -2199,7 +2256,7 @@ def status_line(k) -> str:
                     f"{brief(last.get('why', ''), 120)}")
             by = f", by {last['model']}" if last.get("model") else ""
             head += f"; last round ({last.get('round')}, {last.get('at')}{by}) {what}"
-        else:
+        elif st.get("next", 1) == 1:  # else it was only asked for advice so far
             head += "; no round yet"
         lines.append(head + ".")
     if not problem and s.order_tier != "off" and not held:
@@ -2369,6 +2426,24 @@ def _order_report(k, later: dict) -> list[str]:
     return lines
 
 
+def _advice_report(k) -> list[str]:
+    """What asking for advice (kernel/advice.py) used, and what came of it."""
+    asked = _events(k, ("advice_round",))
+    if not asked:
+        return []
+    tokens: dict = {}
+    for e in asked:
+        plan_usage.add_tokens(tokens, e.get("tokens"))
+    lines = ["", f"What SIA would answer to what waits for you (ADR-0046): asked {len(asked)} times, "
+                 f"{sum(e.get('given') or 0 for e in asked)} advices given; it took {duration(sum(float(e.get('seconds') or 0) for e in asked))} in all"
+                 + (f", tokens {plan_usage.tokens_text(tokens)}" if tokens else "") + "."]
+    none = [(e, name, why) for e in asked for name, why in (e["missed"] if e.get("missed") else
+            {", ".join(e.get("asked") or []) or "nothing": e.get("why", "")} if e.get("outcome") != "ok" else {}).items()]
+    if none:
+        lines += ["Asked, and no advice came (the latest 5):"] + [f"  [{e.get('round')}] {name}: {brief(str(why), 160)}" for e, name, why in none[-5:]]
+    return lines
+
+
 def _evidence_count(e: dict) -> str:
     """How many items of evidence a verdict gave, and in how many the Kernel found a source in the materials (records
     from before ADR-0032 point 11 lack the second part)."""
@@ -2389,7 +2464,7 @@ def report_text(k) -> str:
                        if s.mode == "off" else f"Keeper: now in {MODE_PLAIN[s.mode]}{f', but {held}' if held else _asks(k)}.") \
         + (f"\n{order_line}" if order_line else "")
     if not rounds and not actions:
-        return head + "\nNo round has run yet."
+        return "\n".join([head, *(_advice_report(k) or ["No round has run yet."])])
     by = {o: sum(1 for r in rounds if r.get("outcome") == o) for o in ("ok", "failed", "stopped", "paused")}
     tokens: dict = {}
     for r in rounds:
@@ -2445,7 +2520,7 @@ def report_text(k) -> str:
     done = [(i, e) for i, e in enumerate(actions) if e.get("outcome") == "executed"]
     if done:
         lines += ["", f"Carried out ({len(done)} in all, the latest 10):"] + [one(i, e) for i, e in done[-10:]]
-    lines += _order_report(k, later)
+    lines += _order_report(k, later) + _advice_report(k)
     gave_up = _events(k, ("keeper_gave_up",))
     if gave_up:
         lines += ["", f"Times the Kernel stopped retrying a batch after broken rounds in a row: {len(gave_up)} (latest: {gave_up[-1].get('round')}, "
