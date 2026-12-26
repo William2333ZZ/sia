@@ -45,11 +45,11 @@ class TwoLayers(unittest.TestCase):
 
     def test_errors_are_clear(self):
         for node, frag in (
-                ({"id": "a", "kind": "agent", "role": "r", "criteria": ["x"]}, "没引用 Station"),
-                ({"id": "a", "kind": "agent", "station": "不存在", "criteria": ["x"]}, "不存在的 Station"),
-                ({"id": "a", "kind": "agent", "station": "implement", "criteria": "x"}, "criteria 必须是"),
-                ({"id": "a", "kind": "agent", "station": "implement", "criteria": [""]}, "criteria 必须是"),
-                ({"id": "a", "kind": "gate", "role": "r", "op": "review_copy", "criteria": ["x"]}, "不认识的字段")):
+                ({"id": "a", "kind": "agent", "role": "r", "criteria": ["x"]}, "names no station"),
+                ({"id": "a", "kind": "agent", "station": "不存在", "criteria": ["x"]}, "not in the station library"),
+                ({"id": "a", "kind": "agent", "station": "implement", "criteria": "x"}, '"criteria" to be'),
+                ({"id": "a", "kind": "agent", "station": "implement", "criteria": [""]}, '"criteria" to be'),
+                ({"id": "a", "kind": "gate", "role": "r", "op": "review_copy", "criteria": ["x"]}, "unknown fields")):
             with self.assertRaises(definition.DefinitionError) as cm:
                 definition.parse({"nodes": [node]})
             self.assertIn(frag, str(cm.exception))

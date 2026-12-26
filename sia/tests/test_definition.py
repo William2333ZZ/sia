@@ -42,23 +42,23 @@ class Validation(unittest.TestCase):
         self.assertEqual([n.id for n in workflow.DEFAULT_DEFINITION.nodes], ["work", "review-copy", "review"])
 
     def test_rejects_bad_definitions(self):
-        self.rejects(defn(node("a"), node("a")), "重复")
+        self.rejects(defn(node("a"), node("a")), 'two nodes with the id "a"')
         self.rejects(defn({"id": "a", "kind": "script", "role": "甲"}), "kind")
         self.rejects(defn({"id": "a", "kind": "agent"}), "role")
-        self.rejects(defn(node("a", needs=["b"])), "不存在")
-        self.rejects(defn(node("a", needs=["b"]), node("b", needs=["a"])), "有环")
-        self.rejects(defn(node("a", needs=["a"])), "有环")
+        self.rejects(defn(node("a", needs=["b"])), 'needs "b", which is not a node')
+        self.rejects(defn(node("a", needs=["b"]), node("b", needs=["a"])), "form a cycle")
+        self.rejects(defn(node("a", needs=["a"])), "form a cycle")
         self.rejects({"nodes": []}, "nodes")
-        self.rejects(defn(node("a", args=["x"])), "不认识的字段")
+        self.rejects(defn(node("a", args=["x"])), "unknown fields")
 
     def test_gates_only_take_known_ops_with_exactly_their_params(self):
         gate = {"id": "g", "kind": "gate", "role": "甲"}
         definition.parse(defn(node("a"), {**gate, "needs": ["a"], "op": "review_copy"}))
         for op in ("submit_spec", "amend", ""):
-            self.rejects(defn(node("a"), {**gate, "needs": ["a"], "op": op}), "不支持")
-        self.rejects(defn({**gate, "op": "review_copy", "args": {"x": 1}}), "不认识的字段")
-        self.rejects(defn(node("a"), {**gate, "needs": ["a"], "op": "open_pr"}), "参数必须正好")
-        self.rejects(defn(node("a"), {**gate, "needs": ["a"], "op": "review_copy", "params": {"x": "a.p"}}), "参数必须正好")
+            self.rejects(defn(node("a"), {**gate, "needs": ["a"], "op": op}), "not supported")
+        self.rejects(defn({**gate, "op": "review_copy", "args": {"x": 1}}), "unknown fields")
+        self.rejects(defn(node("a"), {**gate, "needs": ["a"], "op": "open_pr"}), "must be exactly")
+        self.rejects(defn(node("a"), {**gate, "needs": ["a"], "op": "review_copy", "params": {"x": "a.p"}}), "must be exactly")
 
     def test_order_follows_dependencies(self):
         d = definition.parse(defn(node("b", needs=["a"]), node("a")))
@@ -132,7 +132,7 @@ class DefinitionThroughDecide(unittest.TestCase):
     def test_bad_definition_is_refused_by_parse_and_by_the_entry(self):
         with self.assertRaises(definition.DefinitionError) as cm:
             definition.parse(defn(node("a", needs=["a"])))
-        self.assertIn("有环", str(cm.exception))
+        self.assertIn("form a cycle", str(cm.exception))
         with self.assertRaises(definition.DefinitionError):
             definition.parse({"nodes": []})
         # 输入里带的 definition 不再生效：照默认 Line 走
@@ -169,15 +169,15 @@ class BadNodeStopsParse(unittest.TestCase):
             {"id": "work", "kind": "agent", "station": "nope", "produces": ["work_product"]},
             {"id": "rev", "kind": "agent", "station": "review", "needs": ["work"], "produces": ["verdict"],
              "reject_to": "zzz", "max_reworks": 2}], "after": ["check"]}
-        self.assertIn("不存在的 Station", self.refusal(d))
+        self.assertIn("not in the station library", self.refusal(d))
 
     def test_missing_needs_target_is_reported(self):
-        self.assertIn("不存在", self.refusal(defn(node("a"), node("b", needs=["ghost"], reject_to="b", max_reworks=1))))
+        self.assertIn("which is not a node", self.refusal(defn(node("a"), node("b", needs=["ghost"], reject_to="b", max_reworks=1))))
 
     def test_gate_with_missing_needs_target_is_reported(self):
         gate = {"id": "g", "kind": "gate", "role": "甲", "op": "open_pr", "needs": ["ghost"],
                 "params": {"title": "nowhere.t", "body": "a.p"}}
-        self.assertIn("不存在", self.refusal(defn(node("a", produces=["p"]), gate)))
+        self.assertIn("which is not a node", self.refusal(defn(node("a", produces=["p"]), gate)))
 
     def test_bad_node_field_is_reported(self):
         bad = node("bad", max_reworks="x")
@@ -191,7 +191,7 @@ class BadNodeStopsParse(unittest.TestCase):
                 "params": {"title": "other.t", "body": "other.p"}}
         msg = self.refusal(defn(node("other", produces=["t", "p"]), node("c"),
                                  node("b", needs=["ghost"], reject_to="c", max_reworks=1), gate))
-        self.assertIn("不存在", msg)
+        self.assertIn("which is not a node", msg)
 
     def test_station_checks_skipped_for_tainted_node_but_reported_when_upstream_is_fine(self):
         def refusal_for(extra_needs):
@@ -200,15 +200,15 @@ class BadNodeStopsParse(unittest.TestCase):
                 node("w", station="review", needs=["x"], produces=["work_product", "verdict"]),
                 node("r", station="review", needs=["w"] + extra_needs, produces=["work_product", "verdict"]),
                 node("io", station="review", needs=extra_needs)))
-        self.assertIn("不能审同一个", refusal_for([]))
-        self.assertIn("不存在", refusal_for(["ghost"]))
+        self.assertIn("cannot review what the same station made", refusal_for([]))
+        self.assertIn("which is not a node", refusal_for(["ghost"]))
 
     def test_review_station_cannot_review_its_own_station(self):
         msg = self.refusal(defn(
             node("x", station="implement", produces=["work_product"]),
             node("w", station="review", needs=["x"], produces=["work_product", "verdict"]),
             node("r", station="review", needs=["w"], produces=["work_product", "verdict"])))
-        self.assertIn("不能审同一个", msg)
+        self.assertIn("cannot review what the same station made", msg)
 
 
 if __name__ == "__main__":
