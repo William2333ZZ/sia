@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from kernel import (agents, decision, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
-                    login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
+                    login_check, order_queue, picking, project_queues, publish, questions, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text, brief
 
 REPO = Path(__file__).resolve().parent.parent
@@ -177,6 +177,8 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
     for a in ready:  # a `sia resume` the decision maker typed (with SIA not running): the same event as one typed while it runs
         desks.take_up(k, a)
         k.record.event("resume_requested", a["id"], by="decision_maker")
+    for program in sorted({p for a in ready for p in (a.get("programs") or {}).values()} & login_check.held(k).keys()):
+        questions.say(login_check.looks_at(program))  # each Run looks before it calls that program
     out = Pool.open(k, cfg, None, dm, resume=[a["id"] for a in ready]).run()
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)
@@ -492,6 +494,7 @@ class Pool:
         if self.desk is None:
             return
         self.looks = {name: x for name, x in self.looks.items() if x.is_alive()}
+        say = None if self.resident or self.workers or self.adopted else questions.say  # else the person waits for this alone
         on_record = login_check.broken(self.k)
         for name in login_check.due(self.k, self.team):
             adapter = self.team.adapters[name]
@@ -499,7 +502,7 @@ class Pool:
                 if before_new_work:
                     self.k.login_works(adapter)
             elif name not in self.looks:
-                self.looks[name] = threading.Thread(target=self.k.login_works, args=(adapter,), daemon=True)
+                self.looks[name] = threading.Thread(target=self.k.login_works, args=(adapter, say), daemon=True)
                 self.looks[name].start()
 
     def resume_requested(self) -> None:

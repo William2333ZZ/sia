@@ -35,6 +35,7 @@ CHECK_EVERY_SECONDS = 3600
 RECHECK_SECONDS = 300
 MOST_RESTS = 12  # of these between two looks: an hour
 CHECK_TIMEOUT_SECONDS = 120
+KEY_SECONDS = 30  # as long as a look at a key waits for its model service
 LIVE = ("claude-code", "codex")  # the check makes a call or asks the program itself
 REAL = (*LIVE, "mcode")          # ... and the programs whose stored login is checked without one
 
@@ -336,9 +337,15 @@ def _changed(last: dict, files: str) -> bool:
     return last.get("files", files) != files
 
 
-def look(k, adapter: agents.Adapter, key_works) -> bool:
+def looks_at(program: str) -> str:
+    """What a person reads before a command that they typed waits for a look."""
+    seconds = KEY_SECONDS if program in agents.GATEWAY_SETTINGS else CHECK_TIMEOUT_SECONDS
+    return f"SIA first looks whether the login of {supply.program(program).plain} works. This can take up to {seconds} seconds."
+
+
+def look(k, adapter: agents.Adapter, key_works, say=None) -> bool:
     """Look whether a program can log in now, write down what was found, and say it: whether work may start. key_works(k, adapter):
-    model_login.key_works, which this file cannot import."""
+    model_login.key_works, which this file cannot import. say: takes the line for a person who waits (looks_at)."""
     name, at, files = adapter.name, time.time(), _files(k, adapter)
     st = _load(k)
     if (note := st.get("broken", {}).get(name)) and not _asks(st, name) and not _is_due(k, st, adapter):
@@ -356,6 +363,8 @@ def look(k, adapter: agents.Adapter, key_works) -> bool:
                 st.get("broken", {}).get(name, {}).pop(part, None)
         return anew
     anew = _update(k, begin)
+    if say and (name in agents.GATEWAY_SETTINGS or name in REAL):
+        say(looks_at(name))
     settled = True  # whether the login itself is what fails, not something in the way of it
     if name in agents.GATEWAY_SETTINGS:
         why, settled = key_works(k, adapter)

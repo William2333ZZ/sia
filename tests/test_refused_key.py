@@ -9,6 +9,8 @@ python3 -m unittest tests.test_refused_key -v
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -421,6 +423,7 @@ class StoppedAndStartedAgain(Case):
             said = self.sia(*command, expect=code)
             self.names_the_way_out(said)
             self.assertIn("if SIA is not running", " ".join(said.split()), "each of these has ended, and looks at nothing any more")
+            self.assertEqual(said.count("SIA first looks whether the login of Cursor works. This can take up to 30 seconds.\n"), 1, said)
             if i == 0:
                 self.assertEqual(len(self.said()), self.asked + 1)
         self.assertEqual((len(self.starts()), len(self.events("attempt_started"))), (1, 1))
@@ -449,7 +452,7 @@ class WhatIsAsked(Case):
     def setUp(self) -> None:
         super().setUp()
         self.k = Kernel(self.home)
-        for name, stand_in in (("kernel.model_login.TRY_SECONDS", 1), (
+        for name, stand_in in (("kernel.login_check.KEY_SECONDS", 1), (
                 "http.client.HTTPSConnection", lambda host, port, timeout, context: HTTPConnection(host, port, timeout=timeout))):
             patch = mock.patch(name, stand_in)
             patch.start()
@@ -539,8 +542,9 @@ class WhatIsAsked(Case):
             with self.subTest(says=says):
                 login_check.forget(self.k, ["cursor"])
                 self.mark()
-                self.service.says = says
+                self.service.says, began = says, time.monotonic()
                 self.assertEqual((self.look(), list(self.on_record())), (not held, ["cursor"] if held else []))
+                self.assertLess(time.monotonic() - began, 30, "KEY_SECONDS is one second here")
                 self.assertEqual("cursor" in gates.logins(self.k), held)
                 for part in words:
                     self.assertIn(part, gates.logins(self.k)["cursor"].why)
@@ -583,6 +587,7 @@ class WhatIsAsked(Case):
                 self.service.says = program_asks.return_value = None
                 self.assertTrue(self.look("opencode"))
                 self.assertEqual((self.said(), program_asks.call_count), (([401, 503, 200], 0) if api == "chat" else ([], 3)))
+                self.assertLessEqual({asked.args[-1] for asked in program_asks.call_args_list}, {login_check.KEY_SECONDS})
 
 
 class NoWord(Case):
@@ -753,6 +758,12 @@ class OnRecord(Case):
         with mock.patch.object(parallel, "resume", side_effect=lambda *_: self.due()), \
                 mock.patch.object(Config, "startable", return_value=(None, None)):
             self.assertTrue(self.k.resume())
+
+    def test_a_person_who_waits_for_a_look_reads_what_it_looks_at(self):
+        with mock.patch.object(Config, "startable", return_value=(None, self.team())), contextlib.redirect_stdout(io.StringIO()) as said:
+            self.k.preflight()
+            self.k.preflight()
+        self.assertEqual(said.getvalue(), "SIA first looks whether the login of Codex works. This can take up to 120 seconds.\n", "once an hour")
 
     def test_only_a_call_that_reached_the_service_since_then_says_that_it_works(self):
         for ending, stop, seconds, works in (

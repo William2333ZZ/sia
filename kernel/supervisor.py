@@ -44,7 +44,7 @@ from typing import Callable
 from kernel import (advice, agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, model_login, onboard, order_moves, picking,
-                    project_flow, projects,
+                    project_flow, projects, questions,
                     resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
@@ -154,7 +154,7 @@ class Kernel:
             on_record = login_check.broken(self)
             self.preflight()
             for name in sorted(on_record.keys() & adapter.programs):  # a person may have repaired it, and waits for this Run
-                self.login_works(adapter.adapters[name])
+                self.login_works(adapter.adapters[name], questions.say)
             shut = {name: g for name, g in gates.logins(self).items() if not g.trying}
             if shut and seats.room(self, cfg, adapter, (), ()).new_seat(seats.SIA, shut) is None:
                 raise runs.Refused("\n".join(["SIA did not start a new Run.", *map(gates.text, shut.values())]))
@@ -441,11 +441,11 @@ class Kernel:
         login_check.look_again(self)
         for name in login_check.due(self, team):
             if name not in login_check.broken(self):
-                self.login_works(team.adapters[name])
+                self.login_works(team.adapters[name], questions.say)
 
-    def login_works(self, adapter) -> bool:
-        """Look whether this program can log in now. What was found is on record then."""
-        return login_check.look(self, adapter, model_login.key_works)
+    def login_works(self, adapter, say=None) -> bool:
+        """Look whether this program can log in now. What was found is on record then. say: for a person who waits for it."""
+        return login_check.look(self, adapter, model_login.key_works, say)
 
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
