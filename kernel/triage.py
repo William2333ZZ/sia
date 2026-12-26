@@ -57,7 +57,7 @@ import re
 import unicodedata
 
 from kernel import calls, desks, filelock, workflow_host
-from kernel.decision import LABEL_APPROVAL, CommandLineDecisionMaker, request
+from kernel.decision import LABEL_APPROVAL, NO_OPINION, CommandLineDecisionMaker, request
 from kernel.limits import ConfigError
 from kernel.records import brief, now, sentence_around
 
@@ -502,7 +502,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
     def _note(self, rec: dict) -> str:
         p = rec.get("proposal")
         if not p:
-            return f"SIA has no usable opinion: {rec.get('problem', '')}"
+            return f"{NO_OPINION}: {rec.get('problem', '')}"
         why = f" (Kernel: {rec['human_only']})" if rec.get("human_only") else ""
         return f"SIA would say: {p['decision_text']}; {p['rule']}; reason: {p['reason']}{why}"
 

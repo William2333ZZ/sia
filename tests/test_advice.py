@@ -14,7 +14,7 @@ import unittest
 from datetime import datetime, timedelta
 from unittest import mock
 
-from kernel import advice, agents, decision, desks, github_channel, inbox, keeper, order_drafts, order_ops, picking, runs, workflow_host
+from kernel import advice, agents, decision, desks, github_channel, inbox, keeper, order_drafts, order_ops, picking, runs, triage, workflow_host
 from kernel.limits import ConfigError
 from tests import test_inbox, test_keeper, test_keeper_asks
 from tests.test_keeper_asks import NAME, says, verdict
@@ -235,6 +235,20 @@ class EachKindOfThing(Case):
             workflow_host.decision_maker(self.kernel()).ask("Which colour?", "", "a-0712:q")
         self.write(projects={"my-app": {"repo": "you/my-app", "branch": "main", "check": ["true"], "issues": "own"}})
         self.assertEqual((self.look(), self.asked_about(), self.given()), ([], [], {}))
+
+
+    def test_what_the_triage_agent_has_no_usable_opinion_on_gets_one(self):
+        """The inbox shows it in the place of the note that says so."""
+        self.ask(decision.LABEL_APPROVAL, FOLLOW_UP, issue=5)
+        f = self.home.kernel / "channel" / "inbox.json"
+        data = json.loads(f.read_text())
+        note = data["items"][0]["triage_note"] = triage.TriageDecisionMaker._note(None, {"problem": "It answered in no form that SIA can read"})
+        f.write_text(json.dumps(data))
+        self.assertIn(note, self.inbox())
+        self.assertEqual((self.look(), list(self.given())), (["ok"], ["item 1"]))
+        printed = self.inbox()
+        self.assertIn("SIA would say yes.", printed)
+        self.assertNotIn("no usable opinion", printed)
 
 
 class OnThisComputer(Case):
@@ -465,6 +479,8 @@ class NeedsALookOfItsOwn(Case):
 
     def test_what_it_lists_counts_with_the_words_alone_too_and_so_does_nothing_said(self):
         for given, says_so in ((["Send it to everybody"], "SIA says that only you may decide on a part of it: “Send it to everybody”."),
+                               (["", " ", "\u200b"], ""),
+                               (["", "Send it to everybody"], "SIA says that only you may decide on a part of it: “Send it to everybody”."),
                                ("none", "SIA did not say whether only you may decide on a part of it.")):
             with self.subTest(given):
                 name = self.ask(decision.SPEC, f"#3 A greeting\n\nPlan {len(self.asked_about())}.", 200 + len(self.asked_about()), issue=3)
@@ -658,6 +674,28 @@ class TwoRequests(Case):
         self.assertGreater(st["backoff_until"], 0)
         self.assertEqual((self.round(), list(self.given())), ([], [first, second]))
         self.assertEqual(self.state()["failures"], 1)
+
+    def test_a_damaged_record_that_the_look_for_the_advice_reads_stops_no_chore(self):
+        """The chore is a program that got no new work because its Runs failed. A round begins for it as without an advice. When the
+        record is one that the chores need too, that round fails, and SIA tells the person after the third."""
+        self.write(pause_after_failures=1)
+        self.endpoint = says([])
+        k, name = self.kernel(), self.failed()
+        a = {**k.runs.create("Tidy up."), "programs": {"implementer": "fake"}}
+        k.runs.end_segment(a, runs.Finished.failed("The check failed twice."))
+        orders = desks.sia(k).items.file
+        whole = json.loads(orders.read_text())
+        yes = whole[name[1:]]
+        for judges in ("off", "advise"):
+            for what, order, state, outcome in (("nothing", yes, {}, "ok"), ("the time of the last request", yes, {"last_advised": "x"}, "ok"),
+                                                ("the yes in an Order's record", {**yes, "lock": 5}, {}, "failed")):
+                with self.subTest(orders=judges, damaged=what):
+                    self.keep("on", orders=judges)
+                    orders.write_text(json.dumps({**whole, name[1:]: order}))
+                    self.again()
+                    self.state(advice={}, **state)
+                    self.assertEqual([r["outcome"] for r in self.round()], [outcome])
+                    self.assertEqual(name in self.given(), outcome == "ok")
 
     def test_each_has_an_interval_of_its_own(self):
         """A new Order does not wait longer for its verdict because the advice was asked for a moment ago, and a thing without an

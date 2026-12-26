@@ -27,6 +27,7 @@ from pathlib import Path
 
 from kernel import (agents, calls, desks, gates, inbox, keeper, launcher, order_drafts, order_ops, picking, runs, step, supply,
                     workflow_host)
+from kernel.decision import NO_OPINION
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, follow, now, wiped
 
@@ -114,10 +115,10 @@ def needs_queue(k, items: list[dict]) -> bool:
 
 
 def waiting(k, items: list[dict], issues: list[dict] | None) -> list[Thing]:
-    """All that waits for the person's yes or no and has no opinion of the triage agent. items: whole records of the inbox.
-    issues: SIA's queue; None when nobody read it."""
+    """All that waits for the person's yes or no and has no opinion of the triage agent that it can use. items: whole records of
+    the inbox. issues: SIA's queue; None when nobody read it."""
     out = [Thing(f"item {i['number']}", _digest([i.get(x) for x in _ASKED]), source=i) for i in items
-           if i["kind"] == "approval" and not i.get("triage_note") and not i.get("ref")]
+           if i["kind"] == "approval" and (i.get("triage_note") or NO_OPINION).startswith(NO_OPINION) and not i.get("ref")]
     queue = None if issues is None else {i["number"]: i for i in issues if i["state"] == "open"}
     records = {int(n): rec for n, rec in desks.sia(k).items.load().items()}
     beside = [n for n in _beside(k, records, issues) if queue is None or n in queue]
@@ -193,6 +194,13 @@ def _last_finished(k, since: float) -> float:
                 if (desks.where(k.runs.get(e["attempt"])) or ("",))[0] == desks.SIA:
                     return at
     return 0.0
+
+
+def look(k, items: list[dict], issues: list[dict], judged: list[keeper.Order], anew: bool) -> list[Thing]:
+    """The dispatcher's look: those to ask about (to_ask). What is on record about another text, or waits no longer, goes."""
+    things = waiting(k, items, issues)
+    drop_old(k, things)
+    return to_ask(k, things, judged, anew)
 
 
 def drop_old(k, things: list[Thing]) -> None:
@@ -500,6 +508,8 @@ def _read(x, t: Thing) -> tuple[Advice | None, str]:
 
 def _alone(t: Thing, p: dict) -> str:
     """The keeper's answers on the word hits count by the same rule as for a verdict (keeper.screen_problem)."""
+    if p.get("owner_only"):
+        p = {**p, "owner_only": [part for part in p["owner_only"] if part]}  # a blank one names nothing
     if not keeper.screen_problem(t, p):
         return ""
     if p.get("owner_only"):

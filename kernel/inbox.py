@@ -335,7 +335,7 @@ def _items_printed(items: list[dict], decided: list[dict], held_up: str, beside:
     for i in items:
         n, asked = i["number"], i["kind"] == "question"
         parts.append([Line(f"[Item {n}] {i['title'].words}"), *i["printed"]])
-        if i["triage"]:
+        if i["triage"] and n not in would:  # beside an advice it could only say that triage has no opinion
             parts[-1] += [Line(""), Line("SIA's first opinion (triage):"), Line(i["triage"], True)]
         if n in would:
             parts[-1] += [Line(""), *_would(would[n])]

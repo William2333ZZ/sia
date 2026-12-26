@@ -603,8 +603,8 @@ Enforced by `bin/seed`, `tests/clean_home.py`, `tests/test_seed_project.py`, `te
 ## ADR-0046. What waits for the owner says what SIA would answer
 
 SIA says of each thing that waits for the owner's yes or no what it would answer, `yes` or `no`, and why, in words for
-somebody who writes no code. That is each approval in the inbox without an opinion of the triage agent, and each Order
-that failed or has no yes. The owner decides.
+somebody who writes no code. That is each approval in the inbox without a usable opinion of the triage agent, and each
+Order that failed or has no yes. The owner decides.
 Before this, nine things waited in one home for up to four days. Their texts named functions, files and condition numbers,
 and the keeper said why a thing was the owner's, never what it would say.
 The keeper does it in its round, because it has the records, the limits and the way to a model already. It is a request of
@@ -621,8 +621,8 @@ then by itself. After that it has no advice, or keeps its old one, until its tex
 A request that gets no answer at all, because of a time-out or a model service that is away, does not say whose fault that is.
 So it is no try. But what was in it goes behind the rest and into smaller requests, so one thing that the model cannot handle
 keeps the advice from no other. All that were in such a request rest, for one interval, and twice as long after each further
-one in a row, a day at most. So a day without the service costs six requests, however much waits, and one more for each thing
-that is new. The next answer ends all that. A plan limit, a login or a stop counts nothing. When the request about chores and
+one in a row, a day at most. So with an interval of half an hour a day without the service costs six requests, however much
+waits, and one more for each thing that is new. The next answer ends all that. A plan limit, a login or a stop counts nothing. When the request about chores and
 Orders gets no answer at all, the advice is asked for all the same.
 Advice changes nothing: no setting, no mode and nothing in `keeper.allow` makes an answer of it. It is kept with the title and
 a digest of the text it is about, so it does not show beside a text that SIA knows to be another one. But `sia inbox` does
@@ -636,8 +636,8 @@ shows advice compares what it showed itself.
 The Kernel says which thing the owner should answer by itself, not together with others in one click (`alone`): a change
 to the Kernel, a word of the screen that the keeper did not show to be a mention, what the keeper or the Kernel left to the
 owner before, a text that was cut, an Order with another text on GitHub than its last Run had or the keeper handed up, and
-what `person_only` keeps for a person. The keeper can add to this. It can take away
-only a word of the screen, by the rule it has for a verdict (ADR-0040).
+what `person_only` keeps for a person. The keeper can add to this. It can take away only a word of the screen, by the rule it
+has for a verdict (ADR-0040).
 The text of an Order that only a person may approve goes to the keeper in `waiting.md`, and in no other file of a round. Keys
 are taken out first.
 A home without a keeper asks no model. There is no setting to turn the advice off: a Kernel from before it takes a `keeper`

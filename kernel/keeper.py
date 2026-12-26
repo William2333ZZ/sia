@@ -714,7 +714,8 @@ class Watch:
         every = s.interval_minutes * 60
         # When nothing is asked about chores and Orders: for one interval after the last time, and for a while after a broken round.
         started = st.get("last_started", 0)
-        rests, advises = at < max(st.get("backoff_until", 0), started + every), at >= st.get("last_advised", started) + every
+        rests, advised = at < max(st.get("backoff_until", 0), started + every), st.get("last_advised", started)
+        advises = not isinstance(advised, (int, float)) or at >= advised + every
         if rests and not advises:
             return ""
         if k.stop_requested() or kernels_draining(k):
@@ -733,7 +734,8 @@ class Watch:
     def _waiting(self, s: Settings, rests: bool, anew: bool) -> tuple[tuple, bool]:
         """(numbers of all the Orders waiting for approval, whether something waits for the person and has no advice). Reads
         GitHub: at most once every ORDER_POLL_SECONDS, and once in an interval while only the advice needs it; when it cannot,
-        there are none for now. None either while the person has paused new work."""
+        there are none for now. None either while the person has paused new work. A damaged record that only the advice reads
+        stops only the advice."""
         from kernel import advice
         k, verdicts = self.k, s.order_tier != "off" and not rests
         if gates.person_pause(k):
@@ -743,15 +745,13 @@ class Watch:
             return self.waits
         dm = _dm(k)
         items = dm.open_items() if dm is not None else []
-        if not verdicts and not advice.needs_queue(k, items):
+        if not verdicts and not self._guarded(advice.needs_queue, k, items):
             return (), False
         self.waits_at, self.waits = time.monotonic(), ((), False)
         with contextlib.suppress(ConfigError):
             issues = desks.sia(k).gh.list_issues()
             orders = waiting_orders(k, items, issues, s.screen, most=None) if s.order_tier != "off" else []
-            things = advice.waiting(k, items, issues)
-            advice.drop_old(k, things)
-            self.waits = tuple(o.number for o in orders), bool(advice.to_ask(k, things, orders, anew))
+            self.waits = tuple(o.number for o in orders), bool(self._guarded(advice.look, k, items, issues, orders, anew))
         return self.waits
 
     def _start(self, seen: Look, busy, setup: str, chores: bool) -> None:
