@@ -407,7 +407,7 @@ def _download(new: Path) -> None:
     theirs = {**_env(), "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}  # GitHub is reached as the person's own git reaches it
     alone = {"PATH": theirs.get("PATH", os.defpath), "HOME": str(new), "GIT_CONFIG_NOSYSTEM": "1"}  # their settings change no file
 
-    def run_git(failed: str, env: dict, *argv: str) -> bytes:
+    def run_git(failed: str, env: dict, *argv: str, clicked: str = "") -> bytes:
         try:
             p = subprocess.Popen(["git", *argv], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  start_new_session=True)
@@ -425,11 +425,15 @@ def _download(new: Path) -> None:
         if why and "No space left on device" in said:
             raise Refused(NO_ROOM)
         if why:
-            raise Refused(failed.format(said.splitlines()[-1] if said and p.returncode > 0 else why))
+            why = said.splitlines()[-1] if said and p.returncode > 0 else why
+            raise Refused(failed.format(why), clicked.format(why))
         return out
     run_git(NO_GIT.format("does not work on this computer ({})"), alone, "init", "-q", "--bare", "--template=", str(new / "git"))
-    run_git("SIA's page could not be downloaded ({}): connect this computer to the internet, or set HTTPS_PROXY if it needs a proxy, "
-            "and run this again.", theirs, git, "-c", "credential.helper=", "fetch", "-q", "--depth=1", "--no-tags", URL, COMMIT)
+    connect = "SIA's page could not be downloaded ({}): connect this computer to the internet, "
+    run_git(f"{connect}or set HTTPS_PROXY if it needs a proxy, and run this again.",
+            theirs, git, "-c", "credential.helper=", "fetch", "-q", "--depth=1", "--no-tags", URL, COMMIT,
+            clicked=f"{connect}then click SIA again. If it needs a proxy, type `export HTTPS_PROXY=http://HOST:PORT` in a "
+                    "terminal, and there make this app again.")
     unpacked = "SIA's page was downloaded and could not be unpacked ({}): run this again when the computer is less busy."
     run_git(unpacked, alone, git, f"--work-tree={files}", "checkout", "-q", "--force", "--detach", COMMIT)
     (new / "commit").write_bytes(run_git(unpacked, alone, git, "cat-file", "commit", COMMIT))

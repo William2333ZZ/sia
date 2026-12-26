@@ -366,12 +366,12 @@ exit $code
             page.write_text(test_open.PAGE)
             self.newer()
             (self.bin / "git").unlink(missing_ok=True)
-        again = "in a terminal, make this app again with `.* open --app`"
+        again = "make this app again with `.* open --app`"
         cases = (
             ("an old Node.js", lambda: self.program("node", test_open.NODE.replace("v22.4.1", "v18.0.0")), node_is_well,
-             rf"at {re.escape(str(self.bin / 'node'))} is not new enough for the page \(v18\.0\.0\): {again}"),
+             rf"at {re.escape(str(self.bin / 'node'))} is not new enough for the page \(v18\.0\.0\): in a terminal, {again}"),
             ("no version of Node.js", lambda: self.program("node", "no program\n"), node_is_well,
-             rf"names no version\): {again}"),
+             rf"names no version\): in a terminal, {again}"),
             ("no home", lambda: self.home.rename(self.person / "moved"), lambda: (self.person / "moved").rename(self.home),
              f"put the folder {re.escape(str(self.home))} back"),
             ("an older Kernel", an_older_kernel, back_to_this_kernel, "older than SIA among your apps.*switch-kernel"),
@@ -380,7 +380,8 @@ exit $code
             ("the page ends without a word", lambda: page_that("os._exit(7)"), page_is_well, "exit code 7"),
             ("the page never comes up", lambda: page_that("time.sleep(1000)"), page_is_well, "not up within 1.0 seconds"),
             ("no network", lambda: git_that("echo no network >&2; exit 1"), page_is_well,
-             "could not be downloaded.*connect this computer to the internet"),
+             r"could not be downloaded \(no network\): connect this computer to the internet, then click SIA again\. "
+             rf"If it needs a proxy, type `export HTTPS_PROXY=http://HOST:PORT` in a terminal, and there {again}"),
             ("no room", lambda: git_that("echo No space left on device >&2; exit 1"), page_is_well, "no room left on this disk"),
             ("no git", lambda: self.program("git", "#!/bin/sh\nexit 1\n") or shutil.rmtree(self.kept), page_is_well, "Install git"),
             ("what came is another page", git_that_changes_a_file, page_is_well, "not the page this SIA was made for"),
