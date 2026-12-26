@@ -394,7 +394,8 @@ def handed_up(given: list[dict]) -> dict[tuple[int, str], tuple[bool, str]]:
 
 def _why_left(e: dict) -> tuple[bool, str] | None:
     words = e.get("why") or e.get("reason") or ""
-    if isinstance(words, str) and ((e.get("verdict"), e.get("outcome")) == ("person", "done") or e.get("outcome") == "failed"):
+    outcome = e.get("outcome")
+    if isinstance(words, str) and (e.get("verdict") == "person" and outcome in ("done", "recorded") or outcome == "failed"):
         return e.get("by") == KIND, words
     return None
 

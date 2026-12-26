@@ -525,6 +525,23 @@ class NeedsALookOfItsOwn(Case):
                         self.assertEqual(self.given()[name]["alone"], EDITED, "nobody looked at this text before")
                 self.gh.close(n, "Dropped.", None)
 
+    def test_what_the_keeper_would_leave_to_a_person_where_it_only_records_is_the_same_as_where_it_acts(self):
+        part, reason = "Give every visitor the owner's rights.", "It needs a look."
+        self.write(github={"kind": "local"})  # there an Order that nobody handed up waits for a yes too
+        self.gh = desks.sia(self.kernel()).gh
+        for mode, orders, outcome in (("on", "act", "done"), ("on", "advise", "recorded"), ("shadow", "act", "recorded")):
+            for proposed in (True, False):
+                with self.subTest(mode=mode, orders=orders, proposed=proposed):
+                    self.keep(mode, orders=orders, screen="agent")
+                    name = self.propose(part) if proposed else None
+                    n = self.gh.list_issues()[-1]["number"] if proposed else self.gh.create_issue("Tidy up", part)
+                    self.endpoint = says([{**verdict(n, "person", part), "reason": reason, "owner_only": [], "screen": []}])
+                    self.again()
+                    self.look(), self.look()
+                    self.assertEqual(self.verdicts()[-1], (n, "person", outcome))
+                    self.assertEqual(self.given()[name or f"#{n}"]["alone"], f"SIA looked at it before and left it to you: “{reason}”.")
+                    self.gh.close(n, "Dropped.", None)
+
     def test_the_kernels_note_goes_with_a_thing_and_the_bare_mention_does_not_make_it_alone(self):
         text = "Say in the help text what the Kernel does. Then change kernel/gates.py."
         self.keep("on", screen="agent")
