@@ -1767,15 +1767,12 @@ def why_idle(k, attempts: list[dict]) -> str:
 
 def status_line(k) -> str:
     """The picking part of `sia status`. Nothing when picking is off."""
-    raw = k.config.raw()
-    s, problem = settings(raw)
+    s, problem = settings(k.config.raw())
     if problem or not s.enabled:
         return ""  # with a config error, that line comes from the dispatch gate
     attempts = k.runs.all()
     if gate(k, attempts) is not None:
         head = ""  # stopped, waiting for a person: that line comes from the dispatch gate (kernel/gates.py); not repeated here
-    elif raw.get("parallel_attempts", 1) == 1:
-        head = "Picking: on, but it works only in a parallel `sia serve` (Kernel config parallel_attempts above 1)."
     else:
         head = ("Picking: on (picks the next work by itself when the queue is empty and a slot is free; "
                 + (f"at most {s.auto_approve_per_round} auto-approved a round; Orders involving {MUST_BE_A_PERSON} still need a person"

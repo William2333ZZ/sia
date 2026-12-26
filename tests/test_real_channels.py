@@ -83,7 +83,7 @@ class DecisionMakerOnTheCommandLine(Case):
         box = self.sia("inbox", expect=0)
         self.assertIn("hello 要不要支持中文输出？", box)
         self.assertIn("sia answer 1", box)
-        self.assertIn("After that: SIA works on one Run at a time here and has stopped: use `sia resume` once Run 1 has all its answers.", box)
+        self.assertIn("After that: The running SIA carries on by itself once Run 1 has all its answers; if SIA is not running, use `sia resume`.", box)
         calls_before = len(self.home.calls())
         self.assertIn("still waits for the decision maker to answer", self.sia("resume", expect=2))
         self.assertEqual(len(self.home.calls()), calls_before)

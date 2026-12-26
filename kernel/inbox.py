@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from itertools import groupby
 
@@ -45,7 +45,6 @@ CHECKS_DECIDE = ("That yes only starts the work. SIA uses the finished change wi
                  "shows what waits).")
 LINE_IS_OFF = ("As this home is set now, that work ends at once: SIA refuses the Order before any work is done on it, because the Kernel "
                "Line, the only way to change the Kernel, is off (kernel_line in the Kernel config).")
-KEPT = "your answer is kept until SIA works on several Runs at a time (parallel_attempts is 1 in this home now). Then "
 _ORDER_LINE = re.compile(r"([\w.-]*#\d+) (.*)")
 _CHANGED_TO = "\n\nAfter the change:\n"
 NOT_FOUND = "The two texts were not compared, because the old one was not found. Read the whole new text."
@@ -93,9 +92,7 @@ class Home:
     """What is true of the items in this home and not in every one."""
     keeper_may: frozenset = frozenset()     # the numbers of those that the keeper may still answer
     keeper_left: Mapping[int, tuple[bool, str]] = field(default_factory=dict)  # why it answered others not (keeper.left_to_a_person)
-    first: str = ""                         # what comes before an answer to picking is carried out
     kernel_change: str = STARTS_ONLY        # what a yes to an Order that changes the Kernel leads to
-    goes_on: Callable[[str], str] = str     # who carries the Run of this name on when it has its answers
 
 
 @dataclass(frozen=True)
@@ -207,16 +204,13 @@ def _gather(k, dm) -> dict:
 
 
 def _home(k, dm, verdicts: list[dict]) -> Home:
-    raw = k.config.raw()
-    line = kernel_gate.settings(raw)[0]
+    line = kernel_gate.settings(k.config.raw())[0]
     try:
         may = keeper.may_answer(k, dm.open_items())
     except Exception:  # a damaged record stops a round of the keeper in the same place
         may = ()
     return Home(keeper_may=frozenset(may), keeper_left=keeper.left_to_a_person(verdicts),
-                first=KEPT if raw.get("parallel_attempts", 1) in (None, 1) else "",
-                kernel_change=LINE_IS_OFF if not line.enabled else CHECKS_DECIDE if line.approver == "checks" else STARTS_ONLY,
-                goes_on=lambda run: step.goes_on(k, f"once {run} has all its answers"))
+                kernel_change=LINE_IS_OFF if not line.enabled else CHECKS_DECIDE if line.approver == "checks" else STARTS_ONLY)
 
 
 def _each(of: list, make, lost) -> list[dict]:
@@ -397,8 +391,8 @@ def _proposed(item: dict, run: dict | None, here: Home) -> Shown:
         f"Approve this Order{' to change the Kernel' if changes_kernel else ''}? {_named(line[1], _whole_title(line[2], draft))}",
         " ".join([f"SIA chose this as its next work in {_run_name(item)}.", _who_decides(item["number"], why, draft, here),
                   *(["SIA's note on that round is at the end."] if note else [])]),
-        (f"If you accept: {here.first}{FIXED}{f' {here.kernel_change}' if changes_kernel else ''}",
-         f"If you reject: {here.first}the Order is closed and nothing is built. SIA reads your reason when it next looks for work."),
+        (f"If you accept: {FIXED}{f' {here.kernel_change}' if changes_kernel else ''}",
+         "If you reject: the Order is closed and nothing is built. SIA reads your reason when it next looks for work."),
         whole(theirs(body)), once=None if once is None else whole([*theirs(once), Line(ONLY_ONCE)]))
 
 
@@ -412,6 +406,10 @@ def _who_decides(number: int, why: str, draft: dict | None, here: Home) -> str:
                                         else "Only a person can approve this one.")
 
 
+def _after(run: str) -> str:
+    return f"After that: {step.goes_on(f'once {run} has all its answers')}"
+
+
 def _follow_up(item: dict, run: dict | None, here: Home) -> Shown:
     content, name = item["content"], _run_name(item)
     head, _, order = content.partition("\n\nThe Order, with its whole text:\n\n") if item.get("shows_orders") else ("", "", "")
@@ -419,7 +417,7 @@ def _follow_up(item: dict, run: dict | None, here: Home) -> Shown:
         f"Approve this follow-up Order? {_order_line(order.partition(chr(10))[0], item)}",
         " ".join([f"The review in {name} suggests this follow-up Order. It starts only after a yes.", *_kernels_note(head, item)]),
         (f"If you accept: {FIXED}",
-         f"If you reject: the Order stays open and nobody works on it. Your reason goes to {name}.", f"After that: {here.goes_on(name)}"),
+         f"If you reject: the Order stays open and nobody works on it. Your reason goes to {name}.", _after(name)),
         _with_orders(item))
 
 
@@ -432,7 +430,7 @@ def _split(item: dict, run: dict | None, here: Home) -> Shown:
         + ", ".join(_order_line(x, item) for x in orders),
         " ".join([f"{name} split a spec into Orders. SIA starts on none of them before a yes.", *_kernels_note(head, item)]),
         ("If you accept: the text of each Order here is fixed as it stands, and SIA works on it when its turn comes.",
-         f"If you reject: none of these Orders starts. Your reason goes to {name}.", f"After that: {here.goes_on(name)}"),
+         f"If you reject: none of these Orders starts. Your reason goes to {name}.", _after(name)),
         _with_orders(item))
 
 
@@ -443,7 +441,7 @@ def _spec(item: dict, run: dict | None, here: Home) -> Shown:
         f"Approve this spec? {_order_line(head, item)}",
         f"{name} wrote this spec, the plan that its Orders follow. It waits for your answer.",
         (f"If you accept: the spec's text is fixed as it stands here, and {name} works from it.",
-         f"If you reject: the spec is not approved. Your reason goes to {name}.", f"After that: {here.goes_on(name)}"),
+         f"If you reject: the spec is not approved. Your reason goes to {name}.", _after(name)),
         [Line(f"The whole spec. {BY_AGENT}"), *theirs(body.strip("\n"))])
 
 
@@ -460,7 +458,7 @@ def _change(item: dict, run: dict | None, here: Home) -> Shown:
         f"Change this approved Order? {_named(_number(item), _worked_on(run))}",
         " ".join([f"{name} is working on this Order and asks to change its text. An approved Order changes only after a yes.", *_asked_again(asked)]),
         ("If you accept: the new text replaces the old one, with your note if you add one, and the work is reviewed against it.",
-         f"If you reject: the Order stays as it was. Your reason goes to {name}.", f"After that: {here.goes_on(name)}"), full, change)
+         f"If you reject: the Order stays as it was. Your reason goes to {name}.", _after(name)), full, change)
 
 
 def _asked_again(asked: dict | None) -> list[str]:
@@ -550,9 +548,9 @@ def _already_done(item: dict, run: dict | None, here: Home) -> Shown:
         f"Close this Order as already done? {_named(issue, item.get('title') or '')}",
         f"When SIA looked for its next work in {_run_name(item)}, it judged that {by} already did this. The Kernel's records do not speak against it, "
         "but the Kernel left the closing to you.",
-        (f"If you accept: {here.first}the Kernel checks its records again. If they still allow it, it closes {issue} as not planned, "
+        (f"If you accept: the Kernel checks its records again. If they still allow it, it closes {issue} as not planned, "
          f"with a note that {by} did it.",
-         f"If you reject: {here.first}{issue} stays open, and SIA does not raise it again."),
+         f"If you reject: {issue} stays open, and SIA does not raise it again."),
         [Line("What the Kernel recorded:"), *_own(content)])
 
 
@@ -587,14 +585,14 @@ def _question(item: dict, run: dict | None, here: Home) -> Shown:
         return Shown(
             f"{asks} {_said(_start(ask.get('id') or words))}",
             f"SIA looked for its next work in {name} and {why}",
-            (f"If you answer: {here.first}SIA reads your words when it next looks for work. The answer alone starts no work.",
+            ("If you answer: SIA reads your words when it next looks for work. The answer alone starts no work.",
              "Until you answer: SIA goes on with other work, and this matter stays as it is."), full)
     about = " ".join(x for x in (_asked_about(item, run), _said(_worked_on(run))) if x)
     return Shown(
         f"Answer this question{f' about {about}' if about else ''}? {_said(_start(words))}",
         f"{name} cannot go on without your answer.",
         (f"If you answer: {name} goes on with your words.",
-         f"Until you answer: {name} waits. Waiting uses no time and no plan usage.", f"After that: {here.goes_on(name)}"), full)
+         f"Until you answer: {name} waits. Waiting uses no time and no plan usage.", _after(name)), full)
 
 
 # ====================================================================== the parts of a text
