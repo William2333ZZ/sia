@@ -79,6 +79,8 @@ class ResidentQueue(Case):
         status = self.home.sia("status", "--all").stdout
         self.assertIn(f"Slots: 0 busy of {parallel or 1}. No Orders are queued.", status)
         self.assertIn("Nothing is running: picking is off, so only an Order you approve starts work.", status)
+        again = self.home.sia("serve")
+        self.assertEqual((again.returncode, "already runs in this home" in again.stdout), (2, True), again.stdout)
 
         file = self.home.kernel / "config.json"  # something agents need is gone: the dispatcher now starts nothing
         good = file.read_text()

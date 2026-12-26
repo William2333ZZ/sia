@@ -130,7 +130,7 @@ class Kernel:
 
     # ------------------------------------------------------------ commands
 
-    def lock(self, busy: str = "SIA did not start: a Run is already in progress.") -> None:
+    def lock(self, busy: str = "SIA did not start: it already runs in this home. `sia stop` stops it.") -> None:
         """Only one process at a time drives Runs or swaps SIA's version; the lock is released when it exits."""
         self.kernel_dir.mkdir(parents=True, exist_ok=True)
         self.lock_file = open(self.kernel_dir / "supervisor.lock", "w")
