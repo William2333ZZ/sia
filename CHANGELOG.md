@@ -14,6 +14,8 @@ On `master` since 0.2.0:
   answers, carries on by itself a Run that a crash cut off, and does the next Order while one waits for you. Before, a home
   with `parallel_attempts` at 1, as a new home has, had a loop that did none of these three, and that ended when nothing was
   left to do or when a Run waited. If you count on that end, in a script for example, use `sia serve --until-idle`.
+  If you go back with `sia switch-kernel --back` while a Run works in such a home, SIA ends with that Run: type `sia serve`
+  again.
 - `sia service install`, picking and the keeper work with one seat too.
 - A seat that names two programs goes on with one while the other has used up its plan. Before, only a home with one seat
   did that. When a used-up plan or failed Runs keep `sia serve --until-idle` from every Order, it now says so, and exits
