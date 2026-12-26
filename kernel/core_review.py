@@ -667,11 +667,13 @@ CHECKLIST = {
                  "under sia/, and is a check command still a list of arguments?",
                  "Do the checks before dispatch (not_dispatchable, target_of) still accept only registered "
                  "projects, and only the project recorded at lock time?",
-                 "Do the commands that change the registry (add, set_goal, set_queue, set_line, set_public) still change only "
+                 "Do the commands that change the registry (add, set_goal, set_queue, set_line, set_public, set_packages) still change only "
                  "this one setting of this one project?",
                  "Can anything but the person's own command set public, does it still count only for the repo that it names, and does add "
-                 "still drop it for another repo?"),
-        "tests": ("tests.test_projects",),
+                 "still drop it for another repo?",
+                 "Can anything but the person's own command name a host for packages, is each one the name of a host and no address, "
+                 "and is the list read anew from the real config, so that a no counts for the next program that starts?"),
+        "tests": ("tests.test_projects", "tests.test_packages"),
     },
     "kernel/line_packages.py": {
         "prevents": "Installing a Line package copies only regular files, caps their size, and goes by fingerprint; "

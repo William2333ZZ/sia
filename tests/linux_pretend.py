@@ -1,9 +1,10 @@
 """Test helper: on a machine that is not Linux (and in the outer sandbox), make `sia` act as if it ran on Linux (ADR-0030).
 
 The fake bwrap knows only the arguments kernel/launcher.py uses and fails on any other, then runs the command after
-them directly: it isolates nothing."""
+them directly: it isolates nothing. So the port that a real sandbox has for itself is one of this machine's here."""
 
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -44,6 +45,8 @@ sys.path.insert(0, {repo!r})
 from kernel import launcher, survivors
 launcher.SYSTEM, launcher.BWRAP, survivors.PROC = "linux", {bwrap!r}, Path({proc!r})
 launcher.PTRACE_RULE = {ptrace!r}  # a file saying 1, as on Ubuntu: commands cannot read their parent's memory
+launcher.EGRESS_PORT = {port}
+{more}
 {mark}
 from kernel import cli
 from kernel import parallel
@@ -52,8 +55,9 @@ sys.exit(cli.main(sys.argv[1:]))
 """
 
 
-def pretend_linux(case: unittest.TestCase) -> Path:
-    """Every sia run in this test acts as if on Linux. Returns the folder holding the fakes."""
+def pretend_linux(case: unittest.TestCase, more: str = "") -> Path:
+    """Every sia run in this test acts as if on Linux. more: Python that each of its processes runs first. Returns the folder
+    holding the fakes."""
     tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-linux-")))
     bwrap, entry, proc = tmp / "bwrap", tmp / "entry.py", tmp / "proc"
     bwrap.write_text(FAKE_BWRAP.format(python=os.path.realpath(sys.executable)))
@@ -61,8 +65,10 @@ def pretend_linux(case: unittest.TestCase) -> Path:
     (proc / "self" / "ns").mkdir(parents=True)
     (proc / "self" / "ns" / "pid").symlink_to("pid:[1]")
     (tmp / "ptrace_scope").write_text("1\n")
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
     entry.write_text(ENTRY.format(repo=str(REPO), bwrap=str(bwrap), proc=str(proc), ptrace=str(tmp / "ptrace_scope"),
-                                  entry=str(entry), mark=MARK))
+                                  port=port, more=more, entry=str(entry), mark=MARK))
     for module in (test_kernel_skeleton, test_orchestration, test_parallel):
         patch = mock.patch.object(module, "SIA", [sys.executable, str(entry)])
         patch.start()

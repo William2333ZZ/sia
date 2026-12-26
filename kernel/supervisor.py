@@ -210,8 +210,10 @@ class Kernel:
                                   "itself, except what always goes to you.")
         return runs.EXIT_OK, dm.stats_text()
 
-    def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str | None) -> tuple[int, str]:
-        """The decision maker's `sia project add <name> <owner/repo> --check "<command>"` / `sia project list` (ADR-0025)."""
+    def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str | None,
+                more: tuple[str, ...] = ()) -> tuple[int, str]:
+        """The decision maker's `sia project add <name> <owner/repo> --check "<command>"` / `sia project list` (ADR-0025). more: the
+        hosts that `sia project packages <name> yes` names."""
         if action == "list":
             return runs.EXIT_OK, projects.list_text(self)
         if action == "queue":
@@ -225,6 +227,12 @@ class Kernel:
                 return runs.EXIT_REFUSED, ("Not changed: write `sia project public <name> yes` (everyone may read what SIA writes in the "
                                            "project's repository) or `... no` (SIA writes there only while it is private).")
             ok, text = projects.set_public(self, name, repo == "yes")
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "packages":
+            if not name or repo not in ("yes", "no") or (repo == "no" and more):
+                return runs.EXIT_REFUSED, ("Not changed: write `sia project packages <name> yes` (its tests, and the agents that work on it, "
+                                           "may install packages), `... yes <host>` (from that host too) or `... no` (from none).")
+            ok, text = projects.set_packages(self, name, repo == "yes", more)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "goal":
             if not (name and (repo or "").strip()):

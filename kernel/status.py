@@ -56,6 +56,7 @@ class Facts:
     trouble: Part   # what is held up, and what to do about it
     lately: Part    # the latest first
     advice: str     # how to give SIA work
+    allowed: str = ""  # what the person lets projects do that is closed otherwise, and how to end it
 
 
 def screen(k, columns: int) -> str:
@@ -67,7 +68,7 @@ def screen(k, columns: int) -> str:
 def gather(k) -> Facts:
     k.runs.recover()
     home = _Home(k)
-    return Facts(*(_part(read, home) for read in (_waiting, _at_work, _line, _trouble, _lately)), _advice(home))
+    return Facts(*(_part(read, home) for read in (_waiting, _at_work, _line, _trouble, _lately)), _advice(home), projects.packages_said(k))
 
 
 def _part(read: Callable[[_Home], Iterator[Row]], home: _Home) -> Part:
@@ -515,7 +516,8 @@ def _advice(home: _Home) -> str:
 def text(facts: Facts, columns: int = 0) -> str:
     """columns: how wide the terminal is; 0 for a pipe or a file."""
     wide = min(columns or WIDE, WIDE)
-    last = _wrapped("More: `sia status <Order or Run>` tells about one, `sia status --all` about everything.", wide)
+    last = [*(_wrapped(facts.allowed, wide, 2) if facts.allowed else []),
+            *_wrapped("More: `sia status <Order or Run>` tells about one, `sia status --all` about everything.", wide)]
     head = _wrapped(_sentence(facts), wide, 5)
     parts = {title: _rows(part, wide, 3 if title == HELD_UP else 1) for title, part in (
         (WAITS, facts.waiting), (AT_WORK, facts.at_work), (IN_LINE, facts.line), (HELD_UP, facts.trouble), (ENDED, facts.lately))}

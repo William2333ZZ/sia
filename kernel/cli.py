@@ -219,15 +219,18 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
                  "again and deletes nothing. "
                  "Each of the others does one thing: add registers a project, and list shows them. queue <name> own puts its "
                  "Orders in its own repository (ADR-0027). public <name> yes says that everyone may read what SIA writes in its "
-                 "repository, and no takes that back: without it SIA writes only in a private one. goal <name> \"<goal>\" says what "
+                 "repository, and no takes that back: without it SIA writes only in a private one. packages <name> yes lets its tests, "
+                 "and the agents that work on it, install packages on Linux, where nothing in the sandbox reaches the internet by "
+                 "itself. A host after yes is open too, and no takes it all back. goal <name> \"<goal>\" says what "
                  "it should become, and SIA goes by that when it judges the Orders. line <name> <Line> sends its Orders through that "
                  "installed Line, and through the home's when no Line is named. folder <name> <directory> says which one is your own checkout, so that SIA's page lists your git "
                  "worktrees, and no directory forgets it")
-    sp.add_argument("action", choices=("add", "list", "queue", "public", "goal", "line", "folder", "onboard", "try", "remove"))
+    sp.add_argument("action", choices=("add", "list", "queue", "public", "packages", "goal", "line", "folder", "onboard", "try", "remove"))
     sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
                                             "for onboard, owner/repo, or a directory for a local queue")
     sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name; "
-                                            "for folder, your own checkout; for public, yes or no")
+                                            "for folder, your own checkout; for public, yes or no; for packages, no, or yes and the hosts "
+                                            "beside the usual registries")
     sp.add_argument("--check", default="", help="the check command, for example \"npm test\" (the Kernel runs only this; it reads none from the repo)")
     sp.add_argument("--branch", default=None, help="the branch to deliver to (default: the repository's own default branch)")
     sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard: the project name (default from the repo name; "
@@ -376,7 +379,7 @@ def _main(argv: list[str]) -> int:
     if handed is not None:
         return handed
     args, more = p.parse_known_args(argv)
-    if more and not (args.cmd == "project" and args.check):
+    if more and not (args.cmd == "project" and (args.check or args.action == "packages")):
         p.error(f"unrecognized arguments: {' '.join(more)}")
     if args.cmd == "demo":  # reached only with --home: the home named is left alone
         print(demo.FORM, flush=True)
@@ -433,7 +436,7 @@ def _main(argv: list[str]) -> int:
     elif args.cmd == "project" and args.action == "try":
         code, report = doctor.try_command(kernel, args.name, args.json)
     elif args.cmd == "project":
-        code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
+        code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch, tuple(more))
     elif args.cmd == "line":
         code, report = kernel.line(args.action, args.name)
     elif args.cmd == "order" and args.action == "add":
