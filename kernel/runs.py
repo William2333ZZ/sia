@@ -409,15 +409,19 @@ class RunStore:
 
     def create(self, request: str, item: dict | None = None) -> dict:
         """A new Run record, numbered and its start recorded; not saved yet (landing.start prepares its workspace, then
-        saves it). Called by one process only, so numbers do not repeat."""
+        saves it). Called by one process only, so numbers do not repeat, but for one: when SIA was killed in between,
+        this Run gets the same number, and the workspace from then is put aside."""
         number = len(self.all()) + 1
         attempt_id = f"a-{number:04d}"
+        workspace = self.k.home / "work" / attempt_id
+        if workspace.exists():
+            workspace.rename(workspace.with_name(f"{attempt_id}-before-{time.time_ns()}"))
         a = {"id": attempt_id, "number": number, "request": request, "status": "running",
              "reason": "", "spent_usd": "0", "cost_basis": COST_BASIS, "active_seconds": 0.0, "resumes": 0,
              "calls": [], "session_totals": {},
              "history": [], "supervisor_pid": os.getpid(), "starter_pid": os.getpid(), "agent_pgid": None, "item": item,
              **({"item": None, "order": item} if item and "desk" in item else {}),  # an Order from a project's own queue (ADR-0027)
-             "workspace": str(self.k.home / "work" / attempt_id), "log_dir": str(self.k.runs_dir / attempt_id)}
+             "workspace": str(workspace), "log_dir": str(self.k.runs_dir / attempt_id)}
         self.k.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
                             item=item["number"] if a["item"] else None,
                             **({"ref": desks.show(a)} if a.get("order") else {}))

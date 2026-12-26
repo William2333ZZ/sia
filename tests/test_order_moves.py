@@ -669,6 +669,16 @@ class Hazards(Case):
                     self.serve()
                     self.assertEqual(self.home.calls(), [], "no agent worked on it")
 
+    def test_sia_is_killed_while_it_prepares_a_run(self):
+        self.home.setup({1: writes(1)}, parallel=2)
+        self.approve(1)
+        k = self.kernel()
+        with mock.patch.object(type(k.runs), "save", side_effect=SystemExit("killed")), self.assertRaises(SystemExit):
+            self.begun(k, 1)
+        self.serve()
+        self.assertEqual([(a["id"], a["status"]) for a in self.home.attempts()], [("a-0001", "succeeded")])
+        self.assertEqual(len(list((self.home.path / "work").glob("a-0001-before-*/impl"))), 1, "nothing is deleted")
+
     def test_the_run_ends_by_itself_while_it_is_being_stopped(self):
         for move in ("hold", "drop"):
             for ending, code, said in ((runs.Finished.succeeded("Swapped in version 2."), 2, "#1 is done. Swapped in version 2."),
