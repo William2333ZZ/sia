@@ -97,15 +97,16 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
             return {}, f"Project {name}'s queue may be only \"own\" or \"sia\""
         if not isinstance(p.get("goal", ""), str) or len(p.get("goal", "")) > MAX_GOAL:
             return {}, f"Project {name}'s goal must be a text of at most {MAX_GOAL} characters"
-        if not isinstance(p.get("public", False), bool):
-            return {}, f"Project {name}'s public may be only true or false"
+        if "public" in p and not (isinstance(p["public"], str) and REPO_RE.fullmatch(p["public"])):
+            return {}, (f"Project {name}'s public must name the repository in which everyone may read what SIA writes, as "
+                        f"\"public\": \"{p['repo']}\"; leave it out when nobody else may")
         if p.get("line") is not None and not (isinstance(p["line"], str) and line_packages.NAME_RE.fullmatch(p["line"])):
             return {}, f"Project {name}'s line must be a Line's name (lowercase letters, digits and hyphens)"
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
         if same:
             return {}, f"Projects {name} and {same.name} are the same branch of the same repo ({branch} of {p['repo']}); only one name may be registered"
         out[name] = project_tree.Project(name, p["repo"], branch, tuple(p["check"]), p.get("queue") == "own",
-                            p.get("goal", "").strip(), p.get("line"), p.get("public", False))
+                            p.get("goal", "").strip(), p.get("line"), everyone_reads(p, p["repo"]))
     return out, ""
 
 
@@ -119,8 +120,13 @@ def registered(k) -> dict[str, project_tree.Project]:
 def _may_be_read(raw: dict, p: project_tree.Project) -> bool:
     """Whether this config, right or wrong in its other parts, says so of the project p and its repository."""
     entries = raw.get("projects")
-    entry = entries.get(p.name) if isinstance(entries, dict) else None
-    return isinstance(entry, dict) and entry.get("public") is True and str(entry.get("repo")).lower() == p.repo.lower()
+    return everyone_reads(entries.get(p.name) if isinstance(entries, dict) else None, p.repo)
+
+
+def everyone_reads(entry, repo: str) -> bool:
+    """Whether a registration (the config's own form of it) is of this repository and holds the person's word for it: its "public"
+    names the repository too, so the word goes to no other one that takes this one's place there."""
+    return isinstance(entry, dict) and all(str(entry.get(key)).lower() == repo.lower() for key in ("repo", "public"))
 
 
 def label_of(labels) -> str | None:
@@ -284,9 +290,9 @@ def set_public(k, name: str, public: bool) -> tuple[bool, str]:
             if (raw.get("github") or {}).get("kind") == "local":
                 raise config.Unchanged(NOBODY_READS)
             entry = raw["projects"][name]
-            repo, was = entry["repo"], entry.pop("public", False)
+            repo, was = entry["repo"], entry.pop("public", None)
             if public:
-                entry["public"] = True
+                entry["public"] = repo
     except config.Unchanged as e:
         return False, f"Nothing changed: {e}."
     k.record.event("project_public_set", None, project=name, repo=repo, public=public)

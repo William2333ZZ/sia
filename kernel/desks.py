@@ -65,8 +65,8 @@ def registration(k, name: str, repo: str):
 
 def may_write(p, private: bool) -> bool:
     """The one rule for a project's repository, for its code and its Orders alike (ADR-0010, ADR-0036): SIA writes there when
-    it is private, or when the person said that everyone may read what SIA writes there ("public": true in its
-    registration). p: that registration, None for none. private: what GitHub says now. Raises as _allowed."""
+    it is private, or when the person said that everyone may read what SIA writes there ("public" in its registration names
+    it). p: that registration, None for none. private: what GitHub says now. Raises as _allowed."""
     return private or (p is not None and _allowed(p.public, p.repo))
 
 
@@ -208,7 +208,7 @@ def keychain_exposed(k) -> str:
     if _declared_public(k) is not False:
         where = "the Kernel config says github.public: true"
     elif said := [p.name for p in _registered(k).values() if p.public is not False]:
-        where = f"the Kernel config says public: true for the project {said[0]}"
+        where = f"the Kernel config says that everyone may read what SIA writes for the project {said[0]}"
     else:
         key = (str(k.kernel_dir), str(gh.get("repo") or ""))
         at, private = _visible.get(key, (0.0, False))

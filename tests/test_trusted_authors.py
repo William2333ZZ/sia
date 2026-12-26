@@ -108,7 +108,7 @@ class RealChannel(unittest.TestCase):
 
     def test_a_project_that_everyone_may_read_still_takes_nothing_from_a_stranger(self):
         """This made-up GitHub says that the repo is public. The person's word lets SIA write there, and nobody else in."""
-        raw = {"github": {"kind": "gh", "repo": "own/sia"}, "projects": {"front": {"repo": "own/r", "check": ["true"], "public": True}}}
+        raw = {"github": {"kind": "gh", "repo": "own/sia"}, "projects": {"front": {"repo": "own/r", "check": ["true"], "public": "own/r"}}}
         (self.gh_path.parent / "config.json").write_text(json.dumps(raw))
         k = SimpleNamespace(kernel_dir=self.gh_path.parent, config=config.Config(self.gh_path.parent))
         made_up = mock.patch.object(github_channel.launcher, "find", lambda name: SimpleNamespace(path=str(self.gh_path)))
@@ -280,9 +280,10 @@ class KeychainNextToAPublicRepo(ParallelCase):
                                               (True, True, "local", False)):  # without GitHub nothing is public
                 with self.subTest(keychain=kc, public=public, kind=kind):
                     keychain.return_value = kc
-                    f.write_text(json.dumps({**base, "github": {"kind": kind}, "projects": {"front": {**project, "public": public}}}))
+                    said = {"public": "own/front"} if public else {}
+                    f.write_text(json.dumps({**base, "github": {"kind": kind}, "projects": {"front": {**project, **said}}}))
                     if refused:
-                        with self.assertRaisesRegex(limits.ConfigError, "public: true for the project front.*claude-login"):
+                        with self.assertRaisesRegex(limits.ConfigError, "everyone may read what SIA writes for the project front.*claude-login"):
                             k.config.startable(k)
                         self.assertIn("SIA starts no Run while its agents can read this computer's keychain",
                                       projects.set_public(k, "front", True)[1], "said together with the word")
@@ -297,7 +298,7 @@ class KeychainNextToAPublicRepo(ParallelCase):
         k.config.follow_last_good = True  # as the dispatcher
         f.write_text('{"half of a')
         with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True):
-            for said, why in (({"projects": {"front": {**front, "public": True}}}, "front"),
+            for said, why in (({"projects": {"front": {**front, "public": "own/front"}}}, "front"),
                               ({"github": {**raw["github"], "public": True}}, "github.public: true"), ({}, "")):
                 with self.subTest(why or "nothing said"):
                     k.config.keep_last_good(json.dumps({**raw, **said}))
@@ -327,7 +328,7 @@ class EveryDesk(unittest.TestCase):
         root = Path(tempfile.mkdtemp(prefix="sia-trust-desks-"))
         self.addCleanup(shutil.rmtree, root, True)
         raw = {"github": {"kind": "fake"}, "projects": {"front": {"repo": "own/front", "branch": "main", "check": ["true"],
-                                                                  "queue": "own", "public": True}}}
+                                                                  "queue": "own", "public": "own/front"}}}
         k = SimpleNamespace(kernel_dir=root, config=SimpleNamespace(raw=lambda: raw))
         stores = {"sia": root / "state" / "fake-github.json",
                   "front": root / "state" / "projects" / "front" / "fake-github.json",

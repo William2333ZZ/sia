@@ -330,7 +330,7 @@ CHECKLIST = {
         "prevents": "An Order's number is only valid in its own repo; approval and lock records never cross to an Order with the same number in another repo; "
                     "an Order that is not approved and locked cannot start; finishing steps that failed on GitHub go on a to-do list and are done later. "
                     "Nothing is approved for a project whose repo is public, unless the person said of this repo that everyone may read "
-                    "what SIA writes there (public in projects), nor on a public SIA repo unless github.public says so.",
+                    "what SIA writes there (public in projects names it), nor on a public SIA repo unless github.public says so.",
         "asks": ("Does every place that takes an Order by number still go through the desk first? Has the place or "
                  "format of approval records changed?",
                  "Are the places that check approval and lock before a start (Items, lock_problem) still there, "
@@ -638,7 +638,8 @@ CHECKLIST = {
                  "projects, and only the project recorded at lock time?",
                  "Do the commands that change the registry (add, set_goal, set_queue, set_line, set_public) still change only "
                  "this one setting of this one project?",
-                 "Can anything but the person's own command set public, and does add still drop it for another repo?"),
+                 "Can anything but the person's own command set public, does it still count only for the repo that it names, and does add "
+                 "still drop it for another repo?"),
         "tests": ("tests.test_projects",),
     },
     "kernel/line_packages.py": {

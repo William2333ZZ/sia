@@ -296,7 +296,7 @@ class Onboarding(Case):
             self.assertIn("someone/sia-front is a public repo. Everyone could read what SIA writes there", said)
             self.assertIn("Done: Everyone may read what SIA writes in someone/sia-front, as you said. Undo: `sia project public front no`", said)
             self.assertIn("someone/sia-front can be reached and is a public repo", said)
-            self.assertIs(self.raw()["projects"]["front"]["public"], True)
+            self.assertEqual(self.raw()["projects"]["front"]["public"], "someone/sia-front")
         with self.subTest("again: no question, no change"):
             before = self.snapshot()
             self.assertIn("Already: Everyone may read what SIA writes", self.asked(expect=0))

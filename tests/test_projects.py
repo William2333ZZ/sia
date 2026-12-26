@@ -1030,19 +1030,20 @@ class PublicByThePersonsWord(PublicCase):
         self.register()
         self.make_public()
         front = {"repo": "someone/sia-front", "branch": "main", "check": ["true"]}
+        said, new = {**front, "public": "someone/sia-front"}, "someone/new"
         yes, no = (True, True), (False, False)
         for what, registered, github, may in (
                 ("nothing said", {"front": front}, {}, no),
-                ("said", {"front": {**front, "public": True}}, {"private": False}, yes),  # GitHub is asked anew
+                ("said", {"front": said}, {"private": False}, yes),  # GitHub is asked anew
                 ("taken back: at once, though GitHub was asked less than a minute ago", {"front": front}, {}, no),
-                ("said, in other letters", {"front": {**front, "repo": "Someone/Sia-Front", "public": True}}, {}, yes),
-                ("said no", {"front": {**front, "public": False}}, {}, no),
-                ("said of the repo that has the name now", {"front": {**front, "repo": "someone/new", "public": True}}, {}, no),
-                ("said of a project on another branch of the repo",
-                 {"front": front, "dev": {**front, "branch": "dev", "public": True}}, {}, no),
+                ("said, in other letters", {"front": {**front, "repo": "Someone/Sia-Front", "public": "SOMEONE/sia-front"}}, {}, yes),
+                ("said of another repo, and this one took its place by hand", {"front": {**front, "public": new}}, {}, no),
+                ("said of the repo that has the name now", {"front": {**front, "repo": new, "public": new}}, {}, no),
+                ("said of this repo, and the name has another one now", {"front": {**said, "repo": new}}, {}, no),
+                ("said of a project on another branch of the repo", {"front": front, "dev": {**said, "branch": "dev"}}, {}, no),
                 ("said of a project that is gone", {}, {}, no),
-                ("written wrong", {"front": {**front, "public": "yes"}}, {}, no),
-                ("said, and GitHub does not answer", {"front": {**front, "public": True}}, {"fail": {"visibility": -1}}, no),
+                *((f"written wrong: {x!r}", {"front": {**front, "public": x}}, {}, no) for x in (True, False, None, "yes", "", [])),
+                ("said, and GitHub does not answer", {"front": said}, {"fail": {"visibility": -1}}, no),
                 ("private", {"front": front}, {"private": True}, yes)):
             with self.subTest(what):
                 if github:
@@ -1062,9 +1063,11 @@ class PublicByThePersonsWord(PublicCase):
         said = json.loads(f.read_text())
         front = said["projects"]["front"]
         wrong = {**said, "parallel_attempts": "3 at once"}
+        no = {key: value for key, value in front.items() if key != "public"}
         for what, text, may in (
                 ("another setting is wrong", json.dumps(wrong), True),
-                ("and the word is not there", json.dumps({**wrong, "projects": {"front": {**front, "public": False}}}), False),
+                ("and the word is not there", json.dumps({**wrong, "projects": {"front": no}}), False),
+                ("and it says false, which is no word", json.dumps({**wrong, "projects": {"front": {**front, "public": False}}}), False),
                 ("and the project is not there", json.dumps({**wrong, "projects": []}), False),
                 ("and the name has another repo", json.dumps({**wrong, "projects": {"front": {**front, "repo": "someone/new"}}}), False)):
             with self.subTest(what):
@@ -1143,6 +1146,32 @@ class PublicByThePersonsWord(PublicCase):
         for wrong in (("front",), ("front", "maybe"), ("nobody", "yes")):
             with self.subTest(wrong):
                 self.assertEqual(self.home.sia("project", "public", *wrong).returncode, 2)
+
+    def test_the_word_names_its_repo_and_the_settings_say_how_to_write_it(self):
+        self.home.setup({}, parallel=2)
+        self.register()
+        self.say("yes")
+        self.assertEqual(json.loads((self.home.kernel / "config.json").read_text())["projects"]["front"]["public"], "someone/sia-front")
+        for wrong in (True, False, None, "yes", ""):
+            with self.subTest(wrong):
+                self.config(lambda raw: raw["projects"]["front"].update(public=wrong))
+                said = self.home.sia("project", "list").stdout
+                self.assertIn("Project front's public must name the repository", said)
+                self.assertIn('"public": "someone/sia-front"', said)
+
+    def test_a_repo_put_in_by_hand_is_closed_until_the_person_says_it_of_that_one(self):
+        k = Kernel(self.home.path)
+        self.home.setup({}, parallel=2)
+        self.register()
+        self.make_public()
+        self.say("yes")
+        self.config(lambda raw: raw["projects"]["front"].update(repo="someone/moved"))
+        desk = desks.for_dispatch(k, "front", "someone/moved")
+        self.assertFalse(project_queues.may_start(desk))
+        self.assertIn("sia project public front yes", status.screen(k, 100))
+        self.assertNotIn("everyone may read", self.home.sia("project", "list").stdout)
+        self.say("yes")
+        self.assertTrue(project_queues.may_start(desk))
 
     def test_registering_again_keeps_it_for_the_same_repo_only(self):
         self.home.setup({}, parallel=2)

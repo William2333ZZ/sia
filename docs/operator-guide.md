@@ -407,7 +407,7 @@ the modules it names.
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
-| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it |
@@ -563,8 +563,9 @@ there as a pull request into a `sia-live` branch.
 - A project's repository is private, or you have said for it that everyone may read what SIA writes there: its branches and
   commits, its pull requests, and, where the Orders are issues there, SIA's questions, your answers and the reasons. Say
   it with `sia project public <name> yes` and take it back with `no`. A `no` counts at once, also while another setting
-  in the Kernel config is wrong. The word counts for that one repository, it also needs
-  `sia claude-login` where Claude Code works on a Mac, and what other people write there still does not count.
+  in the Kernel config is wrong. The word stands there as `"public": "<owner>/<repo>"` at the project and counts for the
+  repository that it names, so when you change `repo`, say it again. It also needs `sia claude-login` where Claude Code
+  works on a Mac, and what other people write there still does not count.
 - Without that word SIA writes nothing in a public repository. It approves no Order for it and starts none, and
   `sia status` says so. A Run at work when the repository turns public stops before its next write there.
 - Before you say it, read a pull request that SIA made. It names your private Orders repository, the check command and the

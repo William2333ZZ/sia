@@ -196,7 +196,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     if public:
         if local:
             raise Refused(projects.NOBODY_READS)
-        entry["public"] = True
+        entry["public"] = repo
     install, entry_line = _line(k, name, line)
     if entry_line:
         entry["line"] = entry_line
@@ -265,7 +265,7 @@ def _public_step(k, plan: Plan) -> list[Step]:
     p = plan.p
     if not p.public:
         return []
-    new = (plan.old_entry or {}).get("public") is not True
+    new = not projects.everyone_reads(plan.old_entry, p.repo)
     return [Step(f"Everyone may read what SIA writes in {p.repo}, as you said", new,
                  f"Undo: `sia project public {p.name} no`"),
             *(Step(why, note=True) for why in [projects.stands_still(k)] if why)]

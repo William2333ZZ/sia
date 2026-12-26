@@ -59,8 +59,8 @@ The first version traded this exposure for a simpler Kernel.
 The owner decided on 2026-12-15 that a home whose seats do not include Claude Code reads no keychain at all: its
 instances get neither the keychain nor the `gh` login, and its project Runs need no Claude login.
 While agents can read the keychain, no project Run starts, and no Run starts while GitHub reports SIA's queue
-repository public, `github.public` is set, or a project has `public` set. When GitHub does not answer and nothing
-declares it public, Runs go ahead.
+repository public, `github.public` is set, or `public` at a project names its repository. When GitHub does not answer
+and nothing declares it public, Runs go ahead.
 Enforced by `launcher.reads_keychain`, `config.reads_keychain`, `supply.needs_keychain`, `desks.keychain_exposed`,
 `project_flow.keychain_problem`, `tests/test_claude_login.py`, `tests/test_trusted_authors.py`,
 `tests/test_projects.py` and `tests/test_mcode.py`.
@@ -188,18 +188,19 @@ Enforced by `kernel/picking.py`, `kernel/order_drafts.py` and `tests/test_pickin
 A project is registered in `projects.<name>` (`repo`, `branch`, `check`) by `sia project add` or
 `sia project onboard`. The Kernel runs only that check command, then pushes `sia/<Run>` and merges into the
 target branch. A project repository is private, or the person has said for it that everyone may read what SIA
-writes there: `"public": true` in `projects.<name>`, set by `sia project public <name> yes` or by
-`sia project onboard`, which asks or takes `--public`. The word counts for the repository it was said for and for no
-other, and no agent, Line, Order or label can set it. Without it SIA writes nothing in a public repository, approves
-no Order for it and starts none. A word that is taken back in the Kernel config counts no more at once, also while
-another setting there is wrong and SIA goes by the config from before. While that file cannot be read, SIA writes
-nothing in a public repository and tries again. The same holds for `github.public`.
+writes there: `"public": "<owner>/<repo>"` in `projects.<name>`, set by `sia project public <name> yes` or by
+`sia project onboard`, which asks or takes `--public`. The word names the repository it was said for and counts for no
+other, also not when somebody changes `repo` by hand, and no agent, Line, Order or label can set it. Without it SIA
+writes nothing in a public repository, approves no Order for it and starts none. A word that is taken back in the
+Kernel config counts no more at once, also while another setting there is wrong and SIA goes by the config from
+before. While that file cannot be read, SIA writes nothing in a public repository and tries again. The same holds for
+`github.public`.
 What SIA writes shows the owner's reasons and the text of Orders, so to publish it is the owner's decision.
 One Run loop should deliver to any repository, not only to SIA.
 The check command comes from the Kernel config, never from the repository; changes to `.github/`, links that
 leave the tree and submodules are refused.
-Enforced by `desks.may_write`, `kernel/projects.py`, `kernel/project_tree.py`, `kernel/project_flow.py` and
-`tests/test_projects.py`.
+Enforced by `desks.may_write`, `config.Config.still`, `kernel/projects.py`, `kernel/project_tree.py`,
+`kernel/project_flow.py` and `tests/test_projects.py`.
 
 ## ADR-0026, ADR-0032. The keeper
 
