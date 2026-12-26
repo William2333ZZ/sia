@@ -363,12 +363,22 @@ def guard_state(k) -> dict | None:
 GUARD_LOCK_WAIT_SECONDS = 10
 
 
+def stopped_by_sia(home: Path) -> bool:
+    """Whether the guard's mark is there because of `sia stop`, and not of its own emergency stop. One that cannot be read counts
+    as an emergency stop."""
+    try:
+        return json.loads((home / "kernel" / "guard" / "stopped").read_text())["by"] == "sia stop"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def guard_mark_stopped(k) -> tuple[bool, str]:
     """Called before `sia stop` acts: if the guard is installed, leave the "stopped" mark it knows (the same one `guard stop` leaves).
     Otherwise, in a trial period, the guard would take "a person stopped it" for "the new Kernel crashed", roll back
     and restart dispatch. Without a guard, does nothing.
     Returns (whether the mark was left, one sentence to tell the person); (False, empty string) when not installed.
-    Only a person's `sia service start` or `guard resume` removes the mark.
+    Only a person's `sia service start` or `guard resume` removes the mark. The guard's own emergency stop stays what it is:
+    only `guard resume` removes that one.
 
     As with `guard stop`: write the mark first, then wait for the guard's own lock for up to about 10 seconds (so a
     check in progress can finish); if it does not come, say so.
@@ -377,8 +387,10 @@ def guard_mark_stopped(k) -> tuple[bool, str]:
     d = k.kernel_dir / "guard"
     if not d.is_dir():
         return False, ""
+    emergency = (d / "stopped").exists() and not stopped_by_sia(k.home)
     try:
-        filelock.replace_text(d / "stopped", json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
+        if not emergency:
+            filelock.replace_text(d / "stopped", json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
     except OSError as e:
         return False, (f"Note: the guard is installed, but the \"stopped\" mark was not written ({e.__class__.__name__}); "
                        "it may take this stop for a crash and roll back or restart.")
@@ -397,8 +409,10 @@ def guard_mark_stopped(k) -> tuple[bool, str]:
                     time.sleep(0.2)
     except OSError:
         waited = False
-    return True, ("The guard stands still too, so that it does not take this stop for a crash. It watches again after `sia service start`, "
-                  f"which also starts SIA in the background, or after `python3 {d} resume --home {k.home}`. "
+    resume = f"`python3 {d} resume --home {k.home}`"
+    return True, ((f"The guard's emergency stop is still in force. A person lifts it with {resume}. " if emergency else
+                   "The guard stands still too, so that it does not take this stop for a crash. It watches again after `sia service start`, "
+                   f"which also starts SIA in the background, or after {resume}. ")
                   + ("" if waited else "(The guard's own lock did not come, so this stopped without waiting for a check in progress to finish.)"))
 
 

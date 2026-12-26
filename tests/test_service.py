@@ -7,6 +7,7 @@ One command reruns it: python3 -m unittest tests.test_service -v
 
 from __future__ import annotations
 
+import concurrent.futures
 import fcntl
 import json
 import os
@@ -15,11 +16,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import service
+from kernel import doctor, service
 from kernel.supervisor import Kernel
 
 REPO = Path(__file__).resolve().parent.parent
@@ -196,6 +199,14 @@ class Install(Case):
         subprocess.run([*SIA, "--home", str(self.home), "stop"], capture_output=True, timeout=60)
         stops, left = [guard / "stopped", self.home / "kernel" / "service" / "stopped"], []
         self.assertEqual([f.exists() for f in stops], [True, True])
+        guards = json.dumps({"by": "guard stop"})               # its emergency stop, which only a person lifts, by its own command
+        stops[0].write_text(guards)
+        r = subprocess.run([*SIA, "--home", str(self.home), "stop"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(stops[0].read_text(), guards)
+        self.assertIn(f"emergency stop is still in force. A person lifts it with `python3 {guard} resume", r.stdout)
+        self.assertEqual(self.service("start", Manager(print=ABSENT))[0], 1)
+        stops[0].unlink()
+        subprocess.run([*SIA, "--home", str(self.home), "stop"], capture_output=True, timeout=60)
         begins = lambda: (left.extend(f for f in stops if f.exists()), self.kernel.record.event("serve_started"))  # noqa: E731
         code, said = self.service("start", Manager(print=ABSENT), begins=begins)
         self.assertEqual((code, said.splitlines()[0], left), (0, "SIA works in the background now.", []))
@@ -222,6 +233,76 @@ class Install(Case):
         self.assertNotIn("PATH", said)
         self.service("install", Manager(print=LOADED))
         self.assertEqual(file.read_text(), service.render(self.job()))
+
+    def test_start_and_install_write_a_job_anew_that_cannot_run_any_more(self):
+        """The Python or the SIA that it names is gone, after an update for example."""
+        for system, absent in (("darwin", ABSENT), ("linux", UNIT_ABSENT)):
+            u = self.job(system)
+            whole, asks = service.render(u), {"print": absent, "show": absent}
+            for damage in (lambda t: t.replace(sys.executable, "/gone/python3"), lambda t: t.replace("/bin/sia", "/gone/sia"),
+                           lambda t: t[:40]):
+                with self.subTest(system, damage=damage(whole)[:400]):
+                    u.file.parent.mkdir(parents=True, exist_ok=True)
+                    u.file.write_text(damage(whole))
+                    code, said = self.service("start", Manager(**asks), system=system)
+                    self.assertEqual((code, u.file.read_text()), (0, whole), said)
+                    self.assertIn(str(u.file), said)
+
+    def test_a_start_waits_for_a_stop_that_is_under_way(self):
+        """Else it would find SIA at work, lift the mark, and leave SIA to end with that stop."""
+        self.service("start", Manager(print=ABSENT))
+        mark, looks = self.mark("service"), [RUNNING, RUNNING, LOADED]
+        m = Manager()
+        m.answers = mock.Mock(get=lambda verb, none: (self.assertTrue(mark.exists()), looks.pop(0))[1] if verb == "print" else none)
+        code, said = self.service("start", m)
+        self.assertEqual((code, said.splitlines()[0], looks), (0, "SIA works in the background now.", []))
+        self.assertEqual(m.verbs(), ["print"] * 3 + ["bootout", "bootstrap"])
+        self.assertFalse(mark.exists())
+        self.mark("service")
+        with mock.patch.object(service, "STOP_SECONDS", 0.1):   # that stop has given up: SIA goes on
+            code, said = self.service("start", Manager(print=RUNNING))
+        self.assertEqual((code, said.splitlines()[0]), (0, "SIA works in the background already (process 4242)."))
+        for action in ("install", "start"):  # and to ask again, or to write the job anew, changes nothing about that
+            self.assertIn("SIA works in the background already", self.service(action, Manager(print=RUNNING), begins=lambda: None)[1])
+
+    def test_a_dispatcher_that_was_started_by_hand_after_a_stop_is_no_stop_under_way(self):
+        self.mark("service")
+        os.utime(self.home / "kernel" / "service" / "stopped", (time.time() - 60,) * 2)
+        self.kernel.record.event("serve_started")
+        with open(self.home / "kernel" / "supervisor.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            m = Manager(print=ABSENT)
+            code, said = self.service("start", m, begins=lambda: None)
+        self.assertEqual((code, "started by hand" in said), (0, True), said)
+        self.assertEqual(m.verbs().count("print"), 1, "it waited for nothing")
+
+    def test_a_start_that_takes_long_says_that_it_goes_on(self):
+        """The dispatcher holds its lock and checks that the programs can log in. It has not said yet how that went."""
+        self.service("start", Manager(print=ABSENT))  # an earlier start that worked says nothing of this one
+        with open(self.home / "kernel" / "supervisor.lock", "w") as lock, mock.patch.object(service, "START_SECONDS", 0.1):
+            begins = lambda: fcntl.flock(lock, fcntl.LOCK_EX)  # noqa: E731
+            for m in (Manager(print=ABSENT), Manager(print=RUNNING)):  # and again, while it is still at it
+                code, said = self.service("start", m, begins=begins)
+                self.assertEqual((code, said.splitlines()[0][:16]), (0, "SIA is starting."), said)
+            self.kernel.record.event("start_refused", None, request="serve", reason="No login.")
+            begins = lambda: self.kernel.record.event("start_refused", None, request="serve", reason="No login.")  # noqa: E731
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            code, said = self.service("start", Manager(print=LOADED), begins=begins)
+            self.assertEqual((code, said.splitlines()[0]), (1, "SIA did not start: No login."))
+
+    def test_two_starts_at_the_same_moment_go_one_after_the_other(self):
+        first, inside, go_on = Manager(print=ABSENT), threading.Event(), threading.Event()
+        begins = lambda: (inside.set(), go_on.wait(20), self.kernel.record.event("serve_started"))  # noqa: E731
+        second = Manager(print=RUNNING)
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            one = pool.submit(self.service, "start", first, begins=begins)
+            self.assertTrue(inside.wait(20))
+            two = pool.submit(self.service, "start", second)
+            time.sleep(0.3)
+            self.assertEqual(second.calls, [])
+            go_on.set()
+            self.assertEqual([x.result(20)[1].splitlines()[0] for x in (one, two)],
+                             ["SIA works in the background now.", "SIA works in the background already (process 4242)."])
 
     def test_it_says_that_sia_works_only_on_the_dispatchers_word_and_else_why_not(self):
         self.kernel.record.event("start_refused", None, request="serve", reason="An old reason.")
@@ -371,6 +452,17 @@ class StopRule(Case):
         r = self.sia("serve", by_service=True)             # no kernel config yet: refused
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertEqual([e["event"] for e in self.started()], ["start_refused"])
+
+    def test_a_damaged_inbox_is_a_reason_not_to_start_and_no_crash_after_it(self):
+        home = Path(self.home)
+        doctor.make_home(home, 5, 60, None)
+        subprocess.run([sys.executable, str(REPO / "tests" / "clean_home.py"), "--fake-agent", str(home / "kernel" / "config.json")],
+                       check=True, capture_output=True, timeout=60)
+        (home / "kernel" / "channel").mkdir(exist_ok=True)
+        (home / "kernel" / "channel" / "inbox.json").write_text(json.dumps({"items": [{"number": 1}]}))
+        r = self.sia("serve", by_service=True)
+        self.assertEqual((r.returncode, [e["event"] for e in self.started()]), (2, ["start_refused"]), r.stdout + r.stderr)
+        self.assertIn("Item 1 in ", self.started()[0]["reason"])
 
     def test_the_operator_starting_serve_by_hand_is_not_held(self):
         self.mark("service")

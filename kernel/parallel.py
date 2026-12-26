@@ -102,9 +102,10 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         cfg, _ = k.config.startable(k)
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
         _ = desk.gh  # a wrong config is refused here
+        dm.open_items()  # and a damaged record of the inbox, which would end the first round
         k.lock(dispatches=True)
         k.preflight()
-    except (limits.ConfigError, runs.Refused) as e:
+    except (limits.ConfigError, runs.Refused, decision.Damaged) as e:
         k.record.event("start_refused", None, request="serve", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts)

@@ -29,19 +29,22 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
-from kernel import kernels
+from kernel import filelock, kernels
 from kernel.records import Follower, follow
 from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
 
 ENV = "SIA_SERVICE"  # set to "1" in the job: this serve was started by the service manager
 RESTART_SECONDS = 60
 START_SECONDS = 30  # how long a person waits for the dispatcher to say how its start went
+STOP_SECONDS = 20  # and for a stop that is still under way
 # What a serve started by the service manager needs from the installing terminal: its PATH (git, gh) and proxy
 # (GitHub). The same list as guard/__main__.py's JOB_ENV. A value that carries a user name and password is left out.
 JOB_ENV = ("PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
@@ -55,19 +58,10 @@ def marks(home: Path) -> tuple[tuple[Path, str, str], ...]:
     guard, again = home / "kernel" / "guard", "run `sia service start`"
     return (
         (home / "kernel" / "service" / "stopped", "the \"stopped on purpose\" mark that `sia stop` left", again),
-        (guard / "stopped", "the \"stopped\" mark that `sia stop` left for the guard", again) if _by_sia_stop(home) else
+        (guard / "stopped", "the \"stopped\" mark that `sia stop` left for the guard", again) if kernels.stopped_by_sia(home) else
         (guard / "stopped", "the \"stopped\" mark of the guard's emergency stop",
          f"a person runs `python3 {guard} resume --home {home}` to lift it, then runs `sia service start`"),
     )
-
-
-def _by_sia_stop(home: Path) -> bool:
-    """Whether the guard's mark is there because of `sia stop`, and not of its own emergency stop. One that cannot be read counts
-    as an emergency stop."""
-    try:
-        return json.loads((home / "kernel" / "guard" / "stopped").read_text())["by"] == "sia stop"
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
 
 
 def held(home: Path) -> list[tuple[str, str]]:
@@ -237,26 +231,56 @@ def uninstall_steps(u: Unit, state: str) -> list[list[str]]:
 # ---------------------------------------------------------------- the command (the shell around the above)
 
 class _Starts(Follower):
-    """How the dispatcher's last start went, by its own word: `why` it was refused, "" when it works. `count`: how many starts."""
+    """How the dispatcher's last start went, by its own word: `works`, or `why` it was refused. `count`: how many such words there
+    are. One that this command had started, and that has said nothing since, does not work yet. `began`: when one last worked."""
 
-    KINDS = ("serve_started", "start_refused")
+    KINDS = ("serve_started", "start_refused", "service_started")
 
     def forget(self) -> None:
-        self.count, self.why = 0, ""
+        self.count, self.works, self.why, self.began = 0, False, "", 0.0
 
     def take(self, e: dict) -> None:
-        if e["event"] == "serve_started" or e.get("request") == "serve":
-            self.count, self.why = self.count + 1, str(e.get("reason") or "")
+        if e["event"] == "service_started":
+            self.works = False
+        elif e["event"] == "serve_started" or e.get("request") == "serve":
+            self.count, self.works, self.why = self.count + 1, e["event"] == "serve_started", str(e.get("reason") or "")
+            if self.works:
+                self.began = datetime.fromisoformat(e["time"]).timestamp()
 
 
-def _why_not(k, before: int) -> str:
-    """Wait for the dispatcher that the service manager has just started. Returns why SIA does not work, or "" when it does."""
+WORKS, STARTS, DOWN = "works", "starts", "down"
+
+
+def _its_word(k, before: int) -> tuple[str, str]:
+    """Wait for what the dispatcher says of its start, the first word after `before` of them: (WORKS, ""), (DOWN, why), or
+    (STARTS, "") when it is still at it. It says nothing while it checks that the programs can log in, up to two minutes for each."""
     deadline = time.monotonic() + START_SECONDS
     while (starts := follow(k, _Starts)).count <= before:
         if time.monotonic() >= deadline:
-            return f"its dispatcher said nothing for {START_SECONDS} seconds."
+            return (STARTS, "") if k.run_lock_held() else (DOWN, f"its dispatcher said nothing for {START_SECONDS} seconds.")
         time.sleep(0.2)
-    return starts.why.removeprefix("SIA did not start: ")
+    return (WORKS, "") if starts.works else (DOWN, starts.why.removeprefix("SIA did not start: "))
+
+
+def _stopping(k, state: str) -> bool:
+    """Whether a `sia stop` is under way: its mark is there, and so is what it stops. A dispatcher that began after the mark was
+    left was started by hand since, and stays."""
+    try:
+        left = marks(k.home)[0][0].stat().st_mtime
+    except OSError:
+        return False
+    return state == "running" or k.run_lock_held() and follow(k, _Starts).began <= int(left)
+
+
+def _cannot_run(u: Unit) -> bool:
+    """Whether the job's file is missing or damaged, or names a Python or a SIA that is not there any more."""
+    try:
+        text = u.file.read_text()
+        argv = (plistlib.loads(text.encode())["ProgramArguments"] if u.system == "darwin" else
+                [x.replace("$$", "$").replace("%%", "%") for x in shlex.split(re.search(r"^ExecStart=(.*)$", text, re.M)[1])])
+        return not all(Path(x).is_file() for x in argv[:2])
+    except Exception:  # noqa: BLE001 -- whatever is wrong with it, the service manager cannot start it
+        return True
 
 
 def _run(argv: list[str]) -> tuple[int, str]:
@@ -288,6 +312,9 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
         return EXIT_OK, ("The service was not installed." if action == "uninstall" else
                          "Service: not installed. `sia service start` installs it: the system's service manager starts "
                          "dispatch, restarts it if it crashes, and starts it again after a new login or a restart.")
+    if action in ("start", "install"):
+        with filelock.hold(u.log.with_name("start.lock")):  # two at the same moment would unload each other's job
+            return _start(k, u, kind, action == "install", run)
     state, detail = state_of(u, *run(query(u)))
     if action == "status":
         return EXIT_OK, _status(k, u, kind, state, detail)
@@ -301,47 +328,59 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
         k.record.event("service_uninstalled", None, name=u.name)
         return EXIT_OK, (f"The service is uninstalled ({kind}). The service manager no longer starts dispatch. If the dispatch it "
                          "started was running, it has stopped too (a Run in progress stops part-way; `sia resume` carries it on).")
+
+
+def _start(k, u: Unit, kind: str, anew: bool, run) -> tuple[int, str]:
+    """`sia service start`; anew: `sia service install`, which writes the job also when there is a good one."""
+    deadline = time.monotonic() + STOP_SECONDS
+    while _stopping(k, (now := state_of(u, *run(query(u))))[0]) and time.monotonic() < deadline:
+        time.sleep(0.2)  # started now, SIA would end with that stop
+    state, detail = now
     by_hand = state != "running" and k.run_lock_held()
-    if _by_sia_stop(k.home):  # by the guard's own command: it also notes when the stop was, for the keeper
+    if kernels.stopped_by_sia(k.home):  # by the guard's own command: it also notes when the stop was, for the keeper
         guard = k.kernel_dir / "guard"
         if failed := _apply(run, [[sys.executable, str(guard), "resume", "--home", str(k.home)]]):
             return EXIT_FAILED, "SIA did not start, because the guard's \"stopped\" mark is still there: " + failed
     marks(k.home)[0][0].unlink(missing_ok=True)  # a person wants it to run from now on
-    writes = action == "install" or not u.file.exists()
-    if writes:
+    if writes := anew or _cannot_run(u):
         u.log.parent.mkdir(parents=True, exist_ok=True)  # launchd does not create the log's folder
         u.file.parent.mkdir(parents=True, exist_ok=True)
         tmp = u.file.with_name(u.file.name + ".tmp")
         tmp.write_text(render(u))
         tmp.replace(u.file)
-    before = follow(k, _Starts).count
+        k.record.event("service_installed", None, name=u.name, file=str(u.file))
+    starts = follow(k, _Starts)
+    before, works = starts.count, state == "running" and starts.works
+    if not works:
+        k.record.event("service_started", None, name=u.name)
     if failed := _apply(run, install_steps(u, state)):
         return EXIT_FAILED, "SIA did not start: " + failed
-    k.record.event(f"service_{'installed' if writes else 'started'}", None, name=u.name, file=str(u.file))
     code, stopped = EXIT_OK, held(k.home)
-    if state == "running":
+    if works:
         how = f"SIA works in the background already ({detail})."
     elif stopped:
         code = EXIT_FAILED
         how = "\n".join(f"SIA did not start: {who} is still there. To start it, {lift}." for who, lift in stopped)
     elif by_hand:
         how = f"SIA works already, started by hand. The service tries every {RESTART_SECONDS} seconds and takes over when it ends."
-    elif why := _why_not(k, before):
-        code = EXIT_FAILED
-        how = f"SIA did not start: {why}\nThe service tries again every {RESTART_SECONDS} seconds. Its log is {u.log}."
     else:
-        how = "SIA works in the background now."
+        went, why = _its_word(k, before)
+        code = EXIT_FAILED if went == DOWN else EXIT_OK
+        how = {WORKS: "SIA works in the background now.",
+               STARTS: "SIA is starting. It still checks that its programs can log in, which can take some minutes. If it does not "
+                       "work then, run this again to read why.",
+               DOWN: f"SIA did not start: {why}\nThe service tries again every {RESTART_SECONDS} seconds. Its log is {u.log}."}[went]
     lines = [how]
     if code == EXIT_OK:
         lines.append("The system starts it again after a crash, a new login or a restart of this computer. After `sia stop` it "
                      "stays stopped until `sia service start`.")
-    if writes:
+    if writes and code == EXIT_OK:
         lines.append(f"The service is written ({kind}, {u.file}) with the PATH and the proxy of the terminal that ran this "
                      "command." + (" It applies from the next start." if state == "running" else ""))
         if u.left_out:
             lines.append(f"Note: the values of {', '.join(u.left_out)} hold a user name or password, so they were not written "
                          "into the service definition. A person can add them if needed.")
-        if system == "linux":
+        if u.system == "linux":
             lines.append("To run with no one logged in after the server restarts, a person runs once "
                          f"`loginctl enable-linger {os.environ.get('USER') or '<user name>'}` (a system setting; SIA does not change it for you).")
     return code, "\n".join(lines)
