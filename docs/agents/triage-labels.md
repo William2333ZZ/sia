@@ -29,4 +29,4 @@ Edit the "Label in our tracker" column to match whatever vocabulary you actually
 
 ## 修毛病的单
 
-带 `bug` 标签，或正文里单独一行“类型：修毛病”的单，默认 Line 按修毛病的做法走（工作项 #725，[ADR-1005](../adr/1005-pstack-in-default-line.md)）：动手方先有一个因为这个毛病而失败的检查再修，交给把关方时带上修之前失败、修之后通过的两段输出；缺了把关方不放行。
+带 `bug` 标签，或正文里单独一行“类型：修毛病”或“Type: fix”（大小写不论）的单，默认 Line 按修毛病的做法走（工作项 #725，[ADR-1005](../adr/1005-pstack-in-default-line.md)）：动手方先有一个因为这个毛病而失败的检查再修，交给把关方时带上修之前失败、修之后通过的两段输出；缺了把关方不放行。

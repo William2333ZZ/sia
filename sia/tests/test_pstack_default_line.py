@@ -61,12 +61,19 @@ def review_prompt(*history, item=BUG, **extra):
 class WhichItems(unittest.TestCase):
     def test_label_or_body_line_marks_a_bugfix_item(self):
         for it in (BUG, {**PLAIN, "labels": ["bug"]}, {**PLAIN, "body": "背景\n类型：修毛病\n验收：……"},
-                   {**PLAIN, "body": "  类型: 修毛病  "}):
+                   {**PLAIN, "body": "  类型: 修毛病  "}, {**PLAIN, "body": "背景\nType: fix\n验收：……"},
+                   {**PLAIN, "body": "  Type: fix  "}, {**PLAIN, "body": "type: FIX"}, {**PLAIN, "body": "TYPE: Fix"},
+                   {**PLAIN, "body": "Type: fix\n"}, {**PLAIN, "body": "Type：fix"}, {**PLAIN, "body": "type:FIX"}):
             self.assertTrue(workflow.is_bugfix(it), it)
 
     def test_other_items_are_not(self):
         for it in (None, PLAIN, {**PLAIN, "labels": None}, {**PLAIN, "labels": "bug"}, {"number": 1, "title": "t"},
-                   {**PLAIN, "body": "这句话里提到 类型：修毛病 但不是单独一行"}, {**PLAIN, "labels": ["bugfix"]}):
+                   {**PLAIN, "body": "这句话里提到 类型：修毛病 但不是单独一行"},
+                   {**PLAIN, "body": "这句话里提到 Type: fix 但不是单独一行"},
+                   {**PLAIN, "body": "Type: fix something on this line"},
+                   {**PLAIN, "body": "This is a Type: fix Order"},
+                   {**PLAIN, "body": "Type: fixture"},
+                   {**PLAIN, "labels": ["bugfix"]}):
             self.assertFalse(workflow.is_bugfix(it), it)
 
 
@@ -611,7 +618,13 @@ class OtherStationsUnchanged(unittest.TestCase):
     def test_decision_record_exists_and_names_the_choice(self):
         doc = (TOP / "docs" / "adr" / "1005-pstack-in-default-line.md").read_text(encoding="utf-8")
         for part in ("disable-model-invocation", "读技能文件", "斜杠命令", "poteto-agent", "~/.cursor/plugins",
-                     workflow.PSTACK_SUBAGENT_MODEL, "Codex", "OpenCode", f"`{workflow.BUGFIX_LABEL}`", "类型：修毛病"):
+                     workflow.PSTACK_SUBAGENT_MODEL, "Codex", "OpenCode", f"`{workflow.BUGFIX_LABEL}`", "类型：修毛病",
+                     "Type: fix"):
+            self.assertIn(part, doc)
+
+    def test_triage_labels_names_the_english_line_beside_the_chinese_one(self):
+        doc = (TOP / "docs" / "agents" / "triage-labels.md").read_text(encoding="utf-8")
+        for part in (f"`{workflow.BUGFIX_LABEL}`", "类型：修毛病", "Type: fix"):
             self.assertIn(part, doc)
 
 
