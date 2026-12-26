@@ -216,6 +216,10 @@ and tells a person. It starts again when the model's name or address is another 
 seen is waiting, or when the first one waiting is gone.
 What an endpoint or an instance says of a failure stays in this machine's records. The Orders on GitHub get the
 Kernel's own words and the status.
+Amended 2026-12-26: a proposed Order holds its text twice, for people and as a draft for SIA's programs. The keeper gets
+the draft only when it says something that the text does not (`order_drafts.without_draft`). A yes still locks both. The
+most it reads of one Order stays at 20,000 characters (`ORDER_SHOWN`). Of the 41 proposals that had reached it by then,
+14 were longer, 7 went to a person for that alone, and none of them is that long once.
 Enforced by `kernel/keeper.py` (`person_only`, `grounded`, `_judge`), `kernel/calls.py` (`ask`), `kernel/agents.py`
 (`asked_model`, `chat_answer`), `tests/test_keeper.py` and `tests/test_keeper_asks.py`.
 

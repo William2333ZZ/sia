@@ -351,10 +351,25 @@ def open_escalations(k) -> list[dict]:
     return [x for x in waits if not over(x)]
 
 
-def approved_past_screen(k) -> list[dict]:
-    """The verdicts by which the keeper approved an Order past word screen hits (keeper.screen "agent", ADR-0040)."""
-    return [e for e in _events(k, ("order_verdict",)) if e.get("verdict") == "approve" and e.get("outcome") == "done"
-            and e.get("screen")]
+def order_verdicts(k) -> list[dict]:
+    """What came of each Order that a round judged, oldest first."""
+    return _events(k, ("order_verdict",))
+
+
+def approved_past_screen(given: list[dict]) -> list[dict]:
+    """Those of these verdicts by which the keeper approved an Order past word screen hits (keeper.screen "agent", ADR-0040)."""
+    return [e for e in given if e.get("verdict") == "approve" and e.get("outcome") == "done" and e.get("screen")]
+
+
+def left_to_a_person(given: list[dict]) -> dict[int, tuple[bool, str]]:
+    """The Orders in the inbox that these verdicts left to a person, by their item numbers: whether the reason is the
+    keeper's own (else it is the Kernel's), and the reason. One that could not be carried out leaves them there too."""
+    left = {}
+    for e in given:
+        words = e.get("why") or e.get("reason") or ""
+        if type(e.get("item")) is int and isinstance(words, str) and ((e.get("verdict"), e.get("outcome")) == ("person", "done") or e.get("outcome") == "failed"):
+            left[e["item"]] = e.get("by") == KIND, words
+    return left
 
 
 def mark_read(k, which: str) -> tuple[int, str]:
@@ -1127,7 +1142,9 @@ def _write_orders(dest: Path, orders, known: dict, items: list[dict]) -> None:
             continue
         # The whole text, and the copy the Kernel screened (order_drafts.normal): an Order longer than ORDER_SHOWN is already a person's, never cut.
         lines += [*quoted(order_drafts.normal(o.text), ORDER_SHOWN), ""]
-        draft = draft_in(o.text) if o.item is not None else None
+        draft = draft_in(o.body) if o.item is not None else None
+        if draft is not None and draft_in(o.text) is None:
+            lines += [order_drafts.LEFT_OUT, ""]
         warn = kernel_note(order_drafts.draft_text(draft) if draft is not None else o.text)
         if warn:
             lines += [warn, ""]
@@ -1424,11 +1441,21 @@ def screened_body(content: str, n: int, title: str) -> str | None:
     return parts[3] if parts and parts[0] == f"#{n} {title}" else None
 
 
+def _to_judge(item: dict) -> str:
+    """The request for an Order that picking proposed, as the keeper gets it: without the copy for programs at its end, when
+    that says nothing else (order_drafts.without_draft). So it still sees all that a yes locks, and an Order is not too long
+    only because it stands there twice."""
+    content = str(item.get("content", ""))
+    parts = picking.order_ask_parts(content)
+    once = order_drafts.without_draft(parts[3], draft_in(parts[3]), parts[0].partition(" ")[2]) if parts else None
+    return content if once is None else content.removesuffix(parts[3]) + once
+
+
 def _draft_problem(item: dict, issue: dict, rec: dict, words: bool = True) -> str:
     """Why the keeper may not judge this Order picking proposed, as it is on GitHub now (issue); "" if it may.
     The copy screened in the inbox is the copy judged and locked: title and whole body compared word for word."""
     n = issue["number"]
-    if len(order_drafts.normal(item.get("content", ""))) > ORDER_SHOWN:  # counted on the copy handed in
+    if len(order_drafts.normal(_to_judge(item))) > ORDER_SHOWN:  # counted on the copy handed in
         return TOO_LONG
     if _project_of(issue.get("labels"), rec) is not None:
         return f"#{n} is an outside project's Order (ADR-0025); project matters are all left to people"
@@ -1503,7 +1530,7 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
         hits = screen_hits(issue, item is not None, taken) if screen == "agent" and not person else ()
         if len(hits) > MAX_HITS:
             person, hits = TOO_MANY_HITS, ()
-        text = "" if person else str(item.get("content", "")) if item else order_text(issue["title"], issue["body"])
+        text = "" if person else _to_judge(item) if item else order_text(issue["title"], issue["body"])
         note = _picking_note(k, item) if item and not person else ""
         out.append(Order(n, issue["title"], issue["body"], item_digest(issue), item["number"] if item else None,
                          person, text, note, screen, hits))
@@ -1895,7 +1922,7 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
             # First record what is to be done (an approval counts toward today's number from here), then act: if the
             # process dies halfway, the next round settles it (reconcile_orders).
             _remember(k, o.number, round_id, tier, verdict, "pending", title=clean(o.title, 200), item=o.item,
-                      of=of, key=str(_item_key(k, o.item)) if o.item is not None else None)
+                      of=of, key=str(_item_key(k, o.item)) if o.item is not None else None, words=_whose(why, p))
             try:
                 verdict, why, outcome = settle_order(k, o, verdict, of, why, p, round_id)
             except desks.TakenBack as e:
@@ -1906,13 +1933,17 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
                            f"order:{o.number}", round_id, "kernel")
         k.record.event("order_verdict", None, round=round_id, target=o.number, title=clean(o.title, 200),
                        source="picking" if o.item is not None else "placed", item=o.item, tier=tier,
-                       verdict=verdict, of=of, by="kernel" if why else KIND, proposed=(p or {}).get("verdict", ""),
-                       reason=(p or {}).get("reason", ""), evidence=(p or {}).get("evidence", []),
-                       found=len(grounded(o, p["evidence"], known)) if p else 0, why=clean(why, 500), outcome=outcome,
+                       verdict=verdict, of=of, proposed=(p or {}).get("verdict", ""), **_whose(why, p),
+                       evidence=(p or {}).get("evidence", []), found=len(grounded(o, p["evidence"], known)) if p else 0, outcome=outcome,
                        **({"screen": screen_record(o, p), "owner_only": (p or {}).get("owner_only")} if o.screen == "agent" else {}))
         _remember(k, o.number, round_id, tier, verdict, outcome)
         tally[verdict] = tally.get(verdict, 0) + 1
     return tally
+
+
+def _whose(why: str, p: dict | None) -> dict:
+    """Whose reason a verdict has. why: the Kernel's, which counts before the keeper's own in its proposal p."""
+    return {"by": "kernel" if why else KIND, "why": clean(why, 500), "reason": (p or {}).get("reason", "")}
 
 
 def _remember(k, n: int, round_id: str, tier: str, verdict: str, outcome: str, **more) -> None:
@@ -1941,7 +1972,7 @@ def reconcile_orders(k) -> None:
         return
     desk, dm = desks.sia(k), _dm(k)
     open_items = {i["number"] for i in (dm.open_items() if dm is not None else [])}
-    logged = {(e.get("round"), e.get("target")): e for e in _events(k, ("order_verdict",))}
+    logged = {(e.get("round"), e.get("target")): e for e in order_verdicts(k)}
     for n, r in sorted(pending.items()):
         v, item, round_id = r.get("verdict"), r.get("item"), r.get("round")
         if (round_id, n) in logged:  # the outcome reached the delivery records, the state was not updated in time
@@ -1962,14 +1993,14 @@ def reconcile_orders(k) -> None:
                "before the Kernel finished: not done again, handed to a person")
         if not landed and item is not None and r.get("key"):
             _update(k, lambda st: (st.get("screened") or {}).pop(str(r["key"]), None))
+        words = r["words"] if v == "person" and "words" in r else _whose(why, None)
         if not landed or v == "person":
             if item is None:
-                escalate(k, f"#{n} \"{r.get('title', '')}\" is yours to decide: {why}.", f"order:{n}", round_id, by="kernel")
+                escalate(k, f"#{n} \"{r.get('title', '')}\" is yours to decide: {words['why'] or words['reason']}", f"order:{n}", round_id, by=words["by"])
         verdict = v if landed else "person"
         k.record.event("order_verdict", None, round=round_id, target=n, title=r.get("title", ""),
                        source="picking" if item is not None else "placed", item=item, tier="act", verdict=verdict,
-                       of=r.get("of") if landed else None, by="kernel", proposed="", reason="", evidence=[],
-                       why=why, outcome="done")
+                       of=r.get("of") if landed else None, proposed="", evidence=[], **words, outcome="done")
         _remember(k, n, round_id, "act", verdict, "done")
 
 
@@ -2168,7 +2199,7 @@ def waved(k) -> list[dict]:
     """Word screen hits the keeper judged mentions on Orders whose final verdict was not person (keeper.screen agent):
     what it let through, oldest first, each with its round, Order, final verdict and time."""
     return [{**r, "round": e.get("round"), "target": e.get("target"), "verdict": e.get("verdict"), "time": e.get("time", "")}
-            for e in _events(k, ("order_verdict",)) if e.get("verdict") != "person"
+            for e in order_verdicts(k) if e.get("verdict") != "person"
             for r in e.get("screen") or () if r.get("answer") == "mention"]
 
 
@@ -2257,7 +2288,7 @@ def order_agreement(k, e: dict, later: dict) -> str:
 
 def _order_report(k, later: dict) -> list[str]:
     """The part of `sia keeper report` about approving Orders (ADR-0032)."""
-    verdicts = _events(k, ("order_verdict",))
+    verdicts = order_verdicts(k)
     if not verdicts:
         return []
 

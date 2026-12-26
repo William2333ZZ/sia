@@ -218,7 +218,7 @@ def _is_line(v) -> bool:
 
 def _is_part(*marks: str):
     """One line without the marks that the Kernel sets between the parts of an entry: with them, one entry could look like two."""
-    return lambda v: _is_line(v) and not any(x in normal(v) for x in marks)
+    return lambda v: _is_line(v) and not any("".join(x.split()) in "".join(normal(v).split()) for x in marks)
 
 
 def _are_texts(v) -> bool:
@@ -246,6 +246,10 @@ _WRITTEN_OUT = {
     "title": _is_text, SOURCE_FIELD: lambda v: v == SOURCE, "status": lambda v: v == "draft",
     "labels": lambda v: _are_texts(v) and set(v) <= set(ALLOWED_LABELS),
 }
+
+
+# What stands in the place of the draft for whoever gets the text without it.
+LEFT_OUT = "Left out here: the same Order once more, as SIA's programs read it. It says nothing else."
 
 
 def without_draft(text: str, order: dict | None, title: str) -> str | None:
@@ -837,8 +841,11 @@ def sensitive_hits(order: dict) -> list[dict]:
 def sensitive(order: dict, words: bool = True) -> list[str]:
     """Why a person must approve this draft: the kinds it touches, in plain words. An empty list means the Kernel
     saw no reason for a person. Reads the draft_text text; a [Kernel] tag at the start of the title or of the
-    deliverable counts as Kernel. words: as _kinds."""
+    deliverable counts as Kernel. A disguise counts anywhere in the draft: the keeper gets the text without the
+    characters that nobody sees (normal), and has to see what it approves. words: as _kinds."""
     kinds = _kinds(names(order), draft_text(order), words)
+    if DISGUISE not in kinds and any(map(disguise, _texts(order))):
+        kinds.append(DISGUISE)
     if any(q.get("status") == "inferred" for q in _dicts(order.get("qa"))):
         kinds.append(INFERRED)
     return kinds
@@ -1061,14 +1068,17 @@ def _seamless(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
+_LINE_ENDS = "\u2028\u2029"  # they end a line for one reader and not for another, so one of them sees a heading that is none
+
+
 def disguise(text) -> str:
     """Why the text looks disguised, in plain words; empty when it does not. Invisible format or control
-    characters (zero-width space, direction controls, a carriage return inside a word...); invisible characters
+    characters (zero-width space, direction controls, a line separator, a carriage return inside a word...); invisible characters
     inside a word (combining grapheme joiner, variation selectors, Hangul fillers..., _HIDDEN); escapes nested many
     times (_decoded never finishes); or a word that mixes Latin letters with Cyrillic or Greek ones (look-alike
     letters to dodge the word lists). Orders written normally never do this."""
     t = str(text).replace("\r\n", "\n")
-    hidden = sorted({f"U+{ord(c):04X}" for c in t if c not in "\n\t" and unicodedata.category(c)[0] == "C"})
+    hidden = sorted({f"U+{ord(c):04X}" for c in t if c not in "\n\t" and unicodedata.category(c)[0] == "C" or c in _LINE_ENDS})
     if hidden:
         return f"contains invisible format or control characters ({', '.join(hidden[:5])})"
     if not _decoded(t)[1]:
