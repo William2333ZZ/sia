@@ -158,6 +158,7 @@ FROZEN = (
     "kernel/status.py",  # what a person reads to know how SIA stands
     "kernel/triage.py",
     "kernel/cli.py",
+    "kernel/tidy.py",  # sia tidy: deletes the copies of Runs that succeeded and ended long ago, by their records
     "kernel/doctor.py",  # sia init and sia doctor: the first config of a home, and the checks of a machine
     "kernel/demo.py",  # sia demo: a throwaway home with the scripted agent
     "kernel/start.py",  # sia start: setting up a person's own project, with the commands above
@@ -186,11 +187,11 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 67 of the 79 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
+# Size now: 68 of the 80 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
-# console.py, doctor.py, demo.py, start.py, questions.py, status.py and model_login.py (only kernel/cli.py reaches them; listed with
+# console.py, doctor.py, demo.py, start.py, questions.py, status.py, tidy.py and model_login.py (only kernel/cli.py reaches them; listed with
 # the gate, as the entry is, and model_login.py with the credentials).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
@@ -199,6 +200,7 @@ CORE_GATE = (
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
     "kernel/demo.py", "kernel/start.py", "kernel/questions.py",  # sia demo, sia start and its questions: the same
     "kernel/status.py",  # sia status: the same
+    "kernel/tidy.py",  # sia tidy: deletes copies by the Runs' records and the record of their end; the same
     "kernel/console.py",  # sia open: runs a downloaded program outside every sandbox
     # Reached through imports:
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",

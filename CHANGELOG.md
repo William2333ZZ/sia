@@ -10,6 +10,9 @@ On `master` since 0.2.0:
   show a part of your key. The key is now also taken out of an answer that spells it in `\uXXXX` escapes.
 - **Security:** a model service can no longer fill the day's tokens by reporting a count that no request can reach, nor
   keep SIA reading an answer without an end.
+- `sia tidy` deletes the copies that Runs which succeeded and ended long ago keep: their work folders, the homes of
+  their programs and their baselines. It names how many Runs and how much space first, and asks once; records, logs and
+  everything else stay.
 - `sia serve` stays up in every home until `sia stop`, and takes each Order that you approve. While it works it takes your
   answers, carries on by itself a Run that a crash cut off, and does the next Order while one waits for you. Before, a home
   with `parallel_attempts` at 1, as a new home has, had a loop that did none of these three, and that ended when nothing was
