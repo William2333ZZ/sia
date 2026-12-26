@@ -53,7 +53,8 @@ GITHUB_RETRY_SECONDS = 30
 
 def worker_main(home: str, attempt_id: str, action: str) -> int:
     """Drive a Run until it has an outcome or stops; once an Order's Run has an outcome, close it or mark it failed."""
-    os.nice(10)  # everything this Run starts inherits it: a Run gives way to the person's own programs
+    # A Run gives way to the person's own programs: all that it starts inherits this. os.nice(10) fails from the last place
+    os.setpriority(os.PRIO_PROCESS, 0, os.getpriority(os.PRIO_PROCESS, 0) + 10)
     from kernel.supervisor import Kernel
     k = Kernel(Path(home))
     k.worker = True

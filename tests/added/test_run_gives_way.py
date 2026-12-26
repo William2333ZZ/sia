@@ -27,6 +27,7 @@ from kernel.supervisor import Kernel
 REPO = Path(__file__).resolve().parents[2]
 SMALL_WORKFLOW = REPO / "tests" / "fixtures" / "small_workflow"
 LIMITS = {"per_attempt_usd": 5.0, "per_attempt_minutes": 10, "total_usd": 50.0}
+LAST = 20 if sys.platform == "darwin" else 19  # no process has a higher nice value
 PROBE = ("import os; print('NICE', os.getpriority(os.PRIO_PROCESS, 0), "
          "os.getpriority(os.PRIO_PROCESS, os.getppid()))")
 
@@ -34,11 +35,11 @@ PROBE = ("import os; print('NICE', os.getpriority(os.PRIO_PROCESS, 0), "
 DISPATCHER = '''
 import os, sys
 sys.path.insert(0, sys.argv[1])
+os.setpriority(os.PRIO_PROCESS, 0, int(sys.argv[3]))
 from kernel import launcher, parallel, survivors
 launcher.sandboxed_argv = lambda inst, argv, *rest, **named: list(argv)
 survivors.blind = lambda home: ""
 survivors.clear = lambda attempt_dir: (0, 0)
-print("DISPATCHER_NICE", os.getpriority(os.PRIO_PROCESS, 0), flush=True)
 parallel.WORKER_BOOT = (
     "import sys; sys.path.insert(0, sys.argv[1]); from kernel import launcher, survivors; "
     "launcher.sandboxed_argv = lambda inst, argv, *rest, **named: list(argv); "
@@ -47,7 +48,7 @@ parallel.WORKER_BOOT = (
 from kernel.supervisor import Kernel
 code, text = parallel.serve(Kernel(sys.argv[2]), until_idle=True)
 print("SERVE_EXIT", code, flush=True)
-print("DISPATCHER_NICE_END", os.getpriority(os.PRIO_PROCESS, 0), flush=True)
+print("DISPATCHER_NICE", os.getpriority(os.PRIO_PROCESS, 0), flush=True)
 '''
 
 
@@ -74,31 +75,29 @@ class RunGivesWay(unittest.TestCase):
         code, said = Kernel(self.home).approve([str(n)])
         self.assertEqual(code, 0, said)
 
-    def nice_in(self, stdout: str, label: str) -> int:
-        found = re.findall(rf"^{label} (\d+)$", stdout, re.M)
-        self.assertTrue(found, stdout)
-        return int(found[-1])
-
-    def test_the_agents_program_runs_10_higher_than_the_dispatcher_and_the_dispatcher_keeps_its_priority(self):
-        before = os.getpriority(os.PRIO_PROCESS, 0)
-        proc = subprocess.run([sys.executable, "-c", DISPATCHER, str(REPO), str(self.home)],
+    def run_from(self, start: int) -> tuple[int, int]:
+        """The nice values of the agent's program and of its parent in a Run whose dispatcher has this one, and keeps it."""
+        proc = subprocess.run([sys.executable, "-c", DISPATCHER, str(REPO), str(self.home), str(start)],
                               capture_output=True, text=True, timeout=300)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertNotIn("Traceback", proc.stdout + proc.stderr)
-        self.assertIn("SERVE_EXIT 0", proc.stdout)
-        dispatcher = self.nice_in(proc.stdout, "DISPATCHER_NICE")
-        self.assertEqual(dispatcher, before, "the dispatcher must keep the priority it had")
-        self.assertEqual(self.nice_in(proc.stdout, "DISPATCHER_NICE_END"), before)
-
+        said = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, said)
+        self.assertNotIn("Traceback", said)
+        self.assertIn(f"SERVE_EXIT 0\nDISPATCHER_NICE {start}\n", proc.stdout, "the dispatcher keeps the priority it had")
         calls = list((self.home / "work").glob("*/impl/.sia/fake-calls.jsonl"))
         self.assertEqual(len(calls), 1)
         ran = [r for line in calls[0].read_text().splitlines() for r in (json.loads(line).get("ran") or [])]
         self.assertEqual(len(ran), 1, calls[0].read_text())
         match = re.search(r"NICE (\d+) (\d+)", ran[0]["tail"])
         self.assertTrue(match, ran[0])
-        agent_nice, parent_nice = int(match.group(1)), int(match.group(2))
-        self.assertEqual(agent_nice, dispatcher + 10, "the program of the agent in a Run runs at nice + 10")
-        self.assertEqual(parent_nice, dispatcher + 10)
+        return int(match[1]), int(match[2])
+
+    def test_what_a_run_starts_has_a_nice_value_10_higher_than_the_dispatcher(self):
+        # The checks of a Kernel change are in a Run themselves, so this test may begin at 10 or more
+        start = os.getpriority(os.PRIO_PROCESS, 0)
+        self.assertEqual(self.run_from(start), (min(start + 10, LAST),) * 2)
+
+    def test_a_run_works_too_when_the_dispatcher_has_the_last_place_already(self):
+        self.assertEqual(self.run_from(LAST), (LAST, LAST))
 
 
 if __name__ == "__main__":
