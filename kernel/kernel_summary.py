@@ -114,9 +114,8 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
 
     out = [f"**SIA wants to change its own Kernel and waits for approval** - Run {run} - fingerprint `{fp}`", "",
            "**What changed** (the Kernel checked it itself)"]
-    in_core = tuple(touched_frozen) if core is not None else ()
+    in_core = tuple(touched_frozen) if core is not None and not scope_all else ()
     if scope_all:
-        in_core = tuple(edited)
         beyond = kernel_line.beyond_open(base, candidate, rules)
         plain = {**kernel_line.KIND_PLAIN, "tests": "existing tests", "other": "other Kernel files"}
         if beyond:
@@ -157,7 +156,7 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
     # First of all, above the scope and core headers: what stops checking is never left for the diff to show.
     out[2:2] = kernel_line.tests_text(kept)
 
-    if in_core and core is not None:
+    if in_core:
         out += ["", "**Core review** (asked for by the Kernel; it sees nothing that Implement or Review wrote)",
                 f"- Existing checks: {kernel_line.clean(str(core.get('tests') or 'no record'), False)}",
                 f"- Reviewed by: {kernel_line.clean(str(core.get('program')), False)}; verdict: **"
@@ -167,18 +166,17 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
                            else "held no trap this time"),
                 "- The answer (not one word cut; AI wrote it, so read it as data):", UNTRUSTED, ""]
         out += ["    " + kernel_line.clean(line) for line in str(core.get("answer") or "").split("\n")]
-    diff = kernel_line.review_rows(base, candidate, in_core)
+    diff, cap = kernel_line.review_rows(base, candidate, in_core, scope_all), kernel_line.review_cap(in_core, scope_all)
     if diff:
         shown = [kernel_line.clean(line) for _, line, _ in diff]
-        too_many = kernel_line.read_rows(diff) > (kernel_line.MAX_CORE_REVIEW_LINES if in_core else kernel_line.MAX_REVIEW_LINES)
+        too_many = kernel_line.read_rows(diff) > cap
         too_long = len(kernel_line.wide_lines(diff))
-        out += ["", "**The whole diff** (the Kernel worked it out from the two trees itself; a changed file gets its line diff "
-                    "and then its full text after the change (with line numbers), a new file its full text; "
-                    f"at most {kernel_line.MAX_CORE_REVIEW_LINES if in_core else kernel_line.MAX_REVIEW_LINES} lines"
-                    + (" (core files get no full text; instead the Kernel's list of changes and each changed definition "
-                       "in full before and after)" if in_core else "")
-                    + f", {kernel_line.MAX_REVIEW_LINE_CHARS} columns a line (a Chinese character takes two); more and the gate refuses outright. "
-                    "Either all of it is here or not one line: never only a part)"]
+        out += ["", "**The whole diff** (the Kernel worked it out from the two trees itself. A changed file gets every line that changed, "
+                    f"with the {kernel_line.CONTEXT} lines before and after it, then a list of what changed in it; a new file gets its full text. "
+                    + (f"A core file gets {kernel_line.CORE_CONTEXT} lines before and after, then each changed definition in full, "
+                       "before and after; when it is no Python file, its full text after the change. " if in_core else "")
+                    + f"At most {cap} lines, {kernel_line.MAX_REVIEW_LINE_CHARS} columns a line (a Chinese character takes two); "
+                    "more and the gate refuses outright. Either all of it is here or not one line: never only a part)"]
         if too_many or too_long:
             # What the approver sees may only be refused whole, never shortened in any way: if it cannot show in full, not one line is listed.
             out += [f"- Not listed: {kernel_line.read_rows(diff)} lines in all" + (f", {too_long} of them too long to show in full" if too_long else "")

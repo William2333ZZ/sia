@@ -76,12 +76,6 @@ class Roots(Open):
         (self.cand / "kernel/plain.py").write_text("import os\n\n\ndef f(x):\n    return os.getcwd()\n")
         self.assertRejected("kernel/plain.py", "added an import of os")
 
-    def test_an_edited_file_is_listed_whole_for_the_approver(self):
-        (self.cand / "kernel/plain.py").write_text("def f(x):\n    return [x]\n")
-        text = "\n".join(kernel_line.review_lines(self.base, self.cand))
-        self.assertIn("=== full text after the change: kernel/plain.py (with line numbers) ===", text)
-        self.assertIn("   1| def f(x):", text)
-
     def test_roots_must_be_plain_top_level_directories_outside_the_frozen_list(self):
         for roots in (("",), ("/",), ("kernel",), ("kernel/vendor/",), ("*/",), ("bin/",), ("../",)):
             with self.subTest(roots=roots), self.assertRaises(kernel_line.RulesError):
