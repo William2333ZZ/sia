@@ -334,6 +334,7 @@ class Wiped(unittest.TestCase):
         for text, want in (
                 ("fetch https://bob:hunter2pass@proxy.example/v1 failed", "fetch https://[looks like a key, wiped]@proxy.example/v1 failed"),
                 ("Authorization: Basic dXNlcjpwYXNzd29yZA== refused", "[looks like a key, wiped] refused"),
+                ("no AIza" + "Sy" * 17 + " and xoxb-" + "12-ab" * 5, "no [looks like a key, wiped] and [looks like a key, wiped]"),
                 (f"cannot open {home}/SIA/run/a-1/x", "cannot open ~/SIA/run/a-1/x"), (f"in '{home}'.", "in '~'.")):
             with self.subTest(text):
                 self.assertEqual(records.wiped(text), want)
@@ -341,7 +342,7 @@ class Wiped(unittest.TestCase):
     def test_a_long_text_takes_no_time(self):
         # Without the cut that wiped makes first, the longest takes minutes. A server's processor can be slower than a Mac's.
         most = 0.5 if launcher.SYSTEM == "darwin" else 2
-        for unit in ("eyJ-", "eyJ_a-", "eyJaaaaaaaa.", "eyJaaaaaaaa-eyJ-", "://a:b", "token ", "bearer ", "sk-", "-----BEGIN A"):
+        for unit in ("AIza", "xoxb-", "eyJ-", "eyJ_a-", "eyJaaaaaaaa.", "eyJaaaaaaaa-eyJ-", "://a:b", "token ", "bearer ", "sk-", "-----BEGIN A"):
             with self.subTest(unit):
                 began = time.process_time()  # its own work, however busy the machine is
                 records.wiped(unit * (1024 * 1024 // len(unit)), 8_000)

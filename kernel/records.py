@@ -113,6 +113,7 @@ def once(pairs: list) -> dict:
 _SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
     r"|\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_\w{16,}|\bAKIA[0-9A-Z]{12,}"
+    r"|\bAIza[A-Za-z0-9_-]{20,}|\bxox[a-z]-[A-Za-z0-9-]{10,}"  # Google's and Slack's
     r"|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{4,}|(?i:\bbearer\s+)[A-Za-z0-9._~+/-]{12,}"
     r"|(?i:\bauthorization[\"']?\s*[:=]\s*[\"']?basic\s+)(?=[a-z/+]*[A-Z0-9=])[A-Za-z0-9+/=]{4,}"
     r"|(?<=://)[^\s/:@?#]+:[^\s/@?#]+(?=@)"  # user:password@ in a URL
