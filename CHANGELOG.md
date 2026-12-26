@@ -20,6 +20,8 @@ On `master` since 0.2.0:
   If you go back with `sia switch-kernel --back` while a Run works in such a home, SIA ends with that Run: type `sia serve`
   again.
 - `sia service install`, picking and the keeper work with one seat too.
+- A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
+  who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.
 - What a Run does gives way to your own programs. When you and SIA both want the computer, you come first, and with nothing else to
   do a Run is as fast as before.
 - `sia start` asks at its end whether SIA shall keep running in the background. After a yes, an Order that you approve needs
