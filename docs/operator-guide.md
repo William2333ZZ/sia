@@ -94,6 +94,13 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   `{"passed": true, "says": ""}`. `passed` is `null` when nobody knows, for example when the command took longer than a Run
   gives it, and `says` is the reason or the last lines. It exits with 0 when the command passed, with 1 when it did not or
   nobody knows, and with 2 for a project that is not registered.
+- `sia project onboard … --json` prints one object for a program in place of the report, with `--dry-run` and without:
+  `{"name": "my-app", "repo": "local/my-app", "connected": false, "steps": [{"text": "…", "change": true, "undo": "…",
+  "note": false}], "needs": "", "says": "", "command": ""}`. `steps` are what it would do or did. When there are none, `says`
+  is why not, and `needs` is what a person can give to go on: `check`, `name`, `same` for `--same`, `public` for `--public`,
+  or `commit`, a first commit in the folder, which the line in `command` makes. It asks nothing at a terminal. It exits with
+  0 when there is a plan or the project is connected, with 2 when something is missing or it cannot be done, and with 1
+  when connecting failed part-way.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
   repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD, with the
   history that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that

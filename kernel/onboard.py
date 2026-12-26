@@ -27,7 +27,7 @@ import os
 import re
 import shlex
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from kernel import config, desks, launcher, line_packages, project_tree, projects, questions
@@ -39,6 +39,7 @@ from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
 class Refused(Exception):
     """Onboarding can't go on. says: why, in plain words. by_hand: what a person types at a terminal to go on; a program that asks
     them itself leaves that out."""
+    needs = ""    # what they can give to go on, in one word for such a program
     command = ""  # what to type in a terminal first, when that alone is what is missing
 
     def __init__(self, says: str, by_hand: str = "") -> None:
@@ -48,6 +49,7 @@ class Refused(Exception):
 
 class NeedsCommit(Refused):
     """The folder is a project's, and has no commit that SIA can start from. command makes the first one."""
+    needs = "commit"
 
     def __init__(self, folder: Path, why: str) -> None:
         self.command = f"cd {shlex.quote(str(folder))} && git init && git add -A && git commit -m 'First commit'"
@@ -57,18 +59,22 @@ class NeedsCommit(Refused):
 
 class NeedsName(Refused):
     """The project's name does not do: it is no name that SIA takes, or another project has it."""
+    needs = "name"
 
 
 class NeedsSame(Refused):
     """The folder and SIA's copy of a project of that name parted: only the person knows whether they are one project."""
+    needs = "same"
 
 
 class NeedsCheck(Refused):
     """The project has no check command yet and none was given, or the one given cannot run."""
+    needs = "check"
 
 
 class NeedsWord(Refused):
     """The repo is public, and the person has not said that everyone may read what SIA writes there."""
+    needs = "public"
 
     def __init__(self, repo: str) -> None:
         super().__init__(f"{repo} is a public repo, so everyone could read what SIA writes there: {projects.WHAT_IT_WRITES}",
@@ -113,21 +119,35 @@ class Plan:
 
 def command(k, target: str | None, name: str | None = None, check: str | None = None, branch: str | None = None,
             queue: str | None = None, seats: int | None = None, line: str | None = None, folder: str | None = None,
-            public: bool = False, dry_run: bool = False) -> tuple[int, str]:
-    """`sia project onboard <owner/repo or directory> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--folder] [--public] [--dry-run]`."""
-    about = (k, target or "", name, check, branch, queue, seats, line, folder)
+            same: bool = False, public: bool = False, dry_run: bool = False, as_json: bool = False) -> tuple[int, str]:
+    """`sia project onboard <owner/repo or directory> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--folder] [--same]
+    [--public] [--dry-run] [--json]`."""
+    about = (k, target or "", name, check, branch, queue, seats, line, folder, same)
     try:
         try:
             plan = look(*about, public=public)
         except NeedsWord as e:
-            if dry_run:
+            if dry_run or as_json:
                 raise
             _ask_for_the_word(e)
             plan = look(*about, public=True)
     except (Refused, ConfigError) as e:
+        if as_json:
+            return EXIT_REFUSED, _answer(why=e)
         end = "\n" if isinstance(e, NeedsCommit) else ". "  # its last line is a command
         return EXIT_REFUSED, f"Not connected: {str(e).rstrip('.')}{end}Nothing was changed."
-    return (EXIT_OK, _report(plan, dry_run)) if dry_run else connect(k, plan)
+    code, report = (EXIT_OK, _report(plan, True)) if dry_run else connect(k, plan)
+    if as_json:
+        return code, _answer(plan, plan.connected or not dry_run and code == EXIT_OK, report if code else "")
+    return code, report
+
+
+def _answer(plan: Plan | None = None, connected: bool = False, why: str | Exception = "") -> str:
+    """What --json prints: the plan with its steps, or why there is none and what the person can give to go on."""
+    says = why.says if isinstance(why, Refused) else str(why)
+    return json.dumps({"name": plan.p.name if plan else "", "repo": plan.p.repo if plan else "", "connected": connected,
+                       "steps": [asdict(s) for s in plan.steps] if plan else [], "needs": getattr(why, "needs", ""),
+                       "says": says and f"{says.rstrip('.')}.", "command": getattr(why, "command", "")}, ensure_ascii=False)
 
 
 def _ask_for_the_word(e: NeedsWord) -> None:
@@ -151,8 +171,8 @@ def connect(k, plan: Plan) -> tuple[int, str]:
     try:
         _apply(k, plan)
     except (Refused, config.Unchanged, ConfigError, OSError) as e:
-        return EXIT_FAILED, (f"Not fully connected: {brief(str(e), 400).rstrip('。.')}. What was done stays. Run the same command "
-                             "again to go on; what was done is not done twice.")
+        return EXIT_FAILED, (f"Not fully connected: {brief(str(e), 400).rstrip('。.')}. What was done stays, and is "
+                             "not done twice when you connect it again.")
     return EXIT_OK, _report(plan, False)
 
 
@@ -366,8 +386,8 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool, mine: str) -> list[Step]:
     if related == "parted" and not same and not project_tree.started_from(k, p, src):
         raise NeedsSame(f"SIA already has a project named {p.name}, whose history parted from this folder's: both start from "
                         "the same commits, and each has some that the other lacks",
-                        f"If it is the same project, bring SIA's copy in first with `{pull}`, then run this again. If it "
-                        "is another project, give it another name with --name")
+                        f"If it is the same project, bring SIA's copy in first with `{pull}`, then run this again, or run it again "
+                        "with --same and bring the two together later. If it is another project, give it another name with --name")
     plan.seed = None
     if there == mine:
         return [Step(at_head)]

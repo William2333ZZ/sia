@@ -47,7 +47,8 @@ On `master` since 0.2.0:
   now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
 - Every way of connecting a project asks the same: `sia start`, `sia project onboard` and `sia project add` refuse a test
   command that cannot run, such as `cd web && npm test`, which had passed every change on a Mac, a new project on GitHub
-  takes the repository's own default branch, and `sia project try <name>` runs the test command once.
+  takes the repository's own default branch, and `sia project try <name>` runs the test command once. With `--json`,
+  `sia project onboard` says in data what it would do and what is missing.
 - `sia open` shows a home in your browser with one command. You see what waits for you and answer it there, what is in work,
   what comes next, and each Line with its stations: which issue is at which one, and what came off. An issue in work says what
   goes on at its station right now, and a finished one shows what it changed, line by line. Each station has a colour

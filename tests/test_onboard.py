@@ -44,6 +44,10 @@ class Case(LineCase):
         self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
         return r.stdout
 
+    def data(self, *args: str, expect: int = 0) -> dict:
+        """What it says to a program."""
+        return json.loads(self.onboard(*args, "--json", expect=expect))
+
     def raw(self) -> dict:
         return json.loads((self.home.kernel / "config.json").read_text())
 
@@ -176,12 +180,17 @@ class Onboarding(Case):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"})
         self.home.gh.fail_next("create_label", 1)
-        self.assertIn("Run the same command again", self.onboard(*FRONT, expect=1))
+        self.assertIn("not done twice when you connect it again", self.onboard(*FRONT, expect=1))
         self.assertIn("front", self.raw()["projects"], "what was done stays done")
         self.assertEqual(self.labels(), [])
         self.assertIn("Done: SIA's repo has the label project:front", self.onboard(*FRONT))
         self.assertEqual(self.labels(), ["project:front"])
         self.assertEqual([e["finished"] for e in self.home.events() if e["event"] == "project_onboarded"], [False, True])
+        self.home.gh.fail_next("create_label", 1)
+        said = self.data("someone/other", "--check", CHECK, expect=1)
+        self.assertRegex(said["says"], r"^Not fully connected: .+ not done twice when you connect it again\.$")
+        self.assertEqual((said["name"], said["connected"], said["needs"]), ("other", False, ""))
+        self.assertTrue([s for s in said["steps"] if s["change"] and s["text"].startswith("SIA's repo has the label project:other")], said)
 
     def test_looking_makes_nothing_in_the_kernel(self):
         """A dry run or a refusal leaves the Kernel's store as it was: not even an empty repo folder for the project."""
@@ -293,6 +302,10 @@ class Onboarding(Case):
                              "on issues there, the Orders that SIA writes or changes, its questions, your answers and its reasons"):
                     self.assertIn(read, said, "what everyone could read")
             self.assertIn("run the same command with --public", self.asked(expect=2, more=("--dry-run",)), "a look only asks nothing")
+            said = json.loads(self.asked(expect=2, more=("--json",)))
+            self.assertEqual((said["needs"], said["steps"]), ("public", []), "nor does a program's question")
+            self.assertRegex(said["says"], r"^someone/sia-front is a public repo, so everyone could read .+\.$")
+            self.assertNotIn("--", said["says"])
         with self.subTest("no, and Ctrl-C"):
             self.assertIn("you do not want everyone to read what SIA writes there", self.asked("n", expect=2))
             self.assertIn("run the same command with --public", self.asked("\x03", expect=2))
@@ -790,10 +803,10 @@ class LocalQueue(Case):
         self.assertIn(f"- Note: {note.text}", self.onboard(str(work), "--check", CHECK))
         self.assertNotIn("never writes in your folder", self.onboard(str(work)), "it is connected already")
 
-    def test_no_reason_or_step_that_a_program_shows_names_an_option(self):
-        """The page has a field or a button there. Each reason is told apart by its type, and by the command it names."""
+    def four_folders(self) -> tuple[Path, Path, Path, Path]:
+        """The folder of a connected project, another project's of the same name, a clone of the first that parted from SIA's copy, and
+        one without a commit."""
         work = self.local_home()
-        k = Kernel(self.home.path)
         self.onboard(str(work), "--check", CHECK)
         other, empty = self.workdir(self.home.path / "elsewhere/front", {"OTHER.md": "another project\n"}), self.home.path / "empty"
         parted = self.home.path / "parted/front"
@@ -802,6 +815,50 @@ class LocalQueue(Case):
             git(folder, "commit", "-q", "--allow-empty", "-m", f"in {folder.parent.name}")
         git(work, "push", "-q", str(self.home.kernel / "state/projects/front/local.git"), "HEAD:main")
         git(self.home.path, "init", "-q", str(empty))
+        return work, other, parted, empty
+
+    def test_a_program_connects_a_folder_and_is_told_first_what_is_missing(self):
+        work = self.local_home()
+        before = self.snapshot()
+        asked = self.data(str(work), expect=2)
+        self.assertRegex(asked.pop("says"), r"^SIA tests each change with one command of yours.+\.$")
+        self.assertEqual(asked, {"name": "", "repo": "", "connected": False, "steps": [], "needs": "check", "command": ""})
+        plan = self.data(str(work), "--check", CHECK, "--dry-run")
+        self.assertEqual({x: plan[x] for x in plan if x != "steps"},
+                         {"name": "front", "repo": "local/front", "connected": False, "needs": "", "says": "", "command": ""})
+        self.assertEqual({tuple(s) for s in plan["steps"]}, {("text", "change", "undo", "note")})
+        self.assertTrue([s for s in plan["steps"] if s["change"] and s["undo"]] and [s for s in plan["steps"] if s["note"]])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.data(str(work), "--check", CHECK), {**plan, "connected": True})
+        self.assertEqual(self.raw()["projects"]["front"]["repo"], "local/front")
+        again = self.data(str(work))
+        self.assertEqual((again["connected"], [s for s in again["steps"] if s["change"]]), (True, []))
+
+    def test_a_program_is_told_what_the_person_can_give_to_go_on(self):
+        work, other, parted, empty = self.four_folders()
+        before = self.snapshot()
+        for args, needs in (((other,), "name"), ((other, "--name", "sia"), "name"), ((other, "--name", "other"), "check"),
+                            ((other, "--name", "other", "--check", "true; true"), "check"), ((parted,), "same"), ((empty,), "commit"),
+                            ((work, "--branch", "dev"), "")):
+            with self.subTest(args):
+                said = self.data(*map(str, args), expect=2)
+                self.assertEqual((said["needs"], said["steps"], said["connected"]), (needs, [], False))
+                self.assertRegex(said["says"], r"\w.*\.$")
+                self.assertNotRegex(said["says"], r"(^|\s)--[a-z]")
+                self.assertEqual(said["command"], f"cd {empty} && git init && git add -A && git commit -m 'First commit'" if needs == "commit" else "")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_person_says_that_a_folder_that_parted_is_the_same_project(self):
+        _, other, parted, _ = self.four_folders()
+        self.assertIn("run it again with --same", self.onboard(str(parted), expect=2))
+        self.assertIn("another project", self.onboard(str(other), "--same", expect=2), "one that shares no commit is not")
+        self.assertIn("To bring the two together:", self.onboard(str(parted), "--same"))
+        self.assertEqual(list(self.raw()["projects"]), ["front"])
+
+    def test_no_reason_or_step_that_a_program_shows_names_an_option(self):
+        """The page has a field or a button there. Each reason is told apart by its type, and by the command it names."""
+        work, other, parted, empty = self.four_folders()
+        k = Kernel(self.home.path)
         for how, needs in (((other, None), onboard.NeedsName), ((other, "sia"), onboard.NeedsName), ((other, "a" * 41), onboard.NeedsName),
                            ((other, "other"), onboard.NeedsCheck), ((other, "other", "true; true"), onboard.NeedsCheck),
                            ((parted, None), onboard.NeedsSame), ((empty, None), onboard.NeedsCommit),
