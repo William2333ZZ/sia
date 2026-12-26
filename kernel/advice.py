@@ -586,28 +586,35 @@ def _said_before(by_keeper: bool, why: str) -> str:
 
 def shown(k, dm) -> list[dict]:
     """The advice on each thing that waits, for `sia inbox`. GitHub is not asked: what somebody changed there since is found by
-    the next look of the keeper (drop_old), and by a yes (outdated). So its title can be a newer one than the inbox shows. Whatever is wrong with the records, the inbox goes on
-    without."""
+    the next look of the keeper (drop_old), and by a yes (outdated). So its title can be a newer one than the inbox shows.
+    Whatever is wrong with the records, the inbox goes on without."""
     try:
         kept = keeper.advices(k) if keeper.settings(k.config.raw())[0].mode != "off" else {}
         if not kept:
             return []
-        items, issues = [i for i in dm.waiting() if not dm.damage(i)], None if _on_github(k) else desks.sia(k).gh.list_issues()
+        items, issues = _undamaged(dm), None if _on_github(k) else desks.sia(k).gh.list_issues()
         found = [(t, x) for t in waiting(k, items, issues) if (x := read_back(kept.get(t.name), t))]
         return [{**_at(t), **vars(x), "at": kept[t.name]["at"]} for t, x in found]
     except Exception:
         return []
 
 
+def _undamaged(dm) -> list[dict]:
+    """The items of the inbox. A damaged one stops only an answer to an item (decision.Damaged), nothing here."""
+    return [i for i in dm.waiting() if not dm.damage(i)]
+
+
 def outdated(k, n: int, issue: dict) -> bool:
     """Whether the advice on Order n that the person can have read is about another text than this one, which their yes would
-    lock. That advice goes with this answer, so that they are told once."""
+    lock. That advice goes with this answer, so that they are told once. An inbox that cannot be read stops no yes."""
     kept = keeper.advices(k) if keeper.settings(k.config.raw())[0].mode != "off" else {}
     if not kept:
         return False
     beside = kept.get(f"#{n}")
     old = {f"#{n}"} if isinstance(beside, dict) and beside.get("digest") != keeper.item_digest(issue) else set()
-    old |= {name for i in workflow_host.decision_maker(k).open_items() if (name := f"item {i['number']}") in kept and not _shows(k, i, n, issue)}
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, ConfigError):
+        old |= {name for i in _undamaged(workflow_host.decision_maker(k))
+                if (name := f"item {i['number']}") in kept and not _shows(k, i, n, issue)}
     if old:
         keeper.keep_advices(k, lambda kept: {name: rec for name, rec in kept.items() if name not in old})
     return bool(old)

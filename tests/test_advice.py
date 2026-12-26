@@ -1051,6 +1051,25 @@ class AYesBesideAnOldAdvice(Case):
         return self.ask(decision.LABEL_APPROVAL, f"#{n}, as the review suggests it:\n│ Clear.\n\nThe Order, with its whole text:\n\n"
                         f"{order_ops.as_shown(desk, n, desk.gh.get_issue(n))}", 101, issue=n, shows_orders=True)
 
+    def test_a_damaged_inbox_stops_no_yes_and_hides_no_other_text(self):
+        """A yes to an Order beside it counts, as it does without an advice."""
+        def without_a_status(text: str) -> str:
+            data = json.loads(text)
+            del data["items"][0]["status"]
+            return json.dumps(data)
+        file = self.home.kernel / "channel" / "inbox.json"
+        for what, damage in (("one item", without_a_status), ("the whole file", lambda text: text[:-9])):
+            with self.subTest(what):
+                file.unlink(missing_ok=True)
+                self.specs("The plan.")
+                name, other = self.failed(), self.failed()
+                self.round()
+                self.assertLessEqual({name, other, "item 1"}, set(self.given()))
+                file.write_text(damage(file.read_text()))
+                self.assertEqual(self.approve(name[1:])[0], True)
+                self.gh.edit_body(int(other[1:]), "Another text.")
+                self.assertEqual(self.approve(other[1:]), (False, self.SAYS.format(other)))
+
     def test_it_is_turned_down_once_and_locks_nothing(self):
         for make in ("failed", "proposed", "follow-up"):
             for change in ("body", "label"):
