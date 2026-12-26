@@ -447,6 +447,13 @@ class Items:
             dropped = rec.get("no") and not rec.get("held") and not rec.get("failed")
             self._change(n, approved=False, first=None, failed=None if dropped else True)
 
+    def fail_held(self, n: int) -> None:
+        """The Run on Order n ended by itself without doing it while the person had SIA hold it. Nothing is left to hold,
+        and a yes that they gave since then stands."""
+        with filelock.hold(self.lock_file):
+            if self.get(n).get("held"):
+                self._change(n, approved=False, first=None, held=None, failed=True)
+
     def see_failed(self, n: int, seen: dict) -> None:
         """GitHub says that Order n failed and is open, and its record, read before that look (seen), does not say so. A
         record that changed since then knows better."""

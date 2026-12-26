@@ -22,6 +22,7 @@ from datetime import datetime
 from unittest import mock
 
 from kernel import desks, doctor, gates, github_channel, keeper, order_moves, order_ops, order_queue, picking, runs, status
+from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests.test_gates import FAILS
 from tests.test_orchestration import LIMITS, SIA
@@ -374,6 +375,27 @@ class Waits(MadeUp):
                 self.assertEqual(order_queue.take_next(sia)["number"], n)
                 self.assertNotIn(order_ops.FAILED_LABEL, sia.gh.get_issue(n)["labels"])
                 sia.gh.close(n, "")
+
+    def test_a_label_that_cannot_be_taken_off_holds_up_no_order(self):
+        sia = desks.sia(self.k)
+        n = sia.gh.create_issue("Drop the old check", "", [order_ops.FAILED_LABEL])
+        self.approve(n)
+        with mock.patch.object(github_channel.FakeGitHub, "remove_label", side_effect=ConfigError("no right to change labels")):
+            self.assertEqual(order_queue.take_next(sia)["number"], n)
+
+    def test_a_yes_that_comes_while_hold_finds_the_run_over_stands(self):
+        n = desks.sia(self.k).gh.create_issue("Drop the old check", "")
+        self.approve(n)
+        self.run_on(n, status="running")
+
+        def over_and_approved_again(desk, n, a):
+            self.k.runs.end_segment(a, runs.Finished.failed("The checks failed."))
+            order_queue.settle_item(self.k, self.k.runs.get(a["id"]), "")
+            order_ops.approve(self.k, [n])
+            return a
+        with mock.patch.object(order_moves, "_halt", over_and_approved_again):
+            order_moves.command(self.k, "hold", n)
+        self.assertEqual(order_queue.take_next(desks.sia(self.k))["number"], n)
 
     def test_an_order_waits_that_failed_by_itself_while_the_person_held_it(self):
         n = desks.sia(self.k).gh.create_issue("Drop the old check", "")

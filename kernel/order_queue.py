@@ -61,7 +61,7 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
         if any(b is None or b["state"] != "closed" for b in blockers):
             continue
         if order_ops.FAILED_LABEL in issue["labels"]:  # from the failure before the yes, whenever GitHub got it
-            with suppress(desks.NotPrivate):
+            with suppress(ConfigError):  # the record decides, so a label that stays holds up nothing
                 gh.remove_label(issue["number"], order_ops.FAILED_LABEL)
         out = {"number": issue["number"], "title": rec["lock"]["title"], "body": rec["lock"]["body"],
                "labels": [x for x in issue["labels"] if x != order_ops.FAILED_LABEL], "blocked_by": list(issue["blocked_by"])}
