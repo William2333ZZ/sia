@@ -65,7 +65,7 @@
 
 ### #74 done-after-fail 的 wrapup:fail 缺 NOT_ADOPTED
 
-- **会出错。** 依据：workflow.py:512-513 仍直接 `WRAPUP.format(...)`，不是 `_wrapup_prompt(..., False)`；复现（`review{fail} → 动手方 fix 轮 done`）得到的提示不含“没有换上”，其他不通过收尾都带。这条路径上审查副本里的 HEAD 是没被采用的候选，把关方可能以候选为现状提 issue（教训 2 已把这条规矩落成检查，但这条路径漏了）。
+- **会出错。** 依据：workflow.py:512-513 仍直接 `WRAPUP.format(...)`，不是 `_wrapup_prompt(..., False)`；复现（`review{fail} → 动手方 fix 轮 done`）得到的提示不含“没有换上”，其他不通过收尾都带。这条路径上审查副本里的 HEAD 是没被采用的候选，把关方可能以候选为现状提 issue（不通过收尾时的 NOT_ADOPTED 已把这条规矩落成检查，但这条路径漏了）。
 
 ### #73 把关方技能请求不计入退回上限
 

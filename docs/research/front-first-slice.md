@@ -142,7 +142,7 @@ C 改的 `commands.py`、`test_commands.py` 与 A、B 不同；B 不碰 `test_ui
 
 - **要什么**：新增 `sia/ui/feed.py`，一个纯函数 `board_from_data(data, now)`：把 `data["progress"]` 和 `data["versions"]` 转成 `board.render` 要的字典（见 `board.py:1-15`），并加上席位数（`lines[].capacity/busy`）、各窗口用量、“数据取自”时刻。不碰文件、不碰内核，不带“示例”标记。
   - 字段映射按 1.4 表：`runs` 里没结束的进“正在做”（`station`、`role` → `stage`，对不上的 `stage` 不填）；`questions` → `waiting`（不带选项）；`ended_at` 非空的 Run 不进“做完的”（做完的只用版本，避免两个来源重复）。
-  - 外面来的值（`data` 整体）在这里校验：类型不对、缺键、`progress` 不是字典、时刻不带时区，一律当读不到，对应字段留空，不抛错、不编。只认算得对的值，其余当读不到，不去猜（`docs/agents/lessons.md` 第 6 条）。
+  - 外面来的值（`data` 整体）在这里校验：类型不对、缺键、`progress` 不是字典、时刻不带时区，一律当读不到，对应字段留空，不抛错、不编。只认算得对的值，其余当读不到，不去猜（`docs/agents/lessons.md` 第 3 条）。
 - **怎么算做成**：新增 `sia/tests/test_ui_feed.py`：
   - 一份按 ADR-0015 字段写的完整 `progress` → 转出的看板字典：席位数、每个在忙的 Run 一行、问题一张卡、窗口用量正确；
   - 把转出的字典交给 `board.render`，页面里能找到这些文字、没有“示例”；
