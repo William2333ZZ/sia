@@ -138,8 +138,9 @@ that is up. `--console` runs a copy of your own instead, as it is, with no check
 `~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home.
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
-Each start makes a new link, on a new address, and the old one opens nothing. `--port` keeps the same port, for a tunnel
-perhaps, and is less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+Each start makes a new link, and the old one opens nothing. The address stays the same, one that no agent can listen on. So
+a tab that you left open works again once you open the new link. `--port` takes another port, for a tunnel perhaps, and is
+less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
 
 `sia open --app` puts SIA among your apps: `~/Applications/SIA.app` on macOS, `sia.desktop` in
 `~/.local/share/applications` on Linux. Click it, and the page opens without a terminal. When it cannot open, a dialog says

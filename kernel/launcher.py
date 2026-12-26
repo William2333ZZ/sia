@@ -466,6 +466,9 @@ NETWORK_RULE = {
             "port on this machine stays closed, the proxy's other ports (SOCKS, admin) included. With IPv6 closed, a "
             "network with IPv6 only reaches the internet only through a proxy or the system's own translation.",
 }
+# The ports that SIA's page has (kernel/console.py). No instance can listen on one, so none can pose as the page while that
+# is closed, to a tab that is still open or to its next link. On Linux an instance has a network of its own.
+PAGE_PORTS = range(48630, 48640)
 _PROXY = re.compile(r"http://(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?):(?P<port>[0-9]{1,5})/?")
 NETWORK_HINT = ('"network": {"proxy": "http://HOST:PORT"} when this machine reaches the internet through an HTTP '
                 'proxy (write its address), or "network": {"proxy": null} when it connects directly')
@@ -592,7 +595,7 @@ def proxy_ports() -> tuple[str, ...]:
 def network_rules(program: str) -> list[str]:
     """The macOS profile's network rules for an instance of program (NETWORK_RULE): DNS through the system resolver
     and no other unix socket; this machine closed over IPv4 but for the proxy's port and program's own proxy ports;
-    IPv6 closed. Per-family forms only (see above)."""
+    IPv6 closed; no listener on a port of SIA's page. Per-family forms only (see above)."""
     ports = (*proxy_ports(), *program_ports(program))
     return [
         "(deny network-outbound (remote unix-socket))",
@@ -602,6 +605,7 @@ def network_rules(program: str) -> list[str]:
         '(deny network-outbound (remote ip4 "localhost:*"))',
         '(deny network-outbound (remote ip6 "*:*"))',
         *(f'(allow network-outbound (remote ip4 {q(port)}))' for port in ports),
+        *(f'(deny network-bind (local {family} "*:{port}"))' for port in PAGE_PORTS for family in ("ip4", "ip6")),
     ]
 
 

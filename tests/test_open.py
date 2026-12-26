@@ -26,7 +26,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import doctor, runs
+from kernel import doctor, launcher, runs
 from tests import at_terminal
 
 REPO = Path(__file__).resolve().parent.parent
@@ -39,7 +39,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 try:
-    s = http.server.HTTPServer(("127.0.0.1", int(said["--port"])), Answer)
+    s = http.server.HTTPServer(("127.0.0.1", int(said.get("--port", 0))), Answer)
 except OSError:
     sys.exit(f"Not started: Port {said['--port']} is already in use. Leave out --port, and the page gets a free one.")
 for name in (signal.SIGINT, signal.SIGTERM):
@@ -194,7 +194,10 @@ class Opens(Case):
         self.assertEqual(self.opened(), [link])
         self.assertIn("SIA goes on", out)
         (page,) = self.pages()
-        self.assertEqual((page["--home"], page["--sia"], page["--port"]), (str(self.home), str(REPO / "bin" / "sia"), "0"))
+        self.assertEqual((page["--home"], page["--sia"]), (str(self.home), str(REPO / "bin" / "sia")))
+        first, last = map(int, page["--ports"].split("-"))
+        self.assertEqual(range(first, last + 1), launcher.PAGE_PORTS, "an agent can listen on an address of the page")
+        self.assertNotIn("--port", page)
         self.assertNotIn("--state", page, "the home's chat is where the page always keeps it")
         self.assertFalse(self.answers(link), "the page outlived its command")
 
@@ -367,6 +370,7 @@ exec "{shutil.which("git")}" "$@"
         shutil.rmtree(self.github)
         code, out = self.sia("open", "--console", str(own))
         self.assertEqual((code, self.pages()[0]["program"]), (runs.EXIT_OK, str(own / "server" / "main.js")), out)
+        self.assertNotIn("--ports", self.pages()[0], "an older copy does not know that word")
         code, out = self.sia("open", "--console", str(self.person))
         self.assertEqual((code, len(self.pages())), (runs.EXIT_REFUSED, 1), out)
         self.assertIn("has no server/main.js", out)

@@ -317,7 +317,7 @@ CHECKLIST = {
                  "Is a page still found by the lock of its home, never by who answers on a port? Does a click still end only the "
                  "process that this lock names?",
                  "Is the page's link still kept from agents: in no command line on macOS, and in no log or other file outside FOLDER? "
-                 "Does a start without --port still take a new port?",
+                 "Does a start without --port still take a port that no agent can listen on (launcher.PAGE_PORTS)?",
                  "Is FOLDER still outside every home and every place a sandbox lets an agent write?"),
         "tests": ("tests.test_open", "tests.test_isolation", "tests.test_demo"),
     },

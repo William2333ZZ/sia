@@ -527,8 +527,11 @@ Code there can do all that the person can, so who chooses it matters:
   through that file. On Linux it is in the browser's command line, which agents cannot see there, but other accounts
   of the computer can.
 - An agent on macOS may also listen on a port. A page that it leaves on an address stays in the browser as a service
-  worker, and would get the next link opened there. So every start takes a random free port. `--port` keeps one, and
-  says what that costs. A cookie would not do for the key: a browser sends it to every port of the machine.
+  worker, and would get the next link opened there. So the sandbox keeps ten ports from every agent (`PAGE_PORTS` in
+  `kernel/launcher.py`). A page takes its home's own one of them, the next one when that is taken, and a random free port
+  only when all ten are. Its address is then the same at each start, so a tab that is still open works again once the new
+  link is opened. `--port` names another port, and says what that costs. On Linux an agent has a network of its own. A
+  cookie would not do for the key: a browser sends it to every port of the machine.
 - A home's page holds a lock on a file in that folder, which has its link, for as long as it lives. A second `sia open`
   goes by that, never by who answers on a port. A page somebody started by hand has no such lock, so another starts
   beside it, on another port.
@@ -571,14 +574,12 @@ Code there can do all that the person can, so who chooses it matters:
 `--console <folder>` runs a copy the person names, unchecked: their own program, their own choice, for that one time.
 What the pin does not hold: a mistake in the pinned commit, a Node.js or git on the person's `PATH` that is not what it
 says, or another program of theirs that changes a file between the check and the start.
-What the key does not hold: whoever is given the link, and an agent's page left open in the browser that prepares many
-addresses ahead and has the luck that the next start takes one of them. And once a page has ended, by itself or by Ctrl+C,
-its address is free: on macOS a program of a Run can take it, and a tab that is still open there and loads again shows that
-program's page. To keep agents from that address is a change of its own.
+What the key does not hold: whoever is given the link. And on an address that is not one of the ten, an agent of a Run can
+listen once the page has ended: a tab that is still open there and loads again shows that agent's page.
 Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_make_way`, `_show`, `_clicked`),
-`kernel/desktop.py` (`App`), the console's own tests of its key and of how it ends, `kernel/kernel_line.py`
-(`WAY_BACK`), `tests/test_open.py`, `tests/test_desktop.py`, `tests/test_isolation.py`, `tests/test_kernel_scope_all.py`
-and `tests/test_release.py`.
+`kernel/desktop.py` (`App`), `kernel/launcher.py` (`PAGE_PORTS`, `network_rules`), the console's own tests of its key and of
+how it ends, `kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_desktop.py`,
+`tests/test_isolation.py`, `tests/test_kernel_scope_all.py` and `tests/test_release.py`.
 
 ## ADR-0045. A new home starts from a version SIA made
 

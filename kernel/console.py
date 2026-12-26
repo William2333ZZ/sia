@@ -81,8 +81,8 @@ def say(*lines: str) -> None:
 def options(p: argparse.ArgumentParser) -> None:
     p.add_argument("folder", nargs="?", metavar="HOME", help=f"the SIA home (without it SIA_HOME, else {doctor.USUAL_HOME})")
     p.add_argument("--home", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
-    p.add_argument("--port", default="0", help="give the page this port at each start. Without it each start has an address of "
-                                               "its own, which is safer: no page that a Run left on it can be in your browser")
+    p.add_argument("--port", default="0", help="give the page this port, for a tunnel perhaps. Without it the page has one that no "
+                                               "program of a Run can listen on, which is safer: SECURITY.md says why")
     p.add_argument("--no-browser", action="store_true", help="leave the browser closed; the link is printed either way")
     p.add_argument("--console", metavar="FOLDER", help="run the copy of SIA console in this folder of yours, unchecked, "
                                                       "instead of the one SIA downloads")
@@ -99,7 +99,7 @@ def home_of(argv: list[str]) -> str:
     options(p)
     named = p.parse_args(argv)
     if named.app and (named.port != "0" or named.no_browser or named.console):
-        p.error("--app takes only a home: a click opens SIA's own page, on a new port each time")
+        p.error("--app takes only a home: a click opens SIA's own page, on a port that SIA keeps for it")
     return named.folder or getattr(named, "home", "")
 
 
@@ -372,8 +372,9 @@ def _own(folder: str) -> Path:
 
 def _command(home: Path, port: str = "0", own: str | None = None, tell=say, turn=_already_up) -> list[str]:
     """What runs the page of home, once Node and the page are here. turn: how it waits for another download of the page."""
-    argv = [_node(), str((_own(own) if own else _downloaded(tell, turn)) / "server" / "main.js"),
-            "--home", str(home), "--sia", str(kernels.entry()), "--port", port]
+    kept = f"{launcher.PAGE_PORTS[0]}-{launcher.PAGE_PORTS[-1]}"
+    argv = [_node(), str((_own(own) if own else _downloaded(tell, turn)) / "server" / "main.js"), "--home", str(home),
+            "--sia", str(kernels.entry()), *(["--port", port] if own or port != "0" else ["--ports", kept])]
     if thrown_away(home):  # the page's data goes with it
         argv += ["--state", str(home.with_name(f"{home.name}-page"))]
     return argv
