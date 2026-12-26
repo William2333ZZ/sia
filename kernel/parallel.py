@@ -29,6 +29,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -91,10 +92,10 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
 
 # ---------------------------------------------------------------- dispatch
 
-def serve(k, until_idle: bool = False) -> tuple[int, str]:
+def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: "") -> tuple[int, str]:
     """Dispatch. The approved Orders are the queue: whichever slot frees up takes the next one. When the queue is empty
     and all slots are free, it stays and waits for new approvals (`sia stop` or Ctrl-C stops it); with until_idle it
-    stops and reports (#39)."""
+    stops and reports (#39). held_back: whether the service has to leave SIA stopped, and what to say then."""
     target = kernels.should_reexec(k)
     if target is not None:  # the decision maker switched Kernels: the dispatcher starts straight from the current one (#88)
         kernels.reexec(k, target, "serve_start")
@@ -106,6 +107,9 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         for d in desks.every(k):
             d.items.readable()
         k.lock(dispatches=True)
+        k.runs.recover()  # a Run whose dispatcher is gone is at work no more, so a stop that was meant for it is over
+        if held := held_back():  # a stop came since this process looked for one
+            return runs.EXIT_OK, held
         _forget_old_stop(k)
         k.preflight()
     except runs.Busy as e:  # SIA works. That is no word on how its start went

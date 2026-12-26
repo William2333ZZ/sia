@@ -8,7 +8,9 @@ One command reruns it: python3 -m unittest tests.test_service -v
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import fcntl
+import io
 import json
 import os
 import plistlib
@@ -23,7 +25,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import doctor, service
+from kernel import cli, doctor, runs, service
 from kernel.supervisor import DISPATCHES, Kernel
 
 REPO = Path(__file__).resolve().parent.parent
@@ -299,6 +301,110 @@ class Install(Case):
         for action in ("install", "start"):  # and to ask again, or to write the job anew, changes nothing about that
             self.assertIn("SIA works in the background already", self.service(action, Manager(print=RUNNING), begins=lambda: None)[1])
 
+    def test_a_start_waits_for_the_stop_of_a_dispatcher_too_that_was_started_by_hand(self):
+        self.works()
+        self.mark("service")
+        self.kernel.stop_switch.parent.mkdir(exist_ok=True)
+        self.kernel.stop_switch.write_text("all")
+        ends = threading.Timer(0.5, lambda: (self.kernel.stop_switch.unlink(), self.over()))
+        ends.start()
+        self.addCleanup(ends.join)
+        code, said = self.service("start", Manager(print=ABSENT))
+        self.assertEqual((code, said.splitlines()[0]), (0, "SIA works in the background now."))
+
+    def test_a_start_takes_back_a_stop_that_nobody_has_taken_up(self):
+        """The dispatcher still checks that its programs can log in, and would see the stop after that. The person has asked for SIA since."""
+        for answer, want in ((RUNNING, "SIA works in the background now."), (ABSENT, "Another command of SIA is at work in this home.")):
+            with self.subTest(want):
+                self.holds()
+                mark, at = self.mark("service"), time.monotonic()
+                self.kernel.stop_switch.parent.mkdir(exist_ok=True)
+                self.kernel.stop_switch.write_text("all")
+
+                def says():
+                    self.assertEqual((mark.exists(), self.kernel.stop_switch.exists()), (False, False))
+                    self.kernel.record.event("serve_started")
+                later = threading.Timer(0.5, says)
+                later.start()
+                self.addCleanup(later.join)
+                code, said = self.service("start", Manager(print=answer), begins=lambda: None)
+                later.join()
+                self.assertEqual((code, said.partition(" The service tries")[0].splitlines()[0]), (0, want))
+                self.assertEqual((mark.exists(), self.kernel.stop_switch.exists()), (False, False))
+                self.assertLess(time.monotonic() - at, service.STOP_SECONDS / 2)
+                time.sleep(1.1)  # the words carry whole seconds
+
+    def test_a_stop_that_somebody_has_taken_up_is_no_start(self):
+        """SIA ends with it, sooner or later: to lift its mark would leave SIA stopped and the person with "works already"."""
+        run = {**self.kernel.runs.create("R"), "supervisor_pid": os.getpid()}
+        for what, there, answer in (("waits for Orders", self.works, RUNNING), ("was started by hand", self.works, ABSENT),
+                                    ("is at work on a Run", lambda: (self.holds(), self.kernel.runs.save(run)), RUNNING),
+                                    ("is gone, but not its Run", self.over, RUNNING)):
+            with self.subTest(what), mock.patch.object(service, "STOP_SECONDS", 0.3):
+                there()
+                self.kernel.stop_switch.parent.mkdir(exist_ok=True)
+                self.kernel.stop_switch.write_text("all")
+                mark, m = self.mark("service"), Manager(print=answer)
+                code, said = self.service("start", m)
+                self.assertEqual((code, said), (1, "SIA did not start: it is still stopping. What it does at this moment has to end first, so "
+                                                   "try again in a moment."))
+                self.assertEqual((mark.exists(), self.kernel.stop_switch.exists(), set(m.verbs())), (True, True, {"print"}))
+
+    def test_a_stop_that_a_crash_cut_short_keeps_no_start_waiting(self):
+        """The Run that it was for still counts as at work, and nobody is there any more who could end it."""
+        self.kernel.runs.save({**self.kernel.runs.create("R"), "supervisor_pid": 2**22 + 1})
+        self.kernel.stop_switch.write_text("all")
+        self.mark("service")
+        at = time.monotonic()
+        code, said = self.service("start", Manager(print=ABSENT))
+        self.assertEqual((code, said.splitlines()[0], self.kernel.stop_switch.exists()), (0, "SIA works in the background now.", False))
+        self.assertLess(time.monotonic() - at, service.STOP_SECONDS / 2)
+
+    def test_a_stop_that_comes_while_a_start_waits_holds(self):
+        """Whoever speaks last decides."""
+        for before in (False, True):
+            with self.subTest(an_older_one_was_there=before):
+                self.over()
+                if before:
+                    os.utime(self.mark("service"), (time.time() - 60,) * 2)
+                looks, m = [RUNNING, RUNNING, LOADED], Manager()  # a process of the job that has no lock: it begins, or it ends
+
+                def looked():
+                    if len(looks) == 2:
+                        self.mark("service")
+                    return looks.pop(0) if looks else LOADED
+                m.answers = mock.Mock(get=lambda verb, none: looked() if verb == "print" else none)
+                code, said = self.service("start", m)
+                self.assertEqual((code, said, set(m.verbs())), (1, "SIA did not start: it was stopped again.", {"print"}))
+                self.assertTrue((self.home / "kernel" / "service" / "stopped").exists())
+
+    def test_a_stop_holds_for_a_start_too_that_still_waits_for_another_one(self):
+        """Both were asked for before the stop. The first one ends with it, and only then the second one looks for itself."""
+        mark, waits = self.mark("service"), threading.Event()
+        os.utime(mark, (time.time() - 60,) * 2)
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            one = pool.submit(self.service, "start", Manager(print=ABSENT), begins=lambda: (waits.set(), time.sleep(1), self.mark("service")))
+            self.assertTrue(waits.wait(20))
+            two = pool.submit(self.service, "start", Manager(print=ABSENT))
+            self.assertEqual([x.result(30) for x in (one, two)], [(1, "SIA did not start: it was stopped again.")] * 2)
+        self.assertTrue(mark.exists())
+
+    def test_beside_another_command_a_start_says_at_once_that_the_service_comes_after_it(self):
+        """`sia run` never says of itself that it works. To wait for its word, and then to speak of logins, helps nobody. Nor does a wait
+        for the end of the Run that was begun after an old stop."""
+        self.kernel.runs.save({**self.kernel.runs.create("R"), "supervisor_pid": os.getpid()})
+        for old_stop in (False, True):
+            with self.subTest(old_stop=old_stop):
+                self.holds()
+                self.lock.truncate(0)
+                if old_stop:
+                    self.mark("service")
+                at = time.monotonic()
+                code, said = self.service("start", Manager(print=ABSENT), begins=lambda: None)
+                self.assertEqual((code, said.splitlines()[0]), (0, "Another command of SIA is at work in this home. The service tries every "
+                                                                   "60 seconds and takes over when it ends."))
+                self.assertLess(time.monotonic() - at, service.STOP_SECONDS / 2)
+
     def test_a_dispatcher_that_was_started_by_hand_after_a_stop_is_no_stop_under_way(self):
         os.utime(self.mark("service"), (time.time() - 60,) * 2)
         self.works()
@@ -317,7 +423,7 @@ class Install(Case):
         self.over()
         time.sleep(1.1)  # the words carry whole seconds
         with mock.patch.object(service, "START_SECONDS", 0.1):
-            for answer, begins in ((ABSENT, self.holds), (RUNNING, lambda: None), (LOADED, lambda: None)):  # again, and one started by hand
+            for answer, begins in ((ABSENT, self.holds), (RUNNING, lambda: None)):  # and again
                 code, said = self.service("start", Manager(print=answer), begins=begins)
                 self.assertEqual((code, said.splitlines()[0][:16]), (0, "SIA is starting."), said)
             self.refused()
@@ -560,6 +666,35 @@ class StopRule(Case):
             code, said = k.serve()
         late.cancel()
         self.assertEqual((seen, k.stop_switch.exists()), ([False], False), said)
+
+    def test_a_stop_that_the_job_meets_only_after_its_first_look_holds_it_too(self):
+        self.working_home()
+        k, looks, argv = Kernel(self.home), [], ["--home", str(self.home), "serve", "--until-idle"]
+
+        def looked(asked):
+            looks.append((asked, k.run_lock_held()))
+            return "Stopped." if len(looks) == 2 else ""
+        with mock.patch.object(service, "held_back", looked), contextlib.redirect_stdout(io.StringIO()) as out, \
+                mock.patch.object(cli.kernels, "keep_installed", return_value=False):  # it would hand this very process over
+            code = cli.main(argv)
+        self.assertEqual((code, looks, out.getvalue().splitlines()[0], self.started()), (0, [(argv, False), (argv, True)], "Stopped.", []))
+
+    def test_a_stop_for_a_run_that_a_crash_ended_does_not_end_the_next_start(self):
+        """The computer went down while SIA stopped that Run. Nobody has cleared the stop, and the Run still counts as at work."""
+        self.working_home()
+        k = Kernel(self.home)
+        gone = subprocess.Popen(["/usr/bin/true"])
+        gone.wait()
+        k.runs.save({**k.runs.create("R"), "supervisor_pid": gone.pid})
+        k.stop_switch.write_text("service")
+        seen = []
+
+        def checks():
+            seen.append((k.stop_switch.exists(), [a["status"] for a in k.runs.all()]))
+            raise runs.Refused("That is enough.")
+        with mock.patch.object(k, "preflight", checks):
+            self.assertEqual(k.serve(), (2, "That is enough."))
+        self.assertEqual(seen, [(False, ["stopped"])])
 
     def test_a_serve_beside_one_that_works_leaves_no_word_on_a_start(self):
         self.working_home()

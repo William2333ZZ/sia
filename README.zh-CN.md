@@ -195,7 +195,7 @@ SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，�
 
 ### 终端要一直开着吗？
 
-不用。运行 `sia service start`，之后就算崩溃或重启，SIA 也会继续运行，直到你运行 `sia stop`。见[让它一直运行](docs/operator-guide.md#keep-it-running)。
+不用。运行 `sia service start`，之后 SIA 崩溃了会自己恢复，电脑重启后你一登录它也会回来，直到你运行 `sia stop`。见[让它一直运行](docs/operator-guide.md#keep-it-running)。
 
 ### 它做到什么程度了？
 

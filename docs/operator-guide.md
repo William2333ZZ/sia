@@ -349,9 +349,10 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
 ## Keep it running
 
 - `sia service start` has launchd (macOS) or systemd (Linux) run `sia serve` in the background, and start it again after a
-  crash or a reboot. It says whether SIA works, or why it does not. `sia stop` ends that, across a reboot too, and
-  `sia service start` starts it again. The first start writes the job, with the `PATH` and proxy settings of your terminal.
-  A later one leaves it as it is, unless the job names a Python or a SIA that is gone. `sia service install` writes it anew.
+  crash, and when you log in after a reboot. It says whether SIA works, or why it does not. `sia stop` ends that, across a
+  reboot too, and `sia service start` starts it again. The first start writes the job, with the `PATH` and proxy settings
+  of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
+  `sia service install` writes it anew.
 - A Run stopped by a crash, the service manager, GitHub not answering, or its model service being down resumes by
   itself while `sia serve` runs, up to 3 times. A Run you stopped waits for you.
 - The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start

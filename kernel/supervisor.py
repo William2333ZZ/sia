@@ -157,9 +157,9 @@ class Kernel:
             return runs.EXIT_REFUSED, str(e)
         return landing.drive(self, landing.start(self, request, cfg), cfg, adapter)
 
-    def serve(self, until_idle: bool = False) -> tuple[int, str]:
+    def serve(self, until_idle: bool = False, held_back: Callable[[], str] = lambda: "") -> tuple[int, str]:
         """Serve: do the work the decision maker approved, by dependency, on as many places as the config gives (#14, #39)."""
-        return pool.serve(self, until_idle)
+        return pool.serve(self, until_idle, held_back)
 
     def approve(self, numbers: list, note: str = "") -> tuple[int, str]:
         """The decision maker approves and locks Orders. This works while SIA runs too (locked Order #39): the lock

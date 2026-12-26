@@ -280,7 +280,7 @@ cannot count on a `node_modules` folder or a virtual environment.
 
 ### Do I have to keep a terminal open?
 
-No. Run `sia service start`. SIA then keeps running after a crash or a restart, until `sia stop`. See
+No. Run `sia service start`. SIA is then back after a crash, and when you log in after a restart, until `sia stop`. See
 [Keep it running](docs/operator-guide.md#keep-it-running).
 
 ### How finished is it?
