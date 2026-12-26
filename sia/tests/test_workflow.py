@@ -648,5 +648,32 @@ class RefusedReviewCopyDone(unittest.TestCase):
         self.assertEqual(out["next"]["step"], "wrapup:ok")
 
 
+class WrapupSummary(unittest.TestCase):
+    """#1166: the wrap-up ends with one plain sentence, read from the last verdict."""
+
+    def test_a_passed_wrapup_says_review_passed_the_change(self):
+        from sia.tests.test_change_note import SAMPLE
+        h = [call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review"),
+             call(IMPL, {"done": "d"}), call(REV, {"done": True}, step="wrapup:ok")]
+        self.assertEqual(decide(*h)["done"], {"ok": True, "summary": "Review passed the change."})
+
+    def test_a_failed_wrapup_quotes_the_why_of_the_last_verdict_as_it_is(self):
+        h = [call(REV, {"verdict": "fail", "report": "r", "why": "The list still crashes."}, step="review"),
+             call(IMPL, {"give_up": "cannot"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
+        self.assertEqual(decide(*h)["done"], {"ok": False,
+                                              "summary": "Review did not pass the change: The list still crashes."})
+
+    def test_a_failed_wrapup_without_a_why_says_only_that_review_did_not_pass(self):
+        h = [call(REV, {"verdict": "fail", "report": "r"}, step="review"),
+             call(IMPL, {"give_up": "cannot"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
+        self.assertEqual(decide(*h)["done"], {"ok": False, "summary": "Review did not pass the change."})
+
+    def test_anything_else_says_the_work_ended_without_a_finished_change(self):
+        h = [call(REV, {"report": "只有报告"}, step="review"),
+             call(IMPL, {"done": "d"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
+        self.assertEqual(decide(*h)["done"], {"ok": False,
+                                              "summary": "The work ended without a finished change."})
+
+
 if __name__ == "__main__":
     unittest.main()
