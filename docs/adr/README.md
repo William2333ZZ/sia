@@ -555,8 +555,10 @@ Code there can do all that the person can, so who chooses it matters:
   `sia open --app` first runs what the app will run, as it will run it, and writes no app when that fails.
 - A click ends with the page or with one sentence. Whoever clicked can end nothing by hand, so the click does it. It ends
   what holds the lock of its home's page when that is not usable after the time its step takes: 5 seconds for a page that is
-  up, 10 for one that starts, 3 minutes for a command that may be downloading. The page keeps nothing that would be lost.
-  It goes only by the process in the locked file. What holds up the download for another home it leaves alone, and says so.
+  up, 10 for one that starts, 3 minutes for a command that may be downloading. The page's chat is on disk and stays.
+  A reply that SIA is writing at that moment breaks off and is lost, and the page tells the person to send the message
+  again. A click goes only by the process in the locked file. What holds up the download for another home it leaves alone,
+  and says so.
 - What an app needs to say is said in a dialog, by the app itself and not by SIA. SIA's own sentence stands alone there. Its
   exit code, 4, says that there is one. With any other code SIA did not start, because its Python is gone for example, and
   then the app says how to make it again. An app stays when SIA changes, so that number has to stay too.
