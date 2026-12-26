@@ -63,7 +63,27 @@ class WhichHome(unittest.TestCase):
 
     def test_an_empty_sia_home_means_no_home(self):
         self.make("sia-home")
-        self.assertEqual(self.sia("status", SIA_HOME="")[0], runs.EXIT_REFUSED)
+        code, out = self.sia("status", SIA_HOME="")
+        self.assertEqual((code, out[:18]), (runs.EXIT_REFUSED, "SIA_HOME is empty,"))
+
+    def test_a_home_may_stand_behind_the_command(self):
+        self.make("sia-home")
+        other = str(self.make("other"))
+        for words in (("lines", "--home", other), ("lines", f"--home={other}")):
+            self.assertEqual(self.sia(*words), (runs.EXIT_OK, "other\n"))
+        self.assertIn(f"SIA home {other}\n", self.sia("doctor", "--no-login-check", "--home", other)[1])
+
+    def test_below_commands_for_another_home_stands_how_to_write_them(self):
+        """`sia unpause` in what SIA says about one home would end the pause of another one."""
+        self.make("sia-home")
+        other = str(self.make("other"))
+        self.sia("--home", other, "pause")
+        code, out = self.sia("--home", other, "status")
+        self.assertIn("  sia unpause  ", out)
+        self.assertRegex(out, rf"\n\nThis is about the SIA home at {other}\. In the commands above, write `\S+ \S+bin/sia --home "
+                              rf"{other}` in place of `sia`\.\n\Z")
+        for argv, env in ((("--home", other, "status"), {"SIA_HOME": other}), (("status",), {})):
+            self.assertNotIn("in place of", self.sia(*argv, **env)[1])
 
     def test_help_and_the_version_need_no_home(self):
         for argv, says in (((), "SIA is "), (("status", "--help"), "usage: sia status "), (("--version",), "SIA ")):

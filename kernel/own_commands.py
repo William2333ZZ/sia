@@ -46,17 +46,23 @@ POLL_SECONDS = 0.05
 
 
 def split(argv: list[str]) -> tuple[str | None, list[str]]:
-    """The home that the command line names before its command, or None, and the rest from the command's name on, or from
-    another option on. A --home after the name is the command's own."""
+    """The home that the command line names, or None, and the rest without it: from the command's name on, or from another
+    option on. A home may stand behind the command too. With one before the command, a later --home is the command's own."""
     home = None
-    while argv and argv[0].startswith("--home"):
-        if argv[0].startswith("--home="):
-            home, argv = argv[0][len("--home="):], argv[1:]
-        elif argv[0] == "--home" and len(argv) > 1:
-            home, argv = argv[1], argv[2:]
-        else:
-            break
-    return home, argv
+    while argv and (named := _home_at(argv, 0)):
+        home, argv = named
+    if home is not None:
+        return home, argv
+    end = argv.index("--") if "--" in argv else len(argv)  # what comes after it is no option
+    return next((named for i in range(end) if (named := _home_at(argv, i))), (None, argv))
+
+
+def _home_at(argv: list[str], i: int) -> tuple[str, list[str]] | None:
+    """The home that is named at this place, and the command line without it."""
+    option, equals, home = argv[i].partition("=")
+    if option != "--home" or not equals and i + 1 == len(argv):
+        return None
+    return (home, argv[:i] + argv[i + 1:]) if equals else (argv[i + 1], argv[:i] + argv[i + 2:])
 
 
 def handoff(argv: list[str], kernel_commands) -> int | None:

@@ -61,9 +61,19 @@ def needs_no_name(home: Path) -> bool:
     return bool(home_meant()) and {os.path.realpath(home), os.path.realpath(home_meant())} == {str(usual_home())}
 
 
-def no_home(at: Path) -> str:
-    return (f"There is no SIA home at {at}: name yours with --home or SIA_HOME, or make one with `{sia(None, 'start')}` for "
-            f"your project or `{sia(None, 'demo')}` for a sample.")
+def no_home(at: Path | None = None) -> str:
+    """Why there is no home to work on: at, or for a command that names none, the usual one."""
+    if at is None and is_home(usual_home()):  # then SIA_HOME is there, and empty
+        return "SIA_HOME is empty, which means no home: name one with --home, or take SIA_HOME out of this terminal."
+    return (f"There is no SIA home at {at or usual_home()}: name yours with --home or SIA_HOME, or make one with "
+            f"`{sia(None, 'start')}` for your project or `{sia(None, 'demo')}` for a sample.")
+
+
+def elsewhere(home: Path) -> str:
+    """What to say below commands that name no home, when `sia` alone, typed here, would work on another home than this one."""
+    if (meant := home_meant()) and os.path.realpath(meant) == os.path.realpath(home):
+        return ""
+    return f"This is about the SIA home at {home}. In the commands above, write `{sia(home)}` in place of `sia`."
 
 
 def sia(home: Path | None = None, *words: str) -> str:

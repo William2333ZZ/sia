@@ -42,8 +42,8 @@ On `master` since 0.2.0:
 - `sia demo` offers to show its result there, and `sia start` names the command.
 - A command that names no home works on the one at `~/sia-home`, where `sia start` makes it. So a new terminal needs no
   `export SIA_HOME=...` first. `SIA_HOME` and `--home` go before it, as they did. Without any home, a command says in one
-  sentence how to get one. Before, it printed all its usage. The commands that SIA prints for you to copy name the home only
-  where they have to.
+  sentence how to get one. Before, it printed all its usage. `--home` may stand behind the command too. What SIA says about
+  another home than the one `sia` alone works on ends with how to write its commands for that one.
 - `sia` alone shows on one page what SIA is and the commands for every day, each with what it is for. `sia help --all` shows
   every command, and `sia help <command>` says more about one. Before, `sia` printed an error.
 - SIA can know which folder on your computer is your own checkout of a project, so that its page lists the git worktrees you

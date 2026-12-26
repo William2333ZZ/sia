@@ -280,23 +280,23 @@ def _main(argv: list[str]) -> int:
     if held:
         print(held, flush=True)
         return 0
-    if argv[:1] == ["init"]:  # a new home: no --home yet, and no Kernel in force to hand over to
-        return doctor.init(argv[1:])
-    if argv[:1] == ["demo"]:  # it makes a home of its own, whatever SIA_HOME says
-        return demo.main(argv[1:])
-    if argv[:1] == ["start"]:  # it finds or makes the home, and hands over to that home's Kernel itself
-        return start.main(argv[1:])
-    if argv[:1] == ["open"] and (named := console.home_of(argv[1:])):
-        argv = ["--home", named, *argv]
-    named, words = own_commands.split(argv)
+    home, words = own_commands.split(argv)
+    if home is None and words[:1] == ["init"]:  # a new home, and no Kernel in force to hand over to
+        return doctor.init(words[1:])
+    if home is None and words[:1] == ["demo"]:  # it makes a home of its own, whatever SIA_HOME says
+        return demo.main(words[1:])
+    if home is None and words[:1] == ["start"]:  # it finds or makes the home, and hands over to that home's Kernel itself
+        return start.main(words[1:])
     if not words or words[0] in ("help", "-h", "--help"):
         return _help(words[1:])
-    if named is None and words[0] != "--version":  # that alone asks which SIA is installed
-        if home := doctor.home_meant():
-            argv = ["--home", home, *argv]
-        elif not {"-h", "--help"} & set(words[:[*words, "--"].index("--")]):  # what comes after -- is no option
-            print(doctor.no_home(doctor.usual_home()), flush=True)
+    if words[0] == "open":
+        home = console.home_of(words[1:]) or home
+    if home is None and words[0] != "--version":  # that alone asks which SIA is installed
+        home = doctor.home_meant() or None
+        if home is None and not {"-h", "--help"} & set(words[:[*words, "--"].index("--")]):  # what comes after -- is no option
+            print(doctor.no_home(), flush=True)
             return runs.EXIT_REFUSED
+    argv = words if home is None else ["--home", home, *words]
     kernels.hand_over(argv)  # when this entry is not the current Kernel, the current Kernel runs the whole command (no return)
     if any(_cut_in_half(arg) for arg in argv):
         print(HALF_CHARACTER, flush=True)
@@ -398,5 +398,7 @@ def _main(argv: list[str]) -> int:
         if marked and code != 0:
             note += "\n" + failed
         report = report + ("\n" + note if note else "")
+    if "`sia " in report and not getattr(args, "json", False) and (line := doctor.elsewhere(kernel.home)):
+        report += "\n\n" + line
     print(report, flush=True)
     return code

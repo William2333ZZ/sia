@@ -71,8 +71,8 @@ class Home:
         self.config.write_text(json.dumps(cfg, ensure_ascii=False))
 
     def sia(self, *args: str, timeout: float = 60) -> subprocess.CompletedProcess:
-        return subprocess.run([*SIA, "--home", str(self.path), *args], capture_output=True,
-                              text=True, timeout=timeout)
+        return subprocess.run([*SIA, "--home", str(self.path), *args], env={**os.environ, "SIA_HOME": str(self.path)},
+                              capture_output=True, text=True, timeout=timeout)
 
     def sia_background(self, *args: str) -> subprocess.Popen:
         return subprocess.Popen([*SIA, "--home", str(self.path), *args],
