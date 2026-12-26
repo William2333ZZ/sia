@@ -43,12 +43,12 @@ class Library(unittest.TestCase):
         ok = {"name": "x", "purpose": "p", "criteria": ["c"], "runner": "agent",
               "agents": [{"role": "r"}], "inputs": ["a"], "outputs": ["b"]}
         station.parse_station(ok)
-        for bad, frag in (({**ok, "agents": []}, "恰好一个"),
-                          ({**ok, "agents": [{"role": "r"}, {"role": "s"}]}, "恰好一个"),
-                          ({**ok, "runner": "kernel"}, "agents 必须为空"),
+        for bad, frag in (({**ok, "agents": []}, "exactly one agent"),
+                          ({**ok, "agents": [{"role": "r"}, {"role": "s"}]}, "exactly one agent"),
+                          ({**ok, "runner": "kernel"}, '"agents" must be empty'),
                           ({**ok, "criteria": []}, "criteria"),
                           ({**ok, "inputs": []}, "inputs"),
-                          ({**ok, "extra": 1}, "不支持的字段"),
+                          ({**ok, "extra": 1}, "unknown fields"),
                           ({**ok, "environment": {"net": []}}, "environment")):
             with self.assertRaises(station.StationError) as cm:
                 station.parse_station(bad)
@@ -85,25 +85,25 @@ class Validation(unittest.TestCase):
 
     def test_adjacent_stations_must_match_in_and_out(self):
         L = lib(st("a", ["request"], ["x"]), st("b", ["y"], ["z"]), st("c", ["x"], ["z"]))
-        self.rejects(line({"id": "1", "station": "a"}, {"id": "2", "station": "b", "needs": ["1"]}), "进出对不上", L)
+        self.rejects(line({"id": "1", "station": "a"}, {"id": "2", "station": "b", "needs": ["1"]}), "needs \"y\" as input", L)
         definition.parse(line({"id": "1", "station": "a"}, {"id": "2", "station": "c", "needs": ["1"]}), L)
 
     def test_first_station_may_only_need_the_request(self):
         L = lib(st("b", ["y"], ["z"]))
-        self.rejects(line({"id": "1", "station": "b"}), "进出对不上", L)
+        self.rejects(line({"id": "1", "station": "b"}), "needs \"y\" as input", L)
 
     def test_after_stations_are_checked_too(self):
         L = lib(st("a", ["request"], ["x"]), st("k", ["q"], ["z"], runner="kernel", agents=[]))
-        self.rejects(line({"id": "1", "station": "a"}, after=["k"]), "进出对不上", L)
+        self.rejects(line({"id": "1", "station": "a"}, after=["k"]), "needs \"q\" as input", L)
 
     def test_unknown_station_is_rejected(self):
-        self.rejects(line({"id": "1", "station": "nope"}), "不存在的 Station", {})
-        self.rejects(line({"id": "1", "role": "r"}, after=["nope"]), "不存在的 Station", {})
+        self.rejects(line({"id": "1", "station": "nope"}), "not in the station library", {})
+        self.rejects(line({"id": "1", "role": "r"}, after=["nope"]), "not in the station library", {})
 
     def test_review_station_cannot_review_its_own_station(self):
         L = lib(st("rv", ["request"], ["request"], reviews=True))
         self.rejects(line({"id": "1", "station": "rv"}, {"id": "2", "station": "rv", "needs": ["1"]}),
-                     "不能审同一个 Station", L)
+                     "cannot review what the same station made", L)
         definition.parse(line({"id": "1", "station": "a"}, {"id": "2", "station": "rv", "needs": ["1"]}),
                          lib(st("a", ["request"], ["x"]), st("rv", ["x"], ["x"], reviews=True)))
 

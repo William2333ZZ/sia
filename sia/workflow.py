@@ -239,7 +239,7 @@ def _hold_bugfix_passes(h: list[dict], item: dict | None) -> list[dict]:
 # 范围照实：新增角色只改这个文件，只覆盖 SIA 这边的分工表和说明的生成。流程定义的节点用自己的 brief 字段，
 # 不按角色名取 ROLE_BRIEF，所以新角色的提示词要在流程定义里写进节点才有人收到；内核那张分工表也要同步（见上）。
 ROLES = roledef.load(str(Path(__file__).parent / "definitions" / "default.roles.json"))
-SKILL_ROLES = roledef.skill_roles(ROLES)
+SKILL_ROLES = roledef.skill_roles(ROLES, source="default.roles.json")
 
 
 def brief(r: roledef.Role, tgt: dict | None = None) -> str:
@@ -258,9 +258,10 @@ def brief(r: roledef.Role, tgt: dict | None = None) -> str:
         out = out.replace(k, v)
     stray = sorted(set(re.findall(r"@@[^@\s]*@@", out)))
     if stray:
-        raise roledef.RoleError(f"角色 {r.name} 的提示词里有不认识的占位符：{', '.join(stray)}")
+        raise roledef.RoleError(f'default.roles.json: the role "{r.name}" has unknown placeholders in its prompt: '
+                                f'{", ".join(stray)}.')
     if "@@DATA@@" not in r.prompt:
-        raise roledef.RoleError(f"角色 {r.name} 的提示词必须含 @@DATA@@（数据规则）")
+        raise roledef.RoleError(f'default.roles.json: the role "{r.name}" needs @@DATA@@ (the data rule) in its prompt.')
     return out
 
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 
 _FIELDS = {"name", "description", "prompt", "skills", "artifacts"}
 
@@ -32,55 +33,58 @@ class Role:
     artifacts: tuple = ()
 
 
-def _names(raw: dict, key: str, where: str) -> tuple:
+def _names(raw: dict, key: str, place: str, source: str) -> tuple:
     v = raw.get(key, [])
     if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
-        raise RoleError(f"{where}的 {key} 必须是非空字符串列表")
+        raise RoleError(f'{source}: {place} needs "{key}" to be a list of non-empty strings.')
     return tuple(v)
 
 
-def parse(obj) -> dict:
+def parse(obj, source: str = "definition.roles.json") -> dict:
     """返回 {角色名: Role}。"""
     if not isinstance(obj, dict) or not isinstance(obj.get("roles"), list) or not obj["roles"]:
-        raise RoleError("角色文件必须是带非空 roles 列表的对象")
+        raise RoleError(f'{source}: a role file must be an object with a non-empty "roles" list.')
     roles: dict[str, Role] = {}
     for i, raw in enumerate(obj["roles"]):
         if not isinstance(raw, dict):
-            raise RoleError(f"第 {i + 1} 个角色必须是对象")
+            raise RoleError(f"{source}: the role at position {i + 1} must be an object.")
         name = raw.get("name")
         if not isinstance(name, str) or not name:
-            raise RoleError(f"第 {i + 1} 个角色缺 name")
-        where = f"角色 {name}"
+            raise RoleError(f"{source}: the role at position {i + 1} is missing its name.")
+        place = f'the role "{name}"'
         if name in roles:
-            raise RoleError(f"重复的角色名：{name}")
+            raise RoleError(f'{source}: there are two roles named "{name}".')
         extra = set(raw) - _FIELDS
         if extra:
-            raise RoleError(f"{where}有不支持的字段：{', '.join(sorted(extra))}")
+            raise RoleError(f'{source}: {place} has unknown fields: {", ".join(sorted(extra))}.')
         prompt = raw.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
-            raise RoleError(f"{where}缺 prompt")
+            raise RoleError(f"{source}: {place} is missing its prompt (a non-empty string).")
         description = raw.get("description", "")
         if not isinstance(description, str):
-            raise RoleError(f"{where}的 description 必须是字符串")
-        roles[name] = Role(name, prompt, description, _names(raw, "skills", where), _names(raw, "artifacts", where))
+            raise RoleError(f'{source}: {place} needs "description" to be a string.')
+        roles[name] = Role(name, prompt, description, _names(raw, "skills", place, source),
+                           _names(raw, "artifacts", place, source))
     return roles
 
 
 def load(path: str) -> dict:
+    p = Path(path)
     try:
         with open(path, encoding="utf-8") as f:
-            return parse(json.load(f))
+            data = json.load(f)
     except (OSError, ValueError) as e:  # ValueError 含 JSONDecodeError 和 UnicodeDecodeError
-        raise RoleError(f"读不了角色文件 {path}：{e}") from e
+        raise RoleError(f"{p.name}: cannot read this role file: {e}") from e
+    return parse(data, source=p.name)
 
 
-def skill_roles(roles: dict) -> dict:
+def skill_roles(roles: dict, source: str = "definition.roles.json") -> dict:
     """技能分工表：由各角色的 skills 推出 {技能: 角色名}；同一技能出现在两个角色里就报错。"""
     out: dict[str, str] = {}
     for name, r in roles.items():
         for skill in r.skills:
             if skill in out:
-                raise RoleError(f"技能 {skill} 同时属于 {out[skill]} 和 {name}")
+                raise RoleError(f'{source}: the skill "{skill}" is in both the role "{out[skill]}" and the role "{name}".')
             out[skill] = name
     return out
 

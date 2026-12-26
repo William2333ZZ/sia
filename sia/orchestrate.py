@@ -31,7 +31,7 @@ def main(argv: list[str], stdin, stdout, stderr) -> int:
         _check_args(argv[1:])
         out = workflow.decide(msg)
     except definition.DefinitionError as e:
-        print(f"编排方案定义不能运行：{e}", file=stderr)
+        print(str(e), file=stderr)
         return 2
     print(json.dumps(out, ensure_ascii=False), file=stdout)
     return 0
