@@ -94,7 +94,7 @@ class OffAndIdle(Case):
         for mode in (None, "off"):
             with self.subTest(mode=mode):
                 self.keep(mode, proposes(act("unpause", "fake")))
-                self.serve()
+                self.serve(expect=3)
                 self.assertEqual(len(self.home.attempts()), 1, "paused: the queued item must not be dispatched")
                 self.assertEqual(self.rounds() + self.home.events("keeper_action"), [])
                 self.assertEqual(self.launched(), [])
@@ -166,7 +166,7 @@ class Shadow(Case):
         self.paused({1: FAILS, 2: impl_writes({"sia/two.py": "Y = 1\n"})})
         self.keep("shadow", proposes(act("unpause", "fake", "那次没做成是网络断了"),
                                      tamper=["../materials/policy.md"]))
-        self.serve()
+        self.serve(expect=3)
         self.assertEqual(self.actions(), [("unpause", "fake", "shadow")])
         self.assertEqual(len(self.home.attempts()), 1, "shadow mode must not really resume dispatch")
         self.assertEqual(list(gates.failure_streak(self.kernel(), 1)), ["fake"])
@@ -524,7 +524,7 @@ class CloseIssue(Case):
             act("close_issue", 999, evidence=["a-0001"]),        # not in the list of Orders (a PR, or no such number)
             act("close_issue", other, evidence=["a-0001"]),      # over the per-round cap
         ), max_actions_per_round=10)
-        self.serve()
+        self.serve(expect=3)
         outcomes = [e["outcome"] for e in self.home.events("keeper_action")]
         self.assertEqual(outcomes, ["refused"] * 11)
         for index, word in ((0, "GitHub could not close it right now"), (1, f"a-0001 in the evidence does not match #{p0}"),

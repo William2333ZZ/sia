@@ -353,12 +353,15 @@ class StopResumeAbandon(KernelTestCase):
         # After abandon you cannot resume; you can start a new Run.
         self.assertEqual(self.home.sia("resume").returncode, 2)
 
-    def test_a_paused_attempt_blocks_new_ones_until_decided(self):
+    def test_a_stopped_attempt_keeps_no_new_one_from_starting_and_can_still_go_on(self):
         run, _, _ = self.start_and_stop()
         run.communicate(timeout=10)
-        r = self.home.sia("run", "另一条")
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("sia resume", r.stdout)
+        self.home.write_config(behaviors={})
+        for command, ends in ((("run", "another one"), [("a-0002", "succeeded")]),
+                              (("resume",), [("a-0002", "succeeded"), ("a-0001", "succeeded")])):
+            r = self.home.sia(*command)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual([(e["attempt"], e["status"]) for e in self.home.events() if e["event"] == "attempt_ended"], ends)
 
     def test_stop_still_works_when_the_kernel_process_does_not_answer(self):
         self.home.write_config(call_timeout_seconds=600, behaviors={
@@ -474,7 +477,9 @@ class DeliveryRecord(KernelTestCase):
         for text in ("会失败的一条", "会超支的一条", "会成功的一条", "failed", "abandoned", "done",
                      "## Run 1 (a-0001)", "## Run 2 (a-0002)", "## Run 3 (a-0003)", "implementer", "reviewer"):
             self.assertIn(text, summary)
-        self.assertEqual(self.home.sia("status", "--all").stdout.strip(), summary.strip() + "\n\n" + kernels.about())
+        title, now, record = self.home.sia("status", "--all").stdout.split("\n\n", 2)
+        self.assertIn("Slots: 0 busy of 1. No Orders are queued.", now)
+        self.assertEqual(f"{title}\n\n{record}".strip(), summary.strip() + "\n\n" + kernels.about())
 
     def test_refused_start_is_recorded_too(self):
         self.home.write_config({"per_attempt_usd": 1})

@@ -60,7 +60,7 @@ under an id made fresh for the round, and a verdict other than person must answe
 sentence quoted, and say in owner_only that nothing only a person may decide was missed (screen_problem). Anything
 else goes to a person. What stays in code is in person_only.
 
-When a round starts: only in the dispatch loop of a parallel `sia serve` (kernel/parallel.py). When the interval has
+When a round starts: only in the serve loop of `sia serve` (kernel/parallel.py). When the interval has
 passed and there is something new to look at (a program paused after failing in a row, a Run that can resume, an Order
 waiting for approval in the inbox), a separate Kernel process runs one round (round_main). It is not a Run: it takes
 no slot and is not in the Run records, so it cannot count toward any program's failures in a row.
@@ -462,10 +462,9 @@ def _judgeable(k, items: list[dict]) -> list[dict]:
 
 def may_answer(k, items: list[dict]) -> set[int]:
     """The numbers of these inbox items that a round may still answer, by the rules a round goes by (waiting_orders), as this
-    home is set now and while GitHub has the Orders as they were proposed. Rounds run only in a parallel `sia serve`."""
-    raw = k.config.raw()
-    s = settings(raw)[0]
-    if s.order_tier != "act" or raw.get("parallel_attempts", 1) in (None, 1) or cannot_run(k):
+    home is set now and while GitHub has the Orders as they were proposed."""
+    s = settings(k.config.raw())[0]
+    if s.order_tier != "act" or cannot_run(k):
         return set()
     issues = {n: {"number": n, "title": parts[0].removeprefix(f"#{n} "), "body": parts[3], "labels": [], "state": "open"} for i in items
               if _is_order(i) and (n := order_issue(i)) and (parts := picking.order_ask_parts(i.get("content", "")))}
@@ -2138,8 +2137,7 @@ def _kernel_escalations(k, cfg, s: Settings, round_id: str) -> None:
 
 def status_line(k) -> str:
     """The keeper's line in `sia status` (none when off), and the unread escalations."""
-    raw = k.config.raw()
-    s, problem = settings(raw)
+    s, problem = settings(k.config.raw())
     held = cannot_run(k) if s.mode != "off" else ""
     lines = []
     if problem:
@@ -2147,8 +2145,6 @@ def status_line(k) -> str:
     elif s.mode != "off":
         head = f"Keeper: {MODE_PLAIN[s.mode]}" + (f", but {held}" if held else
                                                   f"{_asks(k)}; a round at least every {s.interval_minutes:g} minutes, only when there is something new")
-        if raw.get("parallel_attempts", 1) == 1:
-            head += "; but it works only in a parallel `sia serve` (Kernel config parallel_attempts above 1)"
         st = _load(k)
         last = st.get("last")
         if st.get("running"):

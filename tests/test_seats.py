@@ -172,10 +172,10 @@ class WhatIsDoneFirst(Case):
 
 
 class GatesPerAgency(Case):
-    def blocked(self, program: str) -> None:
+    def blocked(self, *programs: str) -> None:
         f = self.home.kernel / "state" / "programs.json"
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({program: {"until": time.time() + 3600, "attempt": "a-0000"}}))
+        f.write_text(json.dumps({p: {"until": time.time() + 3600, "attempt": "a-0000"} for p in programs}))
 
     def try_with(self, blocked: str) -> set[int]:
         self.front({1: impl_writes({"app.txt": "one\n"}), 2: impl_writes({"sia/two.py": "X = 2\n"})},
@@ -191,11 +191,28 @@ class GatesPerAgency(Case):
     def test_sias_seat_gated_the_project_goes_on(self):
         self.assertEqual(self.try_with("fake"), {1})
 
+    def test_with_every_seat_gated_sia_stays_up_round_after_round(self):
+        self.front({1: impl_writes({"sia/one.py": "X = 1\n"})}, FAKE, {**CODEX, "agency": "front"})
+        self.blocked("fake", "fake-codex")
+        self.item()
+        serve = self.home.background("serve")
+        self.addCleanup(serve.kill)
+        self.home.wait_for(lambda: self.home.events("dispatch_paused"))
+        beat = self.home.kernel / "state" / "dispatcher-heartbeat"
+        for _ in range(3):
+            last = beat.stat().st_mtime_ns
+            self.home.wait_for(lambda: serve.poll() is not None or beat.stat().st_mtime_ns > last)
+        self.assertIsNone(serve.poll(), "it ended by itself")
+        self.assertEqual(self.home.sia("stop").returncode, 0)
+        out, err = serve.communicate(timeout=60)
+        self.assertEqual((serve.returncode, self.home.attempts()), (0, []), out + err)
+        self.assertIn("paused new work for fake Claude", self.serve(expect=3).stdout)
+
 
 class BadConfig(Case):
     def test_wrong_seats_are_refused_in_plain_words(self):
         self.home.setup({}, parallel=2)
-        for slots, parallel, said in (([FAKE, FRONT], 3, "must match exactly"), ([FRONT], 1, "must match exactly"),
+        for slots, parallel, said in (([FAKE, FRONT], 3, "must match exactly"), ([FRONT], 1, "Leave at least one for SIA"),
                                       ([FRONT, FRONT], 2, "Leave at least one for SIA"),
                                       ([FAKE, {**FAKE, "agency": 3}], 2, "a list of slots")):
             self.seats(*slots, parallel_attempts=parallel)

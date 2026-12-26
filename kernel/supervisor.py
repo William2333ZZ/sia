@@ -16,7 +16,7 @@ Protocol (extended by locked Order #14, see kernel/workflow_host.py):
      or   {"kernel": {"op": ..., ...}} (a Kernel operation: review copy, ask for approval, GitHub channel)
      or   {"done": {"ok": true|false, "summary": "..."}}
 The question channel is in kernel/workflow_host.py, the lock check in kernel/desks.py, the review copy in
-kernel/review_copy.py, and serving (`sia serve`) in kernel/dispatch.py (one at a time) and kernel/parallel.py (several at once).
+kernel/review_copy.py, and serving (`sia serve`) in kernel/parallel.py.
 
 Home layout (<home>):
   kernel/config.json         the Kernel config the user fills in (with the three resource limits)
@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from kernel import (agents, config, decision, dispatch, inbox, login_check, desks, gates, landing, launcher, limits,
+from kernel import (agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, order_moves, picking,
                     project_flow, projects,
@@ -56,6 +56,8 @@ STOP_ACK_SECONDS = 8  # how long the stop command waits for the supervisor to co
 # way is recorded with stop_kind "service" (ADR-0033).
 SERVICE_STOP = "SIGTERM"
 
+DISPATCHES = "dispatches"  # in the run lock's file while a dispatcher holds it (Kernel.lock)
+
 
 class Kernel:
     def __init__(self, home: Path) -> None:
@@ -69,7 +71,7 @@ class Kernel:
         self.runs = runs.RunStore(self, landing.interrupted, calls.clean_ended, seats.perhaps_seated)
         self.signalled = False
         self.driving: tuple[desks.Desk, int] | None = None  # the Order of the Run this process drives
-        # In parallel each Run is driven by its own supervisor process (kernel/parallel.py, ADR-0016). Such a process
+        # `sia serve` has each Run driven by its own supervisor process (kernel/parallel.py, ADR-0016). Such a process
         # does not clear the stop switch: one stop must stop everything, and the dispatcher clears the switch after every
         # Run has stopped.
         self.worker = False
@@ -130,14 +132,18 @@ class Kernel:
 
     # ------------------------------------------------------------ commands
 
-    def lock(self, busy: str = "SIA did not start: a Run is already in progress.") -> None:
-        """Only one command at a time may change SIA's state (run a Run, approve, answer); the lock is released when the process exits."""
+    def lock(self, busy: str = "SIA did not start: it already runs in this home. `sia stop` stops it.", dispatches: bool = False) -> None:
+        """Only one process at a time drives Runs or swaps SIA's version; the lock is released when it exits. dispatches:
+        this one takes the Runs that a `sia resume` hands over, and the file says so."""
         self.kernel_dir.mkdir(parents=True, exist_ok=True)
-        self.lock_file = open(self.kernel_dir / "supervisor.lock", "w")
+        self.lock_file = open(self.kernel_dir / "supervisor.lock", "a")  # not "w": the holder's word stays when this is refused
         try:
             fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise runs.Refused(busy) from None
+        self.lock_file.truncate(0)
+        self.lock_file.write(DISPATCHES if dispatches else "")
+        self.lock_file.flush()
 
     def run(self, request: str) -> tuple[int, str]:
         try:
@@ -145,22 +151,15 @@ class Kernel:
             self.lock()
             if paused := gates.pause_text(self):
                 raise runs.Refused(f"SIA did not start a new Run. {paused}")
-            self.preflight(cfg)
+            self.preflight()
         except (limits.ConfigError, runs.Refused) as e:
             self.record.event("start_refused", None, request=request, reason=str(e))
             return runs.EXIT_REFUSED, str(e)
         return landing.drive(self, landing.start(self, request, cfg), cfg, adapter)
 
     def serve(self, until_idle: bool = False) -> tuple[int, str]:
-        """Serve: do the work the decision maker approved, one Order after another by dependency; with nothing left
-        to do, stop and report (locked Order #14)."""
-        try:
-            parallel = self.config.checked().parallel_attempts
-        except limits.ConfigError:
-            parallel = 1  # a config with problems goes the way below, which refuses it in plain words
-        if parallel > 1:
-            return pool.serve(self, until_idle)
-        return dispatch.serve(self)
+        """Serve: do the work the decision maker approved, by dependency, on as many places as the config gives (#14, #39)."""
+        return pool.serve(self, until_idle)
 
     def approve(self, numbers: list, note: str = "") -> tuple[int, str]:
         """The decision maker approves and locks Orders. This works while SIA runs too (locked Order #39): the lock
@@ -354,9 +353,6 @@ class Kernel:
         """The decision maker answers a question (kind="answer"), or approves / rejects a request ("accept" / "reject")."""
         said = exactly_now()  # before the first look at GitHub, which can take long
         try:
-            if self.config.checked().parallel_attempts == 1:
-                # In parallel the run lock is not taken: other Runs go on, and the answer only changes the decision maker's inbox (which has its own lock).
-                self.lock(busy="Not recorded: SIA is running. Wait for it to stop, then answer.")
             dm = workflow_host.decision_maker(self)
             item = next((i for i in dm.open_items() if i["number"] == number), None)
             asker = next((a for a in self.runs.all() if item and a["id"] == item.get("attempt")), None)
@@ -370,18 +366,13 @@ class Kernel:
         if asker and runs.is_pending(asker) and not runs.is_waiting(asker):
             reply += (f"\nRun {asker['number']}, which asked, is stopped part-way; the answer takes effect once it goes on. "
                       f"If it does not go on by itself, use `sia resume {asker['number']}`.")
-        waiting = [a for a in self.runs.all() if runs.is_waiting(a)]
-        if len(waiting) > 1:  # in parallel: about the Run this item came from
-            mine = [a for a in waiting if not dm.open_items(a["id"])]
-            for a in mine:
+        for a in filter(runs.is_waiting, self.runs.all()):
+            left = dm.open_items(a["id"])
+            if not left:
                 reply += (f"\nEverything Run {a['number']} waited for is answered. If `sia serve` is running, it carries it on by itself; "
                           f"otherwise use `sia resume {a['number']}`.")
-            return runs.EXIT_OK, reply
-        left = dm.open_items(waiting[0]["id"]) if waiting else []
-        if waiting and not left:
-            reply += f"\nEverything Run {waiting[0]['number']} waited for is answered. Use `sia resume` to carry it on."
-        elif left:
-            reply += f"\nRun {waiting[0]['number']} still waits for {len(left)} items (see `sia inbox`)."
+            elif asker and a["id"] == asker["id"]:
+                reply += f"\nRun {a['number']} still waits for {len(left)} items (see `sia inbox`)."
         return runs.EXIT_OK, reply
 
     def _refuse_if_lost(self, dm, item: dict, asker: dict, kind: str) -> list[str] | None:
@@ -420,49 +411,27 @@ class Kernel:
                                    f"`sia approve {order}` approves it as it is now; `sia reject {number} \"reason\"` turns it down.")
         return sorted(issue["labels"]) if issue else None
 
-    def preflight(self, cfg: limits.KernelConfig) -> None:
+    def preflight(self) -> None:
+        """Before new work. Another Run is no reason to refuse it: one that waits or is stopped part-way holds only its own
+        Order, and one that a dead dispatcher left at work is taken over by the next (#39)."""
         self.runs.recover()
-        for a in self.runs.all():
-            if cfg.parallel_attempts > 1:
-                # In parallel other Runs do not block a new one (ADR-0016): those waiting for the decision maker or stopped
-                # part-way each hold their own Order; those still running (left by a dispatcher that exited by accident) are
-                # taken over by the new dispatcher (#39).
-                continue
-            if runs.is_running(a):
-                raise runs.Refused(f"SIA did not start a new Run: Run {a['number']} is still in progress.")
-            if runs.is_pending(a):
-                raise runs.Refused(f"SIA did not start a new Run: Run {a['number']} is stopped part-way. "
-                              "Resume it with `sia resume` first, or abandon it with `sia abandon`.")
         ok, why, _ = login_check.gate(self, self.config.startable(self)[1])  # the login check before work starts (#22)
         if not ok:
             raise runs.Refused(why)
 
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
-            cfg, adapter = self.config.startable(self)
-            try:
-                self.lock()
-            except runs.Refused:
-                if cfg.parallel_attempts > 1:  # SIA is running (a resident serve): hand it to its dispatcher to resume
-                    return pool.request_resume(self, number)
-                raise
-            self.runs.recover()
-            if cfg.parallel_attempts > 1:
-                return pool.resume(self, cfg, number)
-            a = self.runs.pending(number)
-
-            def asked(run_id: str) -> list[dict]:  # the decision maker is read only for a waiting Run
-                return workflow_host.decision_maker(self).open_items(run_id)
-            if not runs.ready_to_resume(a, asked):
-                raise runs.Refused(f"Run {a['number']} still waits for the decision maker to answer {len(asked(a['id']))} items. "
-                                   "Read and answer them with `sia inbox` first, then resume.")
-        except (limits.ConfigError, runs.Refused) as e:
+            cfg, _ = self.config.startable(self)
+            self.lock(dispatches=True)
+        except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
-        desks.take_up(self, a)
-        self.record.event("resume_requested", a["id"], by="decision_maker")  # a `sia resume` the decision maker typed
-        self.runs.resumed(a)
-        code, text = landing.drive(self, a, cfg, adapter)
-        return code, text + dispatch.settle(self, a, text)  # an Order serve started: once done, close it or mark it failed as serve does
+        except runs.Refused:
+            if (self.kernel_dir / "supervisor.lock").read_text() == DISPATCHES:
+                return pool.request_resume(self, number)
+            return runs.EXIT_REFUSED, ("Not resumed: a command that takes no other Run, such as `sia run`, is at work in this home. "
+                                       f"Type `sia resume{f' {number}' if number is not None else ''}` again when it has ended.")
+        self.runs.recover()
+        return pool.resume(self, cfg, number)
 
     def abandon(self, number: int | None = None) -> tuple[int, str]:
         self.runs.recover()
@@ -478,8 +447,8 @@ class Kernel:
         """Abandon a Run that is stopped part-way: `why` goes on its pull request, `reason` in its record. Returns what
         there is to say besides."""
         self.record.event("abandon_requested", a["id"])
-        # Record it as abandoned first, then withdraw the inbox items: in parallel the dispatcher would carry it on on
-        # seeing "all inbox items answered" (ADR-0016).
+        # Record it as abandoned first, then withdraw the inbox items: the dispatcher would carry it on on seeing "all
+        # inbox items answered" (ADR-0016).
         publish.closed(self, a, why)
         if a.get("kind") == projects.KIND:
             project_flow.close_pr(self, a, why)
@@ -495,7 +464,7 @@ class Kernel:
         return ""
 
     def stop(self) -> tuple[int, str]:
-        """Stop every Run in progress (in parallel there can be more than one, ADR-0016)."""
+        """Stop every Run in progress, and the `sia serve` that works on them."""
         self.runs.recover()
         running = [a for a in self.runs.all() if runs.is_running(a)]
         if not running:
@@ -538,14 +507,9 @@ class Kernel:
         return False
 
     def _stop_idle_serve(self) -> tuple[int, str]:
-        """With no Run in progress, the stop is for the dispatcher that waits resident for new work (in parallel, #39)."""
-        nothing = "No Run is in progress now; there is nothing to stop."
-        try:
-            parallel = self.config.checked().parallel_attempts
-        except limits.ConfigError:
-            return runs.EXIT_REFUSED, nothing
-        if parallel <= 1 or not self.run_lock_held():
-            return runs.EXIT_REFUSED, nothing
+        """With no Run in progress, the stop is for the dispatcher that waits for new work (#39)."""
+        if not self.run_lock_held():
+            return runs.EXIT_REFUSED, "No Run is in progress now; there is nothing to stop."
         self.record.event("stop_requested", None)
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
         self.stop_switch.write_text("all")
@@ -644,13 +608,10 @@ class Kernel:
         return runs.EXIT_OK, "\n".join(said)
 
     def _queue_text(self, attempts: list[dict]) -> str:
-        """In parallel (#39): how many slots are busy, and how many approved Orders wait for a slot. Not written when the parallel count is 1."""
+        """How many slots are busy, and how many approved Orders wait for a slot (#39)."""
         try:
             cfg = self.config.checked()
         except limits.ConfigError:
-            return ""
-        parallel = cfg.parallel_attempts
-        if parallel <= 1:
             return ""
         busy = sum(1 for a in attempts if runs.is_running(a))
         # Orders with a Run at work, stopped or succeeded are not queued (a succeeded issue is closed, but its approval record stays).
@@ -665,7 +626,7 @@ class Kernel:
                 continue
             state, src = order_queue.source_state(self, int(n), item, filed)
             (held if state == "waiting" else queued).append((int(n), src))
-        line = f"Slots: {busy} busy of {parallel}."
+        line = f"Slots: {busy} busy of {cfg.parallel_attempts}."
         team = None
         try:
             team = agents.from_config(cfg.agent)

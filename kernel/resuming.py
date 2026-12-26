@@ -2,7 +2,7 @@
 
 One question, one place. `decide(run, now)` takes a Run record and what is true right now and says whether the Run
 carries on now, later by itself, or only when a person says so, with a plain reason. It reads nothing and writes
-nothing. The parallel dispatcher (kernel/parallel.py) acts on it for the causes this ADR added (crash, service,
+nothing. The serve loop (kernel/parallel.py) acts on it for the causes this ADR added (crash, service,
 github); Runs waiting for a plan window, a seat or a login keep their own loops there, unchanged since #38,
 ADR-0027 and #22, and `decide` only says so. The keeper (ADR-0026) and `sia status` take their reasons from it.
 
@@ -422,8 +422,7 @@ class Resumer:
 
 def status_line(k) -> str:
     """One line for `sia status` about Runs that stopped for a reason the Kernel carries on from by itself."""
-    raw = k.config.raw()
-    s, problem = settings(raw)
+    s, problem = settings(k.config.raw())
     if problem:
         return problem
     if not s.enabled:
@@ -442,5 +441,4 @@ def status_line(k) -> str:
     seen = verdicts(k, attempts, asked)
     parts = [f"Run {a['number']} " + (f"carries on by itself while SIA runs ({seen[a['id']].why})" if seen[a["id"]].by_itself
                                           else seen[a["id"]].why) for a in mine]
-    head = "Self-resume" + (" (works only in a parallel `sia serve`)" if raw.get("parallel_attempts", 1) in (None, 1) else "")
-    return f"{head}: " + "; ".join(parts) + "."
+    return "Self-resume: " + "; ".join(parts) + "."

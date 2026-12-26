@@ -265,19 +265,13 @@ class CursorCall(unittest.TestCase):
                 self.failed(said)
 
     def test_a_pause_names_who_carries_the_run_on(self):
-        """A parallel `sia serve` does it by itself. A serial one has stopped by then: a person does, whatever the cause."""
-        config = self.k.kernel_dir / "config.json"
-        raw = json.loads(config.read_text())
         limit = {"type": "result", "is_error": True, "result": "You've hit your usage limit.", "session_id": SID}
         for kind, printed, answers in (("model", [INIT], [503]), ("login", [INIT], [401]), ("plan", [INIT, limit], [200])):
-            for parallel in (2, 1):
-                with self.subTest(kind=kind, parallel=parallel):
-                    config.write_text(json.dumps({**raw, "parallel_attempts": parallel}))
-                    self.printed, self.upstream = printed, list(answers)
-                    end = self.end()
-                    self.assertEqual(end.stop_kind, kind)
-                    self.assertIn("`sia resume`", end.reason)
-                    self.assertEqual("The running SIA carries on by itself" in end.reason, parallel > 1, end.reason)
+            with self.subTest(kind=kind):
+                self.printed, self.upstream = printed, list(answers)
+                end = self.end()
+                self.assertEqual(end.stop_kind, kind)
+                self.assertRegex(end.reason, r"The running SIA carries on by itself [^;]+; if SIA is not running, use `sia resume`\.")
 
     def test_a_call_cut_off_at_its_turn_cap_says_so_and_its_handoff_is_not_taken(self):
         result = Path(self.a["workspace"]) / "impl" / ".sia" / "result.json"

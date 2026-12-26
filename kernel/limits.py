@@ -59,7 +59,7 @@ class KernelConfig:
     agent: dict
     call_timeout_seconds: float
     sia_code_dir: Path | None
-    # At most this many Runs at once (ADR-0016). Left out, it is 1: one Run at a time, exactly as before parallel Runs.
+    # At most this many Runs at once (ADR-0016), 1 or more.
     parallel_attempts: int = 1
     # Limits by plan (#38, kernel/plan_usage.py): {program: PlanLimit}. Left out, the defaults apply, so there is always a limit.
     plan_limits: dict | None = None
@@ -118,8 +118,8 @@ def load(path: Path) -> KernelConfig:
     code_dir = raw.get("sia_code_dir")
     parallel = raw.get("parallel_attempts", 1)
     if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
-        raise ConfigError(f"SIA did not start: in the Kernel config {path}, the number of parallel Runs parallel_attempts is {parallel!r}. "
-                          "It must be a whole number of 1 or more (1 means one Run at a time).")
+        raise ConfigError(f"SIA did not start: in the Kernel config {path}, parallel_attempts, how many Runs work at once, is {parallel!r}. "
+                          "It must be a whole number of 1 or more.")
     streak = raw.get("pause_after_failures", 5)
     if isinstance(streak, bool) or not isinstance(streak, int) or streak < 1:
         raise ConfigError(f"SIA did not start: in the Kernel config {path}, pause_after_failures is {streak!r}. "

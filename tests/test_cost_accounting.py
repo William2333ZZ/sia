@@ -52,7 +52,7 @@ class Case(unittest.TestCase):
         cfg["limits"]["per_attempt_usd"] = per_attempt_usd
         (self.home.kernel / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
         self.home.file_and_approve()
-        self.home.sia("serve")
+        self.home.sia("serve", "--until-idle")
         return self.home.attempts()[0]
 
 
@@ -173,7 +173,7 @@ class OldHomesKeepWorking(Case):
     def test_new_attempt_after_an_old_one(self):
         self.make_old()
         self.home.file_and_approve(title="one more", body="Acceptance: x.")
-        r = self.home.sia("serve")
+        r = self.home.sia("serve", "--until-idle")
         self.assertIn(r.returncode, (0, 1), r.stdout + r.stderr)
         old, new = self.home.attempts()[:2]
         self.assertEqual(old["spent_usd"], "9.99")

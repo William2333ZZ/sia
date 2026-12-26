@@ -22,8 +22,8 @@
     sia --home <home> order first <number>  SIA takes this approved Order before the others that wait
     sia --home <home> pause ["<why>"]  Start nothing new; what is in work goes on, and you can still answer and decide
     sia --home <home> unpause  End your pause, and start work again that SIA paused because of failures
-    sia --home <home> serve  Keep running: finish all approved work in dependency order, then stop and report
-        (with parallel Runs it stays up and waits for new approvals, like a job queue; add --until-idle to stop when done)
+    sia --home <home> serve  Keep running: do the approved work in dependency order, and take each Order you approve
+        (add --until-idle to stop when nothing is left to do)
     sia --home <home> service install  Always on: the system's service manager (launchd on macOS, systemd on Linux) starts serve,
         restarts it after a crash and starts it after login; after `sia stop` it does not start it again (ADR-0031)
     sia --home <home> service uninstall|status  Remove the service / see how it is now
@@ -48,7 +48,7 @@ approval, it stops at "waiting for the decision maker", and the clock and plan u
     sia --home <home> answer <item> "<answer>"  Answer a question
     sia --home <home> accept <item> ["<note>"]  Approve
     sia --home <home> reject <item> "<reason>"  Reject (write the reason; SIA changes the work to match)
-    After you reply, run sia resume so the Run goes on (the reply goes back to the same session).
+    After you reply, the running SIA takes the reply back to the same session. If SIA is not running, use sia resume.
 
 You can set the environment variable SIA_HOME instead of --home.
 Exit status: 0 done, 1 failed, 2 refused (for example, limits not filled in), 3 stopped partway (stopped, at a limit,
@@ -165,11 +165,9 @@ def _main(argv: list[str]) -> int:
     st = sub.add_parser("status", help="how SIA stands now, on one screen").add_mutually_exclusive_group()
     st.add_argument("which", nargs="?", help="only this Order (12, my-app#3) or this Run (a-0012)")
     st.add_argument("--all", action="store_true", help="the whole record: every Run, the queue, the programs and plan usage")
-    # With parallel Runs, serve stays up like a job queue: an empty queue waits for new approvals (#39); --until-idle still stops when done.
-    sub.add_parser("serve").add_argument("--until-idle", action="store_true",
-                                         help="stop when nothing is left to do or in progress (always so when the parallel count is 1)")
-    # With parallel Runs (Kernel config parallel_attempts above 1, ADR-0016) several may be stopped at once: give the Run
-    # number. resume with no number resumes every Run that can resume.
+    sub.add_parser("serve", help="do the approved work and wait for more, until `sia stop`").add_argument(
+        "--until-idle", action="store_true", help="stop when nothing is left to do or in progress")
+    # Several Runs may be stopped at once: give the Run number. resume with no number resumes every Run that can resume.
     for name in ("resume", "abandon"):
         sub.add_parser(name).add_argument("number", nargs="?", type=int, help="the Run number")
     which = "SIA's number, for example 541; for a project's own queue, write my-app#3"
