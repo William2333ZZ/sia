@@ -36,6 +36,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -128,9 +129,17 @@ def _lock_held(path: Path) -> bool:
 PS_ALL = ("/bin/ps", "-eo") if sys.platform == "linux" else ("/bin/ps", "-axo")
 
 
-def _ps() -> list[tuple[int, str]]:
+def _ps(p: Paths) -> list[tuple[int, str]]:
+    """Every process: [(process id, command line)]. A command line holds the home as somebody typed it, and a Mac's disk takes
+    /users/me/SIA for /Users/me/sia. Here it is written as p.home, the text that logic.py looks for."""
+    def ours(m: re.Match) -> str:
+        try:
+            return str(p.home) if os.path.samefile(m[0], p.home) else m[0]
+        except OSError:
+            return m[0]
     r = subprocess.run([*PS_ALL, "pid=,command="], capture_output=True, text=True)
-    return logic.parse_ps(r.stdout.splitlines())
+    typed = re.compile(re.escape(str(p.home)), re.IGNORECASE)
+    return [(pid, typed.sub(ours, command)) for pid, command in logic.parse_ps(r.stdout.splitlines())]
 
 
 def _pgids() -> dict[int, int]:
@@ -184,7 +193,7 @@ def observe(p: Paths, now: float) -> dict:
     cur = _json(p.current, {})
     current = cur.get("current") if isinstance(cur, dict) else None
     stored = sorted(d.name for d in p.store.iterdir() if (d / "bin" / "sia").is_file()) if p.store.is_dir() else []
-    alive = _lock_held(p.run_lock) or bool(logic.dispatcher_pids(_ps(), str(p.home), os.getpid()))
+    alive = _lock_held(p.run_lock) or bool(logic.dispatcher_pids(_ps(p), str(p.home), os.getpid()))
     try:
         beat = now - p.heartbeat.stat().st_mtime
     except OSError:
@@ -270,7 +279,7 @@ def apply_restart(p: Paths, kernel: str) -> bool:
     """End the dispatcher still running (it may run the broken Kernel) and restart dispatch from the Kernel kernel. Runs
     in progress are untouched: the new dispatcher takes them over. Right after the start, look at the "stopped" mark
     once more: if someone stopped everything in that short gap, end the one just started and return False."""
-    end_processes(logic.dispatcher_pids(_ps(), str(p.home), os.getpid()), [])
+    end_processes(logic.dispatcher_pids(_ps(p), str(p.home), os.getpid()), [])
     p.dir.mkdir(parents=True, exist_ok=True)
     with open(p.dispatcher_log, "a") as log:
         proc = subprocess.Popen([sys.executable, str(p.store / kernel / "bin" / "sia"), "--home", str(p.home), "serve"],
@@ -400,7 +409,7 @@ def cmd_stop(p: Paths) -> int:
         pass
     by_lock: list[int] = []
     try:
-        t = logic.stop_targets(_attempts(p) + _keeper_round(p), _ps(), str(p.home), os.getpid(), _pgids())
+        t = logic.stop_targets(_attempts(p) + _keeper_round(p), _ps(p), str(p.home), os.getpid(), _pgids())
         end_processes(t["pids"], t["pgids"])
         deadline = time.monotonic() + TERM_WAIT_SECONDS
         while time.monotonic() < deadline and any(_alive(x) for x in (*t["pids"], *t["pgids"])):
@@ -409,7 +418,7 @@ def cmd_stop(p: Paths) -> int:
         # environment variable for the home has no home on its command line. So also look at the lock: if someone
         # still holds it, a dispatcher or supervisor is alive. End it if it can be found; if not, say plainly the stop is incomplete.
         if _lock_held(p.run_lock):
-            by_lock = _lock_holders(p.run_lock, _ps())
+            by_lock = _lock_holders(p.run_lock, _ps(p))
             end_processes(by_lock, [])
             deadline = time.monotonic() + TERM_WAIT_SECONDS
             while time.monotonic() < deadline and _lock_held(p.run_lock):

@@ -728,6 +728,21 @@ class Shell(unittest.TestCase):
         self.assertIsNone(bystander.poll())
         self.assertIn("6", r.stdout)
 
+    def test_a_home_that_was_typed_in_other_letters_is_this_one_where_the_disk_says_so(self):
+        # A Mac's disk takes /users/me/SIA for /Users/me/sia. On Linux that is another folder, so its processes are somebody else's.
+        other = self.home.path.with_name(self.home.path.name.upper())
+        same = other.exists()
+        sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
+        dispatcher = subprocess.Popen([*sleeper, "bin/sia", "--home", str(other), "serve"])
+        worker = subprocess.Popen([*sleeper, str(other), "a-0001", "run"])
+        agent = subprocess.Popen([*sleeper, str(other / "work")], start_new_session=True)
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in (dispatcher, worker, agent)])
+        self.home.attempt(1, supervisor_pid=worker.pid, agent_pgid=agent.pid)
+        time.sleep(0.5)
+        r = self.home.guard("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([p.poll() is not None for p in (dispatcher, worker, agent)], [same] * 3, r.stdout)
+
     def test_a_keeper_record_that_is_broken_or_names_someone_else_ends_nobody(self):
         sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
         bystander = subprocess.Popen(sleeper, start_new_session=True)

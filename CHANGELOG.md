@@ -24,6 +24,9 @@ On `master` since 0.2.0:
 - With Claude Code a Run waits while the network is down or the model service has no room for it, and goes on by itself. Before,
   it failed.
 - `sia service install`, picking and the keeper work with one seat too.
+- On a Mac SIA starts again after `sia stop` also when you type its home with other capital letters than at the installation.
+  Before, it stayed down with "Bootstrap failed: 5: Input/output error". The guard's stop and its rollback find the programs of
+  such a home too, once you install the guard again. It is a copy in your home, and no update of SIA renews it.
 - A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
   who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.
 - What a Run does gives way to your own programs. When you and SIA both want the computer, you come first, and with nothing else to

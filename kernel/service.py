@@ -121,7 +121,8 @@ def unit(home: Path, system: str | None = None, user_home: Path | None = None, e
     if system == "linux":
         name, file = f"sia-serve-{slug}", user_home / ".config" / "systemd" / "user" / f"sia-serve-{slug}.service"
     else:
-        name, file = f"sia.serve.{slug}", user_home / "Library" / "LaunchAgents" / f"sia.serve.{slug}.plist"
+        file = user_home / "Library" / "LaunchAgents" / f"sia.serve.{slug}.plist"
+        name = _label(file, f"sia.serve.{slug}", home)
     env, left_out = [], []
     for key in JOB_ENV:
         value = environ.get(key, "")
@@ -134,6 +135,16 @@ def unit(home: Path, system: str | None = None, user_home: Path | None = None, e
     argv = (python or sys.executable, str(entry or kernels.RUNNING_ROOT / "bin" / "sia"), "--home", str(home), "serve")
     return Unit(system, home, name, file, argv, (*env, (ENV, "1")),
                 home / "kernel" / "service" / "serve.log", tuple(left_out))
+
+
+def _label(file: Path, name: str, home: Path) -> str:
+    """The name that launchd knows this home's job by. A Mac's disk does not tell capital letters from small ones, so a home has a name for
+    each way to write its path, and finds this file by all of them. launchd goes by the one that the job was installed with."""
+    try:
+        job = plistlib.loads(file.read_bytes())
+        return job["Label"] if os.path.samefile(job["ProgramArguments"][job["ProgramArguments"].index("--home") + 1], home) else name
+    except Exception:  # noqa: BLE001 -- not there, or damaged: then it is written anew (_cannot_run)
+        return name
 
 
 def render(u: Unit) -> str:

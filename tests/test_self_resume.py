@@ -289,13 +289,23 @@ class GuardStop(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.run_()["status"], "succeeded")
 
+    def test_a_run_that_had_crashed_before_a_sia_stop_carries_on_by_itself_with_a_guard_too(self):
+        self.interrupted("crash")
+        self.guard()
+        r = self.home.sia("stop")
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual((self.run_()["status"], self.run_().get("stop_kind")), ("stopped", "crash"))
+        self.guard_resume(json.loads((self.guard() / "stopped").read_text())["at"])
+        self.serve()
+        self.assertEqual((self.run_()["status"], self.causes()), ("succeeded", [("crash", 1)]))
+
     def test_nothing_carries_on_by_itself_while_the_mark_is_there(self):
         self.interrupted("crash")
         self.status()  # recorded before the guard stopped anything: a crash
         at = self.halt()
         self.serve(expect=3)
         self.assertEqual(self.causes(), [])
-        self.assertIn("the guard is in its \"stopped\" state", self.status())
+        self.assertIn("someone stopped all of SIA", self.status())
         self.guard_resume(at)
         self.serve()
         self.assertEqual(self.run_()["status"], "succeeded")
@@ -625,7 +635,7 @@ class EndedByGuard(unittest.TestCase):
     def test_the_mark_or_a_record_from_before_guard_resume(self):
         d = Path(tempfile.mkdtemp(prefix="sia-guard-"))
         self.addCleanup(__import__("shutil").rmtree, d, True)
-        k = SimpleNamespace(kernel_dir=d, state_dir=d / "state")
+        k = SimpleNamespace(kernel_dir=d, state_dir=d / "state", stopped_by_sia=lambda: False)
         (d / "guard").mkdir()
         k.state_dir.mkdir()
         record = k.state_dir / "a-0001.json"
@@ -634,6 +644,8 @@ class EndedByGuard(unittest.TestCase):
         self.assertFalse(resuming.ended_by_guard(k, a), "never stopped by the guard")
         (d / "guard" / "stopped").write_text("{}")
         self.assertTrue(resuming.ended_by_guard(k, a), "the mark is there")
+        k.stopped_by_sia = lambda: True
+        self.assertFalse(resuming.ended_by_guard(k, a), "that mark is of a `sia stop`")
         (d / "guard" / "stopped").unlink()
         last = d / "guard" / "last-stop.json"
         for resumed, want in ((record.stat().st_mtime + 60, True), (record.stat().st_mtime - 60, False)):

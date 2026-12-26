@@ -758,6 +758,10 @@ class Kernel:
         except OSError:
             return False
 
+    def stopped_by_sia(self) -> bool:
+        """Whether the guard's mark stands for a `sia stop`, and not for the guard's own command."""
+        return kernels.stopped_by_sia(self.home)
+
     # ------------------------------------------------------------ processes
 
 
