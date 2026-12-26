@@ -36,8 +36,8 @@ from kernel import ownership  # noqa: E402
 # Files, and after "::" one test or class of tests in a file.
 LEFT_OUT = {
     "the owner's research, triage trials, Orders and rehearsals": (
-        "docs/research/*", "sia/tests/triage_bench/*", "sia/tests/test_research_*", "sia/tests/test_triage_bench_*",
-        "sia/tests/test_triage_rehearsal*", "sia/tests/test_workflow_backlog_doc.py", "sia/tests/order_cases/*",
+        "docs/research/*", "sia/tests/triage_bench/*", "sia/tests/test_triage_bench_*", "sia/tests/test_triage_rehearsal*",
+        "sia/tests/test_workflow_backlog_doc.py", "sia/tests/order_cases/*",
         "sia/tests/test_order.py::RealCases", "sia/tests/test_order_picking.py::Rehearsal",
         "sia/tests/test_order_picking.py::Rehearsal2", "sia/tests/test_order_picking.py::test_rehearsal_2_record_corrections"),
     "how the owner decided, and the tests that quote it": (

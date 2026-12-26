@@ -1,16 +1,21 @@
-"""编排方案定义（#64）：读取校验、默认定义推出下一步、示例定义经真实入口（python3 -m sia.orchestrate）跑通。"""
+"""编排方案定义（#64）：读取校验、默认定义推出下一步、自写定义经 workflow.decide 跑通。"""
 
 import json
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 from sia import definition, workflow
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "sia" / "definitions" / "experiment-analysis.json"
+
+# 一份小定义：两站，第一站交出 design，第二站接着做。规则测试共用。
+SAMPLE = {"name": "两步", "nodes": [
+    {"id": "design", "kind": "agent", "role": "设计员", "produces": ["design"], "brief": "写出设计。"},
+    {"id": "analyze", "kind": "agent", "role": "分析员", "needs": ["design"], "produces": ["analysis"],
+     "brief": "给出分析。"},
+]}
 
 
 def node(id, **kw):
@@ -22,8 +27,7 @@ def defn(*nodes):
 
 
 def run_entry(msg, *args):
-    flag = ["--definition", args[0]] if args else []
-    return subprocess.run([sys.executable, "-m", "sia.orchestrate", *flag], input=json.dumps(msg),
+    return subprocess.run([sys.executable, "-m", "sia.orchestrate", *args], input=json.dumps(msg),
                           capture_output=True, text=True, cwd=ROOT)
 
 
@@ -33,8 +37,8 @@ class Validation(unittest.TestCase):
             definition.parse(obj)
         self.assertIn(fragment, str(cm.exception))
 
-    def test_accepts_example_and_default(self):
-        self.assertEqual([n.id for n in definition.load(str(EXAMPLE)).nodes], ["design", "analyze"])
+    def test_accepts_a_sample_definition_and_default(self):
+        self.assertEqual([n.id for n in definition.parse(SAMPLE).nodes], ["design", "analyze"])
         self.assertEqual([n.id for n in workflow.DEFAULT_DEFINITION.nodes], ["work", "review-copy", "review"])
 
     def test_rejects_bad_definitions(self):
@@ -78,75 +82,78 @@ class DefaultDefinition(unittest.TestCase):
         self.assertEqual(got["kernel"]["op"], "open_pr")
 
 
-class ExampleThroughRealEntry(unittest.TestCase):
+class DefinitionThroughDecide(unittest.TestCase):
     def test_design_then_analysis_then_done(self):
+        d = definition.parse(SAMPLE)
         msg = {"mode": "work", "request": "比较两种教学方法的效果", "history": []}
-        out = run_entry(msg, str(EXAMPLE))
-        self.assertEqual(out.returncode, 0, out.stderr)
-        first = json.loads(out.stdout)["next"]
+        first = workflow.decide(msg, d)["next"]
         self.assertEqual((first["role"], first["step"], first["continue"]), ("设计员", "design", False))
         self.assertIn("比较两种教学方法的效果", first["prompt"])
 
         msg["history"] = [{"role": "设计员", "step": "design", "ok": True,
                            "result": {"artifacts": {"design": "双盲对照，每组 30 人"}}}]
-        second = json.loads(run_entry(msg, str(EXAMPLE)).stdout)["next"]
+        second = workflow.decide(msg, d)["next"]
         self.assertEqual((second["role"], second["step"], second["continue"]), ("分析员", "analyze", False))
         self.assertIn("比较两种教学方法的效果", second["prompt"])
         self.assertIn("双盲对照，每组 30 人", second["prompt"])
 
         msg["history"].append({"role": "分析员", "step": "analyze", "ok": True,
                                "result": {"artifacts": {"analysis": "用双样本 t 检验"}}})
-        end = json.loads(run_entry(msg, str(EXAMPLE)).stdout)
+        end = workflow.decide(msg, d)
         self.assertTrue(end["done"]["ok"])
 
-    def test_definition_can_also_arrive_in_the_message(self):
-        msg = {"request": "r", "history": [], "definition": json.loads(EXAMPLE.read_text(encoding="utf-8"))}
-        self.assertEqual(json.loads(run_entry(msg).stdout)["next"]["role"], "设计员")
-
-    def test_node_incomplete_artifacts_do_not_advance(self):
-        msg = {"request": "r", "history": [{"role": "设计员", "step": "design", "ok": True, "result": {}}]}
-        got = json.loads(run_entry(msg, str(EXAMPLE)).stdout)
-        self.assertEqual(got["next"]["role"], "设计员")
-        self.assertTrue(got["next"]["continue"])
-
-    def test_requests_inside_a_node_still_work(self):
-        msg = {"request": "r", "history": [{"role": "设计员", "step": "design", "ok": True,
-               "result": {"skill": "tdd", "args": "x", "artifacts": {"design": "d"}}}]}
-        got = json.loads(run_entry(msg, str(EXAMPLE)).stdout)["next"]
-        self.assertEqual((got["role"], got["step"]), ("设计员", "skill:tdd"))
-
-    def test_bad_definition_stops_at_the_entry(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / "bad.json"
-            path.write_text(json.dumps(defn(node("a", needs=["a"]))), encoding="utf-8")
-            out = run_entry({"request": "r", "history": []}, str(path))
+    def test_entry_does_not_take_a_line_from_arguments_or_input(self):
+        msg = {"request": "r", "history": [], "definition": SAMPLE}
+        out = run_entry(msg)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout)["next"]["role"], workflow.IMPLEMENTER)
+        out = run_entry({"request": "r", "history": []}, "--definition", "x.json")
         self.assertEqual(out.returncode, 2)
         self.assertEqual(out.stdout, "")
-        self.assertIn("有环", out.stderr)
-        self.assertEqual(run_entry({"request": "r", "definition": {"nodes": []}}).returncode, 2)
+        out = run_entry({"request": "r", "history": []}, "--line", "default")
+        self.assertEqual(out.returncode, 2)
+        out = run_entry({"request": "r", "history": []}, "--domain", "x")
+        self.assertEqual(out.returncode, 2)
+
+    def test_node_incomplete_artifacts_do_not_advance(self):
+        d = definition.parse(SAMPLE)
+        msg = {"request": "r", "history": [{"role": "设计员", "step": "design", "ok": True, "result": {}}]}
+        got = workflow.decide(msg, d)["next"]
+        self.assertEqual(got["role"], "设计员")
+        self.assertTrue(got["continue"])
+
+    def test_requests_inside_a_node_still_work(self):
+        d = definition.parse(SAMPLE)
+        msg = {"request": "r", "history": [{"role": "设计员", "step": "design", "ok": True,
+               "result": {"skill": "tdd", "args": "x", "artifacts": {"design": "d"}}}]}
+        got = workflow.decide(msg, d)["next"]
+        self.assertEqual((got["role"], got["step"]), ("设计员", "skill:tdd"))
+
+    def test_bad_definition_is_refused_by_parse_and_by_the_entry(self):
+        with self.assertRaises(definition.DefinitionError) as cm:
+            definition.parse(defn(node("a", needs=["a"])))
+        self.assertIn("有环", str(cm.exception))
+        with self.assertRaises(definition.DefinitionError):
+            definition.parse({"nodes": []})
+        # 输入里带的 definition 不再生效：照默认 Line 走
+        out = run_entry({"request": "r", "history": [], "definition": {"nodes": []}})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout)["next"]["role"], workflow.IMPLEMENTER)
 
 
 class UnsupportedFieldsFailLoudly(unittest.TestCase):
-    def test_product_delivery_runs_with_its_roles_file(self):
-        path = ROOT / "sia" / "definitions" / "product-delivery.json"
-        definition.check_executable(definition.load(str(path)))  # reject_to 现在能执行
-        r = run_entry({"request": "r", "history": []}, str(path))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("需求定型", r.stdout)
-
-    def test_roles_file_without_brief_is_refused(self):
+    def test_definition_with_roles_file_runs_through_decide(self):
+        # 定义里节点没写 brief 时，同目录角色文件按 role 取提示词（definition.check_roles_wired）
+        import tempfile
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "x.json").write_text(json.dumps(defn(node("a"))), encoding="utf-8")
-            (Path(d) / "x.roles.json").write_text("{}", encoding="utf-8")
-            r = run_entry({"request": "r", "history": []}, str(Path(d) / "x.json"))
-            self.assertEqual(r.returncode, 2)
-            self.assertIn("roles.json", r.stderr)
-            self.assertEqual(r.stdout, "")
-            (Path(d) / "y.json").write_text(json.dumps(defn(node("a", brief="b"))), encoding="utf-8")
-            (Path(d) / "y.roles.json").write_text("{}", encoding="utf-8")
-            self.assertEqual(run_entry({"request": "r", "history": []}, str(Path(d) / "y.json")).returncode, 0)
-            (Path(d) / "z.json").write_text(json.dumps(defn(node("a"))), encoding="utf-8")
-            self.assertEqual(run_entry({"request": "r", "history": []}, str(Path(d) / "z.json")).returncode, 0)
+            (Path(d) / "x.roles.json").write_text(
+                json.dumps({"roles": [{"name": "甲", "prompt": "你是甲。"}]}), encoding="utf-8")
+            defn_loaded = definition.load(str(Path(d) / "x.json"))
+            definition.check_roles_wired(defn_loaded, str(Path(d) / "x.json"))
+        got = workflow.decide({"request": "r", "history": []}, defn_loaded)["next"]
+        self.assertEqual(got["role"], "甲")
+        self.assertIn("你是甲。", got["prompt"])
 
 
 class TaintedNodeIndependentChecks(unittest.TestCase):

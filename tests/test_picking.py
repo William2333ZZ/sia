@@ -662,7 +662,7 @@ class SensitiveByContent(unittest.TestCase):
 
     def test_an_ordinary_change_to_sias_own_code_is_not_sensitive(self):
         self.assertEqual(self.kinds("给 hello 命令加一个 --name 参数"), [])
-        self.assertEqual(self.kinds("让 sia board 多显示一列 Line 的名字",
+        self.assertEqual(self.kinds("让 sia lines 多显示一列 Line 的名字",
                                     acceptance=["sia/tests 里有一条检查覆盖这一列"]), [])
 
     def test_every_part_the_run_will_act_on_is_scanned_but_not_the_out_of_scope_list(self):

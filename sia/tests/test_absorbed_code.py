@@ -54,20 +54,24 @@ class RejectTarget(unittest.TestCase):
         self.rejects([{"id": "g", "kind": "gate", "role": "甲", "op": "review_copy", "reject_to": "g"}], "不认识的字段")
 
 
-class ShippedExamples(unittest.TestCase):
-    def test_product_delivery_flow_and_roles_agree(self):
-        d = definition.load(str(DEFS / "product-delivery.json"))
-        roles = role.load(str(DEFS / "product-delivery.roles.json"))
+class ShippedRoles(unittest.TestCase):
+    def test_roles_file_flow_and_roles_agree(self):
+        obj = {"name": "角色样例", "nodes": [
+            {"id": "design", "kind": "agent", "role": "方案设计", "produces": ["design"]}]}
+        d = definition.parse(obj)
+        roles = role.parse({"roles": [{"name": "方案设计", "prompt": "x", "artifacts": ["design"]}]})
         self.assertEqual(role.missing_roles(d, roles), [])
-        review = next(x for x in d.nodes if x.id == "review")
-        self.assertEqual((review.reject_to, review.max_reworks), ("design", 2))
         for node in d.nodes:  # 角色期望的产物和节点声明的产物一致
             self.assertEqual(tuple(roles[node.role].artifacts), node.produces, node.id)
 
     def test_missing_role_is_reported(self):
-        d = definition.load(str(DEFS / "product-delivery.json"))
+        obj = {"name": "角色样例", "nodes": [
+            {"id": "a", "kind": "agent", "role": "需求定型"},
+            {"id": "b", "kind": "agent", "role": "方案设计", "needs": ["a"]},
+            {"id": "c", "kind": "agent", "role": "独立评审", "needs": ["b"]}]}
+        d = definition.parse(obj)
         roles = role.parse({"roles": [{"name": "需求定型", "prompt": "x"}]})
-        self.assertEqual(role.missing_roles(d, roles), ["交付汇总", "方案设计", "独立评审"])
+        self.assertEqual(role.missing_roles(d, roles), sorted(["独立评审", "方案设计"]))
 
 
 class RoleFormat(unittest.TestCase):

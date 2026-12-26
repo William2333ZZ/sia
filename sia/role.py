@@ -6,7 +6,7 @@ internal/domain/agent.go 的 AgentDefinition，只取 SIA 用得上的几项：
 - prompt：这个角色的整段说明（必填），工作领域、任务、产物、限制写在一起；
 - description：一句话，给人看；
 - skills：这个角色可以请求的技能名列表（技能分工表由各角色的 skills 推出，不另放一处）；
-- artifacts：目前没有任何代码读取这个字段，只为读得进 product-delivery.roles.json
+- artifacts：目前没有任何代码读取这个字段，只为读得进带 artifacts 的角色文件而保留；
   这份从 LoopForge 吸收的原文而保留；在 default.roles.json 里写它不会有任何作用。
 一个角色文件是 {"roles": [角色, ...]}。读取时一次校验：重复名、缺字段、多余字段都拒绝，报 RoleError。
 """

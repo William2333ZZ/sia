@@ -1,20 +1,41 @@
-"""第二条 Line（product-delivery）从 Order 走到 Deliverable（#199）：用可重放的假智能体历史，
-经真实入口（python3 -m sia.orchestrate --definition）逐轮推进，不碰内核。"""
+"""从 Order 走到 Deliverable（#199）：用可重放的假智能体历史，经 workflow.decide 逐轮推进，不碰内核。"""
 
 import dataclasses
 import json
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from sia import definition, role, workflow
 
-ROOT = Path(__file__).resolve().parents[2]
-PD_FILE = ROOT / "sia" / "definitions" / "product-delivery.json"
-CLARIFY, DESIGN, REVIEW, DELIVER = "需求定型", "方案设计", "独立评审", "交付汇总"
 ORDER = "做一份“会员积分”产品方案"
+CLARIFY, DESIGN, REVIEW, DELIVER = "甲", "乙", "丙", "丁"
+
+SAMPLE = {"name": "四站方案", "deliverable": "deliver", "nodes": [
+    {"id": "clarify", "kind": "agent", "station": "requirement-clarify", "role": CLARIFY,
+     "produces": ["requirement"], "brief": "定需求。"},
+    {"id": "design", "kind": "agent", "station": "solution-design", "role": DESIGN, "needs": ["clarify"],
+     "produces": ["design"], "brief": "写方案。"},
+    {"id": "review", "kind": "agent", "station": "review", "role": REVIEW, "needs": ["design"],
+     "produces": ["review"], "reject_to": "design", "max_reworks": 2, "brief": "审查。"},
+    {"id": "deliver", "kind": "agent", "station": "delivery-summary", "role": DELIVER, "needs": ["review"],
+     "produces": ["delivery"], "brief": "汇总。"},
+]}
+ROLES_OBJ = {"roles": [{"name": CLARIFY, "prompt": "甲的话"}, {"name": DESIGN, "prompt": "乙的话"},
+                       {"name": REVIEW, "prompt": "丙的话"}, {"name": DELIVER, "prompt": "丁的话"}]}
+
+
+def sample(**changes):
+    obj = json.loads(json.dumps(SAMPLE))
+    obj.update(changes)
+    return obj
+
+
+def without_briefs():
+    obj = sample()
+    for n in obj["nodes"]:
+        n.pop("brief", None)
+    return obj
 
 
 def art(**kw):
@@ -29,7 +50,7 @@ DELIVERY = "# 交付汇总\n验收结论：通过\n待确认问题：无\n已知
 def replay(script, defn=None, max_turns=40):
     """假智能体：按站名从 script 里依次取答复（{站: [result, ...]}），用完最后一条重复。
     返回（最终的 done, 每轮的 (角色, 站, 提示词)）。"""
-    defn = defn or definition.load(str(PD_FILE))
+    defn = defn or definition.parse(SAMPLE)
     left = {k: list(v) for k, v in script.items()}
     history, turns = [], []
     for _ in range(max_turns):
@@ -112,10 +133,16 @@ class OrderToDeliverable(unittest.TestCase):
 
 class RoleDefinitionsAreWired(unittest.TestCase):
     def setUp(self):
-        self.roles = role.load(str(PD_FILE.with_name("product-delivery.roles.json")))
-        _, turns = replay(HAPPY)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "x.json"
+        self.path.write_text(json.dumps(without_briefs(), ensure_ascii=False), encoding="utf-8")
+        self.path.with_name("x.roles.json").write_text(json.dumps(ROLES_OBJ, ensure_ascii=False), encoding="utf-8")
+        self.defn = definition.load(str(self.path))
+        definition.check_roles_wired(self.defn, str(self.path))
+        self.roles = role.load(str(self.path.with_name("x.roles.json")))
+        _, turns = replay(HAPPY, self.defn)
         self.prompts = {t[1]: t[2] for t in turns}
-        self.defn = definition.load(str(PD_FILE))
 
     def test_every_node_role_is_defined_in_the_roles_file(self):
         self.assertEqual(role.missing_roles(self.defn, self.roles), [])
@@ -132,39 +159,26 @@ class RoleDefinitionsAreWired(unittest.TestCase):
                 self.assertIn(c, p, node.id)  # Station 通用要求 + Line 加的要求
 
     def test_line_added_criteria_reach_the_prompt(self):
-        obj = json.loads(PD_FILE.read_text(encoding="utf-8"))
+        obj = sample()
         obj["nodes"][1]["criteria"] = ["只写 B 端场景"]
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "x.json").write_text(json.dumps(obj), encoding="utf-8")
-            (Path(d) / "x.roles.json").write_text(PD_FILE.with_name("product-delivery.roles.json").read_text(encoding="utf-8"),
-                                                  encoding="utf-8")
-            _, turns = replay(HAPPY, definition.load(str(Path(d) / "x.json")))
+        _, turns = replay(HAPPY, definition.parse(obj))
         self.assertIn("只写 B 端场景", {t[1]: t[2] for t in turns}["design"])
         self.assertNotIn("只写 B 端场景", self.prompts["design"])
 
     def test_node_brief_wins_over_the_roles_file(self):
-        obj = json.loads(PD_FILE.read_text(encoding="utf-8"))
+        obj = sample()
         obj["nodes"][0]["brief"] = "自己写的说明"
         _, turns = replay(HAPPY, definition.parse(obj))
         self.assertIn("自己写的说明", turns[0][2])
 
-    def test_entry_runs_the_line_and_refuses_a_missing_role(self):
-        def run(path):
-            return subprocess.run([sys.executable, "-m", "sia.orchestrate", "--definition", str(path)],
-                                  input=json.dumps({"request": ORDER, "history": []}),
-                                  capture_output=True, text=True, cwd=ROOT)
-        r = run(PD_FILE)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        nxt = json.loads(r.stdout)["next"]
-        self.assertEqual((nxt["role"], nxt["step"]), (CLARIFY, "clarify"))
-        self.assertIn(self.roles[CLARIFY].prompt, nxt["prompt"])
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "p.json").write_text(PD_FILE.read_text(encoding="utf-8"), encoding="utf-8")
-            (Path(d) / "p.roles.json").write_text(json.dumps({"roles": [{"name": CLARIFY, "prompt": "x"}]}), encoding="utf-8")
-            r = run(Path(d) / "p.json")
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("p.roles.json", r.stderr)
-        self.assertIn(DESIGN, r.stderr)
+    def test_missing_role_in_roles_file_is_refused(self):
+        self.path.with_name("x.roles.json").write_text(
+            json.dumps({"roles": [{"name": CLARIFY, "prompt": "x"}]}, ensure_ascii=False), encoding="utf-8")
+        d = definition.load(str(self.path))
+        with self.assertRaises(definition.DefinitionError) as cm:
+            definition.check_roles_wired(d, str(self.path))
+        self.assertIn("x.roles.json", str(cm.exception))
+        self.assertIn(DESIGN, str(cm.exception))
 
 
 class IdleCountAndMessages(unittest.TestCase):
@@ -182,7 +196,7 @@ class IdleCountAndMessages(unittest.TestCase):
         self.assertIn("没有给出判定", done["summary"])
 
     def test_skill_turns_do_not_count_as_idle(self):
-        node = next(n for n in definition.load(str(PD_FILE)).nodes if n.id == "review")
+        node = next(n for n in definition.parse(SAMPLE).nodes if n.id == "review")
         e = lambda step, r: {"role": node.role, "step": step, "ok": True, "result": r}
         # 评审首轮、请求技能、技能执行（步骤名 work）：没有一轮是回应催促的
         self.assertFalse(workflow._stalled([e("review", {}), e("review", {"skill": "tdd"}), e("work", {})], node))
@@ -192,7 +206,7 @@ class IdleCountAndMessages(unittest.TestCase):
 
 class SkillTurnsDoNotResetIdle(unittest.TestCase):
     def drive(self, script, n=30):
-        defn = definition.load(str(PD_FILE))
+        defn = definition.parse(SAMPLE)
         h = [{"role": CLARIFY, "step": "clarify", "ok": True, "result": art(requirement="r")},
              {"role": DESIGN, "step": "design", "ok": True, "result": art(design="d")}]
         for i in range(n):
@@ -222,7 +236,6 @@ class SkillTurnsDoNotResetIdle(unittest.TestCase):
         done, _ = self.drive(script)
         self.assertIsNotNone(done)
         self.assertFalse(done["ok"])
-
 
     def test_F_only_skill_requests_end_as_idle(self):
         def script(i, nx):
@@ -257,46 +270,31 @@ class SkillTurnsDoNotResetIdle(unittest.TestCase):
         self.assertNotIn("没有给出判定", done["summary"])
 
     def test_one_skill_use_by_a_reviewer_is_not_idle(self):
-        node = next(n for n in definition.load(str(PD_FILE)).nodes if n.id == "review")
+        node = next(n for n in definition.parse(SAMPLE).nodes if n.id == "review")
         e = lambda step, r: {"role": node.role, "step": step, "ok": True, "result": r}
         self.assertFalse(workflow._stalled([e("review", {}), e("review", {"skill": "tdd"}), e("skill:tdd", {})], node))
 
 
-class MessageDefinitionNeedsBriefOrRoles(unittest.TestCase):
-    def run_entry(self, obj):
-        return subprocess.run([sys.executable, "-m", "sia.orchestrate"],
-                              input=json.dumps({"request": ORDER, "history": [], "definition": obj}),
-                              capture_output=True, text=True, cwd=ROOT)
-
-    def test_bare_nodes_without_roles_are_refused(self):
-        r = self.run_entry(json.loads(PD_FILE.read_text(encoding="utf-8")))
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("没写 brief", r.stderr)
-
-    def test_nodes_with_brief_run(self):
-        obj = {"name": "x", "nodes": [{"id": "a", "kind": "agent", "role": "甲", "brief": "说明", "produces": ["o"]}]}
-        self.assertEqual(self.run_entry(obj).returncode, 0)
-
-
 class DeliverableIsExplicit(unittest.TestCase):
-    def test_product_delivery_names_deliver(self):
-        self.assertEqual(definition.load(str(PD_FILE)).deliverable, "deliver")
+    def test_sample_names_deliver(self):
+        self.assertEqual(definition.parse(SAMPLE).deliverable, "deliver")
 
     def test_line_without_deliverable_field_appends_nothing(self):
-        done, _ = replay(HAPPY, dataclasses.replace(definition.load(str(PD_FILE)), deliverable=""))
+        done, _ = replay(HAPPY, dataclasses.replace(definition.parse(SAMPLE), deliverable=""))
         self.assertTrue(done["ok"])
         self.assertNotIn("Deliverable", done["summary"])
         done, _ = replay(HAPPY)
         self.assertIn("Deliverable", done["summary"])
 
     def test_deliverable_must_be_a_produced_tail(self):
-        obj = json.loads(PD_FILE.read_text(encoding="utf-8"))
+        obj = sample()
         for bad in ("review", "nope", 3):
             with self.assertRaises(definition.DefinitionError):
                 definition.parse({**obj, "deliverable": bad})
 
-    def test_intake_order_has_no_deliverable_suffix(self):
-        d = definition.load(str(ROOT / "sia" / "definitions" / "intake-order.json"))
+    def test_line_without_deliverable_has_no_suffix(self):
+        d = definition.parse({"name": "x", "nodes": [
+            {"id": "design", "kind": "agent", "station": "implement", "produces": ["work_product"]}]})
         self.assertEqual(d.deliverable, "")
         self.assertEqual(workflow._deliverable(d, {"review": {"verdict": "pass"}}), "")
 

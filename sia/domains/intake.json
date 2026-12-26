@@ -1,5 +1,0 @@
-{
-  "name": "接单",
-  "说明": "只有数据的领域：Intake 是各条 Line 共用的前台，不专属于某个领域。目前只有示例 Line，还没有接进实际运行。",
-  "lines": {"intake-order": "intake-order.json"}
-}

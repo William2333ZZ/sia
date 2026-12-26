@@ -1,4 +1,4 @@
-"""Station 库（#142）：四站各有定义，默认流程和 product-delivery 引用它们并共用站；三条校验各有检查。"""
+"""Station 库（#142）：四站各有定义，Line 引用它们并共用站；三条校验各有检查。"""
 
 import json
 import unittest
@@ -68,7 +68,10 @@ class Lines(unittest.TestCase):
         self.assertEqual([n.role for n in d.nodes], [workflow.IMPLEMENTER, workflow.IMPLEMENTER, workflow.REVIEWER])
 
     def test_two_lines_share_a_station(self):
-        pd = definition.load(str(DEFS / "product-delivery.json"))
+        pd = definition.parse({"name": "x", "nodes": [
+            {"id": "clarify", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"]},
+            {"id": "design", "kind": "agent", "station": "solution-design", "needs": ["clarify"], "produces": ["design"]},
+            {"id": "review", "kind": "agent", "station": "review", "needs": ["design"], "produces": ["review"]}]})
         shared = {n.station for n in workflow.DEFAULT_DEFINITION.nodes} & {n.station for n in pd.nodes}
         self.assertIn("review", shared)
         self.assertTrue(all(n.station for n in pd.nodes))
@@ -110,12 +113,16 @@ class Validation(unittest.TestCase):
 
 
 class SharedStationDoesNotLeakIntoSiaFlow(unittest.TestCase):
-    def test_product_delivery_review_is_not_routed_to_the_sia_verdict(self):
-        obj = json.loads((DEFS / "product-delivery.json").read_text(encoding="utf-8"))
-        for n in obj["nodes"]:
-            n.pop("reject_to", None)
-            n.pop("max_reworks", None)
-        d = definition.parse(obj)
+    def test_other_line_review_is_not_routed_to_the_sia_verdict(self):
+        d = definition.parse({"name": "方案", "nodes": [
+            {"id": "clarify", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"],
+             "role": "需求定型"},
+            {"id": "design", "kind": "agent", "station": "solution-design", "needs": ["clarify"], "produces": ["design"],
+             "role": "方案设计"},
+            {"id": "review", "kind": "agent", "station": "review", "needs": ["design"], "produces": ["review"],
+             "role": "独立评审"},
+            {"id": "deliver", "kind": "agent", "station": "delivery-summary", "needs": ["review"],
+             "produces": ["delivery"], "role": "交付汇总"}]})
         h = []
         for step, role, arts in (("clarify", "需求定型", {"requirement": "r"}), ("design", "方案设计", {"design": "d"}),
                                  ("review", "独立评审", {"review": "ok"})):
