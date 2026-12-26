@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 from kernel import config, doctor, kernels, launcher, runs, start
 
 URL = "https://github.com/William2333ZZ/sia-console.git"
-COMMIT = "7ba1bf4ce38cc62d4ca6945ddf004322b72367ed"  # docs/operator-guide.md, Releases, says when to move it
+COMMIT = "24ee490dfbdf2bc7c5f747e2875df4f90cb77bf2"  # docs/operator-guide.md, Releases, says when to move it
 FOLDER = launcher.HOME / ".sia-open"  # the page as downloaded, and for each home the lock of its page
 OLDEST_NODE = 22
 DOWNLOAD_SECONDS = 60
