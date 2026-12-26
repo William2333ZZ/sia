@@ -243,14 +243,15 @@ class TheWord(Case):
         del without["projects"]["front"]["packages"]
         both = json.loads(json.dumps(usual))
         both["projects"]["front"]["packages"].append(OURS)
-        why = (", but SIA does not go by that yet. Another setting in the Kernel config is wrong, and until it is right SIA goes by the config "
-               "from before: in the Kernel config, parallel_attempts, ")
+        why = (", but SIA does not go by that yet: another setting in the Kernel config is wrong, and until it is right SIA goes by the config "
+               "from before. This names it:")
         offer = f"The tests asked for {OTHER}, which is closed for this project. Allow it with:"
         for before, now, missed, begins in ((without, usual, {}, f"You allowed packages for front{why}"),
                                             (usual, both, {OURS: egress.UNLISTED}, f"You allowed {OURS}{why}"),
                                             (usual, both, {OURS: egress.UNLISTED, OTHER: egress.UNLISTED}, offer),
                                             (usual, usual, {}, None), (both, both, {OURS: egress.UNLISTED}, None),
-                                            (usual, usual, None, None), (without, None, {}, "Nobody can tell what you allowed for packages: ")):
+                                            (usual, usual, None, None), (without, None, {}, "The Kernel config cannot be read, so nobody can tell "
+                                                                         "what you allowed for packages. This says what is wrong:")):
             k.config.keep_last_good(json.dumps(before))
             file.write_text(json.dumps({**now, "parallel_attempts": "3 at once"}) if now else "{")
             for k.config.follow_last_good in (True, False):  # a Run, and what a person types
@@ -259,8 +260,7 @@ class TheWord(Case):
                     said = projects.about_packages(k, "front", missed)
                     self.assertEqual(len(said), 1 if begins else 0, said)
                     for text, command in said:
-                        self.assertEqual((text[:len(begins)], command), (begins, ("project", "packages", "front", "yes", OTHER) if begins == offer else ()))
-                        self.assertNotIn(str(self.home.path), text, "a reason can stand where everyone reads it")
+                        self.assertEqual((text, command), (begins, ("project", "packages", "front", "yes", OTHER) if begins == offer else ("doctor",)))
         with mock.patch.object(launcher, "SYSTEM", "linux"):
             self.assertEqual(projects.closed_hosts(k, "front", {OTHER: egress.OTHER_PORT}), [], "an agent can ask on 443")
 
@@ -409,9 +409,9 @@ class TheTests(Case):
         self.file_for()
         self.home.wait_for(lambda: self.home.attempts() and self.home.attempts()[0]["status"] == "failed")
         reason = self.home.attempts()[0]["reason"]
-        self.assertRegex(reason, r"You allowed packages for front, but SIA does not go by that yet\. Another setting in the Kernel config is wrong, "
-                                 r"and until it is right SIA goes by the config from before: in the Kernel config, parallel_attempts, .+ is "
-                                 r"'3 at once'\. It must be a whole number of 1 or more\.$")
+        self.assertTrue(reason.endswith("You allowed packages for front, but SIA does not go by that yet: another setting in the Kernel config is wrong, "
+                                        "and until it is right SIA goes by the config from before. This names it: `sia doctor`."), reason)
+        self.assertNotIn("3 at once", reason, "it can stand where everyone reads it")
         self.assertNotIn("sia project packages", reason, "it is given already")
 
     def test_a_run_whose_check_asked_for_another_host_names_it(self):
@@ -421,6 +421,18 @@ class TheTests(Case):
                                              f"`sia project packages front yes {OURS}`."), a["reason"])
         self.assertEqual(len(self.home.calls()), ONE_ROUND, "no agent can open it, so none is asked to")
         self.assertNotIn("sent back", a["reason"])
+
+    def test_a_closed_host_that_the_tests_passed_without_is_not_why_they_fail(self):
+        """Such as that of a tool which reports its use: an agent may repair what does fail."""
+        self.home_with(agent=impl_writes({"app.txt": "home page\n"}))
+        self.packages("yes")
+        self.register(check=f"sh -c 'python3 ask.py {OURS}; test ! -f app.txt'")
+        self.tried(passes=True)
+        self.file_for()
+        self.serve()
+        (a,) = self.home.attempts()
+        self.assertIn("sent back to Implement 2 times", a["reason"])
+        self.assertIn(f"The tests asked for {OURS}, which is closed for this project", a["reason"], "what is so is said all the same")
 
     def test_a_remote_check_that_fails_is_handed_back_whatever_the_tests_asked_for(self):
         self.home_with(agent=impl_writes({"app.txt": "home page\n"}))

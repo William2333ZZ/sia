@@ -674,8 +674,9 @@ tests asked for in vain, ten at most, and the one command that allows them. For 
 same it says why (`egress.Relay.missed`), so that nobody allows it once more for nothing.
 The word is the person's alone. No Order, label, agent, Line or file of a project can set it, and a project gets none from another.
 It is read from the real config each time a program starts, so a `no` counts for the next one, also while another setting is wrong
-and SIA goes by the config from before. A `yes` counts for the Runs only once that setting is right. The answer to it and the
-reason of a Run say so, and name the setting. While that file cannot be read, nothing is open. A Run's record does not keep it.
+and SIA goes by the config from before. A `yes` counts for the Runs only once that setting is right. The answer to it says so
+and names the setting. The reason of a Run can stand in a public repository, so it only says that `sia doctor` names it. While that
+file cannot be read, nothing is open. A Run's record does not keep it.
 SIA's own checks, its own part's Runs, the orchestrator, the keeper and the triage agent get no such way out, and a project's
 tests do not get the address of any model.
 What an agent of the project can read, it can send to those hosts, because a registry also takes what somebody publishes. On macOS
@@ -685,6 +686,7 @@ ends with the command that gives it.
 Of a try that did not pass SIA keeps the hosts that the tests asked for in vain, not what it said of them. `projects.about_packages`
 makes the sentence for each reader from these hosts and from what is open by then, so it never offers a host that is open already.
 A Run whose check failed after it asked for a host that is closed is not handed back: no agent can open one. It ends with the
-reason and the command. A check that failed without the word asked for no host, so it is handed back like any other.
+reason and the command. It is handed back when the tests had passed without that host before (`projects.fails_without`), such as the one
+to which a tool reports its use. A check that failed without the word asked for no host, so it is handed back like any other.
 Enforced by `projects.packages`, `projects.set_packages`, `launcher._checked`, `launcher.serving_egress`, `agents.with_packages`,
 `kernel/egress.py`, `tests/test_packages.py`, `tests/test_egress.py` and `tests/test_linux_isolation.py`.

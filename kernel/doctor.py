@@ -407,7 +407,7 @@ def try_tests(k, p, notes: tuple[str, ...] = ()) -> tuple[bool | None, str, dict
         return None, f"Nobody knows yet whether it passes: {str(e).rstrip('.')}.", None
     if projects.tests_said(k, p) == before:  # else SIA took other commits meanwhile, or the project got another command
         projects.tests_found(k, p, passed, says, notes, missed)
-    return passed, says, missed
+    return passed, says, None if passed else missed
 
 
 def _tried(k, p, repo: Path, commit: str, seconds: float) -> tuple[bool | None, str, dict[str, str] | None]:
@@ -431,7 +431,7 @@ def _tried(k, p, repo: Path, commit: str, seconds: float) -> tuple[bool | None, 
     last = _last_lines(out)
     said = f"Its last lines:\n{last}" if last else "It printed nothing."
     if code == 0:
-        return True, said if last else f"{said} If your tests print something when you run them, this command does not run them.", None
+        return True, said if last else f"{said} If your tests print something when you run them, this command does not run them.", ran["missed"]
     missing = f" With 127, a shell says that it found no program of that name. {projects.PROGRAMS}" if code == 127 else ""
     return False, f"It did not pass: exit code {code}.{missing} {said}", ran["missed"]
 

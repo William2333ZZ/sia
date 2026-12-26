@@ -289,17 +289,17 @@ def about_packages(k, name: str, missed: dict[str, str] | None) -> list[tuple[st
     closed = [host for host in closed_hosts(k, name, missed) if missed[host] == egress.UNLISTED]
     new = [host for host in closed if host not in (allowed or ())]
     allow = ("project", "packages", name, "yes", *new)
-    wrong = k.config.trouble().replace(f" {k.config.real}", "")  # everyone can read a reason in a public repository
+    # A reason can stand in a public repository, so the setting that is wrong is named by `sia doctor` alone.
     if allowed is None:
-        out.append((f"Nobody can tell what you allowed for packages: {wrong}", ()))
+        out.append(("The Kernel config cannot be read, so nobody can tell what you allowed for packages. This says what is wrong:", ("doctor",)))
     elif new:
         out.append((f"The tests asked for {_and(new)}, which {'are' if new[1:] else 'is'} closed for this project. "
                     f"Allow {'them' if new[1:] else 'it'} with:", allow))
     elif not allowed:
         out.append(("If the tests install packages, allow that with:", allow))
     elif closed or not _runs_reach(k, name):
-        out.append((f"You allowed {_and(closed) or f'packages for {name}'}, but SIA does not go by that yet. Another setting in the "
-                    f"Kernel config is wrong, and until it is right SIA goes by the config from before: {wrong}", ()))
+        out.append((f"You allowed {_and(closed) or f'packages for {name}'}, but SIA does not go by that yet: another setting in the "
+                    "Kernel config is wrong, and until it is right SIA goes by the config from before. This names it:", ("doctor",)))
     return out
 
 
@@ -307,6 +307,13 @@ def closed_hosts(k, name: str, missed: dict[str, str] | None) -> list[str]:
     """The hosts among those (about_packages) that no agent can open: the person has not allowed them, or they are in the local network."""
     there = _runs_reach(k, name)
     return [host for host, why in (missed or {}).items() if why == egress.LOCAL or why == egress.UNLISTED and host not in there]
+
+
+def fails_without(k, p: project_tree.Project, missed: dict[str, str] | None) -> list[str]:
+    """The closed_hosts among those that can be why the tests of p failed. When they passed last, they may have asked in vain too, such as
+    a tool that reports its use: they do without that one."""
+    without = (tests_said(k, p) or {}).get("without", ())
+    return [host for host in closed_hosts(k, p.name, missed) if host not in without]
 
 
 def _and(names: list[str]) -> str:
@@ -440,16 +447,14 @@ def _tests_file(k, name: str) -> Path:
 
 def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "", notes: tuple[str, ...] = (),
                 missed: dict[str, str] | None = None) -> None:
-    """Keeps what p's test command said of the project as it is, until it passes: in a try or on a Run's change. passed: None when
-    nobody knows, says "" when nobody has tried it yet. notes: what SIA said besides, such as why a repair did not reach it.
-    missed: as in about_packages."""
-    file = _tests_file(k, p.name)
-    if not passed:
-        file.parent.mkdir(parents=True, exist_ok=True)
-        filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "notes": list(notes),
-                                                "missed": missed, "at": time.time()}, ensure_ascii=False))
-    elif tests_said(k, p):
-        file.unlink(missing_ok=True)
+    """Keeps what p's test command said of the project last: in a try, or that it passed on a Run's change. passed: None when nobody
+    knows, says "" when nobody has tried it yet. notes: what SIA said besides, such as why a repair did not reach it.
+    missed: the hosts that they asked for in vain (about_packages); those of the last pass stay as "without" (fails_without)."""
+    file, before = _tests_file(k, p.name), tests_said(k, p) or {}
+    file.parent.mkdir(parents=True, exist_ok=True)
+    filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "notes": list(notes), "missed": missed,
+                                            "without": list(missed or ()) if passed else before.get("without", []), "at": time.time()},
+                                           ensure_ascii=False))
 
 
 def tests_to_pass(k) -> list[dict]:
@@ -458,7 +463,7 @@ def tests_to_pass(k) -> list[dict]:
     was kept is not among them, nor one whose test command is another now."""
     return [{"name": p.name, **{key: said[key] for key in ("passed", "says")},
              "notes": [*said["notes"], *packages_notes(k, p.name, said.get("missed"))], "at": said["at"]}
-            for p in registered(k).values() if (said := tests_said(k, p))]
+            for p in registered(k).values() if (said := tests_said(k, p)) and not said["passed"]]
 
 
 def tests_said(k, p: project_tree.Project) -> dict | None:
