@@ -777,15 +777,17 @@ class OnRecord(Case):
             self.k.preflight()
         self.assertEqual(said.getvalue(), "SIA first looks whether the login of Codex works. This can take up to 120 seconds.\n", "once an hour")
 
-    def test_only_a_call_that_reached_the_service_since_then_says_that_it_works(self):
-        for ending, stop, seconds, works in (
-                ("ok", None, 5, True), ("error", None, 5, True), ("quota", agents.Quota(), 5, True), ("quota", agents.Cap(), 5, True),
-                ("login", agents.Login(), 5, False), ("model", agents.Unavailable(), 5, False), ("stopped", None, 5, False),
-                ("error", None, 0, False), ("ok", None, 90, False)):
-            with self.subTest(ending, stop=stop, seconds=seconds):
+    def test_only_a_call_since_then_in_which_the_model_answered_says_that_it_works(self):
+        some, none = {"input": 0, "output": 3}, {"input": 0, "output": 0}
+        for ending, stop, tokens, seconds, works in (
+                ("ok", None, None, 5, True), ("ok", None, some, 90, False), ("error", None, None, 5, False), ("error", None, none, 5, False),
+                ("error", None, some, 5, True), ("time_limit", None, some, 5, True), ("time_limit", None, None, 5, False),
+                ("quota", agents.Quota(), None, 5, False), ("quota", agents.Cap(), some, 5, True), ("stopped", None, none, 5, False),
+                ("model", agents.Unavailable(), none, 5, False), ("login", agents.Login(), some, 5, False), ("error", None, None, 0, False)):
+            with self.subTest(ending, stop=stop, tokens=tokens, seconds=seconds):
                 self.refuse()
                 self.now += 60
-                login_check.went_through(self.k, "codex", ending, agents.CallOutcome(ending == "ok", None, "", stop=stop), seconds)
+                login_check.went_through(self.k, "codex", ending, agents.CallOutcome(ending == "ok", None, "", stop=stop, tokens=tokens), seconds)
                 self.assertEqual(self.on_record() == {}, works)
 
     def test_a_record_that_an_older_kernel_wrote_goes_on(self):

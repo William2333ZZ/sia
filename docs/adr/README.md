@@ -148,9 +148,9 @@ People see calls, time, tokens and plan windows, never dollars. Each Run is capp
 `plan_limits.<program>.per_attempt_calls` (default 80). New dispatch for one program pauses after
 `pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`; while its plan's quota is used
 up, until the reset; and while its login does not work. A login that a real call refused stays on record until a real
-call goes through. A look that asks a model is such a call. One that only finds somebody signed in lets the next call try,
-and each try that is refused doubles the rest before the next look, up to an hour. So one trouble is told once, and its end
-once.
+call goes through, which means that its model answered. A look that asks a model is such a call. One that only finds
+somebody signed in lets the next call try, and each try that is refused doubles the rest before the next look, up to an
+hour. So one trouble is told once, and its end once.
 Claude Code and Codex stand in for each other: a seat that names both works with the one while the quota of the other is
 used up or its login does not work. A seat with any other pair, such as Cursor and Claude Code, waits until both can work.
 In a home where a seat is given to an Agency, none stands in for another.

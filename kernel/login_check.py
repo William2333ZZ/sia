@@ -100,12 +100,12 @@ def mark_broken(k, program: str, a: dict, output: str, role: str = "implementer"
 
 
 def went_through(k, program: str, ending: str, result: agents.CallOutcome, seconds: float) -> None:
-    """A call of this program ended, that long after it began (0: it was never made). If it began after the login was refused last
-    and was not refused itself, the login works. One that was cut off or found no model service says nothing about it."""
+    """A call of this program ended, that long after it began. If it began after the login was refused last, was not refused itself
+    and its model answered, the login works. A program that broke off before the model said anything proves nothing."""
     st = _load(k)
     since = (st.get("broken", {}).get(program) or {}).get("at") or st.get("answered", {}).get(program)
-    if since and seconds and time.time() - seconds > since and ending != "stopped" \
-            and not isinstance(result.stop, (agents.Login, agents.Unavailable)):
+    answered = ending == "ok" or any((result.tokens or {}).values())
+    if since and answered and time.time() - seconds > since and not isinstance(result.stop, agents.Login):
         forget(k, [program])
 
 
