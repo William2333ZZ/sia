@@ -135,9 +135,14 @@ def click(home: Path, tell) -> int:
     def show() -> int:
         waits.start()
         try:
-            if not doctor.is_home(home):
+            try:
+                (home / "kernel" / "config.json").read_bytes()
+            except PermissionError:  # macOS may tell the app that the file is there, and still not let it be read
+                raise Refused(f"This computer does not let SIA's app read your SIA home, the folder {home}: allow it, then click "
+                              "SIA again. On a Mac that is in System Settings, Privacy & Security, Files & Folders.") from None
+            except (FileNotFoundError, NotADirectoryError):
                 raise Refused(f"The SIA home that this app opens is gone: put the folder {home} back, then run this again. To have "
-                              f"the app open another one: `{doctor.sia(None, '--home')} FOLDER open --app`")
+                              f"the app open another one: `{doctor.sia(None, '--home')} FOLDER open --app`") from None
             with _open(_lock_of(home)) as held:
                 link = _make_way(held) or _leave(
                     [*_command(home, tell=tell_now, turn=_take_soon), "--until-unused", str(UNUSED_MINUTES)], held)

@@ -428,6 +428,26 @@ exit $code
             self.until(self.opened)
             (now / "node").unlink()
 
+    def test_a_home_that_the_app_may_not_read_is_not_called_gone(self):
+        """As where macOS keeps an app out of Documents. It may see there which files there are, and open none."""
+        if os.geteuid() == 0:
+            self.skipTest("root may read anything")
+        self.app()
+        for at in (self.home, self.home / "kernel" / "config.json"):
+            with self.subTest(at.name):
+                (self.person / "shown").unlink(missing_ok=True)
+                mode = at.stat().st_mode
+                at.chmod(0)
+                self.click()
+                at.chmod(mode)
+                (said,) = self.dialogs()
+                self.assertIn(f"does not let SIA's app read your SIA home, the folder {self.home}: allow it, then", said)
+                self.assertIn("System Settings, Privacy & Security, Files & Folders", said)
+                self.assertNotRegex(said, "gone|put the folder")
+                self.assertEqual(self.pages(), [])
+        self.click()
+        self.until(self.opened)
+
     def test_a_browser_that_does_not_open_is_said_and_the_page_stays_for_the_next_click(self):
         """After a click no terminal has the link. On macOS an osascript without words asks the default browser to open it."""
         self.program("osascript", f"{SHOWS}sys.exit(len(sys.argv) == 1)\n")
