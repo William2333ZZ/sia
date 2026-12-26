@@ -609,6 +609,12 @@ GONE = "This round's process exited unexpectedly (details in worker.log in the p
 LEFT_OVER = "This round's record was left by an earlier dispatcher and its process is gone. The Kernel cleared the record"
 
 
+def _lately(then, at: float, seconds: float) -> bool:
+    """Whether then, a time from the state, is less than this long before at. A time after at does not count: the clock was put
+    back since, and nothing waits until it catches up."""
+    return isinstance(then, (int, float)) and 0 <= at - then < seconds
+
+
 ANEW = {"seen": [], "failures": 0, "backoff_until": 0, "unanswered": {}}  # the state's part that is about one judge (_setup)
 
 
@@ -714,8 +720,8 @@ class Watch:
         every = s.interval_minutes * 60
         # When nothing is asked about chores and Orders: for one interval after the last time, and for a while after a broken round.
         started = st.get("last_started", 0)
-        rests, advised = at < max(st.get("backoff_until", 0), started + every), st.get("last_advised", started)
-        advises = not isinstance(advised, (int, float)) or at >= advised + every
+        rests = at < st.get("backoff_until", 0) or _lately(started, at, every)
+        advises = not _lately(st.get("last_advised", started), at, every)
         if rests and not advises:
             return ""
         if k.stop_requested() or kernels_draining(k):

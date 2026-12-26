@@ -715,6 +715,33 @@ class TwoRequests(Case):
             said.append((minutes, verdicts, len(self.asked_about())))
         self.assertEqual(said, [(0, 1, 0), (31, 0, 1), (35, 0, 1), (40, 1, 2), (45, 0, 2), (69, 0, 2), (71, 0, 3)])
 
+    def test_a_clock_that_was_put_back_stops_neither(self):
+        """The times on record are then still to come. In the time after that each waits for its interval as ever."""
+        self.keep("on", orders="advise", interval_minutes=30)
+        self.adviser = says("I will not talk about this.")
+        self.specs("Plan one.")
+        real, back = keeper.time.time, 0
+        self.assertEqual((len(self.round()), len(self.asked_about())), (1, 1))
+        for hours in (3, 24 * 365):
+            with self.subTest(hours=hours):
+                back += hours
+                with mock.patch.object(keeper.time, "time", lambda: real() - back * 3600):
+                    self.gh.create_issue(f"Shout {hours}", NAME[1])
+                    self.sent_for_advice.clear()
+                    self.assertEqual((len(self.round()), len(self.asked_about())), (1, 1))
+                    self.gh.create_issue(f"Whisper {hours}", NAME[1])
+                    self.assertEqual((len(self.round()), len(self.asked_about())), (0, 1), "the interval")
+
+    def test_a_clock_that_was_put_back_stops_no_advice_when_nothing_else_is_new(self):
+        self.keep("on", orders="off", interval_minutes=30)
+        self.specs("Plan one.")
+        self.assertEqual(self.look(), ["ok"])
+        name, = self.specs("Plan two.", start=2)
+        self.assertEqual(self.look(), [])
+        real = keeper.time.time
+        with mock.patch.object(keeper.time, "time", lambda: real() - 3 * 3600):
+            self.assertEqual((self.look(), self.asked_about()[-1]), (["ok"], [name]))
+
     def test_each_has_the_time_of_a_whole_round(self):
         self.specs("The plan.")
         seen = []
