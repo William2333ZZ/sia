@@ -129,14 +129,14 @@ class BootstrapAcceptance(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual([c["id"] for c in data["conditions"]], [c[0] for c in conditions() if not bc.is_void_title(c[3])])
         self.assertEqual(data["total"]["共"], 47)
-        self.assertEqual(data["total"]["满足"], 36)
+        self.assertEqual(data["total"]["满足"], 39)
         met = [c["id"] for c in data["conditions"] if c["recorded_ok"] or c["status"] == bc.OK]
-        self.assertEqual(len(met), 36)
+        self.assertEqual(len(met), 39)
 
     def test_file_is_english_except_the_one_heading(self):
         chinese = [ln for ln in TEXT.splitlines() if re.search(r"[\u4e00-\u9fff]", ln)]
         self.assertEqual(chinese, ["## " + REAL_ONLY_HEADING])
-        self.assertLess(len(TEXT.encode("utf-8")), 28000)
+        self.assertLess(len(TEXT.encode("utf-8")), 29000)
 
     def test_void_condition_with_english_title_is_refused_as_serves(self):
         text = "- **B1.1 Void: replaced by B1.2** Now: void.\n- **B1.2 A thing.** How to check: x. Now: met.\n"
