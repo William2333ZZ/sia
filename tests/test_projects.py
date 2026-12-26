@@ -106,14 +106,14 @@ class Registry(Case):
         self.home.setup({}, parallel=2)
         self.register()
         out = self.home.sia("project", "list").stdout
-        self.assertIn("front: branch main of someone/sia-front, check command `sh -c 'test -f app.txt'`", out)
+        self.assertIn("front: branch main of someone/sia-front, check command `test -f app.txt`,", out)
         cfg = json.loads((self.home.kernel / "config.json").read_text())
         self.assertEqual(cfg["projects"]["front"]["check"], ["sh", "-c", "test -f app.txt"])
 
     def test_bad_names_and_branches_are_refused(self):
         self.home.setup({}, parallel=2)
-        for args in (("Front!", "a/b", "--check", "x"), ("front", "not-a-repo", "--check", "x"),
-                     ("front", "a/b", "--check", "x", "--branch", "sia/x"), ("front", "a/b")):
+        for args in (("Front!", "a/b", "--check", "true"), ("front", "not-a-repo", "--check", "true"),
+                     ("front", "a/b", "--check", "true", "--branch", "sia/x"), ("front", "a/b")):
             r = self.home.sia("project", "add", *args)
             self.assertNotEqual(r.returncode, 0, args)
         self.assertNotIn("projects", json.loads((self.home.kernel / "config.json").read_text()))
@@ -122,11 +122,71 @@ class Registry(Case):
         self.home.setup({}, parallel=2)
         for branch, said in (("sia/x", "cannot start with sia/"), ("-x", "is not a usable branch name"), ("a..b", "is not a usable "
                                                                                                                   "branch name")):
-            r = self.home.sia("project", "add", "front", "a/b", "--check", "x", f"--branch={branch}")
+            r = self.home.sia("project", "add", "front", "a/b", "--check", "true", f"--branch={branch}")
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn(said, r.stdout, branch)
             if branch != "sia/x":
                 self.assertNotIn("sia/", r.stdout, branch)
+
+    def test_a_check_command_that_cannot_run_is_refused_with_the_reason(self):
+        """Each of these would fail every change or, worse, pass every one."""
+        self.home.setup({}, parallel=2)
+        for typed, said in (("npm test; echo done", "With ;, a test that fails would not count. Join the steps with &&"),
+                            ("cd web\nnpm test", "With a second line, a test"), ("npm test || true", "With ||, a test"), ("npm test &", "With &, a test"),
+                            ("cd web", "cd by itself tests nothing"), ("/usr/bin/cd web", "cd by itself tests nothing"),
+                            ("env CI=1 cd web", "cd by itself tests nothing"), ("env CI=1 nosuchprogram", "finds no program nosuchprogram"),
+                            ("python3", "python3 by itself tests nothing. Write after it"), ("/bin/sh", "sh by itself tests nothing"),
+                            ("env", "SIA needs a command that says whether a change is good"), ("env CI=1 node", "node by itself tests nothing"),
+                            ("npm test 2>&1 | tee log", "With |, a test"), ("make test &>log", "With &>, a test that fails would not count. Write > and the file, and then 2>&1."),
+                            ("npm test &", "With &, a test"), ("npm test & true", "With &, a test"), ("sh -c 'exit 1", "No closing quotation"),
+                            ("nosuchprogram", "finds no program nosuchprogram"),
+                            ("sh" + " x" * 20, "at most 20 words"), ("sh " + "x" * 501, "at most 20 words"), ("sh x ''", "at most 20 words")):
+            with self.subTest(typed[:20]):
+                r = self.home.sia("project", "add", "front", "a/b", "--check", typed)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn(said, r.stdout)
+        self.assertNotIn("projects", json.loads((self.home.kernel / "config.json").read_text()))
+        for typed, words in (("sh -c 'cd web && npm test'", ["sh", "-c", "cd web && npm test"]), ('env CI=1 sh "a  b"', ["env", "CI=1", "sh", "a  b"]),
+                             ("env -i sh x.sh", ["env", "-i", "sh", "x.sh"]), ("sh -c true '#1' a#b", ["sh", "-c", "true", "#1", "a#b"]),
+                             ("true", ["true"]), ("env CI=1 ./test.sh", ["env", "CI=1", "./test.sh"]), (r"sh run \$A '&&'", ["sh", "run", "$A", "&&"]),
+                             *((x, ["sh", "-c", x]) for x in ("cd web && npm test", "CI=1 npm test", "make test 2>&1", "make test >log 2>&1", "ls *.py",
+                                                              "npm test $ARGS", "npm test # all", "(cd web && npm test)", "npm test < /dev/null")),
+                             ("./test.sh", ["./test.sh"]), ("sh -c 'one\ntwo' \n", ["sh", "-c", "one\ntwo"])):
+            with self.subTest(typed):  # ./test.sh: whether a repository on GitHub has it, nothing here can say
+                self.register(check=typed)
+                self.assertEqual(json.loads((self.home.kernel / "config.json").read_text())["projects"]["front"]["check"], words)
+        for typed, shown in (("cd web && npm test", ""), ("sh -c 'cd web && npm test'", "cd web && npm test"), ("sh -c 'one; two'", ""),
+                             ("env CI=1 ./test.sh", "")):
+            with self.subTest("shown as a person types it", typed=typed):
+                said = self.home.sia("project", "add", "front", "someone/sia-front", "--check", typed).stdout
+                self.assertIn(f"check command `{shown or typed}`", said)
+
+    def test_an_address_on_github_names_the_repository_too(self):
+        self.home.setup({}, parallel=2)
+        for typed in ("https://github.com/someone/sia-front", "https://github.com/someone/sia-front.git", "https://github.com/someone/sia-front/",
+                      "git@github.com:someone/sia-front.git", "someone/sia-front.git"):
+            with self.subTest(typed):
+                r = self.home.sia("project", "add", "front", typed, "--check", CHECK)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(json.loads((self.home.kernel / "config.json").read_text())["projects"]["front"]["repo"], "someone/sia-front")
+        for typed in ("https://example.com/someone/sia-front", "https://github.com/someone", "https://github.com/someone/sia-front/issues"):
+            self.assertEqual(self.home.sia("project", "add", "other", typed, "--check", CHECK).returncode, 2, typed)
+
+    def test_a_new_project_takes_the_default_branch_of_its_repository(self):
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"}, branch="trunk")
+        git(self.remote(), "symbolic-ref", "HEAD", "refs/heads/trunk")
+
+        def branch(*args: str, name: str = "front") -> str:
+            r = self.home.sia("project", "add", name, f"someone/{name}", "--check", CHECK, *args)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("Hint", r.stdout if name == "front" and not args else "")
+            return json.loads((self.home.kernel / "config.json").read_text())["projects"][name]["branch"]
+        self.assertEqual(branch(), "trunk")
+        self.assertEqual(branch("--branch", "dev"), "dev")
+        self.assertEqual(branch(name="empty"), "main")
+        self.project_gh("away")._write({**self.project_gh("away")._load(), "fail": {"git_remote": -1}})
+        self.assertEqual(branch(name="away"), "main", "nobody can ask it now, and that stops nothing")
 
     def test_an_item_for_an_unregistered_project_is_not_dispatched(self):
         self.home.setup({1: impl_writes({"app.txt": "hi\n"})}, parallel=2)
@@ -167,7 +227,7 @@ class Delivered(Case):
         prs = list(json.loads((self.home.kernel / "state" / "projects" / "front" / "fake-github.json")
                               .read_text())["prs"].values())
         self.assertEqual([(p["head"], p["base"], p["state"]) for p in prs], [(f"sia/{a['id']}", "main", "merged")])
-        self.assertIn("Check command `sh -c 'test -f app.txt'`", prs[0]["body"])
+        self.assertIn("Check command `test -f app.txt`", prs[0]["body"])
         self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
         self.assertFalse(any(e["event"].startswith("self_check") for e in self.home.events()))
         self.assertIn("Belongs to an external project: front (someone/sia-front)", self.home.sia("status", "--all").stdout)
@@ -778,7 +838,7 @@ class Robust(Case):
     def test_a_wrong_branch_name_is_not_taken_for_an_empty_repo(self):
         self.home.setup({1: impl_writes({"app.txt": "x\n"})}, parallel=2)
         self.seed({"README.md": "front end\n"}, branch="master")
-        r = self.home.sia("project", "add", "front", "someone/sia-front", "--check", CHECK)
+        r = self.home.sia("project", "add", "front", "someone/sia-front", "--check", CHECK, "--branch", "main")
         self.assertEqual(r.returncode, 0)
         self.assertIn("branch main does not exist; the repo has master", r.stdout)
         self.file_for()
@@ -1269,9 +1329,14 @@ class PublicByThePersonsWord(PublicCase):
         self.home.setup({}, parallel=2)
         self.register()
         self.say("yes")
-        for repo, kept in (("someone/sia-front", True), ("Someone/Sia-Front", True), ("someone/new", False),
-                           ("someone/sia-front", False)):  # it does not come back with the old repo
-            self.assertEqual(self.home.sia("project", "add", "front", repo, "--check", CHECK).returncode, 0)
+        for repo, taken_off, kept in (("someone/sia-front", False, True), ("Someone/Sia-Front", False, True), ("someone/new", True, False),
+                                      ("someone/sia-front", True, False)):  # it does not come back with the old repo
+            add = "project", "add", "front", repo, "--check", CHECK
+            if taken_off:
+                r = self.home.sia(*add)
+                self.assertEqual((r.returncode, "take that one off first with `sia project remove front`" in r.stdout), (2, True), r.stdout)
+                self.assertEqual(self.home.sia("project", "remove", "front").returncode, 0)
+            self.assertEqual(self.home.sia(*add).returncode, 0)
             self.assertEqual("everyone may read" in self.home.sia("project", "list").stdout, kept, repo)
 
     def test_an_order_goes_all_the_way_on_a_public_repo(self):

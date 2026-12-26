@@ -17,15 +17,13 @@ import os
 import re
 import shlex
 import sys
+import textwrap
 from pathlib import Path
 
 from kernel import agents, console, desks, desktop, doctor, kernels, launcher, limits, login_check, model_login, onboard
 from kernel import project_tree, projects, questions, runs, service, supply
 from kernel.questions import Stopped, agree, ask, positive, say
 from kernel.supervisor import Kernel
-
-QUOTED = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)  # what a shell takes as it is
-SHELL = re.compile(r"&&|\|\||[;|&<>()$`*]|(?<!\S)~")
 
 
 def options(p: argparse.ArgumentParser) -> None:
@@ -211,52 +209,47 @@ class Guide:
             return say(f"  Already on SIA: {', '.join(there)}",
                        "  Orders start from SIA's copy of a project, which does not follow your folder. To see whether it is",
                        f"  behind, or to connect another project: {doctor.sia(self.home, 'start')} <its folder>")
-        reach = "reaches nothing outside but its model" if launcher.SYSTEM == "linux" else "can reach the internet"
-        about = [
-            "  SIA works on its own copy of the project, inside the home. It never writes in your folder: you bring",
-            "  finished work in yourself, with one git command. The copy starts from the last commit, so commit first",
-            f"  what it should have. The AI that works on it reads all of the copy and {reach}. What it",
-            f"  cannot do is in {kernels.entry().parent.parent / 'SECURITY.md'}."]
         if self.folder is None:
-            say(*about)
-            about = []
             self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x))), k))
         try:
-            plan = self.look(k, about)
+            plan = self.look(k)
         except (onboard.Refused, limits.ConfigError) as e:
-            raise Stopped(runs.EXIT_REFUSED, f"Not connected: {str(e).rstrip('.')}.") from None
+            raise Stopped(runs.EXIT_REFUSED, f"Nothing changed: {str(e).rstrip('.')}.") from None
         self.project, self.alone = plan.p, self.by_hand(plan.p.name)
-        notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note]
+        notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note and s.text != self.told]
         changes = [f"  {onboard.told(s, True)}" for s in plan.steps if s.change]
         if plan.connected:
             say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
-            if not changes:
-                return
-            if not (sys.stdin and sys.stdin.isatty()):  # not needed to go on, so nothing stops here
-                return say("  SIA's page can list the git worktrees you make there, once SIA knows that the folder is yours:",
-                           f"  {doctor.sia(self.home, 'project', 'folder', plan.p.name, str(self.folder))}")
+            if changes and not (sys.stdin and sys.stdin.isatty()):  # not needed to go on, so nothing stops here
+                say("  SIA did not do this yet, as nobody can be asked here:", *(f"  - {s.text}" for s in plan.steps if s.change),
+                    "  This does it:", f"  {doctor.sia(self.home, 'project', 'onboard', str(self.folder))}")
+                changes = []
             say(*changes)
-            if not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
-                return
+            if changes and not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
+                changes = []
         else:
             say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:", *changes, *notes)
             agree("  Connect it? [y/n] ", "Not connected.")
-        code, text = onboard.connect(k, plan)
-        if code != runs.EXIT_OK:
-            raise Stopped(code, text)
-        if plan.connected:
+        if changes:
+            code, text = onboard.connect(k, plan)
+            if code != runs.EXIT_OK:
+                raise Stopped(code, text)
+        if not plan.connected:
+            say(f"  Connected as {plan.p.name}.")
+        if all(seen["name"] != plan.p.name for seen in projects.tests_to_pass(k)):
             return
-        say(f"  Connected as {plan.p.name}.")
         try:
             say("", f"  Now SIA tries `{plan.p.check_text}` once, in the sandbox, on its copy. This uses none of your plan.",
                 "  Ctrl-C ends only this try.")
-            tried = doctor.try_tests(k, plan.p)
+            passed, says = doctor.try_tests(k, plan.p)
         except KeyboardInterrupt:
-            tried = doctor.Check(None, "you stopped it, so nobody knows yet whether it passes")
-        say(*doctor.shown([tried]))
-        if not tried.ok:
-            say("  SIA merges nothing into its copy until this passes there. To register another command:",
-                f"  {self.alone}")
+            passed, says = None, "You stopped it, so nobody knows yet whether it passes."
+        says = ("It passed. " if passed else "") + says
+        say(*doctor.shown([doctor.Check(passed or None, says.replace("\n", "\n    "))]))
+        if not passed:
+            say("  SIA merges nothing into its copy until this passes there. Once you have committed a repair in your folder, this",
+                "  takes it and tries again:", f"  {doctor.sia(self.home, 'start', str(self.folder))}",
+                "  To register another command:", f"  {self.alone}")
 
     def init_line(self, home: Path) -> str:
         """The command that only makes this home; "" where none can be made."""
@@ -272,43 +265,28 @@ class Guide:
         named = ["--name", name] if name and name != onboard.slug(self.folder.name) else []
         return f'{doctor.sia(self.home, "project", "onboard", str(self.folder), *named)} --check "<test command>"'
 
-    def look(self, k, about: list[str]) -> onboard.Plan:
+    def look(self, k) -> onboard.Plan:
         """The plan for the folder, with what only the person knows asked for when it is missing."""
-        name, check, same = None, None, False
+        name, check, same, self.told = None, None, False, ""
         while True:
             self.alone = self.by_hand(name)
             try:
                 return onboard.look(k, str(self.folder), name, check, same=same)
             except onboard.NeedsSame as e:
-                say("", f"  {e.parted}.")
+                say("", f"  {e.says}.")
                 same = ask("  Is it the same project? [y/n: n asks for another name] ", questions.yes, no="")
                 if not same:
                     name = ask("  A short name for this project: ", _name)
             except onboard.NeedsName as e:
-                say("", f"  {e}.")
+                say("", f"  {e.says}.")
                 name = ask("  A short name for this project: ", _name)
-            except onboard.NeedsCheck:
-                say(*about, "",
-                    "  SIA tests each change with one command of yours, in a sandbox. It merges the change into its copy only",
-                    "  when the command exits with 0. The command sees the files that git holds. It does not see",
-                    "  node_modules, a virtual environment or programs in your home folder. No shell runs it: for more",
-                    "  than one step, such as installing packages first, name a script in the project.")
-                check = ask("  Which command tests the project, such as python3 -m unittest? ", self.command)
-
-    def command(self, answer: str) -> str:
-        """The test command as typed; ValueError for one that cannot run: it has shell syntax, or no such program."""
-        words = shlex.split(answer)
-        if not words:
-            raise ValueError("SIA needs a command that says whether a change is good.")
-        if found := SHELL.search(QUOTED.sub("", answer)):
-            raise ValueError(f"No shell runs it, so {found[0]} would not work. Put the steps in a script and name the "
-                             "script.")
-        if re.match(r"\w+=", words[0]):
-            raise ValueError(f"No shell runs it, so write it as: env {answer}")
-        if not doctor.sandbox_has(Kernel(self.home), words[0], self.folder):
-            raise ValueError(f"The sandbox finds no program {words[0]}. It has the system's programs, Homebrew's on macOS, and "
-                             "the scripts in your project.")
-        return answer
+            except onboard.NeedsCheck as e:
+                if not self.told:  # it says what to commit first
+                    self.told = onboard.what_sia_does("")
+                    say("", *(textwrap.fill(f"{x}.", 108, initial_indent="  ", subsequent_indent="  ") for x in [self.told]))
+                say("", textwrap.fill(f"{e.says}.", 108, initial_indent="  ", subsequent_indent="  "))
+                check = ask("  Which command tests the project, such as python3 -m unittest? ",
+                            lambda typed: projects.test_command(k, typed, (self.folder.resolve(), "HEAD")) and typed)
 
     def first_order(self) -> None:
         k, p = Kernel(self.home), self.project
@@ -321,7 +299,10 @@ class Guide:
         use = "These two lines make `sia` a command in this terminal. To keep it, add them" if home and alias else \
               "This line makes `sia` a command in this terminal. To keep it, add it" if alias else \
               "This line tells `sia` in this terminal which home to use. To keep it, add it"
-        say("", "6. Your first Order", f"  SIA is ready for {p.name}. Nothing runs before you approve it.", "")
+        passes = all(seen["name"] != p.name for seen in projects.tests_to_pass(k))
+        say("", "6. Your first Order", (f"  SIA is ready for {p.name}." if passes else
+                                        f"  SIA merges nothing for {p.name} until its test command passes.")
+            + " Nothing runs before you approve it.", "")
         then, run, after = "file it and approve it", [], ["  SIA takes it at once, and each one that you approve later."]
         if self.background(k):
             pass
@@ -432,21 +413,13 @@ def startable(folder: Path, k: Kernel | None) -> Path:
     if not folder.is_dir():
         raise AnotherFolder(f"There is no folder {folder}.")
     try:
-        if why := project_tree.agents_folder(k, folder):
-            raise AnotherFolder(f"{why}.")
+        onboard.start_of(k, folder)
+    except onboard.NeedsCommit as e:
+        raise ValueError(f"{e}") from None
+    except onboard.Refused as e:
+        raise AnotherFolder(f"{e}.") from None
     except limits.ConfigError as e:
         raise ValueError(f"Cannot read {folder}: {e}") from None
-    try:
-        onboard.head_of(folder)
-    except onboard.Refused as e:
-        why = f"{e}."
-        if not (folder / ".git").exists():
-            why = f"{folder} is not a git repository."
-            if top := next((p for p in folder.parents if (p / ".git").exists()), None):
-                raise ValueError(f"{folder} is inside the git repository {top}. SIA takes a whole repository: name that "
-                                 "folder.") from None
-        raise ValueError(f"{why} SIA starts from a git commit. To make the first one in this folder:\n"
-                         f"  cd {shlex.quote(str(folder))} && git init && git add -A && git commit -m 'First commit'") from None
     return folder
 
 

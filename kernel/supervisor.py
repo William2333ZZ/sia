@@ -204,7 +204,7 @@ class Kernel:
                                   "itself, except what always goes to you.")
         return runs.EXIT_OK, dm.stats_text()
 
-    def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str) -> tuple[int, str]:
+    def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str | None) -> tuple[int, str]:
         """The decision maker's `sia project add <name> <owner/repo> --check "<command>"` / `sia project list` (ADR-0025)."""
         if action == "list":
             return runs.EXIT_OK, projects.list_text(self)
@@ -235,9 +235,14 @@ class Kernel:
                 return runs.EXIT_REFUSED, "Not changed: write `sia project folder <name> <your folder>` (without a folder SIA forgets it)."
             ok, text = projects.set_folder(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "remove":
+            if not name:
+                return runs.EXIT_REFUSED, "Not changed: write `sia project remove <name>`. `sia project list` shows the names."
+            ok, text = projects.remove(self, name)
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return runs.EXIT_REFUSED, "Not registered: write `sia project add <name> <owner/repo> --check \"<command>\"`."
-        ok, text = projects.add(self, name, repo, check, branch or "main")
+        ok, text = projects.add(self, name, repo, check, branch)
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def onboard(self, target: str | None, **how) -> tuple[int, str]:
@@ -272,7 +277,7 @@ class Kernel:
                 return runs.EXIT_OK, "\n".join(lines) or "No Orders yet."
             p = projects.registered(self).get(project) if project else None
             if project and p is None:
-                raise runs.Refused(f"No Order opened: project {project} is not registered (first `sia project add`).")
+                raise runs.Refused(f"No Order opened: project {project} is not registered (first `sia project onboard`).")
             if not (title or "").strip() or not body_file:
                 raise runs.Refused("No Order opened: write `sia order add --title \"title\" --body-file file`.")
             try:

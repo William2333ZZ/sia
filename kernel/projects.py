@@ -30,13 +30,17 @@ Fetching the repo and checking out happen in this Run's
 
 from __future__ import annotations
 
+import contextlib
+import itertools
 import json
+import os
 import re
 import shlex
+import time
 from dataclasses import replace
 from pathlib import Path
 
-from kernel import config, desks, line_packages, login_check, project_queues, project_tree, runs
+from kernel import config, desks, filelock, line_packages, login_check, project_queues, project_tree, runs, sandbox_run
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -64,9 +68,108 @@ def _branch_ok(b) -> bool:
     return all(BRANCH_PART_RE.fullmatch(x) and not x.endswith((".lock", ".")) and ".." not in x for x in parts)
 
 
+# The address of any page of a repository on GitHub, as a browser shows it.
+PAGE = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([^/\s]+/[^/\s?#]+?)(?:\.git)?(?:[/?#].*)?", re.I)
+
+
+def repo_of(typed: str) -> str:
+    """The owner/repo that a person means, written so or as the repository's address on GitHub; "" for neither."""
+    address = project_tree.GITHUB_URL.fullmatch(typed) or PAGE.fullmatch(typed)
+    name = address[1] if address else typed.removesuffix(".git")
+    return name if REPO_RE.fullmatch(name) else ""
+
+
 def _check_ok(c) -> bool:
     return (isinstance(c, list) and 0 < len(c) <= MAX_CHECK_ARGS
             and all(isinstance(x, str) and x and len(x) <= MAX_CHECK_ARG and "\0" not in x for x in c))
+
+
+SHELL = re.compile(r"[&<>()`*?$\[{]|(?<!\S)[~#!]")  # these mean something only to a shell
+SETS = re.compile(r"\w+=")
+# Each runs what stands after its name. Alone it reads an empty input, and ends well.
+RUNS_ANOTHER = re.compile(r"(sh|bash|dash|zsh|python|node|ruby|perl|php)[\d.]*")
+
+
+def _steps(typed: str) -> list[list[str]]:
+    """The commands that a line joins, each as its words, without a comment, the variables that it sets, or the env that sets them."""
+    line = shlex.shlex(typed, posix=True, punctuation_chars="&()")
+    line.whitespace_split, line.commenters = True, ""  # it would take a # inside a word for a comment too
+    steps = [[]]
+    for word in itertools.takewhile(lambda x: not x.startswith("#"), line):
+        if set(word) <= set("&()"):
+            steps.append([])
+        elif steps[-1] or not (SETS.match(word) or Path(word).name == "env"):
+            steps[-1].append(word)
+    return [x for x in steps if x]
+
+
+def _tests_nothing(words: list[str]) -> str:
+    """Why a command that ends well says nothing about the project; "" when it can."""
+    name = Path(words[0]).name
+    if name == "cd":  # macOS has it as a program too
+        return "cd by itself tests nothing. Write after it what tests the project, such as cd web && npm test."
+    return f"{name} by itself tests nothing. Write after it what it should run." if len(words) == 1 and RUNS_ANOTHER.fullmatch(name) else ""
+
+
+def test_command(k, typed: str, at: tuple[Path, str] | None = None) -> list[str]:
+    """The words of a project's test command, which does what it would do in the person's terminal; ValueError, with what to do, for
+    one that cannot run, or that passes every change. SIA starts it without a shell, so one that needs a shell gets it here.
+    at: the repository and the commit where a script of the project is looked for; None when they are not here."""
+    words, steps = shlex.split(typed), _steps(typed)
+    if not steps:
+        raise ValueError("SIA needs a command that says whether a change is good.")
+    if sign := project_tree.hides_a_failure(typed.strip()):
+        instead = "Write > and the file, and then 2>&1" if sign == "&>" else "Join the steps with &&, or put them in a script and name it"
+        raise ValueError(f"With {sign}, a test that fails would not count. {instead}.")
+    if all(why := [_tests_nothing(x) for x in steps]):
+        raise ValueError(why[-1])
+    program = steps[0][0]
+    if SHELL.search(project_tree.unquoted(typed)) or SETS.match(words[0]):
+        program, words = "sh", ["sh", "-c", typed.strip()]
+    if not _check_ok(words):
+        raise ValueError(f"It can have at most {MAX_CHECK_ARGS} words, none of them empty or longer than {MAX_CHECK_ARG} letters. "
+                         "Put the steps in a script and name it.")
+    if not program.startswith("-") and (why := _not_there(k, program, at)):  # an option of env
+        raise ValueError(why)
+    return words
+
+
+PROGRAMS = ("It has the system's programs, Homebrew's on macOS, and the files that git holds of your project. A program in your home "
+            "folder, in node_modules or in a virtual environment is not there.")
+
+
+def _not_there(k, program: str, at: tuple[Path, str] | None) -> str:
+    """Why a Run would not find this program of a test command, and what to do; "" when it would, or when nobody can tell here."""
+    repo, commit = at or (None, "")
+    if program.startswith("/") and repo and Path(program).is_relative_to(repo):
+        return f"SIA tests its own copy of the project, so write it as ./{Path(program).relative_to(repo)}."
+    if "/" not in program or program.startswith("/"):
+        if sandbox_run.has(k, program):
+            return ""
+        if repo and "/" not in program and project_tree.mode_of(repo, commit, program) in project_tree.FILE_MODES:
+            return f"For the script in your project write ./{program}."
+        return f"The sandbox finds no program {program}. {PROGRAMS}"
+    path = os.path.normpath(program)
+    if repo is None or path.startswith("../line/"):  # that is there only while the command runs
+        return ""
+    if path.startswith(".."):
+        return f"{program} is outside your project, and SIA sees only what is in it."
+    how = project_tree.mode_of(repo, commit, path)
+    if how == "100644":
+        return f"{program} is not executable. Write sh {program}, or run chmod +x {program} and commit that."
+    if how in project_tree.FILE_MODES:
+        return ""
+    if (repo / path).is_file():
+        return (f"{program} is in your folder and in no commit, and SIA sees only what is committed. If it is a script of yours, commit it. "
+                "If it came with a package, have the command install that first, as npm ci && npm test does.")
+    return f"The project has no script {program}."
+
+
+def name_problem(name) -> str:
+    """Why this cannot be a project's name; "" when it can."""
+    if not isinstance(name, str) or not line_packages.NAME_RE.fullmatch(name):
+        return f"The project name {brief(repr(name), 40)} is not valid (lowercase letters, digits and hyphens, at most 40 characters)"
+    return "A project cannot be called sia (that name is SIA's own)" if name == "sia" else ""
 
 
 def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
@@ -79,10 +182,8 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
         return {}, "projects in the Kernel config must be written as {\"name\": {...}}"
     out = {}
     for name, p in projects.items():
-        if not isinstance(name, str) or not line_packages.NAME_RE.fullmatch(name):
-            return {}, f"The project name {brief(repr(name), 40)} is not valid (lowercase letters, digits and hyphens, at most 40 characters)"
-        if name == "sia":
-            return {}, "A project cannot be called sia (that name is SIA's own)"
+        if why := name_problem(name):
+            return {}, why
         if not isinstance(p, dict) or not isinstance(p.get("repo"), str) or not REPO_RE.fullmatch(p["repo"]):
             return {}, f"Project {name}'s repo must be written as \"owner/repo\""
         branch = p.get("branch", "main")
@@ -173,7 +274,7 @@ def not_dispatchable(k, item: dict) -> str:
     if problem:
         return f"{written_wrong(problem)}, so no project Order is dispatched"
     if name not in reg:
-        return f"The project it points to, {brief(name, 40)}, is not registered (register it with `sia project add`)"
+        return f"The project it points to, {brief(name, 40)}, is not connected (connect it with `sia project onboard`)"
     return line_problem(k, name)
 
 
@@ -230,12 +331,62 @@ def lines_text(k) -> str:
     return "\n".join(["Installed Lines:", *out]) if out else "No Line is installed yet (`sia line install <directory>`)."
 
 
-def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool, str]:
+# ====================================================================== whether a project's tests pass
+
+def _tests_file(k, name: str) -> Path:
+    return k.kernel_dir / "state" / "projects" / name / "tests.json"
+
+
+def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "", notes: tuple[str, ...] = ()) -> None:
+    """Keeps what p's test command said of the project as it is, until it passes: in a try or on a Run's change. passed: None when
+    nobody knows, says "" when nobody has tried it yet. notes: what SIA said besides, such as why a repair did not reach it."""
+    file = _tests_file(k, p.name)
+    if not passed:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "notes": list(notes),
+                                                "at": time.time()}, ensure_ascii=False))
+    elif tests_said(k, p):
+        file.unlink(missing_ok=True)
+
+
+def tests_to_pass(k) -> list[dict]:
+    """The connected projects whose tests SIA has not seen pass, so that it can merge nothing for them: {"name", "passed", "says",
+    "notes", "at"}, as tests_found kept it. A project from before this was kept is not among them, nor one whose test command is
+    another now."""
+    return [{"name": p.name, **{key: said[key] for key in ("passed", "says", "notes", "at")}}
+            for p in registered(k).values() if (said := tests_said(k, p))]
+
+
+def tests_said(k, p: project_tree.Project) -> dict | None:
+    """What is kept about the test command that p has now."""
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        said = json.loads(_tests_file(k, p.name).read_text())
+        if said["check"] == list(p.check) and {"passed", "says", "notes", "at"} <= said.keys():
+            return said
+    return None
+
+
+# ====================================================================== the person's commands
+
+def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple[bool, str]:
     """The decision maker's `sia project add`: written into the Kernel config."""
+    repo = repo_of(repo) or repo
+    there = registered(k).get(name)
+    if there and there.repo.lower() != repo.lower():
+        return False, (f"Not registered: {name} is the project {there.repo} already. Give another name, or take that one off first "
+                       f"with `sia project remove {name}`.")
     try:
-        argv = shlex.split(check or "")
-    except ValueError as e:
-        return False, f"Not registered: the check command is written wrong ({e})."
+        argv = test_command(k, check)
+    except (ValueError, ConfigError) as e:
+        return False, f"Not registered: the check command cannot run. {str(e).rstrip('.')}."
+    if (k.config.raw().get("github") or {}).get("kind") == "local" and not repo.startswith("local/"):
+        return False, (f"Not registered: this SIA keeps its Orders on this computer, and takes a project from a folder here. Write "
+                       f"`sia project onboard <your folder of {brief(repo, 80)}>`.")
+    if not branch:
+        branch = there.branch if there else "main"
+        if not there and (new := registry({"projects": {name: {"repo": repo, "check": argv}}})[0]):
+            with contextlib.suppress(ConfigError, OSError):  # when it cannot be asked, _branch_hint says so
+                branch = project_tree.default_branch(k, new[name])
     try:
         with k.config.rewrite() as raw:
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
@@ -249,8 +400,11 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
     except config.Unchanged as e:
         return False, f"Not registered: {e}."
     k.record.event("project_registered", None, project=name, repo=repo, branch=branch, check=argv)
-    hint = _branch_hint(k, project_tree.Project(name, repo, branch, tuple(argv)))
-    return True, (f"Registered project {name}: branch {branch} of {repo}, check command `{shlex.join(argv)}`. "
+    now = project_tree.Project(name, repo, branch, tuple(argv))
+    if there is None or there.check != now.check:
+        tests_found(k, now, None)
+    hint = _branch_hint(k, now)
+    return True, (f"Registered project {name}: branch {branch} of {repo}, check command `{now.check_text}`. "
                   f"Label an Order {LABEL_PREFIX}{name}, and once approved it goes to this project." + hint)
 
 
@@ -279,7 +433,7 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     (ADR-0027)."""
     reg, problem = registry(k.config.raw())
     if problem or name not in reg:
-        return False, f"Nothing changed: {problem or f'project {name} is not registered (run `sia project add` first)'}."
+        return False, f"Nothing changed: {problem or f'project {name} is not registered (run `sia project onboard` first)'}."
     p = reg[name]
     if queue == "own" and (why := own_queue_problem(k, p)):
         return False, f"Nothing changed: {why}"
@@ -389,6 +543,30 @@ def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
                   f"SIA knows no folder of yours for {name}. To name one: `sia project folder {name} <your folder>`.")
 
 
+def remove(k, name: str) -> tuple[bool, str]:
+    """The decision maker's `sia project remove <name>`: SIA works on this project no more. Only its registration goes, and
+    the seats it had alone go back. So connecting its folder or repository again goes on from SIA's copy."""
+    reg, problem = registry(k.config.raw())
+    if not problem and name not in reg:
+        return False, f"SIA has no project named {brief(name, 40)}." + (f" It has {', '.join(sorted(reg))}." if reg else "")
+    if not problem and (left := _unfinished(k, name)):
+        return False, (f"Nothing changed: SIA is not finished with {name}: {', '.join(left)}. Wait for it, or take each Order back "
+                       "with `sia order drop <Order>`, then write this again.")
+    try:
+        with k.config.rewrite() as raw:
+            _registered_in(raw, name)
+            del raw["projects"][name]
+            slots = (raw.get("agent") or {}).get("slots")
+            for slot in slots if isinstance(slots, list) else ():
+                if isinstance(slot, dict) and slot.get("agency") == name:
+                    del slot["agency"]
+    except config.Unchanged as e:
+        return False, f"Nothing changed: {e}."
+    k.record.event("project_removed", None, project=name)
+    return True, (f"SIA works on {name} no more. Nothing was deleted: SIA's copy of it, its Orders and what its Runs made stay. Connecting "
+                  "it again goes on from there, and asks for its test command. A goal or a Line of its own you then give it anew.")
+
+
 def own_queue_problem(k, p: project_tree.Project) -> str:
     """Why p's Orders can't be filed in p's own repo now (ADR-0027); "" when they can."""
     try:
@@ -413,19 +591,36 @@ def _registered_in(raw: dict, name: str) -> None:
     """Inside `k.config.rewrite()`: the registry as it is now must be sound and hold `name`, else config.Unchanged."""
     reg, problem = registry(raw)
     if problem or name not in reg:
-        raise config.Unchanged(problem or f"project {name} is not registered (run `sia project add` first)")
+        raise config.Unchanged(problem or f"project {name} is not registered (run `sia project onboard` first)")
+
+
+def _unfinished(k, name: str) -> list[str]:
+    """This project's Runs that have not ended, and its approved Orders still open, in SIA's repo and in its own."""
+    doing = _doing(k, name)
+    return [*map(_run_said, doing),
+            *(x for desk in (desks.sia(k), *(d for d in desks.own_queues(k) if d.name == name)) for x in _to_do(desk, name, doing))]
 
 
 def _still_in_sia(k, name: str) -> list[str]:
-    """This project's unfinished work in SIA's repo: Runs that have not ended, approved Orders still open (also those
-    whose state cannot be read)."""
-    desk = desks.sia(k)
-    doing = [a for a in k.runs.all() if a.get("kind") == KIND and a["project"]["name"] == name
-             and not a.get("order") and runs.unfinished(a)]
-    busy = desks.on(desk, doing)
-    out = [f"Run {a['number']} ({desks.show(a)})" for a in doing]
+    """The same, of what is in SIA's repo."""
+    doing = [a for a in _doing(k, name) if not a.get("order")]
+    return [*map(_run_said, doing), *_to_do(desks.sia(k), name, doing)]
+
+
+def _doing(k, name: str) -> list[dict]:
+    return [a for a in k.runs.all() if a.get("kind") == KIND and a["project"]["name"] == name and runs.unfinished(a)]
+
+
+def _run_said(a: dict) -> str:
+    return f"Run {a['number']} ({desks.show(a)})"
+
+
+def _to_do(desk: desks.Desk, name: str, doing: list[dict]) -> list[str]:
+    """This project's approved Orders on this desk that none of these Runs works on and that are open, or whose state cannot
+    be read."""
+    busy, out = desks.on(desk, doing), []
     for n, rec in sorted((int(x), r) for x, r in desk.items.load().items()):
-        if n in busy or not rec.get("approved") or (rec.get("lock") or {}).get("project") != name:
+        if n in busy or not rec.get("approved") or (desk.is_sia and (rec.get("lock") or {}).get("project") != name):
             continue
         try:
             issue = desk.gh.get_issue(n)
@@ -443,7 +638,7 @@ def _branch_hint(k, p: project_tree.Project) -> str:
         refs = project_tree.project_refs(k, p, project_tree.channel(k, p))
     except (ConfigError, OSError) as e:
         return f"\nHint: could not reach the project repo, so the branch was not checked ({brief(str(e), 200)})."
-    problem = project_tree.missing_branch(p, refs)
+    problem = project_tree.missing_branch(p.branch, refs)
     if problem:
         return f"\nHint: {problem}. Then nothing starts; if the branch name is wrong, register again with --branch."
     return "" if refs else "\nHint: the project repo is empty now. The Kernel creates this branch when the first Order is done."
@@ -455,7 +650,8 @@ def list_text(k) -> str:
     if problem:
         return f"projects in the Kernel config is written wrong: {problem}. No project Order is dispatched."
     if not reg:
-        return "No outside project is registered yet (`sia project add <name> <owner/repo> --check \"<command>\"`)."
+        return ("No outside project is registered yet. `sia project onboard <your folder or owner/repo> --check \"<command>\"` "
+                "connects one.")
     return "Registered outside projects:\n" + "\n".join(
         f"- {p.name}: branch {p.branch} of {p.repo}, check command `{p.check_text}`, Order label {LABEL_PREFIX}{p.name}; goal: "
         + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
@@ -503,8 +699,8 @@ def status_line(k) -> str:
             "Outside projects: " + (", ".join(f"{p.name} ({p.repo})" for p in reg.values()) or "none registered") + ".")
     if blocked:
         line += (" Approved Orders that point to unregistered projects are not dispatched: " + ", ".join(blocked)
-                 + " (dispatched by themselves after `sia project add`).")
+                 + " (dispatched by themselves after `sia project onboard`).")
     if lost:
         line += (" Approved, but that project's queue is no longer in that repo, so not dispatched: " + ", ".join(lost)
-                 + " (dispatched by themselves after `sia project add` or `sia project queue <name> own` points them back).")
+                 + " (dispatched by themselves after `sia project onboard` or `sia project queue <name> own` points them back).")
     return "\n".join([line, *down])

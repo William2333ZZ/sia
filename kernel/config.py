@@ -201,13 +201,15 @@ class Config:
         """Change the Kernel config: the block gets it fresh under its lock and changes it in place; it is written
         back whole when the block ends and left untouched when the block raises. A config that does not read as a
         JSON object is never overwritten (Unchanged)."""
-        def load() -> dict:
-            try:
-                raw = json.loads(self.real.read_text())
-            except (OSError, ValueError) as e:
-                raise Unchanged(f"The Kernel config cannot be read ({brief(str(e), 200)})") from None
-            if not isinstance(raw, dict):
-                raise Unchanged("The Kernel config is not a JSON object")
-            return raw
-        with filelock.rewriting(self.real, load, indent=2) as raw:
+        with filelock.rewriting(self.real, self.whole, indent=2) as raw:
             yield raw
+
+    def whole(self) -> dict:
+        """What the person's file says now; Unchanged, with the reason, when it does not read as a JSON object."""
+        try:
+            raw = json.loads(self.real.read_text())
+        except (OSError, ValueError) as e:
+            raise Unchanged(f"The Kernel config cannot be read ({brief(str(e), 200)})") from None
+        if not isinstance(raw, dict):
+            raise Unchanged("The Kernel config is not a JSON object")
+        return raw

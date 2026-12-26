@@ -85,21 +85,51 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   disk space, then has that program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
 - Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
   `/usr/bin/python3` that ships with macOS is too old.
+- `sia project onboard` takes your folder in a home that keeps its own Orders, as this one does. In a home whose Orders
+  are on GitHub it takes `<owner>/<repo>`, or the repository's address, and works on that repository's default branch
+  unless you give `--branch`. The folder has to be a git repository with a commit; for one without, it prints the line
+  that makes the first commit. The AI reads every file in that commit, so first name in a `.gitignore` what it should
+  not read, such as `.env`.
+- `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy, with the
+  newest commits. It takes these from GitHub, or from your folder as `sia project onboard` does. It uses none of your
+  plan and says whether the command passed, with the last lines that it printed. Read them once: a test program that
+  finds no tests can pass too. Until the command has passed once, in a try or on the work of a Run, `sia status` says
+  so. With `--json` it prints one object for a program, `{"passed": true, "says": "Its last lines:\n…", "notes": []}`.
+  `passed` is `null` when nobody knows, for example when the command took longer than a Run gives it. `notes` says what
+  it took from your folder first, or why it took nothing. It exits with 0 when the command passed, with 1 when it did
+  not or nobody knows, and with 2 for a project that is not registered.
+- `sia project remove my-app` takes a project off SIA again. It deletes nothing: SIA's copy, the Orders and what the
+  Runs made stay, and connecting the project again goes on from there. You then give its test command anew, and a goal
+  or a Line of its own if it had one. It refuses while an Order of the project is approved or at work.
+- `sia project onboard … --json` prints one object for a program in place of the report, with `--dry-run` and without:
+  `{"name": "my-app", "repo": "local/my-app", "connected": false, "steps": [{"text": "…", "change": true, "undo": "…",
+  "note": false}], "needs": "", "says": "", "command": ""}`. `steps` are what it would do or did. When there are none, `says`
+  is why not, and `needs` is what a person can give to go on: `check`, `name`, `same` for `--same`, `public` for `--public`,
+  or `commit`, a first commit in the folder, which the line in `command` makes. It asks nothing at a terminal. It exits with
+  0 when there is a plan or the project is connected, with 2 when something is missing or it cannot be done, and with 1
+  when connecting failed part-way.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
-  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD, with the
-  history that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that
-  lacks files of older commits it takes the last commit alone. That copy does not follow your folder.
-  When the two differ, `sia start <your folder>` and `sia project onboard` say so and print the `git` commands that
-  bring them together. A second folder with the same name whose history parted from the copy can be the same project or
-  another one: `sia start` asks, and `sia project onboard` refuses and says how to go on in both cases.
+  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`. SIA works on the branch that your folder is
+  on when you connect it, or on the one that you name with `--branch`, and starts from its last commit, with the history
+  that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that lacks
+  files of older commits it takes the last commit alone. That copy does not follow your folder by itself. `sia project
+  onboard <your folder>`, `sia project try my-app` and `sia start <your folder>` take what is new on that branch into
+  it, and nothing from another branch. As long as SIA added no work to the copy, that holds for a commit that you
+  changed afterwards too (`git commit --amend`, `git rebase`). When the copy has work that your folder lacks, they print
+  the `git` commands that bring the two together. A second folder with the same name whose history parted from the copy
+  can be the same project or another one: `sia start` asks, and `sia project onboard` refuses and says how to go on in
+  both cases.
 - SIA's page also lists the git worktrees that you made yourself, once SIA knows your own folder of the project. That is the
   folder you connect. For a repository on GitHub, add `--folder ~/code/my-app` to `sia project onboard`, or say it at any
   time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.
 - A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
   `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
-- The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
-  files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
-  happens only when it exits 0.
+- Write the check command as in a terminal, such as `cd web && npm test`. The merge happens only when it exits with 0.
+  SIA refuses a program that the sandbox does not have, a command such as `cd web` alone that tests nothing, and one
+  with `;`, `|` or `&`, where a test that fails would not count. It cannot see everything: when the command passes and
+  prints nothing, look once whether it runs your tests. The command sees only the files that git holds: no
+  `node_modules`, no virtual environment, no program from your home folder. On macOS it can install what it needs first,
+  as `npm ci && npm test` does. On Linux the sandbox has no network.
 
 ## Commands
 
@@ -109,7 +139,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
-| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now and which projects SIA takes no Orders for, for a program |
+| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; for a program: what goes on at the stations now, which projects SIA takes no Orders for, and whose tests have not passed yet |
 | `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
@@ -121,7 +151,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
 | `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
-| `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder` | Register and configure projects |
+| `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder`, `remove` | Register and configure projects, or take one off again |
+| `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |

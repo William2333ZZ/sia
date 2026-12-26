@@ -12,11 +12,14 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
-from kernel import claude_login, onboard, project_tree, publish, start
+from kernel import claude_login, doctor, launcher, limits, onboard, project_tree, projects, publish, start
 from kernel.supervisor import Kernel
 from tests import at_terminal
 from tests.linux_pretend import pretend_linux
@@ -41,8 +44,16 @@ class Case(LineCase):
         self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
         return r.stdout
 
+    def data(self, *args: str, expect: int = 0) -> dict:
+        """What it says to a program."""
+        return json.loads(self.onboard(*args, "--json", expect=expect))
+
     def raw(self) -> dict:
         return json.loads((self.home.kernel / "config.json").read_text())
+
+    def to_pass(self) -> list[dict]:
+        """What a program hears of the projects whose tests have not passed yet."""
+        return json.loads(self.home.sia("status", "--json").stdout)["tests_to_pass"]
 
     def labels(self) -> list:
         return self.home.gh._load().get("labels", [])
@@ -152,6 +163,7 @@ class Onboarding(Case):
         self.seed({"README.md": "front end\n"})
         out = self.onboard(*FRONT)
         self.assertIn("Done: ", out)
+        self.assertIn("`sia project try front` runs it once", out)
         self.assertIn("The first Order", out)
         self.assertIn("project:front", out)
         self.assertEqual(self.raw()["projects"]["front"],
@@ -172,12 +184,17 @@ class Onboarding(Case):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"})
         self.home.gh.fail_next("create_label", 1)
-        self.assertIn("Run the same command again", self.onboard(*FRONT, expect=1))
+        self.assertIn("not done twice when you connect it again", self.onboard(*FRONT, expect=1))
         self.assertIn("front", self.raw()["projects"], "what was done stays done")
         self.assertEqual(self.labels(), [])
         self.assertIn("Done: SIA's repo has the label project:front", self.onboard(*FRONT))
         self.assertEqual(self.labels(), ["project:front"])
         self.assertEqual([e["finished"] for e in self.home.events() if e["event"] == "project_onboarded"], [False, True])
+        self.home.gh.fail_next("create_label", 1)
+        said = self.data("someone/other", "--check", CHECK, expect=1)
+        self.assertRegex(said["says"], r"^Not fully connected: .+ not done twice when you connect it again\.$")
+        self.assertEqual((said["name"], said["connected"], said["needs"]), ("other", False, ""))
+        self.assertTrue([s for s in said["steps"] if s["change"] and s["text"].startswith("SIA's repo has the label project:other")], said)
 
     def test_looking_makes_nothing_in_the_kernel(self):
         """A dry run or a refusal leaves the Kernel's store as it was: not even an empty repo folder for the project."""
@@ -289,6 +306,10 @@ class Onboarding(Case):
                              "on issues there, the Orders that SIA writes or changes, its questions, your answers and its reasons"):
                     self.assertIn(read, said, "what everyone could read")
             self.assertIn("run the same command with --public", self.asked(expect=2, more=("--dry-run",)), "a look only asks nothing")
+            said = json.loads(self.asked(expect=2, more=("--json",)))
+            self.assertEqual((said["needs"], said["steps"]), ("public", []), "nor does a program's question")
+            self.assertRegex(said["says"], r"^someone/sia-front is a public repo, so everyone could read .+\.$")
+            self.assertNotIn("--", said["says"])
         with self.subTest("no, and Ctrl-C"):
             self.assertIn("you do not want everyone to read what SIA writes there", self.asked("n", expect=2))
             self.assertIn("run the same command with --public", self.asked("\x03", expect=2))
@@ -337,10 +358,54 @@ class Onboarding(Case):
         self.assertEqual(code, 0, said)
         self.assertIn("Note: SIA starts no Run while its agents can read this computer's keychain", said)
 
+    def test_a_check_command_that_cannot_run_is_refused_with_the_reason(self):
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        new, before = FRONT[:3], self.snapshot()
+        self.assertIn("SIA tests each change with one command of yours", self.onboard(*new, expect=2))
+        for typed, said in (("npm test; true", "With ;, a test that fails would not count"), ("sh -c 'exit 1", "No closing quotation"),
+                            ("nosuchprogram", "finds no program nosuchprogram"), ("# npm test", "SIA needs a command"), ("CI=1", "SIA needs a command"),
+                            ("env CI=1", "SIA needs a command"), ("CI=1 cd web", "cd by itself tests nothing"), ("(cd web)", "cd by itself tests nothing"),
+                            ("cd web && cd ..", "cd by itself tests nothing"), ("CI=1 env python3", "python3 by itself tests nothing")):
+            with self.subTest(typed):
+                self.assertIn(said, self.onboard(*new, "--check", typed, expect=2))
+        self.assertEqual(self.snapshot(), before)
+        self.onboard(*new, "--check", "./only-in-the-repository.sh")
+        for typed, said in (("npm test | tee log", "With |, a test"), ("", "")):
+            raw = self.raw()
+            raw["projects"]["front"]["check"] = ["nosuchprogram", "&&", "x"]
+            (self.home.kernel / "config.json").write_text(json.dumps(raw))
+            with self.subTest("one that is registered already stays, unless this run gives another", typed=typed):
+                self.assertIn(said or "Nothing changed", self.onboard(FRONT[0], *(["--check", typed] if typed else []), expect=2 if typed else 0))
+                self.assertEqual(self.raw(), raw)
+
+    def test_a_new_project_takes_the_default_branch_of_its_repository(self):
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"}, branch="trunk")
+        git(self.remote(), "symbolic-ref", "HEAD", "refs/heads/trunk")
+        self.assertIn("SIA works on branch trunk of someone/sia-front, and tests each change with `", self.onboard(*FRONT, "--dry-run"))
+        self.assertIn("branch dev does not exist; the repo has trunk", self.onboard(*FRONT, "--branch", "dev", expect=2))
+        self.onboard(*FRONT)
+        git(self.remote(), "branch", "next", "trunk")
+        git(self.remote(), "symbolic-ref", "HEAD", "refs/heads/next")
+        self.assertIn("Nothing changed", self.onboard(*FRONT), "a registered one keeps its own")
+        self.onboard("someone/empty", "--check", CHECK)
+        self.assertEqual({n: p["branch"] for n, p in self.raw()["projects"].items()}, {"front": "trunk", "empty": "main"})
+
+    def test_an_address_on_github_names_the_repository_too(self):
+        self.home.setup({}, parallel=2)
+        self.onboard("https://github.com/someone/shop.git", "--check", CHECK)
+        before = self.snapshot()
+        self.assertEqual(self.raw()["projects"]["shop"]["repo"], "someone/shop")
+        for typed in ("https://github.com/someone/shop", "https://github.com/someone/shop/", "someone/shop.git", "git@github.com:someone/shop.git"):
+            self.assertIn("Nothing changed: shop is connected already", self.onboard(typed))
+        self.assertIn("write owner/repo, or its address", self.onboard("https://example.com/someone/shop", expect=2))
+        self.assertEqual(self.snapshot(), before)
+
     def test_a_missing_branch_or_check_is_refused(self):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"}, branch="master")
-        self.assertIn("master", self.onboard(*FRONT, expect=2))
+        self.assertIn("master", self.onboard(*FRONT, "--branch", "main", expect=2))
         self.assertIn("--check", self.onboard("someone/sia-front", "--name", "front", "--branch", "master", expect=2))
         self.assertNotIn("projects", self.raw())
 
@@ -381,6 +446,32 @@ class Onboarding(Case):
         self.onboard(*FRONT, "--seats", "0")
         self.assertEqual([s.get("agency") for s in self.raw()["agent"]["slots"]], [None, None, None])
 
+    def test_a_project_is_taken_off_again_and_connected_again(self):
+        self.home.setup({}, parallel=3)
+        self.seed({"README.md": "front end\n"})
+        self.slots(FAKE, FAKE, FAKE)
+        before = self.raw()
+        self.assertIn("Undo: `sia project remove front`", self.onboard(*FRONT, "--seats", "1"))
+        connected = self.raw()
+        r = self.home.sia("project", "remove", "front")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SIA works on front no more. Nothing was deleted", r.stdout)
+        self.assertIn("asks for its test command. A goal or a Line of its own you then give it anew", r.stdout)
+        self.assertEqual(self.raw(), {**before, "projects": {}})
+        self.assertNotIn("front", self.home.sia("project", "list").stdout)
+        self.onboard(*FRONT, "--seats", "1")
+        self.assertEqual(self.raw(), connected)
+
+    def test_only_a_connected_project_is_taken_off(self):
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        self.onboard(*FRONT)
+        before = self.snapshot()
+        for words, said in (("remove",), "write `sia project remove <name>`"), (("remove", "shop"), "SIA has no project named shop. It has front."):
+            r = self.home.sia("project", *words)
+            self.assertEqual((r.returncode, self.snapshot()), (2, before), r.stdout + r.stderr)
+            self.assertIn(said, r.stdout)
+
     def test_a_line_by_directory_is_installed_and_by_name_is_pinned(self):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"})
@@ -418,11 +509,12 @@ class YourOwnFolder(Case):
 
     def test_connecting_a_repository_takes_it_in_the_same_step(self):
         before = self.snapshot()
-        self.assertIn(f"Will do: SIA knows {self.mine} as your own folder", self.onboard(*FRONT, "--folder", str(self.mine), "--dry-run"))
+        self.assertIn(f"Will do: SIA remembers {self.mine} as your own folder", self.onboard(*FRONT, "--folder", str(self.mine), "--dry-run"))
         self.assertIn("has no remote", self.onboard(*FRONT, "--folder", str(self.workdir(self.home.path / "other", {"a": "a"})), expect=2))
         self.assertEqual(self.snapshot(), before)
         self.assertIn("Undo: `sia project folder front`", self.onboard(*FRONT, "--folder", str(self.mine)))
         self.assertEqual(self.kept(), str(self.mine))
+        self.assertEqual(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"], [], "a try looks on GitHub, not there")
         before = self.snapshot()
         for again in ((), ("--folder", str(self.mine))):
             self.assertIn("Nothing changed", self.onboard(*FRONT, *again))
@@ -488,11 +580,41 @@ class YourOwnFolder(Case):
         shutil.copytree(self.mine, self.home.path / "code/work/front")  # a folder of that name that is in no home
         self.folder("front", str(self.home.path / "code/work/front"))
 
+    def test_what_is_typed_is_used_or_refused(self):
+        """A word or an option that a command would pass over: SIA would work by something else than what the person wrote."""
+        before = self.snapshot()
+        said = self.onboard("someone/sia-front", "--check", "python3", "test.py", expect=2)
+        self.assertIn('Put the whole command in quotes, such as --check "python3 test.py".', said)
+        said = self.onboard("someone/sia-front", "--check", "python3", "-m", "unittest", "-v", "--name", "front", expect=2)
+        self.assertIn('-m unittest -v stands apart from the test command. Put the whole command in quotes, such as --check "python3 -m unittest -v".', said)
+        self.assertEqual(self.snapshot(), before)
+        self.onboard(*FRONT)
+        before = self.snapshot()
+        for typed, said in ((("add", "front", "someone/sia-front", "--check", "npm", "run", "test"),
+                             'run test stands apart from the test command. Put the whole command in quotes, such as --check "npm run test".'),
+                            (("try", "front", "--check", "true"), "--check goes with `sia project onboard` or `sia project add`."),
+                            (("remove", "front", "back"), "`sia project remove` does nothing with back."),
+                            (("list", "--json"), "--json goes with `sia project onboard` or `sia project try`."),
+                            (("add", "front", "someone/sia-front", "--check", CHECK, "--name", "other"), "--name goes with `sia project onboard`."),
+                            (("public", "front", "--public"), "write `sia project public <name> yes`."),
+                            (("goal", "front", "--dry-run"), "--dry-run goes with `sia project onboard`.")):
+            with self.subTest(typed):
+                r = self.home.sia("project", *typed)
+                self.assertEqual((r.returncode, self.snapshot()), (2, before), r.stdout + r.stderr)
+                self.assertRegex(r.stdout, "^Not changed: ")
+                self.assertIn(said, r.stdout)
+
     def test_registering_it_again_keeps_the_folder_only_for_the_same_repository(self):
         self.onboard(*FRONT, "--folder", str(self.mine))
-        for repo, kept in (("someone/sia-front", str(self.mine)), ("Someone/Sia-Front", str(self.mine)), ("someone/another", None)):
+        for repo, code in (("someone/sia-front", 0), ("Someone/Sia-Front", 0), ("someone/another", 2)):
             r = self.home.sia("project", "add", "front", repo, "--check", CHECK)
-            self.assertEqual((r.returncode, self.kept()), (0, kept), r.stdout)
+            self.assertEqual((r.returncode, self.kept()), (code, str(self.mine)), r.stdout)
+        self.assertIn("front is the project Someone/Sia-Front already", r.stdout)
+        raw = self.raw()
+        raw["projects"]["front"]["branch"] = 7  # one that nobody can read is written anew
+        (self.home.kernel / "config.json").write_text(json.dumps(raw))
+        self.assertEqual(self.home.sia("project", "add", "front", "someone/another", "--check", CHECK).returncode, 0)
+        self.assertIsNone(self.kept())
 
     def test_git_only_reads_there(self):
         self.onboard(*FRONT)
@@ -523,6 +645,179 @@ class YourOwnFolder(Case):
         self.file_for("front")
         self.serve()
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
+
+
+QUIET = "It printed nothing."
+SILENT = f"{QUIET} If your tests print something when you run them, this command does not run them."
+
+
+class Trying(Case):
+    """`sia project try`: the test command once, as a Run runs it, for no Run and with nothing left behind."""
+
+    def setUp(self):
+        super().setUp()
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+
+    def began(self, *more: str) -> subprocess.Popen:
+        p = subprocess.Popen([*SIA, "--home", str(self.home.path), "project", "try", "front", "--json", *more], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.kill)
+        return p
+
+    def tried(self, p: subprocess.Popen) -> tuple[int, bool | None, str]:
+        out = p.communicate(timeout=60)[0]
+        self.assertEqual(len(out.splitlines()), 1, out)
+        said = json.loads(out)
+        self.assertEqual((list(said), said["notes"]), (["passed", "says", "notes"], []))
+        self.assertEqual(list((self.home.path / "run").glob("*")), [], "it left something behind")
+        return p.returncode, said["passed"], said["says"]
+
+    def test_a_repository_on_github_is_fetched_and_its_command_judged_by_its_exit_code(self):
+        self.register(check="sh -c 'cat app.txt; test -f app.txt'")
+        code, passed, says = self.tried(self.began())
+        self.assertEqual((code, passed), (1, False))
+        self.assertRegex(says, r"^It did not pass: exit code 1\. Its last lines:\n.*app\.txt")
+        said = self.home.sia("project", "try", "front").stdout
+        self.assertIn("Push a repair to someone/sia-front and write this again, or give another command", said)
+        fix = re.search("`sia (project onboard .+)`", said)[1].replace("<command>", CHECK)
+        self.onboard(*shlex.split(fix)[2:])
+        before = self.snapshot()
+        self.seed_more("app.txt")
+        self.assertEqual(self.tried(self.began()), (0, True, SILENT), "what is there now, not at the first look")
+        self.assertEqual((self.snapshot(), self.home.attempts()), (before, []))
+        r = self.home.sia("project", "try", "front")
+        self.assertEqual((r.returncode, r.stdout.splitlines()[1:]), (0, [f"It passed. {SILENT}"]), r.stdout + r.stderr)
+        self.assertIn("SIA tries `test -f app.txt` once", r.stdout)
+
+    def seed_more(self, name: str) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            git(Path(d), "clone", "-q", "-b", "main", str(self.remote()), "work")
+            work = self.workdir(Path(d) / "work", {name: "home page\n"})
+            git(work, "push", "-q", str(self.remote()), "HEAD:main")
+
+    def test_the_command_may_use_the_tools_of_the_projects_line(self):
+        self.install(self.package({"tools/check.sh": "test -f README.md"}, name="pages"))
+        self.register(check="sh ../line/tools/check.sh")
+        self.assertEqual(self.tried(self.began())[:2], (1, False), "it goes through no Line yet")
+        self.home.sia("project", "line", "front", "pages")
+        self.assertEqual(self.tried(self.began()), (0, True, SILENT))
+
+    def test_the_command_gets_no_login_of_the_persons(self):
+        """A project's Run starts only where agents cannot read the keychain; a try has no Run that could be refused."""
+        self.register(check="sh -c 'test -z \"$GH_CONFIG_DIR\"'")
+        k = Kernel(self.home.path)
+        with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True):
+            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"]), (True, SILENT))
+
+    def test_what_nobody_knows_is_not_called_a_failure(self):
+        self.register(check="sleep 77")
+        self.config(checks_timeout_seconds=0.5)
+        self.assertEqual(self.tried(self.began()), (1, None, "It was not done after 0.5 seconds, and a Run gives it no more."))
+        git(self.remote(), "update-ref", "-d", "refs/heads/main")
+        self.assertEqual(self.tried(self.began()), (1, None, "Nobody knows yet whether it passes: front has no commit yet, so there "
+                                                             "is nothing to test."))
+        self.project_gh()._write({**self.project_gh()._load(), "fail": {"git_remote": -1}})
+        code, passed, says = self.tried(self.began())
+        self.assertEqual((code, passed), (1, None))
+        self.assertIn("Nobody knows yet whether it passes: ", says)
+
+    def test_a_command_does_what_it_does_in_a_terminal(self):
+        for typed, says in (("cd /usr && WORD=1 sh -c 'test $WORD = 1' && pwd | cat", None), ("cd /usr && WORD=1 sh -c 'test $WORD = 1' && pwd", "/usr"),
+                            ("echo one && false && echo two", "exit code 1. Its last lines:\none"),
+                            ('echo "$PWD" | cat', None), ('echo "at $PWD \\$5"', re.compile("at /.+ \\$5$")), ("echo READ[LM]E.md # all", "README.md"),
+                            ("echo READ[LM]E.md a#b", "README.md a#b"), ("! grep back README.md", SILENT),
+                            ("true && nosuchprogram", "exit code 127. With 127, a shell says that it found no program of that name")):
+            with self.subTest(typed):
+                r = self.home.sia("project", "onboard", *FRONT[:-1], typed)
+                self.assertEqual(r.returncode, 0 if says else 2, r.stdout)
+                if says:
+                    self.assertRegex(self.tried(self.began())[2], says if isinstance(says, re.Pattern) else re.escape(says))
+
+    def test_the_last_lines_are_what_a_terminal_shows_also_when_it_passed(self):
+        """A test program that finds no test passes, and only its words say so."""
+        self.register(check=r"printf 'one\n\033[32mtwo\033[0m\n\n-----\n10%%\r100%%\n3\n4\n5\n6\n7\n  tests 0\a\n'")
+        self.assertEqual(self.tried(self.began()), (0, True, "Its last lines:\ntwo\n100%\n3\n4\n5\n6\n7\n  tests 0"))
+
+    def test_a_command_from_before_sia_refused_it_does_not_pass(self):
+        self.register(check="true")
+        raw = self.raw()
+        raw["projects"]["front"]["check"] = ["cd", "web"]
+        self.config(projects=raw["projects"])
+        self.assertEqual(self.tried(self.began()), (1, False, "cd by itself tests nothing. Write after it what tests the project, such as "
+                                                              "cd web && npm test."))
+        self.config(projects={"front": {**raw["projects"]["front"], "check": ["./run.sh"]}})
+        self.assertEqual(self.tried(self.began()), (1, False, "The project has no script ./run.sh."))
+
+    def test_settings_that_nobody_can_read_are_said(self):
+        self.onboard(*FRONT)
+        for text, why in (("{", "The Kernel config cannot be read ("), ("[]", "The Kernel config is not a JSON object")):
+            with self.subTest(text):
+                (self.home.kernel / "config.json").write_text(text)
+                self.assertIn(why, self.onboard(*FRONT, expect=2))
+                code, passed, says = self.tried(self.began())
+                self.assertEqual((code, passed), (2, None))
+                self.assertIn(why, says)
+
+    def held_up(self) -> str:
+        """What `sia status` says is in the way, without its line breaks."""
+        return re.sub(r"\n {10,}", " ", self.home.sia("status").stdout.partition("Held up")[2])
+
+    def test_sia_remembers_whether_the_tests_passed(self):
+        self.onboard(*FRONT)
+        self.assertEqual([(x["name"], x["passed"], x["says"]) for x in self.to_pass()], [("front", None, "")])
+        self.assertIn("sia project try front  SIA has not tried the tests of front yet. It merges nothing for it until they pass", self.held_up())
+        self.tried(self.began())
+        seen, = self.to_pass()
+        self.assertEqual((seen["passed"], seen["says"]), (False, f"It did not pass: exit code 1. {QUIET}"))
+        self.assertRegex(self.held_up(), r"The tests of front did not pass .+, so SIA merges nothing for it\. This tries them again")
+        self.onboard(*FRONT[:-1], "test -f README.md")
+        self.assertEqual([x["says"] for x in self.to_pass()], [""], "nobody has tried the new command yet")
+        self.assertEqual(self.tried(self.began())[:2], (0, True))
+        self.assertEqual(self.to_pass(), [])
+        self.assertNotIn("the tests of front", self.held_up())
+        self.home.sia("project", "add", "front", FRONT[0], "--check", "sleep 77")
+        self.config(checks_timeout_seconds=0.5)
+        self.tried(self.began())
+        self.assertIn("Nobody knows whether the tests of front pass. It was not done after 0.5 seconds", self.held_up())
+        self.home.sia("project", "remove", "front")
+        self.assertEqual(self.to_pass(), [])
+
+    def test_a_check_that_passes_on_the_work_of_a_run_counts_too(self):
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=2)
+        self.onboard(*FRONT)
+        self.file_for("front")
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
+        self.assertEqual(self.to_pass(), [])
+
+    def test_a_project_that_is_not_registered_is_an_object_too(self):
+        self.assertEqual(self.tried(self.began()), (2, None, "SIA has no project named front."))
+
+    def test_the_page_ends_it_with_sigterm_and_nothing_of_it_goes_on(self):
+        sleep = f"sleep 77.{os.getpid()}"  # no other program has this line, and it ends by itself if this test fails
+        self.register(check=f"sh -c 'echo > began; {sleep}'")
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(sig):
+                p = self.began()
+                until(lambda: list((self.home.path / "run").rglob("began")))
+                p.send_signal(sig)
+                self.assertEqual(self.tried(p), (1, None, "It was stopped, so nobody knows yet whether it passes."))
+                self.assertNotIn(sleep, subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout)
+
+    def test_two_at_the_same_moment_go_one_after_the_other(self):
+        self.register(check="sh -c 'sleep 0.5; test -f README.md'")
+        both = [self.began(), self.began()]
+        self.assertEqual([p.wait(60) for p in both], [0, 0])
+        self.assertEqual([self.tried(p) for p in both], [(0, True, SILENT)] * 2)
+
+
+def until(there, seconds: float = 30) -> None:
+    end = time.monotonic() + seconds
+    while not there():
+        if time.monotonic() > end:
+            raise TimeoutError(f"not there after {seconds} seconds")
+        time.sleep(0.02)
 
 
 class LocalQueue(Case):
@@ -596,6 +891,442 @@ class LocalQueue(Case):
         self.assertEqual(git(copy, "rev-parse", "main"), git(folder, "rev-parse", "HEAD"))
         self.assertIn("Nothing changed", self.onboard(str(folder)))
 
+    def takes_newer(self, folder: Path) -> str:
+        """SIA's copy goes to the commit that the folder is at, and nothing is written there. The command that undoes it."""
+        copy, before = self.home.kernel / "state/projects/front/local.git", self.on_disk(folder)
+        said = self.onboard(str(folder))
+        self.assertIn("Done: SIA takes the newer commits", said)
+        self.assertEqual((self.on_disk(folder), git(copy, "rev-parse", "main")), (before, git(folder, "rev-parse", "HEAD")))
+        self.assertIn("Nothing changed", self.onboard(str(folder)))
+        return re.search(r"Undo: `git (-C .+? update-ref .+?)`", said)[1]
+
+    def test_newer_commits_of_the_folder_are_taken_and_orders_start_from_them(self):
+        work, copy = self.local_home({1: impl_writes({"app.txt": "home page\n"})}), self.home.kernel / "state/projects/front/local.git"
+        self.onboard(str(work), "--check", CHECK)
+        self.assertEqual(self.home.sia("project", "try", "front").returncode, 1)
+        was = git(copy, "rev-parse", "main")
+        self.commit(work, "repair.txt")
+        plan = self.data(str(work), "--dry-run")
+        self.assertEqual((plan["connected"], [s["text"][:29] for s in plan["steps"] if s["change"]]), (True, ["SIA takes the newer commits o"]))
+        self.assertEqual(git(copy, "rev-parse", "main"), was)
+        git(self.home.path, *shlex.split(self.takes_newer(work)))
+        self.assertEqual(git(copy, "rev-parse", "main"), was, "as the undo says")
+        self.takes_newer(work)
+        self.assertIn("SIA has not tried the tests of front yet", self.home.sia("status").stdout, "those were of older commits")
+        self.first_order(copy)
+        self.assertEqual(git(copy, "show", "main:repair.txt"), "repair.txt")
+        self.assertIn("To bring the two together:", self.onboard(str(work)), "SIA's copy has work that the folder lacks")
+        git(work, "pull", "-q", str(copy), "main")
+        self.commit(work, "more.txt")
+        self.takes_newer(work)
+        self.folder("front")  # forgotten, or never kept by an older Kernel: it is still the one that SIA started from
+        self.commit(work, "even more.txt")
+        self.takes_newer(work)
+
+    def test_newer_commits_of_another_clone_are_taken_once_the_person_says_it_is_the_same_project(self):
+        """Two projects made one after the other from one template look alike."""
+        work, copy = self.local_home(), self.home.kernel / "state/projects/front/local.git"
+        self.onboard(str(work), "--check", CHECK)
+        other = self.home.path / "elsewhere/front"
+        git(self.home.path, "clone", "-q", str(work), str(other))
+        self.commit(other, "more.txt")
+        self.assertIn("To bring the two together:", self.onboard(str(other)))
+        self.assertEqual(git(copy, "rev-parse", "main"), git(work, "rev-parse", "HEAD"))
+        self.assertIn("Done: SIA takes the newer commits", self.onboard(str(other), "--same"))
+        self.assertEqual(git(copy, "rev-parse", "main"), git(other, "rev-parse", "HEAD"))
+        third = self.home.path / "moved/front"
+        git(self.home.path, "clone", "-q", str(other), str(third))
+        self.commit(third, "even more.txt")
+        self.assertIn("To bring the two together:", self.onboard(str(third)))
+        self.folder("front", str(third))  # their own folder of it now
+        self.takes_newer(third)
+
+    def test_a_project_taken_off_and_connected_again_goes_on_from_the_work_in_sias_copy(self):
+        work, copy = self.local_home({1: impl_writes({"app.txt": "home page\n"})}), self.home.kernel / "state/projects/front/local.git"
+        self.onboard(str(work), "--check", CHECK)
+        self.first_order(copy)
+        self.assertEqual(self.home.sia("project", "remove", "front").returncode, 0)
+        self.assertEqual(git(copy, "show", "main:app.txt"), "home page\n")
+        self.assertIn("To bring the two together:", self.onboard(str(work), "--check", CHECK))
+        self.assertEqual(git(copy, "show", "main:app.txt"), "home page\n")
+        git(work, "pull", "-q", str(copy), "main")
+        self.assertIn("Nothing changed", self.onboard(str(work)))
+
+    def test_sia_works_on_the_branch_of_the_folder_and_takes_nothing_from_another(self):
+        work, copy = self.local_home(), self.home.kernel / "state/projects/front/local.git"
+        git(work, "branch", "-m", "trunk")
+        self.assertIn(f"branch trunk, from the last commit of {work}", self.onboard(str(work), "--check", CHECK))
+        self.assertEqual(self.raw()["projects"]["front"]["branch"], "trunk")
+        was = git(copy, "rev-parse", "trunk")
+        git(work, "checkout", "-q", "-b", "idea")
+        self.commit(work, "idea.txt")
+        for mine, on in (("idea", "the branch idea"), ("--detach", "no branch")):
+            git(work, "checkout", "-q", mine)
+            with self.subTest(on):
+                said = self.onboard(str(work))
+                self.assertIn(f"- Note: {work} is on {on} now. SIA works on trunk, and takes only what your trunk has", said)
+                self.assertIn("Nothing changed", said)
+                self.assertEqual(git(copy, "rev-parse", "trunk"), was)
+        git(work, "branch", "-f", "trunk", "idea")  # what the person merged there is taken, wherever the folder is now
+        self.assertIn(f"Done: SIA takes the newer commits of the branch trunk of {work}", self.onboard(str(work)))
+        self.assertEqual(git(copy, "rev-parse", "trunk"), git(work, "rev-parse", "trunk"))
+
+    def test_another_branch_of_the_folder_is_named_and_has_to_be_there(self):
+        work, copy = self.local_home(), self.home.kernel / "state/projects/front/local.git"
+        git(work, "checkout", "-q", "-b", "dev")
+        self.commit(work, "dev.txt")
+        git(work, "checkout", "-q", "main")
+        self.assertIn(f"{work}: branch develop does not exist; the repo has dev, main", self.onboard(str(work), "--check", CHECK, "--branch", "develop", expect=2))
+        self.assertIn(f"branch dev, from the last commit of the branch dev of {work}", self.onboard(str(work), "--check", CHECK, "--branch", "dev"))
+        self.assertEqual(git(copy, "rev-parse", "dev"), git(work, "rev-parse", "dev"))
+        self.assertIn("branch main, from the last commit of", self.onboard(str(work), "--branch", "main"), "it changes to another one later too")
+        self.assertEqual((self.raw()["projects"]["front"]["branch"], git(copy, "rev-parse", "main")), ("main", git(work, "rev-parse", "main")))
+        other = self.workdir(self.home.path / "other", {"README.md": "other\n"})
+        git(other, "branch", "-m", "fix#3")
+        said = self.onboard(str(other), "--check", CHECK, expect=2)
+        self.assertIn("'fix#3' is not a usable branch name", said)
+        self.assertIn("Switch that folder to another branch, or name one of its branches with --branch", said)
+
+    def test_a_project_from_before_the_branches_had_one_name_goes_on_from_where_the_folder_is(self):
+        work, copy = self.local_home(), self.home.kernel / "state/projects/front/local.git"
+        self.onboard(str(work), "--check", CHECK)
+        git(work, "branch", "-m", "master")
+        self.commit(work, "more.txt")
+        self.takes_newer(work)
+        self.assertIn(f"branch main, at the last commit of {work} (", self.onboard(str(work)), "that folder has no branch main")
+        self.assertEqual(self.raw()["projects"]["front"]["branch"], "main")
+        self.assertEqual(git(copy, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/main\n")
+
+    def test_sias_copy_follows_the_folder_as_long_as_sia_added_nothing_to_it(self):
+        work, copy = self.local_home({1: impl_writes({"app.txt": "home page\n"})}), self.home.kernel / "state/projects/front/local.git"
+        self.onboard(str(work), "--check", CHECK)
+        was = git(copy, "rev-parse", "main").strip()
+        git(work, "commit", "-q", "--amend", "-m", "the first commit, said better")
+        said = self.onboard(str(work))
+        self.assertIn(f"Done: SIA's copy of the project goes to the last commit of {work}", said)
+        self.assertEqual(git(copy, "rev-parse", "main"), git(work, "rev-parse", "HEAD"))
+        self.assertEqual(git(copy, "rev-parse", f"refs/sia/taken/{was}").strip(), was, "that one stays")
+        git(self.home.path, *shlex.split(re.search(r"Undo: `git (-C .+? update-ref .+?)`", said)[1]))
+        self.assertEqual(git(copy, "rev-parse", "main").strip(), was)
+        git(copy, "update-ref", "-d", f"refs/sia/taken/{was}")  # an older Kernel took it and kept no note of that
+        self.assertIn("looks like another project", self.onboard(str(work), expect=2))
+        git(copy, "update-ref", f"refs/sia/taken/{was}", was)
+        self.onboard(str(work))
+        other = self.workdir(self.home.path / "elsewhere/front", {"OTHER.md": "another project\n"})
+        for how in ((), ("--same",)):
+            self.assertIn("another project", self.onboard(str(other), *how, expect=2), "only for the folder that it came from")
+        self.first_order(copy)
+        landed = git(copy, "rev-parse", "main")
+        git(work, "commit", "-q", "--amend", "-m", "once more")
+        self.assertIn("looks like another project", self.onboard(str(work), expect=2))
+        self.assertEqual(git(copy, "rev-parse", "main"), landed, "SIA's own work stays")
+
+    def test_the_undo_does_nothing_once_sias_copy_went_on(self):
+        work, copy = self.local_home({1: impl_writes({"app.txt": "home page\n"})}), self.home.kernel / "state/projects/front/local.git"
+        self.onboard(str(work), "--check", CHECK)
+        self.commit(work, "more.txt")
+        undo = self.takes_newer(work)
+        self.first_order(copy)
+        landed = git(copy, "rev-parse", "main")
+        with self.assertRaises(subprocess.CalledProcessError):
+            git(self.home.path, *shlex.split(undo))
+        self.assertEqual(git(copy, "rev-parse", "main"), landed)
+
+    def test_a_second_clone_that_is_behind_does_not_turn_sias_copy_back(self):
+        work, copy, behind = self.local_home(), self.home.kernel / "state/projects/front/local.git", self.home.path / "elsewhere/front"
+        git(self.home.path, "clone", "-q", str(work), str(behind))
+        self.onboard(str(work), "--check", CHECK)
+        self.commit(work, "more.txt")
+        self.takes_newer(work)
+        newest = git(copy, "rev-parse", "main")
+        self.assertIn("it was left as it is", self.onboard(str(behind)))
+        self.assertEqual(self.home.sia("project", "folder", "front", str(behind)).returncode, 0)
+        self.assertIn("it was left as it is", self.home.sia("project", "try", "front").stdout)
+        self.assertEqual(git(copy, "rev-parse", "main"), newest)
+
+    def test_the_commands_that_bring_the_two_together_begin_on_sias_branch(self):
+        work, copy = self.local_home({1: impl_writes({"app.txt": "home page\n"})}), self.home.kernel / "state/projects/front/local.git"
+        other = self.home.path / "elsewhere/front"
+        git(self.home.path, "clone", "-q", str(work), str(other))
+        self.onboard(str(work), "--check", CHECK)
+        self.first_order(copy)
+        for folder in (work, other):
+            git(folder, "checkout", "-q", "-b", "idea")
+        commands = re.findall(r"^    git (.+)$", self.onboard(str(work)), re.M)
+        for x in commands:
+            git(self.home.path, *shlex.split(x))
+        self.assertEqual((commands[0], git(work, "rev-parse", "HEAD")), (f"-C {work} switch main", git(copy, "rev-parse", "main")))
+        self.assertEqual(git(work, "log", "--format=%s", "-1", "idea"), "what it had\n", "the other branch is as it was")
+        git(other, "checkout", "-q", "main")
+        self.commit(other, "more.txt")
+        git(other, "checkout", "-q", "idea")
+        said = self.onboard(str(other), expect=2)
+        self.assertIn(f"with `git -C {other} switch main` and `git -C {other} pull ", said)
+
+    def test_a_try_takes_a_repair_from_the_folder_first(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        r = self.home.sia("project", "try", "front")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(f"Commit a repair in {work} and write this again, or give another command: `sia project onboard {work} --check ", r.stdout)
+        (work / "app.txt").write_text("home page\n")
+        self.assertEqual(self.home.sia("project", "try", "front").returncode, 1, "it is in no commit yet")
+        self.commit(work, "app.txt")
+        r = self.home.sia("project", "try", "front")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertRegex(r.stdout, r"^- Done: SIA takes the newer commits .+\nSIA tries ")
+        self.assertEqual(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"], [], "nothing is new")
+        (work / "up").symlink_to("../elsewhere")
+        self.commit(work, "more.txt")
+        r = self.home.sia("project", "try", "front")
+        self.assertEqual((r.returncode, self.to_pass()), (0, []), "SIA's copy is as it was")
+        self.assertIn(f"- Note: SIA took nothing from {work}: SIA cannot work on this project as it is: it has symbolic links", r.stdout)
+        work.rename(self.home.path / "moved")
+        said = json.loads(self.home.sia("project", "try", "front", "--json").stdout)
+        self.assertEqual((said["passed"], said["notes"]), (True, [f"SIA took nothing from {work}: that folder is not there any more. Say where it "
+                                                                  "is now: `sia project folder front <folder>`"]))
+        self.assertEqual(self.home.sia("project", "folder", "front", str(self.home.path / "moved")).returncode, 0)
+        self.assertIn("symbolic links", json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"][0])
+
+    def test_a_try_goes_on_when_the_newer_commits_cannot_be_taken(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        self.commit(work, "app.txt")
+        with mock.patch.object(project_tree, "seed_branch", side_effect=limits.ConfigError("the disk is full")):
+            code, said = doctor.try_command(Kernel(self.home.path), "front", True)
+        self.assertEqual((code, json.loads(said)["passed"]), (1, False), "what SIA has is tried")
+        self.assertRegex(json.loads(said)["notes"][0], f"^SIA took nothing from {re.escape(str(work))}: .+the disk is full")
+        self.assertEqual([x["notes"] for x in self.to_pass()], [json.loads(said)["notes"]], "the page still knows it when it is loaded again")
+        self.config(projects={"front": {x: y for x, y in self.raw()["projects"]["front"].items() if x != "folder"}})
+        said = self.home.sia("project", "try", "front").stdout
+        self.assertIn("Commit a repair in your folder and connect that again, or give another command: `sia project onboard local/front --check ", said)
+
+    def test_a_try_of_commits_that_are_not_the_newest_any_more_settles_nothing(self):
+        work = self.workdir(self.local_home(), {"app.txt": "home page\n"})
+        self.onboard(str(work), "--check", CHECK)
+        k = Kernel(self.home.path)
+
+        def meanwhile(*_):
+            (work / "app.txt").unlink()
+            self.commit(work, "broken.txt")
+            self.onboard(str(work))
+            return True, "2 tests passed"
+        with mock.patch.object(doctor, "_tried", meanwhile):
+            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"]), (True, "2 tests passed"))
+        self.assertEqual([(x["name"], x["passed"]) for x in projects.tests_to_pass(k)], [("front", None)])
+
+    def test_a_folder_that_was_taken_off_gets_its_name_back(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK, "--name", "shop")
+        self.assertEqual(self.home.sia("project", "remove", "shop").returncode, 0)
+        self.assertIn("SIA has its own copy of the project", self.onboard(str(work), "--check", CHECK))
+        self.assertEqual(list(self.raw()["projects"]), ["shop"])
+        for name in ("blog", "old"):
+            self.onboard(str(work), "--check", CHECK, "--name", name)
+        self.assertEqual(self.home.sia("project", "remove", "old").returncode, 0)
+        self.onboard(str(work), "--check", CHECK)
+        self.assertEqual(sorted(self.raw()["projects"]), ["blog", "front", "shop"], "which of the two is not known")
+
+    def test_a_folder_that_is_no_project_is_told_so(self):
+        work = self.local_home()
+        several = self.home.path / "code"
+        self.workdir(several / "shop", {"README.md": "shop\n"})
+        self.workdir(several / "blog", {"README.md": "blog\n"})
+        self.assertIn(f"{several} is not a git repository, and blog in it is a git repository of its own. Name the folder of one project.",
+                      self.onboard(str(several), "--check", CHECK, expect=2))
+        with self.git_after("exit 97"):  # git is asked nothing there
+            code, said = Kernel(self.home.path).onboard(str(self.home.path), check=CHECK)
+        self.assertEqual((code, said), (2, f"Nothing changed: {self.home.path} is a home of SIA itself. Name your own folder of the project."))
+        (work / "up").symlink_to("../elsewhere")
+        self.commit(work, "more.txt")
+        said = self.data(str(work), expect=2)
+        self.assertEqual((said["needs"], "SIA cannot work on this project as it is" in said["says"]), ("", True), "before the test command is asked for")
+
+    def test_a_folder_whose_orders_could_never_start_is_refused_with_the_reason(self):
+        work, copy = self.local_home(), self.home.kernel / "state/projects/front/local.git"
+        self.onboard(str(work), "--check", CHECK)
+        was = git(copy, "rev-parse", "main")
+        (work / "up").symlink_to("../elsewhere")
+        self.commit(work, "more.txt")
+        for args in ((), ("--name", "other", "--check", CHECK)):
+            with self.subTest(args):
+                self.assertIn("SIA cannot work on this project as it is: it has symbolic links whose target starts with / or holds .. (up)",
+                              self.onboard(str(work), *args, expect=2))
+        self.assertEqual((git(copy, "rev-parse", "main"), list(self.raw()["projects"])), (was, ["front"]))
+        git(copy, "fetch", "-q", str(work), "+HEAD:main")  # one that was connected before SIA refused it
+        r = self.home.sia("project", "try", "front", "--json")
+        self.assertRegex(json.loads(r.stdout)["says"], "^SIA cannot work on this project as it is: it has symbolic links")
+
+    def test_a_folder_that_holds_all_that_is_the_persons_gets_no_command_that_commits_it(self):
+        self.local_home()
+        everything = self.home.path / "ann"
+        (everything / "code").mkdir(parents=True)
+        k = Kernel(self.home.path)
+        with mock.patch.object(launcher, "HOME", everything / "code"):
+            for folder in (everything, everything / "code"):
+                for made in (False, True):
+                    with self.subTest(folder=folder, made=made):
+                        if made:
+                            git(self.home.path, "init", "-q", str(folder))
+                        code, said = k.onboard(str(folder), check=CHECK)
+                        self.assertEqual((code, said), (2, f"Nothing changed: {folder} holds more than one project. Name the folder of one."))
+                        shutil.rmtree(folder / ".git", ignore_errors=True)
+
+    def test_a_script_of_the_project_is_looked_for_in_what_is_committed(self):
+        work = self.local_home()
+        (work / "web").mkdir()
+        for name in ("plain.sh", "run.sh", "web/page.txt"):
+            (work / name).write_text("#!/bin/sh\ntrue\n")
+        (work / "run.sh").chmod(0o755)
+        self.commit(work, "tools")
+        (work / "node_modules/.bin").mkdir(parents=True)
+        for name in ("new.sh", "plain.sh", "node_modules/.bin/jest"):
+            (work / name).write_text("#!/bin/sh\necho changed since\n")
+            (work / name).chmod(0o755)
+        for typed, said in (("./new.sh", "./new.sh is in your folder and in no commit, and SIA sees only what is committed"),
+                            ("./plain.sh", "./plain.sh is not executable. Write sh ./plain.sh, or run chmod +x ./plain.sh and commit that"),
+                            ("run.sh", "For the script in your project write ./run.sh"), ("env CI=1 ./gone.sh", "The project has no script ./gone.sh"),
+                            ("../run.sh", "../run.sh is outside your project, and SIA sees only what is in it"), ("web", "The sandbox finds no program web"),
+                            ("./web", "The project has no script ./web"),
+                            ("node_modules/.bin/jest", "If it came with a package, have the command install that first"),
+                            (shlex.quote(f"{work}/run.sh"), "SIA tests its own copy of the project, so write it as ./run.sh")):
+            with self.subTest(typed):
+                self.assertIn(said, self.onboard(str(work), "--check", typed, expect=2))
+        self.onboard(str(work), "--check", "env CI=1 ./run.sh")
+        self.assertEqual(self.home.sia("project", "try", "front").returncode, 0)
+        self.assertIn("is not executable", self.onboard("local/front", "--check", "./plain.sh", expect=2), "in SIA's copy too")
+
+    def commit(self, folder: Path, name: str) -> None:
+        (folder / name).write_text(name)
+        git(folder, "add", "-A")
+        git(folder, "commit", "-q", "-m", name)
+
+    def test_a_folder_that_sia_cannot_start_from_is_said_before_the_check_is_asked_for(self):
+        work = self.local_home()
+        docs, none, empty = work / "docs", self.home.path / "no 'git", self.home.path / "empty"
+        docs.mkdir()
+        none.mkdir()
+        (none / "a.txt").write_text("a\n")
+        git(self.home.path, "init", "-q", str(empty))
+        before = self.snapshot()
+        for folder, said in ((docs, f"is inside the git repository {work}. SIA takes a whole repository: name that folder"),
+                             (none, f"{none} is not a git repository. SIA starts from a git commit"), (empty, f"{empty} has no commit yet"),
+                             (self.home.path / "gone", "There is no folder")):
+            with self.subTest(said):
+                out = self.onboard(str(folder), expect=2)
+                self.assertIn(said, out)
+                self.assertNotIn("--check", out)
+        (work / ".git/HEAD").rename(work / ".git/HEAD.was")
+        self.assertNotIn("git init", self.onboard(str(work), expect=2), "it has commits, and git cannot read them")
+        self.assertEqual(self.snapshot(), before)
+        line = re.search(r"^  (cd .+)$", self.onboard(str(none), expect=2), re.M)[1]
+        who = {f"GIT_{x}_{y}": "t@t" for x in ("AUTHOR", "COMMITTER") for y in ("NAME", "EMAIL")}
+        subprocess.run(["sh", "-c", line], env={**os.environ, **who}, check=True, capture_output=True)
+        self.onboard(str(none), "--check", "test -f a.txt")
+
+    def test_a_home_that_keeps_its_own_orders_takes_folders_only(self):
+        self.local_home()
+        before = self.snapshot()
+        out = self.onboard("ann/shop", "--check", CHECK, expect=2)
+        self.assertIn("name your own folder of it: `git clone https://github.com/ann/shop.git` makes one", out)
+        self.assertNotIn("can be reached", out)
+        self.assertIn("takes a project from a folder here", self.home.sia("project", "add", "shop", "ann/shop", "--check", CHECK).stdout)
+        self.assertEqual(self.snapshot(), before)
+        self.workdir(self.home.path / "code/app", {"README.md": "an app\n"})
+        subprocess.run([*SIA, "--home", str(self.home.path), "project", "onboard", "code/app", "--check", CHECK],
+                       cwd=self.home.path, check=True, capture_output=True)
+        self.assertEqual(self.raw()["projects"]["app"]["repo"], "local/app", "a folder is written that way too")
+        self.assertIn("Nothing changed", self.onboard("local/app"))
+
+    def test_the_plan_says_first_what_sia_does_with_the_project(self):
+        work = self.local_home()
+        k = Kernel(self.home.path)
+        for system, reach in (("darwin", "can reach the internet"), ("linux", "reaches nothing outside but its model")):
+            with mock.patch.object(onboard.launcher, "SYSTEM", system):
+                note = onboard.look(k, str(work), check=CHECK).steps[0]
+            self.assertTrue(note.note)
+            for said in ("its own copy", "never writes in your folder", "starts from the last commit", f"reads all of the copy and {reach}"):
+                self.assertIn(said, note.text)
+            self.assertTrue(Path(note.text.split()[-1]).is_file(), note.text)
+        self.assertIn(f"- Note: {note.text}", self.onboard(str(work), "--check", CHECK))
+        self.assertNotIn("never writes in your folder", self.onboard(str(work)), "it is connected already")
+
+    def four_folders(self) -> tuple[Path, Path, Path, Path]:
+        """The folder of a connected project, another project's of the same name, a clone of the first that parted from SIA's copy, and
+        one without a commit."""
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        other, empty = self.workdir(self.home.path / "elsewhere/front", {"OTHER.md": "another project\n"}), self.home.path / "empty"
+        parted = self.home.path / "parted/front"
+        git(self.home.path, "clone", "-q", str(work), str(parted))
+        for folder in (work, parted):
+            git(folder, "commit", "-q", "--allow-empty", "-m", f"in {folder.parent.name}")
+        git(work, "push", "-q", str(self.home.kernel / "state/projects/front/local.git"), "HEAD:main")
+        git(self.home.path, "init", "-q", str(empty))
+        return work, other, parted, empty
+
+    def test_a_program_connects_a_folder_and_is_told_first_what_is_missing(self):
+        work = self.local_home()
+        before = self.snapshot()
+        asked = self.data(str(work), expect=2)
+        self.assertRegex(asked.pop("says"), r"^SIA tests each change with one command of yours.+\.$")
+        self.assertEqual(asked, {"name": "", "repo": "", "connected": False, "steps": [], "needs": "check", "command": ""})
+        plan = self.data(str(work), "--check", CHECK, "--dry-run")
+        self.assertEqual({x: plan[x] for x in plan if x != "steps"},
+                         {"name": "front", "repo": "local/front", "connected": False, "needs": "", "says": "", "command": ""})
+        self.assertEqual({tuple(s) for s in plan["steps"]}, {("text", "change", "undo", "note")})
+        self.assertTrue([s for s in plan["steps"] if s["change"] and s["undo"]] and [s for s in plan["steps"] if s["note"]])
+        self.assertNotRegex(" ".join(s["text"] for s in plan["steps"]), "can be reached|with the label", "there is no GitHub")
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.data(str(work), "--check", CHECK), {**plan, "connected": True})
+        self.assertEqual(self.raw()["projects"]["front"]["repo"], "local/front")
+        again = self.data(str(work))
+        self.assertEqual((again["connected"], [s for s in again["steps"] if s["change"]]), (True, []))
+
+    def test_a_program_is_told_what_the_person_can_give_to_go_on(self):
+        work, other, parted, empty = self.four_folders()
+        before = self.snapshot()
+        for args, needs in (((other,), "name"), ((other, "--name", "sia"), "name"), ((other, "--name", "other"), "check"),
+                            ((other, "--name", "other", "--check", "true; true"), "check"), ((parted,), "same"), ((empty,), "commit"),
+                            ((work, "--branch", "dev"), "")):
+            with self.subTest(args):
+                said = self.data(*map(str, args), expect=2)
+                self.assertEqual((said["needs"], said["steps"], said["connected"]), (needs, [], False))
+                self.assertRegex(said["says"], r"\w.*\.$")
+                self.assertNotRegex(said["says"], r"(^|\s)--[a-z]")
+                self.assertEqual(said["command"] != "", needs == "commit", said["command"])
+        self.assertEqual(self.snapshot(), before)
+        me = {f"GIT_{who}_{what}": "ann@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+        subprocess.run(["sh", "-c", self.data(str(empty), expect=2)["command"]], env={**os.environ, **me}, check=True, capture_output=True)
+        self.assertEqual(self.data(str(empty), "--name", "new", "--check", "true", "--dry-run")["needs"], "", "an empty folder is a project too")
+
+    def test_the_person_says_that_a_folder_that_parted_is_the_same_project(self):
+        _, other, parted, _ = self.four_folders()
+        self.assertIn("run it again with --same", self.onboard(str(parted), expect=2))
+        self.assertIn("another project", self.onboard(str(other), "--same", expect=2), "one that shares no commit is not")
+        self.assertIn("To bring the two together:", self.onboard(str(parted), "--same"))
+        self.assertEqual(list(self.raw()["projects"]), ["front"])
+
+    def test_no_reason_or_step_that_a_program_shows_names_an_option(self):
+        """The page has a field or a button there. Each reason is told apart by its type, and by the command it names."""
+        work, other, parted, empty = self.four_folders()
+        k = Kernel(self.home.path)
+        for how, needs in (((other, None), onboard.NeedsName), ((other, "sia"), onboard.NeedsName), ((other, "a" * 41), onboard.NeedsName),
+                           ((other, "other"), onboard.NeedsCheck), ((other, "other", "true; true"), onboard.NeedsCheck),
+                           ((parted, None), onboard.NeedsSame), ((empty, None), onboard.NeedsCommit),
+                           ((work, "front", CHECK, "dev"), onboard.Refused), ((work, "front", CHECK, None, None, -1), onboard.Refused)):
+            with self.subTest(how=how), self.assertRaises(onboard.Refused) as e:
+                onboard.look(k, str(how[0]), *how[1:])
+            self.assertIs(type(e.exception), needs, e.exception)
+            self.assertNotRegex(e.exception.says, r"(^|\s)--[a-z]")
+            self.assertEqual(e.exception.command.startswith(f"cd {empty} && git init"), needs is onboard.NeedsCommit)
+        self.slots(FAKE, FAKE)
+        for s in onboard.look(k, str(work), check="true", seats=1).steps:
+            self.assertNotRegex(f"{s.text} {s.undo}", r"(^|\s)--[a-z]")
+        said = onboard.NeedsWord("ann/shop")
+        self.assertNotIn("--", said.says)
+        self.assertIn("--public", str(said))
+
     def test_looking_makes_nothing_in_the_kernel(self):
         work = self.local_home()
         before = tree(self.home.kernel)
@@ -615,10 +1346,8 @@ class LocalQueue(Case):
         self.assertEqual(tree(self.home.kernel), before)
         out = self.onboard(str(other), "--name", "other-front", "--check", CHECK)
         self.assertEqual(self.raw()["projects"]["other-front"]["repo"], "local/other-front")
-        (work / "more.md").write_text("wrote a bit more\n")  # the first directory moves on: still the same project
-        git(work, "add", "-A")
-        git(work, "commit", "-q", "-m", "one more commit")
-        self.assertIn("Nothing changed", self.onboard(str(work), "--check", CHECK))
+        git(work, "commit", "-q", "--allow-empty", "-m", "one more commit")  # the first directory moves on: still the same project
+        self.assertIn("SIA takes the newer commits", self.onboard(str(work), "--check", CHECK))
 
     def test_a_directory_that_parted_from_the_copy_is_refused_with_how_to_go_on_either_way(self):
         work = self.local_home()
@@ -638,7 +1367,7 @@ class LocalQueue(Case):
         self.onboard(str(other), "--name", "other-front", "--check", CHECK)  # another project
         pull = re.search(r"`(git -C .+ pull .+)`", out).group(1)             # the same one
         git(self.home.path, *shlex.split(pull)[1:])
-        self.assertIn("Nothing changed", self.onboard(str(other), "--check", CHECK))
+        self.assertIn("SIA takes the newer commits", self.onboard(str(other), "--check", CHECK))
 
     def test_a_directory_that_agents_write_is_not_connected(self):
         k = Kernel(self.home.path)
@@ -650,11 +1379,11 @@ class LocalQueue(Case):
 
     def test_the_directory_connected_is_your_own_folder(self):
         work = self.local_home()
-        self.assertIn(f"Done: SIA knows {work} as your own folder", self.onboard(str(work), "--check", CHECK))
+        self.assertIn(f"Done: SIA remembers {work} as your own folder", self.onboard(str(work), "--check", CHECK))
         self.assertEqual(self.kept(), str(work))
         self.assertIn("--folder goes with an owner/repo", self.onboard(str(work), "--folder", str(work), expect=2))
         self.folder("front")  # as in a home from before SIA kept it
-        self.assertIn(f"Done: SIA knows {work} as your own folder", self.onboard(str(work)))
+        self.assertIn(f"Done: SIA remembers {work} as your own folder", self.onboard(str(work)))
         self.assertEqual(self.kept(), str(work))
         before = self.snapshot()
         other = self.home.path / "elsewhere" / "front"
@@ -693,7 +1422,7 @@ class LocalQueue(Case):
         git(self.home.path, "clone", "-q", "--depth", "1", f"file://{whole}", str(shallow))
         self.onboard(str(shallow), "--check", CHECK)
         git(shallow, "commit", "-q", "--allow-empty", "-m", "four")
-        self.assertIn("SIA's copy of the project is at commit", self.onboard(str(shallow)))
+        self.takes_newer(shallow)
         self.folder("front", str(shallow))
 
     def test_a_shallow_clone_that_shows_no_common_commit_is_told_to_fetch_the_older_ones(self):
@@ -785,20 +1514,18 @@ class LocalQueue(Case):
         self.assertEqual(now(), before)
 
     def test_a_shallow_clone_that_got_the_rest_later_stays_the_same_project(self):
-        clone = self.far_away(self.local_home(), "--depth", "1")
+        clone = self.far_away(self.local_home({1: impl_writes({"app.txt": "home page\n"})}), "--depth", "1")
         self.onboard(str(clone), "--check", CHECK)
         git(clone, "fetch", "-q", "--unshallow", str(self.home.path / "far away"))
         self.with_older(clone)
-        git(clone, "checkout", "-q", "old")
-        self.assertIn("SIA's copy of the project is at commit", self.onboard(str(clone)))
-        git(clone, "checkout", "-q", "main")
-        self.bring_together(clone, ["pull", "fetch"])
+        self.takes_newer(clone)
+        self.first_order(self.home.kernel / "state/projects/front/local.git")
 
     def test_a_partial_clone_that_lacks_nothing_is_like_any_other(self):
         clone = self.far_away(self.local_home(), "--filter=blob:limit=1m")
         self.onboard(str(clone), "--check", CHECK)
         self.with_older(clone)
-        self.bring_together(clone, ["pull", "push"])
+        self.takes_newer(clone)
 
     def test_a_partial_clone_fetches_what_it_lacks_only_to_bring_in_older_commits(self):
         whole = self.local_home()
@@ -810,7 +1537,7 @@ class LocalQueue(Case):
         self.with_older(clone)
         self.bring_together(clone, ["fetch", "pull", "fetch"])
         self.with_older(clone)
-        self.bring_together(clone, ["pull", "push"])
+        self.takes_newer(clone)
 
     def test_a_folder_that_ends_before_a_shallow_copy_starts_is_told_to_fetch(self):
         whole = self.local_home()

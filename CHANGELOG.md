@@ -45,6 +45,19 @@ On `master` since 0.2.0:
 - Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
   now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
+- Every way of connecting a project asks the same. You write the test command as in a terminal: `cd web && npm test`
+  works, where it had passed every change on a Mac and tested nothing. A program that the sandbox does not have, a
+  command that tests nothing, such as `cd web` alone, and one in which a test that fails would not count are refused
+  with the reason. A new project works on the branch that your folder is on, or on the repository's own default branch
+  on GitHub. With `--json`, `sia project onboard` says in data what it would do and what is missing.
+- `sia project try <name>` runs a project's test command once on the newest commits and shows its last lines. SIA
+  remembers whether it passed, and `sia status` names each project whose tests have not passed yet.
+- `sia project onboard <your folder>`, `sia project try <name>` and `sia start <your folder>` take the newer commits of
+  your folder into SIA's copy. Before, you had to type two `git` commands.
+- On a Mac, a project's tests find the programs in `/usr/local/bin`, where Homebrew on Intel chips and the installer of
+  Node.js put theirs.
+- `sia project remove <name>` takes a project off SIA again. It deletes nothing, and connecting the project again goes on from
+  there.
 - `sia open` shows a home in your browser with one command. You see what waits for you and answer it there, what is in work,
   what comes next, and each Line with its stations: which issue is at which one, and what came off. An issue in work says what
   goes on at its station right now, and a finished one shows what it changed, line by line. Each station has a colour

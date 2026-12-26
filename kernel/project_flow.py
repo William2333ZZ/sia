@@ -203,7 +203,7 @@ def _checkout(k, a: dict) -> landing.Parked | landing.Done | None:
                                                      "When the network is back, run `sia resume` to go on"))
     except project_tree.NoBranch as e:
         return landing.Done(runs.Finished.failed(f"Project repo {p.repo}: {e}. Nothing started. If the branch was "
-                                                 "registered wrong, register it again with `sia project add` and --branch."))
+                                                 "registered wrong, connect it again with `sia project onboard` and --branch."))
     impl = Path(a["workspace"]) / "impl"
     shutil.rmtree(impl, ignore_errors=True)
     line_packages.put_line(k, a, impl.parent)
@@ -331,6 +331,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             kind, failure = _checks(k, a, cfg, Path(tmp) / "final", ran)
             what, remote = f"the project's check (`{p.check_text}`)", False
             if kind == "finished" and not failure and not k.stop_requested():
+                projects.tests_found(k, p, True)
                 far = candidate_checks.run_required(k, a, p.name, Path(tmp) / "final")
                 if far.kind == "stopped":
                     kind = "stopped"
