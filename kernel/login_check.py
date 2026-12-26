@@ -183,9 +183,11 @@ def sign_in(k, command: str) -> tuple[int, str]:
     out on the network the Kernel config names; a config that names none is refused before anything runs."""
     if unread := k.config.read_machine(required=True):
         return 2, unread
-    if command == supply.program("mcode").login:
-        return _mcode_sign_in(k)
-    return claude_login.run(k.kernel_dir, launcher.find("claude-code"), launcher.outside_env())
+    code, said = (_mcode_sign_in(k) if command == supply.program("mcode").login else
+                  claude_login.run(k.kernel_dir, launcher.find("claude-code"), launcher.outside_env()))
+    if code == 0:  # what an earlier check found is over: the next start looks for itself
+        _update(k, lambda st: st.pop("tried_at", None))
+    return code, said
 
 
 def _mcode_sign_in(k) -> tuple[int, str]:
