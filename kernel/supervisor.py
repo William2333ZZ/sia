@@ -739,6 +739,8 @@ class Kernel:
     def works_on(self, a: dict) -> None:
         at = desks.where(a)
         self.driving = (desks.of_run(self, a), at[1]) if at else None
+        if at:
+            self.driving[0].items.begun(at[1], a["id"])
 
     def _held(self) -> bool:
         """The person holds the Order of the Run this process drives (kernel/order_moves.py)."""

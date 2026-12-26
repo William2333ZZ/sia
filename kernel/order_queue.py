@@ -11,7 +11,7 @@ from contextlib import suppress
 
 from kernel import desks, filelock, order_ops, runs, workflow_host
 from kernel.limits import ConfigError
-from kernel.records import brief
+from kernel.records import attempt_text, brief
 
 
 # ====================================================================== Serving
@@ -45,6 +45,11 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
         rec = items.get(str(issue["number"]), {})
         if issue["state"] != "open" or not rec.get("approved") or not rec.get("lock"):
             continue
+        if (left := _left(k, rec)) is not None:
+            if not _over(gh, issue["number"]):  # a listing can be older than the close
+                k.record.event("order_settled_late", left["id"], **desk.ref(issue["number"]))
+                settle_item(k, left, attempt_text(left))
+            continue
         if source_holds(desk, issue["number"], rec, filed):
             continue
         item_project = (rec["lock"] or {}).get("project")  # only what the lock recorded; no key: a SIA self-change
@@ -71,6 +76,15 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
             out.update(desk=desk.name, repo=desk.repo)
         return out
     return None
+
+
+def _left(k, rec: dict) -> dict | None:
+    """The Run that the yes to this Order went to, when it is over: its worker was killed before it could settle the Order."""
+    try:
+        a = k.runs.get(rec["run"])
+    except (KeyError, OSError, ValueError):  # none yet, or its record is gone
+        return None
+    return None if runs.unfinished(a) or runs.is_abandoned(a) else a
 
 
 def turn(firsts: dict[int, float], n: int) -> tuple[float, int]:

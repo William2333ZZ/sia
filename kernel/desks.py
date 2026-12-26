@@ -347,6 +347,8 @@ class Items:
       end of the Order takes it back.
     - "lock": the text that was approved, with its versions. approve and lock write it.
     - "source": the Run that proposed the Order (set_source).
+    - "run": the Run that the yes went to (begun). It goes with the approval, so an approved Order whose Run is over was left
+      by a worker that was killed before it could close the Order or mark it failed (order_queue.take_next).
     - "failed": its last Run ended without doing it, and it waits for the person (fail; see_failed for one that an older
       Kernel gave up). A yes that counts takes it out, and so do the end of the Order (over) and wait_for_yes.
 
@@ -369,7 +371,9 @@ class Items:
             if rec.get("approved"):  # a Kernel from before these approves without taking them out
                 for field in ("held", "no", "failed"):
                     rec.pop(field, None)
-            elif rec.get("held"):  # one from before `no` wrote only this
+                continue
+            rec.pop("run", None)  # it goes with the approval, whichever Kernel ended that
+            if rec.get("held"):  # one from before `no` wrote only this
                 rec.setdefault("no", rec["held"])
         return data
 
@@ -438,6 +442,13 @@ class Items:
 
     def set_approved(self, n: int, approved: bool) -> None:
         self._set(n, approved=approved, **({"held": None, "no": None, "failed": None} if approved else {"first": None}))
+
+    def begun(self, n: int, run: str) -> None:
+        """This Run does Order n now. The yes is for this Run alone: once it is over, no other starts on that yes."""
+        with filelock.hold(self.lock_file):
+            rec = self.get(n)
+            if rec.get("approved") and rec.get("run") != run:
+                self._change(n, run=run)
 
     def fail(self, n: int) -> None:
         """The Run on Order n ended without doing it, so the approval is over. The Order waits for the person, but for one
