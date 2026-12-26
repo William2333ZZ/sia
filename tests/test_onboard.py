@@ -12,7 +12,10 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -523,6 +526,94 @@ class YourOwnFolder(Case):
         self.file_for("front")
         self.serve()
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
+
+
+class Trying(Case):
+    """`sia project try`: the test command once, as a Run runs it, for no Run and with nothing left behind."""
+
+    def setUp(self):
+        super().setUp()
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+
+    def began(self, *more: str) -> subprocess.Popen:
+        p = subprocess.Popen([*SIA, "--home", str(self.home.path), "project", "try", "front", "--json", *more], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.kill)
+        return p
+
+    def tried(self, p: subprocess.Popen) -> tuple[int, bool | None, str]:
+        out = p.communicate(timeout=60)[0]
+        self.assertEqual(len(out.splitlines()), 1, out)
+        said = json.loads(out)
+        self.assertEqual(list(said), ["passed", "says"])
+        self.assertEqual(list((self.home.path / "run").glob("*")), [], "it left something behind")
+        return p.returncode, said["passed"], said["says"]
+
+    def test_a_repository_on_github_is_fetched_and_its_command_judged_by_its_exit_code(self):
+        self.register(check="sh -c 'cat app.txt; test -f app.txt'")
+        before = self.snapshot()
+        code, passed, says = self.tried(self.began())
+        self.assertEqual((code, passed), (1, False))
+        self.assertRegex(says, r"^It did not pass: exit code 1\. Its last lines:\n.*app\.txt")
+        self.seed_more("app.txt")
+        self.assertEqual(self.tried(self.began()), (0, True, ""), "what is there now, not at the first look")
+        self.assertEqual((self.snapshot(), self.home.attempts()), (before, []))
+        r = self.home.sia("project", "try", "front")
+        self.assertEqual((r.returncode, r.stdout.splitlines()[1:]), (0, ["It passed."]), r.stdout + r.stderr)
+        self.assertIn("SIA tries `sh -c 'cat app.txt; test -f app.txt'` once", r.stdout)
+
+    def seed_more(self, name: str) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            git(Path(d), "clone", "-q", "-b", "main", str(self.remote()), "work")
+            work = self.workdir(Path(d) / "work", {name: "home page\n"})
+            git(work, "push", "-q", str(self.remote()), "HEAD:main")
+
+    def test_the_command_may_use_the_tools_of_the_projects_line(self):
+        self.install(self.package({"tools/check.sh": "test -f README.md"}, name="pages"))
+        self.register(check="sh ../line/tools/check.sh")
+        self.assertEqual(self.tried(self.began())[:2], (1, False), "it goes through no Line yet")
+        self.home.sia("project", "line", "front", "pages")
+        self.assertEqual(self.tried(self.began()), (0, True, ""))
+
+    def test_what_nobody_knows_is_not_called_a_failure(self):
+        self.register(check="sleep 77")
+        self.config(checks_timeout_seconds=0.5)
+        self.assertEqual(self.tried(self.began()), (1, None, "It was not done after 0.5 seconds, and a Run gives it no more."))
+        git(self.remote(), "update-ref", "-d", "refs/heads/main")
+        self.assertEqual(self.tried(self.began()), (1, None, "front has no commit yet, so there is nothing to test."))
+        self.project_gh()._write({**self.project_gh()._load(), "fail": {"git_remote": -1}})
+        code, passed, says = self.tried(self.began())
+        self.assertEqual((code, passed), (1, None))
+        self.assertIn("Nobody knows yet whether it passes: ", says)
+
+    def test_a_project_that_is_not_registered_is_an_object_too(self):
+        self.assertEqual(self.tried(self.began()), (2, None, "SIA has no project named front."))
+
+    def test_the_page_ends_it_with_sigterm_and_nothing_of_it_goes_on(self):
+        sleep = f"sleep 77.{os.getpid()}"  # no other program has this line, and it ends by itself if this test fails
+        self.register(check=f"sh -c 'echo > began; {sleep}'")
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(sig):
+                p = self.began()
+                until(lambda: list((self.home.path / "run").rglob("began")))
+                p.send_signal(sig)
+                self.assertEqual(self.tried(p), (1, None, "It was stopped, so nobody knows yet whether it passes."))
+                self.assertNotIn(sleep, subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout)
+
+    def test_two_at_the_same_moment_go_one_after_the_other(self):
+        self.register(check="sh -c 'sleep 0.5; test -f README.md'")
+        both = [self.began(), self.began()]
+        self.assertEqual([p.wait(60) for p in both], [0, 0])
+        self.assertEqual([self.tried(p) for p in both], [(0, True, "")] * 2)
+
+
+def until(there, seconds: float = 30) -> None:
+    end = time.monotonic() + seconds
+    while not there():
+        if time.monotonic() > end:
+            raise TimeoutError(f"not there after {seconds} seconds")
+        time.sleep(0.02)
 
 
 class LocalQueue(Case):

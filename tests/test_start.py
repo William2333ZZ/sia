@@ -289,7 +289,7 @@ class FromNothing(Case):
         code, out = self.start("start", str(self.app), answers=[
             *self.answered(*HOME), (TEST, "./run.sh"), (CONNECT, "y")])
         self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app"]), out)
-        self.assertRegex(out, r"note  it did not pass: exit code 3\. Its last lines:\n    no node_modules here\n")
+        self.assertRegex(out, r"note  It did not pass: exit code 3\. Its last lines:\n    no node_modules here\n")
         change = self.printed(out, "another command")
         subprocess.run([*SIA, *(w.replace("<test command>", "python3 -m unittest") for w in change)], env=self.env,
                        check=True, capture_output=True)
@@ -318,7 +318,7 @@ class FromNothing(Case):
             *self.answered(*HOME), (TEST, "sleep 77"), (CONNECT, "y"),
             ("Ctrl-C ends only this try", "\x03")])
         self.assertEqual(code, runs.EXIT_OK, out)
-        self.assertIn("note  you stopped it", out)
+        self.assertIn("note  You stopped it", out)
         self.assertIn("another command", out)
         self.assertEqual(list((self.home / "run").glob("*")), [])
 

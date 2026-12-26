@@ -16,14 +16,15 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import socket
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import agents, candidate_checks, config, github_channel, kernel_gate, kernels, launcher, limits, login_check
-from kernel import model_login, project_tree, projects, questions, sandbox_run, supply
+from kernel import agents, candidate_checks, config, filelock, github_channel, kernel_gate, kernels, launcher, limits, line_packages
+from kernel import login_check, model_login, project_tree, projects, questions, sandbox_run, supply
 
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
@@ -376,24 +377,74 @@ def _existing(path: Path) -> Path:
 
 # ---------------------------------------------------------------- a project's test command
 
-def try_tests(k, p) -> Check:
-    """The project's test command, tried once on what SIA's copy holds (sandbox_run.try_once): it uses no plan. A
-    note, never a failure: only the person knows whether it should pass now."""
+def try_tests(k, p) -> tuple[bool | None, str]:
+    """The project's test command, tried once on the last commit of its branch, laid out as for a Run's checks. It uses no plan.
+    (Whether it passed, None when nobody knows; what the person should know of it, "" when it passed.)"""
     seconds, problem = candidate_checks.timeout_from(k.config.raw())
-    repo = project_tree.local_copy(k, p.name)
     try:
         if problem:
             raise limits.ConfigError(problem)
-        tree = project_tree.tree_of(repo, f"refs/heads/{p.branch}")
-        code, out = sandbox_run.try_once(k, p.check, lambda folder: project_tree.export(repo, tree, folder), seconds)
-    except (project_tree.BadTree, limits.ConfigError, OSError, ValueError) as e:
-        return Check(None, f"nobody knows yet whether it passes: {e}")
+        with filelock.hold(k.kernel_dir / "state" / "try-once.lock"):  # two at once would fetch into one mirror and lay out in one folder
+            repo, commit = _last_commit(k, p)
+            if commit is None:
+                return None, f"{p.name} has no commit yet, so there is nothing to test."
+            tree = project_tree.tree_of(repo, commit)
+
+            def lay_out(folder: Path) -> None:
+                project_tree.export(repo, tree, folder)
+                line = projects.line_of(k, p.name)
+                if line and not projects.line_problem(k, p.name):  # the command may use the tools in ../line/
+                    line_packages.put_line(k, {"line": {"name": line, "number": line_packages.line_current(k, line)}}, folder.parent)
+            code, out = sandbox_run.try_once(k, p.check, lay_out, seconds)
+    except (project_tree.BadTree, project_tree.NoBranch, limits.ConfigError, OSError, ValueError) as e:
+        return None, f"Nobody knows yet whether it passes: {e}"
     if code == 0:
-        return Check(True, "it passed")
+        return True, ""
     if code is None:
-        return Check(None, f"it did not pass: it was not done after {seconds:g} seconds, and a Run gives it no more")
-    last = out.strip().splitlines()[-5:] or ["(it printed nothing)"]
-    return Check(None, "\n    ".join([f"it did not pass: exit code {code}. Its last lines:", *(x[:300] for x in last)]))
+        return None, f"It was not done after {seconds:g} seconds, and a Run gives it no more."
+    last = "".join(c for c in out if c in "\n\t" or c.isprintable()).strip().splitlines()[-5:] or ["(it printed nothing)"]
+    return False, "\n".join([f"It did not pass: exit code {code}. Its last lines:", *(x[:300] for x in last)])
+
+
+def _last_commit(k, p) -> tuple[Path, str | None]:
+    """The repository where SIA has the last commit of p's branch, and that commit; None while the project is empty. What is on
+    GitHub is fetched first, as a Run does."""
+    gh = project_tree.channel(k, p)
+    if (k.config.raw().get("github") or {}).get("kind") != "local":
+        return project_tree.mirror(k, p), project_tree.fetch(k, p, gh)
+    remote = gh.look_remote()
+    refs = project_tree.remote_refs(*remote) if remote else {}
+    if why := project_tree.missing_branch(p, set(refs)):
+        raise project_tree.NoBranch(why)
+    return project_tree.local_copy(k, p.name), refs.get(f"refs/heads/{p.branch}")
+
+
+def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
+    """`sia project try <name> [--json]`: try_tests by itself. Exit 0 when it passed, 1 when it did not or when nobody knows, 2 for
+    a project that is not registered."""
+    def stop(*_) -> None:  # as at Ctrl-C, and a second one does not cut the clean-up short
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        raise KeyboardInterrupt
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(s) != signal.SIG_IGN:
+            signal.signal(s, stop)
+    p, wrong = projects.registered(k).get(name), projects.registry(k.config.raw())[1]
+    if p is None:
+        code, passed, says = 2, None, (f"{projects.written_wrong(wrong)}." if wrong else
+                                       f"SIA has no project named {name}." if name else "Name the project whose test command SIA shall try.")
+    else:
+        if not as_json:
+            questions.say(f"SIA tries `{p.check_text}` once, in the sandbox, on its copy of {p.name}. This uses none of your plan. "
+                          "Ctrl-C ends it.")
+        try:
+            passed, says = try_tests(k, p)
+        except KeyboardInterrupt:
+            passed, says = None, "It was stopped, so nobody knows yet whether it passes."
+        code = 0 if passed else 1
+    if as_json:
+        return code, json.dumps({"passed": passed, "says": says}, ensure_ascii=False)
+    return code, says or "It passed."
 
 
 # ---------------------------------------------------------------- sia init

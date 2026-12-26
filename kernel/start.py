@@ -247,11 +247,11 @@ class Guide:
         try:
             say("", f"  Now SIA tries `{plan.p.check_text}` once, in the sandbox, on its copy. This uses none of your plan.",
                 "  Ctrl-C ends only this try.")
-            tried = doctor.try_tests(k, plan.p)
+            passed, says = doctor.try_tests(k, plan.p)
         except KeyboardInterrupt:
-            tried = doctor.Check(None, "you stopped it, so nobody knows yet whether it passes")
-        say(*doctor.shown([tried]))
-        if not tried.ok:
+            passed, says = None, "You stopped it, so nobody knows yet whether it passes."
+        say(*doctor.shown([doctor.Check(passed or None, says.replace("\n", "\n    ") or "it passed")]))
+        if not passed:
             say("  SIA merges nothing into its copy until this passes there. To register another command:",
                 f"  {self.alone}")
 

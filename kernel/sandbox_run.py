@@ -241,11 +241,12 @@ def has(k, program: str, folder: Path | None) -> bool:
 
 def try_once(k, command: tuple[str, ...], put, timeout: float) -> tuple[int | None, str]:
     """A project's check command, run as a Run's checks run it (candidate_checks.run) and ended by the same code, but for
-    no Run: no record, no stop switch, and nothing left behind. put(folder) lays the files out there. Return (exit code,
-    the end of what it printed); no code when it was not done in timeout seconds."""
+    no Run: no record, no stop switch, and nothing left behind. No keychain either: a project's Run starts only where agents
+    cannot read it. put(folder) lays the files out there. Return (exit code, the end of what it printed); no code when it was
+    not done in timeout seconds. One at a time: the caller holds the lock (doctor.try_tests)."""
     site = k.home / "run" / "try-once"
     shutil.rmtree(site, ignore_errors=True)
-    inst = launcher.Instance("implementer", site / "ws", site / "state", keychain=k.keychain, read=k.sandbox_read)
+    inst = launcher.Instance("implementer", site / "ws", site / "state", keychain=False, read=k.sandbox_read)
     launch = launcher.Launch(("/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *command))
     no_run = SimpleNamespace(kernel_dir=k.kernel_dir, stop_requested=lambda: False,
                              runs=SimpleNamespace(save=lambda a: None), clear=lambda a, ws: survivors.clear(ws))
