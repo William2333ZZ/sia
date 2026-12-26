@@ -168,6 +168,30 @@ class Asking(Case):
         self.assertFalse(self.exists(f"work/{run_id}"))
         self.assertFalse(self.exists(f"run/{run_id}"))
 
+    def test_of_many_runs_the_ten_largest_are_named_so_that_the_question_stays_on_the_screen(self):
+        ids = [self.run_with(n) for n in range(1, 13)]
+        for n, run_id in enumerate(ids):
+            self.copy(f"work/{run_id}", "x" * (n + 1))
+        said = self.tidy(tty=True, answer="n")[1].splitlines()
+        self.assertEqual([line.split()[0] for line in said if line.startswith("  a-")], ids[:1:-1])
+        self.assertIn("  and 2 more, 3 B", said)
+
+    def test_ctrl_c_at_the_question_deletes_nothing(self):
+        run_id = self.run_with(1)
+        self.copies(run_id)
+        with mock.patch.object(tidy.sys, "stdin", Terminal(True)), mock.patch("builtins.input", side_effect=KeyboardInterrupt):
+            self.assertEqual(tidy.command(self.k), (3, "\nNothing was deleted."))
+        self.assertTrue(self.exists(f"work/{run_id}"))
+
+    def test_ctrl_c_while_it_deletes_leaves_the_rest_for_the_next_time(self):
+        first, second = self.run_with(1), self.run_with(2)
+        self.copy(f"work/{first}")
+        self.copy(f"work/{second}")
+        with mock.patch.object(tidy, "_remove", side_effect=["", KeyboardInterrupt]):
+            code, said = self.tidy(yes=True)
+        self.assertEqual((code, said.splitlines()[-1]), (3, "It was stopped there. `sia tidy` deletes the rest."))
+        self.assertIn("Deleted 1 folder for 1 Run, freeing 1 B.", said)
+
     def test_no_terminal_and_no_yes_lists_what_it_would_delete_deletes_nothing_and_exits_2(self):
         run_id = self.run_with(1)
         self.copies(run_id)

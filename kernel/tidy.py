@@ -25,6 +25,7 @@ from pathlib import Path
 from kernel import filelock, launcher, runs
 
 DEFAULT_DAYS = 14
+MOST_NAMED = 10  # Runs, the largest: a home has hundreds, and what is asked has to stay on the screen
 _OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -179,28 +180,30 @@ def _remove(folder: Path) -> str | None:
 
 
 def _delete(targets) -> tuple[int, str]:
-    freed = done = done_runs = 0
-    failed = []
-    for a, folders in targets:
-        any_done = False
-        for folder, rel, size in folders:
-            why = _remove(folder)
-            if why is None:
-                continue
-            if why:
-                failed.append(f"  {rel}: {why}")
-            else:
-                done += 1
-                freed += size
-                any_done = True
-        done_runs += any_done
+    print("Deleting them. Ctrl+C stops it.", flush=True)
+    freed = done = 0
+    of, failed, stopped = set(), [], False
+    try:
+        for a, folders in targets:
+            for folder, rel, size in folders:
+                why = _remove(folder)
+                if why:
+                    failed.append(f"  {rel}: {why}")
+                elif why is not None:
+                    done, freed = done + 1, freed + size
+                    of.add(a["id"])
+    except KeyboardInterrupt:
+        stopped = True
     if done:
-        lines = [f"Deleted {done} folder{'' if done == 1 else 's'} for {done_runs} "
-                 f"Run{'' if done_runs == 1 else 's'}, freeing {_amount(freed)}."]
+        lines = [f"Deleted {done} folder{'' if done == 1 else 's'} for {len(of)} "
+                 f"Run{'' if len(of) == 1 else 's'}, freeing {_amount(freed)}."]
     else:
         lines = ["Nothing was deleted."]
     if failed:
         lines += ["Could not delete these folders:", *failed]
+    if stopped:
+        return runs.EXIT_PAUSED, "\n".join(["", *lines, "It was stopped there. `sia tidy` deletes the rest."])
+    if failed:
         return runs.EXIT_FAILED, "\n".join(lines)
     return runs.EXIT_OK, "\n".join(lines)
 
@@ -221,10 +224,11 @@ def command(k, days: int = DEFAULT_DAYS, yes: bool = False) -> tuple[int, str]:
     one = len(targets) == 1
     lines = [f"{len(targets)} Run{'' if one else 's'} still {'has' if one else 'have'} copies: "
              f"{_amount(total)} in {count} folder{'' if count == 1 else 's'}."]
-    for a, folders in targets:
-        size = sum(s for _, _, s in folders)
-        lines.append(f"  {a['id']}  {_amount(size)}")
-        lines += [f"    {rel}" for _, rel, _ in folders]
+    by_size = sorted(((sum(size for _, _, size in folders), a["id"], [rel for _, rel, _ in folders]) for a, folders in targets),
+                     key=lambda x: -x[0])
+    lines += [f"  {run_id}  {_amount(size)}  {', '.join(rels)}" for size, run_id, rels in by_size[:MOST_NAMED]]
+    if rest := by_size[MOST_NAMED:]:
+        lines.append(f"  and {len(rest)} more, {_amount(sum(size for size, *_ in rest))}")
     print("\n".join(lines), flush=True)
     declined = False
     if yes:
@@ -236,6 +240,8 @@ def command(k, days: int = DEFAULT_DAYS, yes: bool = False) -> tuple[int, str]:
             answer = input("Delete them? [y/n] ")
         except EOFError:
             code, said = runs.EXIT_REFUSED, "Nobody answered, so nothing was deleted. Run `sia tidy --yes` to delete them."
+        except KeyboardInterrupt:
+            code, said, declined = runs.EXIT_PAUSED, "\nNothing was deleted.", True
         else:
             if answer.strip().lower() not in ("y", "yes"):
                 code, said, declined = runs.EXIT_OK, "Nothing was deleted.", True
