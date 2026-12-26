@@ -11,6 +11,7 @@ import json
 import re
 import sys
 import unittest
+from datetime import datetime, timedelta
 from unittest import mock
 
 from kernel import advice, agents, decision, desks, github_channel, inbox, keeper, order_drafts, order_ops, picking, runs, workflow_host
@@ -888,6 +889,111 @@ class WhenNoAnswerComesAtAll(Case):
         self.adviser = self.SILENCE["time-out"]
         times = [at for at, _ in self.goes_by(24 * 5)]
         self.assertEqual([b - a for a, b in zip(times, times[1:])], [0.5, 1, 2, 4, 8, 16, 24, 24, 24])
+
+
+class AnAdviceGetsOld(Case):
+    """What SIA finished since may have done what an advice says is missing."""
+
+    def ages(self, hours: float, *names) -> None:
+        """The advice on each of these (on all of them) was given this much earlier."""
+        kept = self.state()["advice"]
+        for name in names or kept:
+            at = datetime.fromisoformat(kept[name]["at"]) - timedelta(hours=hours)
+            kept[name]["at"] = at.isoformat(timespec="seconds")
+        self.state(advice=kept)
+
+    def finishes(self, ending: runs.Finished = runs.Finished.succeeded("Done."), desk: str | None = desks.SIA) -> str:
+        """SIA finishes an Order now: the Run. desk: whose Order it is; None for a Run without one."""
+        k = self.kernel()
+        a = k.runs.create("#77", {"number": 77, "title": "T", "body": "B"} if desk == desks.SIA else None)
+        if desk not in (None, desks.SIA):
+            a["order"] = {"desk": desk, "number": 77}
+        k.runs.end_segment(a, ending)
+        return a["id"]
+
+    def test_it_is_asked_about_again_when_sia_finished_an_order_since(self):
+        """The inbox shows the old one until the new one is there."""
+        name = self.failed()
+        self.adviser = advises(answer="no", reason="The list is not there yet.")
+        self.assertEqual(self.looks(), ["ok"])
+        self.ages(6.1)
+        self.assertEqual(self.looks(), [], "nothing was finished")
+        self.finishes()
+        seen = []
+        self.adviser = lambda body: seen.append(self.given()[name]["why"]) or advises(reason="The list is there now.")(body)
+        self.assertEqual(self.looks(), ["ok"])
+        self.assertEqual(seen, ["The list is not there yet."])
+        self.assertEqual((self.given()[name]["answer"], self.given()[name]["why"]), ("yes", "The list is there now."))
+        self.ages(5.9)
+        self.finishes()
+        self.assertEqual(self.looks(), [], "it is a new one, for six hours")
+
+    def test_only_an_order_of_its_own_queue_that_was_finished_counts(self):
+        self.failed()
+        self.assertEqual(self.looks(), ["ok"])
+        self.ages(24)
+        self.finishes(runs.Finished.failed("The check failed twice."))
+        self.finishes(runs.Finished.abandoned("Not wanted."))
+        self.finishes(desk=None)
+        self.finishes(desk="web")
+        self.assertEqual(self.looks(), [])
+        self.finishes()
+        (self.kernel().state_dir / f"{self.finishes()}.json").unlink()  # nobody can tell whose this one was
+        self.assertEqual(self.looks(), ["ok"])
+
+    def test_all_that_are_from_before_it_go_together(self):
+        """Two that contradict each other were asked about in different rounds: from then on the model sees them side by side."""
+        early, = self.specs("The list is public.")
+        self.assertEqual(self.looks(), ["ok"])
+        late, = self.specs("The list is private.", start=2)
+        self.assertEqual(self.looks(), ["ok"])
+        self.finishes()
+        after, = self.specs("The list has a name.", start=3)
+        self.assertEqual(self.looks(), ["ok"])
+        self.ages(6.1, early), self.ages(5, late)
+        new, = self.specs("The list has a date.", start=4)
+        self.assertEqual(self.looks(), ["ok"])
+        self.assertEqual(self.asked_about(), [[early], [late], [after], [new, early, late]], "what has none at all comes first")
+
+    def test_a_busy_home_asks_a_few_times_a_day_and_leaves_none_out(self):
+        """However many wait, and also when no answer comes any more about one of them."""
+        names, good = self.specs(*(f"Plan {n}." for n in range(12))), advises()
+        self.adviser = good
+        self.assertEqual(self.looks(), ["ok"] * 2)
+        self.adviser = lambda body: (says("I will not talk about this.") if "Plan 4." in str(body) else good)(body)
+        before = len(self.asked_about())
+        for _ in range(36):  # eighteen hours: SIA finishes an Order in each half hour, and the dispatcher looks
+            self.ages(0.5)
+            self.finishes()
+            self.look()
+        requests = self.asked_about()[before:]
+        self.assertLess(len(requests), 12, requests)
+        times = {name: sum(name in request for request in requests) for name in names}
+        self.assertEqual(times.pop(names[4]), 3)
+        self.assertGreaterEqual(min(times.values()), 2, times)
+
+    def test_what_is_finished_while_it_is_asked_counts(self):
+        name, good, hours = self.failed(), advises(), [-7]
+
+        def answer(body):
+            self.finishes()
+            hours.append(-5)
+            return good(body)
+        self.adviser = answer
+        with mock.patch.object(advice, "now", lambda: (datetime.now().astimezone() + timedelta(hours=hours[-1])).isoformat(timespec="seconds")):
+            self.assertEqual(self.look(), ["ok"])
+        self.assertEqual(self.looks(), ["ok"])
+        self.assertEqual(self.asked_about(), [[name], [name]])
+
+    def test_when_no_new_one_comes_the_old_one_stays(self):
+        name = self.failed()
+        self.adviser = advises(reason="The list is not there yet.")
+        self.assertEqual(self.looks(), ["ok"])
+        self.ages(6.1)
+        self.finishes()
+        self.adviser = says("I will not talk about this.")
+        self.assertEqual(self.looks(), ["failed"] * 3)
+        self.assertEqual(self.given()[name]["why"], "The list is not there yet.")
 
 
 class HowOftenGitHubIsAsked(Case):

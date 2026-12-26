@@ -1,8 +1,9 @@
 """What SIA would answer to each thing that waits for the person's yes or no, and why (protected Kernel, ADR-0046).
 
 The person decides. An advice only stands beside the thing: nothing here answers an item or approves an Order, and no
-setting makes it do so. The keeper gives it in its round (kernel/keeper.py), once for each text of a thing. It is a request
-of its own, after the one about chores and Orders, so that what goes wrong with one of the two does not touch the other.
+setting makes it do so. The keeper gives it in its round (kernel/keeper.py), once for each text of a thing, and again when it is
+old. It is a request of its own, after the one about chores and Orders, so that what goes wrong with one of the two does not
+touch the other.
 
 - `waiting` finds the things: the requests in the inbox, and the Orders beside it that failed or that nobody approved.
 - `give` picks those that go into one request (`to_ask`, `together`), has them written out (`handed`, `write`), asks, and
@@ -13,6 +14,7 @@ of its own, after the one about chores and Orders, so that what goes wrong with 
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -26,7 +28,7 @@ from pathlib import Path
 from kernel import (agents, calls, desks, gates, inbox, keeper, launcher, order_drafts, order_ops, picking, runs, step, supply,
                     workflow_host)
 from kernel.limits import ConfigError
-from kernel.records import STATUS_PLAIN, brief, now, wiped
+from kernel.records import STATUS_PLAIN, brief, follow, now, wiped
 
 POLICY_FILE = Path(__file__).with_name("advice_policy.md")
 KIND = "advice"
@@ -37,7 +39,8 @@ WHY_CHARS = 300          # of the reason that a person sees
 # How many go together into a request, by how often they were asked about in vain (_in_vain): so one that no model can handle
 # holds up no other one. After as many tries as there are numbers here a thing is left without an advice until its text changes.
 TOGETHER = keeper.SHRINK
-LONGEST_REST = 86_400  # seconds, for the things that were in a request without any answer (_no_answer)
+OLD = 6 * 3600           # seconds: how long an advice stands when SIA finishes an Order meanwhile (to_ask)
+LONGEST_REST = 86_400    # seconds, for the things that were in a request without any answer (_no_answer)
 # What of an item's record a person is asked to say yes to. Its number and the rest say only where it stands.
 _ASKED = ("what", "title", "content", "change", "issue")
 CUT = f"The rest is not here: this thing has more than the {keeper.ORDER_SHOWN} characters that you can see of one."
@@ -156,20 +159,40 @@ def _rests(rec: dict) -> bool:
 
 
 def to_ask(k, things: list[Thing], judged: Iterable[keeper.Order], anew: bool = False) -> list[Thing]:
-    """Those of what waits that have no advice as they are now and do not rest, the ones first that were asked about in vain the
-    fewest times. judged: the Orders that wait for the keeper's verdict. Of these, only the ones that it may not judge are the
-    person's already. anew: another model is asked than the one those times are about."""
+    """Those of what waits that have no advice as they are now, or an old one, and do not rest: the ones first that were asked
+    about in vain the fewest times, and of these the ones without any. What SIA finished since can have done what an advice says is
+    missing. So one is old when it is older than OLD and SIA finished an Order since. After them come all others from before that
+    Order, to fill up the request: there those that contradict each other stand side by side.
+    judged: the Orders that wait for the keeper's verdict. Of these, only the ones that it may not judge are the person's already.
+    anew: another model is asked than the one those times are about."""
     first = {f"item {o.item}" if o.item is not None else f"#{o.number}" for o in judged if not o.person}
     kept, before = keeper.advices(k), _unanswered({} if anew else keeper.advices(k, "unanswered"), things)
-    left = [t for t in things if t.name not in first and not _about(kept.get(t.name), t)
-            and _number(before[t.name], "tries") < len(TOGETHER) and not _rests(before[t.name])]
-    return sorted(left, key=lambda t: _in_vain(before[t.name]))
+    may = [t for t in things if t.name not in first and _number(before[t.name], "tries") < len(TOGETHER) and not _rests(before[t.name])]
+    given = {t.name: keeper._moment(kept[t.name]["at"]) or 0.0 for t in may if read_back(kept.get(t.name), t)}
+    aged = {name for name, at in given.items() if time.time() - at > OLD}
+    finished = _last_finished(k, min(given.values())) if aged else 0.0
+    out = [t for t in may if t.name not in given or given[t.name] < finished]
+    return sorted(out, key=lambda t: (t.name in given and t.name not in aged, _in_vain(before[t.name]), t.name in given))
 
 
 def together(k, things: list[Thing]) -> list[Thing]:
     """The first of these (to_ask) that go into one request: only such as were asked about in vain equally often."""
     times = [_in_vain(rec) for rec in _unanswered(keeper.advices(k, "unanswered"), things).values()]
     return [t for t, n in zip(things, times) if n == times[0]][:TOGETHER[min(times[0], len(TOGETHER) - 1)]] if things else []
+
+
+def _last_finished(k, since: float) -> float:
+    """When SIA last finished an Order of its own queue; 0.0 when it finished none after this moment. By the Kernel's own record,
+    so that GitHub is not asked."""
+    for e in reversed(follow(k, gates.Ended).ends):
+        at = keeper._moment(e.get("time")) or 0.0
+        if at <= since:
+            break
+        if e["event"] == "attempt_ended" and runs.is_succeeded(e):
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):  # its record is gone or damaged
+                if (desks.where(k.runs.get(e["attempt"])) or ("",))[0] == desks.SIA:
+                    return at
+    return 0.0
 
 
 def drop_old(k, things: list[Thing]) -> None:
@@ -216,7 +239,7 @@ def _give(k, round_id: str, began: float, finished, asked: list[Thing], extra: d
     things = handed(k, s, together(k, to_ask(k, waiting(k, items, issues), judged)), issues)
     if not things:
         return "", ""
-    done = finished()
+    at, done = now(), finished()  # before the list: what SIA finishes from here on, no advice of this request knows
     known = keeper.known_orders(k, issues, k.runs.all(), done or [])
     asked += _that_fit(things)
     _count(k, asked, 1)  # before it is asked: one that brings this process down has had its try too
@@ -255,7 +278,7 @@ def _give(k, round_id: str, began: float, finished, asked: list[Thing], extra: d
     entries, why = keeper.read_proposals(ws / "review")
     if entries is None:
         return "failed", why
-    extra["given"], extra["missed"] = take(k, round_id, asked, entries)
+    extra["given"], extra["missed"] = take(k, round_id, at, asked, entries)
     return "ok", ""
 
 
@@ -486,7 +509,7 @@ def _alone(t: Thing, p: dict) -> str:
     return "SIA did not say whether only you may decide on a part of it."
 
 
-def take(k, round_id: str, things: list[Thing], entries: list) -> tuple[int, dict[str, str]]:
+def take(k, round_id: str, asked_at: str, things: list[Thing], entries: list) -> tuple[int, dict[str, str]]:
     """Keep the advice on each thing that has one entry which can be read. Returns how many have, and why the others have
     not: for these the try stays counted."""
     given, missed = {}, {}
@@ -499,7 +522,7 @@ def take(k, round_id: str, things: list[Thing], entries: list) -> tuple[int, dic
         if got is None:
             missed[t.name] = why
         else:
-            given[t.name] = {"digest": t.digest, "yes": t.yes, "round": round_id, "at": now(), **vars(got)}
+            given[t.name] = {"digest": t.digest, "yes": t.yes, "round": round_id, "at": asked_at, **vars(got)}
             k.record.event("advice_given", None, round=round_id, **_at(t), **vars(got))
     keeper.keep_advices(k, lambda kept: {**kept, **given})
     keeper.keep_advices(k, lambda kept: {name: rec for name, rec in kept.items() if name not in given}, "unanswered")

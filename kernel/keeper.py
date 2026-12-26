@@ -65,7 +65,7 @@ passed and there is something new to look at (a program paused after failing in 
 waiting for approval in the inbox), a separate Kernel process runs one round (round_main). It is not a Run: it takes
 no slot and is not in the Run records, so it cannot count toward any program's failures in a row.
 After that request the same process puts another one: what it would answer to what waits for the person's yes or no
-(kernel/advice.py, ADR-0046). When only that is new, only that is asked. Neither touches the state of the other (_end_round),
+(kernel/advice.py, ADR-0046). When only that is due, only that is asked. Neither touches the state of the other (_end_round),
 nor when the other is asked next.
 With nothing to look at, or the same things as last round, no instance starts and no plan usage is spent.
 

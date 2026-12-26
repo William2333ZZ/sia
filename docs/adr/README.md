@@ -611,8 +611,13 @@ The keeper does it in its round, because it has the records, the limits and the 
 its own, after the one about chores and Orders, with rules of its own (`kernel/advice_policy.md`), so that a text which the
 model cannot handle takes no verdict from an Order that has nothing to do with it.
 The request has the list of the Orders that are open or finished, because a title is enough to see that a matter is done.
-Each text is asked about until an answer comes that can be read, three times at most: with up to nine others, then with two,
-then by itself. Then it has no advice until it changes.
+An advice stands until its text changes or it is old. It is old when more than six hours passed and SIA finished an Order
+since, because that can have done what the advice says is missing. Then all that are from before that Order are asked for again,
+in one request as far as they fit, so the model sees two that contradict each other side by side. An old one stays until the new
+one is there. When SIA last finished an Order it reads in its own record, without GitHub. So a home where nothing is finished
+asks nothing again, and a busy one about once in six hours while up to ten things wait.
+When no answer comes that can be read, the thing is asked about three times at most: with up to nine others, then with two,
+then by itself. After that it has no advice, or keeps its old one, until its text changes.
 A request that gets no answer at all, because of a time-out or a model service that is away, does not say whose fault that is.
 So it is no try. But what was in it goes behind the rest and into smaller requests, so one thing that the model cannot handle
 keeps the advice from no other. All that were in such a request rest, for one interval, and twice as long after each further

@@ -555,10 +555,12 @@ item of `sia inbox` that asks you to approve something, an Order that failed, an
 one or two sentences. You still decide: no setting makes an answer of it. Questions of a Run, stopped Runs, changes in
 `sia kernel-pending` and what waits in the queue of another project have none.
 
-It takes one more call of the keeper's program or model when something new waits, for up to ten things. When no answer comes
-that can be read, SIA asks again, at most three times for each text; `sia keeper report` says what came of it. When the model
-does not answer at all, SIA asks less and less often, after one interval at first and once a day at last, until an answer
-comes. What is new is asked about at once. In a home without a keeper nothing is asked.
+It takes one more call of the keeper's program or model when something new waits, for up to ten things. SIA asks again about
+what still waits when its answer is more than six hours old and SIA has finished an Order since: that work can have changed
+the answer. The old answer stays until the new one is there. When no answer comes that can be read, SIA asks again, at most
+three times for each text; `sia keeper report` says what came of it. When the model does not answer at all, SIA asks less and
+less often, after one interval at first and once a day at last, until an answer comes. What is new is asked about at once. In a
+home without a keeper nothing is asked.
 
 When somebody edits an Order on GitHub, SIA sees it at the keeper's next look: after up to `keeper.interval_minutes`, or
 longer while you have paused new work or the keeper's model cannot be asked. Until then the inbox shows what SIA said about
