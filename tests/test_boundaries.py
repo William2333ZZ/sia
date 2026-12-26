@@ -264,7 +264,7 @@ LAYERS = {
     "kernel_approval": (1, ()),  # not in the table: the person's approval of a Kernel change
     "core_review": (1, ()),  # not in the table: the core-review checklist
     # 2: processes, agents, login, gates, Orders, seats
-    "launcher": (2, ("claude_login",)), "agents": (2, ("claude_login",)), "claude_login": (2, ()),
+    "launcher": (2, ("claude_login",)), "agents": (2, ("claude_login", "doing")), "claude_login": (2, ()),
     "login_check": (2, ()),
     "sandbox_run": (2, ("launcher", "agents")), "gates": (2, (PEERS,)),
     "desks": (2, (PEERS,)), "github_channel": (2, (PEERS,)), "decision": (2, (PEERS,)),
@@ -301,6 +301,7 @@ LAYERS = {
     "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "status", "tidy")),
     "status": (6, ()),  # not in the table: what `sia status` shows
     "tidy": (6, ()),  # not in the table: what `sia tidy` deletes
+    "doing": (2, ()),  # not in the table: what a program's output tells of its work, for status
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`
     "start": (6, ("doctor", "supervisor")),  # not in the table: `sia start`

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cached_property
 
-from kernel import (candidate_checks, config, decision, desks, gates, inbox, keeper, kernel_approval, kernel_gate, limits,
+from kernel import (agents, candidate_checks, config, decision, desks, doing, gates, inbox, keeper, kernel_approval, kernel_gate, limits,
                     login_check, order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, supply,
                     workflow_host)
 from kernel.records import attempt_text, brief
@@ -235,8 +235,41 @@ def _at_work(home: _Home) -> Iterator[Row]:
     for a in home.attempts:
         if runs.in_work(a):
             began, order = home.log.began.get(a["id"]), desks.show(a)
+            d = doing.now(a, agents.STEPS)
             yield Row(order or f"Run {a['number']}", _title(a), ", ".join(x for x in (
-                f"Run {a['number']}" if order else "", _stands_at(a, home.log.station.get(a["id"], "")), _since(began) if began else "") if x))
+                f"Run {a['number']}" if order else "", _stands_at(a, home.log.station.get(a["id"], "")), _since(began) if began else "",
+                f"now {_now(d)}" if d else "") if x))
+
+
+# {what a step does: (while it goes on, when it is over)}, each without its subject and with it
+STEP = {
+    doing.READS: (("reads files", "reads {}"), ("read a file", "read {}")),
+    doing.CHANGES: (("changes files", "changes {}"), ("changed a file", "changed {}")),
+    doing.SEARCHES: (("searches", "looks for {}"), ("searched", "looked for {}")),
+    doing.RUNS: (("runs a command", "runs {}"), ("ran a command", "ran {}")),
+    doing.WAITS: (("waits for a command", "waits for a command"), ("waited for a command", "waited for a command")),
+    doing.GUIDE: (("reads its guide", "reads its guide, {}"), ("read its guide", "read its guide, {}")),
+    doing.OTHER: (("works", "uses {}"), ("worked", "used {}")),
+}
+
+
+def _step(s: doing.Step, over: bool) -> str:
+    """A step with what the program says it is about, between quote marks: ran “Run the tests”."""
+    bare, full = STEP[s.does][over]
+    about = ", ".join(inbox.quoted(x) for x in s.about[:3]) + (f" and {len(s.about) - 3} more" if len(s.about) > 3 else "")
+    return full.format(about) if about else bare
+
+
+def _now(d: doing.Doing) -> str:
+    """What goes on, and for how long, without a word of the program's own. Of several steps it is the one that has gone on for
+    longest."""
+    return STEP[d.going[0].does][False][0] + _for(d.going[0].at) if d.going else "thinks" + _for(d.since)
+
+
+def _for(at: float | None) -> str:
+    """How long that has gone on, when it is worth a word."""
+    long = _since(at) if at else "1 min"
+    return "" if long == "1 min" else f", {long}" if long.startswith("since") else f", for {long}"
 
 
 def _stands_at(a: dict, station: str) -> str:
@@ -601,8 +634,31 @@ def _run_text(home: _Home, a: dict) -> str:
     said = {**a, "reason": resuming.reason_text(a)}
     if not runs.in_work(a):
         return attempt_text(said)
-    began = home.log.began.get(a["id"])
-    return attempt_text(said, _stands_at(a, home.log.station.get(a["id"], "")), time.time() - began if began else 0.0)
+    began, stands, d = home.log.began.get(a["id"]), _stands_at(a, home.log.station.get(a["id"], "")), doing.now(a, agents.STEPS)
+    return "\n".join([attempt_text(said, stands, time.time() - began if began else 0.0), *(_steps(d) if d else [])])
+
+
+def _steps(d: doing.Doing) -> list[str]:
+    out = [f"- Steps so far: {d.steps}. The last ones:" if d.last else "- What goes on:",
+           *(f"  {datetime.fromtimestamp(s.at):%H:%M}  {_step(s, over=True)}" if s.at else f"  {_step(s, over=True)}" for s in d.last),
+           *([f"  now    {_step(s, over=False)}{_for(s.at)}" for s in d.going] or [f"  now    {_now(d)}"])]
+    if d.todo:
+        mark = {doing.DONE: "x", doing.NOW: ">", doing.LATER: " "}
+        out += [f"- Its own list, {sum(state == doing.DONE for _, state in d.todo)} of {len(d.todo)} done:",
+                *(f"  [{mark[state]}] {inbox.quoted(text)}" for text, state in d.todo)]
+    return out
+
+
+def for_a_program(k) -> str:
+    """`sia status --json`: each Run at work, with its station and what goes on there. `now` is null where the program's output
+    tells nothing."""
+    k.runs.recover()  # as for a person: a Run whose process died is not at work
+    log = _Log.read(k)
+    return json.dumps({"at_work": [
+        {"run": a["id"], "station": log.station.get(a["id"], ""), "now": (d := doing.now(a, agents.STEPS)) and {
+            "steps": d.steps, "going": [vars(s) for s in d.going], "last": [vars(s) for s in d.last], "since": d.since,
+            "todo": [{"text": text, "state": state} for text, state in d.todo]}}
+        for a in k.runs.all() if runs.in_work(a)]}, ensure_ascii=False)
 
 
 def _stands(home: _Home, at: tuple[str, int]) -> str:

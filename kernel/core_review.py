@@ -716,6 +716,15 @@ CHECKLIST = {
                  "after a y? Does a folder it cannot delete leave the others deleted and exit 1?"),
         "tests": ("tests.added.test_tidy",),
     },
+    "kernel/doing.py": {
+        "prevents": "What `sia status` and SIA's page say of the work at a station comes from the program's own output and holds "
+                    "no secret: neither the text of a command nor what a file holds.",
+        "asks": ("Is each subject still only a file's place, the purpose of a command or what is looked for, wiped and without "
+                 "characters that a terminal obeys?",
+                 "Does an output of another shape, or one that is still being written, still end in fewer steps and never in an error?",
+                 "Is it still quick with an output of tens of megabytes?"),
+        "tests": ("tests.test_doing", "tests.test_status"),
+    },
     "kernel/records.py": {
         "prevents": "The delivery record and events are append-only and recorded truly; the Line gate and dispatch gates read from them.",
         "asks": ("Could events be changed, deleted or recorded too few?",
