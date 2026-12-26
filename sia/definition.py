@@ -53,12 +53,11 @@ skills 是收尾里可请求的技能名（只看这份名单，不按角色放�
 只有写了 station 的节点参与这些校验。
 
 顶层还可以有 deliverable：Deliverable 节点的 id（可省略；必须是声明了产物的尾节点，即没有别的节点依赖它）。
-没写就不附 Deliverable：例如 intake-order 的 Deliverable 是换上的新版本，尾节点 review 的 verdict 不是文档。
+没写就不附 Deliverable：例如 Deliverable 是换上的新版本时，尾节点 review 的 verdict 不是文档。
 
 Deliverable 的约定（#199，#214 起由 deliverable 字段显式标出）：一条 Line 的 Deliverable 是 deliverable 指名的尾节点声明的产物，
-一份 Markdown 文本：节点在 .sia/result.json 的 {"artifacts": {产物名: "全文"}} 里交出，同时写到工作区的同名文档
-（product-delivery 是 delivery.md）。Line 正常做完时，运行的结束摘要（done.summary）后面附上它的全文，需求方看到的就是这份；
-中间产物（requirement、design、review）是支撑材料，不算 Deliverable。没写 deliverable 的 Line（如默认 Line、intake-order，
+一份 Markdown 文本：节点在 .sia/result.json 的 {"artifacts": {产物名: "全文"}} 里交出，同时写到工作区的同名文档。Line 正常做完时，运行的结束摘要（done.summary）后面附上它的全文，需求方看到的就是这份；
+中间产物（requirement、design、review）是支撑材料，不算 Deliverable。没写 deliverable 的 Line（如默认 Line，
 Deliverable 是换上的新版本）不附。内容要求写在尾节点引用的 Station 的 criteria 里（delivery-summary：验收结论、待确认问题、
 已知限制、交付物清单），程序不检查正文格式。这份约定只覆盖“Deliverable 是一份文档”的 Line；检查、交付怎样对待
 不是候选版本的 Deliverable 需要内核配合，见 docs/research/second-line.md。
@@ -668,15 +667,6 @@ def _roles_file(path: str) -> Path:
     return p.with_name(p.stem + ".roles.json")
 
 
-def check_roles_present(defn: Definition) -> None:
-    """消息里 parse 来的定义不带角色文件：没写 brief 的智能体节点只会拿到角色名，所以在入口报错。"""
-    bare = [n.id for n in defn.nodes if n.kind == "agent" and not n.brief]
-    if bare and not defn.roles:
-        raise DefinitionError(f"节点 {', '.join(bare)} 没写 brief，也没有角色文件可取角色提示词（消息里的定义不带角色文件）："
-                              "请写 brief，或用 --definition 指向带同名角色文件的定义",
-                              where=f"节点 {', '.join(bare)}", fix="给这些节点写 brief，或用 --definition 指向带同名角色文件的定义")
-
-
 def check_roles_wired(defn: Definition, path: str) -> None:
     """同目录有同名角色文件（foo.json 配 foo.roles.json）时，没写 brief 的智能体节点按它的角色取角色提示词
     （workflow._enter）；角色文件读不了、或缺这个角色，智能体就只拿到角色名，所以在入口报错。"""
@@ -687,7 +677,7 @@ def check_roles_wired(defn: Definition, path: str) -> None:
     try:
         roles = rolelib.load(str(f))
     except rolelib.RoleError as e:
-        raise DefinitionError(f"节点 {', '.join(n.id for n in bare)} 没写 brief，要按 {f.name} 取角色提示词，但它不合格：{e}", where=f"角色文件 {f.name}", fix="照 sia/definitions/product-delivery.roles.json 的格式改，或给节点写 brief",
+        raise DefinitionError(f"节点 {', '.join(n.id for n in bare)} 没写 brief，要按 {f.name} 取角色提示词，但它不合格：{e}", where=f"角色文件 {f.name}", fix="照角色文件的格式改，或给节点写 brief",
                               nodes=tuple(n.id for n in bare)) from e
     missing = rolelib.missing_roles(Definition(defn.name, tuple(bare)), roles)
     if missing:

@@ -40,16 +40,24 @@ class TwoLayers(unittest.TestCase):
         self.assertIn("followups", r.stdout)
 
     def test_sia_lines_other_lines_have_no_default_specific_text(self):
-        for key in ("product-delivery", "experiment-analysis"):
-            out = run_entry("lines", key).stdout
-            self.assertEqual(specific_in(out), [], key)
-            self.assertNotIn("这条 Line 加的要求", out)
-        self.assertEqual(specific_in(run_entry("lines").stdout), [])
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "other.json").write_text(json.dumps({"name": "别的", "nodes": [
+                {"id": "a", "kind": "agent", "station": "implement", "produces": ["work_product"]},
+                {"id": "b", "kind": "agent", "station": "review", "needs": ["a"], "produces": ["review"]}]}),
+                encoding="utf-8")
+            with mock.patch.object(lines, "DEFINITIONS_DIR", Path(d)):
+                out = run_entry("lines", "other").stdout
+                listing = run_entry("lines").stdout
+        self.assertEqual(specific_in(out), [])
+        self.assertNotIn("这条 Line 加的要求", out)
+        self.assertEqual(specific_in(listing), [])
 
     def test_other_line_prompt_has_no_default_specific_text(self):
-        pd = definition.load(str(DEFS / "product-delivery.json"))
-        node = next(n for n in pd.nodes if n.station == "review")
-        p = workflow._enter(pd, node, None, "需求", [], {})["next"]["prompt"]
+        other = definition.parse({"name": "别的", "nodes": [
+            {"id": "a", "kind": "agent", "station": "implement", "produces": ["work_product"]},
+            {"id": "b", "kind": "agent", "station": "review", "needs": ["a"], "produces": ["review"]}]})
+        node = next(n for n in other.nodes if n.station == "review")
+        p = workflow._enter(other, node, None, "需求", [], {})["next"]["prompt"]
         self.assertIn("验收条件都满足", p)
         self.assertEqual(specific_in(p), [])
 

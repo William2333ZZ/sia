@@ -321,7 +321,7 @@ class LinesFiles(unittest.TestCase):
         r = run_entry("lines", "check", "x.json", data={"versions": VERSIONS, "files": {"x.json": entry}})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("能用", r.stdout)
-        self.assertIn("没有检查", r.stdout)  # 角色文件、领域登记没查，如实说
+        self.assertIn("没有检查", r.stdout)  # 角色文件没查，如实说
 
     def test_check_bad_definition_exits_1(self):
         entry = {"path": "/x.json", "text": json.dumps({"name": "x", "nodes": []})}

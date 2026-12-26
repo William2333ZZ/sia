@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from sia import definition, domain, role as roledef, station as stationlib
+from sia import definition, role as roledef, station as stationlib
 
 DEFINITIONS_DIR = Path(__file__).parent / "definitions"
 DEFAULT_KEY = "default"
@@ -177,28 +177,10 @@ def render_all() -> str:
     lib, lib_problem = _library()
     lines = _load_lines()
     out = [f"现在有 {len(lines)} 条 Line，Station 库里有 {len(lib)} 个 Station。", ""]
-    groups, claimed = [], set()
-    try:
-        for dname, d in domain.all_domains().items():
-            entries = []  # (领域里写的键, 内部键)；同一份文件被几个领域引用，就在每个领域下都显示
-            for dkey, path in d.lines().items():
-                key = DEFAULT_KEY if path is None else path.stem
-                if key in lines:
-                    entries.append((dkey, key))
-                    claimed.add(key)
-            groups.append((f"【领域：{dname}】", entries))
-    except domain.DomainError as e:
-        out.append(f"⚠ 领域读不了：{e}")
-    rest = [(k, k) for k in lines if k not in claimed]
-    if rest:
-        groups.append(("【没有归到任何领域的 Line】", rest))
-    for title, entries in groups:
-        out.append(title)
-        for shown, key in entries:
-            line = lines[key]
-            out.append(f"\n{shown}（{line['file']}）：{line['name']}\n  用途：{_purpose(line, lib)}\n"
-                       f"  一共 {_station_count(line)} 站")
-            out.extend(f"  ⚠ 这条 Line 的定义有问题：{pr}" for pr in line["problems"])
+    for key, line in lines.items():
+        out.append(f"\n{key}（{line['file']}）：{line['name']}\n  用途：{_purpose(line, lib)}\n"
+                   f"  一共 {_station_count(line)} 站")
+        out.extend(f"  ⚠ 这条 Line 的定义有问题：{pr}" for pr in line["problems"])
         out.append("")
     out.append("\n【Station 库】")
     if lib_problem:

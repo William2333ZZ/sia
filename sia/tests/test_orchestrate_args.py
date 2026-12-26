@@ -42,12 +42,13 @@ class PositionalArg(unittest.TestCase):
         self.assertEqual(len(r.stdout.strip().splitlines()), 1)
         json.loads(r.stdout)
 
-    def test_directory_then_line(self):
-        base = run("--line", "default")
+    def test_directory_then_extra_arg_is_rejected(self):
+        base = run()
         self.assertEqual(base.returncode, 0)
         r = run(str(ROOT), "--line", "default")
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout, base.stdout)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("--line", r.stderr)
 
 
 if __name__ == "__main__":
