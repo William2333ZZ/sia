@@ -283,5 +283,56 @@ class VersionsCommand(unittest.TestCase):
         self.assertIn("default", r.stdout)
 
 
+KERNEL_COMMANDS = ["abandon", "accept", "approve", "stop"]
+
+
+class MistypedCommand(unittest.TestCase):
+    def test_mistyped_kernel_command_names_the_right_one(self):
+        r = run_entry("aprove", "12", data={"versions": VERSIONS, "kernel_commands": KERNEL_COMMANDS})
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, 'No command named "aprove".\nDid you mean `sia approve`?\n')
+        self.assertEqual(r.stderr, "")
+
+    def test_mistyped_own_command_names_the_right_one(self):
+        r = run_entry("version", data={"versions": VERSIONS, "kernel_commands": KERNEL_COMMANDS})
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, 'No command named "version".\nDid you mean `sia versions`?\n')
+        self.assertEqual(r.stderr, "")
+
+    def test_only_the_first_close_match_is_named(self):
+        r = run_entry("lin", data={"versions": VERSIONS, "kernel_commands": ["line", "lime", "lines"]})
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout.count("Did you mean"), 1)
+        self.assertRegex(r.stdout, r"Did you mean `sia [a-z-]+`\?\n$")
+
+    def test_word_close_to_nothing_keeps_the_list_word_for_word(self):
+        for data in [{"versions": VERSIONS, "kernel_commands": KERNEL_COMMANDS}, {"versions": VERSIONS}]:
+            with self.subTest(data=data):
+                r = run_entry("zzzzzzzz", data=data)
+                self.assertEqual(r.returncode, 2)
+                self.assertEqual(r.stdout, 'No command named "zzzzzzzz".\n'
+                                           "SIA's own commands: bootstrap-check, lines, versions. "
+                                           "Kernel commands: see `sia --help`.\n")
+                self.assertEqual(r.stderr, "")
+
+    def test_without_kernel_commands_only_sias_own_names_count(self):
+        r = run_entry("aprove", data={"versions": VERSIONS})
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn("Did you mean", r.stdout)
+        self.assertIn("Kernel commands: see `sia --help`.", r.stdout)
+        r = run_entry("version", data={"versions": VERSIONS})
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout, 'No command named "version".\nDid you mean `sia versions`?\n')
+
+    def test_bad_kernel_commands_data_does_not_break_the_answer(self):
+        for kernel_commands in ["approve", 5, None, [1, None, "", ["approve"]]]:
+            with self.subTest(kernel_commands=kernel_commands):
+                r = run_entry("aprove", data={"versions": VERSIONS, "kernel_commands": kernel_commands})
+                self.assertEqual(r.returncode, 2)
+                self.assertNotIn("Did you mean", r.stdout)
+                self.assertIn("Kernel commands: see `sia --help`.", r.stdout)
+                self.assertEqual(r.stderr, "")
+
+
 if __name__ == "__main__":
     unittest.main()
