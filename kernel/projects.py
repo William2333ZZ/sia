@@ -275,9 +275,10 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
                   f"Orders in {p.repo} are no longer dispatched; their approval records stay.")
 
 
-# What everyone can read of SIA's work in a public repository, for the person who is about to allow it.
-WHAT_IT_WRITES = ("its commits and pull requests, with the Order's title, what changed and why, and your check command; on issues "
-                  "there, its questions, your answers and its reasons")
+# What everyone can read of SIA's work in a public repository, for the person who is about to allow it: a consent, so all of it.
+WHAT_IT_WRITES = ("its commits and pull requests, with the Order's title, what changed and why, your check command, the programs that "
+                  "did the work and the name of the repository with your Orders; on issues there, the Orders that SIA writes or "
+                  "changes, its questions, your answers and its reasons")
 NOBODY_READS = "this SIA has no GitHub, so nobody else reads what it writes in a project"
 
 

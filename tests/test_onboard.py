@@ -284,7 +284,10 @@ class Onboarding(Case):
             for more in ((), ("--dry-run",)):
                 said = self.onboard(*FRONT, *more, expect=2)
                 self.assertIn("run the same command with --public", said)
-                self.assertIn("its commits and pull requests, with the Order's title, what changed and why", said, "what everyone could read")
+                for read in ("its commits and pull requests, with the Order's title, what changed and why, your check command, the programs "
+                             "that did the work and the name of the repository with your Orders",
+                             "on issues there, the Orders that SIA writes or changes, its questions, your answers and its reasons"):
+                    self.assertIn(read, said, "what everyone could read")
             self.assertIn("run the same command with --public", self.asked(expect=2, more=("--dry-run",)), "a look only asks nothing")
         with self.subTest("no, and Ctrl-C"):
             self.assertIn("you do not want everyone to read what SIA writes there", self.asked("n", expect=2))

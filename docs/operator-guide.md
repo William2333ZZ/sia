@@ -561,11 +561,11 @@ there as a pull request into a `sia-live` branch.
 - A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
   put text in front of the AI.
 - A project's repository is private, or you have said for it that everyone may read what SIA writes there: its branches and
-  commits, its pull requests, and, where the Orders are issues there, SIA's questions, your answers and the reasons. Say
-  it with `sia project public <name> yes` and take it back with `no`. A `no` counts at once, also while another setting
-  in the Kernel config is wrong. The word stands there as `"public": "<owner>/<repo>"` at the project and counts for the
-  repository that it names, so when you change `repo`, say it again. It also needs `sia claude-login` where Claude Code
-  works on a Mac, and what other people write there still does not count.
+  commits, its pull requests, and, where the Orders are issues there, the Orders that SIA writes or changes, its questions,
+  your answers and its reasons. Say it with `sia project public <name> yes` and take it back with `no`. A `no` counts at
+  once, also while another setting in the Kernel config is wrong. The word stands there as `"public": "<owner>/<repo>"` at
+  the project and counts for the repository that it names, so when you change `repo`, say it again. It also needs
+  `sia claude-login` where Claude Code works on a Mac, and what other people write there still does not count.
 - Without that word SIA writes nothing in a public repository. It approves no Order for it and starts none, and
   `sia status` says so. A Run at work when the repository turns public stops before its next write there.
 - Before you say it, read a pull request that SIA made. It names your private Orders repository, the check command and the

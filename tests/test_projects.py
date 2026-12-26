@@ -1188,13 +1188,21 @@ class PublicByThePersonsWord(PublicCase):
         self.seed({"README.md": "front end\n"})
         self.register()
         self.make_public()
-        self.say("yes")
-        self.file_for()
+        self.config(lambda raw: raw["github"].update(repo="you/orders"))
+        agreed = self.say("yes")
+        n = self.file_for()
         self.serve()
         (a,) = self.home.attempts()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(self.files_on_main()["app.txt"], "home page\n")
-        self.assertEqual([p["state"] for p in self.project_gh()._load()["prs"].values()], ["merged"])
+        (pr,) = self.project_gh()._load()["prs"].values()
+        self.assertEqual(pr["state"], "merged")
+        for held, named in ((self.home.gh.get_issue(n)["title"], "the Order's title"), (a["change_note"], "what changed and why"),
+                            ("Check command `", "your check command"), ("Written by AI: ", "the programs that did the work"),
+                            (f"you/orders#{n}", "the name of the repository with your Orders")):
+            with self.subTest(named):
+                self.assertIn(held, f"{pr['title']}\n{pr['body']}")
+                self.assertIn(named, agreed)
 
 
 class RefusedBeforeTheWork(PublicCase):
