@@ -426,14 +426,15 @@ def _tried(k, p, repo: Path, commit: str, seconds: float) -> tuple[bool | None, 
             line_packages.put_line(k, {"line": {"name": line, "number": line_packages.line_current(k, line)}}, folder.parent)
     ran: dict = {}
     code, out = sandbox_run.try_once(k, p.check, lay_out, seconds, projects.packages(k, p.name), ran)
+    besides = projects.about_packages(k, p.name, ran["refused_hosts"])
     if code is None:
-        return None, f"It was not done after {seconds:g} seconds, and a Run gives it no more.", projects.about_packages(k, p.name, ran["refused_hosts"])
+        return None, f"It was not done after {seconds:g} seconds, and a Run gives it no more.", besides
     last = _last_lines(out)
     said = f"Its last lines:\n{last}" if last else "It printed nothing."
     if code == 0:
         return True, said if last else f"{said} If your tests print something when you run them, this command does not run them.", ""
     missing = f" With 127, a shell says that it found no program of that name. {projects.PROGRAMS}" if code == 127 else ""
-    return False, f"It did not pass: exit code {code}.{missing} {said}", projects.about_packages(k, p.name, ran["refused_hosts"])
+    return False, f"It did not pass: exit code {code}.{missing} {said}", besides
 
 
 COLOUR = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")  # and whatever else a terminal takes as an order

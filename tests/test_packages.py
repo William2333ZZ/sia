@@ -52,9 +52,9 @@ class Case(ProjectCase):
         self.internet = FakeProxy()
         self.addCleanup(self.internet.close)
 
-    def home_with(self, *asked: str, implementers: dict | None = None) -> None:
-        """A home with the project front, whose tests ask for these hosts."""
-        self.home.setup(implementers or {}, parallel=1)
+    def home_with(self, *asked: str, agent: dict | None = None, reviewer: dict | None = None) -> None:
+        """A home with the project front, whose tests ask for these hosts, and what the agents of the first Order do."""
+        self.home.setup({1: agent} if agent else {}, {1: reviewer} if reviewer else None, parallel=1)
         self.config(lambda raw: raw.update(network={"proxy": "http://127.0.0.1:%d" % self.internet.address[1]}))
         self.seed({"ask.py": ASK})
         self.register(check=" ".join(("python3 ask.py", *asked)))
@@ -77,6 +77,17 @@ class Case(ProjectCase):
         r = self.home.sia(*command)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return " ".join(r.stdout.split())
+
+    def run_of(self, *asked: str, word: tuple[str, ...] = (), agent: dict | None = None, reviewer: dict | None = None) -> dict:
+        """One Order for front, whose tests ask for these hosts, done by an agent. The Run's record."""
+        self.home_with(*asked, agent=agent or impl_writes({"app.txt": "home page\n"}), reviewer=reviewer)
+        if word:
+            self.packages(*word)
+        self.file_for()
+        r = self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        (a,) = self.home.attempts()
+        return a
 
 
 class TheWord(Case):
@@ -252,17 +263,6 @@ class TheTests(Case):
         with mock.patch.object(launcher, "SYSTEM", "darwin"):
             self.assertEqual(projects.about_packages(Kernel(self.home.path), "front", ()), "", "on macOS nothing is closed to them")
 
-    def run_of(self, *asked: str, word: tuple[str, ...] = (), agent: dict | None = None) -> dict:
-        """One Order for front, whose tests ask for these hosts, done by an agent. The Run's record."""
-        self.home_with(*asked, implementers={1: agent or impl_writes({"app.txt": "home page\n"})})
-        if word:
-            self.packages(*word)
-        self.file_for()
-        r = self.home.sia("serve", "--until-idle", timeout=300)
-        self.assertNotIn("Traceback", r.stdout + r.stderr)
-        (a,) = self.home.attempts()
-        return a
-
     def test_the_check_of_a_run_reaches_them_too(self):
         a = self.run_of(OURS, word=("yes", OURS))
         self.assertEqual(a["status"], "succeeded", a["reason"])
@@ -286,7 +286,7 @@ class TheTests(Case):
 
     def test_tests_that_have_no_end_say_it_too(self):
         """An installer that waits for a network it does not have can outlast them."""
-        self.home_with(implementers={1: impl_writes({"app.txt": "home page\n"})})
+        self.home_with(agent=impl_writes({"app.txt": "home page\n"}))
         self.register(check="sleep 77")
         self.config(lambda raw: raw.update(checks_timeout_seconds=1))
         said = json.loads(self.home.sia("project", "try", "front", "--json").stdout)
@@ -295,6 +295,37 @@ class TheTests(Case):
         self.serve()
         (a,) = self.home.attempts()
         self.assertRegex(a["reason"], r"^The project's check \(`sleep 77`\) ran 1 seconds and had not finished.+ " + re.escape(OFFER) + "$")
+
+
+class TheAgents(Case):
+    def hosts_of_agents(self) -> dict[str, set[str]]:
+        """What the agents were told when they asked, by role."""
+        said: dict[str, set[str]] = {}
+        for call in self.home.calls():
+            said.setdefault(call["role"], set()).update(line for ran in call.get("ran", []) for line in ran["tail"].splitlines())
+        return said
+
+    def test_the_agents_that_work_on_it_reach_them_too(self):
+        """An agent runs the tests itself before it hands its work over, and Review reads and runs what it made."""
+        asks = {"run": [["python3", "-c", ASK, OURS, OTHER]]}
+        for word, told in ((("yes", OURS), {f"{OURS} {OPEN}", f"{OTHER} {REFUSED}"}), ((), {f"{OURS} {NONE}", f"{OTHER} {NONE}"})):
+            with self.subTest(word):
+                self.setUp()
+                a = self.run_of(word=word, agent={**impl_writes({"app.txt": "home page\n"}), **asks}, reviewer={**reviewer_note(1), **asks})
+                self.assertEqual(a["status"], "succeeded", a["reason"])
+                self.assertEqual(self.hosts_of_agents(), {"implementer": told, "reviewer": told})
+
+    def test_sias_own_work_gets_no_way_out(self):
+        """The word is for one project. A Run of SIA's own part has none, and nothing it checks reaches the internet."""
+        ask = {"run": [["python3", "-c", ASK, OURS]]}
+        self.home_with(agent={**impl_writes({"sia/x.py": "X = 1\n"}), **ask})
+        self.packages("yes", OURS)
+        self.approve(1)
+        self.serve()
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(self.hosts_of_agents()["implementer"], {f"{OURS} {NONE}"})
+        self.assertEqual(self.internet.asked, [])
 
 
 if __name__ == "__main__":

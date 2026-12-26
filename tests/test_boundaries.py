@@ -320,7 +320,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/agents.py", "launcher"):
         "L2 -> L2, same layer: module level, claude_argv, codex_argv, the launches and the adapters' launch",
     ("kernel/agents.py", "seats"): "L2 -> L2, local import (cycle): Team.agencies, Team.slots_of, Team.assign",
-    ("kernel/calls.py", "projects"): "L3 -> L4, local import (cycle): run_triage",
+    ("kernel/calls.py", "projects"): "L3 -> L4, local import (cycle): call_agent, run_triage",
     ("kernel/calls.py", "triage"): "L3 -> L5, local import (cycle): run_triage.doc, run_triage",
     ("kernel/candidate_checks.py", "line_packages"): "L3 -> L4, upward: run",
     ("kernel/candidate_checks.py", "project_flow"): "L3 -> L4, local import (cycle): run",
@@ -397,6 +397,7 @@ LOCAL_IMPORTS = {
     ("kernel/agents.py", "Team.agencies", "seats"): "seats -> agents",
     ("kernel/agents.py", "Team.assign", "seats"): "seats -> agents",
     ("kernel/agents.py", "Team.slots_of", "seats"): "seats -> agents",
+    ("kernel/calls.py", "call_agent", "projects"): "projects -> project_queues -> workflow_host -> calls",
     ("kernel/calls.py", "run_triage", "projects"): "projects -> project_queues -> workflow_host -> calls",
     ("kernel/calls.py", "run_triage", "triage"): "triage -> workflow_host -> calls",
     ("kernel/candidate_checks.py", "run", "project_flow"): "project_flow -> candidate_checks",
