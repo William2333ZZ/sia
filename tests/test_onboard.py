@@ -441,6 +441,31 @@ class Onboarding(Case):
         self.onboard(*FRONT, "--seats", "0")
         self.assertEqual([s.get("agency") for s in self.raw()["agent"]["slots"]], [None, None, None])
 
+    def test_a_project_is_taken_off_again_and_connected_again(self):
+        self.home.setup({}, parallel=3)
+        self.seed({"README.md": "front end\n"})
+        self.slots(FAKE, FAKE, FAKE)
+        before = self.raw()
+        self.assertIn("Undo: `sia project remove front`", self.onboard(*FRONT, "--seats", "1"))
+        connected = self.raw()
+        r = self.home.sia("project", "remove", "front")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SIA works on front no more. Nothing was deleted", r.stdout)
+        self.assertEqual(self.raw(), {**before, "projects": {}})
+        self.assertNotIn("front", self.home.sia("project", "list").stdout)
+        self.onboard(*FRONT, "--seats", "1")
+        self.assertEqual(self.raw(), connected)
+
+    def test_only_a_connected_project_is_taken_off(self):
+        self.home.setup({}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        self.onboard(*FRONT)
+        before = self.snapshot()
+        for words, said in (("remove",), "write `sia project remove <name>`"), (("remove", "shop"), "SIA has no project named shop. It has front."):
+            r = self.home.sia("project", *words)
+            self.assertEqual((r.returncode, self.snapshot()), (2, before), r.stdout + r.stderr)
+            self.assertIn(said, r.stdout)
+
     def test_a_line_by_directory_is_installed_and_by_name_is_pinned(self):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"})

@@ -235,6 +235,11 @@ class Kernel:
                 return runs.EXIT_REFUSED, "Not changed: write `sia project folder <name> <your folder>` (without a folder SIA forgets it)."
             ok, text = projects.set_folder(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "remove":
+            if not name:
+                return runs.EXIT_REFUSED, "Not changed: write `sia project remove <name>`. `sia project list` shows the names."
+            ok, text = projects.remove(self, name)
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return runs.EXIT_REFUSED, "Not registered: write `sia project add <name> <owner/repo> --check \"<command>\"`."
         ok, text = projects.add(self, name, repo, check, branch)

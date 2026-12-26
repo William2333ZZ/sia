@@ -439,6 +439,30 @@ def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
                   f"SIA knows no folder of yours for {name}. To name one: `sia project folder {name} <your folder>`.")
 
 
+def remove(k, name: str) -> tuple[bool, str]:
+    """The decision maker's `sia project remove <name>`: SIA works on this project no more. Only its registration goes, and
+    the seats it had alone go back. So connecting it again goes on from there."""
+    reg, problem = registry(k.config.raw())
+    if not problem and name not in reg:
+        return False, f"SIA has no project named {brief(name, 40)}." + (f" It has {', '.join(sorted(reg))}." if reg else "")
+    if not problem and (left := _unfinished(k, name)):
+        return False, (f"Nothing changed: SIA is not finished with {name}: {', '.join(left)}. Wait for it, or take each Order back "
+                       "with `sia order drop <Order>`, then write this again.")
+    try:
+        with k.config.rewrite() as raw:
+            _registered_in(raw, name)
+            del raw["projects"][name]
+            slots = (raw.get("agent") or {}).get("slots")
+            for slot in slots if isinstance(slots, list) else ():
+                if isinstance(slot, dict) and slot.get("agency") == name:
+                    del slot["agency"]
+    except config.Unchanged as e:
+        return False, f"Nothing changed: {e}."
+    k.record.event("project_removed", None, project=name)
+    return True, (f"SIA works on {name} no more. Nothing was deleted: SIA's copy of it, its Orders and what its Runs made stay, and "
+                  "connecting it again goes on from there.")
+
+
 def own_queue_problem(k, p: project_tree.Project) -> str:
     """Why p's Orders can't be filed in p's own repo now (ADR-0027); "" when they can."""
     try:
@@ -466,16 +490,33 @@ def _registered_in(raw: dict, name: str) -> None:
         raise config.Unchanged(problem or f"project {name} is not registered (run `sia project add` first)")
 
 
+def _unfinished(k, name: str) -> list[str]:
+    """This project's Runs that have not ended, and its approved Orders still open, in SIA's repo and in its own."""
+    doing = _doing(k, name)
+    return [*map(_run_said, doing),
+            *(x for desk in (desks.sia(k), *(d for d in desks.own_queues(k) if d.name == name)) for x in _to_do(desk, name, doing))]
+
+
 def _still_in_sia(k, name: str) -> list[str]:
-    """This project's unfinished work in SIA's repo: Runs that have not ended, approved Orders still open (also those
-    whose state cannot be read)."""
-    desk = desks.sia(k)
-    doing = [a for a in k.runs.all() if a.get("kind") == KIND and a["project"]["name"] == name
-             and not a.get("order") and runs.unfinished(a)]
-    busy = desks.on(desk, doing)
-    out = [f"Run {a['number']} ({desks.show(a)})" for a in doing]
+    """The same, of what is in SIA's repo."""
+    doing = [a for a in _doing(k, name) if not a.get("order")]
+    return [*map(_run_said, doing), *_to_do(desks.sia(k), name, doing)]
+
+
+def _doing(k, name: str) -> list[dict]:
+    return [a for a in k.runs.all() if a.get("kind") == KIND and a["project"]["name"] == name and runs.unfinished(a)]
+
+
+def _run_said(a: dict) -> str:
+    return f"Run {a['number']} ({desks.show(a)})"
+
+
+def _to_do(desk: desks.Desk, name: str, doing: list[dict]) -> list[str]:
+    """This project's approved Orders on this desk that none of these Runs works on and that are open, or whose state cannot
+    be read."""
+    busy, out = desks.on(desk, doing), []
     for n, rec in sorted((int(x), r) for x, r in desk.items.load().items()):
-        if n in busy or not rec.get("approved") or (rec.get("lock") or {}).get("project") != name:
+        if n in busy or not rec.get("approved") or (desk.is_sia and (rec.get("lock") or {}).get("project") != name):
             continue
         try:
             issue = desk.gh.get_issue(n)

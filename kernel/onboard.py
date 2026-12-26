@@ -437,7 +437,7 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
 def _register(plan: Plan, before, local: bool) -> Step:
     p = plan.p
     changed = before is None or (before.branch, before.check) != (p.branch, p.check)
-    undo = (f"Undo: by hand, remove {p.name} from projects in the Kernel config" if before is None else
+    undo = (f"Undo: `sia project remove {p.name}`" if before is None else
             f"Undo: connect it again with branch {before.branch} and check command `{before.check_text}`")
     of = "" if local else f" of {p.repo}"
     return Step(f"SIA works on branch {p.branch}{of}, and tests each change with `{p.check_text}`", changed, undo)

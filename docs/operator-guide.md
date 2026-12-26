@@ -94,6 +94,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   `{"passed": true, "says": ""}`. `passed` is `null` when nobody knows, for example when the command took longer than a Run
   gives it, and `says` is the reason or the last lines. It exits with 0 when the command passed, with 1 when it did not or
   nobody knows, and with 2 for a project that is not registered.
+- `sia project remove my-app` takes a project off SIA again. It deletes nothing: SIA's copy, the Orders and what the Runs made
+  stay, and connecting the project again goes on from there. It refuses while an Order of the project is approved or at work.
 - `sia project onboard … --json` prints one object for a program in place of the report, with `--dry-run` and without:
   `{"name": "my-app", "repo": "local/my-app", "connected": false, "steps": [{"text": "…", "change": true, "undo": "…",
   "note": false}], "needs": "", "says": "", "command": ""}`. `steps` are what it would do or did. When there are none, `says`
@@ -137,7 +139,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
 | `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
-| `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder` | Register and configure projects |
+| `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder`, `remove` | Register and configure projects, or take one off again |
 | `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
