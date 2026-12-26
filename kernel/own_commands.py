@@ -68,7 +68,7 @@ def handoff(argv: list[str], kernel_commands) -> int | None:
     home, words = split(argv)
     if not home or not words or words[0].startswith("-") or words[0] in kernel_commands:
         return None
-    code, output = run(Path(home), words)
+    code, output = run(Path(home), words, kernel_commands)
     sys.stdout.write(output)
     sys.stdout.flush()
     return code
@@ -82,7 +82,7 @@ def _lines(home: Path) -> list[dict] | None:
         return None
 
 
-def run(home: Path, argv: list[str]) -> tuple[int, str]:
+def run(home: Path, argv: list[str], kernel_commands) -> tuple[int, str]:
     """Run SIA's own command argv in the sandbox. Return (exit code, the output for the user)."""
     home = Path(os.path.realpath(home))
     name = argv[0]
@@ -100,7 +100,7 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
     cwd = Path(os.getcwd())
     message = {"protocol": PROTOCOL, "argv": list(argv),
                "data": {"versions": [dataclasses.asdict(v) for v in query.versions(home)],
-                        "lines": _lines(home),
+                        "lines": _lines(home), "kernel_commands": sorted(kernel_commands),
                         "cwd": str(cwd), "files": named_files(argv[1:], cwd, home)}}
     site = home / "commands" / f"{os.getpid()}-{secrets.token_hex(4)}"
     try:

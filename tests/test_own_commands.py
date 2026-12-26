@@ -122,6 +122,12 @@ class SeedEntry(OwnCommandsCase):
         r = subprocess.run([*SIA, "hi"], capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual((r.returncode, r.stdout), (0, "hello\n"), r.stderr)
 
+    def test_a_command_is_told_the_words_that_the_kernel_knows(self):
+        self.install(ENTRY.format(body="COMMANDS = {'hi': lambda args, data: print(*data['kernel_commands']) or 0}"))
+        words = self.home.sia("hi").stdout.split()
+        self.assertIn("approve", words)
+        self.assertNotIn("hi", words)
+
     def test_options_after_the_command_name_belong_to_the_command(self):
         self.install(ENTRY.format(body="COMMANDS = {'echo': lambda args, data: print(*args) or 0}"))
         r = self.home.sia("echo", "--home", "/elsewhere", "--help")
