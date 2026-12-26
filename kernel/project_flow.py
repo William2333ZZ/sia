@@ -331,6 +331,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             kind, failure = _checks(k, a, cfg, Path(tmp) / "final", ran)
             what, remote = f"the project's check (`{p.check_text}`)", False
             if kind == "finished" and not failure and not k.stop_requested():
+                projects.tests_found(k, p, True)
                 far = candidate_checks.run_required(k, a, p.name, Path(tmp) / "final")
                 if far.kind == "stopped":
                     kind = "stopped"

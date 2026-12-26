@@ -129,12 +129,16 @@ class Registry(Case):
                 self.assertNotIn("sia/", r.stdout, branch)
 
     def test_a_check_command_that_cannot_run_is_refused_with_the_reason(self):
-        """`cd web && npm test` would start /usr/bin/cd, which ends with 0 whatever changed."""
+        """Each of these would fail every change or, worse, pass every one."""
         self.home.setup({}, parallel=2)
-        for typed, said in (("cd web && npm test", "so && would not work. Put the steps in a script"), ("cd web\nnpm test", "so a second line would"),
-                            ("cd web", "cd by itself tests nothing"),
-                            ("npm test | tee log", "so | would not work"), ("npm test ~/x", "so ~ would not work"), ("sh -c 'exit 1", "No closing quotation"),
-                            ("CI=1 npm test", "write it as: env CI=1 npm test"), ("nosuchprogram", "finds no program nosuchprogram"),
+        for typed, said in (("npm test; echo done", "With ;, a test that fails would not count. Join the steps with &&"),
+                            ("cd web\nnpm test", "With a second line, a test"), ("npm test || true", "With ||, a test"), ("npm test &", "With &, a test"),
+                            ("cd web", "cd by itself tests nothing"), ("/usr/bin/cd web", "cd by itself tests nothing"),
+                            ("env CI=1 cd web", "cd by itself tests nothing"), ("env CI=1 nosuchprogram", "finds no program nosuchprogram"),
+                            ("python3", "python3 by itself tests nothing. Write after it"), ("/bin/sh", "sh by itself tests nothing"),
+                            ("env", "env by itself tests nothing"), ("env CI=1 node", "node by itself tests nothing"),
+                            ("npm test 2>&1 | tee log", "With |, a test"), ("sh -c 'exit 1", "No closing quotation"),
+                            ("nosuchprogram", "finds no program nosuchprogram"),
                             ("sh" + " x" * 20, "at most 20 words"), ("sh " + "x" * 501, "at most 20 words"), ("sh ''", "at most 20 words")):
             with self.subTest(typed[:20]):
                 r = self.home.sia("project", "add", "front", "a/b", "--check", typed)
@@ -142,7 +146,11 @@ class Registry(Case):
                 self.assertIn(said, r.stdout)
         self.assertNotIn("projects", json.loads((self.home.kernel / "config.json").read_text()))
         for typed, words in (("sh -c 'cd web && npm test'", ["sh", "-c", "cd web && npm test"]), ('env CI=1 sh "a  b"', ["env", "CI=1", "sh", "a  b"]),
-                             ("./test.sh", ["./test.sh"]), ("sh -c 'one\ntwo' ", ["sh", "-c", "one\ntwo"])):
+                             ("env -i sh x.sh", ["env", "-i", "sh", "x.sh"]), ("sh -c true '#1' a#b", ["sh", "-c", "true", "#1", "a#b"]),
+                             ("true", ["true"]), ("env CI=1 ./test.sh", ["env", "CI=1", "./test.sh"]), (r"sh run \$A '&&'", ["sh", "run", "$A", "&&"]),
+                             *((x, ["sh", "-c", x]) for x in ("cd web && npm test", "CI=1 npm test", "make test 2>&1", "make test &>log", "ls *.py",
+                                                              "npm test $ARGS", "npm test # all", "(cd web && npm test)", "npm test < /dev/null")),
+                             ("./test.sh", ["./test.sh"]), ("sh -c 'one\ntwo' \n", ["sh", "-c", "one\ntwo"])):
             with self.subTest(typed):  # ./test.sh: whether a repository on GitHub has it, nothing here can say
                 self.register(check=typed)
                 self.assertEqual(json.loads((self.home.kernel / "config.json").read_text())["projects"]["front"]["check"], words)

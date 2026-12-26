@@ -214,39 +214,42 @@ class Guide:
         try:
             plan = self.look(k)
         except (onboard.Refused, limits.ConfigError) as e:
-            raise Stopped(runs.EXIT_REFUSED, f"Not connected: {str(e).rstrip('.')}.") from None
+            raise Stopped(runs.EXIT_REFUSED, f"Nothing changed: {str(e).rstrip('.')}.") from None
         self.project, self.alone = plan.p, self.by_hand(plan.p.name)
-        notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note]
+        notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note and s.text != self.told]
         changes = [f"  {onboard.told(s, True)}" for s in plan.steps if s.change]
         if plan.connected:
             say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
-            if not changes:
-                return
-            if not (sys.stdin and sys.stdin.isatty()):  # not needed to go on, so nothing stops here
-                return say("  SIA's page can list the git worktrees you make there, once SIA knows that the folder is yours:",
-                           f"  {doctor.sia(self.home, 'project', 'folder', plan.p.name, str(self.folder))}")
+            if changes and not (sys.stdin and sys.stdin.isatty()):  # not needed to go on, so nothing stops here
+                say("  SIA did not do this yet, as nobody can be asked here:", *(f"  - {s.text}" for s in plan.steps if s.change),
+                    "  This does it:", f"  {doctor.sia(self.home, 'project', 'onboard', str(self.folder))}")
+                changes = []
             say(*changes)
-            if not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
-                return
+            if changes and not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
+                changes = []
         else:
             say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:", *changes, *notes)
             agree("  Connect it? [y/n] ", "Not connected.")
-        code, text = onboard.connect(k, plan)
-        if code != runs.EXIT_OK:
-            raise Stopped(code, text)
-        if plan.connected:
+        if changes:
+            code, text = onboard.connect(k, plan)
+            if code != runs.EXIT_OK:
+                raise Stopped(code, text)
+        if not plan.connected:
+            say(f"  Connected as {plan.p.name}.")
+        if all(seen["name"] != plan.p.name for seen in projects.tests_to_pass(k)):
             return
-        say(f"  Connected as {plan.p.name}.")
         try:
             say("", f"  Now SIA tries `{plan.p.check_text}` once, in the sandbox, on its copy. This uses none of your plan.",
                 "  Ctrl-C ends only this try.")
             passed, says = doctor.try_tests(k, plan.p)
         except KeyboardInterrupt:
             passed, says = None, "You stopped it, so nobody knows yet whether it passes."
-        say(*doctor.shown([doctor.Check(passed or None, says.replace("\n", "\n    ") or "it passed")]))
+        says = ("It passed. " if passed else "") + says
+        say(*doctor.shown([doctor.Check(passed or None, says.replace("\n", "\n    "))]))
         if not passed:
-            say("  SIA merges nothing into its copy until this passes there. To register another command:",
-                f"  {self.alone}")
+            say("  SIA merges nothing into its copy until this passes there. Once you have committed a repair in your folder, this",
+                "  takes it and tries again:", f"  {doctor.sia(self.home, 'start', str(self.folder))}",
+                "  To register another command:", f"  {self.alone}")
 
     def init_line(self, home: Path) -> str:
         """The command that only makes this home; "" where none can be made."""
@@ -264,7 +267,7 @@ class Guide:
 
     def look(self, k) -> onboard.Plan:
         """The plan for the folder, with what only the person knows asked for when it is missing."""
-        name, check, same = None, None, False
+        name, check, same, self.told = None, None, False, ""
         while True:
             self.alone = self.by_hand(name)
             try:
@@ -278,9 +281,12 @@ class Guide:
                 say("", f"  {e.says}.")
                 name = ask("  A short name for this project: ", _name)
             except onboard.NeedsCheck as e:
+                if not self.told:  # it says what to commit first
+                    self.told = onboard.what_sia_does("")
+                    say("", *(textwrap.fill(f"{x}.", 108, initial_indent="  ", subsequent_indent="  ") for x in [self.told]))
                 say("", textwrap.fill(f"{e.says}.", 108, initial_indent="  ", subsequent_indent="  "))
                 check = ask("  Which command tests the project, such as python3 -m unittest? ",
-                            lambda typed: projects.test_command(k, typed, self.folder) and typed)
+                            lambda typed: projects.test_command(k, typed, (self.folder.resolve(), "HEAD")) and typed)
 
     def first_order(self) -> None:
         k, p = Kernel(self.home), self.project

@@ -129,7 +129,7 @@ starts on it. After a repair, install it again.
 
 The review is a filter; the check command decides. The Kernel runs it in the sandbox after the review passes,
 on the exact tree it will merge, and merges only on exit code 0. It is registered in the Kernel config, so
-agents cannot change which command runs, and it runs without a shell: no `&&`, pipes or `$VARIABLES`.
+agents cannot change which command runs.
 
 - Put the check's scripts in `tools/`, not in the project, where the implementer could edit them.
 - Make an empty or half-done change fail. Compiling is not enough: an empty function compiles.

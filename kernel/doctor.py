@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -379,7 +380,7 @@ def _existing(path: Path) -> Path:
 
 def try_tests(k, p) -> tuple[bool | None, str]:
     """The project's test command, tried once on the last commit of its branch, laid out as for a Run's checks. It uses no plan.
-    (Whether it passed, None when nobody knows; what the person should know of it, "" when it passed.)"""
+    (Whether it passed, None when nobody knows; its last lines, or why not.) What it found is kept (projects.tests_found)."""
     seconds, problem = candidate_checks.timeout_from(k.config.raw())
     try:
         if problem:
@@ -387,23 +388,47 @@ def try_tests(k, p) -> tuple[bool | None, str]:
         with filelock.hold(k.kernel_dir / "state" / "try-once.lock"):  # two at once would fetch into one mirror and lay out in one folder
             repo, commit = _last_commit(k, p)
             if commit is None:
-                return None, f"{p.name} has no commit yet, so there is nothing to test."
-            tree = project_tree.tree_of(repo, commit)
-
-            def lay_out(folder: Path) -> None:
-                project_tree.export(repo, tree, folder)
-                line = projects.line_of(k, p.name)
-                if line and not projects.line_problem(k, p.name):  # the command may use the tools in ../line/
-                    line_packages.put_line(k, {"line": {"name": line, "number": line_packages.line_current(k, line)}}, folder.parent)
-            code, out = sandbox_run.try_once(k, p.check, lay_out, seconds)
+                raise limits.ConfigError(f"{p.name} has no commit yet, so there is nothing to test")
+            passed, says = _tried(k, p, repo, commit, seconds)
     except (project_tree.BadTree, project_tree.NoBranch, limits.ConfigError, OSError, ValueError) as e:
-        return None, f"Nobody knows yet whether it passes: {e}"
-    if code == 0:
-        return True, ""
+        return None, f"Nobody knows yet whether it passes: {str(e).rstrip('.')}."
+    projects.tests_found(k, p, passed, says)
+    return passed, says
+
+
+def _tried(k, p, repo: Path, commit: str, seconds: float) -> tuple[bool | None, str]:
+    tree = project_tree.tree_of(repo, commit)
+    if why := project_tree.tree_problems(repo, tree):  # each of its Orders would end at once (project_flow)
+        return None, f"SIA cannot work on this project as it is: it {why}."
+    try:
+        projects.test_command(k, p.check_text, (repo, commit))
+    except ValueError as e:  # one from before SIA refused it can pass and test nothing
+        return False, str(e)
+
+    def lay_out(folder: Path) -> None:
+        project_tree.export(repo, tree, folder)
+        line = projects.line_of(k, p.name)
+        if line and not projects.line_problem(k, p.name):  # the command may use the tools in ../line/
+            line_packages.put_line(k, {"line": {"name": line, "number": line_packages.line_current(k, line)}}, folder.parent)
+    code, out = sandbox_run.try_once(k, p.check, lay_out, seconds)
     if code is None:
         return None, f"It was not done after {seconds:g} seconds, and a Run gives it no more."
-    last = "".join(c for c in out if c in "\n\t" or c.isprintable()).strip().splitlines()[-5:] or ["(it printed nothing)"]
-    return False, "\n".join([f"It did not pass: exit code {code}. Its last lines:", *(x[:300] for x in last)])
+    last = _last_lines(out)
+    said = f"Its last lines:\n{last}" if last else "It printed nothing."
+    if code == 0:
+        return True, said
+    missing = f" With 127, a shell says that it found no program of that name. {projects.PROGRAMS}" if code == 127 else ""
+    return False, f"It did not pass: exit code {code}.{missing} {said}"
+
+
+COLOUR = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")  # and whatever else a terminal takes as an order
+
+
+def _last_lines(out: str) -> str:
+    """The end of what a program printed, as a terminal shows it: no line that is empty or only drawn."""
+    seen = (line.rpartition("\r")[2] for line in COLOUR.sub("", out).replace("\r\n", "\n").split("\n"))
+    lines = ["".join(c for c in line if c == "\t" or c.isprintable()).rstrip()[:300] for line in seen]
+    return "\n".join([line for line in lines if re.search(r"\w", line)][-8:])
 
 
 def _last_commit(k, p) -> tuple[Path, str | None]:
@@ -429,10 +454,16 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(s) != signal.SIG_IGN:
             signal.signal(s, stop)
-    p, wrong = projects.registered(k).get(name), projects.registry(k.config.raw())[1]
+    try:
+        there, wrong = projects.registry(k.config.whole())
+    except config.Unchanged as e:
+        there, wrong = {}, str(e)
+    else:
+        wrong = wrong and projects.written_wrong(wrong)
+    p = there.get(name)
     if p is None:
-        code, passed, says = 2, None, (f"{projects.written_wrong(wrong)}." if wrong else
-                                       f"SIA has no project named {name}." if name else "Name the project whose test command SIA should try: `sia project try <name>`.")
+        code, passed, says = 2, None, (f"{wrong}." if wrong else f"SIA has no project named {name}." if name else
+                                       "Name the project whose test command SIA should try: `sia project try <name>`.")
     else:
         if not as_json:
             questions.say(f"SIA tries `{p.check_text}` once, in the sandbox, on its copy of {p.name}. This uses none of your plan. "
@@ -446,7 +477,7 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
         return code, json.dumps({"passed": passed, "says": says}, ensure_ascii=False)
     if passed is False:
         says += f"\nSIA takes no change until it passes. To give another command: `sia project onboard {p.repo} --check \"<command>\"`"
-    return code, says or "It passed."
+    return code, f"It passed. {says}" if passed else says
 
 
 # ---------------------------------------------------------------- sia init

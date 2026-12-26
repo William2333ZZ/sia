@@ -233,16 +233,17 @@ def _ls_remote(*asked: str, auth: tuple[str, ...], repo: Path | None = None) -> 
     return [line.split("\t", 1) for line in out.splitlines() if "\t" in line]
 
 
-def seed_branch(k, p: Project, src: Path, commit: str) -> None:
-    """A local queue's project that starts from a directory on this machine: its commit becomes p's branch in the
+def seed_branch(k, p: Project, src: Path, commit: str, was: str = "") -> None:
+    """A local queue's project whose files come from a directory on this machine: its commit becomes p's branch in the
     Kernel's local repo, with the history that the directory has, or that commit alone when files of older ones are missing
-    there. Only while that branch is not there (ConfigError otherwise): nothing is overwritten."""
+    there. was: the commit that this branch is at, which the directory has too; "" while it is not there. Anything else is a
+    ConfigError: nothing is overwritten."""
     gh = channel(k, p)
     gh.must_be_private()
     repo = Path(gh.git_remote()[0])
     # Without --update-shallow git only warns: it takes a shallow clone's commit but not the note that its history ends there
     git(repo, "fetch", "-q", "--no-tags", "--update-shallow", *(["--depth=1"] if lacks(src, commit) else []), str(src), commit)
-    git(repo, "update-ref", f"refs/heads/{p.branch}", commit, "")
+    git(repo, "update-ref", f"refs/heads/{p.branch}", commit, was)
     git(repo, "config", SOURCE, str(src))
 
 
@@ -377,11 +378,12 @@ def ignored(top: Path, folder: Path) -> bool:
 
 def history(k, p: Project, src: Path, head: str, tip: str) -> str:
     """How the directory src (HEAD at head) and p's branch in the Kernel's local repo (at tip) are related, as far as the
-    two repositories know: "one" when one commit comes from the other; "parted" when both only start from the same ones,
-    as one project does whose two copies went on, and two projects made from one template; "" when they share none."""
+    two repositories know: "newer" when src has all that is in SIA's copy, and "older" the other way round; "parted" when both
+    only start from the same commits, as one project does whose two copies went on, and two projects made from one template; ""
+    when they share none."""
     own, copy = git_dir(src), local_copy(k, p.name)
     with _objects_of(own, copy, ends=_ends(own) + _start(k, p, src)) as both:  # neither repository need have the other's commit
-        for said, ask in (("one", ("--is-ancestor", tip, head)), ("one", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
+        for said, ask in (("newer", ("--is-ancestor", tip, head)), ("older", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
             if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
                 return said
         # An older git (2.34) takes a commit that it cannot read for the end of the history; this stops there. That head is
@@ -476,6 +478,11 @@ def fetch(k, p: Project, gh) -> str | None:
 
 def tree_of(repo: Path, commit: str | None) -> str:
     return git(repo, "rev-parse", f"{commit}^{{tree}}").strip() if commit else EMPTY_TREE
+
+
+def mode_of(repo: Path, commit: str, path: str) -> str:
+    """How git keeps this path in that commit of a repository or a person's folder, such as 100755; "" when it does not."""
+    return git(git_dir(repo), "ls-tree", "--full-tree", commit, "--", path, ok=(0, 128))[1].decode(errors="replace").partition(" ")[0]
 
 
 def _entries(repo: Path, tree: str) -> list[tuple[str, str, str]]:

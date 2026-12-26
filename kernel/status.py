@@ -334,7 +334,7 @@ def _lately(home: _Home) -> Iterator[Row]:
 # ---------------------------------------------------------------- what is held up
 
 def _trouble(home: _Home) -> Iterator[Row]:
-    for read in (_pause, _not_running, _guard, _held_programs, _login, _no_writes, _github, _damage, _not_dispatched, _settings,
+    for read in (_pause, _not_running, _guard, _held_programs, _login, _no_writes, _github, _damage, _tests, _not_dispatched, _settings,
                  _held_orders, _behind):
         try:
             yield from (Row(r.name, _begins(r.words)) for r in read(home))
@@ -428,6 +428,15 @@ def _github(home: _Home) -> Iterator[Row]:
         else:
             yield Row(BY_ITSELF, f"The {'Orders' if desk.name in home.queues else 'repository'} of {desk.name} cannot be read since "
                                  f"{_clock(seen['since'])}: {seen.get('why')}")
+
+
+def _tests(home: _Home) -> Iterator[Row]:
+    for seen in projects.tests_to_pass(home.k):
+        name, says = seen["name"], seen["says"].partition("\n")[0]
+        yield Row(f"sia project try {name}", (
+            f"The tests of {name} did not pass {_ago(seen['at'])}, so SIA merges nothing for it. This tries them again" if seen["passed"] is False else
+            f"Nobody knows whether the tests of {name} pass. {says.rstrip('.')}" if says else
+            f"SIA has not tried the tests of {name} yet. It merges nothing for it until they pass"))
 
 
 def _not_dispatched(home: _Home) -> Iterator[Row]:
@@ -669,8 +678,8 @@ def _steps(d: doing.Doing) -> list[str]:
 
 def for_a_program(k) -> str:
     """`sia status --json`: each Run at work, with its station and what goes on there. `now` is null where the program's output
-    tells nothing. And each project that SIA takes no Orders for now: since when, why, and the command that settles it
-    (project_queues.settled_by)."""
+    tells nothing. Each project that SIA takes no Orders for now: since when, why, and the command that settles it
+    (project_queues.settled_by). And each whose tests SIA has not seen pass (projects.tests_to_pass)."""
     k.runs.recover()  # as for a person: a Run whose process died is not at work
     log = _Log.read(k)
     return json.dumps({"at_work": [
@@ -679,7 +688,7 @@ def for_a_program(k) -> str:
             "todo": [{"text": text, "state": state} for text, state in d.todo]}}
         for a in k.runs.all() if runs.in_work(a)], "closed_projects": [
         {"name": d.name, "repo": d.repo, "since": seen["since"], "why": seen.get("why"), "settled_by": project_queues.settled_by(d, seen)}
-        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))]}, ensure_ascii=False)
+        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))], "tests_to_pass": projects.tests_to_pass(k)}, ensure_ascii=False)
 
 
 def of_order(k, at: tuple[str, int]) -> str:

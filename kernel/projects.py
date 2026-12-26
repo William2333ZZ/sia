@@ -31,13 +31,16 @@ Fetching the repo and checking out happen in this Run's
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
+import os
 import re
 import shlex
+import time
 from dataclasses import replace
 from pathlib import Path
 
-from kernel import config, desks, line_packages, login_check, project_queues, project_tree, runs, sandbox_run
+from kernel import config, desks, filelock, line_packages, login_check, project_queues, project_tree, runs, sandbox_run
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -65,9 +68,13 @@ def _branch_ok(b) -> bool:
     return all(BRANCH_PART_RE.fullmatch(x) and not x.endswith((".lock", ".")) and ".." not in x for x in parts)
 
 
+# The address of any page of a repository on GitHub, as a browser shows it.
+PAGE = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([^/\s]+/[^/\s?#]+?)(?:\.git)?(?:[/?#].*)?", re.I)
+
+
 def repo_of(typed: str) -> str:
     """The owner/repo that a person means, written so or as the repository's address on GitHub; "" for neither."""
-    address = project_tree.GITHUB_URL.fullmatch(typed)
+    address = project_tree.GITHUB_URL.fullmatch(typed) or PAGE.fullmatch(typed)
     name = address[1] if address else typed.removesuffix(".git")
     return name if REPO_RE.fullmatch(name) else ""
 
@@ -78,31 +85,67 @@ def _check_ok(c) -> bool:
 
 
 QUOTED = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)  # what a shell takes as it is
-SHELL = re.compile(r"&&|\|\||[;|&<>()$`*\n]|(?<!\S)~")
+HIDES = re.compile(r"\|\|?|;|\n|(?<![&<>])&(?![&>])")  # after these a shell goes on although the program before it failed
+SHELL = re.compile(r"[&<>()`*?$]|(?<!\S)[~#]")            # these mean something only to a shell
+SETS = re.compile(r"\w+=")
+# Each runs what stands after its name. Alone it reads an empty input, and ends well.
+RUNS_ANOTHER = re.compile(r"(env|sh|bash|dash|zsh|python|node|ruby|perl|php)[\d.]*")
 
 
-def test_command(k, typed: str, folder: Path | None = None) -> list[str]:
-    """The words of a project's test command as a person typed it; ValueError, with what to do, for one that cannot run. No
-    shell runs it: `cd web && npm test` would start /usr/bin/cd, which ends with 0 and so passes every change.
-    folder: the project, where a script of its own is looked for; None for a repository on GitHub, whose files are not here."""
-    words = shlex.split(typed)
+def test_command(k, typed: str, at: tuple[Path, str] | None = None) -> list[str]:
+    """The words of a project's test command, which does what it would do in the person's terminal; ValueError, with what to do, for
+    one that cannot run, or that passes every change. SIA starts it without a shell, so one that needs a shell gets it here.
+    at: the repository and the commit where a script of the project is looked for; None when they are not here."""
+    words, bare = shlex.split(typed), QUOTED.sub("x", typed.strip())
     if not words:
         raise ValueError("SIA needs a command that says whether a change is good.")
-    if found := SHELL.search(QUOTED.sub("", typed.strip())):
+    if found := HIDES.search(bare):
         sign = "a second line" if found[0] == "\n" else found[0]
-        raise ValueError(f"No shell runs it, so {sign} would not work. Put the steps in a script and name the script.")
-    if words[0] == "cd":  # macOS has it as a program too
-        raise ValueError("cd by itself tests nothing. Put the steps in a script and name the script.")
-    if re.match(r"\w+=", words[0]):
-        raise ValueError(f"No shell runs it, so write it as: env {typed}")
+        raise ValueError(f"With {sign}, a test that fails would not count. Join the steps with &&, or put them in a script and name it.")
+    if SHELL.search(bare) or SETS.match(words[0]):
+        words = ["sh", "-c", typed.strip()]
     if not _check_ok(words):
         raise ValueError(f"It can have at most {MAX_CHECK_ARGS} words, none of them empty or longer than {MAX_CHECK_ARG} letters. "
-                         "Put the steps in a script and name the script.")
-    unseen = "/" in words[0] and (folder is None or words[0].startswith("../line/"))  # that is there only while the command runs
-    if not unseen and not sandbox_run.has(k, words[0], folder):
-        raise ValueError(f"The sandbox finds no program {words[0]}. It has the system's programs, Homebrew's on macOS, and "
-                         "the scripts in your project.")
+                         "Put the steps in a script and name it.")
+    command = words
+    if Path(words[0]).name == "env":  # it only sets variables for the program that it starts
+        command = [*itertools.dropwhile(SETS.match, words[1:])] or ["env"]
+    name = Path(command[0]).name
+    if name == "cd":  # macOS has it as a program too
+        raise ValueError("cd by itself tests nothing. Write after it what tests the project, such as cd web && npm test.")
+    if len(command) == 1 and RUNS_ANOTHER.fullmatch(name):
+        raise ValueError(f"{name} by itself tests nothing. Write after it what it should run.")
+    if not command[0].startswith("-") and (why := _not_there(k, command[0], at)):  # an option of env
+        raise ValueError(why)
     return words
+
+
+PROGRAMS = ("It has the system's programs, Homebrew's on macOS, and the files that git holds of your project. A program in your home "
+            "folder, in node_modules or in a virtual environment is not there.")
+
+
+def _not_there(k, program: str, at: tuple[Path, str] | None) -> str:
+    """Why a Run would not find this program of a test command, and what to do; "" when it would, or when nobody can tell here."""
+    repo, commit = at or (None, "")
+    if program.startswith("/") and repo and Path(program).is_relative_to(repo):
+        return f"SIA tests its own copy of the project, so write it as ./{Path(program).relative_to(repo)}."
+    if "/" not in program or program.startswith("/"):
+        if sandbox_run.has(k, program):
+            return ""
+        if repo and "/" not in program and project_tree.mode_of(repo, commit, program):
+            return f"For the script in your project write ./{program}."
+        return f"The sandbox finds no program {program}. {PROGRAMS}"
+    path = os.path.normpath(program)
+    if repo is None or path.startswith("../line/"):  # that is there only while the command runs
+        return ""
+    how = "" if path.startswith("..") else project_tree.mode_of(repo, commit, path)
+    if how == "100644":
+        return f"{program} is not executable. Write sh {program}, or run chmod +x {program} and commit that."
+    if how in ("100755", "120000"):
+        return ""
+    if (repo / path).is_file():
+        return f"{program} is in your folder and in no commit, and SIA sees only what is committed. Commit it, or name a script that makes it."
+    return f"The project has no script {program}."
 
 
 def name_problem(name) -> str:
@@ -271,9 +314,50 @@ def lines_text(k) -> str:
     return "\n".join(["Installed Lines:", *out]) if out else "No Line is installed yet (`sia line install <directory>`)."
 
 
+# ====================================================================== whether a project's tests pass
+
+def _tests_file(k, name: str) -> Path:
+    return k.kernel_dir / "state" / "projects" / name / "tests.json"
+
+
+def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "") -> None:
+    """Keeps what p's test command said of the project as it is, until it passes: in a try or on a Run's change. passed: None when
+    nobody knows, says "" when nobody has tried it yet."""
+    file = _tests_file(k, p.name)
+    if not passed:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "at": time.time()},
+                                               ensure_ascii=False))
+    elif _tests_said(k, p):
+        file.unlink(missing_ok=True)
+
+
+def tests_to_pass(k) -> list[dict]:
+    """The connected projects whose tests SIA has not seen pass, so that it can merge nothing for them: {"name", "passed", "says",
+    "at"}, as tests_found kept it. A project from before this was kept is not among them, nor one whose test command is another
+    now."""
+    return [{"name": p.name, **{key: said[key] for key in ("passed", "says", "at")}}
+            for p in registered(k).values() if (said := _tests_said(k, p))]
+
+
+def _tests_said(k, p: project_tree.Project) -> dict | None:
+    """What is kept about the test command that p has now."""
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        said = json.loads(_tests_file(k, p.name).read_text())
+        if said["check"] == list(p.check) and {"passed", "says", "at"} <= said.keys():
+            return said
+    return None
+
+
+# ====================================================================== the person's commands
+
 def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple[bool, str]:
     """The decision maker's `sia project add`: written into the Kernel config."""
     repo = repo_of(repo) or repo
+    there = registered(k).get(name)
+    if there and there.repo.lower() != repo.lower():
+        return False, (f"Not registered: {name} is the project {there.repo} already. Give another name, or take that one off first "
+                       f"with `sia project remove {name}`.")
     try:
         argv = test_command(k, check)
     except (ValueError, ConfigError) as e:
@@ -282,8 +366,8 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
         return False, (f"Not registered: this SIA keeps its Orders on this computer, and takes a project from a folder here. Write "
                        f"`sia project onboard <your folder of {brief(repo, 80)}>`.")
     if not branch:
-        branch = "main"
-        if name not in registered(k) and (new := registry({"projects": {name: {"repo": repo, "check": argv}}})[0]):
+        branch = there.branch if there else "main"
+        if not there and (new := registry({"projects": {name: {"repo": repo, "check": argv}}})[0]):
             with contextlib.suppress(ConfigError, OSError):  # when it cannot be asked, _branch_hint says so
                 branch = project_tree.default_branch(k, new[name])
     try:
@@ -299,7 +383,10 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
     except config.Unchanged as e:
         return False, f"Not registered: {e}."
     k.record.event("project_registered", None, project=name, repo=repo, branch=branch, check=argv)
-    hint = _branch_hint(k, project_tree.Project(name, repo, branch, tuple(argv)))
+    now = project_tree.Project(name, repo, branch, tuple(argv))
+    if there is None or there.check != now.check:
+        tests_found(k, now, None)
+    hint = _branch_hint(k, now)
     return True, (f"Registered project {name}: branch {branch} of {repo}, check command `{shlex.join(argv)}`. "
                   f"Label an Order {LABEL_PREFIX}{name}, and once approved it goes to this project." + hint)
 
@@ -546,7 +633,8 @@ def list_text(k) -> str:
     if problem:
         return f"projects in the Kernel config is written wrong: {problem}. No project Order is dispatched."
     if not reg:
-        return "No outside project is registered yet (`sia project add <name> <owner/repo> --check \"<command>\"`)."
+        return ("No outside project is registered yet. `sia project onboard <your folder or owner/repo> --check \"<command>\"` "
+                "connects one.")
     return "Registered outside projects:\n" + "\n".join(
         f"- {p.name}: branch {p.branch} of {p.repo}, check command `{p.check_text}`, Order label {LABEL_PREFIX}{p.name}; goal: "
         + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
