@@ -82,9 +82,9 @@ PROCESS_STARTERS = {
                             "the approval), "
                             "and uses /bin/ps to find and end the processes those commands left (ADR-0023)",
     "kernel/claude_login.py": "when the user runs `sia claude-login`, runs claude setup-token in a pseudo terminal (#22)",
-    "kernel/service.py": "when the decision maker runs `sia service install|uninstall|status`, runs launchctl or systemctl --user "
-                         "outside the sandbox, "
-                         "touching only this home's one resident service (ADR-0031); dispatch, the keeper and Runs never call it",
+    "kernel/service.py": "when the decision maker runs `sia service start|install|uninstall|status`, runs launchctl or systemctl "
+                         "--user outside the sandbox, touching only this home's one resident service, and the resume of this home's "
+                         "guard (ADR-0031); dispatch, the keeper and Runs never call it",
     "kernel/login_check.py": "the login self-check before dispatch: one tiny Claude call with launcher's sandbox arguments, "
                              "and codex login status on SIA's own login outside the sandbox (#22); when the user runs "
                              "`sia mcode-login`, the CLI's own login on SIA's data directory",

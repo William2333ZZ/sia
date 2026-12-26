@@ -368,7 +368,7 @@ def guard_mark_stopped(k) -> tuple[bool, str]:
     Otherwise, in a trial period, the guard would take "a person stopped it" for "the new Kernel crashed", roll back
     and restart dispatch. Without a guard, does nothing.
     Returns (whether the mark was left, one sentence to tell the person); (False, empty string) when not installed.
-    Only a person running `guard resume` removes the mark.
+    Only a person's `sia service start` or `guard resume` removes the mark.
 
     As with `guard stop`: write the mark first, then wait for the guard's own lock for up to about 10 seconds (so a
     check in progress can finish); if it does not come, say so.
@@ -397,8 +397,8 @@ def guard_mark_stopped(k) -> tuple[bool, str]:
                     time.sleep(0.2)
     except OSError:
         waited = False
-    return True, (f"The guard is installed: the \"stopped\" mark is left, so it will not take this stop for a crash and roll back or restart. "
-                  f"After a stop the guard no longer rolls back by itself: to bring it back, a person runs `python3 {d} resume --home {k.home}`. "
+    return True, ("The guard stands still too, so that it does not take this stop for a crash. It watches again after `sia service start`, "
+                  f"which also starts SIA in the background, or after `python3 {d} resume --home {k.home}`. "
                   + ("" if waited else "(The guard's own lock did not come, so this stopped without waiting for a check in progress to finish.)"))
 
 

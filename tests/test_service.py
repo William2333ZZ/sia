@@ -33,16 +33,23 @@ def throwaway(prefix: str) -> Path:
 
 
 class Manager:
-    """Stands in for launchctl and systemctl: records each call and answers from a script keyed by the verb."""
+    """Stands in for launchctl and systemctl: records each call and answers from a script keyed by the verb. `begins`: what the
+    dispatcher does that it starts. The guard's own command is the real one."""
 
     def __init__(self, **answers: tuple[int, str]) -> None:
         self.calls: list[list[str]] = []
         self.answers = answers
+        self.begins = lambda: None
 
     def __call__(self, argv: list[str]) -> tuple[int, str]:
         self.calls.append(list(argv))
+        if argv[0] == sys.executable:
+            return service._run(argv)
         verb = next(a for a in argv[1:] if not a.startswith("--"))
-        return self.answers.get(verb.replace("-", "_"), (0, ""))
+        code, out = self.answers.get(verb.replace("-", "_"), (0, ""))
+        if code == 0 and verb in ("bootstrap", "enable"):
+            self.begins()
+        return code, out
 
     def verbs(self) -> list[str]:
         return [next(a for a in c[1:] if not a.startswith("--")) for c in self.calls]
@@ -65,16 +72,17 @@ class Case(unittest.TestCase):
             self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         self.kernel = Kernel(self.home)
 
-    def service(self, action: str, manager: Manager, system: str = "darwin") -> tuple[int, str]:
+    def service(self, action: str, manager: Manager, system: str = "darwin", begins=None) -> tuple[int, str]:
+        manager.begins = begins or (lambda: self.kernel.record.event("serve_started"))
         return service.command(self.kernel, action, run=manager, system=system, user_home=self.user, environ=ENV)
 
     def job(self, system: str = "darwin") -> service.Unit:
         return service.unit(self.home, system=system, user_home=self.user, environ=ENV)
 
-    def mark(self, *where: str) -> Path:
+    def mark(self, *where: str, by: str = "") -> Path:
         f = self.home.joinpath("kernel", *where, "stopped")
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text("{}")
+        f.write_text(json.dumps({"by": by} if by else {}))
         return f
 
 
@@ -168,14 +176,66 @@ class Install(Case):
         self.assertEqual(u.file.read_text(), service.render(u))
         self.assertIn("loginctl enable-linger", said)
 
-    def test_install_lifts_the_deliberate_stop_but_not_the_guards_emergency_stop(self):
-        mine, guards = self.mark("service"), self.mark("guard")
-        code, said = self.service("install", Manager(print=ABSENT))
-        self.assertEqual(code, 0, said)
-        self.assertFalse(mine.exists())
-        self.assertTrue(guards.exists())                        # only a person lifts that one (guard resume)
-        self.assertIn("guard", said)
-        self.assertIn("resume", said)
+    def test_start_and_install_do_not_lift_the_guards_emergency_stop_and_say_that_sia_does_not_work(self):
+        for action in ("start", "install"):
+            for by in ("guard stop", ""):                       # "": a mark that does not say who left it
+                with self.subTest(action, by=by):
+                    mine, guards, m = self.mark("service"), self.mark("guard", by=by), Manager(print=ABSENT)
+                    code, said = self.service(action, m)
+                    self.assertEqual(code, 1, said)
+                    self.assertFalse(mine.exists())
+                    self.assertTrue(guards.exists())            # only a person lifts that one (guard resume)
+                    self.assertNotIn("resume", [a for c in m.calls for a in c])
+                    self.assertIn("SIA did not start", said)
+                    self.assertIn(f"{guards.parent} resume --home {self.home}", said)
+
+    def test_start_lifts_what_sia_stop_left_before_the_job_starts(self):
+        """With the real guard, whose own command lifts its mark and notes when the stop was."""
+        guard = self.home / "kernel" / "guard"
+        shutil.copytree(REPO / "guard", guard)
+        subprocess.run([*SIA, "--home", str(self.home), "stop"], capture_output=True, timeout=60)
+        stops, left = [guard / "stopped", self.home / "kernel" / "service" / "stopped"], []
+        self.assertEqual([f.exists() for f in stops], [True, True])
+        begins = lambda: (left.extend(f for f in stops if f.exists()), self.kernel.record.event("serve_started"))  # noqa: E731
+        code, said = self.service("start", Manager(print=ABSENT), begins=begins)
+        self.assertEqual((code, said.splitlines()[0], left), (0, "SIA works in the background now.", []))
+        self.assertIn("resumed_at", json.loads((guard / "last-stop.json").read_text()))
+
+    def test_a_guard_that_does_not_go_on_keeps_sia_stopped(self):
+        mine, guards, m = self.mark("service"), self.mark("guard", by="sia stop"), Manager(print=ABSENT)
+        code, said = self.service("start", m)                   # its folder holds no program
+        self.assertEqual(code, 1, said)
+        self.assertIn(f"{guards.parent} resume --home {self.home}", said)
+        self.assertTrue(mine.exists() and guards.exists())
+        self.assertEqual(m.verbs()[0], "print")
+        self.assertEqual(len(m.calls), 2)                       # nothing was started
+
+    def test_start_leaves_a_job_that_is_there_as_it_is_and_install_writes_it_anew(self):
+        self.service("start", Manager(print=ABSENT))            # none was there: it is written
+        file = self.job().file
+        self.assertEqual(file.read_text(), service.render(self.job()))
+        file.write_text(file.read_text() + "\n<!-- by another terminal -->\n")
+        m = Manager(print=LOADED)
+        code, said = self.service("start", m)
+        self.assertEqual((code, m.verbs()), (0, ["print", "bootout", "bootstrap"]), said)
+        self.assertIn("another terminal", file.read_text())
+        self.assertNotIn("PATH", said)
+        self.service("install", Manager(print=LOADED))
+        self.assertEqual(file.read_text(), service.render(self.job()))
+
+    def test_it_says_that_sia_works_only_on_the_dispatchers_word_and_else_why_not(self):
+        self.kernel.record.event("start_refused", None, request="serve", reason="An old reason.")
+        refused = lambda request, why: lambda: self.kernel.record.event("start_refused", None, request=request, reason=why)  # noqa: E731
+        silent = "its dispatcher said nothing for 0.1 seconds."
+        for begins, want in ((refused("serve", "GitHub did not answer."), "GitHub did not answer."),
+                             (refused("serve", "SIA did not start: no login."), "no login."),
+                             (refused("run", "Not the dispatcher."), silent), (lambda: None, silent)):
+            with self.subTest(want), mock.patch.object(service, "START_SECONDS", 0.1):
+                code, said = self.service("start", Manager(print=ABSENT), begins=begins)
+                self.assertEqual((code, said.splitlines()[0]), (1, f"SIA did not start: {want}"))
+                self.assertIn("serve.log", said)
+                self.assertNotIn("after a crash", said)
+        self.assertEqual(self.service("start", Manager(print=LOADED))[0], 0)
 
     def test_install_says_so_when_a_dispatcher_started_by_hand_holds_the_lock(self):
         lock = self.home / "kernel" / "supervisor.lock"
@@ -228,7 +288,7 @@ class Install(Case):
         self.mark("service")
         said = self.service("status", Manager(print=LOADED))[1]
         self.assertIn("sia stop", said)
-        self.assertIn("sia service install", said)
+        self.assertIn("sia service start", said)
         self.service("install", Manager(), system="linux")
         self.assertIn("4242", self.service("status", Manager(show=UNIT_RUNNING), system="linux")[1])
 
