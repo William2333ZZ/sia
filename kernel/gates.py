@@ -320,8 +320,9 @@ def logins(k) -> dict[str, Gate]:
         fix, trying = " ".join(login_check.what_to_do(k, program).split()).rstrip("."), "tried" in note
         out[program] = Gate(
             program, "login", f"the login of {supply.program(program).plain} does not work: {login_check.said(k, program)}",
-            fix if trying else f"{fix}. SIA looks again by itself, every five minutes at first and at least once an hour, and work "
-                               "that stopped for it carries on once it works", None, trying=trying)
+            fix if trying else f"{fix}. The running SIA looks again by itself, every five minutes at first and at least once an hour, "
+                               "and work that stopped for it carries on once it works; if SIA is not running, `sia serve` starts it",
+            None, trying=trying)
     return out
 
 

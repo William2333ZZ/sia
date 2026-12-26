@@ -417,10 +417,12 @@ class StoppedAndStartedAgain(Case):
         self.wait_for(lambda: self.done() == 2, 40)
 
     def test_every_command_that_cannot_work_names_the_way_out(self):
-        self.names_the_way_out(self.sia("serve", "--until-idle", expect=3))
-        self.assertEqual(len(self.said()), self.asked + 1)
-        self.names_the_way_out(self.sia("run", "Something else", expect=2))
-        self.names_the_way_out(self.sia("resume", expect=3))
+        for i, (command, code) in enumerate(((["serve", "--until-idle"], 3), (["run", "Something else"], 2), (["resume"], 3))):
+            said = self.sia(*command, expect=code)
+            self.names_the_way_out(said)
+            self.assertIn("if SIA is not running", " ".join(said.split()), "each of these has ended, and looks at nothing any more")
+            if i == 0:
+                self.assertEqual(len(self.said()), self.asked + 1)
         self.assertEqual((len(self.starts()), len(self.events("attempt_started"))), (1, 1))
 
     def test_a_resume_by_hand_goes_on_as_soon_as_the_key_works(self):
