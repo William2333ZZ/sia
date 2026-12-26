@@ -49,6 +49,7 @@ ANSWER_SECONDS = 5  # a page that is up
 START_SECONDS = 10  # one that starts, which takes a second or two
 GET_SECONDS = 3 * DOWNLOAD_SECONDS  # a command before that: it may wait for another's download, then need one of its own
 END_SECONDS = 5  # and what it has told to end
+BROWSER_SECONDS = 3  # and a browser, which may stay until it is closed
 A_MOMENT = 2  # after that a click says that it is at work
 LINK = re.compile(r"http://127\.0\.0\.1:\d+/[\w#=-]*")
 WITH_KEY = re.compile(r"http://127\.0\.0\.1:\d+/#key=[\w-]+")
@@ -59,8 +60,10 @@ HELD, LEADS = "<!-- %d -->", '<script>location.replace("%s")</script>'
 FOUND = re.compile(rf'(?:<!-- \d+ -->)*<!-- (\d+) -->(?:<script>location\.replace\("({LINK.pattern})"\)</script>)?')
 
 
+BROWSES = "import sys, webbrowser; sys.exit(not webbrowser.open(sys.stdin.read()))"
 NO_ROOM = f"There is no room left on this disk for SIA's page, which goes to {FOLDER}: free some, then run this again."
 NO_GIT = f"SIA gets its page with git, which {{}}: {doctor.INSTALL_GIT} Then run this again."
+NO_BROWSER = "SIA's page is up, but no browser opened to show it: open your browser, then click SIA again."
 STUCK = "SIA's page is held up by something that does not end: restart this computer, then run this again."
 
 
@@ -136,10 +139,12 @@ def click(home: Path, tell) -> int:
                 raise Refused(f"The SIA home that this app opens is gone: put the folder {home} back, then run this again. To have "
                               f"the app open another one: `{doctor.sia(None, '--home')} FOLDER open --app`")
             with _open(_lock_of(home)) as held:
-                if link := _make_way(held):
-                    _show(link, held.name)
-                    return runs.EXIT_OK
-                return _leave([*_command(home, tell=tell_now, turn=_take_soon), "--until-unused", str(UNUSED_MINUTES)], held)
+                link = _make_way(held) or _leave(
+                    [*_command(home, tell=tell_now, turn=_take_soon), "--until-unused", str(UNUSED_MINUTES)], held)
+            waits.cancel()  # the page is up, and a browser may take longer
+            if not _show(link, held.name, BROWSER_SECONDS):
+                raise Refused(NO_BROWSER)
+            return runs.EXIT_OK
         except Refused as e:
             raise Refused(e.clicked) from None
         except KeyboardInterrupt:  # another click ended this one and goes on in its place, or the computer shuts down
@@ -314,20 +319,25 @@ def _answers(link: str) -> bool:
         page.close()
 
 
-def _show(link: str, file: str) -> None:
-    """Open the browser on link, which file leads to, and do not wait: some browsers stay until they are closed. On macOS
-    an agent can read every command line, so the link is in none. Elsewhere it is in the browser's: not every browser there
-    can read a file in a hidden folder."""
-    argv, words = [sys.executable, "-I", "-c", "import sys, webbrowser; webbrowser.open(sys.stdin.read())"], link
+def _show(link: str, file: str, seconds: float = 0) -> bool:
+    """Open the browser on link, which file leads to. False when that failed within so many seconds. It waits no longer: some
+    browsers stay until they are closed. On macOS an agent can read every command line, so the link is in none. Elsewhere it
+    is in the browser's: not every browser there can read a file in a hidden folder."""
+    argv, words = [sys.executable, "-I", "-c", BROWSES], link
     if launcher.SYSTEM == "darwin" and os.environ.get("BROWSER"):
         words = Path(file).as_uri()
     elif launcher.SYSTEM == "darwin":
         argv, words = ["osascript"], f'open location "{link}"'
-    with contextlib.suppress(OSError):  # without a browser there is still the link in the terminal
+    try:
         p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True,
                              start_new_session=True)  # Ctrl-C here is not for the browser
         p.stdin.write(words)
         p.stdin.close()
+        return p.wait(seconds) == 0
+    except subprocess.TimeoutExpired:
+        return True
+    except OSError:
+        return False
 
 
 def _node() -> str:
@@ -496,8 +506,8 @@ def _serve(argv: list[str], held, browser: bool) -> int:
     return runs.EXIT_FAILED
 
 
-def _leave(argv: list[str], held) -> int:
-    """Start the page, show it once it is up, and leave it running. What it prints, its link too, goes to a file beside the
+def _leave(argv: list[str], held) -> str:
+    """Start the page and leave it running, once it is up: its link. What it prints, that link too, goes to a file beside the
     lock, new at each start."""
     said = Path(held.name).with_suffix(".log")
     said.unlink(missing_ok=True)
@@ -517,14 +527,13 @@ def _leave(argv: list[str], held) -> int:
         _note(held.name).write_text(f"{p.pid} {COMMIT}")
         with open(held.name, "a") as file:
             file.write(LEADS % link[0])
-        _show(link[0], held.name)
     except BaseException:
         p.terminate()
         with contextlib.suppress(subprocess.TimeoutExpired):
             p.wait(END_SECONDS)
         p.kill()
         raise
-    return runs.EXIT_OK
+    return link[0]
 
 
 def _note(lock: str) -> Path:

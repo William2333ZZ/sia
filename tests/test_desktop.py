@@ -427,6 +427,32 @@ exit $code
             self.until(self.opened)
             (now / "node").unlink()
 
+    def test_a_browser_that_does_not_open_is_said_and_the_page_stays_for_the_next_click(self):
+        """After a click no terminal has the link. On macOS an osascript without words asks the default browser to open it."""
+        self.program("osascript", f"{SHOWS}sys.exit(len(sys.argv) == 1)\n")
+        self.program("fails", "#!/bin/sh\nexit 1\n")
+        for system in self.both():
+            self.app()
+            self.click(BROWSER="" if system == "darwin" else str(self.bin / "fails"))
+            (said,) = self.dialogs()
+            self.assertRegex(said, "page is up.*open your browser, then click SIA again")
+            self.assertNotRegex(said, "http|key")
+            link = self.said_link()
+            self.assertTrue(self.answers(link))
+            self.click()
+            self.until(self.opened)
+            self.assertEqual((self.opened(), len(self.pages()), len(self.dialogs())), ([link], 1, 1))
+
+    def test_a_browser_that_stays_until_it_is_closed_is_an_open_one(self):
+        self.app()
+        self.click()
+        self.program("browser", '#!/bin/sh\necho $$ > "$HOME/stays"; exec sleep 100\n')
+        stays = self.person / "stays"
+        self.click(BROWSER_SECONDS="3", A_MOMENT="2")
+        self.until(lambda: stays.exists() and stays.read_text())
+        os.kill(int(stays.read_text()), signal.SIGKILL)
+        self.assertEqual(self.shown(), [], "it said that something is wrong, or that the page is still starting")
+
     def test_when_sia_itself_does_not_start_it_says_how_to_make_the_app_again(self):
         entry = self.entry.read_text()
         ways = {"SIA is gone": lambda: self.entry.unlink(),

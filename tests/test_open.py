@@ -122,7 +122,9 @@ signal.signal(signal.SIGINT, signal.default_int_handler)  # as in a terminal, al
 from kernel import cli, console
 console.URL, console.COMMIT = {self.page_at!r}, {self.commit!r}
 console.DOWNLOAD_SECONDS = float(os.environ.get("GIT_MAY_TAKE", 60))
-for name in ("ANSWER_SECONDS", "START_SECONDS", "GET_SECONDS", "END_SECONDS", "A_MOMENT"):
+# When BROWSER fails, webbrowser goes on to the real one of whoever runs these tests
+console.BROWSES = "import os, webbrowser; webbrowser.open = webbrowser.get(os.environ['BROWSER']).open; " + console.BROWSES
+for name in ("ANSWER_SECONDS", "START_SECONDS", "GET_SECONDS", "END_SECONDS", "BROWSER_SECONDS", "A_MOMENT"):
     setattr(console, name, float(os.environ.get(name, getattr(console, name))))
 sys.exit(cli.main(sys.argv[1:]))""", *argv]
 
