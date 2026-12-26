@@ -49,6 +49,7 @@ On `master` since 0.2.0:
   call goes through. Where SIA can only see that somebody is signed in, it lets the work try, less and less often. Before,
   one login that did not work held up every program and kept `sia serve` from starting, a login that you had repaired
   could count only five minutes later, and with a refused key SIA started the same Run of Cursor about once a second.
+- Your answer to a question reaches the agent session that asked, also when a login or the plan paused the work in between.
 - `sia init` needs `--usd` only for a program that reports dollars.
 - Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA

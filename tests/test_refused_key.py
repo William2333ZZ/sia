@@ -233,6 +233,40 @@ class WhileSiaServes(Case):
         self.service.says = None
         self.key.touch()
         self.wait_for(lambda: self.done() == 2, 40)
+        self.goes_on_in_the_session_that_asked()
+
+    def test_an_answer_whose_call_is_refused_goes_to_the_same_session_later(self):
+        self.service.does = ".sia/question.md Which colour?"
+        self.orders("One")
+        self.serving()
+        self.wait_for(lambda: "Which colour?" in self.sia("inbox"))
+        self.service.says, self.service.does = REFUSED, DONE
+        self.sia("answer", "1", "blue")
+        self.wait_for(lambda: self.on_record() and self.said())
+        self.service.says = None
+        self.key.touch()
+        self.wait_for(lambda: self.done() == 1, 40)
+        self.goes_on_in_the_session_that_asked()
+
+    def test_an_answer_whose_call_broke_off_goes_to_a_new_session(self):
+        """Something in the old one may be what breaks."""
+        self.service.does = ".sia/question.md Which colour?"
+        self.orders("One")
+        self.serving()
+        self.wait_for(lambda: "Which colour?" in self.sia("inbox"))
+        self.service.does, as_ever = DONE, self.service.answer
+        breaks = iter([(400, {"error": {"message": "this conversation is broken"}})])
+        self.service.answer = lambda *args: next(breaks, None) or as_ever(*args)
+        self.sia("answer", "1", "blue")
+        self.wait_for(lambda: self.done() == 1, 40)
+        asked, = {e["session"] for e in self.events("question_answered")}
+        self.assertEqual([e["resume"] for e in self.events("call_started")], [None, asked, None])
+
+    def goes_on_in_the_session_that_asked(self) -> None:
+        asked, = {e["session"] for e in self.events("question_answered")}
+        first, *later = [e["resume"] for e in self.events("call_started") if e["attempt"] == "a-0001"]
+        self.assertEqual((first, set(later)), (None, {asked}))
+        self.assertTrue([1 for status, question in self.service.questions if status == 200 and "answer: blue" in question])
 
 
 class ANight(Case):
@@ -445,6 +479,19 @@ class WhatIsAsked(Case):
         with mock.patch.object(time, "time", return_value=time.time() + 301):
             self.assertEqual(login_check.due(self.k, self.team()), ["cursor"])
 
+    def test_a_new_key_that_works_is_told_at_once_and_an_old_one_that_works_again_with_the_first_call(self):
+        for write, told in ((lambda: None, []), (lambda: self.key.write_text(KEY), ["cursor"])):
+            login_check.forget(self.k, ["cursor"])
+            gates.announce(self.k, {})
+            self.mark()
+            gates.announce(self.k, gates.logins(self.k))
+            self.service.says = REFUSED
+            self.look()
+            self.service.says = None
+            write()
+            self.assertTrue(self.look())
+            self.assertEqual((self.on_record(), gates.announce(self.k, {})), ({}, ([], told)))
+
     def test_a_question_that_a_stop_cut_short_says_nothing(self):
         self.mark()
         before = self.on_record()
@@ -609,7 +656,7 @@ class OnRecord(Case):
         self.assertNotIn("does not work", self.pages())
 
     def test_work_is_looked_for_as_soon_as_its_gate_opens_though_nobody_is_told_yet(self):
-        pool = mock.Mock(k=self.k, cfg=self.k.config.checked(), closed={}, next_look=99.0)
+        pool = mock.Mock(k=self.k, cfg=self.k.config.checked(), closed={}, next_look=99.0, workers={}, adopted={})
         pool.resumer.verdicts.return_value = []
         self.refuse()
         parallel.Pool.resume_paused(pool, True)
