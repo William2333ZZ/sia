@@ -41,6 +41,9 @@ On `master` since 0.2.0:
 - `sia doctor` has Cursor and OpenCode answer one word in the sandbox, and tries each model that the config names. Its fix depends
   on what is at fault: the settings, the service, the day's limit or the program. It had only read Cursor's settings, and
   had called OpenCode not installed. Where Cursor works it now notes less than 6 GB of free space.
+- When a model service refuses your key, SIA starts no new work and says so once. For Cursor, `sia status` and `sia inbox`
+  name the command that takes a new key, `sia cursor-login`. SIA goes on by itself when the key works. Before, SIA started
+  the same Run of Cursor about once a second for as long as the key was refused, and said that nothing waited for you.
 - `sia init` needs `--usd` only for a program that reports dollars.
 - Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA

@@ -573,7 +573,9 @@ as a plugin it finds by itself).
 - **It reports no dollars and no plan usage**: the Run's dollar cap does not bind it; the time cap, the call timeout,
   `plan_limits.cursor` and the token limits in `cursor.limits` do. When a call fails, the record gives the reason in
   Cursor's own last report on its standard error. That report never pauses a Run; what the endpoint answers does. An
-  HTTP 401 is a login stop: the key was refused, so a person fixes the key file or the endpoint. An HTTP 500 or above,
+  HTTP 401 is a login stop: the service refused the key. SIA then starts no new work, and `sia status` and `sia inbox`
+  name `sia cursor-login`, which takes a new key. SIA asks the model for one word every five minutes, and at once when
+  the config changed. When the model answers, SIA goes on by itself, also with the stopped Run. An HTTP 500 or above,
   or no answer, means the model service is down: the Run pauses and goes on by itself, as after a crash. An answer with
   the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run pauses at
   once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on by
