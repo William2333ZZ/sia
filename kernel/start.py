@@ -19,8 +19,8 @@ import shlex
 import sys
 from pathlib import Path
 
-from kernel import agents, desks, doctor, kernels, launcher, limits, login_check, model_login, onboard, project_tree
-from kernel import projects, questions, runs, supply
+from kernel import agents, console, desks, desktop, doctor, kernels, launcher, limits, login_check, model_login, onboard
+from kernel import project_tree, projects, questions, runs, supply
 from kernel.questions import Stopped, agree, ask, positive, say
 from kernel.supervisor import Kernel
 
@@ -333,9 +333,32 @@ class Guide:
             "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at",
             f"  {_caps(k.config.raw())}. `sia status` says how it went, and `sia changes {number}` what it changed.",
             "  Then bring the result into your folder:",
-            f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "",
+            f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "")
+        say(*(["  To watch all this in your browser, click SIA among your apps."] if self.app() else [
             "  To watch all this in your browser, type this in a second terminal and leave it running. It needs Node.js:",
-            f"    {doctor.sia(self.home, 'open')}")
+            f"    {doctor.sia(self.home, 'open')}"]))
+
+    def app(self) -> bool:
+        """Whether a click opens the page of this home, once the person who has no app was asked for one. All else is done by
+        now, so nothing here ends in anything but a yes or a no."""
+        if not desktop.here():
+            return False
+        try:
+            other = desktop.opens()
+            if other is None and os.isatty(0) and not console.no_node() and ask(
+                    "  Put SIA among your apps, so that a click opens its page? The page comes from GitHub, and is kept in "
+                    "~/.sia-open. [y/n, Enter for y] ", questions.yes, "y", no=""):
+                desktop.put(self.home)
+                say("")
+            elif other not in (None, self.home):
+                say(f"  SIA among your apps opens another home, {other}. To have it open this one: "
+                    f"{doctor.sia(self.home, 'open', '--app')}")
+            return desktop.opens() == self.home
+        except console.Refused:  # this computer has no apps, or one of that name that is not SIA's
+            return False
+        except KeyboardInterrupt:
+            say("")
+            return False
 
 
 # ---------------------------------------------------------------- answers

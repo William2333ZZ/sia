@@ -527,8 +527,11 @@ Code there can do all that the person can, so who chooses it matters:
   through that file. On Linux it is in the browser's command line, which agents cannot see there, but other accounts
   of the computer can.
 - An agent on macOS may also listen on a port. A page that it leaves on an address stays in the browser as a service
-  worker, and would get the next link opened there. So every start takes a random free port. `--port` keeps one, and
-  says what that costs. A cookie would not do for the key: a browser sends it to every port of the machine.
+  worker, and would get the next link opened there. So the sandbox keeps ten ports from every agent (`PAGE_PORTS` in
+  `kernel/launcher.py`). A page takes its home's own one of them, the next one when that is taken, and a random free port
+  only when all ten are. Its address is then the same at each start, so a tab that is still open works again once the new
+  link is opened. `--port` names another port, and says what that costs. On Linux an agent has a network of its own. A
+  cookie would not do for the key: a browser sends it to every port of the machine.
 - A home's page holds a lock on a file in that folder, which has its link, for as long as it lives. A second `sia open`
   goes by that, never by who answers on a port. A page somebody started by hand has no such lock, so another starts
   beside it, on another port.
@@ -536,14 +539,47 @@ Code there can do all that the person can, so who chooses it matters:
   as the demo's, `sia open` has it kept beside that home, so removing the demo removes that too. The copy of the page
   and the small lock file stay in `~/.sia-open`.
 
+`sia open --app` puts SIA among the person's apps, and a click on it runs `sia open --clicked`:
+
+- A page can outlive the command that started it. After a click no terminal is there for it to live in, so the page is a
+  process of its own, and it ends by itself after a day in which no request with the key has come. Time that the computer
+  sleeps does not count. An open tab sends one at least once a minute, but a tab that the browser put to sleep sends none.
+  Browsers do that to a tab that nobody looks at, so a short time would end pages that people come back to. Until it ends,
+  such a page costs about 25 MB of memory, measured on macOS after ten minutes without a tab. Who comes back later than
+  that sees the browser's own error, that it cannot connect, and clicks SIA again. A page that a terminal shows ends with
+  its command, as before.
+- The app is text that stays when SIA changes, so it holds only what a click lacks: the installed `bin/sia`, the home, the
+  `PATH` and the proxy of the terminal that made it. No link, no key, and no proxy that has a password in it. A Python is
+  named by name alone, because the path of one version is gone after its next update. Which commit runs, and whether its
+  files are whole, is decided at each click, as for every start.
+- A folder of that `PATH` that lies in the project where the person stands stays out of the app. An agent can change what
+  such a folder holds later, and that would run at a click, as the person.
+- A click runs in the folder `/`, and there a version manager may choose another Node.js or Python than in a project. So
+  `sia open --app` first runs what the app will run, as it will run it, and writes no app when that fails.
+- A click ends with the page or with one sentence. Whoever clicked can end nothing by hand, so the click does it. It ends
+  what holds the lock of its home's page when that is not usable after the time its step takes: 5 seconds for a page that is
+  up, 10 for one that starts, 3 minutes for a command that may be downloading. The page's chat is on disk and stays.
+  A reply that SIA is writing at that moment breaks off and is lost, and the page tells the person to send the message
+  again. A click goes only by the process in the locked file. What holds up the download for another home it leaves alone,
+  and says so.
+- What an app needs to say is said in a dialog, by the app itself and not by SIA. SIA's own sentence stands alone there. Its
+  exit code, 4, says that there is one. With any other code SIA did not start, because its Python is gone for example, and
+  then the app says how to make it again. An app stays when SIA changes, so that number has to stay too.
+- What the locked file says stays as it is. An older `sia open` reads it too, on a home whose Kernel went back for
+  example, and knows no word more. So a start by a click writes its process and its commit in a file beside it. That
+  counts only for the process that holds the lock. A click ends such a page at once when SIA names another commit since. A
+  page that a terminal shows it leaves alone for as long as that answers.
+- What such a page prints, its link too, goes to a file in `~/.sia-open` that only the person can read, new at each start.
+
 `--console <folder>` runs a copy the person names, unchecked: their own program, their own choice, for that one time.
 What the pin does not hold: a mistake in the pinned commit, a Node.js or git on the person's `PATH` that is not what it
 says, or another program of theirs that changes a file between the check and the start.
-What the key does not hold: whoever is given the link, and an agent's page left open in the browser that prepares many
-addresses ahead and has the luck that the next start takes one of them.
-Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_show`), the console's own tests of its key,
-`kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_isolation.py`,
-`tests/test_kernel_scope_all.py` and `tests/test_release.py`.
+What the key does not hold: whoever is given the link. And on an address that is not one of the ten, an agent of a Run can
+listen once the page has ended: a tab that is still open there and loads again shows that agent's page.
+Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_make_way`, `_show`, `_clicked`),
+`kernel/desktop.py` (`App`), `kernel/launcher.py` (`PAGE_PORTS`, `network_rules`), the console's own tests of its key and of
+how it ends, `kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_desktop.py`,
+`tests/test_isolation.py`, `tests/test_kernel_scope_all.py` and `tests/test_release.py`.
 
 ## ADR-0045. A new home starts from a version SIA made
 

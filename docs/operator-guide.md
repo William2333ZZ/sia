@@ -138,8 +138,20 @@ that is up. `--console` runs a copy of your own instead, as it is, with no check
 `~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home.
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
-Each start makes a new link, on a new address, and the old one opens nothing. `--port` keeps the same port, for a tunnel
-perhaps, and is less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+Each start makes a new link, and the old one opens nothing. The address stays the same, one that no agent can listen on. So
+a tab that you left open works again once you open the new link. `--port` takes another port, for a tunnel perhaps, and is
+less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+
+`sia open --app` puts SIA among your apps: `~/Applications/SIA.app` on macOS, `sia.desktop` in
+`~/.local/share/applications` on Linux. Click it, and the page opens without a terminal. When it cannot open, a dialog says
+why. That page ends by itself after a day in which no tab asked it for anything, and until then it takes about 25 MB of
+memory. Time that the computer sleeps does not count. A tab that your browser put to sleep asks for nothing, so after such
+a day it may say that it cannot connect. Click SIA again then.
+
+The app opens the one home that the command names, and it keeps the proxy and the `PATH` of the terminal where you typed it,
+without the folders of the project where you stood. So run it again, in a terminal where `sia open` works, after you move
+SIA or the home, or when a click no longer finds Node.js or Python. If a version manager chooses those for you, set a
+version for every folder. To take SIA away from your apps, delete the app.
 
 Each item in `sia inbox` starts with what is asked and about which thing: "Approve this Order? #12 “Add a --name flag”".
 Below it: why you are asked, what a yes and a no do, and then the whole of what was asked. What AI wrote stands
@@ -680,8 +692,8 @@ you ask for them.
 ## Remove SIA
 
 Run `sia service uninstall` if you installed the service, unload the guard's launchd job if you installed it,
-and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat. Then take
-the program away:
+and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat. If SIA is
+among your apps, delete it there too. Then take the program away:
 
 ```bash
 sh ~/.local/share/sia/install.sh --remove

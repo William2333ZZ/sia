@@ -42,6 +42,9 @@ On `master` since 0.2.0:
   of its own, and what waits for you is amber. SIA downloads the page the first time, checks that it is the one this SIA was
   made for, and runs it on this computer only. The page answers only who has the link that the command prints, which is new
   at each start. It needs Node.js 22 or newer.
+- `sia open --app` puts SIA among your apps, on macOS and on a Linux desktop, and `sia start` offers it at its end. A click
+  opens the page without a terminal, and the page ends by itself after a day in which no tab asked it for anything. When it
+  cannot open, a dialog says why.
 - `sia demo` offers to show its result there, and `sia start` names the command.
 - A command that names no home works on the one at `~/sia-home`, where `sia start` makes it. So a new terminal needs no
   `export SIA_HOME=...` first. `SIA_HOME` and `--home` go before it, as they did. Without any home, a command says in one

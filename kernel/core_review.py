@@ -314,11 +314,22 @@ CHECKLIST = {
         "asks": ("Is COMMIT still a full hash written in this file, and can any setting, home, Order or Line now change "
                  "it, URL or FOLDER?",
                  "Is the copy still checked against COMMIT before every start, and after every download?",
-                 "Is a page still found by the lock of its home, never by who answers on a port?",
-                 "Is the page's link still kept from agents: in no command line on macOS, no log, and no file outside FOLDER? "
-                 "Does a start without --port still take a new port?",
+                 "Is a page still found by the lock of its home, never by who answers on a port? Does a click still end only the "
+                 "process that this lock names?",
+                 "Is the page's link still kept from agents: in no command line on macOS, and in no log or other file outside FOLDER? "
+                 "Does a start without --port still take a port that no agent can listen on (launcher.PAGE_PORTS)?",
                  "Is FOLDER still outside every home and every place a sandbox lets an agent write?"),
         "tests": ("tests.test_open", "tests.test_isolation", "tests.test_demo"),
+    },
+    "kernel/desktop.py": {
+        "prevents": "The app that a person clicks runs `sia open --clicked` for the home they named, and nothing else. It holds "
+                    "no link, no key and no password.",
+        "asks": ("Does the app still hold only what App names, and leave out a proxy with a password in it, and each folder of PATH "
+                 "in the project where the person stood?",
+                 "Is every path in it still quoted for the shell and for the kind of file it is in, whatever is in the path?",
+                 "Is what SIA did not make still left as it is, at each place that SIA writes to?",
+                 "Can a Line, an Order, a home or its config change a word of what the app runs?"),
+        "tests": ("tests.test_desktop", "tests.test_open", "tests.test_start"),
     },
     "kernel/own_commands.py": {
         "prevents": "Commands SIA writes itself run only in the sandbox and get only read-only query data.",

@@ -28,6 +28,7 @@ from kernel import desks, filelock
 from kernel.records import COST_BASIS
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
+EXIT_SAID = 4  # `sia open --clicked`: no page, and it said why. An app that was made earlier goes by this number (kernel/desktop.py)
 # Stopped part-way, waiting for the decision maker: a stopped Run or one at its limit waits for "resume" or
 # "abandon"; waiting is for an answer to a question or an approval (kernel/decision.py), then it resumes. While
 # stopped, no process runs: no time is counted and nothing is spent.

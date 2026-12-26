@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, publish, tidy, version_flow
-from kernel import changes, console, demo, doctor, model_login, runs, service, sia_switch, start, status, supply
+from kernel import changes, console, demo, desktop, doctor, model_login, runs, service, sia_switch, start, status, supply
 from kernel.supervisor import Kernel
 
 
@@ -345,7 +345,12 @@ def _main(argv: list[str]) -> int:
     if args.cmd == "start":
         return start.run(args.home, args.project, args.agent)
     if args.cmd == "open":
-        return console.run(Path(os.path.realpath(args.folder or args.home)), args.port, args.console, not args.no_browser)
+        at = Path(os.path.realpath(args.folder or args.home))
+        if args.clicked:
+            return desktop.tried(at) if args.app else console.click(at, desktop.notify)
+        if args.app:
+            return desktop.put(at)
+        return console.run(at, args.port, args.console, not args.no_browser, desktop.hint(at))
     kernels.ARGV[:] = argv  # on a Kernel switch the dispatcher restarts from the new Kernel with the same command line (#88)
     kernel = Kernel(args.home)
     if args.cmd in ("serve", "run", "resume") and kernels.keep_installed(kernel):

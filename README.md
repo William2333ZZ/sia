@@ -101,8 +101,8 @@ You can check each of these in the code.
   [Let SIA pick its own work](docs/operator-guide.md#let-sia-pick-its-own-work). You approve each Order unless you also
   turn on automatic approval ([ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)).
 - **There is nothing to host.** SIA needs Python and one folder. It has no database and no packages to install
-  ([tests/test_boundaries.py](tests/test_boundaries.py)). Its page is a small web server on this computer, and it runs
-  only while you have it open.
+  ([tests/test_boundaries.py](tests/test_boundaries.py)). Its page is a small web server on this computer. It ends with
+  the command that opened it, or, if you opened it with a click, after a day in which nobody used it.
 
 ## What you need
 
@@ -162,8 +162,8 @@ To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes ea
 `sia service install` has the system do that.
 
 The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run
-and answer its questions. To get a pull request instead, see
-[Orders on GitHub](docs/operator-guide.md#orders-on-github).
+and answer its questions. If you let `sia start` put SIA among your apps, a click there does the same without a
+terminal. To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
 
 ## Safety limits
 

@@ -51,6 +51,8 @@ PROCESS_STARTERS = {
                       "made, both in its own new folder",
     "kernel/console.py": "when a person runs `sia open`: git for the one pinned commit of SIA console, and node on that commit "
                          "or on the copy the person names (ADR-0044)",
+    "kernel/desktop.py": "when a person runs `sia open --app`: what the app will run, as far as that goes without the page, to see that "
+                         "it can; after a click, the system's own program that shows a notification",
     "kernel/merge.py": "runs git merge-file only on files the Kernel wrote, in a temporary directory the Kernel made (ADR-0016)",
     "kernel/fake_agent.py": "the fake agent for tests, which itself runs in the sandbox",
     "kernel/github_channel.py": "runs the logged-in gh of this machine outside the sandbox, only on the one repo the Kernel config "
@@ -298,15 +300,16 @@ LAYERS = {
     "inbox": (5, ("keeper", "picking", "triage")),  # not in the table: what `sia inbox` says about their records
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "status", "changes", "tidy")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "desktop", "status", "changes", "tidy")),
     "status": (6, ()),  # not in the table: what `sia status` shows
     "changes": (6, ("status",)),  # not in the table: what `sia changes` shows
     "tidy": (6, ()),  # not in the table: what `sia tidy` deletes
     "doing": (2, ()),  # not in the table: what a program's output tells of its work, for status
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`
-    "start": (6, ("doctor", "supervisor")),  # not in the table: `sia start`
-    "console": (6, ("doctor", "start")),  # not in the table: `sia open`
+    "start": (6, ("doctor", "supervisor", "console", "desktop")),  # not in the table: `sia start`
+    "console": (6, ("doctor",)),  # not in the table: `sia open`
+    "desktop": (6, ("doctor", "console")),  # not in the table: `sia open --app`
     "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel
     "roundtrip_check": (6, ()),  # not in the table: a program of its own (python3 -m kernel.roundtrip_check)
 }
