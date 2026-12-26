@@ -54,8 +54,8 @@ LIST_COMMENTS = 100
 
 
 class CommentLost(ConfigError):
-    """close() closed the issue, then could not leave the comment after it. The issue is closed: the caller keeps the
-    comment to leave later (desks.close does), it does not close again."""
+    """close() closed the issue, or close_pr() the pull request, then could not leave the comment after it. It is
+    closed: the caller keeps the comment to leave later (desks.close does), it does not close again."""
 
 
 class GitHubChannel(Protocol):
@@ -128,7 +128,8 @@ class GitHubChannel(Protocol):
         """Merge the PR into its target branch with a merge commit; not merged when the PR's branch head is not
         head_sha."""
 
-    def close_pr(self, number: int, comment: str) -> None: ...
+    def close_pr(self, number: int, comment: str) -> None:
+        """Close the PR, then leave the comment: a close that fails leaves no comment."""
 
 
 def _serialized(method):
@@ -453,12 +454,14 @@ class FakeGitHub:
         self._write(data)
 
     @_fallible("close_pr")
-    def close_pr(self, number, comment):
+    def _close_pr(self, number):
         data = self._load()
-        pr = self._pr(data, number)
-        pr["comments"].append(comment)
-        pr["state"] = "closed"
+        self._pr(data, number)["state"] = "closed"
         self._write(data)
+
+    def close_pr(self, number, comment):
+        self._close_pr(number)
+        _comment_after_close(self, number, comment, self.pr_comment)
 
     def _branch(self, name: str) -> str | None:
         p = subprocess.run(["git", "--git-dir", str(self._repo()), "rev-parse", "-q", "--verify", f"refs/heads/{name}"],
@@ -727,8 +730,8 @@ class GhGitHub:
                   "--subject", subject, "--body-file", "-", stdin=body)
 
     def close_pr(self, number, comment):
-        self.pr_comment(number, comment)
         self._run("pr", "close", str(int(number)))
+        _comment_after_close(self, number, comment, self.pr_comment)
 
 
 # When a read-only operation meets a passing GitHub failure (for example "Post https://api.github.com/graphql: EOF",
@@ -754,20 +757,14 @@ class Retrying:
     def close(self, number, comment, not_planned=False):
         """Close the issue first (retried; not closed again once it is closed), then leave the comment (retried). No
         comment when it cannot be closed; retries never add an extra comment."""
-        for delay in READ_RETRY_DELAYS:
-            try:
-                self.inner.close(number, "", not_planned)
-                break
-            except ConfigError:
-                time.sleep(delay)
-                try:
-                    if (self.inner.get_issue(number) or {}).get("state") == "closed":
-                        break
-                except ConfigError:
-                    pass
-        else:
-            self.inner.close(number, "", not_planned)
+        _retry_close(lambda n: self.inner.close(n, "", not_planned), self.inner.get_issue, number)
         _comment_after_close(self, number, comment)
+
+    def close_pr(self, number, comment):
+        """Close the pull request first (retried; not closed again once it is closed), then leave the comment once.
+        No comment when it cannot be closed."""
+        _retry_close(lambda n: self.inner.close_pr(n, ""), self.inner.get_pr, number)
+        _comment_after_close(self, number, comment, self.pr_comment)
 
     def __getattr__(self, name):
         attr = getattr(self.inner, name)
@@ -784,10 +781,27 @@ class Retrying:
         return call
 
 
-def _comment_after_close(gh, number: int, comment: str) -> None:
+def _retry_close(close, look, number: int) -> None:
+    """Run close(number) with READ_RETRY_DELAYS between tries, looking with look(number) whether it is closed
+    already; the last failure goes to the caller."""
+    for delay in READ_RETRY_DELAYS:
+        try:
+            close(number)
+            return
+        except ConfigError:
+            time.sleep(delay)
+            try:
+                if (look(number) or {}).get("state") == "closed":
+                    return
+            except ConfigError:
+                pass
+    close(number)
+
+
+def _comment_after_close(gh, number: int, comment: str, leave=None) -> None:
     if comment:
         try:
-            gh.comment(number, comment)
+            (leave or gh.comment)(number, comment)
         except ConfigError as e:
             raise CommentLost(f"#{int(number)} is closed, but the closing comment was not left: {e}") from e
 
