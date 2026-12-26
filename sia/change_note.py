@@ -2,7 +2,6 @@
 
 固定四节：改了什么 / 跑了什么 / 没跑什么 / 退回几次。目的：把“没报错”和“测过了”分开，
 并给以后按工作项汇总的指标命令提供数据。不写花费（用量按订阅额度看，不报美元）。
-“改了什么”第一行正文要是一句大白话：sia versions 靠它取一句话（见 commands._one_line）。
 """
 
 import re
@@ -16,7 +15,7 @@ SECTIONS = tuple(SIA_NOTE["sections"])
 TEMPLATE = SIA_NOTE["template"]
 
 _HEAD = re.compile(r"^#{1,6}\s*(\S.*?)\s*$")
-# “改了什么”标题的唯一规则：parse 和 commands._one_line 共用。
+# “改了什么”标题的唯一规则：parse 用它认标题。
 # 认“改了什么”“改了什么（…）”“改了什么？”“改了什么：xxx”等；group(1) 是标题行里“：”后的正文。
 # #828：英文写法“What changed”同样认（大小写不分）；group(1) 仍是标题行里“：”后的正文。
 WHAT_HEADING = re.compile(r"^(?:改了什么|What changed)\s*(?:（[^）]*）|\([^)]*\))?\s*(?:[？?]|[：:]\s*(.*))?$", re.I)
