@@ -1232,6 +1232,9 @@ def build_env(inst: Instance, launch: Launch = PLAIN) -> dict[str, str]:
         # By default Claude Code puts temp files such as command output in the shared /tmp/claude-<uid> (other sessions
         # use it too; unreadable in the sandbox); move them to the instance's own temp folder.
         "CLAUDE_CODE_TMPDIR": str(inst.tmp),
+        # So does zsh with every here document: without this, `python3 - <<X` fails, and so does each command that Cursor
+        # wraps in one of its own.
+        "TMPPREFIX": str(inst.tmp / "zsh"),
         "PATH": f"{inst.bin}:{BASE_PATH}",
         "USER": os.environ.get("USER", HOME.name),
         "LOGNAME": os.environ.get("USER", HOME.name),
