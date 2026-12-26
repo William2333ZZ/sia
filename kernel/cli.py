@@ -331,9 +331,9 @@ def _main(argv: list[str]) -> int:
         return _help(words[:1])
     if words[0] == "open":
         home = console.home_of(words[1:]) or home
-    if home is None and words[0] != "--version":  # that alone asks which SIA is installed
+    if home is None:
         home = doctor.home_meant() or None
-        if home is None and not {"-h", "--help"} & set(words[:[*words, "--"].index("--")]):  # what comes after -- is no option
+        if home is None and not {"-h", "--help", "--version"} & set(words[:[*words, "--"].index("--")]):  # what comes after -- is no option
             print(doctor.no_home(), flush=True)
             return runs.EXIT_REFUSED
     argv = words if home is None else ["--home", home, *words]
