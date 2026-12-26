@@ -129,24 +129,6 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 
 Any other word, such as `sia lines`, is a command of SIA's own part, run in the sandbox.
 
-### Tidy
-
-`sia tidy [--days N] [--yes]` deletes the copies that Runs which succeeded, are over and ended more than N days ago
-keep (14 without N). The `attempt_ended` event in the record says when a Run ended. For each such Run it deletes:
-
-- `work/<Run>` and `work/<Run>-<something>`, its copies of the project. `work/<Run>-before-<time>` stays, because
-  nobody can tell what is in it;
-- `run/<Run>`, the homes of its programs with their conversations;
-- `kernel/state/baselines/<Run>` and `kernel/state/baselines/<Run>-<something>`, what a check compares with.
-
-Everything else stays, also the record and the logs of these Runs, so `sia status`, the page and the keeper still know
-what they did. Runs that failed or were given up keep their copies. It goes by the record of a Run: a folder without a
-record stays, and so does a link. It says how many of these Runs still have copies and how much space they take, asks
-once, and deletes after a `y`; `--yes` deletes without asking. Adding up a million files takes a minute, and it says
-before that what it is doing. When there is nothing to delete it says so and asks nothing. With no terminal and no
-`--yes` it says what it would delete, deletes nothing and exits 2. A folder it cannot delete is named at the end with
-the reason; the others are deleted all the same and it exits 1.
-
 `sia open` runs [SIA console](https://github.com/William2333ZZ/sia-console), a program of its own that runs as you. The
 first time it downloads the commit that this SIA names, into `~/.sia-open`; after that it needs no network. It checks
 every file each time, and gets a damaged copy again. A home has one page at a time: a second `sia open` opens the one
@@ -369,6 +351,24 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   place of `launchd` prints a user service and timer.
 - To stop everything at once, run `sia stop`. With the guard installed, `python3 ~/sia-home/kernel/guard stop
   --home ~/sia-home` ends every process of the home without any Kernel code.
+
+### Tidy
+
+Each Run keeps its copies of the project. After a few hundred Runs they take gigabytes. `sia tidy` deletes those of Runs that
+succeeded and ended more than 14 days ago, or another number of days with `--days N`. For each such Run it deletes:
+
+- `work/<Run>` and `work/<Run>-<something>`, its copies of the project. `work/<Run>-before-<time>` stays, because
+  nobody can tell what is in it;
+- `run/<Run>`, the homes of its programs with their conversations;
+- `kernel/state/baselines/<Run>` and `kernel/state/baselines/<Run>-<something>`, what a check compares with.
+
+It says how many of these Runs still have copies and how much space they take, names the ten largest, and asks once. `--yes`
+deletes without asking. Ctrl+C ends it at any moment, and the next `sia tidy` deletes the rest.
+
+Everything else stays. That is the record and the logs, so `sia status`, the page and the keeper still know what was done; the
+copies of Runs that failed or were given up; and any folder that has no record, or is a link. A folder that cannot be deleted is
+named at the end with the reason. The command exits with 1 then, with 2 when there was no terminal to ask in, and with 3 when
+you stopped it.
 
 ## Where things are
 

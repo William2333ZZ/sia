@@ -35,7 +35,8 @@ On `master` since 0.2.0:
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
   now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
 - `sia open` shows a home in your browser with one command. You see what waits for you and answer it there, what is in work,
-  what comes next, and each Line with its stations: which issue is at which one, and what came off. Each station has a colour
+  what comes next, and each Line with its stations: which issue is at which one, and what came off. An issue in work says what
+  goes on at its station right now, and a finished one shows what it changed, line by line. Each station has a colour
   of its own, and what waits for you is amber. SIA downloads the page the first time, checks that it is the one this SIA was
   made for, and runs it on this computer only. The page answers only who has the link that the command prints, which is new
   at each start. It needs Node.js 22 or newer.
@@ -49,6 +50,8 @@ On `master` since 0.2.0:
 - `sia inbox` also names what waits for you and is no question and no request, such as an Order without your yes. Before, it
   said that nothing was waiting.
 - `sia lines` and `sia versions` work in a new home. Before its first Run they were refused as unknown commands.
+- `sia lines <name>` exits with 1 when that Line is not installed or cannot run. Before, it said so and exited with 0, so a script
+  took a broken Line for a good one.
 - SIA can know which folder on your computer is your own checkout of a project, so that its page lists the git worktrees you
   made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
   `sia project onboard ... --folder <folder>`. SIA only shows it. It takes no folder that SIA works in, such as the one
@@ -102,7 +105,7 @@ On `master` since 0.2.0:
   that do. Where it names Homebrew, it says what to use on Linux.
 - A word of more than 255 characters after one of SIA's own commands no longer ends it with an error. An older Python, such as the
   3.10 of Ubuntu 22.04, stopped at it.
-- A new home starts from version 299 of SIA's own part. Before, it started from the first one. So a project's own Line
+- A new home starts from version 311 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
   newest version.
 - When Review sends an issue back, it says why in one plain sentence. The page shows it under the issue, and the station reads the whole
