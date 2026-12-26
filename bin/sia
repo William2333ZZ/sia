@@ -9,8 +9,8 @@ import sys
 MINIMUM = (3, 10)  # kernel/doctor.py says the same; nothing older runs the Kernel
 
 if sys.version_info < MINIMUM:
-    sys.stderr.write("sia: SIA needs Python %d.%d or newer; %s is Python %d.%d. Run it with a newer python3 "
-                     "(for example Homebrew's: brew install python).\n"
+    sys.stderr.write("sia: SIA needs Python %d.%d or newer; %s is Python %d.%d. Run it with a newer python3: "
+                     "on macOS for example Homebrew's (brew install python), on Linux your package manager's.\n"
                      % (MINIMUM + (sys.executable or "this python",) + tuple(sys.version_info[:2])))
     sys.exit(2)
 

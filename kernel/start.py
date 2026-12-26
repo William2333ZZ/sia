@@ -308,8 +308,8 @@ class Guide:
         if re.match(r"\w+=", words[0]):
             raise ValueError(f"No shell runs it, so write it as: env {answer}")
         if not doctor.sandbox_has(Kernel(self.home), words[0], self.folder):
-            raise ValueError(f"The sandbox finds no program {words[0]}. It has Homebrew's and the system's programs, and the "
-                             "scripts in your project.")
+            raise ValueError(f"The sandbox finds no program {words[0]}. It has the system's programs, Homebrew's on macOS, and "
+                             "the scripts in your project.")
         return answer
 
     def first_order(self) -> None:
