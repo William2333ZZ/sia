@@ -385,7 +385,7 @@ class SkillCopyCheck(unittest.TestCase):
 
 class InstanceUsesHomebrewTools(unittest.TestCase):
     def test_path_prefers_homebrew_and_gh_is_found_not_hardcoded(self):
-        self.assertTrue(launcher.BASE_PATH.startswith("/opt/homebrew/bin:"))
+        self.assertTrue(launcher.BASE_PATH.startswith("/opt/homebrew/bin:/usr/local/bin:"), "before the system's own")
         on_base = shutil.which("gh", path=launcher.BASE_PATH)
         if on_base:
             self.assertEqual(launcher.find("gh").path, on_base)

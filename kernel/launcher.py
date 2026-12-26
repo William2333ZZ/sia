@@ -169,8 +169,9 @@ GH_CONFIG_DIR = HOME / ".config/gh"
 # The process environment is built from nothing and inherits none of the caller's variables (the caller's may hold a
 # desktop app's sockets, tokens and such).
 # Homebrew comes before the system folders: in the sandbox, git under /usr/bin is forwarded through xcrun, which cannot
-# write its cache in the system temp folder and costs about 1.2 seconds a call (measured).
-BASE_PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# write its cache in the system temp folder and costs about 1.2 seconds a call (measured). /usr/local/bin is Homebrew's folder on a
+# Mac with an Intel chip, and where installers such as that of Node.js put their programs.
+BASE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # An instance typing python3 / python gets the Kernel's own interpreter (the Kernel runs its checks with it too): each
 # time, the Kernel puts a folder holding just these two links in the instance's state folder, first on PATH.
 # /usr/bin/python3 is Xcode's forwarder and fails in the sandbox; Homebrew's python3 runs but may not be the Kernel's version.
@@ -197,7 +198,7 @@ NEVER_READ = ("/run", "/var/run", "/proc", "/sys", "/dev", "/etc", "/root",
 # One place finds each program the Kernel runs, every time it runs one (find), so an update by the program's own
 # installer counts from the next launch: the path the Kernel config's "tools" names ({"claude-code": "/abs/path",
 # "codex": ..., "gh": ...}; there and nowhere else), else the places its installer puts it
-# (supply.Program.known; gh: BASE_PATH's directories, then /usr/local/bin), else the Kernel's own PATH. git is not
+# (supply.Program.known; gh: BASE_PATH's directories), else the Kernel's own PATH. git is not
 # named in "tools": the Kernel runs git in many places, some below this module, as plain "git" from its PATH, so a
 # path in the config would not be the git that runs; find("git") reports that one (PATH only). A program
 # that is not there is "not installed (looked in ...)", never a login failure. Inside the sandbox an instance gets
@@ -261,7 +262,7 @@ def find(name: str) -> Found:
         command, known = program.command, tuple(str(HOME / k[2:]) if k.startswith("~/") else k for k in program.known)
     else:
         command = name
-        known = tuple(f"{d}/{name}" for d in (*BASE_PATH.split(":"), "/usr/local/bin")) if name == "gh" else ()
+        known = tuple(f"{d}/{name}" for d in BASE_PATH.split(":")) if name == "gh" else ()
     path_dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d.startswith("/")]
     for place in (*known, *(f"{d.rstrip('/')}/{command}" for d in path_dirs)):
         if _runnable(place):
