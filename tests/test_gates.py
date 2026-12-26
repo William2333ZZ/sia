@@ -322,6 +322,19 @@ class QuotaHit(Case):
         self.assertEqual(by_item[one]["resumes"], 1)
         self.assertEqual(by_item[two]["status"], "succeeded", by_item[two]["reason"])
 
+    def test_a_slot_of_another_program_counts_also_when_there_are_more_slots_than_places(self):
+        self.home.setup({n: impl_writes({f"sia/f{n}.py": f"N = {n}\n"}) for n in (1, 2)}, parallel=None)
+        agent = json.loads((self.home.kernel / "config.json").read_text())["agent"]
+        (self.home.kernel / "state").mkdir(exist_ok=True)
+        (self.home.kernel / "state" / "programs.json").write_text(json.dumps({"fake": {"until": time.time() + 3600, "attempt": "a-0001"}}))
+        for order, places, programs in ((1, 1, ("fake", "fake-codex")), (2, 2, ("fake", "fake", "fake-codex"))):
+            with self.subTest(places=places):
+                self.config(parallel_attempts=places, agent={**agent, "slots": [{"implementer": p, "reviewer": p} for p in programs]})
+                self.approve(1)
+                self.serve()
+                self.assertEqual([(a["status"], a["programs"]["implementer"]) for a in self.home.attempts()],
+                                 [("succeeded", "fake-codex")] * order)
+
 
 class GitHubWritesCatchUp(Case):
     """Live run a-0111: GitHub blipped (graphql: EOF) when closing the Order after the swap; #262 stayed open and a person had to close it by hand."""

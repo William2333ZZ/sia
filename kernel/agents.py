@@ -2518,6 +2518,11 @@ class Team:
     def programs_at(self, i: int) -> dict[str, str]:
         return {r: self.slots[i % len(self.slots)][r] for r in ROLES}
 
+    def free(self, busy) -> list[int]:
+        """The slots that no Run at work holds. A new Run may take any of them: there can be more than places, and a number
+        past the last slot starts over at the first."""
+        return [i for i in range(len(busy) + len(self.slots) + 1) if i not in busy]
+
     def works(self, i: int, held, spent) -> bool:
         """Whether slot i can take a new Run. held: the programs that the dispatch gates hold back (ADR-0021). For one in
         spent, whose quota is used up, the other program that the slot names stands in."""
@@ -2529,7 +2534,7 @@ class Team:
         gate does not block (exhausted, ADR-0021); else the first that works with one of its two. When none does (the Run
         started outside the dispatcher): the first free slot, with the blocked program swapped for the other one (unchanged
         when that one is blocked too; the call will stop). Returns the swap notes in plain words; an empty list for none."""
-        free = [i for i in range(len(busy) + len(self.slots) + 1) if i not in busy]
+        free = self.free(busy)
         if self.assigned:  # no seat from the dispatcher (`sia run`): only its Agency's too; all taken: as before
             from kernel import seats
             free = [i for i in self.slots_of(seats.agency_of(a)) if i not in busy] or free

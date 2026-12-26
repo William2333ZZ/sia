@@ -154,7 +154,7 @@ class Counted:
         busy = {a["slot"] for a in self.k.runs.current(also=self.live) if "slot" in a
                 and (runs.is_running(a) or a["id"] in self.live)}
         spent = {p for p, g in closed.items() if g.kind == "quota"}
-        return any(i not in busy and self.team.works(i, closed, spent) for i in range(self.cfg.parallel_attempts))
+        return any(self.team.works(i, closed, spent) for i in self.team.free(busy))
 
     def has_own_seats(self, agency: str) -> bool:
         return False
