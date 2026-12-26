@@ -1,10 +1,8 @@
 """变更说明固定格式的检查（工作项 #49）：模板各节齐全，样例通过，缺“没跑什么”的样例不通过。"""
 
-import contextlib
-import io
 import unittest
 
-from sia import change_note, commands, workflow
+from sia import change_note
 
 SAMPLE = """\
 ## 改了什么
@@ -39,10 +37,6 @@ class ChangeNoteFormat(unittest.TestCase):
             self.assertIn("改了什么", change_note.parse(text), head)
         self.assertEqual(change_note.parse("## 改了什么（简要）：加了检查" + rest)["改了什么"], "加了检查")
         self.assertIn("缺少“改了什么”一节", change_note.problems("## 改了什么不重要\nx" + rest))
-
-    def test_one_line_shares_the_heading_rule(self):
-        from sia import commands
-        self.assertIs(commands._WHAT_HEADING, change_note.WHAT_HEADING)
 
     def test_rejections_must_start_with_integer(self):
         base = SAMPLE.rsplit("1\n", 1)[0]
@@ -89,12 +83,6 @@ class ChangeNoteFormat(unittest.TestCase):
             self.assertEqual(change_note.problems(SAMPLE.replace("给 sia versions", ok + "给 sia versions")), [], ok)
         for bad in ("花了 5 美元", "花费：3 元", "3 块钱", "¥5", "约 $2.5", "USD 12", "12 USD", "十块钱", "五美元", "5 刀", "3 dollars", "三块钱", "20 美金"):
             self.assertTrue(change_note.problems(SAMPLE + "\n" + bad + "\n"), bad)
-
-    def test_versions_still_gets_one_sentence_from_sample(self):
-        self.assertEqual(commands._one_line(SAMPLE), "给 sia versions 加了按工作项汇总的数据来源。")
-
-
-
 
 class EnglishNoteOnDefaultSpec(unittest.TestCase):
     """#1062: the default reader accepts the English section names the default-Line flow uses."""

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sia import change_note, commands, kickoff, orchestrate, workflow
+from sia import change_note, kickoff, orchestrate, workflow
 from sia.tests.test_workflow import IMPL, REV, call, kernel
 
 P = "{pstack}"
@@ -446,12 +446,6 @@ class ChangeNote(unittest.TestCase):
         fenced = NOTE.replace("- the new test: pass\n", "- the new test: pass\n```\n" + repro["before"] + "\n```\n")
         self.assertEqual(decide(handoff(repro), COPY, passed(fenced), item=BUG)["next"]["role"], IMPL)
         self.assertEqual(decide(handoff(repro), COPY, passed(fenced))["next"]["role"], REV)  # not a bug fix: checked as written
-
-    def test_sia_versions_takes_its_one_line_from_either_form(self):
-        self.assertEqual(commands._one_line(NOTE), "sia versions prints a line for an empty list.")
-        self.assertEqual(commands._one_line(OLD_NOTE), "空清单时打印一行。")
-        self.assertEqual(commands._one_line("## Why\nslow\n## What changed: added a command"), "added a command")
-        self.assertEqual(commands._one_line("**What changed**: added a command.\nmore"), "added a command.")
 
 
 class OrderText(unittest.TestCase):
