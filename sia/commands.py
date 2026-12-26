@@ -11,6 +11,7 @@ To add a command, write a function (args, data) -> exit code, register it in COM
 @command("name"), and add checks for it under sia/tests/.
 """
 
+import difflib
 import json
 import sys
 from datetime import datetime
@@ -155,6 +156,15 @@ def bootstrap_check(args, data):
     return check.cli(args, data)
 
 
+def _known_command_names(data):
+    """SIA's own command names plus the Kernel's, when the Kernel hands them over."""
+    names = set(COMMANDS)
+    kernel_commands = data.get("kernel_commands") if isinstance(data, dict) else None
+    if isinstance(kernel_commands, list):
+        names.update(word for word in kernel_commands if isinstance(word, str) and word)
+    return sorted(names)
+
+
 def main(message):
     """Find the command named by the first word of argv and run it; return the exit code."""
     if not isinstance(message, dict):
@@ -164,9 +174,13 @@ def main(message):
     name, args = argv[0], argv[1:]
     run = COMMANDS.get(name)
     if run is None:
-        have = ", ".join(sorted(COMMANDS)) or "none yet"
-        print(f'No command named "{name}".\n'
-              f"SIA's own commands: {have}. Kernel commands: see `sia --help`.")
+        close = difflib.get_close_matches(name, _known_command_names(message.get("data")))
+        if close:
+            print(f'No command named "{name}".\nDid you mean `sia {close[0]}`?')
+        else:
+            have = ", ".join(sorted(COMMANDS)) or "none yet"
+            print(f'No command named "{name}".\n'
+                  f"SIA's own commands: {have}. Kernel commands: see `sia --help`.")
         return 2
     return run(args, _read_data(message.get("data")))
 
