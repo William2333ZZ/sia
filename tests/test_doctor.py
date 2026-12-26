@@ -299,6 +299,27 @@ class Doctor(Case):
         code, out, _ = self.sia("--home", str(self.home), "status", "--all")
         self.assertEqual(out.count(why), 1, out)
 
+    def test_a_config_with_a_project_written_wrong_is_not_complete(self):
+        front = {"repo": "someone/sia-front", "branch": "main", "check": ["true"]}
+        for what, program, projects, wrong in (
+                ("a project", "fake", {"front": front, "other": {"repo": "nonsense"}}, 'Project other\'s repo must be written as "owner/repo"'),
+                ("the list", "fake", ["front"], "projects in the Kernel config must be written as"),
+                ("before the programs are there", "claude-code", {"front": {**front, "check": "npm test"}}, "Project front's check must be"),
+                ("nothing", "fake", {"front": front}, "")):
+            with self.subTest(what):
+                shutil.rmtree(self.home, ignore_errors=True)
+                self.make(agent={"slots": [{"implementer": program, "reviewer": program}]}, projects=projects,
+                          tools={"claude-code": str(self.d / "gone" / "claude")}, network={"proxy": "http://127.0.0.1:1"})
+                code, out = self.doctor()
+                self.assertEqual("  FAIL  projects in the Kernel config is written wrong" in out, bool(wrong), out)
+                self.assertEqual(f"ok    the Kernel config at {self.home / 'kernel' / 'config.json'}" in out, not wrong, out)
+                self.assertEqual(code, 1, "nothing answers at this proxy")
+                self.assertIn("the proxy http://127.0.0.1:1 does not answer", out, "the other checks say theirs all the same")
+                if wrong:
+                    said = out.partition("projects in the Kernel config is written wrong")[2]
+                    self.assertIn(wrong, said)
+                    self.assertIn(f"fix: Edit projects in {self.home / 'kernel' / 'config.json'} as it says.", said)
+
     def test_on_linux_nobody_is_told_to_install_a_program_that_does_not_run_there(self):
         self.make(agent={"slots": [{"implementer": "codex", "reviewer": "codex"}]})
         with mock.patch.object(launcher, "SYSTEM", "linux"):
