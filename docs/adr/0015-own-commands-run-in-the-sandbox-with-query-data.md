@@ -29,8 +29,7 @@ The Kernel writes one UTF-8 JSON object to the command's standard input, then cl
     "lines": [{"name": null, "projects": ["my-app"], "files": []},
               {"name": "web", "projects": ["my-site"], "files": [["definition.json", "..."]]}],
     "cwd": "/the/person/s/folder",
-    "files": {"<word>": {"path": "/abs/path", "text": "..."}},
-    "output_dir": "/a/folder/the/command/writes"
+    "files": {"<word>": {"path": "/abs/path", "text": "..."}}
   }
 }
 ```
@@ -42,10 +41,9 @@ The Kernel writes one UTF-8 JSON object to the command's standard input, then cl
   that is installed or that the settings name, with the projects that use it and the files that describe it. A Line
   without files is not installed. `lines` is null when a setting or a file of a Line cannot be read.
 - `files` holds the existing plain files the person named on the command line, read by the Kernel.
-- Files the command writes into `output_dir` are moved into `cwd` after an exit code of 0, never over an
-  existing file.
 - A new key may be added to `data`. A key never changes its meaning; a change of meaning raises `protocol`.
-  `progress` is gone since `sia board`, its only reader, is.
+  `progress` is gone since `sia board`, its only reader, is. So is `output_dir`, from which the Kernel moved files
+  into the person's folder, since `sia lines new` is. A command now writes nothing outside its own state folder.
 
 ## Limits
 
@@ -53,7 +51,6 @@ The Kernel writes one UTF-8 JSON object to the command's standard input, then cl
   command and every process it started.
 - Output: 1 MB each for standard output and standard error.
 - Input files: 1 MB each and 4 MB in all; files in the Kernel store are never read.
-- Output files: 1 MB each, at most 20, plain files only.
 - A command that fails, runs too long or writes too much ends with a plain message and exit code 1. Kernel
   commands do not pass through it, so they keep working.
 
