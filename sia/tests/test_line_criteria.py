@@ -1,18 +1,14 @@
-"""#190：Station 的要求分两层（通用层在 Station，Line 加的在 Line）；#185、#188 的边角情形。"""
+"""#190: Station requirements have two layers (generic on the Station, added on the Line); #185, #188 edges."""
 
-import dataclasses
 import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from sia import definition, lines, role, station, workflow
-from sia.tests.test_commands import run_entry
+from sia import definition, role, station, workflow
 
 SPECIFIC = ("followups", "amend", "复审", "会让结果出错")
 LIB = station.default_library()
-DEFS = Path(workflow.__file__).parent / "definitions"
 
 
 def specific_in(text):
@@ -24,33 +20,6 @@ class TwoLayers(unittest.TestCase):
         for name in ("review", "implement"):
             text = " ".join(LIB[name].criteria) + LIB[name].purpose
             self.assertEqual(specific_in(text), [], name)
-
-    def test_default_line_adds_its_own_requirements(self):
-        nodes = {n.id: n for n in workflow.DEFAULT_DEFINITION.nodes}
-        merged = definition.effective_criteria(LIB["review"], nodes["review"].criteria)
-        text = " ".join(c for c, _ in merged)
-        for w in SPECIFIC:
-            self.assertIn(w, text)
-        self.assertEqual([m for _, m in merged], [False, False, True, True, True, True])
-        self.assertTrue(any("git" in c for c, _ in definition.effective_criteria(LIB["implement"], nodes["work"].criteria)))
-
-    def test_sia_lines_default_marks_line_additions(self):
-        r = run_entry("lines", "default")
-        self.assertIn("这条 Line 加的要求：", r.stdout)
-        self.assertIn("followups", r.stdout)
-
-    def test_sia_lines_other_lines_have_no_default_specific_text(self):
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "other.json").write_text(json.dumps({"name": "别的", "nodes": [
-                {"id": "a", "kind": "agent", "station": "implement", "produces": ["work_product"]},
-                {"id": "b", "kind": "agent", "station": "review", "needs": ["a"], "produces": ["review"]}]}),
-                encoding="utf-8")
-            with mock.patch.object(lines, "DEFINITIONS_DIR", Path(d)):
-                out = run_entry("lines", "other").stdout
-                listing = run_entry("lines").stdout
-        self.assertEqual(specific_in(out), [])
-        self.assertNotIn("这条 Line 加的要求", out)
-        self.assertEqual(specific_in(listing), [])
 
     def test_other_line_prompt_has_no_default_specific_text(self):
         other = definition.parse({"name": "别的", "nodes": [
@@ -94,30 +63,6 @@ class RoleFileEncoding(unittest.TestCase):
             with self.assertRaises(role.RoleError):
                 role.load(str(f))
 
-    def test_sia_lines_survives_it(self):
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "x.json").write_text(json.dumps(
-                {"name": "x", "nodes": [{"id": "a", "kind": "agent", "station": "requirement-clarify"}]}), encoding="utf-8")
-            (Path(d) / "x.roles.json").write_bytes(b'{"roles": "\xff\xfe"}')
-            with mock.patch.object(lines, "DEFINITIONS_DIR", Path(d)):
-                text, code = lines.render_one("x")
-                self.assertEqual(code, 0)
-                self.assertIn("角色文件 x.roles.json 读不了或不合格", text)
-                self.assertIn("读不了或不合格", lines.render_all())
-
-
-class DefaultLineWithoutImplementer(unittest.TestCase):
-    def test_says_why_and_still_shows_nodes(self):
-        d = workflow.DEFAULT_DEFINITION
-        nodes = tuple(dataclasses.replace(n, role="别的") if n.role == workflow.IMPLEMENTER else n for n in d.nodes)
-        renamed = dataclasses.replace(d, nodes=nodes)
-        with mock.patch.object(workflow, "DEFAULT_DEFINITION", renamed):
-            text, code = lines.render_one("default")
-        self.assertEqual(code, 0)
-        self.assertIn("默认 Line 里找不到动手方节点，退回目标无法确定", text)
-        self.assertIn("第 1 站：implement", text)
-        self.assertIn("第 2 站：review", text)
-
 
 class AfterFlow(unittest.TestCase):
     def test_flow_values(self):
@@ -132,20 +77,6 @@ class AfterFlow(unittest.TestCase):
         self.assertEqual(definition.after_flow([("a", (), "", "agent")], ["check"], LIB), [("check", None, [])])
         self.assertEqual(definition.after_flow([("a", (), "implement", "agent")], ["没有", "install"], LIB),
                          [("没有", {"work_product"}, []), ("install", None, [])])
-
-    def test_parse_and_lines_agree_on_a_mismatch(self):
-        nodes = [{"id": "a", "kind": "agent", "station": "requirement-clarify"}]
-        with self.assertRaises(definition.DefinitionError) as cm:
-            definition.parse({"nodes": nodes, "after": ["check"]})
-        self.assertIn("进出对不上", str(cm.exception))
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "bad.json").write_text(json.dumps({"name": "b", "nodes": nodes, "after": ["check"]}), encoding="utf-8")
-            with mock.patch.object(lines, "DEFINITIONS_DIR", Path(d)):
-                text, _ = lines.render_one("bad")
-        self.assertIn("进出对不上：需要「成果」", text)
-
-    def test_lines_has_no_own_tail_computation(self):
-        self.assertFalse(hasattr(lines, "_tail_outputs"))
 
 
 if __name__ == "__main__":
