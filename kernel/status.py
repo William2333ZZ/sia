@@ -639,7 +639,7 @@ def _run_text(home: _Home, a: dict) -> str:
 
 
 def _steps(d: doing.Doing) -> list[str]:
-    out = [f"- Steps at this station so far: {d.steps}. The last ones:",
+    out = [f"- Steps so far: {d.steps}. The last ones:" if d.last else "- What goes on:",
            *(f"  {datetime.fromtimestamp(s.at):%H:%M}  {_step(s, over=True)}" if s.at else f"  {_step(s, over=True)}" for s in d.last),
            *([f"  now    {_step(s, over=False)}{_for(s.at)}" for s in d.going] or [f"  now    {_now(d)}"])]
     if d.todo:

@@ -122,9 +122,9 @@ def _joined(steps: list[tuple[int, Step]]) -> tuple[Step, ...]:
 def _step(e: Began, run: str) -> Step:
     subject = e.subject
     if e.does in (READS, CHANGES):
-        if guide := _GUIDE.search(subject[-400:]):
-            return Step(GUIDE, (_said(guide[1]),), e.at)
         inside = subject.rpartition(f"/{run}/")  # …/work/a-0012/impl/src/app.py: the file, as the project names it
+        if e.does == READS and not inside[0].endswith("/work") and (guide := _GUIDE.search(subject[-400:])):
+            return Step(GUIDE, (_said(guide[1]),), e.at)  # in the program's own home. The project may have files with such a name
         subject = inside[2].partition("/")[2] if inside[1] else subject.rpartition("/")[2] if subject.startswith("/") else subject
     return Step(e.does, (_said(subject),) if subject.strip() else (), e.at)
 

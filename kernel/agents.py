@@ -1534,11 +1534,12 @@ def claude_steps(out: bytes) -> Iterator[doing.Event]:
 
 
 def _written(at) -> float | None:
-    """The time in a line of Claude Code's: 2026-12-26T08:00:00.123Z."""
+    """The time in a line of Claude Code's: 2026-12-26T08:00:00.123Z. None also for one that no clock here can show."""
     try:
-        return datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp() if isinstance(at, str) else None
+        when = datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp() if isinstance(at, str) else 0
     except (ValueError, OverflowError):
         return None
+    return when if 0 < when < 10**10 else None
 
 
 STEPS = {"cursor": cursor_steps, "claude-code": claude_steps}  # by the program's family (supply.Program)
