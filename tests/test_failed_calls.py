@@ -452,6 +452,12 @@ class CarriesOn(CodexCase):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")], [("model", 1)])
 
+    def test_a_wait_does_not_use_up_the_second_try_of_its_step(self):
+        works = implementer_ok()
+        self.serve_until_idle({**works, "turns": [{"unserved": True}, {"error": True}, *works["turns"]]})
+        a, = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+
     def test_a_service_that_stays_down_goes_to_a_person_after_the_cap(self):
         self.serve_until_idle({"turns": [{"unserved": True}]})
         a, = self.home.attempts()

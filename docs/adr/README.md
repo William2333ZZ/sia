@@ -292,9 +292,13 @@ nothing: it goes on by itself once the Kernel config asks for another model or a
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped
 Run that needs a program no slot in the config uses.
+A call that ends in any other error of its program stops nothing. The step is made once more, without the Workflow hearing of
+the first try, and a second error at the same step ends the Run as failed. Of 4,900 calls in one home three Runs died of a
+single odd answer, one of them in its third review. A call that ran past `call_timeout_seconds` is not made again.
 Unattended work should survive a restart.
 A stop by a person or by the guard, a limit, or a pending approval always waits for a person.
-Enforced by `kernel/resuming.py`, `tests/test_self_resume.py` and `tests/test_failed_calls.py`.
+Enforced by `kernel/resuming.py`, `step.once_more`, `tests/test_self_resume.py`, `tests/test_kernel_skeleton.py` and
+`tests/test_failed_calls.py`.
 
 ## ADR-0034. The Order screen flags requests, not mentions
 

@@ -438,14 +438,24 @@ class HungAndFailingAgents(KernelTestCase):
         self.home.write_config(behaviors={"implementer": {"error": True, "cost": 0.05}})
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("reported an error", r.stdout)
+        self.assertIn("reported an error twice at the Implement station", r.stdout)
         self.assertIn("failed", r.stdout)
-        self.assertEqual([c["role"] for c in self.home.fake_calls()], ["implementer"])
+        self.assertEqual([c["role"] for c in self.home.fake_calls()], ["implementer"] * 2)
         calls = [e for e in self.home.events() if e["event"] == "call_finished"]
-        self.assertEqual([(c["outcome"], c["cost_usd"]) for c in calls], [("error", "0.05")])
+        self.assertEqual([(c["outcome"], c["cost_usd"]) for c in calls], [("error", "0.05")] * 2)
         # After a failure the next Run can start right away; nothing hangs.
         self.home.write_config(behaviors={})
         self.assertEqual(self.home.sia("run", "再来一次").returncode, 0)
+
+
+    def test_a_step_whose_program_broke_off_is_done_once_more(self):
+        self.home.write_config(behaviors={x: {"turns": [{"error": True}, {}]} for x in ("implementer", "reviewer")})
+        r = self.home.sia("run", "给 SIA 加一条命令")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([(c["role"], c["outcome"]) for c in self.home.events() if c["event"] == "call_finished"][:4],
+                         [("implementer", "error"), ("implementer", "ok"), ("reviewer", "error"), ("reviewer", "ok")])
+        history = json.loads((self.home.path / "kernel/state/attempts/a-0001.json").read_text())["history"]
+        self.assertTrue(all(h["ok"] for h in history), "the Workflow hears of no error")
 
 
 # ====================================================================== acceptance 6: the delivery record
@@ -467,8 +477,8 @@ class DeliveryRecord(KernelTestCase):
         # Every call has an event: who, the budget given, the amount used, the time, the result.
         started = [e for e in self.home.events() if e["event"] == "call_started"]
         finished = [e for e in self.home.events() if e["event"] == "call_finished"]
-        self.assertEqual(len(started), 4)
-        self.assertEqual(len(finished), 4)
+        self.assertEqual(len(started), 5)
+        self.assertEqual(len(finished), 5)
         for e in started:
             self.assertTrue({"role", "max_budget_usd", "prompt"} <= e.keys())
         for e in finished:

@@ -404,6 +404,8 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   and before a Run that you resume by hand. Once it works, new work and the stopped Runs go on by themselves.
 - A Run stopped by a crash, the service manager, GitHub not answering, or its model service being down resumes by
   itself while `sia serve` runs, up to 3 times. A Run you stopped waits for you.
+- When a program breaks off a step with an error, SIA does that step once more. When it does so twice at the same step,
+  the Run fails.
 - The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
   `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
 
