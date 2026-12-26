@@ -6,11 +6,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sia import order, role, station
+from sia import order, station
 from sia.tests.test_commands import run_entry
 
 CASES = Path(__file__).parent / "order_cases"
-LINES = {"default", "intake-order"}
+LINES = {"default"}
 SIA = Path(__file__).resolve().parents[1]
 
 GOOD = {
@@ -136,51 +136,21 @@ class NotDispatchable(unittest.TestCase):
         self.assertEqual(set(judge(o).codes()), {order.NO_ACCEPTANCE, order.NO_LINE, order.DEPENDENCY_UNCONFIRMED,
                                                   order.UNCOPIED_REFERENCE})
 
-    def test_known_lines_default_reads_the_definitions(self):
-        self.assertTrue({"default", "intake-order"} <= order.known_lines())
+    def test_known_lines_returns_only_default(self):
+        self.assertEqual(order.known_lines(), {"default"})
         self.assertTrue(order.judge(GOOD).ok)
+        o = {**GOOD, "line": {"name": "no-such-line", "reason": "x"}}
+        self.assertEqual(judge(o).codes(), [order.NO_LINE])
 
 
 class IntakeStation(unittest.TestCase):
-    def test_station_and_role(self):
+    def test_station(self):
         st = station.default_library()["intake"]
         self.assertEqual(st.role, "intake")
         self.assertEqual(st.runner, "agent")
         self.assertFalse(st.reviews)
         self.assertEqual(set(st.skills), {"grill-with-docs", "to-spec", "to-tickets"})
         self.assertTrue(st.criteria and st.reads and st.writes)
-        roles = role.load(str(SIA / "definitions" / "intake-order.roles.json"))
-        self.assertEqual(set(roles["intake"].skills), set(st.skills))
-
-    def test_questioning_rules_are_in_the_role_prompt(self):
-        prompt = role.load(str(SIA / "definitions" / "intake-order.roles.json"))["intake"].prompt
-        for frag in ("一次只问会改变交付结果的事", "能查的自己查", "不问怎么做", "@@DATA@@"):
-            self.assertIn(frag, prompt)
-
-    def test_role_brief_renders(self):
-        from sia import workflow
-        r = role.load(str(SIA / "definitions" / "intake-order.roles.json"))["intake"]
-        self.assertIn("grill-with-docs", workflow.brief(r))
-
-
-class IntakeLine(unittest.TestCase):
-    def test_sia_lines_explains_the_new_line(self):
-        r = run_entry("lines", "intake-order")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        out = r.stdout
-        self.assertLess(out.index("站：intake"), out.index("站：implement"))
-        self.assertLess(out.index("站：implement"), out.index("站：review"))
-        self.assertIn("角色 收件方，可请求的技能：grill-with-docs、to-spec、to-tickets", out)
-        self.assertIn("交出什么：可派的 Order、需求", out)
-        self.assertIn("一共 5 站", out)
-        self.assertNotIn("⚠", out)
-
-    def test_list_shows_it_and_default_is_unchanged(self):
-        r = run_entry("lines")
-        self.assertIn("intake-order", r.stdout)
-        self.assertIn("被这些 Line 用到：intake-order", r.stdout)  # intake 站只被它用
-        d = run_entry("lines", "default").stdout
-        self.assertNotIn("intake", d)
 
 
 class CliTest(unittest.TestCase):

@@ -128,6 +128,24 @@ class SeedEntry(OwnCommandsCase):
         self.assert_plain(r, 0)
         self.assertEqual(r.stdout, "--home /elsewhere --help\n")
 
+    def test_a_command_gets_the_lines_of_the_home(self):
+        self.install(ENTRY.format(body="COMMANDS = {'told': lambda args, data: print(json.dumps(data['lines'])) or 0}"))
+        self.assertEqual(json.loads(self.home.sia("told").stdout), [{"name": None, "projects": [], "files": []}])
+
+    def test_a_line_that_cannot_be_read_stops_no_command(self):
+        self.install(ENTRY.format(body="COMMANDS = {'told': lambda args, data: print(json.dumps(data['lines'])) or 0}"),
+                     {"line": "\ud800", "projects": {"back": {"repo": "someone/back", "check": ["true"]}}})
+        self.assertEqual([x["name"] for x in json.loads(self.home.sia("told").stdout)], [None, "\ud800"])
+        if os.geteuid() == 0:
+            self.skipTest("root can read everything")
+        line = self.home.path / "kernel" / "lines" / "pages"
+        (line / "1" / "line").mkdir(parents=True)
+        (line / "current").write_text("1")
+        (line / "1" / "line" / "definition.json").touch(mode=0)
+        self.assertEqual(self.home.sia("told").stdout, "null\n")
+        self.home.config.write_bytes(b"\xff")
+        self.assert_plain(self.home.sia("told"), 1, "could not start")
+
     def test_the_commands_own_exit_code_and_output_pass_through(self):
         self.install(ENTRY.format(body="COMMANDS = {'five': lambda args, data: print('five') or 5}"))
         self.assert_plain(self.home.sia("five"), 5, "five")

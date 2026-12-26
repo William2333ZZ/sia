@@ -73,6 +73,14 @@ def handoff(argv: list[str], kernel_commands) -> int | None:
     return code
 
 
+def _lines(home: Path) -> list[dict] | None:
+    """The Lines for the data; None when a setting or a file of one cannot be read. That stops no command."""
+    try:
+        return [dataclasses.asdict(v) for v in query.lines(home)]
+    except (OSError, ValueError):
+        return None
+
+
 def run(home: Path, argv: list[str]) -> tuple[int, str]:
     """Run SIA's own command argv in the sandbox. Return (exit code, the output for the user)."""
     home = Path(os.path.realpath(home))
@@ -91,7 +99,7 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
     cwd = Path(os.getcwd())
     message = {"protocol": PROTOCOL, "argv": list(argv),
                "data": {"versions": [dataclasses.asdict(v) for v in query.versions(home)],
-                        "progress": dataclasses.asdict(query.progress(home)),
+                        "lines": _lines(home),
                         "cwd": str(cwd), "files": named_files(argv[1:], cwd, home)}}
     site = home / "commands" / f"{os.getpid()}-{secrets.token_hex(4)}"
     written: list[str] = []
@@ -106,7 +114,7 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
         out_dir = inst.state_dir / "out"
         out_dir.mkdir()
         message["data"]["output_dir"] = str(out_dir)
-        kind, code, out, err = _run_sandboxed(inst, site, json.dumps(message, ensure_ascii=False),
+        kind, code, out, err = _run_sandboxed(inst, site, json.dumps(message),
                                               limits.command_timeout_seconds(home / "kernel" / "config.json"))
         if kind == "finished" and code == 0:
             written = deliver(out_dir, cwd)

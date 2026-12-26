@@ -19,12 +19,11 @@ class UnchangedInstructions(unittest.TestCase):
         for name, was in self.saved.items():
             self.assertEqual(self.built[name], was, name)
 
-    def test_the_cases_cover_other_lines_and_a_line_package(self):
+    def test_the_cases_cover_a_line_package(self):
         prompts = {name: out["next"] for name, out in self.saved.items() if isinstance(out, dict) and "next" in out}
-        roles = {n["role"] for name, n in prompts.items() if name.startswith("definition/")}
-        self.assertGreaterEqual(len(roles), 3)
-        self.assertFalse(roles & {gen.IMPL, gen.REV})
         self.assertIn("line-package/note-rewrite", prompts)
+        self.assertIn("role-brief/implementer", self.saved)
+        self.assertIn("role-brief/reviewer", self.saved)
 
 
 if __name__ == "__main__":

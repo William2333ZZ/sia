@@ -900,7 +900,7 @@ class Unchanged(unittest.TestCase):
             d = make_pkg(root)
             m = {"request": "r", "item": ITEM, "project": PROJECT, "history": [], "line": {"name": "demo-line", "dir": str(d)}}
             out, err = io.StringIO(), io.StringIO()
-            self.assertEqual(orchestrate.main(["o.py", "--domain", "x"], io.StringIO(json.dumps(m)), out, err), 0)
+            self.assertEqual(orchestrate.main(["o.py"], io.StringIO(json.dumps(m)), out, err), 0)
             got = json.loads(out.getvalue())
             self.assertEqual((got["line"], got["next"]["station"]), ("demo-line", "analysis"))
 

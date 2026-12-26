@@ -195,18 +195,6 @@ def quoted(title: str) -> str:
     return _said(brief(title, TITLE_CHARS))
 
 
-def in_a_list(item) -> tuple[int, str, str, str, str]:
-    """An item in one line, for SIA's board (query.QuestionInfo): its number, Run and kind, what it asks, and when. What a
-    question asks is the agent's words alone."""
-    fields = item if isinstance(item, dict) else {}
-    try:
-        it = shown(item)
-        asks = seen(brief(item["question"], TITLE_CHARS)) if item["kind"] == "question" else Line(it.title).words
-    except Exception:
-        asks = _lost("Item", item)[0]
-    return _number_of(item), *(seen(_one_line(fields.get(f) or "")) for f in ("attempt", "kind")), asks, seen(_one_line(fields.get("asked_at") or ""))
-
-
 def _gather(k, dm) -> dict:
     """All that the inbox shows. An item or a matter has a title, a Line, and what stands below it, Lines too."""
     given = keeper.order_verdicts(k)

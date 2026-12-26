@@ -28,7 +28,7 @@ from tests.test_kernel_skeleton import REPO
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
 
 COMMAND = " ".join(candidate_checks.CHECK_COMMAND)
-SEED_FILES = ("sia/workflow.py", "sia/orchestrate.py", "sia/domain.py", "sia/tests/test_workflow.py",
+SEED_FILES = ("sia/workflow.py", "sia/orchestrate.py", "sia/tests/test_workflow.py",
               "sia/commands.py", "sia/tests/test_commands.py",
               "CODING_STANDARDS.md", "GLOSSARY.md", "docs/agents/domain.md",
               "docs/agents/issue-tracker.md", "docs/agents/triage-labels.md",
@@ -156,7 +156,7 @@ class OneOwnerPerPath(unittest.TestCase):
 def told_to_agents(rel: str) -> str:
     """What of a seed file an agent is given to follow: a page, a role or Station, the texts in SIA's code."""
     text = (REPO / rel).read_text(errors="replace")
-    if rel.startswith(("sia/tests/", "sia/ui/")) or not rel.endswith((".md", ".json", ".py")):
+    if rel.startswith("sia/tests/") or not rel.endswith((".md", ".json", ".py")):
         return ""
     if not rel.endswith(".py"):
         return text

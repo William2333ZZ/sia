@@ -179,12 +179,13 @@ def lines_text(k) -> str:
     """`sia line list`."""
     out, users = [], line_users(k)
     own = any(p.line for p in registered(k).values())
-    for home in sorted(x for x in line_packages.lines(k).glob("*") if x.is_dir() and line_packages.NAME_RE.fullmatch(x.name)):
-        n, default = line_packages.line_current(k, home.name), line_of(k, None) == home.name
+    for name in line_packages.installed(k):
+        n, default = line_packages.line_current(k, name), line_of(k, None) == name
+        home = line_packages.lines(k) / name
         meta = json.loads((home / str(n) / "meta.json").read_text()) if n else {}
         used = ("; project Orders use it" if default and not own else
-                f"; used by {', '.join(users[home.name])}" if home.name in users else "")
-        out.append(f"- {home.name}: copy {n} (fingerprint {meta.get('digest', '')[:12]}, installed {meta.get('at', '')}; "
+                f"; used by {', '.join(users[name])}" if name in users else "")
+        out.append(f"- {name}: copy {n} (fingerprint {meta.get('digest', '')[:12]}, installed {meta.get('at', '')}; "
                    f"copies in all: {len(line_packages.line_numbers(home))})" + used
                    + ("; projects with no Line of their own use it by default" if default and own else ""))
     return "\n".join(["Installed Lines:", *out]) if out else "No Line is installed yet (`sia line install <directory>`)."

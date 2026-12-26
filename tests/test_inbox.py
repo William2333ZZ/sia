@@ -25,7 +25,7 @@ from pathlib import Path
 from unittest import mock
 
 from kernel import (decision, desks, doctor, inbox, keeper, kernel_approval, kernel_flow, ops, order_changes, order_drafts, order_ops, picking,
-                    query, triage, workflow_host)
+                    triage, workflow_host)
 from kernel.supervisor import Kernel
 from tests import test_ask_once, test_picking
 
@@ -102,12 +102,6 @@ class ProposedOrder(Case):
                              "If you accept: ", "If you reject: ", "│ ## Deliverable", "│ - It works.", "│ This round found nothing else")
         self.assertIn(f"[Item 1] {item['about']}\n{item['text'].partition(inbox.MARK + '## Where it comes from')[0]}", self.printed())
         self.assertIn('Accept: sia accept 1 ["note"]; reject: sia reject 1 "reason"', self.printed())
-
-    def test_the_board_gets_the_title_of_an_approval_and_the_words_of_a_question(self):
-        self.propose()
-        self.ask("ask", "Which colour?", "Order #5", "a-0712:h1:question")
-        self.assertEqual([q.text for q in query.progress(self.home).questions],
-                         [f"Approve this Order? #1080 “{LONG}. …”", "Which colour?"])
 
     def test_the_whole_body_stays_in_the_item(self):
         content = self.propose()
@@ -1002,9 +996,6 @@ class DamagedRecords(Case):
 
     GOOD = {"what": decision.SPEC, "content": "#3 A greeting\n\nThe plan."}
 
-    def board(self) -> list[str]:
-        return [q.text for q in query.progress(self.home).questions]
-
     def test_an_item(self):
         for broken in ({"what": decision.SPEC, "content": None}, {"what": decision.CHANGE, "content": None}, {"what": ["spec"], "content": "x"},
                        {"what": decision.CHANGE, "content": "x", "change": {"reason": "x"}}, {"what": decision.CHANGE, "content": "x", "change": [1]},
@@ -1021,8 +1012,6 @@ class DamagedRecords(Case):
                 self.assertEqual(two["text"].split("\n")[0] if asked else two["about"], "Item 2 could not be read")
                 self.assertIn('│  "key": "a-0001:k2"', two["text"])
                 self.assertIn("[Item 2] Item 2 could not be read\nWhy you are asked: Its record is damaged", self.printed())
-                if not isinstance(broken.get("question"), list):
-                    self.assertEqual(self.board(), ["Approve this spec? #3 “A greeting”", "Item 2 could not be read", "Approve this spec? #3 “A greeting”"])
 
     def test_a_record_that_is_no_item_at_all(self):
         """The others can still be read, though not answered while it is there."""
@@ -1040,7 +1029,6 @@ class DamagedRecords(Case):
                 self.assertIn(name, (lost["about"], lost["text"].split("\n")[0]))
                 self.assertEqual([x["damaged"] for x in (lost, one, two)], [True, False, False])
                 self.assertIn(f"] {name}\n", self.printed())
-                self.assertEqual(self.board(), [name, "Approve this spec? #3 “A greeting”", "Approve this spec? #4 “Another”"])
 
     def test_a_number_that_no_program_can_read(self):
         """A program such as the console refuses the whole inbox for one number that is negative or too large."""
@@ -1056,20 +1044,8 @@ class DamagedRecords(Case):
                 self.assertEqual([x["number"] for x in got["items"] + got["decided"] + got["handed_up"]], [1, 0, 3, 0, 0])
                 name = "Item without a number" if number is True else f"Item {number}"
                 self.assertIn(f"[Item 0] {name} could not be read\n", self.printed())
-                self.assertEqual(len(self.board()), 3)
         self.put({**self.GOOD, "number": 2 ** 53 - 1})
         self.assertEqual(self.shown()[0]["about"], "Approve this spec? #3 “A greeting”")
-
-    def test_the_record_of_a_run_on_the_board(self):
-        good = {"id": "a-0002", "number": 2, "status": "waiting"}
-        self.put(self.GOOD)
-        self.k.runs.save(good)
-        for broken in ([], None, "x", {}, {**good, "id": "a-0001", "number": None}, {"id": "a-0001", "number": 1}, {"number": 1, "status": "waiting"},
-                       {**good, "id": "a-0001", "order": {"number": 5}}, {**good, "id": "a-0001", "item": [1]}):
-            with self.subTest(broken):
-                (self.k.state_dir / "a-0001.json").write_text(json.dumps(broken))
-                board = query.progress(self.home)
-                self.assertEqual(([r.id for r in board.runs], len(board.questions)), (["a-0002"], 1))
 
     def test_a_field_that_only_says_less(self):
         self.put({**self.GOOD, "triage_note": 5}, {**self.GOOD, "triage_note": None}, {"kind": "question", "question": "Why?", "context": None},
