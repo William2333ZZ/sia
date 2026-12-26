@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import gates, runs
+from kernel import gates, parallel, runs
 from tests.test_parallel import Case as ParallelCase, impl_writes
 
 FAILS = {"turns": [{"error": True, "result": {"skill": "implement"}}]}
@@ -267,6 +267,33 @@ class OnePlace(Case):
         self.assertIn("the last 2 Runs", out)
         self.assertNotIn("No approved work is left", out)
         self.assertEqual(len(self.home.attempts()), 2)
+
+    def test_a_login_that_fails_between_two_orders_ends_it_too(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=3), 2: impl_writes({"sia/two.py": "Y = 1\n"})}, parallel=None)
+        self.approve(2)
+        proc = self.home.background("serve", "--until-idle")
+        self.addCleanup(proc.kill)
+        self.home.wait_for(lambda: self.home.events("call_started"))
+        agent = json.loads((self.home.kernel / "config.json").read_text())["agent"]
+        self.config(agent={**agent, "behaviors": {**agent["behaviors"], "login_check": "fail"}})
+        login = self.home.kernel / "state" / "login.json"
+        login.write_text(json.dumps({**json.loads(login.read_text()), "ok_at": 0}))  # an hour later: the check is due
+        out, err = proc.communicate(timeout=120)
+        self.assertEqual((proc.returncode, [a["status"] for a in self.home.attempts()]), (2, ["succeeded"]), out + err)
+        self.assertIn("a program cannot log in", out)
+        self.assertIn("claude-login", out)
+        self.assertNotIn("No approved work is left", out)
+
+    def test_so_does_a_program_that_is_no_longer_set_up(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=None)
+        why = "SIA did not start: the program is gone. Install it again."
+        with mock.patch.object(parallel.InUse, "why_not_start", return_value=why):
+            k = self.kernel()
+            self.assertEqual(parallel.serve(k, until_idle=True)[0], 0, "no Order is in line")
+            self.approve(1)
+            code, text = parallel.serve(k, until_idle=True)
+        self.assertEqual((code, text), (2, why))
+        self.assertEqual(self.home.attempts(), [])
 
 
 class QuotaHit(Case):

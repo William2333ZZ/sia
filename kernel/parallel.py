@@ -195,7 +195,7 @@ class Pool:
     asked_new: tuple = ()  # switch_first: (the Kernel asked, the config's stamp then, whether it reads that config)
     unsure: tuple = ()  # switch_first: (the Kernel, the stamp, asks in a row that gave no answer, not asked before)
     asking: tuple = ()  # switch_first: the ask still open: ((the Kernel, the stamp), its check process, when to give up)
-    shut: list[gates.Gate] = field(default_factory=list)  # the gates that kept this round from taking any Order
+    kept_from: tuple[int, str] | None = None  # what kept the last look from taking any Order (login, set-up, gates): exit code, words
     held: int = 0  # when dispatching by seat: how many Runs held a seat last round
 
     @classmethod
@@ -222,8 +222,9 @@ class Pool:
         if self.github_error and not self.workers and not self.adopted and not self.stopping:
             code, text = _report(self.k, self.dm, self.touched, serving=False, stopped=False)
             return runs.EXIT_PAUSED, (self.github_error + "\n" + text).rstrip()
+        kept_from = None if self.stopping or gates.person_pause(self.k) or not dispatch.in_line(self.k) else self.kept_from
         return _report(self.k, self.dm, self.touched, serving=self.desk is not None, stopped=self.stopping,
-                       shut=self.shut if not self.stopping and dispatch.in_line(self.k) else [])
+                       kept_from=kept_from)
 
     def tick(self) -> bool:
         """One pass of the loop. False: the pool is done."""
@@ -236,11 +237,13 @@ class Pool:
             return True
         self.resume_answered(self.count_seats())
         look = self.look_around()
-        login_ok, can_spawn = self.check_login(look)
+        no_start, can_spawn = self.check_login(look)
         self.resume_requested()
         closed, can_start = self.resume_paused(can_spawn) if self.desk is not None else ({}, False)
-        self.shut = [] if can_start else [g for g in closed.values() if g.program != gates.PICKING]
-        started = self.start_new(look and login_ok and can_start, closed)
+        if look:
+            shut = [] if can_start else [gates.text(g) for g in closed.values() if g.program != gates.PICKING]
+            self.kept_from = (runs.EXIT_REFUSED, no_start) if no_start else (runs.EXIT_PAUSED, "\n".join(shut)) if shut else None
+        started = self.start_new(look and not no_start and can_start, closed)
         if started is None:
             return False
         return self.idle(look, started)
@@ -448,36 +451,34 @@ class Pool:
                 kernel_flow.catch_up(k, self.dm)  # withdraw Kernel candidates no one waits for; pass the guard's alerts to the decision maker (ADR-0023)
         return look
 
-    def check_login(self, look: bool) -> tuple[bool, bool]:
-        """The login check before dispatching new Runs (#22). Returns (login fine, a worker started now can start)."""
+    def check_login(self, look: bool) -> tuple[str, bool]:
+        """The login check before dispatching new Runs (#22). Returns (why no worker can start, "" when nothing says so;
+        checked this round, and one can start)."""
         k, dm, room = self.k, self.dm, self.room
-        login_ok, can_spawn = True, False  # can_spawn: checked this round, a new supervisor can start
+        why, can_spawn = "", False
         if self.desk is not None and not room.full and look:
             # With a broken login nothing is dispatched, and the decision maker is told once; once fixed, Runs that stopped
             # for the login carry on. Problems outside the config (a Codex login gone, a changed skill copy) are checked
             # here too: a new supervisor would surely fail to start, so nothing is dispatched either.
             why, restored = self.conf.why_not_start(), False
-            login_ok = not why
-            if login_ok:
-                login_ok, why, restored = login_check.gate(k, self.team)
-            if not login_ok and not self.login_told:
-                self.login_told = True
+            if not why:
+                _, why, restored = login_check.gate(k, self.team)
+            if why and not self.login_told:
                 dm.report(why)
-            if login_ok:
-                self.login_told = False
+            self.login_told = bool(why)
             if restored:
                 dm.report("The login works again. SIA dispatches again, and work that stopped for the login carries on by itself.")
-            can_spawn = login_ok
-            if login_ok:  # Runs that stopped for the login: carry on once it works (the same Run, the same session)
+            can_spawn = not why
+            if can_spawn:  # Runs that stopped for the login: carry on once it works (the same Run, the same session)
                 for a in k.runs.current():
                     if runs.is_stopped(a) and a.get("stop_kind") == "login" \
                             and a["id"] not in self.workers and a["id"] not in self.adopted:
                         seat = room.resume_seat(a)
                         if seat is not None:
                             self.launch(a["id"], "resume", seat)
-            if not login_ok:
+            else:
                 self.next_look = time.monotonic() + login_check.RECHECK_SECONDS
-        return login_ok, can_spawn
+        return why, can_spawn
 
     def resume_requested(self) -> None:
         """A `sia resume` the decision maker typed while SIA runs: resumed here."""
@@ -818,7 +819,8 @@ def _idle_report(k, dm, touched: list[str]) -> None:
     k.record.event("idle_waiting", None, **order_queue.settled(done, failed))
 
 
-def _report(k, dm, touched: list[str], serving: bool, stopped: bool, shut: list[gates.Gate] = ()) -> tuple[int, str]:
+def _report(k, dm, touched: list[str], serving: bool, stopped: bool,
+            kept_from: tuple[int, str] | None = None) -> tuple[int, str]:
     k.record.write_summary(k.runs.all())
     mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
     pending = [a for a in k.runs.all() if runs.is_pending(a)]
@@ -830,7 +832,7 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool, shut: list[
     elif stopped:
         lines.append("Stopped: SIA has stopped, and no Run is stopped part-way.")
     elif serving:
-        lines.append(dispatch.nothing_to_do(k, shut))
+        lines.append(kept_from[1] if kept_from else dispatch.nothing_to_do(k))
     if done:
         lines.append("Done this round: " + order_queue.names(done))
     if failed:
@@ -840,9 +842,9 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool, shut: list[
                      + ". For those waiting for the decision maker, read and answer with `sia inbox`; then `sia resume` (or "
                        "`sia resume <number>`) carries them on, or `sia abandon <number>` abandons one.")
     report = "\n".join(lines + [""] + [attempt_text(a) for a in mine]).rstrip()
-    if serving and not stopped and not pending and not shut:
+    if serving and not stopped and not pending and not kept_from:
         dm.report(report)
         k.record.event("idle", None, **order_queue.settled(done, failed))
-    if pending or shut:
-        return runs.EXIT_PAUSED, report
+    if pending or kept_from:
+        return runs.EXIT_PAUSED if pending else kept_from[0], report
     return (runs.EXIT_FAILED if any(runs.is_failed(a) for a in mine) and not serving else runs.EXIT_OK), report

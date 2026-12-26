@@ -17,7 +17,7 @@ On `master` since 0.2.0:
 - `sia service install`, picking and the keeper work with one seat too.
 - A seat that names two programs goes on with one while the other has used up its plan. Before, only a home with one seat
   did that. When a used-up plan or failed Runs keep `sia serve --until-idle` from every Order, it now says so, and exits
-  with 3.
+  with 3. When a login or the set-up does, it says what to do, and exits with 2.
 - In a new home Cursor does the work, on macOS and Linux. `sia start` asks for the model it works with: a service's base
   URL, a model's name, an API key and two token limits. It asks the model for one word before it stores anything.
   `sia cursor-login` does that step alone. For Claude Code, use `sia start --agent claude-code` or

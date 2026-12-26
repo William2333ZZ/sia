@@ -41,7 +41,7 @@ def in_line(k) -> bool:
                for desk in desks.every(k) for n, rec in desk.items.load().items())
 
 
-def nothing_to_do(k, shut: list[gates.Gate]) -> str:
-    """What the serve loop says when it ends by itself. shut: the gates that keep it from the Orders in line."""
-    return gates.pause_text(k) or "\n".join(map(gates.text, shut)) or \
+def nothing_to_do(k) -> str:
+    """What the serve loop says when it ends by itself and nothing kept it from an Order in line."""
+    return gates.pause_text(k) or \
         "No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`)."
