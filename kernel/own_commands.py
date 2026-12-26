@@ -147,7 +147,7 @@ def named_files(args: list[str], cwd: Path, home: Path) -> dict:
             if not candidate or candidate.startswith("-") or candidate in out:
                 continue
             path = Path(os.path.realpath(cwd / os.path.expanduser(candidate)))
-            if not path.is_file():
+            if not os.path.isfile(path):  # Path.is_file raises for a word longer than a name may be, in an older Python
                 continue
             entry: dict = {"path": str(path)}
             try:

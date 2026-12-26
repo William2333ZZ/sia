@@ -291,7 +291,7 @@ class KernelStaysInCharge(OwnCommandsCase):
                 "    pass")  # the entry hangs as soon as it starts and never reads a byte of standard input
         self.install(ENTRY.format(body=body), config={"command_timeout_seconds": 2})
         started = time.monotonic()
-        r = self.home.sia("hang", "x" * 300_000)  # far bigger than the pipe buffer
+        r = self.home.sia("hang", "x" * 100_000)  # more than a pipe holds (65,536), less than Linux takes in one argument (131,072)
         self.assertLess(time.monotonic() - started, 20)
         self.assert_plain(r, 1, "did not finish in time")
 
