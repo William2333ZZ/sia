@@ -914,6 +914,26 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertIn("The keeper's verdict on this Order (round k-0001): approve", self.said_on(1))
         self.assertIn("hand to a person", self.said_on(2))
 
+    def test_the_inbox_has_the_reason_also_when_the_round_did_not_get_to_its_end(self):
+        self.picked(test_picking.order("给 hello 命令加一个 --name 参数"), test_picking.order("给 hello 命令加一个 --shout 参数"),
+                    behavior=proposes(), orders="act")
+        k, cfg, real = self.kernel(), self.cfg(), keeper.settle_order
+        s, (one, two) = keeper.settings(k.config.raw())[0], self.waiting()
+
+        def acts_then_dies(*args):
+            real(*args)
+            raise SystemExit("killed")
+        with mock.patch.object(keeper, "settle_order", acts_then_dies), self.assertRaises(SystemExit):
+            keeper.apply(k, cfg, s, "k-1", [verdict(one.number, "person", "It needs a look.")], [one])
+        keeper.reconcile_orders(k)
+        self.assertEqual(keeper.left_to_a_person(keeper.order_verdicts(k)), {one.item: (True, "It needs a look.")})
+        with mock.patch.object(keeper, "settle_order", side_effect=limits.ConfigError("no route")):
+            keeper.apply(k, cfg, s, "k-2", [verdict(two.number, "approve")], [two])
+        k.record.event("order_verdict", None, item=two.item, verdict="person", outcome="done", why=["no text"])  # damaged: it counts for nothing
+        said = self.sia_ok("inbox")
+        self.assertIn("leaves this one to you. Its reason: “It needs a look.”", said)
+        self.assertIn("did not decide this one. The Kernel's reason: “The Kernel did not get it done (ConfigError: no route)”.", said)
+
     def test_what_is_locked_is_what_was_judged_or_nothing_is_locked(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"),
                     test_picking.order("给 hello 命令加一个 --shout 参数"), behavior=proposes(), orders="act")

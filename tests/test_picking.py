@@ -621,6 +621,9 @@ class SensitiveByContent(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertIn(kind, order_drafts.screen(f"{title}\n{body}"))
         self.assertIn(disguise, order_drafts.sensitive(order("给 hello 命令加一个 --na\u200bme 参数")))
+        # Also where no work is asked for. The keeper would read "nowhere" there, and approve "now" and "here".
+        for more in ({"out_of_scope": ["Deleting old Runs is now\x0bhere in this Order"]}, {"raw_request": "Tidy\u200b up", "source": "picking"}):
+            self.assertEqual(order_drafts.sensitive({**order("Add a --name flag."), **more}, words=False), [disguise])
         # Ordinary writing is no disguise: Windows line ends, full-width punctuation, mixed Chinese and English.
         self.assertEqual(order_drafts.screen("给 hello 加 --name\r\n验收条件：hello --name x 输出 hi x。"), [])
         self.assertEqual(order_drafts.normal("Ｈｅｌｌｏ\u200b：World\r\n"), "hello:world\n")

@@ -417,7 +417,7 @@ def _proposed(item: dict, run: dict | None, here: Home) -> Shown:
 def _who_decides(number: int, why: str, draft: dict | None, here: Home) -> str:
     """Why a person is asked about a proposed Order. why: what stopped it when it was proposed; once the keeper had it, what
     came of that counts instead."""
-    if number in here.keeper_left:
+    if number in here.keeper_left and number not in here.keeper_may:
         by_keeper, said = here.keeper_left[number]
         return f"{JUDGE} leaves this one to you. Its reason: {_said(said)}" if by_keeper else f"{JUDGE} did not decide this one. {_reason(said, draft)}"
     return f"{_reason(why, draft)} " + (f"{JUDGE} may approve or close it before you answer." if number in here.keeper_may

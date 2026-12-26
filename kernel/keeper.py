@@ -363,9 +363,13 @@ def approved_past_screen(given: list[dict]) -> list[dict]:
 
 def left_to_a_person(given: list[dict]) -> dict[int, tuple[bool, str]]:
     """The Orders in the inbox that these verdicts left to a person, by their item numbers: whether the reason is the
-    keeper's own (else it is the Kernel's), and the reason."""
-    return {e["item"]: (e.get("by") == KIND, e.get("why") or e.get("reason") or "") for e in given
-            if e.get("verdict") == "person" and e.get("outcome") == "done" and type(e.get("item")) is int}
+    keeper's own (else it is the Kernel's), and the reason. One that could not be carried out leaves them there too."""
+    left = {}
+    for e in given:
+        words = e.get("why") or e.get("reason") or ""
+        if type(e.get("item")) is int and isinstance(words, str) and ((e.get("verdict"), e.get("outcome")) == ("person", "done") or e.get("outcome") == "failed"):
+            left[e["item"]] = e.get("by") == KIND, words
+    return left
 
 
 def mark_read(k, which: str) -> tuple[int, str]:
@@ -1918,7 +1922,7 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
             # First record what is to be done (an approval counts toward today's number from here), then act: if the
             # process dies halfway, the next round settles it (reconcile_orders).
             _remember(k, o.number, round_id, tier, verdict, "pending", title=clean(o.title, 200), item=o.item,
-                      of=of, key=str(_item_key(k, o.item)) if o.item is not None else None)
+                      of=of, key=str(_item_key(k, o.item)) if o.item is not None else None, words=_whose(why, p))
             try:
                 verdict, why, outcome = settle_order(k, o, verdict, of, why, p, round_id)
             except desks.TakenBack as e:
@@ -1929,13 +1933,17 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
                            f"order:{o.number}", round_id, "kernel")
         k.record.event("order_verdict", None, round=round_id, target=o.number, title=clean(o.title, 200),
                        source="picking" if o.item is not None else "placed", item=o.item, tier=tier,
-                       verdict=verdict, of=of, by="kernel" if why else KIND, proposed=(p or {}).get("verdict", ""),
-                       reason=(p or {}).get("reason", ""), evidence=(p or {}).get("evidence", []),
-                       found=len(grounded(o, p["evidence"], known)) if p else 0, why=clean(why, 500), outcome=outcome,
+                       verdict=verdict, of=of, proposed=(p or {}).get("verdict", ""), **_whose(why, p),
+                       evidence=(p or {}).get("evidence", []), found=len(grounded(o, p["evidence"], known)) if p else 0, outcome=outcome,
                        **({"screen": screen_record(o, p), "owner_only": (p or {}).get("owner_only")} if o.screen == "agent" else {}))
         _remember(k, o.number, round_id, tier, verdict, outcome)
         tally[verdict] = tally.get(verdict, 0) + 1
     return tally
+
+
+def _whose(why: str, p: dict | None) -> dict:
+    """Whose reason a verdict has. why: the Kernel's, which counts before the keeper's own in its proposal p."""
+    return {"by": "kernel" if why else KIND, "why": clean(why, 500), "reason": (p or {}).get("reason", "")}
 
 
 def _remember(k, n: int, round_id: str, tier: str, verdict: str, outcome: str, **more) -> None:
@@ -1985,14 +1993,14 @@ def reconcile_orders(k) -> None:
                "before the Kernel finished: not done again, handed to a person")
         if not landed and item is not None and r.get("key"):
             _update(k, lambda st: (st.get("screened") or {}).pop(str(r["key"]), None))
+        words = r["words"] if v == "person" and "words" in r else _whose(why, None)
         if not landed or v == "person":
             if item is None:
-                escalate(k, f"#{n} \"{r.get('title', '')}\" is yours to decide: {why}.", f"order:{n}", round_id, by="kernel")
+                escalate(k, f"#{n} \"{r.get('title', '')}\" is yours to decide: {words['why'] or words['reason']}", f"order:{n}", round_id, by=words["by"])
         verdict = v if landed else "person"
         k.record.event("order_verdict", None, round=round_id, target=n, title=r.get("title", ""),
                        source="picking" if item is not None else "placed", item=item, tier="act", verdict=verdict,
-                       of=r.get("of") if landed else None, by="kernel", proposed="", reason="", evidence=[],
-                       why=why, outcome="done")
+                       of=r.get("of") if landed else None, proposed="", evidence=[], **words, outcome="done")
         _remember(k, n, round_id, "act", verdict, "done")
 
 

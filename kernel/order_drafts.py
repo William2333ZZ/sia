@@ -841,8 +841,11 @@ def sensitive_hits(order: dict) -> list[dict]:
 def sensitive(order: dict, words: bool = True) -> list[str]:
     """Why a person must approve this draft: the kinds it touches, in plain words. An empty list means the Kernel
     saw no reason for a person. Reads the draft_text text; a [Kernel] tag at the start of the title or of the
-    deliverable counts as Kernel. words: as _kinds."""
+    deliverable counts as Kernel. A disguise counts anywhere in the draft: the keeper gets the text without the
+    characters that nobody sees (normal), and has to see what it approves. words: as _kinds."""
     kinds = _kinds(names(order), draft_text(order), words)
+    if DISGUISE not in kinds and any(map(disguise, _texts(order))):
+        kinds.append(DISGUISE)
     if any(q.get("status") == "inferred" for q in _dicts(order.get("qa"))):
         kinds.append(INFERRED)
     return kinds
