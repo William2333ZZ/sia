@@ -41,6 +41,7 @@ TOGETHER = keeper.SHRINK
 _ASKED = ("what", "title", "content", "change", "issue")
 CUT = f"The rest is not here: this thing has more than the {keeper.ORDER_SHOWN} characters that you can see of one."
 WITHHELD = "(The Kernel does not hand this text in: it holds a secret written out.)"
+EDITED = "Its text on GitHub is another one by now."
 
 
 @dataclass(frozen=True)
@@ -51,10 +52,12 @@ class Thing:
     yes: int = 0     # which yes of the person the last Run on such an Order had: when that failed too, it is asked about again
     source: dict = field(default_factory=dict, repr=False, compare=False)   # the item, or the Order as it is in the queue
     # What the keeper is given about it (handed).
-    title: str = ""
+    asks: str = ""   # what a yes to an Order beside the inbox does, before its title
+    title: str = ""  # as a person reads it: an agent's words in it are between “ and ”
     lines: tuple[str, ...] = ()  # none when its record cannot be read
     hits: tuple[keeper.Hit, ...] = ()
     alone: str = ""  # what the Kernel sees that needs a look of the person's own
+    edited: bool = False  # and whether its text is another one than they can see (_edited)
 
     @property
     def item(self) -> int | None:
@@ -71,13 +74,15 @@ class Advice:
     answer: str      # one of ANSWERS
     why: str         # in the keeper's words
     alone: str       # why the page must not take it together with others in one click, in the Kernel's words; "" when it may
+    title: str       # what it is about: Thing.title as it was then
 
 
 def read_back(rec, t: Thing) -> Advice | None:
     """The advice in this record of the state, when it is one and is about the thing as it is now."""
-    if not _about(rec, t) or rec.get("answer") not in ANSWERS or not all(isinstance(rec.get(x), str) for x in ("why", "alone", "at")):
+    if not _about(rec, t) or rec.get("answer") not in ANSWERS or not all(
+            isinstance(rec.get(x), str) for x in ("why", "alone", "title", "at")):
         return None
-    return Advice(rec["answer"], rec["why"], rec["alone"])
+    return Advice(rec["answer"], rec["why"], rec["alone"], rec["title"])
 
 
 def _about(rec, t: Thing) -> bool:
@@ -258,23 +263,35 @@ def handed(k, s: keeper.Settings, things: list[Thing], issues: list[dict]) -> li
     if not things:
         return []
     dm = workflow_host.decision_maker(k)
-    printed, left, taken, out = inbox.as_printed(k, dm), _left(k), set(), []
+    verdicts = keeper.order_verdicts(k)
+    printed, left, taken, out = inbox.as_printed(k, dm), _left(verdicts), set(), []
     for t in things:
         try:
             told = _order(k, s, t, taken) if t.item is None else _item(k, s, t, *printed[t.item], issues, taken)
-            out.append(replace(told, alone=told.alone or left.get((t.name, t.digest), "") or left.get((t.name, ""), "")))
+            out.append(replace(told, alone=told.alone or left.get((t.name, t.digest), "") or left.get((t.name, ""), ""),
+                               edited=_edited(k, t, verdicts)))
         except Exception:
             out.append(t)
     return out
 
 
-def _left(k) -> dict[tuple[str, str], str]:
+def _left(verdicts: list[dict]) -> dict[tuple[str, str], str]:
     """{(a thing, the digest of its text; "" when that cannot change): why the keeper's verdict or the Kernel left it to the
     person}."""
-    verdicts = keeper.order_verdicts(k)
     items = {(f"item {n}", ""): said for n, said in keeper.left_to_a_person(verdicts).items()}
     beside = {(f"#{n}", digest): said for (n, digest), said in keeper.handed_up(verdicts).items()}
     return {at: _said_before(*said) for at, said in (items | beside).items()}
+
+
+def _edited(k, t: Thing, verdicts: list[dict]) -> bool:
+    """Whether an Order beside the inbox has another text on GitHub than the person can see of it in SIA: the one that its last
+    Run had, or, when it never had a yes, the one that was handed up."""
+    if t.item is not None or not _on_github(k):
+        return False
+    if lock := desks.sia(k).items.get(t.number).get("lock"):
+        return any(t.source[x] != lock[x] for x in ("title", "body"))
+    then = {digest for n, digest in keeper.handed_up(verdicts) if n == t.number and digest}
+    return bool(then) and not then & {t.digest, keeper.item_digest({**t.source, "labels": []})}  # a new label is no new text
 
 
 def _item(k, s: keeper.Settings, t: Thing, title: str, below: str, issues: list[dict], taken: set[str]) -> Thing:
@@ -288,7 +305,7 @@ def _item(k, s: keeper.Settings, t: Thing, title: str, below: str, issues: list[
         why, text = keeper.person_only(order, item, None, words), order
     else:
         why = keeper.labels_problem(order["labels"]) or _kernel_change(k, item) or keeper.screened_out(text["title"], text["body"], words)
-    return _with_hits(s, replace(t, title=wiped(title), lines=lines), why, whole, text, n is not None, taken)
+    return _with_hits(s, replace(t, title=title, lines=lines), why, whole, text, n is not None, taken)
 
 
 def _kernel_change(k, item: dict) -> str:
@@ -315,8 +332,8 @@ def _order(k, s: keeper.Settings, t: Thing, taken: set[str]) -> Thing:
             parts.append((f"What Review said last ({'it passed' if review.get('verdict') == 'pass' else 'it did not pass'}):",
                           str(review.get("report") or "")))
     lines, whole = _quoted(parts)
-    title = f"{order_ops.asks_for_yes(order_ops.failed(desk.items.get(t.number), t.source))} {inbox.quoted(order['title'])}"
-    return _with_hits(s, replace(t, title=wiped(title), lines=lines), keeper.person_only(order, None, None, s.screen == "words"),
+    asks = f"{order_ops.asks_for_yes(order_ops.failed(desk.items.get(t.number), t.source))} "
+    return _with_hits(s, replace(t, asks=asks, title=inbox.quoted(order["title"]), lines=lines), keeper.person_only(order, None, None, s.screen == "words"),
                       whole, order, once is not None, taken)
 
 
@@ -349,7 +366,7 @@ def _with_hits(s: keeper.Settings, t: Thing, why: str, whole: bool, text: dict, 
 
 
 def _section(t: Thing) -> list[str]:
-    return [f"## {t.name}", "", t.title, "", *t.lines, *keeper.hit_lines(t.hits)] if t.lines else []
+    return [f"## {t.name}", "", wiped(f"{t.asks}{t.title}"), "", *t.lines, *keeper.hit_lines(t.hits)] if t.lines else []
 
 
 def write(materials: Path, things: list[Thing], known: dict[int, keeper.Known], whole: bool) -> bool:
@@ -409,7 +426,8 @@ def _read(x, t: Thing) -> tuple[Advice | None, str]:
     reason = keeper.clean(reason, WHY_CHARS) if isinstance(reason, str) else ""
     if not reason:
         return None, "it gives no reason"
-    return Advice(answer, reason, t.alone or _alone(t, keeper.screen_answers(x))), ""
+    alone = t.alone or _alone(t, keeper.screen_answers(x))
+    return Advice(answer, reason, f"{EDITED} {alone}".strip() if t.edited else alone, t.title), ""
 
 
 def _alone(t: Thing, p: dict) -> str:
@@ -471,7 +489,7 @@ _PLAIN = tuple((re.compile(pattern), words) for pattern, words in (
     (r"The title or body is empty", "It does not say what should be done."),
     (r"(?:judged a word screen hit a request|named something only a person may decide)[^\u300c]*\u300c(.*)\u300d$", _OWNER_ONLY),
     (r"cannot read this Order's draft|cannot be read which Run asks", "SIA cannot read all of what was recorded about it."),
-    (r"no longer the copy the Kernel screened", "Its text on GitHub is another one by now."),
+    (r"no longer the copy the Kernel screened", EDITED),
     (r"It failed before", "SIA tried it before, and it failed."),
     (r"has the title of #(\d+), or delivers the same", "It looks like the same thing as #{0}."),
     (r"approved (?:today|this round) already", "SIA had said yes to as many Orders as it may."),
@@ -500,7 +518,7 @@ def _said_before(by_keeper: bool, why: str) -> str:
 
 def shown(k, dm) -> list[dict]:
     """The advice on each thing that waits, for `sia inbox`. GitHub is not asked: what somebody changed there since is found by
-    the next look of the keeper (drop_old), and by a yes (outdated). Whatever is wrong with the records, the inbox goes on
+    the next look of the keeper (drop_old), and by a yes (outdated). So its title can be a newer one than the inbox shows. Whatever is wrong with the records, the inbox goes on
     without."""
     try:
         kept = keeper.advices(k) if keeper.settings(k.config.raw())[0].mode != "off" else {}

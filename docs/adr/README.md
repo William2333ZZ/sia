@@ -613,14 +613,19 @@ model cannot handle takes no verdict from an Order that has nothing to do with i
 The request has the list of the Orders that are open or finished, because a title is enough to see that a matter is done.
 Each text is asked about until an answer comes that can be read, three times at most: with up to nine others, then with two,
 then by itself. Then it has no advice until it changes. A plan limit, a login or a network that is down does not count.
-Advice changes nothing: no setting, no mode and nothing in `keeper.allow` makes an answer of it. It is kept with a digest
-of the text it is about, so it does not show beside another text. But `sia inbox` does not ask GitHub, so when somebody
-edits an Order there, the old advice goes only at the keeper's next look: after up to `interval_minutes`, or longer while
-the owner has paused new work or the keeper's model cannot be asked. So a yes to an Order looks at its text. When that is
-another one than the advice is about, SIA says no once, and the advice goes.
+Advice changes nothing: no setting, no mode and nothing in `keeper.allow` makes an answer of it. It is kept with the title and
+a digest of the text it is about, so it does not show beside a text that SIA knows to be another one. But `sia inbox` does
+not ask GitHub. When somebody edits an Order there, the old advice goes only at the keeper's next look: after up to
+`interval_minutes`, or longer while the owner has paused new work or the keeper's model cannot be asked. The next advice is
+about the text on GitHub, while the inbox still shows an Order that failed or was handed up as it was then. So the advice
+names its title where that is another one, and `alone` says that the text is.
+A yes to an Order looks at its text on GitHub. When that is another one than the latest advice is about, SIA says no once,
+and the advice goes. An owner who read an older advice is not told, because SIA does not know what they read. A page that
+shows advice compares what it showed itself.
 The Kernel says which thing the owner should answer by itself, not together with others in one click (`alone`): a change
 to the Kernel, a word of the screen that the keeper did not show to be a mention, what the keeper or the Kernel left to the
-owner before, a text that was cut, and what `person_only` keeps for a person. The keeper can add to this. It can take away
+owner before, a text that was cut, an Order with another text on GitHub than its last Run had or the keeper handed up, and
+what `person_only` keeps for a person. The keeper can add to this. It can take away
 only a word of the screen, by the rule it has for a verdict (ADR-0040).
 The text of an Order that only a person may approve goes to the keeper in `waiting.md`, and in no other file of a round. Keys
 are taken out first.

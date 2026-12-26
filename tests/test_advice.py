@@ -20,6 +20,7 @@ from tests.test_keeper_asks import NAME, says, verdict
 from tests.test_picking import CLI, Case as PickingCase
 
 WHY = "People can greet somebody by name. Nothing speaks against it."
+EDITED = "Its text on GitHub is another one by now."
 FOLLOW_UP = ("#5, as the review suggests it:\n│ Small and clear.\n\nThe Order, with its whole text:\n\n#5 Sort the list\n│ Newest first.")
 
 
@@ -176,6 +177,7 @@ class EachKindOfThing(Case):
         self.assertEqual(self.look(), ["ok"])
         self.assertEqual(self.asked_about(), [[*kinds, failed]])
         shown, got = self.inbox(), self.given()
+        abouts = {i["number"]: i["about"] for i in json.loads(self.kernel_inbox(True))["items"]}
         self.assertEqual(list(got), [*kinds, failed])
         for name, title in kinds.items():
             with self.subTest(title):
@@ -183,11 +185,13 @@ class EachKindOfThing(Case):
                 part = shown.partition(f"[Item {n}] ")[2].partition(f"\nAccept: sia accept {n} ")[0]
                 self.assertTrue(part.startswith(title), part[:200])
                 self.assertTrue(part.endswith(f"\n\nSIA would say yes.\n│ {WHY}"), part[-300:])
-                self.assertEqual({x: v for x, v in got[name].items() if x != "at"}, {"item": n, "order": None, "answer": "yes", "why": WHY, "alone": ""})
+                self.assertEqual({x: v for x, v in got[name].items() if x != "at"}, 
+                                 {"item": n, "order": None, "answer": "yes", "why": WHY, "alone": "", "title": abouts[n]})
+                self.assertTrue(abouts[n].startswith(title), abouts[n])
                 self.assertRegex(got[name]["at"], r"^2\d{3}-\d\d-\d\dT")
         self.assertIn(f"  sia approve 1  It failed. Try it again? {failed} “Print the list”\nSIA would say yes.\n│ {WHY}".replace(
             "approve 1 ", f"approve {failed[1:]} "), shown)
-        self.assertEqual((got[failed]["item"], got[failed]["order"]), (None, failed))
+        self.assertEqual((got[failed]["item"], got[failed]["order"], got[failed]["title"]), (None, failed, "“Print the list”"))
         self.assertEqual([(e["item"], e["order"], e["answer"], e["why"], e["alone"]) for e in self.home.events("advice_given")],
                          [(x["item"], x["order"], "yes", WHY, "") for x in got.values()])
 
@@ -321,6 +325,80 @@ class WhenTheTextChanges(Case):
         self.assertEqual(list(self.given()), [name], "the next round asks again")
 
 
+class AnotherTextThanThePersonSees(Case):
+    """`sia inbox` shows an Order that failed or was handed up as it was then. The advice is about its text on GitHub now."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.keep("on", orders="act", screen="agent")
+
+    def edit(self, n: int, **fields) -> None:
+        """Somebody changes the title or the text of this Order where the Orders are kept."""
+        issues = self.gh._load()
+        issues["issues"][str(n)].update(fields)
+        self.gh._write(issues)
+
+    def handed_up(self, title: str, body: str) -> str:
+        n = self.gh.create_issue(title, body)
+        self.endpoint = says([{**verdict(n, "person", body), "reason": "It needs a look.", "owner_only": [], "screen": []}])
+        self.again()
+        self.look()
+        return f"#{n}"
+
+    def answer(self, name: str) -> list[str]:
+        """The lines of the printed inbox about this Order that hold its title, or what SIA would say."""
+        lines = self.inbox().split("\n")
+        at = next(n for n, line in enumerate(lines) if f"{name} “" in line)
+        return [lines[at], next(line for line in lines[at:] if line.startswith("SIA would say"))]
+
+    def test_the_answer_names_another_title_than_the_one_above_it(self):
+        failed, handed_up = self.failed("Print the list", "Newest first."), self.handed_up("Sort the names", "By the first letter.")
+        before = {failed: f"  sia approve {failed[1:]}  It failed. Try it again? {failed} “Print the list”",
+                  handed_up: f"[keeper 1] Approve this Order? {handed_up} “Sort the names”"}
+        self.look()
+        for name, line in before.items():
+            with self.subTest("as it was", name=name):
+                self.assertEqual(self.answer(name), [line, "SIA would say yes."])
+                self.assertIn(f"{name} {self.given()[name]['title']}", line)
+            self.edit(int(name[1:]), title="Send the list to every visitor", body="Everybody who opens the page gets it.")
+        self.adviser = advises(answer="no")
+        self.look()
+        for name, line in before.items():
+            with self.subTest("with another title", name=name):
+                self.assertEqual(self.answer(name), [line, "SIA would say no to “Send the list to every visitor”."])
+                self.assertEqual({x: self.given()[name][x] for x in ("title", "alone")}, {"title": "“Send the list to every visitor”", "alone": EDITED})
+
+    def test_another_text_below_the_same_title_needs_a_look_of_its_own(self):
+        for make in (self.failed, self.handed_up):
+            for text, more in (("Everybody gets it.", ""), ("Delete every record.", " It has words about deleting data, and SIA did not show that it only mentions them.")):
+                with self.subTest(make.__name__, text=text):
+                    name = make("Print the list", "Newest first.")
+                    self.look()
+                    self.assertNotIn(EDITED, self.given()[name]["alone"])
+                    self.edit(int(name[1:]), body=text)
+                    self.adviser = advises(screen=lambda section: [])
+                    self.look()
+                    self.assertEqual(self.given()[name]["alone"], EDITED + more)
+                    self.assertEqual(self.answer(name)[1], "SIA would say yes.")
+                    self.gh.close(int(name[1:]), "Dropped.", None)
+
+    def test_a_label_is_no_other_text(self):
+        names = [make("Print the list", "Newest first.") for make in (self.failed, self.handed_up)]
+        for name in names:
+            self.gh.add_label(int(name[1:]), "project:my-app")
+        self.look()
+        self.assertEqual({self.given()[name]["alone"] for name in names}, {"It belongs to another project, not to SIA."})
+
+    def test_where_the_orders_are_kept_here_the_person_sees_the_text_as_it_is(self):
+        self.write(github={"kind": "local"})
+        self.gh = desks.sia(self.kernel()).gh
+        name = self.failed("Print the list", "Newest first.")
+        self.edit(int(name[1:]), title="Print the names", body="Oldest first.")
+        self.look()
+        self.assertEqual(self.answer(name), [f"  sia approve {name[1:]}  It failed. Try it again? {name} “Print the names”", "SIA would say yes."])
+        self.assertEqual(self.given()[name]["alone"], "")
+
+
 class ItAnswersNothing(Case):
     def test_with_every_permission_and_in_act_each_thing_waits_as_before(self):
         proposed, failed = self.propose(), self.failed()
@@ -444,7 +522,7 @@ class NeedsALookOfItsOwn(Case):
                         self.gh.edit_body(n, "Sort the list.")
                         self.endpoint = says([])
                         self.look()
-                        self.assertEqual(self.given()[name]["alone"], "", "nobody looked at this text before")
+                        self.assertEqual(self.given()[name]["alone"], EDITED, "nobody looked at this text before")
                 self.gh.close(n, "Dropped.", None)
 
     def test_the_kernels_note_goes_with_a_thing_and_the_bare_mention_does_not_make_it_alone(self):
@@ -478,7 +556,7 @@ class InPlainWords(unittest.TestCase):
             "another Line": order_drafts.off_line(drafts[0]), "the draft's label": order_drafts.kernel_order(drafts[1]),
             "long": keeper.TOO_LONG, "many": keeper.TOO_MANY_HITS,
             "no text": keeper.person_only({"title": "T", "body": "", "labels": []}, None, None),
-            "disguised": f"#7 title {order_drafts.disguise('li\u200bst')}", "mixed": f"#7 title {order_drafts.disguise('li\u0455t')}",
+            "disguised": "#7 title " + order_drafts.disguise("li\u200bst"), "mixed": "#7 title " + order_drafts.disguise("li\u0455t"),
             "failed": keeper.person_only({"title": "T", "body": "B", "labels": []}, None, {"failed": "a-0001"}),
             "no draft": keeper.order_problem({"content": "x"})}
         for name, why in orders.items():

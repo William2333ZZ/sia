@@ -230,8 +230,10 @@ quote marks (“ ”); only `triage` and `why` hold nothing else and have none.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
 - `advice`: what SIA would answer, one for each thing that waits and has it. `item` is the number in `items`, or `order`
   names an Order without a yes that is no item, such as `#12`; the other one is null. `answer` is `yes` or `no`, `why`
-  the reason in SIA's words, `at` the time. `alone` is empty, or says why this one needs a look of your own: do not offer
-  to answer it together with others in one click.
+  the reason in SIA's words, `at` the time. `title` is what the answer is about: the `about` of the item, or the title that the
+  Order had when SIA read it. That can be a newer one than you show. `alone` is empty, or says why this one needs a look of
+  your own: do not offer to answer it together with others in one click. `sia approve` compares the text of an Order with the
+  latest answer only, so before you send a yes, compare what you showed with what is here now.
 
 ### How SIA stands
 
@@ -559,8 +561,12 @@ without a keeper nothing is asked.
 
 When somebody edits an Order on GitHub, SIA sees it at the keeper's next look: after up to `keeper.interval_minutes`, or
 longer while you have paused new work or the keeper's model cannot be asked. Until then the inbox shows what SIA said about
-the old text. A yes looks at the text itself. If it changed, `sia approve` says so and approves nothing; read the Order
-again, and if you still want it, run the command again.
+the old text. A yes looks at the text itself. If that is another one than SIA's latest answer is about, `sia approve` says so
+and approves nothing; read the Order again, and if you still want it, run the command again. SIA does not know which answer
+you read: when a newer one is there by then, your yes counts for the new text.
+
+An Order that failed or was handed up stands in the inbox with the title that it had then. When it has another title on
+GitHub by now, the answer names it: `SIA would say yes to “Send the list to every visitor”.`
 
 ### A model as the keeper
 

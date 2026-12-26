@@ -157,7 +157,8 @@ class Shown:
 def records(k, dm, advice: Sequence[dict] = ()) -> dict:
     """What waits, for a program: each part of an item on its own. The text of a question or of a matter starts with its
     title, as a program that lists them shows that line. In a field of one line, an agent's words are between “ and ”.
-    advice: what SIA would answer, for each thing that has it (kernel/advice.py). Its "why" is an agent's words.
+    advice: what SIA would answer, for each thing that has it (kernel/advice.py). Its "why" is an agent's words, its "title" is
+    made as those here are.
     "change" is what a yes changes in an approved Order, one or two comparisons (_as_data); the text does not repeat it.
     "marked" says that each line of an agent's in the text starts with the mark: an agent can write "│ " too, and in the
     inbox of an older Kernel it means nothing. It is written here, never read from a record."""
@@ -175,7 +176,7 @@ def text(k, dm, columns: int = 0, beside: list[tuple[str, str]] = [], advice: Se
     a pipe or a file, where a line stays whole. beside: what waits for the person and is no item here, such as an Order without a
     yes: (the command that settles it, what it is). advice: as in records."""
     got = _gather(k, dm)
-    would = {x["item"] or _yes_to(x["order"]): [Line(f"SIA would say {x['answer']}."), *theirs(x["why"])] for x in advice}
+    would = {x["item"] or _yes_to(x["order"]): x for x in advice}
     parts = [*([_own(dm.no_inbox)] if dm.no_inbox else _items_printed(got["items"], got["decided"], got["held_up"], beside, would)),
              *_handed_up_printed(got["handed_up"], would), *_past_screen_printed(got["approved_past_screen"], got["past_screen_total"])]
     lines = [line for part in parts for line in (Line(""), *part)][1:]
@@ -325,7 +326,7 @@ def _lost_approval(e) -> dict:
 
 
 def _items_printed(items: list[dict], decided: list[dict], held_up: str, beside: list[tuple[str, str]],
-                   would: Mapping[int | str, list[Line]]) -> list[list[Line]]:
+                   would: Mapping[int | str, dict]) -> list[list[Line]]:
     """The items that wait, what waits beside them, and what the triage agent decided itself: one part each. held_up: why no answer
     is taken now. would: what SIA would answer, by an item's number or by the command that settles what waits beside them."""
     head = f"{len(items)} item{'s wait' if len(items) > 1 else ' waits'} for you:" if items else \
@@ -337,14 +338,14 @@ def _items_printed(items: list[dict], decided: list[dict], held_up: str, beside:
         if i["triage"]:
             parts[-1] += [Line(""), Line("SIA's first opinion (triage):"), Line(i["triage"], True)]
         if n in would:
-            parts[-1] += [Line(""), *would[n]]
+            parts[-1] += [Line(""), *_would(would[n])]
         if n and not held_up:
             parts[-1].append(Line(f'Answer: sia answer {n} "your answer"' if asked else
                                   f'Accept: sia accept {n} ["note"]; reject: sia reject {n} "reason"'))
     if beside:
         wide = max(len(command) for command, _ in beside)
         parts.append([Line("These wait for you too:" if items else "Waiting for you:"),
-                      *(line for command, what in beside for line in (Line(f"  {command:<{wide}}  {what}"), *would.get(command, ())))])
+                      *(line for command, what in beside for line in (Line(f"  {command:<{wide}}  {what}"), *_would(would.get(command), what)))])
     if decided:
         parts.append([Line(f"SIA decided these without asking you (the latest {len(decided)}; if you disagree, change one: "
                            'sia overrule <number> "reason"):'),
@@ -353,11 +354,21 @@ def _items_printed(items: list[dict], decided: list[dict], held_up: str, beside:
     return parts
 
 
-def _handed_up_printed(held: list[dict], would: Mapping[int | str, list[Line]]) -> list[list[Line]]:
+def _would(advice: dict | None, order: str = "") -> list[Line]:
+    """What SIA would answer; nothing without an advice. order: what the inbox calls an Order that is no item. The title there can
+    be from before somebody changed it on GitHub, so the title that the advice is about is said when it is another one."""
+    if advice is None:
+        return []
+    title = _words(advice["title"])
+    to = f" to {title}" if order and title not in order else ""
+    return [Line(f"SIA would say {advice['answer']}{to}."), *theirs(advice["why"])]
+
+
+def _handed_up_printed(held: list[dict], would: Mapping[int | str, dict]) -> list[list[Line]]:
     """What the keeper, or the Kernel, handed up and nobody has read yet (ADR-0026)."""
     parts = [[Line(f"Matters handed up to you ({len(held)}, please look):")]] if held else []
     for x in held:
-        parts.append([Line(f"[keeper {x['number']}] {x['title'].words}"), *x["below"], *would.get(x["command"], ()),
+        parts.append([Line(f"[keeper {x['number']}] {x['title'].words}"), *x["below"], *_would(would.get(x["command"]), x["title"].words),
                       Line(f"Handed up {x['at']}. When you have read it: sia keeper read {x['number']} (or sia keeper read all)")])
     return parts
 
