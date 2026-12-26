@@ -19,7 +19,7 @@ from datetime import datetime
 from functools import cached_property
 
 from kernel import (agents, candidate_checks, config, decision, desks, doing, gates, inbox, keeper, kernel_approval, kernel_gate, limits,
-                    login_check, order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, supply,
+                    login_check, order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, service, supply,
                     workflow_host)
 from kernel.records import attempt_text, brief
 
@@ -140,6 +140,16 @@ class _Home:
         return {(d.name, int(n)): rec for d in desks.every(self.k) for n, rec in d.items.load().items()}
 
     @cached_property
+    def queues(self) -> set[str]:
+        """The projects with a queue of their own."""
+        return {d.name for d in desks.own_queues(self.k)}
+
+    @cached_property
+    def closed(self) -> dict[str, tuple[desks.Desk, dict]]:
+        """The projects that SIA takes no Orders for now, each with what the last look said (project_queues.trouble)."""
+        return {d.name: (d, seen) for d in desks.of_projects(self.k) if (seen := project_queues.trouble(d))}
+
+    @cached_property
     def held(self) -> set[tuple[str, int]]:
         return {at for at, rec in self.orders.items() if rec.get("held")}
 
@@ -201,22 +211,15 @@ def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row
     for at, title, failed in _without_yes(home):
         command = f"sia approve {_show(at).lstrip('#')}"
         if not {at} & {*home.on, *home.held, *settled_there} and command not in dict(asked):
-            yield Row(command, f"{'It failed. Try it again?' if failed else 'Approve this Order?'} {_show(at)} {title}")
+            yield Row(command, f"{order_ops.asks_for_yes(failed)} {_show(at)} {title}")
 
 
 def _without_yes(home: _Home) -> Iterator[tuple[tuple[str, int], str, bool]]:
-    """The open Orders that need the person's yes: (which one, its title, whether it failed). GitHub is not asked here, and of
-    the Orders there only those that failed are recorded."""
-    if not home.local:
-        yield from ((at, _order_title(rec), True) for at, rec in home.orders.items() if rec.get("failed"))
-        return
+    """The open Orders that need the person's yes: (which one, its title, whether it failed)."""
     for desk in desks.every(home.k):
-        proposed = workflow_host.filed_by(home.k, desk.name)
-        for issue in desk.gh.list_issues():
-            at = desk.name, issue["number"]
-            rec = home.orders.get(at, {})
-            if issue["state"] == "open" and issue["number"] not in proposed and not rec.get("approved"):
-                yield at, inbox.quoted(issue["title"]), order_ops.failed(rec, issue)
+        records = {n: rec for (queue, n), rec in home.orders.items() if queue == desk.name}
+        for n, title, failed in order_ops.without_yes(desk, records, desk.gh.list_issues() if home.local else None):
+            yield (desk.name, n), inbox.quoted(title), failed
 
 
 def _stopped(a: dict, v: resuming.Verdict) -> str:
@@ -309,8 +312,14 @@ def _approved(home: _Home, queue: str) -> Iterator[tuple[str, int]]:
 
 
 def _undispatched(home: _Home, at: tuple[str, int]) -> str:
-    """Why SIA would not take this approved Order: its project or the Line that the project uses is not there."""
-    return desks.project_problem(home.k, {"project": home.orders[at]["lock"].get("project")})
+    """Why SIA would not take this approved Order: its project or the Line that the project uses is not there, or SIA may not
+    write in the project's repository."""
+    name = home.orders[at]["lock"].get("project")
+    desk, seen = home.closed.get(name, (None, {}))
+    if problem := desks.project_problem(home.k, {"project": name}):
+        return problem
+    settle = desk and project_queues.settled_by(desk, seen)
+    return f"SIA may not write in {desk.repo} now; `{settle}` allows it" if settle else ""
 
 
 def _lately(home: _Home) -> Iterator[Row]:
@@ -351,16 +360,21 @@ def _not_running(home: _Home) -> Iterator[Row]:
     except limits.ConfigError as e:
         yield Row(FIX_CONFIG, limits.refusal_reason(e))
         return
-    if unread := k.config.why_unread():
-        yield Row(FIX_CONFIG, f"{k.config.UNREAD}. {unread}")
+    head, why = k.config.why_unread()
+    if head == k.config.NO_RUN and home.running:  # else the look below says it, or that it is over
+        yield Row("sia doctor", f"{head}: {why}")
+        return
+    if head == k.config.UNREAD:
+        yield Row(FIX_CONFIG, f"{head}. {why}")
     try:
         if not away and not any(map(runs.in_work, home.attempts)):  # it may ask GitHub
             k.config.startable(k)
     except limits.ConfigError as e:
-        yield Row("sia doctor", limits.refusal_reason(e))
+        yield Row("sia doctor", f"{k.config.NO_RUN}: {limits.refusal_reason(e)}")
         return
     if not home.running:
-        yield Row("sia serve", f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
+        starts = "sia service start" if service.unit(k.home).file.exists() else "sia serve"
+        yield Row(starts, f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
 
 
 def _guard(home: _Home) -> Iterator[Row]:
@@ -407,9 +421,13 @@ def _no_writes(home: _Home) -> Iterator[Row]:
 def _github(home: _Home) -> Iterator[Row]:
     if home.running and home.log.github_away:
         yield Row(BY_ITSELF, f"GitHub does not answer since {_clock(home.log.github_away)}. SIA tries again by itself")
-    for desk in desks.own_queues(home.k):
-        if seen := project_queues.trouble(desk):
-            yield Row(BY_ITSELF, f"The Orders of {desk.name} cannot be read since {_clock(seen['since'])}: {seen.get('why')}")
+    for desk, seen in home.closed.values():
+        if settle := project_queues.settled_by(desk, seen):
+            yield Row(settle, f"SIA takes no Orders for {desk.name} since {_clock(seen['since'])}: {desk.repo} is a public repository. "
+                              "This says that everyone may read what SIA writes there")
+        else:
+            yield Row(BY_ITSELF, f"The {'Orders' if desk.name in home.queues else 'repository'} of {desk.name} cannot be read since "
+                                 f"{_clock(seen['since'])}: {seen.get('why')}")
 
 
 def _not_dispatched(home: _Home) -> Iterator[Row]:
@@ -631,7 +649,7 @@ def one(k, which: str) -> tuple[int, str]:
 
 
 def _run_text(home: _Home, a: dict) -> str:
-    said = {**a, "reason": resuming.reason_text(a)}
+    said = {**resuming.shown(home.k, [a])[0], "reason": resuming.reason_text(a)}
     if not runs.in_work(a):
         return attempt_text(said)
     began, stands, d = home.log.began.get(a["id"]), _stands_at(a, home.log.station.get(a["id"], "")), doing.now(a, agents.STEPS)
@@ -651,14 +669,17 @@ def _steps(d: doing.Doing) -> list[str]:
 
 def for_a_program(k) -> str:
     """`sia status --json`: each Run at work, with its station and what goes on there. `now` is null where the program's output
-    tells nothing."""
+    tells nothing. And each project that SIA takes no Orders for now: since when, why, and the command that settles it
+    (project_queues.settled_by)."""
     k.runs.recover()  # as for a person: a Run whose process died is not at work
     log = _Log.read(k)
     return json.dumps({"at_work": [
         {"run": a["id"], "station": log.station.get(a["id"], ""), "now": (d := doing.now(a, agents.STEPS)) and {
             "steps": d.steps, "going": [vars(s) for s in d.going], "last": [vars(s) for s in d.last], "since": d.since,
             "todo": [{"text": text, "state": state} for text, state in d.todo]}}
-        for a in k.runs.all() if runs.in_work(a)]}, ensure_ascii=False)
+        for a in k.runs.all() if runs.in_work(a)], "closed_projects": [
+        {"name": d.name, "repo": d.repo, "since": seen["since"], "why": seen.get("why"), "settled_by": project_queues.settled_by(d, seen)}
+        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))]}, ensure_ascii=False)
 
 
 def of_order(k, at: tuple[str, int]) -> str:

@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from kernel import (agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
+from kernel import (advice, agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, order_moves, picking,
                     project_flow, projects,
@@ -140,7 +140,7 @@ class Kernel:
         try:
             fcntl.flock(self.lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise runs.Refused(busy) from None
+            raise runs.Busy(busy) from None
         self.lock_file.truncate(0)
         self.lock_file.write(DISPATCHES if dispatches else "")
         self.lock_file.flush()
@@ -157,9 +157,9 @@ class Kernel:
             return runs.EXIT_REFUSED, str(e)
         return landing.drive(self, landing.start(self, request, cfg), cfg, adapter)
 
-    def serve(self, until_idle: bool = False) -> tuple[int, str]:
+    def serve(self, until_idle: bool = False, held_back: Callable[[], str] = lambda: "") -> tuple[int, str]:
         """Serve: do the work the decision maker approved, by dependency, on as many places as the config gives (#14, #39)."""
-        return pool.serve(self, until_idle)
+        return pool.serve(self, until_idle, held_back)
 
     def approve(self, numbers: list, note: str = "") -> tuple[int, str]:
         """The decision maker approves and locks Orders. This works while SIA runs too (locked Order #39): the lock
@@ -189,7 +189,8 @@ class Kernel:
             dm = workflow_host.decision_maker(self)
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
-        return runs.EXIT_OK, json.dumps(inbox.records(self, dm)) if as_json else inbox.text(self, dm, columns, beside(self))
+        would = advice.shown(self, dm)
+        return runs.EXIT_OK, json.dumps(inbox.records(self, dm, would)) if as_json else inbox.text(self, dm, columns, beside(self), would)
 
     def triage(self) -> tuple[int, str]:
         """The decision maker's `sia triage`: the triage agent's running agreement rate with you, and the list of differences (ADR-0022)."""
@@ -212,6 +213,12 @@ class Kernel:
                 return runs.EXIT_REFUSED, ("Not changed: write `sia project queue <name> own` (Orders in the project's own "
                                            "repository) or `... sia` (in SIA's repository).")
             ok, text = projects.set_queue(self, name, repo)
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "public":
+            if not name or repo not in ("yes", "no"):
+                return runs.EXIT_REFUSED, ("Not changed: write `sia project public <name> yes` (everyone may read what SIA writes in the "
+                                           "project's repository) or `... no` (SIA writes there only while it is private).")
+            ok, text = projects.set_public(self, name, repo == "yes")
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "goal":
             if not (name and (repo or "").strip()):
@@ -520,7 +527,8 @@ class Kernel:
             if not self.run_lock_held():
                 return runs.EXIT_OK, "SIA has stopped: the `sia serve` waiting for new work has exited."
             time.sleep(sandbox_run.POLL_SECONDS)
-        return runs.EXIT_REFUSED, "Stop requested, but the `sia serve` waiting for new work did not exit in time. Press Ctrl-C in its terminal."
+        return runs.EXIT_REFUSED, ("Stop requested. `sia serve` has not ended yet. It ends when what it does at this moment is over, such as "
+                                   "the check that its programs can log in. Ctrl-C ends it at once, if it runs in a terminal.")
 
     def run_lock_held(self) -> bool:
         """Whether another process holds the run lock (say, a serve waiting for new work). Only looks; does not take it."""
@@ -537,8 +545,8 @@ class Kernel:
 
     def status(self) -> tuple[int, str]:
         code, text = self._status()
-        why = self.config.why_unread()  # the dispatcher cannot read the config: said first, not in the middle of other status (#802)
-        return code, (f"{self.config.UNREAD}. Reason: {why}\n\n" if why else "") + text + f"\n\n{kernels.about()}"
+        head, why = self.config.why_unread()  # the dispatcher does not take in the config: said first, not in the middle of other status (#802)
+        return code, (f"{head}. Reason: {why}\n\n" if why else "") + text + f"\n\n{kernels.about()}"
 
     def _status(self) -> tuple[int, str]:
         self.runs.recover()
@@ -551,7 +559,7 @@ class Kernel:
             return runs.EXIT_OK, "\n\n".join(x for x in (
                 "No Runs yet.", queue, self._gates_text(), candidate_checks.remote_status(self)) if x).strip()
         # Written now from the Run states (not read from summary.md): a summary an older Kernel wrote lacks the "old way, too high" note (#35).
-        text = summary_text(attempts)
+        text = summary_text(resuming.shown(self, attempts))
         plan = plan_usage.status_line(self.kernel_dir)  # how much of each program's plan is used now (#38, only shown to a person)
         head = "\n".join(x for x in (queue, self._gates_text(), *(desks.todo_text(d) for d in desks.every(self)), plan,
                                      candidate_checks.remote_status(self),

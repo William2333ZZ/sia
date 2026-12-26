@@ -40,6 +40,10 @@ class Project:
     # project repo.
     goal: str = ""
     line: str | None = None  # the installed Line its Runs run on; None follows the home's "line" (line_of)
+    # The person said of this repository that everyone may read what SIA writes there (desks.may_write). Only they write it
+    # (`sia project onboard`, `sia project public`). A Run's record leaves it out: each write reads it in the Kernel config
+    # (projects.word). None: nobody can tell now.
+    public: bool | None = False
 
     @property
     def check_text(self) -> str:
@@ -122,37 +126,43 @@ def local_copy(k, name: str) -> Path:
 def channel(k, p: Project) -> github_channel.GitHubChannel:
     """This project's GitHub channel. A fake GitHub (tests) has one per project, kept in the Kernel's storage.
     Changes to its code and PRs ask GitHub first whether the repo is private (_PrivateRepo); writes on its issues are
-    checked by the desk (desks._PrivateOnly)."""
+    checked by the desk (desks._PrivateOnly). Both go by desks.may_write."""
     raw = k.config.raw()
+
+    def may_write(private: bool) -> bool:
+        return desks.may_write(k, p.name, p.repo, private)
     gh = raw.get("github") or {}
     if gh.get("kind") == "fake":
         fake = github_channel.FakeGitHub(project_dir(k, p.name) / "fake-github.json", p.repo, github_channel.allowlist(raw))
-        return github_channel.Retrying(_PrivateRepo(fake, p.repo))
+        return github_channel.Retrying(_PrivateRepo(fake, p.repo, may_write))
     if gh.get("kind") == "local":
-        return _PrivateRepo(github_channel.LocalGitHub(project_dir(k, p.name) / "local-queue.json"), p.repo)
+        return _PrivateRepo(github_channel.LocalGitHub(project_dir(k, p.name) / "local-queue.json"), p.repo, may_write)
     if gh.get("kind") == "gh":
         real = github_channel.GhGitHub(p.repo, tell_elsewhere=True, allow=github_channel.allowlist(raw))
-        return github_channel.Retrying(_PrivateRepo(real, p.repo))
+        return github_channel.Retrying(_PrivateRepo(real, p.repo, may_write))
     raise ConfigError("The Kernel config has no GitHub channel, so project Orders cannot be done.")
 
 
 class _PrivateRepo:
     """A project repo's channel that asks GitHub, right before each change to the repo's code or PRs, whether the
     repo is still private, and refuses (desks.NotPrivate) when it isn't: a branch, a PR's text or its review notes on
-    a public repo are published to everyone. Pushes go through push, which asks the same (must_be_private)."""
+    a public repo are published to everyone. Pushes go through push, which asks the same (must_be_private).
+    may_write(whether it is private): the rule, read anew each time, as the person can take their word back at any time."""
 
     WRITES = ("open_pr", "edit_pr", "pr_comment", "merge_pr", "close_pr")
 
-    def __init__(self, chan, repo: str) -> None:
+    def __init__(self, chan, repo: str, may_write=bool) -> None:
         self._chan, self._repo_name = chan, repo  # not "inner": desks strips Retrying through that name
+        self._may_write = may_write
 
     def must_be_private(self) -> None:
+        """Or public by the person's own word (desks.may_write)."""
         try:
             private = self._chan.visibility()["private"]
         except (ConfigError, KeyError, ValueError) as e:
             raise ConfigError(f"Cannot tell whether {self._repo_name} is a private repo ({brief(str(e), 150)}), so nothing is written to it yet") from None
-        if not private:
-            raise desks.NotPrivate(f"{self._repo_name} is a public repo now")
+        if not self._may_write(private):
+            raise desks.NotPrivate(f"{self._repo_name} is a public repo now", public=True)
 
     def __getattr__(self, name):
         attr = getattr(self._chan, name)
@@ -166,16 +176,19 @@ class _PrivateRepo:
 
 
 def push(gh, repo: Path, sha: str, ref: str, force: bool = False) -> None:
-    """Push sha to ref of the project repo, after asking GitHub again that the repo is private."""
+    """Push sha to ref of the project repo, after asking GitHub again whether the Kernel may write there."""
     gh.must_be_private()
     url, auth = gh.git_remote()
     git(repo, *auth, "push", "-q", *(["--force"] if force else []), url, f"{sha}:{ref}", network=True)
 
 
-def public_reason(p: Project) -> str:
-    return (f"The project repo {p.repo} is public now. The Kernel does not push branches, open PRs or merge in a public "
-            "repo (that would be publishing), so this Run stops here and waits for a person. "
-            "Make the repo private again and run `sia resume` to go on with the delivery; to give up the delivery, run `sia abandon <number>`")
+def public_reason(k, a: dict) -> str:
+    """Why this Run may not deliver now (desks.may_write), and what lets it go on."""
+    p = desks.registration(k, a["project"]["name"], a["project"]["repo"])  # None: the name is another repository's by now
+    say = f"run `sia project public {p.name} yes` if everyone may read what SIA writes there, or " if p else ""
+    return (f"The project repo {a['project']['repo']} is public now. The Kernel does not push branches, open PRs or merge in a public "
+            "repo without your word for it (that would be publishing), so this Run stops here and waits for a person. To go on with "
+            f"the delivery, {say}make the repo private again; then run `sia resume {a['number']}`. To give it up, run `sia abandon {a['number']}`")
 
 
 def mirror_at(k, name: str) -> Path:
@@ -406,15 +419,17 @@ def _objects_of(*repos: Path, ends: str = ""):
 
 
 def reachable(k, a: dict) -> bool:
-    """Can this project Run's repo be reached now: git can list the refs and GitHub's API answers (neither fetches
-    anything).
-    The dispatcher asks before it resumes by itself a project Run that paused because it could not connect
+    """Can this project Run's repo be reached now: git can list the refs, GitHub's API answers (neither fetches
+    anything), and one can tell whether SIA may write there. That it may not is an answer: the delivery then says so.
+    The dispatcher asks before it resumes by itself a project Run that paused because it could not connect or tell
     (ADR-0033)."""
     try:
         p = project(a)
         gh = channel(k, p)
         project_refs(k, p, gh)
-        gh.visibility()
+        gh.must_be_private()
+    except desks.NotPrivate as e:
+        return e.public
     except Exception:  # noqa: BLE001 - anything wrong counts as not connected
         return False
     return True

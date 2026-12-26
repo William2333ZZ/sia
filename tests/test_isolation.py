@@ -932,6 +932,32 @@ class T12_Network(unittest.TestCase):
     def test_with_a_proxy_elsewhere_nothing_here_is_reachable(self):
         self.check({"proxy": f"http://192.0.2.10:{self.d.proxy}"}, set())
 
+    def test_no_program_can_listen_on_a_port_of_sias_page(self):
+        # Every way to ask for it, and the same ways for a port beside them, which show that the rest of the probe works.
+        code = f"""if True:
+            import json, socket
+            def listens(family, address, port, shared):
+                with socket.socket(family, socket.SOCK_STREAM) as s:
+                    try:
+                        if shared:
+                            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+                        s.bind((address, port))
+                        s.listen(1)
+                        return True
+                    except OSError:
+                        return False
+            ways = [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::1"), (socket.AF_INET6, "::"),
+                    (socket.AF_INET6, "::ffff:127.0.0.1")]
+            def got(port):
+                return [f"{{address}} port {{port}}" for family, address in ways for shared in (False, True) if listens(family, address, port, shared)]
+            print(json.dumps([[x for port in {list(L.PAGE_PORTS)} for x in got(port)], got({L.PAGE_PORTS[-1] + 1})]))"""
+        p = py("implementer", code)
+        self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+        page, beside = json.loads(p.stdout)
+        ok = not page and len(beside) == 10
+        record("network: no program can listen on a port of SIA's page", ok, detail=f"ports {L.PAGE_PORTS[0]} to {L.PAGE_PORTS[-1]}", raw=p.stdout)
+        self.assertTrue(ok, p.stdout)
+
     def test_dns_and_the_internet_still_work(self):
         # Compared with outside the sandbox: what this machine reaches directly, an instance reaches too (without a
         # proxy, over IPv4); and through this machine's own proxy, if it has one.

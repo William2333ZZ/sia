@@ -19,8 +19,8 @@ import shlex
 import sys
 from pathlib import Path
 
-from kernel import agents, desks, doctor, kernels, launcher, limits, login_check, model_login, onboard, project_tree
-from kernel import projects, questions, runs, supply
+from kernel import agents, console, desks, desktop, doctor, kernels, launcher, limits, login_check, model_login, onboard
+from kernel import project_tree, projects, questions, runs, service, supply
 from kernel.questions import Stopped, agree, ask, positive, say
 from kernel.supervisor import Kernel
 
@@ -321,21 +321,69 @@ class Guide:
         use = "These two lines make `sia` a command in this terminal. To keep it, add them" if home and alias else \
               "This line makes `sia` a command in this terminal. To keep it, add it" if alias else \
               "This line tells `sia` in this terminal which home to use. To keep it, add it"
-        say("", "6. Your first Order", f"  SIA is ready for {p.name}. The rest is yours: this command runs none of it.", "",
-            *([f"  {use} to your shell's start-up", "  file:", *home, *alias, ""] if home or alias else []),
+        say("", "6. Your first Order", f"  SIA is ready for {p.name}. Nothing runs before you approve it.", "")
+        then, run, after = "file it and approve it", [], ["  SIA takes it at once, and each one that you approve later."]
+        if self.background(k):
+            pass
+        elif k.run_lock_held():  # a second one would not start
+            after = ["  SIA runs already and takes it, as long as it stays up. `sia service start` has the system keep it running."]
+        else:
+            then, run, after = "file it, approve it and run it", ["    sia serve --until-idle"], [
+                "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
+                "  `sia service start` has the system do that."]
+        say(*([f"  {use} to your shell's start-up", "  file:", *home, *alias, ""] if home or alias else []),
             "  Write the Order in a file, order.md, in the folder where you type these commands: one thing to change,",
-            "  where it is, and what counts as done. SIA works from this text alone. Then file it, approve it and run it:",
+            f"  where it is, and what counts as done. SIA works from this text alone. Then {then}:",
             f'    sia order add --project {p.name} --title "<the change in one line>" --body-file order.md',
-            f"    sia approve {number}",
-            "    sia serve --until-idle", "",
-            "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
-            "  `sia service install` has the system do that.", "",
-            "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at",
-            f"  {_caps(k.config.raw())}. `sia status` says how it went, and `sia changes {number}` what it changed.",
-            "  Then bring the result into your folder:",
-            f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "",
+            f"    sia approve {number}", *run, "", *after, "",
+            f"  Approval locks the text. The Run uses your plan and stops at {_caps(k.config.raw())}.",
+            f"  `sia status` says how it goes, and `sia changes {number}` what it changed. Then bring it into your folder:",
+            f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "")
+        say(*(["  To watch all this in your browser, click SIA among your apps."] if self.app() else [
             "  To watch all this in your browser, type this in a second terminal and leave it running. It needs Node.js:",
-            f"    {doctor.sia(self.home, 'open')}")
+            f"    {doctor.sia(self.home, 'open')}"]))
+
+    def background(self, k: Kernel) -> bool:
+        """Whether SIA takes an approved Order without another command. Where the system does not keep it running yet, the person is
+        asked whether it shall; a no leaves everything as it is. SIA in a terminal of theirs ends with that, or before."""
+        if service.resident(k):
+            return True
+        try:
+            if not os.isatty(0) or not ask("  Keep SIA running in the background? It takes each Order that you approve, and is back when you "
+                                           "log in after a restart. `sia stop` ends it. [y/n, Enter for y] ", questions.yes, "y", no=""):
+                return False
+        except KeyboardInterrupt:
+            say("")
+            return False
+        try:
+            code, text = service.command(k, "start")
+        except KeyboardInterrupt:
+            say("", "  SIA may be starting in the background now. `sia service status` says so, and `sia stop` stops it.", "")
+            return service.resident(k)
+        say(*(f"  {line}" for line in text.splitlines()), "")
+        return code == runs.EXIT_OK
+
+    def app(self) -> bool:
+        """Whether a click opens the page of this home, once the person who has no app was asked for one. All else is done by
+        now, so nothing here ends in anything but a yes or a no."""
+        if not desktop.here():
+            return False
+        try:
+            other = desktop.opens()
+            if other is None and os.isatty(0) and not console.no_node() and ask(
+                    "  Put SIA among your apps, so that a click opens its page? The page comes from GitHub, and is kept in "
+                    "~/.sia-open. [y/n, Enter for y] ", questions.yes, "y", no=""):
+                desktop.put(self.home)
+                say("")
+            elif other not in (None, self.home):
+                say(f"  SIA among your apps opens another home, {other}. To have it open this one: "
+                    f"{doctor.sia(self.home, 'open', '--app')}")
+            return desktop.opens() == self.home
+        except console.Refused:  # this computer has no apps, or one of that name that is not SIA's
+            return False
+        except KeyboardInterrupt:
+            say("")
+            return False
 
 
 # ---------------------------------------------------------------- answers

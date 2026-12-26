@@ -7,6 +7,7 @@ python3 -m unittest tests.test_doctor -v
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
@@ -24,7 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import claude_login, cli, config, doctor, github_channel, kernels, launcher
+from kernel import agents, claude_login, cli, config, doctor, github_channel, kernels, launcher
 from kernel.supervisor import Kernel
 
 REPO = Path(__file__).resolve().parent.parent
@@ -262,6 +263,30 @@ class Doctor(Case):
                 self.assertIn(f"  {says}  {free}.0 GB free where the home is", out)
                 self.assertEqual("Free at least 6 GB" in out, program == "cursor" and free < 6, out)
 
+    def test_a_right_config_with_which_no_run_may_start_is_no_fault_of_the_file(self):
+        self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]})
+        claude_login.save_token(self.home / "kernel", b"sk-ant-oat01-" + b"made-up-" * 5)  # without it Claude Code is not ready on Linux
+        login = agents.Unready("SIA's own login is not stored yet", "Run this once in a terminal:\n  LOGIN=here log in\nThen run SIA again.")
+        copy = dataclasses.replace(launcher.PLUGINS["pstack"], sha256="0" * 64)
+        slots = [{"implementer": "fake", "reviewer": "fake"}, {"implementer": "claude-code", "reviewer": "claude-code"}]
+        for what, changes, broken, says in (
+                ("a program", {}, mock.patch.object(agents.FakeAdapter, "unready", return_value=login), (
+                    "SIA's own login is not stored yet. Run this once in a terminal:\n        fix:   LOGIN=here log in\n"
+                    "        fix: Then run SIA again.\n",)),
+                ("the copy of the skills", {"agent": {"slots": slots}, "tools": {"claude-code": "/usr/bin/true"},
+                                            "linux": {"experimental": ["claude-code"]}},
+                 mock.patch.dict(launcher.PLUGINS, pstack=copy), ("the skill copy the Kernel holds (pstack", "restore the copy")),
+                ("the keychain", {"github": {"kind": "fake", "public": True}},
+                 mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True), ("claude-login",))):
+            with self.subTest(what), broken:
+                self.rewrite(**changes)
+                code, out = self.doctor()
+                self.assertEqual(code, 1, out)
+                self.assertIn("  FAIL  SIA starts no Run now: ", out)
+                for words in says:
+                    self.assertIn(words, out.partition("SIA starts no Run now: ")[2])
+                self.assertNotIn("as it says", out)
+
     def test_a_kernel_line_setting_that_turns_the_line_off_is_said_by_doctor_and_status(self):
         self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]},
                   kernel_line={"enabled": True, "scope": "all", "approver": "checks"})
@@ -273,6 +298,27 @@ class Doctor(Case):
         self.assertIn("the Kernel Line is off for now", out)
         code, out, _ = self.sia("--home", str(self.home), "status", "--all")
         self.assertEqual(out.count(why), 1, out)
+
+    def test_a_config_with_a_project_written_wrong_is_not_complete(self):
+        front = {"repo": "someone/sia-front", "branch": "main", "check": ["true"]}
+        for what, program, projects, wrong in (
+                ("a project", "fake", {"front": front, "other": {"repo": "nonsense"}}, 'Project other\'s repo must be written as "owner/repo"'),
+                ("the list", "fake", ["front"], "projects in the Kernel config must be written as"),
+                ("before the programs are there", "claude-code", {"front": {**front, "check": "npm test"}}, "Project front's check must be"),
+                ("nothing", "fake", {"front": front}, "")):
+            with self.subTest(what):
+                shutil.rmtree(self.home, ignore_errors=True)
+                self.make(agent={"slots": [{"implementer": program, "reviewer": program}]}, projects=projects,
+                          tools={"claude-code": str(self.d / "gone" / "claude")}, network={"proxy": "http://127.0.0.1:1"})
+                code, out = self.doctor()
+                self.assertEqual("  FAIL  projects in the Kernel config is written wrong" in out, bool(wrong), out)
+                self.assertEqual(f"ok    the Kernel config at {self.home / 'kernel' / 'config.json'}" in out, not wrong, out)
+                self.assertEqual(code, 1, "nothing answers at this proxy")
+                self.assertIn("the proxy http://127.0.0.1:1 does not answer", out, "the other checks say theirs all the same")
+                if wrong:
+                    said = out.partition("projects in the Kernel config is written wrong")[2]
+                    self.assertIn(wrong, said)
+                    self.assertIn(f"fix: Edit projects in {self.home / 'kernel' / 'config.json'} as it says.", said)
 
     def test_on_linux_nobody_is_told_to_install_a_program_that_does_not_run_there(self):
         self.make(agent={"slots": [{"implementer": "codex", "reviewer": "codex"}]})

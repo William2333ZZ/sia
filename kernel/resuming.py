@@ -2,9 +2,9 @@
 
 One question, one place. `decide(run, now)` takes a Run record and what is true right now and says whether the Run
 carries on now, later by itself, or only when a person says so, with a plain reason. It reads nothing and writes
-nothing. The serve loop (kernel/parallel.py) acts on it for the causes this ADR added (crash, service,
-github); Runs waiting for a plan window, a seat or a login keep their own loops there, unchanged since #38,
-ADR-0027 and #22, and `decide` only says so. The keeper (ADR-0026) and `sia status` take their reasons from it.
+nothing. The serve loop (kernel/parallel.py) acts on it for the causes in COUNTED; Runs waiting for a plan window,
+a seat or a login keep their own loops there, unchanged since #38, ADR-0027 and #22, and `decide` only says so.
+The keeper (ADR-0026) and `sia status` take their reasons from it.
 
 Below `decide` sits everything that is not the decision: reading the facts it needs (the event log, the
 guard's mark, whether GitHub answers) and writing down an automatic resume (one entry in the Run record, one event).
@@ -54,9 +54,9 @@ def reason_text(a: dict) -> str:
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
 #   they wait for a condition, not a fix, and nothing here changes when or how.
-# crash / service / github / model / model_gone: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
+# crash / service / github / word / model / model_gone: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
 WAITS = ("plan", "seat", "login")
-COUNTED = ("crash", "service", "github", "model", "model_gone")
+COUNTED = ("crash", "service", "github", "word", "model", "model_gone")
 CAUSE_PLAIN = {
     "answered": "everything it waited for is answered",
     "plan": "waiting for the plan usage to reset",
@@ -65,6 +65,7 @@ CAUSE_PLAIN = {
     "crash": "SIA's Kernel process exited by accident",
     "service": "the system ended the dispatcher (service restart, shutdown)",
     "github": "GitHub cannot be reached",
+    "word": "the Kernel config was wrong or could not be read, so nobody could tell whether everyone may read what SIA writes",
     "model": "its model service was not available",
     "model_gone": "its model is not there, as the model's endpoint itself answered",
 }
@@ -131,12 +132,12 @@ class Now:
     rolled_back: frozenset = frozenset()     # Runs that had started when the guard last rolled the Kernel back
     halted: bool = False                     # the guard's "stopped" mark is there (`guard stop`, ADR-0023)
     gone: frozenset = frozenset()            # Runs whose missing model the Kernel config still asks for
-    github: Mapping[str, bool] = field(default_factory=dict)  # probe_key -> did GitHub answer a probe just now
+    github: Mapping[str, bool] = field(default_factory=dict)  # probe_key -> did a probe just now succeed
 
 
 @dataclass(frozen=True)
 class Verdict:
-    when: str            # "now"; "later" (by itself, once a condition holds); "check" (ask GitHub first); "person"
+    when: str            # "now"; "later" (by itself, once a condition holds); "check" (Resumer._probe first); "person"
     cause: str           # a CAUSE_PLAIN key, or person / guard / limit / waiting / other
     why: str             # plain words for the person and the keeper
     used_up: bool = False  # held because the Run's automatic resumes are used up
@@ -196,12 +197,13 @@ def decide(a: dict, now: Now) -> Verdict:
     due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done else 0.0
     if due > now.time:
         return Verdict("later", kind, f"{plain}; at about {plan_usage.when(due).strip()} it carries on by itself (resume {len(done) + 1})")
-    if kind == "github":
+    if kind in ("github", "word"):
         answered = now.github.get(probe_key(a))
-        if answered is None:
-            return Verdict("check", kind, f"{plain}; first check whether GitHub can be reached")
         if not answered:
-            return Verdict("later", kind, f"{plain}; GitHub still cannot be reached. It carries on once it can")
+            why = ("it carries on once that is put right and GitHub answers" if kind == "word" else
+                   "first check whether GitHub can be reached" if answered is None else
+                   "GitHub still cannot be reached. It carries on once it can")
+            return Verdict("check" if answered is None else "later", kind, f"{plain}; {why}")
     if not now.can_start:
         return Verdict("later", kind, f"{plain}; it carries on once the dispatcher has checked it can start a new supervisor (login, config)")
     return Verdict("now", kind, plain)
@@ -312,6 +314,13 @@ def verdicts(k, attempts: list[dict], asked) -> dict[str, Verdict]:
     return {a["id"]: decide(a, now) for a in paused}
 
 
+def shown(k, attempts: list[dict]) -> list[dict]:
+    """These records as a person reads them now: a stopped Run that carries on by itself says so (goes_on), not that it waits for
+    them."""
+    seen = verdicts(k, attempts, ())
+    return [{**a, "goes_on": runs.is_stopped(a) and seen[a["id"]].by_itself} for a in attempts]
+
+
 # ====================================================================== `sia resume` while SIA runs
 
 def _requests_file(k) -> Path:
@@ -369,7 +378,7 @@ class Resumer:
         return {d: ok for d, (at, ok) in self.probed.items() if at >= fresh}
 
     def _probe(self, a: dict) -> None:
-        """Ask the GitHub this Run stopped on: an external project's repository (git and the API, ADR-0025), else
+        """Ask the GitHub this Run stopped on: an external project's repository (project_tree.reachable, ADR-0025), else
         the Run's own work item on its desk (the read the Run's check makes before each implementer call)."""
         key = probe_key(a)
         if key in self._answers():

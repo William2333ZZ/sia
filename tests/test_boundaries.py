@@ -51,6 +51,8 @@ PROCESS_STARTERS = {
                       "made, both in its own new folder",
     "kernel/console.py": "when a person runs `sia open`: git for the one pinned commit of SIA console, and node on that commit "
                          "or on the copy the person names (ADR-0044)",
+    "kernel/desktop.py": "when a person runs `sia open --app`: what the app will run, as far as that goes without the page, to see that "
+                         "it can; after a click, the system's own program that shows a notification",
     "kernel/merge.py": "runs git merge-file only on files the Kernel wrote, in a temporary directory the Kernel made (ADR-0016)",
     "kernel/fake_agent.py": "the fake agent for tests, which itself runs in the sandbox",
     "kernel/github_channel.py": "runs the logged-in gh of this machine outside the sandbox, only on the one repo the Kernel config "
@@ -80,9 +82,9 @@ PROCESS_STARTERS = {
                             "the approval), "
                             "and uses /bin/ps to find and end the processes those commands left (ADR-0023)",
     "kernel/claude_login.py": "when the user runs `sia claude-login`, runs claude setup-token in a pseudo terminal (#22)",
-    "kernel/service.py": "when the decision maker runs `sia service install|uninstall|status`, runs launchctl or systemctl --user "
-                         "outside the sandbox, "
-                         "touching only this home's one resident service (ADR-0031); dispatch, the keeper and Runs never call it",
+    "kernel/service.py": "when the decision maker runs `sia service start|install|uninstall|status`, runs launchctl or systemctl "
+                         "--user outside the sandbox, touching only this home's one resident service, and the resume of this home's "
+                         "guard (ADR-0031); dispatch, the keeper and Runs never call it",
     "kernel/login_check.py": "the login self-check before dispatch: one tiny Claude call with launcher's sandbox arguments, "
                              "and codex login status on SIA's own login outside the sandbox (#22); when the user runs "
                              "`sia mcode-login`, the CLI's own login on SIA's data directory",
@@ -122,7 +124,7 @@ FINISHED = ("succeeded", "failed", "abandoned")
 RUN_FIELDS = {
     "status": "k.runs.enter_running(a) starts a segment, k.runs.end_segment(a, runs.Paused.… or runs.Finished.…) "
               "ends one",
-    "stop_kind": "k.runs.end_segment(a, runs.Paused.for_plan/for_login/for_seat/for_github/for_model/for_gone_model/"
+    "stop_kind": "k.runs.end_segment(a, runs.Paused.for_plan/for_login/for_seat/for_github/for_word/for_model/for_gone_model/"
                  "crashed(…)) sets it, k.runs.resumed(a) clears it",
     "plan_wait": "k.runs.end_segment(a, runs.Paused.for_plan(…)) sets it, k.runs.resumed(a) clears it",
     "gone_model": "k.runs.end_segment(a, runs.Paused.for_gone_model(…)) sets it, any other ending clears it",
@@ -293,20 +295,22 @@ LAYERS = {
     "order_queue": (5, ("desks", "runs")), "dispatch": (5, ("landing", "order_queue", "gates", "seats")),
     "order_moves": (5, ("order_queue", "picking", "resuming")),
     "parallel": (5, ("dispatch", "kernels", "keeper", "picking")),
-    "picking": (5, ()), "keeper": (5, ()), "triage": (5, ()), "publish": (5, ()), "kernels": (5, ()),
+    "picking": (5, ()), "keeper": (5, ("advice",)), "triage": (5, ()), "publish": (5, ()), "kernels": (5, ()),
     "sia_switch": (5, ()), "own_commands": (5, ()), "query": (5, ()),
     "inbox": (5, ("keeper", "picking", "triage")),  # not in the table: what `sia inbox` says about their records
+    "advice": (5, ("inbox", "keeper", "picking")),  # not in the table: what the keeper would answer to what stands there
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "status", "changes", "tidy")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "desktop", "status", "changes", "tidy")),
     "status": (6, ()),  # not in the table: what `sia status` shows
     "changes": (6, ("status",)),  # not in the table: what `sia changes` shows
     "tidy": (6, ()),  # not in the table: what `sia tidy` deletes
     "doing": (2, ()),  # not in the table: what a program's output tells of its work, for status
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`
-    "start": (6, ("doctor", "supervisor")),  # not in the table: `sia start`
-    "console": (6, ("doctor", "start")),  # not in the table: `sia open`
+    "start": (6, ("doctor", "supervisor", "console", "desktop")),  # not in the table: `sia start`
+    "console": (6, ("doctor",)),  # not in the table: `sia open`
+    "desktop": (6, ("doctor", "console")),  # not in the table: `sia open --app`
     "__main__": (6, ("cli",)),  # not in the table: python3 -m kernel
     "roundtrip_check": (6, ()),  # not in the table: a program of its own (python3 -m kernel.roundtrip_check)
 }
@@ -325,7 +329,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/decision.py", "triage"): "L2 -> L5, local import (cycle): from_config",
     ("kernel/desks.py", "project_tree"): "L2 -> L4, local import (cycle): Desk.gh",
     ("kernel/desks.py", "projects"):
-        "L2 -> L4, local import (cycle): Desk.project_of, own_queues, label_of_project and 1 more",
+        "L2 -> L4, local import (cycle): Desk.project_of, _registered, label_of_project and 3 more",
     ("kernel/desks.py", "workflow_host"): "L2 -> L3, local import (cycle): Desk.gh",
     ("kernel/keeper.py", "kernels"): "L5 -> L5, same layer: kernels_draining",
     ("kernel/keeper.py", "parallel"): "L5 -> L5, local import (cycle): perform",
@@ -342,6 +346,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/login_check.py", "agents"): "L2 -> L2, same layer: what_to_do, _check_claude, _blocked_text",
     ("kernel/login_check.py", "claude_login"): "L2 -> L2, same layer: what_to_do, _check_claude",
     ("kernel/login_check.py", "launcher"): "L2 -> L2, same layer: what_to_do, _check_claude, _check_codex",
+    ("kernel/order_ops.py", "advice"): "L3 -> L5, local import (cycle): approve",
     ("kernel/order_ops.py", "keeper"): "L3 -> L5, local import (cycle): approve_and_lock, _approve_as_shown",
     ("kernel/order_ops.py", "projects"): "L3 -> L4, local import (cycle): _own_project",
     ("kernel/order_ops.py", "triage"): "L3 -> L5, upward: op_suggest_label.ask",
@@ -400,14 +405,19 @@ LOCAL_IMPORTS = {
     ("kernel/desks.py", "Desk.gh", "workflow_host"): "workflow_host -> desks",
     ("kernel/desks.py", "Desk.project_of", "projects"): "projects -> desks",
     ("kernel/desks.py", "label_of_project", "projects"): "projects -> desks",
-    ("kernel/desks.py", "own_queues", "projects"): "projects -> desks",
+    ("kernel/desks.py", "may_write", "projects"): "projects -> desks",
+    ("kernel/desks.py", "wrong_projects", "projects"): "projects -> desks",
+    ("kernel/desks.py", "_registered", "projects"): "projects -> desks",
     ("kernel/desks.py", "project_problem", "projects"): "projects -> desks",
+    ("kernel/keeper.py", "Watch._waiting", "advice"): "advice -> keeper",
+    ("kernel/keeper.py", "round_main", "advice"): "advice -> keeper",
     ("kernel/keeper.py", "perform", "parallel"): "parallel -> keeper",
     ("kernel/keeper.py", "round_main", "supervisor"): "supervisor -> keeper",
     ("kernel/landing.py", "lines", "kernel_flow"): "kernel_flow -> landing",
     ("kernel/landing.py", "lines", "project_flow"): "project_flow -> landing",
     ("kernel/landing.py", "lines", "version_flow"): "version_flow -> landing",
     ("kernel/limits.py", "_plan_limits", "plan_usage"): "plan_usage -> limits",
+    ("kernel/order_ops.py", "approve", "advice"): "advice -> order_ops",
     ("kernel/order_ops.py", "_own_project", "projects"): "projects -> project_queues -> order_queue -> order_ops",
     ("kernel/order_ops.py", "approve_and_lock", "keeper"): "keeper -> order_ops",
     ("kernel/order_ops.py", "_approve_as_shown", "keeper"): "keeper -> order_ops",
@@ -675,8 +685,8 @@ class SupplierNames(unittest.TestCase):
 # tests/test_trusted_authors.py (RealChannel) calls each one with untrusted content in every answer.
 GH_READS = {
     "visibility": {("repo", "view")}, "labels": {("label", "list")}, "get_issue": {("issue", "view")},
-    "list_issues": {("issue", "list")}, "read_file": {("api", "?")}, "find_pr": {("pr", "list")},
-    "get_pr": {("pr", "view")},
+    "list_issues": {("issue", "list")}, "list_finished": {("issue", "list")}, "read_file": {("api", "?")},
+    "find_pr": {("pr", "list")}, "get_pr": {("pr", "view")},
 }
 GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),
              ("label", "create"),

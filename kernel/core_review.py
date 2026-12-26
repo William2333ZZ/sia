@@ -279,12 +279,12 @@ CHECKLIST = {
     },
     "kernel/start.py": {
         "prevents": "`sia start` changes nothing without an answer typed at a terminal: it picks no cap, overwrites no "
-                    "home, handles no password, approves and runs no Order, and turns nothing on.",
+                    "home, handles no password, approves and runs no Order, and turns nothing on but the background service, on a yes.",
         "asks": ("Does each step still use the code of its own command (doctor.make_home, model_login.sign_in, "
                  "onboard.look and connect), with no config written or login stored here?",
                  "Does it still ask with no default for each cap that can bind, and connect only the plan the person saw "
                  "and agreed to?",
-                 "With no terminal, or on n, can anything still be left half done?",
+                 "With no terminal, or on n, can anything still be left half done, or the background service be started?",
                  "Is a folder still taken for a home only when it holds a Kernel config, so that no login lands in a "
                  "clone of SIA?"),
         "tests": ("tests.test_start", "tests.test_onboard", "tests.test_doctor"),
@@ -314,11 +314,22 @@ CHECKLIST = {
         "asks": ("Is COMMIT still a full hash written in this file, and can any setting, home, Order or Line now change "
                  "it, URL or FOLDER?",
                  "Is the copy still checked against COMMIT before every start, and after every download?",
-                 "Is a page still found by the lock of its home, never by who answers on a port?",
-                 "Is the page's link still kept from agents: in no command line on macOS, no log, and no file outside FOLDER? "
-                 "Does a start without --port still take a new port?",
+                 "Is a page still found by the lock of its home, never by who answers on a port? Does a click still end only the "
+                 "process that this lock names?",
+                 "Is the page's link still kept from agents: in no command line on macOS, and in no log or other file outside FOLDER? "
+                 "Does a start without --port still take a port that no agent can listen on (launcher.PAGE_PORTS)?",
                  "Is FOLDER still outside every home and every place a sandbox lets an agent write?"),
         "tests": ("tests.test_open", "tests.test_isolation", "tests.test_demo"),
+    },
+    "kernel/desktop.py": {
+        "prevents": "The app that a person clicks runs `sia open --clicked` for the home they named, and nothing else. It holds "
+                    "no link, no key and no password.",
+        "asks": ("Does the app still hold only what App names, and leave out a proxy with a password in it, and each folder of PATH "
+                 "in the project where the person stood?",
+                 "Is every path in it still quoted for the shell and for the kind of file it is in, whatever is in the path?",
+                 "Is what SIA did not make still left as it is, at each place that SIA writes to?",
+                 "Can a Line, an Order, a home or its config change a word of what the app runs?"),
+        "tests": ("tests.test_desktop", "tests.test_open", "tests.test_start"),
     },
     "kernel/own_commands.py": {
         "prevents": "Commands SIA writes itself run only in the sandbox and get only read-only query data.",
@@ -329,16 +340,19 @@ CHECKLIST = {
     "kernel/desks.py": {
         "prevents": "An Order's number is only valid in its own repo; approval and lock records never cross to an Order with the same number in another repo; "
                     "an Order that is not approved and locked cannot start; finishing steps that failed on GitHub go on a to-do list and are done later. "
-                    "Nothing is approved on a public project repo, nor on a public SIA repo unless github.public says so.",
+                    "Nothing is approved for a project whose repo is public, unless the person said of this repo that everyone may read "
+                    "what SIA writes there (public in projects names it), nor on a public SIA repo unless github.public says so.",
         "asks": ("Does every place that takes an Order by number still go through the desk first? Has the place or "
                  "format of approval records changed?",
                  "Are the places that check approval and lock before a start (Items, lock_problem) still there, "
                  "with no condition loosened?",
                  "Does the to-do list (todo_add, catch_up) still redo only the kinds of writes it recorded?",
-                 "Does why_not_writable still ask GitHub whether the repo is private, for SIA's own desk too, and refuse "
+                 "Does check_writable still ask GitHub whether the repo is private, for SIA's own desk too, and refuse "
                  "when it cannot tell (ADR-0036)?",
-                 "Does keychain_exposed still refuse when SIA's repo reads as public or github.public is set?"),
-        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_review_copy_ignored",
+                 "Is may_write still the one rule for a project's code and Orders, and does the person's word still count only while "
+                 "the project of that name is registered with that same repo?",
+                 "Does keychain_exposed still refuse when SIA's repo reads as public, github.public is set, or a project may be public?"),
+        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_projects", "tests.test_review_copy_ignored",
                   "tests.test_trusted_authors"),
     },
     "kernel/github_channel.py": {
@@ -346,21 +360,23 @@ CHECKLIST = {
                     "repo's owner and github.trusted_authors, by the login GitHub reports (ADR-0036). A stranger's "
                     "issue is never queued, judged or approved, a stranger's comment never reaches a prompt, and a "
                     "fork's pull request is never found.",
-        "asks": ("Does every read of issues and comments (get_issue, list_issues, in GhGitHub and FakeGitHub) still "
-                 "pass through trusted_view, and does a missing author still count as untrusted?",
+        "asks": ("Does every read of issues and comments (get_issue, list_issues, list_finished, in GhGitHub and "
+                 "FakeGitHub) still pass through trusted_view or trusts, and does a missing author still count as untrusted?",
                  "Does find_pr still drop pull requests from forks (isCrossRepository) and by untrusted accounts?",
                  "Is the trusted set still the repo's owner plus github.trusted_authors only, and does a bad "
                  "trusted_authors still stop the channel instead of trusting a guess?",
                  "Is there a new gh read, or a read that fetches comments or reviews, that GH_READS in "
                  "tests/test_boundaries.py does not pin?",
-                 "Does list_issues still ask for each trusted login's issues alone (--author), fail at LIST_LIMIT "
-                 "instead of returning a shorter list, and read whole an issue listed with LIST_COMMENTS comments?"),
+                 "Do list_issues and list_finished still ask for each trusted login's issues alone (--author) and fail "
+                 "at LIST_LIMIT instead of returning a shorter list, and does list_issues read whole an issue listed "
+                 "with LIST_COMMENTS comments?"),
         "tests": ("tests.test_trusted_authors", "tests.test_real_channels", "tests.test_boundaries"),
     },
     "kernel/project_queues.py": {
-        "prevents": "A broken project repo only stops that project and does not hold up SIA's dispatch; only approved Orders are taken from a project queue.",
-        "asks": ("Have the conditions for taking an Order (approved, not in progress) loosened?",),
-        "tests": ("tests.test_queues",),
+        "prevents": "A broken project repo only stops that project and does not hold up SIA's dispatch; only approved Orders are taken from a project queue; "
+                    "no Order starts for a project whose repo SIA may not write to, in its own queue or in SIA's.",
+        "asks": ("Have the conditions for taking an Order (approved, not in progress, SIA may write in the project's repo) loosened?",),
+        "tests": ("tests.test_queues", "tests.test_projects"),
     },
     "kernel/seats.py": {
         "prevents": "No more Runs at once than there are seats; one project's seats are not taken by another project.",
@@ -428,8 +444,10 @@ CHECKLIST = {
                     "new Run; changing the config is locked and atomic.",
         "asks": ("Has config validation loosened?",
                  "When the real config is broken, is the last good one still the one in effect?",
+                 "Does a repository that everyone may read (github.public, public in projects) still count only while the real file "
+                 "says so too (still), and is a file that does not read still neither a yes nor a no?",
                  "Is the config still rewritten under a lock and replaced whole?",
-                 "Does startable still refuse while agents would read the keychain next to a public SIA repo "
+                 "Does startable still refuse while agents would read the keychain next to a repo that is or may be public "
                  "(k.keychain_exposed, ADR-0036)?"),
         "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors", "tests.test_trusted_authors",
                   "tests.test_network_setting"),
@@ -594,6 +612,24 @@ CHECKLIST = {
         "asks": ("Do the rules widen what it may do itself?",),
         "tests": ("tests.test_keeper",),
     },
+    "kernel/advice.py": {
+        "prevents": "What the keeper would answer in the person's place only stands beside the thing: it answers nothing, and "
+                    "it never shows beside a text that it is not about (ADR-0046).",
+        "asks": ("Does anything here, or anything that reads an advice, answer an item or approve an Order?",
+                 "Does an advice still show only while its digest is that of the thing as it is known, and does a yes to an Order "
+                 "whose text is another one by now still lock nothing the first time?",
+                 "Does `alone` still hold everything back from a click on several that the Kernel or the keeper sees only a "
+                 "person may decide?",
+                 "Is what looks like a key still taken out before a text is handed to the keeper?",
+                 "Does what goes wrong with the advice still touch no verdict, no chore and no advice on another thing?"),
+        "tests": ("tests.test_advice",),
+    },
+    "kernel/advice_policy.md": {
+        "prevents": "The advice serves the person: a yes for what serves the goal, a no with its reason for the rest, and "
+                    "what only the person may decide is named.",
+        "asks": ("Do the rules lead to a yes for something that weakens a check, a limit or a rule?",),
+        "tests": ("tests.test_advice",),
+    },
     "kernel/kernels.py": {
         "prevents": "Every Kernel copy is kept, a swap is done in one step, and the previous copy can be gone back "
                     "to at any time; what is stored is the same tree that was approved.",
@@ -630,8 +666,10 @@ CHECKLIST = {
                  "under sia/, and is a check command still a list of arguments?",
                  "Do the checks before dispatch (not_dispatchable, target_of) still accept only registered "
                  "projects, and only the project recorded at lock time?",
-                 "Do the commands that change the registry (add, set_goal, set_queue, set_line) still change only "
-                 "this one setting of this one project?"),
+                 "Do the commands that change the registry (add, set_goal, set_queue, set_line, set_public) still change only "
+                 "this one setting of this one project?",
+                 "Can anything but the person's own command set public, does it still count only for the repo that it names, and does add "
+                 "still drop it for another repo?"),
         "tests": ("tests.test_projects",),
     },
     "kernel/line_packages.py": {
@@ -654,7 +692,8 @@ CHECKLIST = {
                  "When a tree lands in a folder (export, _safe_rel, _place, collisions), could it write outside the "
                  "folder or follow a link?",
                  "Is the copy pushed and merged byte for byte the one the project checks ran on and the reviewer "
-                 "reviewed?"),
+                 "reviewed?",
+                 "Does each write to the project's repo still ask first whether SIA may write there (must_be_private)?"),
         "tests": ("tests.test_projects", "tests.test_old_git_merge", "tests.test_git_home"),
     },
     "kernel/project_flow.py": {

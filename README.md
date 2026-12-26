@@ -101,8 +101,8 @@ You can check each of these in the code.
   [Let SIA pick its own work](docs/operator-guide.md#let-sia-pick-its-own-work). You approve each Order unless you also
   turn on automatic approval ([ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)).
 - **There is nothing to host.** SIA needs Python and one folder. It has no database and no packages to install
-  ([tests/test_boundaries.py](tests/test_boundaries.py)). Its page is a small web server on this computer, and it runs
-  only while you have it open.
+  ([tests/test_boundaries.py](tests/test_boundaries.py)). Its page is a small web server on this computer. It ends with
+  the command that opened it, or, if you opened it with a click, after a day in which nobody used it.
 
 ## What you need
 
@@ -112,7 +112,7 @@ You can check each of these in the code.
 | See it in your browser | Also Node.js 22 or newer |
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
-| Get pull requests on GitHub | Also `gh`, logged in. The repository must be private. |
+| Get pull requests on GitHub | Also `gh`, logged in. For a public repository, SIA first asks whether everyone may read what it writes there. |
 | Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. Claude Code on Linux is an experiment that you turn on yourself. |
 
 **Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
@@ -152,18 +152,19 @@ from there. This is what they do:
    stations work from this text and the project alone.
 2. `sia approve` approves it. Nothing runs before that. You can still
    [change your mind](docs/operator-guide.md#change-your-mind): `sia order drop` stops the work and closes the Order.
-3. `sia serve --until-idle` does the work. `sia status` says how it went, and `sia changes` what it changed.
+3. `sia serve --until-idle` does the work. `sia start` leaves this line out when you let it keep SIA running in the
+   background: then SIA takes the Order by itself. `sia status` says how it went, and `sia changes` what it changed.
 4. `git pull` brings the merged change from SIA's copy into your folder.
 
 Each of them finds `~/sia-home` by itself, in every terminal. If you named another folder for SIA, `sia start` first prints
 a line that tells the terminal where it is.
 
 To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes each Order you approve.
-`sia service install` has the system do that.
+`sia service start` has the system do that.
 
 The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run
-and answer its questions. To get a pull request instead, see
-[Orders on GitHub](docs/operator-guide.md#orders-on-github).
+and answer its questions. If you let `sia start` put SIA among your apps, a click there does the same without a
+terminal. To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
 
 ## Safety limits
 
@@ -280,7 +281,7 @@ cannot count on a `node_modules` folder or a virtual environment.
 
 ### Do I have to keep a terminal open?
 
-No. Run `sia service install`. SIA then keeps running after a crash or a restart. See
+No. Run `sia service start`. SIA is then back after a crash, and when you log in after a restart, until `sia stop`. See
 [Keep it running](docs/operator-guide.md#keep-it-running).
 
 ### How finished is it?

@@ -363,12 +363,22 @@ def guard_state(k) -> dict | None:
 GUARD_LOCK_WAIT_SECONDS = 10
 
 
+def stopped_by_sia(home: Path) -> bool:
+    """Whether the guard's mark is there because of `sia stop`, and not of its own emergency stop. One that cannot be read counts
+    as an emergency stop."""
+    try:
+        return json.loads((home / "kernel" / "guard" / "stopped").read_text())["by"] == "sia stop"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def guard_mark_stopped(k) -> tuple[bool, str]:
     """Called before `sia stop` acts: if the guard is installed, leave the "stopped" mark it knows (the same one `guard stop` leaves).
     Otherwise, in a trial period, the guard would take "a person stopped it" for "the new Kernel crashed", roll back
     and restart dispatch. Without a guard, does nothing.
     Returns (whether the mark was left, one sentence to tell the person); (False, empty string) when not installed.
-    Only a person running `guard resume` removes the mark.
+    Only a person's `sia service start` or `guard resume` removes the mark. The guard's own emergency stop stays what it is:
+    only `guard resume` removes that one.
 
     As with `guard stop`: write the mark first, then wait for the guard's own lock for up to about 10 seconds (so a
     check in progress can finish); if it does not come, say so.
@@ -377,8 +387,10 @@ def guard_mark_stopped(k) -> tuple[bool, str]:
     d = k.kernel_dir / "guard"
     if not d.is_dir():
         return False, ""
+    emergency = (d / "stopped").exists() and not stopped_by_sia(k.home)
     try:
-        filelock.replace_text(d / "stopped", json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
+        if not emergency:
+            filelock.replace_text(d / "stopped", json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": "sia stop"}))
     except OSError as e:
         return False, (f"Note: the guard is installed, but the \"stopped\" mark was not written ({e.__class__.__name__}); "
                        "it may take this stop for a crash and roll back or restart.")
@@ -397,8 +409,10 @@ def guard_mark_stopped(k) -> tuple[bool, str]:
                     time.sleep(0.2)
     except OSError:
         waited = False
-    return True, (f"The guard is installed: the \"stopped\" mark is left, so it will not take this stop for a crash and roll back or restart. "
-                  f"After a stop the guard no longer rolls back by itself: to bring it back, a person runs `python3 {d} resume --home {k.home}`. "
+    resume = f"`python3 {d} resume --home {k.home}`"
+    return True, ((f"The guard's emergency stop is still in force. A person lifts it with {resume}. " if emergency else
+                   "The guard stands still too, so that it does not take this stop for a crash. It watches again after `sia service start`, "
+                   f"which also starts SIA in the background, or after {resume}. ")
                   + ("" if waited else "(The guard's own lock did not come, so this stopped without waiting for a check in progress to finish.)"))
 
 
@@ -577,12 +591,16 @@ def hand_over(argv: list[str], elsewhere: str = "") -> None:
     if known.cmd is None and version_of(target) is None:  # a Kernel before 0.1.0 has no --version: the entry answers
         print(f"{about()}\nThis home's current Kernel, {cur}, is older than 0.1.0 and has no version number.")
         sys.exit(0)
-    came_with = {"start": "start.py", "open": "console.py"}.get(known.cmd)
+    clicked = known.cmd == "open" and "--clicked" in argv  # SIA among the person's apps (kernel/desktop.py)
+    word, came_with = f"`sia {known.cmd}`", {"start": "start.py", "open": "console.py"}.get(known.cmd)
+    if known.cmd == "open" and (clicked or "--app" in argv):
+        word, came_with = "SIA among your apps" if clicked else "`sia open --app`", "desktop.py"
     if came_with and not (target / "kernel" / came_with).is_file():
-        print(f"This home's current Kernel, {cur}, is older than `sia {known.cmd}`. Switch the home to a newer Kernel first "
-              f"(`sia switch-kernel{'' if archived(RUNNING_ROOT) else ' <version>'}`)" + (", or use its own `sia doctor` and `sia project onboard`."
-                                                   if known.cmd == "start" else "."))
-        sys.exit(runs.EXIT_REFUSED)
+        print(f"This home's current Kernel, {cur}, is older than {word}. Switch the home to a newer Kernel first "
+              f"(`sia switch-kernel{'' if archived(RUNNING_ROOT) else ' <version>'}`)" + (
+                  ", or use its own `sia doctor` and `sia project onboard`." if known.cmd == "start" else
+                  ", then click SIA again." if clicked else "."))
+        sys.exit(runs.EXIT_SAID if clicked else runs.EXIT_REFUSED)
     doctor = target / "kernel" / "doctor.py"
     if elsewhere and not (doctor.is_file() and "def elsewhere(" in doctor.read_text(errors="replace")):
         print(f"{elsewhere}\n")

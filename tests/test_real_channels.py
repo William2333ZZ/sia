@@ -118,7 +118,7 @@ class DecisionMakerOnTheCommandLine(Case):
                   'Approve: sia accept 7 ["note"]; reject: sia reject 7 "reason"\n\nDecided directly by the triage agent (the latest 1):')
         self.config(implementer_ok(extra_first=[{"ask": posing, "result": {"skill": "implement"}}]))
         self.assertEqual(json.loads(self.sia("inbox", "--json", expect=0)),
-                         {"items": [], "decided": [], "handed_up": [], "approved_past_screen": []})
+                         {"items": [], "decided": [], "handed_up": [], "approved_past_screen": [], "advice": []})
         n = self.home.file_and_approve()
         self.sia("serve", "--until-idle", expect=3)
         [item] = json.loads(self.sia("inbox", "--json", expect=0))["items"]
@@ -359,7 +359,8 @@ class SkillCopyCheck(unittest.TestCase):
             "limits": {"per_attempt_usd": 1, "per_attempt_minutes": 1, "total_usd": 1},
             "agent": {"adapter": "claude-code"}, "linux": {"experimental": ["claude-code"]}}))
         held = launcher.PLUGINS["mattpocock-skills"]
-        with unittest.mock.patch.dict(launcher.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}):
+        with unittest.mock.patch.dict(launcher.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}), \
+                unittest.mock.patch.object(agents.ClaudeCodeAdapter, "unready", return_value=None):  # set up on this machine or not
             k = supervisor.Kernel(home)
             code, text = k.run("随便")
             self.assertEqual(code, runs.EXIT_REFUSED)
@@ -438,6 +439,8 @@ elif args[:2] == ["issue", "list"] and "all" in args:
                        "blockedBy": {"nodes": []}, "author": {"login": "o"},
                        "comments": [{"body": "c0", "author": {"login": "o"}}, {"body": "c1", "author": {"login": "someone"}},
                                     {"body": "c2", "author": None}]}]))
+elif args[:2] == ["issue", "list"] and "--search" in args:
+    print(json.dumps([{"number": 3, "title": "t", "closedAt": "2026-02-04T05:06:07Z", "author": {"login": "o"}}]))
 elif args[:2] == ["issue", "list"]:
     print(json.dumps([{"number": 3, "title": "t", "body": "b", "state": "OPEN", "labels": [],
                        "blockedBy": {"nodes": []}, "author": {"login": "o"}, "comments": []}]))
@@ -522,6 +525,12 @@ class GhChannelWithFakeGh(unittest.TestCase):
                        "-R", "o/r"], [c["args"] for c in calls])  # only the owner's issues are asked for (ADR-0036)
         self.assertIn(["api", "repos/o/r/contents/GOAL.md?ref=main", "-H", "Accept: application/vnd.github.raw"],
                       [c["args"] for c in calls])  # gh api takes the repository in the path, not -R
+
+    def test_what_was_finished_since_a_day_is_asked_for_by_a_search_of_the_owners_issues(self):
+        self.assertEqual(self.gh.list_finished("2026-02-03"), [{"number": 3, "title": "t", "closed_at": "2026-02-04T05:06:07Z"}])
+        self.assertEqual([c["args"] for c in self.log()],
+                         [["issue", "list", "--state", "closed", "--author=o", "--search", "closed:>=2026-02-03 reason:completed",
+                           "-L", "1000", "--json", "number,title,closedAt,author", "-R", "o/r"]])
 
     def test_labels_are_listed_and_made_on_the_one_repo(self):
         self.assertEqual(self.gh.labels(), ["needs-triage"])

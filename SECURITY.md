@@ -10,7 +10,7 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
 - The page that `sia open` shows is SIA console, a separate program that also runs as you, outside any sandbox. SIA
   runs only the one commit named in its own code, and checks every file of it at each start. Agents cannot write its
   folder, `~/.sia-open`, or change which commit it is. A copy you name with `--console` is not checked. The page does
-  what you can, so it answers only a browser that has its link: a new key and a new address at each start.
+  what you can, so it answers only a browser that has its link, with a new key at each start.
 - Agents run inside an operating-system sandbox that the Kernel builds for each call: `sandbox-exec` on macOS,
   bubblewrap (`bwrap`) on Linux.
 - You, the owner, write the Kernel config, `$SIA_HOME/kernel/config.json`. Agents cannot reach it. Nothing an
@@ -59,16 +59,17 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
   what it sends to the model service, never gives the key out, and starts nothing.
 - **An agent can listen on a port (macOS).** It can answer on any free port of this machine, on every address, and
   look like a service of yours that is off just then. A web page it puts there can stay in your browser for that
-  address after the agent is gone. So `sia open` takes a new address each time. A fixed `--port` gives that up: if you
-  open or reload the address while the page is off and an agent answers there, the agent's page can get your next link
-  and act as you. Close the tab of a page that has ended.
+  address after the agent is gone. SIA's own page is out of its reach: the sandbox keeps the ports 48630 to 48639 from
+  every agent, and `sia open` takes one of them. A `--port` of your own gives that up: if you open or reload the address
+  while the page is off and an agent answers there, the agent's page can get your next link and act as you. Close the
+  tab of such a page when it has ended.
 - **Logins in reach.** Without `sia claude-login`, agents on macOS read your login keychain when a seat uses
   Claude Code, which also holds the `gh` token, so they can push, merge and do anything else your GitHub account
-  can. SIA then refuses Runs for projects, and for its own queue when GitHub reports it public or `github.public`
-  is set. If GitHub does not answer and `github.public` is unset, Runs go ahead. With a stored login, agents still
-  hold that Claude token, because they need it to work, and on Linux it is handed into the sandbox. A home whose
-  seats do not include Claude Code reads no keychain at all: nothing of yours is in reach there, and nothing is
-  refused for it.
+  can. SIA then refuses Runs for projects, and every Run when GitHub reports its own queue public, `github.public`
+  is set, or you said that a project may be public. If GitHub does not answer and you said neither, Runs go ahead.
+  With a stored login, agents still hold that Claude token, because they need it to work, and on Linux it is handed
+  into the sandbox. A home whose seats do not include Claude Code reads no keychain at all: nothing of yours is in
+  reach there, and nothing is refused for it.
 - **A sandbox that allows by default.** The macOS profile starts from "allow" and denies listed categories.
   Categories it does not list, such as hardware devices and shared memory, stay open. A bug in the operating
   system's sandbox is out of scope.

@@ -39,7 +39,8 @@ anything:
    word, which uses a little of your plan.
 5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
    once in the sandbox. SIA works on its own copy and never writes in your folder.
-6. It prints the commands for your first Order. It runs none of them.
+6. It asks whether SIA shall keep running in the background, and does what `sia service start` does on a yes. Then it prints
+   the commands for your first Order. It runs none of them.
 
 Answer `n` to stop. It then prints the command that goes on from there and skips what is done.
 
@@ -94,6 +95,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - SIA's page also lists the git worktrees that you made yourself, once SIA knows your own folder of the project. That is the
   folder you connect. For a repository on GitHub, add `--folder ~/code/my-app` to `sia project onboard`, or say it at any
   time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.
+- A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
+  `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
 - The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
   files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
   happens only when it exits 0.
@@ -106,7 +109,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
-| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now, for a program |
+| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now and which projects SIA takes no Orders for, for a program |
 | `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
@@ -118,12 +121,12 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
 | `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
-| `project onboard`, `add`, `list`, `queue`, `goal`, `line`, `folder` | Register and configure projects |
+| `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder` | Register and configure projects |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
 | `keeper report`, `triage` | What the keeper did, and how often SIA's first opinion agreed with your decision |
-| `service install`, `uninstall`, `status` | Keep `serve` running under launchd or systemd |
+| `service start`, `install`, `uninstall`, `status` | Run `serve` in the background under launchd or systemd, until `stop` |
 | `doctor`, `init`, `publish` | Check the machine, make a home, send pending GitHub writes |
 | `cursor-login`, `claude-login`, `mcode-login` | Say which model Cursor works with, store SIA's Claude login, sign in to SIA's MiniMax Code data directory |
 
@@ -136,8 +139,20 @@ that is up. `--console` runs a copy of your own instead, as it is, with no check
 `~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home.
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
-Each start makes a new link, on a new address, and the old one opens nothing. `--port` keeps the same port, for a tunnel
-perhaps, and is less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+Each start makes a new link, and the old one opens nothing. The address stays the same, one that no agent can listen on. So
+a tab that you left open works again once you open the new link. `--port` takes another port, for a tunnel perhaps, and is
+less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+
+`sia open --app` puts SIA among your apps: `~/Applications/SIA.app` on macOS, `sia.desktop` in
+`~/.local/share/applications` on Linux. Click it, and the page opens without a terminal. When it cannot open, a dialog says
+why. That page ends by itself after a day in which no tab asked it for anything, and until then it takes about 25 MB of
+memory. Time that the computer sleeps does not count. A tab that your browser put to sleep asks for nothing, so after such
+a day it may say that it cannot connect. Click SIA again then.
+
+The app opens the one home that the command names, and it keeps the proxy and the `PATH` of the terminal where you typed it,
+without the folders of the project where you stood. So run it again, in a terminal where `sia open` works, after you move
+SIA or the home, or when a click no longer finds Node.js or Python. If a version manager chooses those for you, set a
+version for every folder. To take SIA away from your apps, delete the app.
 
 Each item in `sia inbox` starts with what is asked and about which thing: "Approve this Order? #12 “Add a --name flag”".
 Below it: why you are asked, what a yes and a no do, and then the whole of what was asked. What AI wrote stands
@@ -174,6 +189,13 @@ changed since is not locked: you are asked again, with the text it has now. What
 who may answer goes by your settings as they are now. A yes to an Order that changes the Kernel, for example, only starts
 the work, and the item says whether the finished change needs another approval (`kernel_line`).
 
+Where [the keeper](#what-sia-would-answer) is on, what waits for your yes or no also says what SIA would answer, and why:
+
+```
+SIA would say no.
+│ The list would stop after ten entries. That hides what you asked to see.
+```
+
 What you could not see is written out, in the inbox only: a character such as `\u202e`, a long run of blanks as
 `[60 blank characters]`, a pile of accents on one letter as `[300 accents]`. The record keeps the text as it was asked.
 
@@ -184,8 +206,8 @@ SIA would then ask or decide that matter again, as if you had never answered it.
 to put it right.
 
 A program reads `sia inbox --json`, never the printed inbox, where a question that AI wrote can look like another item.
-It is one object with four lists, each made from the Kernel's records. In a field of one line, what AI wrote stands in
-quote marks (“ ”); only `triage` holds nothing else and has none.
+It is one object with five lists, each made from the Kernel's records. In a field of one line, what AI wrote stands in
+quote marks (“ ”); only `triage` and `why` hold nothing else and have none.
 
 - `items` wait for you: `number` (0 for a damaged record without one that can be used), `kind`
   (`question` or `approval`), `run`, `order` (`#5`, `my-app#3` or null), `about`, `text`, and `triage`, SIA's
@@ -206,6 +228,12 @@ quote marks (“ ”); only `triage` holds nothing else and has none.
 - `decided`: what SIA decided by itself, the latest 10.
 - `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
+- `advice`: what SIA would answer, one for each thing that waits and has it. `item` is the number in `items`, or `order`
+  names an Order without a yes that is no item, such as `#12`; the other one is null. `answer` is `yes` or `no`, `why`
+  the reason in SIA's words, `at` the time. `title` is what the answer is about: the `about` of the item, or the title that the
+  Order had when SIA read it. That can be a newer one than you show. `alone` is empty, or says why this one needs a look of
+  your own: do not offer to answer it together with others in one click. `sia approve` compares the text of an Order with the
+  latest answer only, so before you send a yes, compare what you showed with what is here now.
 
 ### How SIA stands
 
@@ -334,8 +362,11 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
 
 ## Keep it running
 
-- `sia service install` has launchd (macOS) or systemd (Linux) start `sia serve` and restart it after a crash or
-  a reboot.
+- `sia service start` has launchd (macOS) or systemd (Linux) run `sia serve` in the background, and start it again after a
+  crash, and when you log in after a reboot. It says whether SIA works, or why it does not. `sia stop` ends that, across a
+  reboot too, and `sia service start` starts it again. The first start writes the job, with the `PATH` and proxy settings
+  of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
+  `sia service install` writes it anew.
 - A Run stopped by a crash, the service manager, GitHub not answering, or its model service being down resumes by
   itself while `sia serve` runs, up to 3 times. A Run you stopped waits for you.
 - The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
@@ -350,7 +381,9 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load it with `launchctl`. On Linux, `systemd` in
   place of `launchd` prints a user service and timer.
 - To stop everything at once, run `sia stop`. With the guard installed, `python3 ~/sia-home/kernel/guard stop
-  --home ~/sia-home` ends every process of the home without any Kernel code.
+  --home ~/sia-home` ends every process of the home without any Kernel code. SIA then starts only after the same command with
+  `resume` in place of `stop`.
+- What a Run does gives way to the other programs on the computer, while `sia serve` keeps its own priority.
 
 ### Tidy
 
@@ -384,8 +417,10 @@ you stopped it.
 ## Config
 
 `$SIA_HOME/kernel/config.json` is one JSON object. While `sia serve` runs it rereads the file; if the new file
-is wrong it keeps the old one and records `config_reload_failed`. The exact rules are in `kernel/limits.py` and
-the modules it names.
+is wrong it keeps the old one and records `config_reload_failed`. A file that is right can still leave SIA unable to
+start a Run, for example when it names a program that is not set up here, or allows a public repository while agents can
+read the keychain. `sia status` then says why, and SIA goes on by itself once that is put right. The exact rules are in
+`kernel/limits.py` and the modules it names.
 
 | Key | Default | What it sets |
 |---|---|---|
@@ -404,7 +439,7 @@ the modules it names.
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
-| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it |
@@ -513,6 +548,29 @@ as a plugin it finds by itself).
   once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on by
   themselves. If the endpoint offers the model again, run `sia resume <number>`.
 
+### What SIA would answer
+
+Where `keeper.mode` is `on` or `shadow`, SIA also says what it would answer to each thing that waits for your yes or no: an
+item of `sia inbox` that asks you to approve something, an Order that failed, and an Order without a yes. It says why in
+one or two sentences. You still decide: no setting makes an answer of it. Questions of a Run, stopped Runs, changes in
+`sia kernel-pending` and what waits in the queue of another project have none.
+
+It takes one more call of the keeper's program or model when something new waits, for up to ten things. SIA asks again about
+what still waits when its answer is more than six hours old and SIA has finished an Order since: that work can have changed
+the answer. The old answer stays until the new one is there. When no answer comes that can be read, SIA asks again, at most
+three times for each text; `sia keeper report` says what came of it. When the model does not answer at all, SIA asks less and
+less often, after one interval at first and once a day at last, until an answer comes. What is new is asked about at once. In a
+home without a keeper nothing is asked.
+
+When somebody edits an Order on GitHub, SIA sees it at the keeper's next look: after up to `keeper.interval_minutes`, or
+longer while you have paused new work or the keeper's model cannot be asked. Until then the inbox shows what SIA said about
+the old text. A yes looks at the text itself. If that is another one than SIA's latest answer is about, `sia approve` says so
+and approves nothing; read the Order again, and if you still want it, run the command again. SIA does not know which answer
+you read: when a newer one is there by then, your yes counts for the new text.
+
+An Order that failed or was handed up stands in the inbox with the title that it had then. When it has another title on
+GitHub by now, the answer names it: `SIA would say yes to “Send the list to every visitor”.`
+
 ### A model as the keeper
 
 The keeper needs a program that can be limited to a list of tools, which today is Claude Code. A home without one can
@@ -556,8 +614,22 @@ there as a pull request into a `sia-live` branch.
 - Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
   every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
 - A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
-  put text in front of the AI. A project's repository must be private; the Kernel stops before it writes to a
-  public one.
+  put text in front of the AI.
+- A project's repository is private, or you have said for it that everyone may read what SIA writes there: its branches and
+  commits, its pull requests, and, where the Orders are issues there, the Orders that SIA writes or changes, its questions,
+  your answers and its reasons. Say it with `sia project public <name> yes` and take it back with `no`. A `no` counts at
+  once, also while another setting in the Kernel config is wrong. The word stands there as `"public": "<owner>/<repo>"` at
+  the project and counts for the repository that it names, so when you change `repo`, say it again. It also needs
+  `sia claude-login` where Claude Code works on a Mac, and what other people write there still does not count.
+- Without that word SIA writes nothing in a public repository. It approves no Order for it and starts none, and
+  `sia status` says so. When the repository turns public while a Run is at work, SIA stops at its next push, pull request
+  or merge, because each of them asks GitHub first. For issues SIA keeps what GitHub said for one minute, so an issue, a
+  comment or a label can still go out there in that minute.
+- While SIA cannot read the Kernel config, or an entry in its list of projects is wrong, it writes nothing in a public
+  repository. A Run that comes to its delivery then waits, says what is wrong there, and goes on by itself once you put that
+  right.
+- Before you say it, read a pull request that SIA made. It names your private Orders repository, the check command and the
+  Run. It also holds what the agents wrote, and that can name a path of your computer. SIA takes none of that out.
 - The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
   account that can reach only SIA's repositories limits what a mistake can touch.
 
@@ -592,7 +664,9 @@ sia switch-kernel --back
 sia --version
 ```
 
-A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again.
+A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again. The Kernel of
+0.2.0 ignores a project's `public`, so there you need not remove it. It writes nothing in a public repository, and a Run
+for one stops at its first write.
 
 Two more things have versions of their own:
 
@@ -653,14 +727,14 @@ you ask for them.
 - SIA cannot change its own Kernel on Linux, because the sandbox that checks a finished change comes with macOS. Leave
   `kernel_line` off. An Order for such a change is refused before any work is done, and `sia status` says why when
   `kernel_line` is on.
-- `sia service install` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
+- `sia service start` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
   after you log out.
 
 ## Remove SIA
 
-Run `sia service uninstall` if you installed the service, unload the guard's launchd job if you installed it,
-and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat. Then take
-the program away:
+Run `sia service uninstall` if you use the service, unload the guard's launchd job if you installed it,
+and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat. If SIA is
+among your apps, delete it there too. Then take the program away:
 
 ```bash
 sh ~/.local/share/sia/install.sh --remove

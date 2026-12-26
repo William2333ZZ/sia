@@ -128,6 +128,8 @@ FROZEN = (
     # The keeper and its rules (ADR-0026): a SIA Run cannot change what its own keeper may do
     "kernel/keeper.py",
     "kernel/keeper_policy.md",
+    "kernel/advice.py",
+    "kernel/advice_policy.md",
     # Version swap and rollback
     "kernel/versions.py",
     "kernel/seed.json",  # which version a new home starts from; in WAY_BACK too, so only a person's `bin/seed take` changes it (ADR-0045)
@@ -165,6 +167,7 @@ FROZEN = (
     "kernel/start.py",  # sia start: setting up a person's own project, with the commands above
     "kernel/questions.py",  # what those ask a person with, secrets included
     "kernel/console.py",  # sia open: names the downloaded program that runs as the person (ADR-0044)
+    "kernel/desktop.py",  # sia open --app: writes the app that a person clicks, and that runs as they do
     "kernel/__main__.py",
     "kernel/__init__.py",
     "kernel/records.py",
@@ -188,23 +191,25 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 68 of the 82 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
+# Size now: 70 of the 84 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
-# Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
-# console.py, doctor.py, demo.py, start.py, questions.py, status.py, changes.py, tidy.py and model_login.py (only kernel/cli.py reaches them;
+# Also outside the base: sia_switch.py (open), service.py (only cli.py, start.py and status.py import it; guard class, ADR-0031) and
+# console.py, desktop.py, doctor.py, demo.py, start.py, status.py, changes.py, tidy.py and model_login.py (only kernel/cli.py reaches them;
 # listed with the gate, as the entry is, and model_login.py with the credentials).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
     "kernel/__init__.py", "bin/", "install.sh", ".gitattributes", "kernel/archived/", ".github/",
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
-    "kernel/demo.py", "kernel/start.py", "kernel/questions.py",  # sia demo, sia start and its questions: the same
+    "kernel/demo.py", "kernel/start.py",  # sia demo and sia start: the same
     "kernel/status.py", "kernel/changes.py",  # sia status and sia changes: the same
     "kernel/tidy.py",  # sia tidy: deletes copies by the Runs' records and the record of their end; the same
     "kernel/console.py",  # sia open: runs a downloaded program outside every sandbox
+    "kernel/desktop.py",  # sia open --app: writes the app that runs it: the same
     # Reached through imports:
     "kernel/doing.py",  # what a program's output tells: agents.py reads it
+    "kernel/questions.py",  # what a person is asked with at a terminal: onboard.py asks with it
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
     "kernel/gates.py", "kernel/inbox.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
     "kernel/merge.py", "kernel/order_drafts.py", "kernel/parallel.py", "kernel/picking.py", "kernel/plan_usage.py",
@@ -217,6 +222,7 @@ CORE_GATE = (
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/order_moves.py",
     "kernel/order_changes.py",  # what a change does to an Order: inbox imports it
+    "kernel/advice.py",  # what the keeper would answer: supervisor imports it
     "kernel/dispatch.py",  # an Order's way into a Run: parallel imports it
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with
@@ -246,7 +252,8 @@ KIND_PLAIN = {"gate": "gate", "credentials": "credentials", "guard": "guard", "c
 # swap, each Run's limits, reading login credentials, the entry scripts.
 # Also the always-on service: a candidate must not make it ignore the emergency stop (ADR-0031).
 # And `sia open`, which is no way back but names the downloaded program that runs as the person, outside every sandbox
-# and out of the guard's reach: no rollback undoes what it did (ADR-0044). Nor is the seed's list: it says what every
+# and out of the guard's reach: no rollback undoes what it did (ADR-0044). The app that `sia open --app` writes is the
+# same: it stays, whatever Kernel is current. Nor is the seed's list: it says what every
 # new home starts from, and only a release takes a new one (ADR-0045).
 # And the README's pictures: a diff shows none of what is in them, so nobody could judge a new one here.
 # The emergency stop's code is spread over supervisor.py and parallel.py. It cannot be split into its own file, so it
@@ -254,7 +261,7 @@ KIND_PLAIN = {"gate": "gate", "credentials": "credentials", "guard": "guard", "c
 WAY_BACK = (
     "guard/", "kernel/kernels.py", "kernel/roundtrip_check.py", "kernel/limits.py",
     "kernel/claude_login.py", "kernel/login_check.py", "kernel/model_login.py", "kernel/questions.py", "kernel/service.py",
-    "kernel/console.py", "bin/", ".github/",
+    "kernel/console.py", "kernel/desktop.py", "bin/", ".github/",
     "kernel/seed.json", "docs/assets/", "install.sh", ".gitattributes", "kernel/archived/",
 )
 WAY_BACK_WHY = ("this is left for the decision maker to change: it is the way back when something goes wrong (guard, "

@@ -20,6 +20,15 @@ On `master` since 0.2.0:
   If you go back with `sia switch-kernel --back` while a Run works in such a home, SIA ends with that Run: type `sia serve`
   again.
 - `sia service install`, picking and the keeper work with one seat too.
+- What a Run does gives way to your own programs. When you and SIA both want the computer, you come first, and with nothing else to
+  do a Run is as fast as before.
+- `sia start` asks at its end whether SIA shall keep running in the background. After a yes, an Order that you approve needs
+  no further command.
+- `sia service start` starts SIA again after `sia stop`, also where the guard is installed. It answers once SIA works, or
+  says why it does not. SIA's page has a button for it. A login that you repaired counts at the next start. Before, SIA
+  could refuse for up to five minutes with what its last check had found.
+- Between `sia stop` and `sia service start` the later one counts, also while SIA still starts or stops. Before, SIA could
+  forget a stop while it still checked its logins.
 - A seat that names two programs goes on with one while the other has used up its plan. Before, only a home with one seat
   did that. When a used-up plan or failed Runs keep `sia serve --until-idle` from every Order, it now says so, and exits
   with 3. When a login or the set-up does, it says what to do, and exits with 2.
@@ -40,6 +49,9 @@ On `master` since 0.2.0:
   of its own, and what waits for you is amber. SIA downloads the page the first time, checks that it is the one this SIA was
   made for, and runs it on this computer only. The page answers only who has the link that the command prints, which is new
   at each start. It needs Node.js 22 or newer.
+- `sia open --app` puts SIA among your apps, on macOS and on a Linux desktop, and `sia start` offers it at its end. A click
+  opens the page without a terminal, and the page ends by itself after a day in which no tab asked it for anything. When it
+  cannot open, a dialog says why.
 - `sia demo` offers to show its result there, and `sia start` names the command.
 - A command that names no home works on the one at `~/sia-home`, where `sia start` makes it. So a new terminal needs no
   `export SIA_HOME=...` first. `SIA_HOME` and `--home` go before it, as they did. Without any home, a command says in one
@@ -56,6 +68,11 @@ On `master` since 0.2.0:
   made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
   `sia project onboard ... --folder <folder>`. SIA only shows it. It takes no folder that SIA works in, such as the one
   of a Run, neither here nor as the project you connect.
+- SIA can work on a public repository. `sia project onboard <owner/repo>` says what everyone could read there and asks once, or
+  takes `--public` as your answer. For a connected project, use `sia project public <name> yes`, and `no` to take it back.
+  Without it SIA writes nothing there, as before, and now it says so before any work is spent: it approves no Order for such a
+  project and starts none. Before, the Run did all its work first and stopped at the delivery. What other people write in
+  the repository still does not count.
 - A shallow clone (`git clone --depth 1`) or a partial one (`--filter=blob:none`) can be connected. Before, the first Order in
   a shallow one stopped with "Cannot fetch branch", and a partial one was not connected. If a project of yours stopped that
   way, delete SIA's copy of it (`sia project list` shows where it is), connect the folder again and run `sia resume`.
@@ -131,6 +148,12 @@ On `master` since 0.2.0:
 - What an Order copies in from another document is quoted, so that a heading in it no longer passes for one of the Order's.
 - The keeper, too, reads a proposed Order once. Before, it was given both copies, so many an Order was longer than what it
   reads and went to you for that alone.
+- What waits for your yes or no says what SIA would answer, and why, in words for somebody who writes no code. You still
+  decide. It needs the keeper (`keeper.mode` on `on` or `shadow`), which makes one more call when something new
+  waits or an answer got old. `sia inbox --json` has it as `advice`. When an Order's text changed since, your yes is turned down once, so that
+  you can read it again.
+- The keeper knows an Order as done also when somebody did it by hand: what was closed as completed in the last 14 days
+  counts. Before, only what a Run had delivered did.
 - When the keeper leaves a proposed Order to you, the inbox says why: its own reason, or the Kernel's. Before, it went on
   naming what had stopped the Order when SIA proposed it.
 - An Order that is turned down, by you in the inbox or by SIA itself, is now closed on GitHub as not

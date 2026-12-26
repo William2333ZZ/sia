@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from kernel import desks, gates, landing, runs
+from kernel import desks, gates, landing, project_queues, runs
 
 
 def doing(k, live=()) -> list[dict]:
@@ -43,5 +43,6 @@ def in_line(k) -> bool:
 
 def nothing_to_do(k) -> str:
     """What the serve loop says when it ends by itself and nothing kept it from an Order in line."""
-    return gates.pause_text(k) or \
-        "No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`)."
+    return gates.pause_text(k) or "\n".join([
+        "No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`).",
+        *(x for d in desks.of_projects(k) if (x := project_queues.trouble_text(d)))])

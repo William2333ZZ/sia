@@ -18,10 +18,11 @@ import termios
 import time
 import unittest
 from datetime import datetime
+from pathlib import Path
 
 from unittest import mock
 
-from kernel import desks, doctor, gates, github_channel, keeper, order_moves, order_ops, order_queue, picking, runs, status
+from kernel import desks, doctor, gates, github_channel, keeper, order_moves, order_ops, order_queue, picking, runs, service, status
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests.test_gates import FAILS
@@ -498,6 +499,14 @@ class HeldUp(MadeUp):
         self.assertRegex(shown, r"#7 +It cannot start: The project it points to, my-app, is not registered")
         self.k.record.event("github_back", None)
         self.assertNotIn("GitHub", self.held_up())
+
+    def test_an_installed_service_is_what_starts_sia_again(self):
+        self.assertRegex(self.held_up(), r"^sia serve +SIA is not running\. This starts it$")
+        with mock.patch.object(Path, "home", return_value=self.home.path / "person"):
+            job = service.unit(self.k.home).file
+            job.parent.mkdir(parents=True)
+            job.write_text("")
+            self.assertRegex(self.held_up(), r"^sia service start +SIA is not running\. This starts it$")
 
     def test_an_order_that_the_person_holds(self):
         self.approve(5, 6)

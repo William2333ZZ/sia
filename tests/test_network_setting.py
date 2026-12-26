@@ -114,6 +114,14 @@ class Instances(Case):
         self.assertEqual(set(proxied_env) - set(direct_env), {"HTTPS_PROXY", "HTTP_PROXY"})
 
 
+    def test_no_instance_can_listen_on_a_port_of_sias_page(self):
+        for value in (HERE, ELSEWHERE, DIRECT):
+            with self.subTest(value=value):
+                self.use(value)
+                rules = [x for x in launcher.build_profile(self.inst).splitlines() if "network-bind" in x]
+                self.assertEqual(rules, [f'(deny network-bind (local {family} "*:{port}"))'
+                                         for port in launcher.PAGE_PORTS for family in ("ip4", "ip6")])
+
     def test_network_rules_use_only_the_per_family_forms(self):
         # On macOS 26 a profile that mixes the generic forms (ip, tcp, udp) with the per-family ones (ip4, ip6, tcp4,
         # ...) stops applying the generic rule to the other family: this machine's IPv4 addresses reopened in the real

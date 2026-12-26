@@ -28,6 +28,7 @@ from kernel import desks, filelock
 from kernel.records import COST_BASIS
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
+EXIT_SAID = 4  # `sia open --clicked`: no page, and it said why. An app that was made earlier goes by this number (kernel/desktop.py)
 # Stopped part-way, waiting for the decision maker: a stopped Run or one at its limit waits for "resume" or
 # "abandon"; waiting is for an answer to a question or an approval (kernel/decision.py), then it resumes. While
 # stopped, no process runs: no time is counted and nothing is spent.
@@ -92,6 +93,12 @@ class Paused:
         return cls("stopped", reason, "github")
 
     @classmethod
+    def for_word(cls, reason: str) -> Paused:
+        """Nobody can tell from the Kernel config whether everyone may read what the delivery writes: carried on once one can
+        (ADR-0025)."""
+        return cls("stopped", reason, "word")
+
+    @classmethod
     def for_model(cls, reason: str) -> Paused:
         """An agent program's model service was not there: carried on by itself, a limited number of times (ADR-0033)."""
         return cls("stopped", reason, "model")
@@ -134,6 +141,10 @@ class Finished:
 
 class Refused(Exception):
     """A command was refused; str() is a plain explanation for a person."""
+
+
+class Busy(Refused):
+    """Another command is at work in this home, so this one did not begin."""
 
 
 def ctx(a: dict) -> dict:

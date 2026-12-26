@@ -64,7 +64,7 @@ sia demo
 - **干活的 AI 不能推送代码。** 在 `sia start` 建好的环境里，干活的程序手里没有能访问你 GitHub 账号的登录凭证。推送代码的是 Kernel，而且要先通过它自己的检查（[SECURITY.md](SECURITY.md#what-the-sandbox-stops)）。
 - **它会改进自己，你随时能退回去。** 提示词和步骤顺序属于 SIA 自己的那部分代码，Run 可以修改它们。这部分每出一个新版本，Kernel 都会先测试，再让它完成一次小改动，证明它还能干活，旧版本也全都留着。`sia rollback <version>` 退回的是 SIA 自己的这部分，不会动你的项目。到 2026 年 12 月 22 日，各次 Run 已经为 SIA 自己合并了 [264 个 pull request](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live)，都在 `sia-live` 分支上。你装好的 SIA，起点就是它这样自己改出来的一个版本。
 - **它能自己找下一件事做，改进的是它自己。** 队列空了，SIA 可以起草一些改进 SIA 的 Order。一开始，它只针对自己的记录里已经出现的毛病起草修复，你也可以给它定一个目标。它不会替你的项目找活。这个功能默认关闭，打开的办法见[让 SIA 自己找活干](docs/operator-guide.md#let-sia-pick-its-own-work)。打开之后每条 Order 仍然由你批准，除非你把自动批准也打开（[ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)）。
-- **不用部署任何东西。** SIA 只要 Python 和一个文件夹，没有数据库，也没有要装的依赖包（[tests/test_boundaries.py](tests/test_boundaries.py)）。它的网页由这台电脑上的一个小网络服务提供，只在你打开它的时候运行。
+- **不用部署任何东西。** SIA 只要 Python 和一个文件夹，没有数据库，也没有要装的依赖包（[tests/test_boundaries.py](tests/test_boundaries.py)）。它的网页由这台电脑上的一个小网络服务提供：用命令打开的，命令一停它就停；点一下打开的，一天没人用就自己停。
 
 ## 你需要准备什么
 
@@ -74,7 +74,7 @@ sia demo
 | 在浏览器里看 | 再加 Node.js 22 或更新的版本 |
 | 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目得是 git 仓库，并且有一条能测试它的命令。请留出 6 GB 的空闲磁盘空间。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
-| 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。仓库必须是私有的。 |
+| 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。如果仓库是公开的，SIA 会先问你：它在那里写的内容，是不是谁都可以看。 |
 | 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 26 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，凡是能在那里运行的测试全部通过了。在同一台机器上，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。在 Linux 上用 Claude Code 是一项要你自己打开的实验。 |
 
 **Cursor** 负责干活，用的是 SIA 自带的 pstack 指南。这个程序来自 x.ai，自称 grok。cursor.com 安装的 Cursor 程序是另外一个，SIA 用不了。如果你还没装对的那个，`sia start` 会给出安装它的那一行命令。不需要 Cursor 账号。它每次启动都会把自己解压一遍，磁盘空间就是留给它的。
@@ -102,14 +102,14 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 1. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。每一站只照这段文字和项目本身干活。
 2. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
-3. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果，`sia changes` 告诉你改了什么。
+3. `sia serve --until-idle` 开始干活。如果你让 `sia start` 把 SIA 留在后台一直运行，它就不打印这一行，SIA 会自己接这条 Order。`sia status` 告诉你结果，`sia changes` 告诉你改了什么。
 4. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
 
 这些命令在哪个终端里都能自己找到 `~/sia-home`。如果你给 SIA 另外指定了文件夹，`sia start` 会先打印一行，告诉终端它在哪里。
 
-想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service install` 把这件事交给系统。
+想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service start` 把这件事交给系统。
 
-它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，也可以回答它的问题。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
+它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，也可以回答它的问题。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
 
 ## 安全限制
 
@@ -195,7 +195,7 @@ SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，�
 
 ### 终端要一直开着吗？
 
-不用。运行 `sia service install`，之后就算崩溃或重启，SIA 也会继续运行。见[让它一直运行](docs/operator-guide.md#keep-it-running)。
+不用。运行 `sia service start`，之后 SIA 崩溃了会自己恢复，电脑重启后你一登录它也会回来，直到你运行 `sia stop`。见[让它一直运行](docs/operator-guide.md#keep-it-running)。
 
 ### 它做到什么程度了？
 

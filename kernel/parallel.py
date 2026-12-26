@@ -29,6 +29,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,8 @@ GITHUB_RETRY_SECONDS = 30
 
 def worker_main(home: str, attempt_id: str, action: str) -> int:
     """Drive a Run until it has an outcome or stops; once an Order's Run has an outcome, close it or mark it failed."""
+    # A Run gives way to the person's own programs: all that it starts inherits this. os.nice(10) fails from the last place
+    os.setpriority(os.PRIO_PROCESS, 0, os.getpriority(os.PRIO_PROCESS, 0) + 10)
     from kernel.supervisor import Kernel
     k = Kernel(Path(home))
     k.worker = True
@@ -89,10 +92,10 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
 
 # ---------------------------------------------------------------- dispatch
 
-def serve(k, until_idle: bool = False) -> tuple[int, str]:
+def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: "") -> tuple[int, str]:
     """Dispatch. The approved Orders are the queue: whichever slot frees up takes the next one. When the queue is empty
     and all slots are free, it stays and waits for new approvals (`sia stop` or Ctrl-C stops it); with until_idle it
-    stops and reports (#39)."""
+    stops and reports (#39). held_back: whether the service has to leave SIA stopped, and what to say then."""
     target = kernels.should_reexec(k)
     if target is not None:  # the decision maker switched Kernels: the dispatcher starts straight from the current one (#88)
         kernels.reexec(k, target, "serve_start")
@@ -100,9 +103,18 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         cfg, _ = k.config.startable(k)
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
         _ = desk.gh  # a wrong config is refused here
+        dm.open_items()  # and a damaged record of the inbox or of the Orders, which would end the first round
+        for d in desks.every(k):
+            d.items.readable()
         k.lock(dispatches=True)
+        k.runs.recover()  # a Run whose dispatcher is gone is at work no more, so a stop that was meant for it is over
+        if held := held_back():  # a stop came since this process looked for one
+            return runs.EXIT_OK, held
+        _forget_old_stop(k)
         k.preflight()
-    except (limits.ConfigError, runs.Refused) as e:
+    except runs.Busy as e:  # SIA works. That is no word on how its start went
+        return runs.EXIT_REFUSED, str(e)
+    except (limits.ConfigError, runs.Refused, decision.Damaged) as e:
         k.record.event("start_refused", None, request="serve", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
@@ -110,6 +122,13 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)  # a normal stop leaves no heartbeat. A crash or a kill does not get here, so the file stays for the guard
     return out
+
+
+def _forget_old_stop(k) -> None:
+    """A stop that no one took up before does not apply to the dispatcher that has just taken the lock. One that comes from now on
+    does, also while it still checks that the programs can log in."""
+    if not any(runs.is_running(a) for a in k.runs.current()):
+        k.stop_switch.unlink(missing_ok=True)
 
 
 def _heartbeat(k) -> Path:
@@ -147,6 +166,7 @@ def _to_resume(k, dm, number: int | None) -> list[dict]:
 def resume(k, cfg, number: int | None) -> tuple[int, str]:
     """Resume Runs stopped part-way: with a number, only that Run; without one, every Run that can resume (at most
     parallel_attempts at once). The caller holds the run lock."""
+    _forget_old_stop(k)
     try:
         # `sia run` works in a home that names no decision maker, so carrying its Run on does too: only a question needs one.
         dm = workflow_host.decision_maker(k) if k.config.raw().get("decision_maker") else decision.CommandLineDecisionMaker(k.kernel_dir)
@@ -174,7 +194,7 @@ class Pool:
     resident: bool  # stays running: does not stop when the queue is empty, waits for new approvals
     cfg: Any
     conf: InUse
-    queues: project_queues.Queues  # projects' own queues (ADR-0027)
+    queues: project_queues.Queues  # the projects: their own queues, and whether SIA may write there (ADR-0027)
     keeping: keeper.Watch  # the keeper (ADR-0026): when off, each round only asks once and does nothing
     resumer: resuming.Resumer  # Runs stopped because the Kernel process was gone, the system ended it, or GitHub was unreachable (ADR-0033)
     adopted: dict[str, int]
@@ -201,8 +221,6 @@ class Pool:
     @classmethod
     def open(cls, k, cfg, desk, dm, resume: list[str], resident: bool = False) -> Pool:
         k.catch_stop_signals()
-        if not any(runs.is_running(a) for a in k.runs.current()):
-            k.stop_switch.unlink(missing_ok=True)  # a stop no one took up before does not apply to this one
         # Supervisors still running that the last dispatcher left when it exited by accident: adopt them; they keep
         # their slots, which are refilled when they finish (#39).
         k.runs.recover()
@@ -539,7 +557,7 @@ class Pool:
         taken = desks.on(desk, doing)
         seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if self.team.assigned else None
         try:
-            item = order_queue.take_next(desk, taken, seated)
+            item = order_queue.take_next(desk, taken, lambda p: (seated is None or seated(p)) and self.queues.takes(p))
         except limits.ConfigError as e:
             # Still no GitHub after a few retries (#39): work in progress finishes as usual; try again a little later.
             # A resident dispatcher keeps trying and tells the decision maker once only after two failures in a row (a
@@ -613,7 +631,8 @@ class InUse:
     starts read that one, and the real one again as soon as it is fixed (k.config.file decides at each read)."""
 
     def __init__(self, k, cfg) -> None:
-        self.k, self.bad = k, ""  # bad: what is wrong with the real one now
+        self.k, self.bad = k, ""  # bad: what is wrong with the real one now, or why no Run may start with it (outside)
+        self.outside = False  # limits.NoRunMayStart: it can go away while the file stays as it is, so each round looks again
         self.cfg, self.team = cfg, agents.from_config(cfg.agent)
         k.config.drop_last_good()  # left by the last dispatcher when it exited by accident
         k.config.note_read()
@@ -646,21 +665,23 @@ class InUse:
 
     def refresh(self, dm) -> None:
         stamp = _stamp(self.k.config.real)
-        if stamp == self.stamp:
+        if stamp == self.stamp and not self.outside:
             return
         k = self.k
         try:
             _, text, cfg, team = self._read()
         except Exception as e:  # noqa: BLE001 -- whatever the config is changed to, it must not bring dispatch down
-            self.stamp, was, self.bad = stamp, self.bad, str(e) or type(e).__name__
+            self.outside = isinstance(e, limits.NoRunMayStart)
+            self.stamp, was, self.bad = stamp, self.bad, (limits.refusal_reason(e) if self.outside else str(e)) or type(e).__name__
             if self.bad == was:  # the same reason: until it recovers, one record and one alert only (#802)
                 return
             k.record.event("config_reload_failed", None, reason=self.bad[:300])
-            self._note(k.config.note_unread, self.bad)
-            kernel_flow.alert(k, dm, f"{k.config.UNREAD}: the dispatcher goes on with the config from before the change, "
-                                     f"and reads it in by itself once it is fixed. Reason: {self.bad}")
+            head, then = (k.config.NO_RUN, "it starts them again by itself once this is put right") if self.outside else (
+                k.config.UNREAD, "the dispatcher goes on with the config from before the change, and reads it in by itself once it is fixed")
+            self._note(k.config.note_unread, head, self.bad)
+            kernel_flow.alert(k, dm, f"{head}: {then}. Reason: {self.bad}")
         else:
-            self.stamp, self.bad, self.cfg, self.team = stamp, "", cfg, team
+            self.stamp, self.bad, self.outside, self.cfg, self.team = stamp, "", False, cfg, team
             self._keep(text)
             self._note(k.config.note_read)
             k.record.event("config_reloaded", None, parallel=cfg.parallel_attempts)

@@ -59,8 +59,8 @@ The first version traded this exposure for a simpler Kernel.
 The owner decided on 2026-12-15 that a home whose seats do not include Claude Code reads no keychain at all: its
 instances get neither the keychain nor the `gh` login, and its project Runs need no Claude login.
 While agents can read the keychain, no project Run starts, and no Run starts while GitHub reports SIA's queue
-repository public or `github.public` is set. When GitHub does not answer and nothing declares it public, Runs
-go ahead.
+repository public, `github.public` is set, or `public` at a project names its repository. When GitHub does not answer
+and nothing declares it public, Runs go ahead.
 Enforced by `launcher.reads_keychain`, `config.reads_keychain`, `supply.needs_keychain`, `desks.keychain_exposed`,
 `project_flow.keychain_problem`, `tests/test_claude_login.py`, `tests/test_trusted_authors.py`,
 `tests/test_projects.py` and `tests/test_mcode.py`.
@@ -187,11 +187,20 @@ Enforced by `kernel/picking.py`, `kernel/order_drafts.py` and `tests/test_pickin
 
 A project is registered in `projects.<name>` (`repo`, `branch`, `check`) by `sia project add` or
 `sia project onboard`. The Kernel runs only that check command, then pushes `sia/<Run>` and merges into the
-target branch. Project repositories must be private.
+target branch. A project repository is private, or the person has said for it that everyone may read what SIA
+writes there: `"public": "<owner>/<repo>"` in `projects.<name>`, set by `sia project public <name> yes` or by
+`sia project onboard`, which asks or takes `--public`. The word names the repository it was said for and counts for no
+other, also not when somebody changes `repo` by hand, and no agent, Line, Order or label can set it. Without it SIA
+writes nothing in a public repository, approves no Order for it and starts none. A word that is taken back in the
+Kernel config counts no more at once, also while another setting there is wrong and SIA goes by the config from
+before. While that file cannot be read, or its list of projects is wrong, nobody can tell whether the word still stands:
+SIA writes nothing in a public repository and tries again. `github.public` counts in the same way.
+What SIA writes shows the owner's reasons and the text of Orders, so to publish it is the owner's decision.
 One Run loop should deliver to any repository, not only to SIA.
 The check command comes from the Kernel config, never from the repository; changes to `.github/`, links that
 leave the tree and submodules are refused.
-Enforced by `kernel/projects.py`, `kernel/project_tree.py`, `kernel/project_flow.py` and `tests/test_projects.py`.
+Enforced by `desks.may_write`, `config.Config.still`, `kernel/projects.py`, `kernel/project_tree.py`,
+`kernel/project_flow.py` and `tests/test_projects.py`.
 
 ## ADR-0026, ADR-0032. The keeper
 
@@ -251,17 +260,21 @@ Enforced by `kernel/launcher.py` (`bwrap_argv`), `kernel/line_packages.py`, `tes
 
 ## ADR-0031. The service manager keeps `sia serve` running
 
-`sia service install` has launchd or systemd start `sia serve` and restart it after a crash or a reboot.
-`sia service uninstall` and `sia service status` undo and show it.
+`sia service start` has launchd or systemd run `sia serve` in the background, and start it again after a crash, and when
+the person logs in after a reboot. `sia service install` also writes the job anew. `sia service uninstall` and
+`sia service status` undo and show it.
 No person should have to restart the dispatcher.
-A stop mark from `sia stop` or the guard keeps the service down until a person starts it.
+A stop mark from `sia stop` or the guard keeps the service down until a person starts it. `sia service start` lifts what
+`sia stop` left, the guard's mark too, and says whether the dispatcher came up. The guard's emergency stop waits for a
+person's `guard resume`.
 Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself
 
-While `sia serve` runs, a Run stopped by a crash, by the service manager, by GitHub not answering, or by an agent
-program's model service not being there resumes by itself, at most `self_resume.max_per_run` (3) times, with growing
-waits.
+While `sia serve` runs, a Run stopped by a crash, by the service manager, by GitHub not answering, by a Kernel config
+that does not show whether everyone may read a project (ADR-0025), or by an agent program's model service not being there
+resumes by itself, at most `self_resume.max_per_run` (3) times, with growing waits. For GitHub and for that config the
+Kernel looks first, and uses no try while the answer is missing.
 The model service was not there (`agents.Unavailable`) when a call failed and upstream answered the program's last
 request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last try to
 reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use, a 4xx)
@@ -305,7 +318,8 @@ Enforced by `kernel/agents.py` (`refusal_until`) and `tests/test_gateway_quota.p
 
 On GitHub only the repository's owner and the logins in `github.trusted_authors` count. The Kernel drops every
 other author's issues, comments and pull requests in `kernel/github_channel.py`. SIA's own queue may be public
-only with `"github": {"public": true}`; a project's queue stays private.
+only with `"github": {"public": true}`, and a project's queue only with the word of ADR-0025. That word lets SIA
+write there. It lets no other author in.
 On a public repository anyone can write text in front of SIA.
 No GitHub call goes around the channel.
 Enforced by `tests/test_trusted_authors.py` and `tests/test_boundaries.py`.
@@ -516,8 +530,11 @@ Code there can do all that the person can, so who chooses it matters:
   through that file. On Linux it is in the browser's command line, which agents cannot see there, but other accounts
   of the computer can.
 - An agent on macOS may also listen on a port. A page that it leaves on an address stays in the browser as a service
-  worker, and would get the next link opened there. So every start takes a random free port. `--port` keeps one, and
-  says what that costs. A cookie would not do for the key: a browser sends it to every port of the machine.
+  worker, and would get the next link opened there. So the sandbox keeps ten ports from every agent (`PAGE_PORTS` in
+  `kernel/launcher.py`). A page takes its home's own one of them, the next one when that is taken, and a random free port
+  only when all ten are. Its address is then the same at each start, so a tab that is still open works again once the new
+  link is opened. `--port` names another port, and says what that costs. On Linux an agent has a network of its own. A
+  cookie would not do for the key: a browser sends it to every port of the machine.
 - A home's page holds a lock on a file in that folder, which has its link, for as long as it lives. A second `sia open`
   goes by that, never by who answers on a port. A page somebody started by hand has no such lock, so another starts
   beside it, on another port.
@@ -525,14 +542,47 @@ Code there can do all that the person can, so who chooses it matters:
   as the demo's, `sia open` has it kept beside that home, so removing the demo removes that too. The copy of the page
   and the small lock file stay in `~/.sia-open`.
 
+`sia open --app` puts SIA among the person's apps, and a click on it runs `sia open --clicked`:
+
+- A page can outlive the command that started it. After a click no terminal is there for it to live in, so the page is a
+  process of its own, and it ends by itself after a day in which no request with the key has come. Time that the computer
+  sleeps does not count. An open tab sends one at least once a minute, but a tab that the browser put to sleep sends none.
+  Browsers do that to a tab that nobody looks at, so a short time would end pages that people come back to. Until it ends,
+  such a page costs about 25 MB of memory, measured on macOS after ten minutes without a tab. Who comes back later than
+  that sees the browser's own error, that it cannot connect, and clicks SIA again. A page that a terminal shows ends with
+  its command, as before.
+- The app is text that stays when SIA changes, so it holds only what a click lacks: the installed `bin/sia`, the home, the
+  `PATH` and the proxy of the terminal that made it. No link, no key, and no proxy that has a password in it. A Python is
+  named by name alone, because the path of one version is gone after its next update. Which commit runs, and whether its
+  files are whole, is decided at each click, as for every start.
+- A folder of that `PATH` that lies in the project where the person stands stays out of the app. An agent can change what
+  such a folder holds later, and that would run at a click, as the person.
+- A click runs in the folder `/`, and there a version manager may choose another Node.js or Python than in a project. So
+  `sia open --app` first runs what the app will run, as it will run it, and writes no app when that fails.
+- A click ends with the page or with one sentence. Whoever clicked can end nothing by hand, so the click does it. It ends
+  what holds the lock of its home's page when that is not usable after the time its step takes: 5 seconds for a page that is
+  up, 10 for one that starts, 3 minutes for a command that may be downloading. The page's chat is on disk and stays.
+  A reply that SIA is writing at that moment breaks off and is lost, and the page tells the person to send the message
+  again. A click goes only by the process in the locked file. What holds up the download for another home it leaves alone,
+  and says so.
+- What an app needs to say is said in a dialog, by the app itself and not by SIA. SIA's own sentence stands alone there. Its
+  exit code, 4, says that there is one. With any other code SIA did not start, because its Python is gone for example, and
+  then the app says how to make it again. An app stays when SIA changes, so that number has to stay too.
+- What the locked file says stays as it is. An older `sia open` reads it too, on a home whose Kernel went back for
+  example, and knows no word more. So a start by a click writes its process and its commit in a file beside it. That
+  counts only for the process that holds the lock. A click ends such a page at once when SIA names another commit since. A
+  page that a terminal shows it leaves alone for as long as that answers.
+- What such a page prints, its link too, goes to a file in `~/.sia-open` that only the person can read, new at each start.
+
 `--console <folder>` runs a copy the person names, unchecked: their own program, their own choice, for that one time.
 What the pin does not hold: a mistake in the pinned commit, a Node.js or git on the person's `PATH` that is not what it
 says, or another program of theirs that changes a file between the check and the start.
-What the key does not hold: whoever is given the link, and an agent's page left open in the browser that prepares many
-addresses ahead and has the luck that the next start takes one of them.
-Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_show`), the console's own tests of its key,
-`kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_isolation.py`,
-`tests/test_kernel_scope_all.py` and `tests/test_release.py`.
+What the key does not hold: whoever is given the link. And on an address that is not one of the ten, an agent of a Run can
+listen once the page has ended: a tab that is still open there and loads again shows that agent's page.
+Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_make_way`, `_show`, `_clicked`),
+`kernel/desktop.py` (`App`), `kernel/launcher.py` (`PAGE_PORTS`, `network_rules`), the console's own tests of its key and of
+how it ends, `kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_desktop.py`,
+`tests/test_isolation.py`, `tests/test_kernel_scope_all.py` and `tests/test_release.py`.
 
 ## ADR-0045. A new home starts from a version SIA made
 
@@ -549,3 +599,51 @@ version, let text about one owner into it, or let the seed reach a home that has
 the list (`WAY_BACK`).
 Enforced by `bin/seed`, `tests/clean_home.py`, `tests/test_seed_project.py`, `tests/test_seed_tool.py` and
 `tests/test_fresh_home.py`.
+
+## ADR-0046. What waits for the owner says what SIA would answer
+
+SIA says of each thing that waits for the owner's yes or no what it would answer, `yes` or `no`, and why, in words for
+somebody who writes no code. That is each approval in the inbox without a usable opinion of the triage agent, and each
+Order that failed or has no yes. The owner decides.
+Before this, nine things waited in one home for up to four days. Their texts named functions, files and condition numbers,
+and the keeper said why a thing was the owner's, never what it would say.
+The keeper does it in its round, because it has the records, the limits and the way to a model already. It is a request of
+its own, after the one about chores and Orders, with rules of its own (`kernel/advice_policy.md`), so that a text which the
+model cannot handle takes no verdict from an Order that has nothing to do with it.
+The request has the list of the Orders that are open or finished, because a title is enough to see that a matter is done.
+An advice stands until its text changes or it is old. It is old when more than six hours passed and SIA finished an Order
+since, because that can have done what the advice says is missing. Then all that are from before that Order are asked for again,
+in one request as far as they fit, so the model sees two that contradict each other side by side. An old one stays until the new
+one is there. When SIA last finished an Order it reads in its own record, without GitHub. So a home where nothing is finished
+asks nothing again, and a busy one about once in six hours while up to ten things wait.
+When an answer comes that does not serve, the thing is asked about three times at most: with up to nine others, then with two,
+then by itself. After that it has no advice, or keeps its old one, until its text changes.
+A request that gets no answer at all does not say whose fault that is: the time ran out, the model service was away or
+turned it down, or the program ended with an error. How it ended decides that, not the words of the error. So it is no try.
+But what was in it goes behind the rest and into smaller requests, so one thing that the model cannot handle keeps the
+advice from no other. All that were in such a request rest, for one interval, and twice as long after each further one in a
+row, a day at most. So with an interval of half an hour a day without the service costs six requests, however much waits,
+and one more for each thing that is new. The next answer ends all that. An answer to the request about chores and Orders
+shows that the service is back, so it ends the rest. How often each thing was in a request without an answer still counts,
+because the model may not be able to handle one of them. A plan limit, a token cap, a login or a stop counts nothing. When
+the request about chores and Orders gets no answer at all, the advice is asked for all the same.
+Advice changes nothing: no setting, no mode and nothing in `keeper.allow` makes an answer of it. It is kept with the title and
+a digest of the text it is about, so it does not show beside a text that SIA knows to be another one. But `sia inbox` does
+not ask GitHub. When somebody edits an Order there, the old advice goes only at the keeper's next look: after up to
+`interval_minutes`, or longer while the owner has paused new work or the keeper's model cannot be asked. The next advice is
+about the text on GitHub, while the inbox still shows an Order that failed or was handed up as it was then. So the advice
+names its title where that is another one, and `alone` says that the text is.
+A yes to an Order looks at its text on GitHub. When that is another one than the latest advice is about, SIA says no once,
+and the advice goes. An owner who read an older advice is not told, because SIA does not know what they read. A page that
+shows advice compares what it showed itself.
+The Kernel says which thing the owner should answer by itself, not together with others in one click (`alone`): a change
+to the Kernel, a word of the screen that the keeper did not show to be a mention, what the keeper or the Kernel left to the
+owner before, a text that was cut, an Order with another text on GitHub than its last Run had or the keeper handed up, and
+what `person_only` keeps for a person. The keeper can add to this. It can take away only a word of the screen, by the rule it
+has for a verdict (ADR-0040).
+The text of an Order that only a person may approve goes to the keeper in `waiting.md`, and in no other file of a round. Keys
+are taken out first.
+A home without a keeper asks no model. There is no setting to turn the advice off: a Kernel from before it takes a `keeper`
+key that it does not know for a broken config, and the whole keeper would be off for whoever goes back to that Kernel.
+Enforced by `kernel/advice.py`, `kernel/keeper.py` (`round_main`, `Watch`), `kernel/order_ops.py` (`approve`),
+`kernel/inbox.py` (`text`, `records`) and `tests/test_advice.py`.

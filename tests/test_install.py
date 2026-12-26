@@ -737,11 +737,13 @@ class HomesAfterAnUpdate(Case):
     def test_a_home_whose_kernel_is_too_old_for_a_command_is_told_how_to_update(self):
         self.install(self.old_archive)
         self.sia("serve", "--until-idle")
-        (own,) = (self.home / "sia-home" / "kernel" / "kernels").glob("*/kernel/console.py")
-        own.unlink()
-        r = subprocess.run([str(self.command), "--home", str(self.home / "sia-home"), "open"], env=self.env,
-                           capture_output=True, text=True, timeout=120)
-        self.assertIn("`sia switch-kernel`", r.stdout, r.stderr)
+        for came_with, words in (("desktop.py", ("open", "--app")), ("console.py", ("open",))):
+            (own,) = (self.home / "sia-home" / "kernel" / "kernels").glob(f"*/kernel/{came_with}")
+            own.unlink()
+            r = subprocess.run([str(self.command), "--home", str(self.home / "sia-home"), *words], env=self.env,
+                               capture_output=True, text=True, timeout=120)
+            self.assertIn(f"is older than `sia {' '.join(words)}`", r.stdout, r.stderr)
+            self.assertIn("`sia switch-kernel`", r.stdout)
 
     def test_it_goes_on_when_sia_is_removed(self):
         self.install(self.old_archive)

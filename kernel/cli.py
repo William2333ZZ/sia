@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, publish, tidy, version_flow
-from kernel import changes, console, demo, doctor, model_login, runs, service, sia_switch, start, status, supply
+from kernel import changes, console, demo, desktop, doctor, model_login, runs, service, sia_switch, start, status, supply
 from kernel.supervisor import Kernel
 
 
@@ -79,7 +79,7 @@ GUIDE = {
     "See and answer": (("status", "inbox", "changes <N>", "lines"),
                        ("answer <item> \"<answer>\"", "accept <item>", "reject <item> \"<why>\"", "overrule <N>", "triage",
                         "triage-note", "keeper")),
-    "Keep it running": (("serve", "service install", "pause", "rollback <version>", "doctor"),
+    "Keep it running": (("serve", "service start", "pause", "rollback <version>", "doctor"),
                         ("unpause", "stop", "resume", "abandon", "tidy", "publish", "versions")),
     "Change SIA's Kernel": ((), ("switch-kernel", "switch-sia", "kernel-pending", "approve-kernel", "reject-kernel",
                                  "reopen-kernel-line")),
@@ -124,7 +124,7 @@ def _guide(what: dict[str, str], every: bool) -> str:
 
 
 def _named(form: str) -> str:
-    """The command in a form of GUIDE: `order drop` in `order drop <N>`, `service` in `service install`."""
+    """The command in a form of GUIDE: `order drop` in `order drop <N>`, `service` in `service start`."""
     words = form.split(" ")
     return " ".join(words[:2]) if words[0] == "order" else words[0]
 
@@ -182,23 +182,25 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
         "why", nargs="?", default="", help="why, for `sia status` to show")
     command("unpause", "Start new work again after a pause",
             "The pause is yours, or SIA's own after repeated failures. Read the reason first: `sia status` shows it")
-    command("service", "Let the system keep `sia serve` running", "install has launchd on macOS or systemd on Linux start it after "
-            "a login and after a crash, but not after `sia stop`. uninstall ends that, and status shows how it is (ADR-0031)").add_argument(
-        "action", choices=("install", "uninstall", "status"))
+    command("service", "Let the system keep `sia serve` running", "start has launchd on macOS or systemd on Linux run it in the "
+            "background, also after a login and after a crash, until `sia stop`. install does the same and writes the job anew, with "
+            "the PATH and proxy of this terminal. uninstall ends that, and status shows how it is (ADR-0031)").add_argument(
+        "action", choices=("start", "install", "uninstall", "status"))
     command("triage", "How often SIA's first opinion was yours too", "It lists where the two differ")
     sp = command("project", "Connect a project, or change how SIA works on it",
                  "onboard <owner/repo or directory> connects one in one step: it checks the repository, registers it, sets its queue "
                  "and seats, installs its Line, makes the labels, and says how to open the first Order. Running it again changes "
                  "nothing. Each of the others does one thing: add registers a project, and list shows them. queue <name> own puts its "
-                 "Orders in its own repository (ADR-0027). goal <name> \"<goal>\" says what it should become, and SIA goes by that when "
-                 "it judges the Orders. line <name> <Line> sends its Orders through that installed Line, and through the home's when "
-                 "no Line is named. folder <name> <directory> says which one is your own checkout, so that SIA's page lists your git "
+                 "Orders in its own repository (ADR-0027). public <name> yes says that everyone may read what SIA writes in its "
+                 "repository, and no takes that back: without it SIA writes only in a private one. goal <name> \"<goal>\" says what "
+                 "it should become, and SIA goes by that when it judges the Orders. line <name> <Line> sends its Orders through that "
+                 "installed Line, and through the home's when no Line is named. folder <name> <directory> says which one is your own checkout, so that SIA's page lists your git "
                  "worktrees, and no directory forgets it")
-    sp.add_argument("action", choices=("add", "list", "queue", "goal", "line", "folder", "onboard"))
+    sp.add_argument("action", choices=("add", "list", "queue", "public", "goal", "line", "folder", "onboard"))
     sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
                                             "for onboard, owner/repo, or a directory for a local queue")
     sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name; "
-                                            "for folder, your own checkout")
+                                            "for folder, your own checkout; for public, yes or no")
     sp.add_argument("--check", default="", help="the check command, for example \"npm test\" (the Kernel runs only this; it reads none from the repo)")
     sp.add_argument("--branch", default=None, help="the branch to deliver to (default main)")
     sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard: the project name (default from the repo name; "
@@ -209,6 +211,8 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     sp.add_argument("--line", help="onboard: the Line its Orders go through: an installed Line's name, "
                                     "or a Line package directory (installed if it is not yet)")
     sp.add_argument("--folder", help="onboard: your own checkout of the owner/repo, so that SIA's page lists your git worktrees")
+    sp.add_argument("--public", action="store_true", help="onboard: everyone may read what SIA writes in this public repository; "
+                                                          "without it onboard asks, or refuses where it cannot ask")
     sp.add_argument("--dry-run", action="store_true", help="onboard: only say what it would do; change nothing")
     ln = command("line", "Install a Line, list them, or undo an install",
                  "install <directory> takes the directory with line/ inside. back <name> goes back to the package before (ADR-0030)")
@@ -284,11 +288,18 @@ def main(argv: list[str]) -> int:
     try:
         code = _main(argv)
     except decision.Damaged as e:  # it stops whatever was asked, `serve` too
-        print(e, flush=True)
+        _say(str(e))
         code = runs.EXIT_REFUSED
     if line := _elsewhere(argv):
-        print(f"\n{line}", flush=True)
+        _say(f"\n{line}")
     return code
+
+
+def _say(text: str) -> None:
+    try:
+        print(text, flush=True)
+    except BrokenPipeError:  # nobody reads on, as in `sia status | head`: what is left to say goes nowhere
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
 def _elsewhere(argv: list[str]) -> str:
@@ -342,7 +353,12 @@ def _main(argv: list[str]) -> int:
     if args.cmd == "start":
         return start.run(args.home, args.project, args.agent)
     if args.cmd == "open":
-        return console.run(Path(os.path.realpath(args.folder or args.home)), args.port, args.console, not args.no_browser)
+        at = Path(os.path.realpath(args.folder or args.home))
+        if args.clicked:
+            return desktop.tried(at) if args.app else console.click(at, desktop.notify)
+        if args.app:
+            return desktop.put(at)
+        return console.run(at, args.port, args.console, not args.no_browser, desktop.hint(at))
     kernels.ARGV[:] = argv  # on a Kernel switch the dispatcher restarts from the new Kernel with the same command line (#88)
     kernel = Kernel(args.home)
     if args.cmd in ("serve", "run", "resume") and kernels.keep_installed(kernel):
@@ -353,7 +369,7 @@ def _main(argv: list[str]) -> int:
     elif args.cmd == "run":
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":
-        code, report = kernel.serve(until_idle=args.until_idle)
+        code, report = kernel.serve(until_idle=args.until_idle, held_back=lambda: service.held_back(argv))
     elif args.cmd == "tidy":
         code, report = tidy.command(kernel, args.days, args.yes)
     elif args.cmd == "approve":
@@ -380,10 +396,13 @@ def _main(argv: list[str]) -> int:
     elif args.cmd == "project" and args.action == "onboard":
         code, report = kernel.onboard(args.name, name=args.as_name, check=args.check, branch=args.branch,
                                       queue=args.queue, seats=args.seats, line=args.line, folder=args.folder,
-                                      dry_run=args.dry_run)
+                                      public=args.public, dry_run=args.dry_run)
     elif args.cmd == "project" and args.folder is not None:
         code, report = 2, ("Not changed: --folder goes with `sia project onboard`. For a project that is connected already, write "
                            "`sia project folder <name> <your folder>`.")
+    elif args.cmd == "project" and args.public:
+        code, report = 2, ("Not changed: --public goes with `sia project onboard`. For a project that is connected already, write "
+                           "`sia project public <name> yes`.")
     elif args.cmd == "project":
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
     elif args.cmd == "line":
@@ -432,5 +451,5 @@ def _main(argv: list[str]) -> int:
         if marked and code != 0:
             note += "\n" + failed
         report = report + ("\n" + note if note else "")
-    print(report, flush=True)
+    _say(report)
     return code

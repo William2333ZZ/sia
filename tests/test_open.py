@@ -26,7 +26,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import doctor, runs
+from kernel import doctor, launcher, runs
 from tests import at_terminal
 
 REPO = Path(__file__).resolve().parent.parent
@@ -39,7 +39,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 try:
-    s = http.server.HTTPServer(("127.0.0.1", int(said["--port"])), Answer)
+    s = http.server.HTTPServer(("127.0.0.1", int(said.get("--port", 0))), Answer)
 except OSError:
     sys.exit(f"Not started: Port {said['--port']} is already in use. Leave out --port, and the page gets a free one.")
 for name in (signal.SIGINT, signal.SIGTERM):
@@ -47,7 +47,7 @@ for name in (signal.SIGINT, signal.SIGTERM):
 signal.alarm(900)
 with open(os.environ["STARTED"], "a") as f:
     python = subprocess.run(["python3", "-c", "import sys; print(sys.version)"], capture_output=True, text=True).stdout.strip()
-    print(json.dumps({**said, "program": sys.argv[1], "proxy": os.environ.get("HTTPS_PROXY"), "python": python}), file=f)
+    print(json.dumps({**said, "pid": os.getpid(), "program": sys.argv[1], "proxy": os.environ.get("HTTPS_PROXY"), "python": python}), file=f)
 time.sleep(float(os.environ.get("PAGE_STARTS_IN", 0)))
 print(f"SIA console: http://127.0.0.1:{s.server_port}/#key={secrets.token_urlsafe(32)}\\nCtrl+C stops the console.", flush=True)
 s.serve_forever()
@@ -80,6 +80,7 @@ class Case(unittest.TestCase):
         self.person = tmp / "some on\u00e9"
         self.home, self.bin, self.kept = self.person / "sia-home", self.person / "bin", self.person / ".sia-open"
         self.started, self.browsed = self.person / "started", self.person / "browsed"
+        self.stands = self.person  # where the person types their commands
         self.bin.mkdir(parents=True)
         self.program("node", NODE)
         self.program("browser", BROWSER)
@@ -101,6 +102,15 @@ class Case(unittest.TestCase):
         (self.bin / name).write_text(text)
         (self.bin / name).chmod(0o755)
 
+    def path_without_node(self) -> str:
+        """Their PATH, without the Node.js that this computer may have."""
+        links = self.person / "links"  # these may lie beside it
+        links.mkdir()
+        for name, at in (("git", shutil.which("git")), ("python3", sys.executable)):
+            (links / name).symlink_to(at)
+        return os.pathsep.join([str(self.bin), str(links), *(
+            d for d in os.environ["PATH"].split(os.pathsep) if not (Path(d) / "node").exists())])
+
     def git(self, *args: str) -> str:
         return subprocess.run(["git", "-C", str(self.github), "-c", "user.name=t", "-c", "user.email=t@t", "-c",
                                "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
@@ -112,11 +122,15 @@ signal.signal(signal.SIGINT, signal.default_int_handler)  # as in a terminal, al
 from kernel import cli, console
 console.URL, console.COMMIT = {self.page_at!r}, {self.commit!r}
 console.DOWNLOAD_SECONDS = float(os.environ.get("GIT_MAY_TAKE", 60))
+# When BROWSER fails, webbrowser goes on to the real one of whoever runs these tests
+console.BROWSES = "import os, webbrowser; webbrowser.open = webbrowser.get(os.environ['BROWSER']).open; " + console.BROWSES
+for name in ("ANSWER_SECONDS", "START_SECONDS", "GET_SECONDS", "END_SECONDS", "BROWSER_SECONDS", "A_MOMENT"):
+    setattr(console, name, float(os.environ.get(name, getattr(console, name))))
 sys.exit(cli.main(sys.argv[1:]))""", *argv]
 
     def sia(self, *argv: str, answers=(("Ctrl+C stops the console", "\x03"),), **env: str) -> tuple[int, str]:
         """The command at a terminal, with Ctrl-C once the page is up."""
-        code, out = at_terminal.run(self.argv(*argv), list(answers), {**self.env, **env}, self.person)
+        code, out = at_terminal.run(self.argv(*argv), list(answers), {**self.env, **env}, self.stands)
         self.assertNotIn("Traceback", out)
         return code, out
 
@@ -180,7 +194,10 @@ class Opens(Case):
         self.assertEqual(self.opened(), [link])
         self.assertIn("SIA goes on", out)
         (page,) = self.pages()
-        self.assertEqual((page["--home"], page["--sia"], page["--port"]), (str(self.home), str(REPO / "bin" / "sia"), "0"))
+        self.assertEqual((page["--home"], page["--sia"]), (str(self.home), str(REPO / "bin" / "sia")))
+        first, last = map(int, page["--ports"].split("-"))
+        self.assertEqual(range(first, last + 1), launcher.PAGE_PORTS, "an agent can listen on an address of the page")
+        self.assertNotIn("--port", page)
         self.assertNotIn("--state", page, "the home's chat is where the page always keeps it")
         self.assertFalse(self.answers(link), "the page outlived its command")
 
@@ -353,6 +370,7 @@ exec "{shutil.which("git")}" "$@"
         shutil.rmtree(self.github)
         code, out = self.sia("open", "--console", str(own))
         self.assertEqual((code, self.pages()[0]["program"]), (runs.EXIT_OK, str(own / "server" / "main.js")), out)
+        self.assertNotIn("--ports", self.pages()[0], "an older copy does not know that word")
         code, out = self.sia("open", "--console", str(self.person))
         self.assertEqual((code, len(self.pages())), (runs.EXIT_REFUSED, 1), out)
         self.assertIn("has no server/main.js", out)
@@ -458,11 +476,7 @@ class WhatIsMissing(Case):
         self.program("node", "no program\n" * 3)
         self.refused(fix=r"names no version.*install Node\.js 22 or newer")
         (self.bin / "node").unlink()
-        path = os.pathsep.join(d for d in self.env["PATH"].split(os.pathsep) if not (Path(d) / "node").exists())
-        links = self.person / "links"  # git may lie beside a real node
-        links.mkdir()
-        (links / "git").symlink_to(shutil.which("git"))
-        self.refused(fix=r"does not have: install Node\.js 22 or newer from https://nodejs\.org", PATH=f"{path}:{links}")
+        self.refused(fix=r"does not have: install Node\.js 22 or newer from https://nodejs\.org", PATH=self.path_without_node())
         self.assertFalse((self.kept / self.commit).exists(), "it downloaded a page that cannot run")
 
     def test_no_network(self):

@@ -511,6 +511,9 @@ class Decide(unittest.TestCase):
             (run(stop_kind="github", project={"name": "front"}, item={"number": 3}),
              {"github": {"sia": True}}, ("check", "github")),  # a project waits for its own repository
             (run(stop_kind="github", project={"name": "front"}), {"github": {"project:front": True}}, ("now", "github")),
+            (run(stop_kind="word", project={"name": "front"}), {}, ("check", "word")),
+            (run(stop_kind="word", project={"name": "front"}), {"github": {"project:front": False}}, ("later", "word")),
+            (run(stop_kind="word", project={"name": "front"}), {"github": {"project:front": True}}, ("now", "word")),
             (run(stop_kind="crash", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})},
              ("later", "crash")),  # a dispatch gate holds its program (ADR-0021)
             (run(stop_kind="model", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})}, ("later", "model")),

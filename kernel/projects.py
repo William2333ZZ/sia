@@ -33,9 +33,10 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from dataclasses import replace
 from pathlib import Path
 
-from kernel import config, desks, line_packages, project_queues, project_tree, runs
+from kernel import config, desks, line_packages, login_check, project_queues, project_tree, runs
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -96,18 +97,56 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
             return {}, f"Project {name}'s queue may be only \"own\" or \"sia\""
         if not isinstance(p.get("goal", ""), str) or len(p.get("goal", "")) > MAX_GOAL:
             return {}, f"Project {name}'s goal must be a text of at most {MAX_GOAL} characters"
+        if "public" in p and not (isinstance(p["public"], str) and REPO_RE.fullmatch(p["public"])):
+            return {}, (f"Project {name}'s public must name the repository in which everyone may read what SIA writes, as "
+                        f"\"public\": \"{p['repo']}\"; leave it out when nobody else may")
         if p.get("line") is not None and not (isinstance(p["line"], str) and line_packages.NAME_RE.fullmatch(p["line"])):
             return {}, f"Project {name}'s line must be a Line's name (lowercase letters, digits and hyphens)"
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
         if same:
             return {}, f"Projects {name} and {same.name} are the same branch of the same repo ({branch} of {p['repo']}); only one name may be registered"
         out[name] = project_tree.Project(name, p["repo"], branch, tuple(p["check"]), p.get("queue") == "own",
-                            p.get("goal", "").strip(), p.get("line"))
+                            p.get("goal", "").strip(), p.get("line"), everyone_reads(p, p["repo"]))
     return out, ""
 
 
 def registered(k) -> dict[str, project_tree.Project]:
-    return registry(k.config.raw())[0]
+    """The registered projects. Whether everyone may read what SIA writes in one (public) is settled here for every caller (word)."""
+    return {name: replace(p, public=word(k, name, p.repo)) if p.public else p for name, p in registry(k.config.raw())[0].items()}
+
+
+def word(k, name: str, repo: str) -> bool | None:
+    """Whether the person said that everyone may read what SIA writes in this repository of this project: by the real file
+    (config.Config.still) and by the config in force. None while nobody can tell: that file cannot be read, or its list of projects
+    is wrong (wrong_list). An entry of the project without the word is a no all the same."""
+    def said(raw: dict) -> bool | None:
+        entry = _entry(raw, name)
+        return None if registry(raw)[1] and (entry is None or "public" in entry) else everyone_reads(entry, repo)
+    return k.config.still(said) and said(k.config.raw())
+
+
+def wrong_list(k) -> str:
+    """What is wrong with the list of projects in the real file; "" when nothing is, or that file cannot be read."""
+    wrong = k.config.still(lambda raw: registry(raw)[1])
+    return written_wrong(wrong) if wrong else ""
+
+
+def written_wrong(why: str) -> str:
+    """How a refusal says that the list of projects cannot be used. why: the second of what registry gives."""
+    return f"projects in the Kernel config is written wrong ({why})"
+
+
+def _entry(raw: dict, name: str) -> dict | None:
+    """What a config, right or wrong in its other parts, has at this project."""
+    entries = raw.get("projects")
+    entry = entries.get(name) if isinstance(entries, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def everyone_reads(entry, repo: str) -> bool:
+    """Whether a registration (the config's own form of it) is of this repository and holds the person's word for it: its "public"
+    names the repository too, so the word goes to no other one that takes this one's place there."""
+    return isinstance(entry, dict) and all(str(entry.get(key)).lower() == repo.lower() for key in ("repo", "public"))
 
 
 def label_of(labels) -> str | None:
@@ -132,7 +171,7 @@ def not_dispatchable(k, item: dict) -> str:
         return ""
     reg, problem = registry(k.config.raw())
     if problem:
-        return f"projects in the Kernel config is written wrong ({problem}), so no project Order is dispatched"
+        return f"{written_wrong(problem)}, so no project Order is dispatched"
     if name not in reg:
         return f"The project it points to, {brief(name, 40)}, is not registered (register it with `sia project add`)"
     return line_problem(k, name)
@@ -201,7 +240,7 @@ def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool
         with k.config.rewrite() as raw:
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
             before = projects.get(name) if isinstance(projects.get(name), dict) else {}
-            stay = ("queue", "goal", "line", *(["folder"] if before.get("repo") == repo else []))
+            stay = ("queue", "goal", "line", *(["folder", "public"] if str(before.get("repo")).lower() == repo.lower() else []))
             projects[name] = {"repo": repo, "branch": branch, "check": argv, **{key: before[key] for key in stay if key in before}}
             _, problem = registry({"projects": projects})
             if problem:
@@ -254,6 +293,44 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     return True, (f"{name}'s Orders are now filed in {p.repo}. Approve with `sia approve {name}#<number>`." if queue == "own" else
                   f"{name}'s Orders are now filed in SIA's repo, with the label {LABEL_PREFIX}{name}. "
                   f"Orders in {p.repo} are no longer dispatched; their approval records stay.")
+
+
+# What everyone can read of SIA's work in a public repository, for the person who is about to allow it: a consent, so all of it.
+WHAT_IT_WRITES = ("its commits and pull requests, with the Order's title, what changed and why, your check command, the programs that "
+                  "did the work and the name of the repository with your Orders; on issues there, the Orders that SIA writes or "
+                  "changes, its questions, your answers and its reasons")
+NOBODY_READS = "this SIA has no GitHub, so nobody else reads what it writes in a project"
+
+
+def set_public(k, name: str, public: bool) -> tuple[bool, str]:
+    """The decision maker's `sia project public <name> yes|no`: whether everyone may read what SIA writes in this project's
+    repository (desks.may_write). A no is taken whatever else is wrong in the config, as long as this project's entry is there."""
+    try:
+        with k.config.rewrite() as raw:
+            entry = _entry(raw, name)
+            if public or entry is None:
+                _registered_in(raw, name)
+            if public and (raw.get("github") or {}).get("kind") == "local":
+                raise config.Unchanged(NOBODY_READS)
+            repo, was = entry.get("repo"), entry.pop("public", None)
+            if public:
+                entry["public"] = repo
+    except config.Unchanged as e:
+        return False, f"Nothing changed: {e}."
+    k.record.event("project_public_set", None, project=name, repo=repo, public=public)
+    if not public:
+        return True, (f"SIA writes in {name}'s repository only while it is private" + (" again. What it wrote there already stays." if was else ", as before."))
+    return True, "\n".join([f"Everyone may read what SIA writes in {repo}: {WHAT_IT_WRITES}. To take that back: `sia project public {name} no`.",
+                            *([why] if (why := stands_still(k)) else [])])
+
+
+def stands_still(k) -> str:
+    """What the person has to do before any Run starts next to a repository that they said may be public; "" for nothing
+    (desks.keychain_exposed)."""
+    if not k.keychain:
+        return ""
+    return ("SIA starts no Run while its agents can read this computer's keychain, and with it your whole GitHub login (ADR-0010). "
+            + login_check.keychain_fix(k)).rstrip()
 
 
 def set_line(k, name: str, line: str | None) -> tuple[bool, str]:
@@ -318,8 +395,9 @@ def own_queue_problem(k, p: project_tree.Project) -> str:
         seen = project_tree.channel(k, p).visibility()
     except (ConfigError, ValueError) as e:
         return f"Cannot tell whether {p.repo} is a private repo and has issues turned on ({brief(str(e), 200)})."
-    if not seen["private"]:
-        return f"{p.repo} is a public repo. The Kernel writes reasons and your answers on its Orders, and in a public repo that is publishing."
+    if not (seen["private"] or p.public):
+        return (f"{p.repo} is a public repo. The Kernel writes reasons and your answers on its Orders, and in a public repo that is publishing"
+                + desks.the_word(p) + ".")
     if not seen["issues"]:
         return f"{p.repo} has issues turned off. Turn them on first in the repo's settings on GitHub."
     left = _still_in_sia(k, p.name)
@@ -381,6 +459,7 @@ def list_text(k) -> str:
     return "Registered outside projects:\n" + "\n".join(
         f"- {p.name}: branch {p.branch} of {p.repo}, check command `{p.check_text}`, Order label {LABEL_PREFIX}{p.name}; goal: "
         + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
+        + ("; everyone may read what SIA writes there" if p.public else "")
         + "; your own folder: " + (folder_of(raw["projects"][p.name]) or "not known (`sia project folder`)") + _local_repo(k, p)
         for p in reg.values())
 
@@ -416,7 +495,7 @@ def status_line(k) -> str:
         if rec.get("approved") and name is not None and (problem or name not in reg):
             blocked.append(f"#{n} (points to {name})")
     lost = orphans(k)
-    down = [x for d in desks.own_queues(k) if (x := project_queues.trouble_text(d))]
+    down = [x for d in desks.of_projects(k) if (x := project_queues.trouble_text(d))]
     down += [x + "." for x in (line_problem(k), *(line_problem(k, p.name) for p in reg.values() if p.line)) if x]
     if not reg and not problem and not blocked and not lost:
         return "\n".join(down)

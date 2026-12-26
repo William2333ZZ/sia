@@ -103,6 +103,7 @@ REWORDED = {
     # which starts with 9 and has four digits or more.
     "*.md": (
         (r"（[^（）\n]*(?<!`)#(?!9\d{3})\d{2,}[^（）\n]*）", ""),
+        (r" \([^()\n]*(?<!`)#(?!9\d{3})\d{2,}[^()\n]*\)", ""),
         (r"(?<!`)#(?!9\d{3})(\d{3,})\b", r"#9\1")),
     "sia/tests/test_triage_role.py": ((r"#(162|520)\b", r"#9\1"),),
     "sia/tests/test_kernel_doc_citations.py": ((r"\(len\(files\), 150\)", "(len(files), 50)"),),

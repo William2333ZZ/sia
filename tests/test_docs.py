@@ -94,7 +94,8 @@ class TwoReadmes(unittest.TestCase):
             self.assertEqual([dark for dark, _, _ in pictures],
                              [light.replace("-light.", "-dark.") for _, light, _ in pictures], name)
             self.assertEqual({x for dark, light, _ in pictures for x in (dark, light)},
-                             {p.relative_to(REPO).as_posix() for p in (REPO / "docs/assets").glob("[!.]*")}, name)
+                             {p.relative_to(REPO).as_posix() for p in (REPO / "docs/assets").glob("[!.]*")} - {"docs/assets/app.png"},
+                             name)  # that one is the icon of `sia open --app`
 
 
 class Links(unittest.TestCase):
