@@ -23,7 +23,7 @@ from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 
-from kernel import limits, query, versions
+from kernel import launcher, limits, query, versions
 from tests.test_orchestration import LIMITS, REPO, SELF_CHECK, SIA, SMALL_WORKFLOW, Home as OrchHome
 
 # One implementer script per Order: implement (it may be slowed, so Runs overlap in time) -> hand to review -> wrap up.
@@ -451,6 +451,7 @@ class LaunchedSeedAndOldHomes(Case):
         self.assertEqual(seed.read_bytes(), (self.old / "sia" / "workflow.py").read_bytes())
         self.assertEqual({"sia/f1.py", "sia/f2.py"} - set(self.home.running_files()), set())
 
+    @unittest.skipUnless(launcher.SYSTEM == "darwin", "the first Kernel, which starts this home, knows the macOS sandbox only")
     def test_a_home_left_by_the_launched_kernel_keeps_working(self):
         self.home.setup({1: impl_writes({"sia/old.py": "OLD = 1\n"})}, parallel=None, code_dir=self.old / "sia")
         self.approve(1)

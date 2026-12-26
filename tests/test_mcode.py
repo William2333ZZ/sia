@@ -150,6 +150,7 @@ class Start(unittest.TestCase):
                 use()
 
 
+@mock.patch.object(launcher, "SYSTEM", "darwin")  # no other system has a keychain
 class Keychain(unittest.TestCase):
     """A home whose seats do not include Claude Code gives its instances no keychain (the owner's decision of
     2026-12-15): project Runs there need no Claude login."""

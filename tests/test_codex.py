@@ -267,6 +267,8 @@ class CodexPieces(unittest.TestCase):
         home.gh.create_issue("x", "y")
         r = home.sia("run", "做点事")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        if launcher.SYSTEM == "linux":  # a login would not help there
+            return self.assertIn("Codex does not run on Linux", r.stdout)
         self.assertIn("SIA's own Codex login is not stored yet", r.stdout)
         self.assertIn(f"CODEX_HOME={os.path.realpath(home.path)}/codex-login", r.stdout)
 

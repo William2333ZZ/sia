@@ -40,6 +40,11 @@ class Case(unittest.TestCase):
         (data / "auth" / "prod" / "cn" / "mcode-public").mkdir(parents=True)
         (data / "auth" / "prod" / "cn" / "mcode-public" / "auth-state.json").write_text("{}")
         (data / "config.yaml").write_text("permission:\n  nativeDelete: true\n")
+        native = self.d / "tools" / "bin" / "native"
+        native.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 60)
+        native.chmod(0o755)
+        self.tools = dict.fromkeys(("cursor", "claude-code", "codex"), str(native))  # it stands for each of these programs
+        self.addCleanup(launcher.use_tools, dict(launcher._tools))
         self.mcode = {"node": str(node), "cli": str(cli), "data_dir": str(data), "model": "minimax/MiniMax-M4"}
 
     def kernel(self, *programs: str, **extra) -> Kernel:
@@ -58,13 +63,9 @@ class EverySupplierAnswersTheSameQuestion(Case):
     def test_set_up_and_logged_in_every_program_can_start(self):
         # Cursor's program is a native build the sandbox may read where it is hidden, and its section names the model
         # endpoint and the key file (this folder is in the system's temporary directory, which the sandbox hides).
-        agent = self.d / "tools" / "bin" / "cursor-agent"
-        agent.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 60)
-        agent.chmod(0o755)
         cursor = {"base_url": "https://gw.invalid/v1", "key_file": str(self.d / "home" / "kernel" / "model.key"),
                   "limits": {"per_call": 1000, "per_run": 2000, "per_day": 3000}}
-        launcher.use_tools({"cursor": str(agent)})  # the Kernel config's tools, which startable reads the same way
-        self.addCleanup(launcher.use_tools, {})
+        launcher.use_tools(self.tools)  # the Kernel config's tools, which startable reads the same way
         for name in supply.PROGRAMS:
             # MiniMax Code's programs are named in its section and must be where the sandbox reads them: this folder is
             # in the system's temporary directory, which the sandbox hides. Cursor wants the other way round: its key
@@ -81,7 +82,12 @@ class EverySupplierAnswersTheSameQuestion(Case):
                 self.assertIsNone(adapter.capped(k, "a-0001"))
 
     def test_codex_without_its_own_login_says_how_to_log_in_and_sia_does_not_start(self):
-        k = self.kernel("fake", "codex")
+        # Codex runs on a Mac only, where this temporary folder is hidden from the sandbox.
+        mac = mock.patch.multiple(launcher, SYSTEM="darwin", READ_DENY_ROOTS=(*launcher.READ_DENY_ROOTS, str(self.d)))
+        mac.start()
+        self.addCleanup(mac.stop)
+        k = self.kernel("fake", "codex", tools=self.tools)
+        launcher.use_tools(self.tools)
         unready = agents.CodexAdapter().unready(k)
         self.assertEqual((unready.why, unready.until), ("SIA's own Codex login is not stored yet", None))
         self.assertIn(f"CODEX_HOME={k.login_dir('codex')}", unready.fix)
