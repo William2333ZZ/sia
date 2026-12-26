@@ -288,11 +288,18 @@ def main(argv: list[str]) -> int:
     try:
         code = _main(argv)
     except decision.Damaged as e:  # it stops whatever was asked, `serve` too
-        print(e, flush=True)
+        _say(str(e))
         code = runs.EXIT_REFUSED
     if line := _elsewhere(argv):
-        print(f"\n{line}", flush=True)
+        _say(f"\n{line}")
     return code
+
+
+def _say(text: str) -> None:
+    try:
+        print(text, flush=True)
+    except BrokenPipeError:  # nobody reads on, as in `sia status | head`: what is left to say goes nowhere
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
 def _elsewhere(argv: list[str]) -> str:
@@ -444,5 +451,5 @@ def _main(argv: list[str]) -> int:
         if marked and code != 0:
             note += "\n" + failed
         report = report + ("\n" + note if note else "")
-    print(report, flush=True)
+    _say(report)
     return code

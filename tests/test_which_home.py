@@ -44,6 +44,15 @@ class WhichHome(unittest.TestCase):
                            capture_output=True, text=True, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
+    def test_an_answer_that_nobody_reads_to_its_end_is_still_an_answer(self):
+        """As in `sia status | head`."""
+        read, write = os.pipe()
+        os.close(read)
+        self.addCleanup(os.close, write)
+        r = subprocess.run([*SIA, "--home", str(self.make("other")), "inbox"], env={"HOME": str(self.person), "PATH": os.environ["PATH"]},
+                           stdout=write, stderr=subprocess.PIPE, text=True, timeout=120)
+        self.assertEqual((r.returncode, r.stderr), (runs.EXIT_OK, ""))
+
     def test_a_new_terminal_finds_the_usual_home(self):
         self.make("sia-home")
         self.assertEqual(self.sia("lines"), (runs.EXIT_OK, "sia-home\n"))
