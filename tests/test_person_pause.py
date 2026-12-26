@@ -55,10 +55,11 @@ class Pause(test_order_moves.Case):
     def test_what_is_in_work_goes_on(self):
         """It lands, a question can be answered, and its Run goes on. The pause outlives the dispatcher."""
         self.home.setup({1: writes(1, sleep=4), 2: ASKS, 3: writes(3)}, parallel=2, decision=CLI)
-        self.approve(3)
+        self.approve(2)
         serve = self.serving()
         self.in_work(1, 2)
         self.said("pause")
+        self.approve(1)  # the third, only now: the question of the second frees a seat, on a busy machine before the pause is there
         self.home.wait_for(lambda: "which colour?" in self.said("inbox") and self.ended(1) == ("closed", "completed"))
         self.said("stop")
         serve.wait(timeout=30)
