@@ -254,9 +254,7 @@ class Review(unittest.TestCase):
         for item in (None, {"number": 7, "title": "t", "body": "b"}, KL):
             nxt = decide(*self._fail_history(), item=item)["next"]
             self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "fix"))
-            self.assertEqual(nxt["prompt"], "The reviewer failed the change. Report:\n有一条做不到\n"
-                                            "Each finding is one example. Follow {pstack}/skills/principle-fix-root-causes/SKILL.md: "
-                                            "fix its cause and every other place with the same fault, then hand off again.")
+            self.assertEqual(nxt["prompt"], "The reviewer failed the change. Report:\n有一条做不到\nFix it, then hand off again.")
 
     def test_pass_after_skill_wraps_up_ok_and_files_followups(self):
         h = [call(REV, {"skill": "code-review"}, step="review"),
