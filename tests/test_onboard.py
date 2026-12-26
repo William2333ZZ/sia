@@ -1079,7 +1079,7 @@ class LocalQueue(Case):
         (work / "up").symlink_to("../elsewhere")
         self.commit(work, "more.txt")
         r = self.home.sia("project", "try", "front")
-        self.assertEqual(r.returncode, 0, "SIA's copy is as it was")
+        self.assertEqual((r.returncode, self.to_pass()), (0, []), "SIA's copy is as it was")
         self.assertIn(f"- Note: SIA took nothing from {work}: SIA cannot work on this project as it is: it has symbolic links", r.stdout)
         work.rename(self.home.path / "moved")
         said = json.loads(self.home.sia("project", "try", "front", "--json").stdout)
@@ -1096,6 +1096,7 @@ class LocalQueue(Case):
             code, said = doctor.try_command(Kernel(self.home.path), "front", True)
         self.assertEqual((code, json.loads(said)["passed"]), (1, False), "what SIA has is tried")
         self.assertRegex(json.loads(said)["notes"][0], f"^SIA took nothing from {re.escape(str(work))}: .+the disk is full")
+        self.assertEqual([x["notes"] for x in self.to_pass()], [json.loads(said)["notes"]], "the page still knows it when it is loaded again")
         self.config(projects={"front": {x: y for x, y in self.raw()["projects"]["front"].items() if x != "folder"}})
         said = self.home.sia("project", "try", "front").stdout
         self.assertIn("Commit a repair in your folder and connect that again, or give another command: `sia project onboard local/front --check ", said)

@@ -378,9 +378,10 @@ def _existing(path: Path) -> Path:
 
 # ---------------------------------------------------------------- a project's test command
 
-def try_tests(k, p) -> tuple[bool | None, str]:
+def try_tests(k, p, notes: tuple[str, ...] = ()) -> tuple[bool | None, str]:
     """The project's test command, tried once on the last commit of its branch, laid out as for a Run's checks. It uses no plan.
-    (Whether it passed, None when nobody knows; its last lines, or why not.) What it found is kept (projects.tests_found)."""
+    (Whether it passed, None when nobody knows; its last lines, or why not.) What it found is kept, with what SIA said before
+    (notes; projects.tests_found)."""
     seconds, problem = candidate_checks.timeout_from(k.config.raw())
     before = projects.tests_said(k, p)
     try:
@@ -394,7 +395,7 @@ def try_tests(k, p) -> tuple[bool | None, str]:
     except (project_tree.BadTree, project_tree.NoBranch, limits.ConfigError, OSError, ValueError) as e:
         return None, f"Nobody knows yet whether it passes: {str(e).rstrip('.')}."
     if projects.tests_said(k, p) == before:  # else SIA took other commits meanwhile, or the project got another command
-        projects.tests_found(k, p, passed, says)
+        projects.tests_found(k, p, passed, says, notes)
     return passed, says
 
 
@@ -474,7 +475,7 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
             if not as_json:
                 questions.say(*(onboard.told(s, False) for s in notes), f"SIA tries `{p.check_text}` once, in the sandbox, on its copy of "
                               f"{p.name}. This uses none of your plan. Ctrl-C ends it.")
-            passed, says = try_tests(k, p)
+            passed, says = try_tests(k, p, tuple(s.text for s in notes))
         except KeyboardInterrupt:
             passed, says = None, "It was stopped, so nobody knows yet whether it passes."
         code = 0 if passed else 1

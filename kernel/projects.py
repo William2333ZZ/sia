@@ -337,23 +337,23 @@ def _tests_file(k, name: str) -> Path:
     return k.kernel_dir / "state" / "projects" / name / "tests.json"
 
 
-def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "") -> None:
+def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "", notes: tuple[str, ...] = ()) -> None:
     """Keeps what p's test command said of the project as it is, until it passes: in a try or on a Run's change. passed: None when
-    nobody knows, says "" when nobody has tried it yet."""
+    nobody knows, says "" when nobody has tried it yet. notes: what SIA said besides, such as why a repair did not reach it."""
     file = _tests_file(k, p.name)
     if not passed:
         file.parent.mkdir(parents=True, exist_ok=True)
-        filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "at": time.time()},
-                                               ensure_ascii=False))
+        filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "notes": list(notes),
+                                                "at": time.time()}, ensure_ascii=False))
     elif tests_said(k, p):
         file.unlink(missing_ok=True)
 
 
 def tests_to_pass(k) -> list[dict]:
     """The connected projects whose tests SIA has not seen pass, so that it can merge nothing for them: {"name", "passed", "says",
-    "at"}, as tests_found kept it. A project from before this was kept is not among them, nor one whose test command is another
-    now."""
-    return [{"name": p.name, **{key: said[key] for key in ("passed", "says", "at")}}
+    "notes", "at"}, as tests_found kept it. A project from before this was kept is not among them, nor one whose test command is
+    another now."""
+    return [{"name": p.name, **{key: said[key] for key in ("passed", "says", "notes", "at")}}
             for p in registered(k).values() if (said := tests_said(k, p))]
 
 
@@ -361,7 +361,7 @@ def tests_said(k, p: project_tree.Project) -> dict | None:
     """What is kept about the test command that p has now."""
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
         said = json.loads(_tests_file(k, p.name).read_text())
-        if said["check"] == list(p.check) and {"passed", "says", "at"} <= said.keys():
+        if said["check"] == list(p.check) and {"passed", "says", "notes", "at"} <= said.keys():
             return said
     return None
 
