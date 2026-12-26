@@ -191,7 +191,9 @@ target branch. A project repository is private, or the person has said for it th
 writes there: `"public": true` in `projects.<name>`, set by `sia project public <name> yes` or by
 `sia project onboard`, which asks or takes `--public`. The word counts for the repository it was said for and for no
 other, and no agent, Line, Order or label can set it. Without it SIA writes nothing in a public repository, approves
-no Order for it and starts none.
+no Order for it and starts none. A word that is taken back in the Kernel config counts no more at once, also while
+another setting there is wrong and SIA goes by the config from before. While that file cannot be read, SIA writes
+nothing in a public repository and tries again. The same holds for `github.public`.
 What SIA writes shows the owner's reasons and the text of Orders, so to publish it is the owner's decision.
 One Run loop should deliver to any repository, not only to SIA.
 The check command comes from the Kernel config, never from the repository; changes to `.github/`, links that

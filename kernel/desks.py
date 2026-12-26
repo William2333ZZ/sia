@@ -66,8 +66,16 @@ def registration(k, name: str, repo: str):
 def may_write(p, private: bool) -> bool:
     """The one rule for a project's repository, for its code and its Orders alike (ADR-0010, ADR-0036): SIA writes there when
     it is private, or when the person said that everyone may read what SIA writes there ("public": true in its
-    registration). p: that registration, None for none. private: what GitHub says now."""
-    return private or (p is not None and p.public)
+    registration). p: that registration, None for none. private: what GitHub says now. Raises as _allowed."""
+    return private or (p is not None and _allowed(p.public, p.repo))
+
+
+def _allowed(said: bool | None, where: str) -> bool:
+    """The person's word that everyone may read what SIA writes there. Raises NotPrivate while nobody can tell (None)."""
+    if said is None:
+        raise NotPrivate(f"Cannot tell whether everyone may still read what SIA writes in {where}, because the Kernel config file cannot "
+                         "be read now, so SIA writes nothing there for now")
+    return said
 
 
 def the_word(p) -> str:
@@ -158,7 +166,7 @@ class Desk:
             # not kept: asked again next time
             raise NotPrivate(f"Cannot find out whether {where} is private ({str(e)[:150]}), so SIA writes nothing there for now") from None
         if self.is_sia:
-            if not (private or _declared_public(self.k)):
+            if not (private or _allowed(_declared_public(self.k), where)):
                 raise NotPrivate("SIA's repository is public now, but the Kernel config does not say github.public: true. What the Kernel writes "
                                  "(reasons, replies) would be published, so no new Order is approved for now. If it should be public, add "
                                  "\"public\": true under github in the Kernel config (ADR-0036)", public=True)
@@ -175,9 +183,12 @@ class Desk:
         return ""
 
 
-def _declared_public(k) -> bool:
-    gh = k.config.raw().get("github")
-    return isinstance(gh, dict) and gh.get("public") is True
+def _declared_public(k) -> bool | None:
+    """Whether the person said that SIA's own repository may be public, by the rule for a project's (config.Config.still)."""
+    def said(raw: dict) -> bool:
+        gh = raw.get("github")
+        return isinstance(gh, dict) and gh.get("public") is True
+    return said(k.config.raw()) and k.config.still(said)
 
 
 _visible: dict[tuple[str, str], tuple[float, bool]] = {}
@@ -188,15 +199,15 @@ def keychain_exposed(k) -> str:
     GitHub login (ADR-0010), while SIA's own repo or a project's is one where anyone can put text in front of SIA
     (ADR-0036): SIA's when it is public or declared public (github.public), a project's when the person said that it may be.
     "" when that is not so. While GitHub does not answer only the declarations count, so an outage does not stop work
-    (ADR-0021); github.public is part of making the repo public."""
+    (ADR-0021); github.public is part of making the repo public. One of which nobody can tell now (None) counts."""
     if not k.keychain:
         return ""
     gh = k.config.raw().get("github")
     if not isinstance(gh, dict) or gh.get("kind") == "local":
         return ""  # no GitHub at all, or the local queue: nothing is public
-    if _declared_public(k):
+    if _declared_public(k) is not False:
         where = "the Kernel config says github.public: true"
-    elif said := [p.name for p in _registered(k).values() if p.public]:
+    elif said := [p.name for p in _registered(k).values() if p.public is not False]:
         where = f"the Kernel config says public: true for the project {said[0]}"
     else:
         key = (str(k.kernel_dir), str(gh.get("repo") or ""))

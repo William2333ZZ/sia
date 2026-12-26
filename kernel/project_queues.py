@@ -37,7 +37,7 @@ def trouble(desk: desks.Desk) -> dict | None:
     everyone could read what SIA writes there, which the person has not allowed. Once they have, that counts at once."""
     seen = _seen(desk)
     p = desks.registration(desk.k, desk.name, desk.repo)
-    return None if seen and seen.get("public") and desks.may_write(p, private=False) else seen
+    return None if seen and seen.get("public") and p and p.public else seen
 
 
 def _seen(desk: desks.Desk) -> dict | None:

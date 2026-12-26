@@ -1015,9 +1015,9 @@ class PublicByThePersonsWord(PublicCase):
     """SIA writes in a project's repo when it is private, or when the person said of this repo that everyone may read what SIA
     writes there. One rule for its code and for its Orders (desks.may_write)."""
 
-    def writable(self) -> tuple[bool, bool]:
+    def writable(self, k=None) -> tuple[bool, bool]:
         """Whether the Kernel may write (code, Orders) in someone/sia-front, the repo of front."""
-        k = Kernel(self.home.path)
+        k = k or Kernel(self.home.path)
         try:
             project_tree.channel(k, project_tree.Project("front", "someone/sia-front", "main", ("true",))).must_be_private()
             code = True
@@ -1050,6 +1050,81 @@ class PublicByThePersonsWord(PublicCase):
                     self.project_gh()._write({**self.project_gh()._load(), "fail": {}, **github})
                 self.config(lambda raw: raw.update(projects=registered))
                 self.assertEqual(self.writable(), may)
+
+    def test_a_no_in_the_file_counts_though_the_dispatcher_goes_by_an_older_one(self):
+        self.home.setup({}, parallel=2)
+        self.register()
+        self.make_public()
+        self.say("yes")
+        f, k = self.home.kernel / "config.json", Kernel(self.home.path)
+        k.config.keep_last_good(f.read_text())
+        k.config.follow_last_good = True  # as the dispatcher and the processes it starts
+        said = json.loads(f.read_text())
+        front = said["projects"]["front"]
+        wrong = {**said, "parallel_attempts": "3 at once"}
+        for what, text, may in (
+                ("another setting is wrong", json.dumps(wrong), True),
+                ("and the word is not there", json.dumps({**wrong, "projects": {"front": {**front, "public": False}}}), False),
+                ("and the project is not there", json.dumps({**wrong, "projects": []}), False),
+                ("and the name has another repo", json.dumps({**wrong, "projects": {"front": {**front, "repo": "someone/new"}}}), False)):
+            with self.subTest(what):
+                f.write_text(text)
+                self.assertEqual(k.config.file, k.config.last_good)
+                self.assertEqual(self.writable(k), (may, may))
+        for what, change in (("half of the file", lambda: f.write_text(json.dumps(said)[:-9])), ("no file", f.unlink)):
+            with self.subTest(what):
+                change()
+                with self.assertRaisesRegex(config.limits.ConfigError, "Cannot tell whether everyone may still read") as code:
+                    project_tree.channel(k, projects.registered(k)["front"]).must_be_private()
+                self.assertNotIsInstance(code.exception, desks.NotPrivate, "that would stop the Run for a person")
+                with self.assertRaisesRegex(desks.NotPrivate, "Cannot tell whether everyone may still read") as orders:
+                    desks.Desk(k, name="front", repo="someone/sia-front").check_writable()
+                self.assertFalse(orders.exception.public)
+                self.make_public(False)
+                desks._private.clear()
+                self.assertEqual(self.writable(k), (True, True), "a private repo needs no word")
+                self.make_public()
+                desks._private.clear()
+
+    def deliver(self, meanwhile) -> dict:
+        """One Order for front, whose repo everyone may read; meanwhile(): while its Run is at work. The Run's record."""
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"}, sleep=3)}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        self.register()
+        self.make_public()
+        self.say("yes")
+        self.file_for()
+        serve = self.home.background("serve", "--until-idle")
+        self.home.wait_for(lambda: self.home.calls())
+        meanwhile()
+        serve.communicate(timeout=300)
+        (a,) = self.home.attempts()
+        return a
+
+    def test_a_no_reaches_a_run_at_work_while_another_setting_is_wrong(self):
+        def no() -> None:
+            self.config(lambda raw: raw.update(parallel_attempts="3 at once"))
+            self.assertIn("only while it is private again", self.say("no"))
+        a = self.deliver(no)
+        self.assertEqual((a["status"], a.get("stop_kind")), ("stopped", None), a["reason"])
+        self.assertIn("run `sia project public front yes`", a["reason"])
+        self.assertEqual(self.project_gh()._load()["prs"], {})
+        self.assertNotIn("sia/", git(self.remote(), "for-each-ref"))
+
+    def test_a_file_that_somebody_saves_just_then_is_no_no(self):
+        f = self.home.kernel / "config.json"
+
+        def saving() -> None:
+            text = f.read_text()
+            f.write_text(text[:-9])
+            self.home.wait_for(lambda: self.home.attempts()[0]["status"] == "stopped")
+            (a,) = self.home.attempts()
+            self.assertEqual(a["stop_kind"], "github", a["reason"])
+            self.assertIn("Cannot tell whether everyone may still read", a["reason"])
+            self.assertEqual(self.project_gh()._load()["prs"], {})
+            f.write_text(text)
+        a = self.deliver(saving)
+        self.assertEqual(a["status"], "succeeded", a["reason"])
 
     def test_the_command_says_it_and_takes_it_back(self):
         self.home.setup({}, parallel=2)

@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 from unittest import mock
 
-from kernel import desks, github_channel, limits, order_ops, order_queue, picking, project_tree, projects
+from kernel import config, desks, github_channel, limits, order_ops, order_queue, picking, project_tree, projects
 from kernel.github_channel import FakeGitHub, GhGitHub
 from kernel.supervisor import Kernel
 from tests import test_picking
@@ -109,7 +109,8 @@ class RealChannel(unittest.TestCase):
     def test_a_project_that_everyone_may_read_still_takes_nothing_from_a_stranger(self):
         """This made-up GitHub says that the repo is public. The person's word lets SIA write there, and nobody else in."""
         raw = {"github": {"kind": "gh", "repo": "own/sia"}, "projects": {"front": {"repo": "own/r", "check": ["true"], "public": True}}}
-        k = SimpleNamespace(kernel_dir=self.gh_path.parent, config=SimpleNamespace(raw=lambda: raw))
+        (self.gh_path.parent / "config.json").write_text(json.dumps(raw))
+        k = SimpleNamespace(kernel_dir=self.gh_path.parent, config=config.Config(self.gh_path.parent))
         made_up = mock.patch.object(github_channel.launcher, "find", lambda name: SimpleNamespace(path=str(self.gh_path)))
         made_up.start()
         self.addCleanup(made_up.stop)
@@ -288,6 +289,22 @@ class KeychainNextToAPublicRepo(ParallelCase):
                     else:
                         k.config.startable(k)
 
+    def test_a_word_counts_here_while_nobody_can_tell_whether_it_was_taken_back(self):
+        self.home.setup({}, parallel=2)
+        k, f = Kernel(self.home.path), self.home.kernel / "config.json"
+        raw = json.loads(f.read_text())
+        front = {"repo": "own/front", "branch": "main", "check": ["true"]}
+        k.config.follow_last_good = True  # as the dispatcher
+        f.write_text('{"half of a')
+        with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True):
+            for said, why in (({"projects": {"front": {**front, "public": True}}}, "front"),
+                              ({"github": {**raw["github"], "public": True}}, "github.public: true"), ({}, "")):
+                with self.subTest(why or "nothing said"):
+                    k.config.keep_last_good(json.dumps({**raw, **said}))
+                    self.home.gh.fail_next("visibility", 1)  # what was said decides alone
+                    self.assertTrue(why in k.keychain_exposed and bool(why) == bool(k.keychain_exposed), k.keychain_exposed)
+                    self.home.gh._write({**self.home.gh._load(), "fail": {}})
+
 
 class MissingAuthor(unittest.TestCase):
     def test_an_issue_or_comment_with_no_author_is_untrusted(self):
@@ -426,6 +443,25 @@ class SiaRepoVisibility(test_picking.Case):
         r = self.home.sia("approve", str(n))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.home.approved(), {n})
+
+    def test_what_the_file_does_not_say_any_more_does_not_count_while_another_setting_is_wrong(self):
+        self.home.setup({}, parallel=1)
+        self.home.gh._write({**self.home.gh._load(), "private": False})
+        f, k = self.home.kernel / "config.json", Kernel(self.home.path)
+        cfg = json.loads(f.read_text())
+        said = {**cfg, "github": {**cfg["github"], "public": True}}
+        k.config.keep_last_good(json.dumps(said))
+        k.config.follow_last_good = True  # as the dispatcher and the processes it starts
+        with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True):
+            for text, why in ((json.dumps({**said, "parallel_attempts": "one"}), ""),
+                              (json.dumps({**cfg, "parallel_attempts": "one"}), "does not say github.public: true"),
+                              (json.dumps(said)[:-9], "Cannot tell whether everyone may still read what SIA writes in SIA's repository")):
+                with self.subTest(why or "said"):
+                    f.write_text(text)
+                    self.assertEqual(k.config.file, k.config.last_good)
+                    found = desks.sia(k).why_not_writable()
+                    self.assertTrue(why in found and bool(why) == bool(found), found)
+                    self.assertIn("Run", k.keychain_exposed, "no Run starts next to it with the keychain in reach")
 
 
 if __name__ == "__main__":

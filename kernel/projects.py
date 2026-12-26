@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from dataclasses import replace
 from pathlib import Path
 
 from kernel import config, desks, line_packages, login_check, project_queues, project_tree, runs
@@ -109,7 +110,17 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
 
 
 def registered(k) -> dict[str, project_tree.Project]:
-    return registry(k.config.raw())[0]
+    """The registered projects. Whether everyone may read what SIA writes in one (public) is settled here for every caller: by the
+    config in force and by the real file (config.Config.still)."""
+    return {name: replace(p, public=k.config.still(lambda raw: _may_be_read(raw, p))) if p.public else p
+            for name, p in registry(k.config.raw())[0].items()}
+
+
+def _may_be_read(raw: dict, p: project_tree.Project) -> bool:
+    """Whether this config, right or wrong in its other parts, says so of the project p and its repository."""
+    entries = raw.get("projects")
+    entry = entries.get(p.name) if isinstance(entries, dict) else None
+    return isinstance(entry, dict) and entry.get("public") is True and str(entry.get("repo")).lower() == p.repo.lower()
 
 
 def label_of(labels) -> str | None:

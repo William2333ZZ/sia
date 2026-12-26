@@ -562,7 +562,8 @@ there as a pull request into a `sia-live` branch.
   put text in front of the AI.
 - A project's repository is private, or you have said for it that everyone may read what SIA writes there: its branches and
   commits, its pull requests, and, where the Orders are issues there, SIA's questions, your answers and the reasons. Say
-  it with `sia project public <name> yes` and take it back with `no`. It counts for that one repository, it also needs
+  it with `sia project public <name> yes` and take it back with `no`. A `no` counts at once, also while another setting
+  in the Kernel config is wrong. The word counts for that one repository, it also needs
   `sia claude-login` where Claude Code works on a Mac, and what other people write there still does not count.
 - Without that word SIA writes nothing in a public repository. It approves no Order for it and starts none, and
   `sia status` says so. A Run at work when the repository turns public stops before its next write there.

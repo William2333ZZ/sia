@@ -432,6 +432,8 @@ CHECKLIST = {
                     "new Run; changing the config is locked and atomic.",
         "asks": ("Has config validation loosened?",
                  "When the real config is broken, is the last good one still the one in effect?",
+                 "Does a repository that everyone may read (github.public, public in projects) still count only while the real file "
+                 "says so too (still), and is a file that does not read still neither a yes nor a no?",
                  "Is the config still rewritten under a lock and replaced whole?",
                  "Does startable still refuse while agents would read the keychain next to a repo that is or may be public "
                  "(k.keychain_exposed, ADR-0036)?"),

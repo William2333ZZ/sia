@@ -8,6 +8,7 @@ soon as it checks. A command typed on the command line always reads the real one
 `k.config` is the config of one home:
 - `file`: the file in force, decided afresh on every read;
 - `raw()`: that file as a dict, {} when it does not read as a JSON object; section parsers take this;
+- `still(said)`: whether the real file, too, says what only the person may allow (a repository that everyone may read);
 - `checked()`: the limits and settings, ConfigError when they are wrong;
 - `live(fallback)`: the same for a Run already going, which keeps `fallback` while the file is broken;
 - `startable(k)`: everything a Run needs checked before it starts, and the models, program env, tools and
@@ -95,6 +96,16 @@ class Config:
         except (OSError, json.JSONDecodeError):
             return {}
         return raw if isinstance(raw, dict) else {}
+
+    def still(self, said) -> bool | None:
+        """For what the file in force says and only the person may allow, that everyone reads something: whether the real file says
+        it too, as said(config) finds it. What they took back there is taken back, though something else in it is wrong and the last
+        good one is in force. None: the real one does not read as a JSON object now, so nobody can tell."""
+        try:
+            real = json.loads(self.real.read_text())
+        except (OSError, ValueError):
+            return None
+        return said(real) if isinstance(real, dict) else None
 
     def checked(self) -> limits.KernelConfig:
         return limits.load(self.file)
