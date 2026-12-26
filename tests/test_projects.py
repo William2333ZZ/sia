@@ -22,8 +22,8 @@ from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import (claude_login, config, desks, order_ops, project_flow, project_tree, projects, review_copy, runs,
-                    workflow_host)
+from kernel import (claude_login, config, desks, order_ops, project_flow, project_queues, project_tree, projects, review_copy, runs,
+                    status, workflow_host)
 from kernel.github_channel import FakeGitHub
 from kernel.supervisor import Kernel
 from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_says
@@ -1091,6 +1091,96 @@ class PublicByThePersonsWord(PublicCase):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(self.files_on_main()["app.txt"], "home page\n")
         self.assertEqual([p["state"] for p in self.project_gh()._load()["prs"].values()], ["merged"])
+
+
+class RefusedBeforeTheWork(PublicCase):
+    """While SIA may not write in a project's repo, no Order for it is approved and none is started, and the person hears why
+    with the command that ends it. The project's own queue: tests/test_queues.py."""
+
+    def ready(self, implementers: dict) -> Kernel:
+        self.home.setup(implementers, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        self.register()
+        return Kernel(self.home.path)
+
+    def test_no_order_for_it_is_approved(self):
+        self.ready({1: impl_writes({"app.txt": "home page\n"})})
+        n = self.home.gh.create_issue("make the home page", "Acceptance: there is app.txt.", labels=("project:front",))
+        for change, said in (({"private": False}, "say so with `sia project public front yes`"),
+                             ({"private": True, "fail": {"visibility": -1}}, "Cannot find out whether someone/sia-front is private")):
+            with self.subTest(said):
+                self.project_gh()._write({**self.project_gh()._load(), **change})
+                r = self.home.sia("approve", str(n))
+                self.assertEqual(r.returncode, 2, r.stdout)
+                self.assertIn(said, r.stdout)
+                desk = desks.sia(Kernel(self.home.path))
+                desks._private.clear()
+                self.assertIn(said, order_ops.why_not_approvable(desk, n, desk.gh.get_issue(n)))
+                with self.assertRaisesRegex(config.limits.ConfigError, said):  # how the triage agent and a Run approve
+                    order_ops.approve_and_lock(desk, n, "why", None)
+                self.assertEqual((desk.gh.get_issue(n)["labels"], desk.items.get(n)["approved"]), (["project:front"], False))
+
+    def test_an_approved_one_does_not_start_until_the_person_has_said_it(self):
+        self.ready({1: impl_writes({"app.txt": "home page\n"}), 2: impl_writes({"sia/x.py": "X = 1\n"})})
+        self.file_for()
+        self.make_public()
+        self.home.file_and_approve(title="an Order of SIA's own", body="Acceptance: there is sia/x.py.")
+        out = self.serve().stdout
+        self.assertEqual([a["item"]["number"] for a in self.home.attempts()], [2], "SIA's own work goes on")
+        self.assertIn("SIA may not write in front's repository since", out)
+        k = Kernel(self.home.path)
+        shown = status.screen(k, 100)
+        self.assertRegex(shown, r"sia project public front yes +SIA takes no Orders for front since")
+        self.assertRegex(shown, r"#1 +It cannot start: SIA may not write in someone/sia-front now")
+        self.assertIn("you approved it, but it cannot start. SIA may not write in someone/sia-front now; "
+                      "`sia project public front yes` allows it.", status.one(k, "1")[1])
+        (closed,) = json.loads(status.for_a_program(k))["closed_projects"]
+        self.assertEqual((closed["name"], closed["repo"], closed["settled_by"]),
+                         ("front", "someone/sia-front", "sia project public front yes"))
+        self.assertIn("is a public repository", closed["why"])
+
+        self.say("yes")
+        self.assertEqual(json.loads(status.for_a_program(k))["closed_projects"], [], "at once, before SIA looks again")
+        self.assertNotIn("sia project public", status.screen(k, 100))
+        self.serve()
+        self.assertEqual({a["item"]["number"]: a["status"] for a in self.home.attempts()}, {1: "succeeded", 2: "succeeded"})
+        self.assertEqual(self.files_on_main()["app.txt"], "home page\n")
+
+    def test_the_person_is_told_once_and_once_more_when_it_is_over(self):
+        k = self.ready({})
+        told = lambda: [x["text"] for x in self.home.decision_log() if x.get("kind") == "report"]  # noqa: E731
+        look = lambda: project_queues.may_start(desks.for_dispatch(k, "front", "someone/sia-front"))  # noqa: E731
+        self.make_public()
+        self.assertFalse(look())
+        self.assertEqual(told(), [], "a moment of it is not worth a word")
+        with mock.patch.object(project_queues, "TELL_AFTER_SECONDS", 0):
+            for fail in (0, 0, 1, 0):  # GitHub does not answer once in between
+                desks._private.clear()
+                self.project_gh().fail_next("visibility", fail)
+                self.assertFalse(look())
+            (text,) = told()
+            self.assertIn("SIA may not write in front's repository (someone/sia-front)", text)
+            self.assertIn("`sia project public front yes`", text)
+            self.say("yes")
+            self.assertTrue(look())
+        self.assertIn("SIA may write in front's repository again", told()[1])
+        self.assertEqual([len(self.home.events(x)) for x in ("project_not_writable", "github_unavailable", "project_queue_back")], [1, 0, 1])
+
+    def test_a_repo_that_answers_slowly_holds_up_only_its_own_orders(self):
+        k = self.ready({})
+        q = project_queues.Queues(k)
+        q.refresh()
+        with mock.patch.object(FakeGitHub, "visibility", lambda self: time.sleep(2) or {"private": True}), \
+                mock.patch.object(project_queues, "WAIT_SECONDS", 0.3):
+            began = time.monotonic()
+            self.assertTrue(q.takes(None), "an Order of SIA's own")
+            self.assertEqual([q.takes("front") for _ in range(5)], [False] * 5)
+            self.assertLess(time.monotonic() - began, 1, "it waits once, not once for each Order")
+            self.assertFalse(q.collect())
+            self.home.wait_for(lambda: not q._looking["front"].thread.is_alive())
+        self.assertTrue(q.collect(), "the answer is there, so SIA looks at its queue again")
+        self.assertTrue(q.takes("front"))
+        self.assertFalse(q.collect(), "nobody waited for this one")
 
 
 class PrivateWhenDelivering(PublicCase):

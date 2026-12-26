@@ -44,7 +44,7 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
     gave since counts: with any other raise TakenBack and lock nothing."""
     k, gh = desk.k, desk.gh
     issue = gh.get_issue(n)
-    why_not = desk.why_not_writable() or desks.wrong_queue(desk, issue)
+    why_not = desks.why_not_worked_on(desk, issue) or desks.wrong_queue(desk, issue)
     if why_not:
         raise ConfigError(f"{desk.show(n)} not approved: {why_not}.")
     if not desk.items.takes_yes(n, said):
@@ -147,7 +147,7 @@ def why_not_approvable(desk: desks.Desk, n: int, issue: dict | None) -> str:
     """Why `sia approve n` would be refused now; "" when it would not."""
     if problem := order_problem(desk, n, issue):
         return problem
-    why = desk.why_not_writable()
+    why = desks.why_not_worked_on(desk, issue)
     return f"{desk.show(n)}: {why}." if why else ""
 
 

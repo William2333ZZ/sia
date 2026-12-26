@@ -361,9 +361,10 @@ CHECKLIST = {
         "tests": ("tests.test_trusted_authors", "tests.test_real_channels", "tests.test_boundaries"),
     },
     "kernel/project_queues.py": {
-        "prevents": "A broken project repo only stops that project and does not hold up SIA's dispatch; only approved Orders are taken from a project queue.",
-        "asks": ("Have the conditions for taking an Order (approved, not in progress) loosened?",),
-        "tests": ("tests.test_queues",),
+        "prevents": "A broken project repo only stops that project and does not hold up SIA's dispatch; only approved Orders are taken from a project queue; "
+                    "no Order starts for a project whose repo SIA may not write to, in its own queue or in SIA's.",
+        "asks": ("Have the conditions for taking an Order (approved, not in progress, SIA may write in the project's repo) loosened?",),
+        "tests": ("tests.test_queues", "tests.test_projects"),
     },
     "kernel/seats.py": {
         "prevents": "No more Runs at once than there are seats; one project's seats are not taken by another project.",

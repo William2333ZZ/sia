@@ -109,7 +109,7 @@ class Desk:
 
     @property
     def down_file(self) -> Path:
-        """The project's queue cannot be read now; recorded here (kernel/project_queues.py)."""
+        """SIA takes no Order for this project now, and why; recorded here (kernel/project_queues.py)."""
         return self._dir / "down.json"
 
     # ---- how numbers are written
@@ -248,6 +248,11 @@ def sia(k) -> Desk:
 def own_queues(k) -> list[Desk]:
     """Projects with their own queue ("queue": "own"), by name. A wrong registration gives none."""
     return [Desk(k, name=p.name, repo=p.repo) for _, p in sorted(_registered(k).items()) if p.own_queue]
+
+
+def of_projects(k) -> list[Desk]:
+    """The desk on each registered project's own repository, by name, whichever queue its Orders are in."""
+    return [Desk(k, name=p.name, repo=p.repo) for _, p in sorted(_registered(k).items())]
 
 
 def every(k) -> list[Desk]:
@@ -641,6 +646,14 @@ def wrong_queue(desk: Desk, issue: dict | None) -> str:
     name = label_of_project((issue or {}).get("labels")) if desk.is_sia else None
     other = next((d for d in own_queues(desk.k) if d.name == name), None) if name else None
     return f"It belongs to project {name}, whose Orders now go in {other.repo}. Open one there, then approve it" if other else ""
+
+
+def why_not_worked_on(desk: Desk, issue: dict | None) -> str:
+    """Why SIA would work on this Order for nothing now: it may not write where the Order is filed, or in the repository of
+    the project that the Order is for (may_write). "" when it may."""
+    name = label_of_project((issue or {}).get("labels")) if desk.is_sia else None
+    other = next((d for d in of_projects(desk.k) if d.name == name), None) if name else None
+    return desk.why_not_writable() or (other.why_not_writable() if other else "")
 
 
 def label_of_project(labels) -> str | None:

@@ -456,7 +456,7 @@ def status_line(k) -> str:
         if rec.get("approved") and name is not None and (problem or name not in reg):
             blocked.append(f"#{n} (points to {name})")
     lost = orphans(k)
-    down = [x for d in desks.own_queues(k) if (x := project_queues.trouble_text(d))]
+    down = [x for d in desks.of_projects(k) if (x := project_queues.trouble_text(d))]
     down += [x + "." for x in (line_problem(k), *(line_problem(k, p.name) for p in reg.values() if p.line)) if x]
     if not reg and not problem and not blocked and not lost:
         return "\n".join(down)

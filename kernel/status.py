@@ -140,6 +140,16 @@ class _Home:
         return {(d.name, int(n)): rec for d in desks.every(self.k) for n, rec in d.items.load().items()}
 
     @cached_property
+    def queues(self) -> set[str]:
+        """The projects with a queue of their own."""
+        return {d.name for d in desks.own_queues(self.k)}
+
+    @cached_property
+    def closed(self) -> dict[str, tuple[desks.Desk, dict]]:
+        """The projects that SIA takes no Orders for now, each with what the last look said (project_queues.trouble)."""
+        return {d.name: (d, seen) for d in desks.of_projects(self.k) if (seen := project_queues.trouble(d))}
+
+    @cached_property
     def held(self) -> set[tuple[str, int]]:
         return {at for at, rec in self.orders.items() if rec.get("held")}
 
@@ -309,8 +319,14 @@ def _approved(home: _Home, queue: str) -> Iterator[tuple[str, int]]:
 
 
 def _undispatched(home: _Home, at: tuple[str, int]) -> str:
-    """Why SIA would not take this approved Order: its project or the Line that the project uses is not there."""
-    return desks.project_problem(home.k, {"project": home.orders[at]["lock"].get("project")})
+    """Why SIA would not take this approved Order: its project or the Line that the project uses is not there, or SIA may not
+    write in the project's repository."""
+    name = home.orders[at]["lock"].get("project")
+    desk, seen = home.closed.get(name, (None, {}))
+    if problem := desks.project_problem(home.k, {"project": name}):
+        return problem
+    settle = desk and project_queues.settled_by(desk, seen)
+    return f"SIA may not write in {desk.repo} now; `{settle}` allows it" if settle else ""
 
 
 def _lately(home: _Home) -> Iterator[Row]:
@@ -407,9 +423,13 @@ def _no_writes(home: _Home) -> Iterator[Row]:
 def _github(home: _Home) -> Iterator[Row]:
     if home.running and home.log.github_away:
         yield Row(BY_ITSELF, f"GitHub does not answer since {_clock(home.log.github_away)}. SIA tries again by itself")
-    for desk in desks.own_queues(home.k):
-        if seen := project_queues.trouble(desk):
-            yield Row(BY_ITSELF, f"The Orders of {desk.name} cannot be read since {_clock(seen['since'])}: {seen.get('why')}")
+    for desk, seen in home.closed.values():
+        if settle := project_queues.settled_by(desk, seen):
+            yield Row(settle, f"SIA takes no Orders for {desk.name} since {_clock(seen['since'])}: {desk.repo} is a public repository. "
+                              "This says that everyone may read what SIA writes there")
+        else:
+            yield Row(BY_ITSELF, f"The {'Orders' if desk.name in home.queues else 'repository'} of {desk.name} cannot be read since "
+                                 f"{_clock(seen['since'])}: {seen.get('why')}")
 
 
 def _not_dispatched(home: _Home) -> Iterator[Row]:
@@ -651,14 +671,17 @@ def _steps(d: doing.Doing) -> list[str]:
 
 def for_a_program(k) -> str:
     """`sia status --json`: each Run at work, with its station and what goes on there. `now` is null where the program's output
-    tells nothing."""
+    tells nothing. And each project that SIA takes no Orders for now: since when, why, and the command that settles it
+    (project_queues.settled_by)."""
     k.runs.recover()  # as for a person: a Run whose process died is not at work
     log = _Log.read(k)
     return json.dumps({"at_work": [
         {"run": a["id"], "station": log.station.get(a["id"], ""), "now": (d := doing.now(a, agents.STEPS)) and {
             "steps": d.steps, "going": [vars(s) for s in d.going], "last": [vars(s) for s in d.last], "since": d.since,
             "todo": [{"text": text, "state": state} for text, state in d.todo]}}
-        for a in k.runs.all() if runs.in_work(a)]}, ensure_ascii=False)
+        for a in k.runs.all() if runs.in_work(a)], "closed_projects": [
+        {"name": d.name, "repo": d.repo, "since": seen["since"], "why": seen.get("why"), "settled_by": project_queues.settled_by(d, seen)}
+        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))]}, ensure_ascii=False)
 
 
 def of_order(k, at: tuple[str, int]) -> str:

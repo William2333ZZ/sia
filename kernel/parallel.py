@@ -176,7 +176,7 @@ class Pool:
     resident: bool  # stays running: does not stop when the queue is empty, waits for new approvals
     cfg: Any
     conf: InUse
-    queues: project_queues.Queues  # projects' own queues (ADR-0027)
+    queues: project_queues.Queues  # the projects: their own queues, and whether SIA may write there (ADR-0027)
     keeping: keeper.Watch  # the keeper (ADR-0026): when off, each round only asks once and does nothing
     resumer: resuming.Resumer  # Runs stopped because the Kernel process was gone, the system ended it, or GitHub was unreachable (ADR-0033)
     adopted: dict[str, int]
@@ -541,7 +541,7 @@ class Pool:
         taken = desks.on(desk, doing)
         seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if self.team.assigned else None
         try:
-            item = order_queue.take_next(desk, taken, seated)
+            item = order_queue.take_next(desk, taken, lambda p: (seated is None or seated(p)) and self.queues.takes(p))
         except limits.ConfigError as e:
             # Still no GitHub after a few retries (#39): work in progress finishes as usual; try again a little later.
             # A resident dispatcher keeps trying and tells the decision maker once only after two failures in a row (a
