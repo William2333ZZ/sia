@@ -111,9 +111,9 @@ PROVE_RULE = """\
 报之前把每条发现的命令重跑一遍：输出确实显示出错，而且这个错违背验收条件或原有行为，才留下；同一个根因的合成一条。一条都没留下是正常结果，照实判 pass，不为了有发现而凑。
 """ + _pstack_help(("skills/interrogate/SKILL.md",))
 
-# 修毛病的单（#725）：带 bug 标签，或正文里单独一行“类型：修毛病”。
+# 修毛病的单（#725）：带 bug 标签，或正文里单独一行“类型：修毛病”或“Type: fix”（英文大小写不论）。
 BUGFIX_LABEL = "bug"
-BUGFIX_LINE = re.compile(r"^[^\S\n]*类型[:：][^\S\n]*修毛病[^\S\n]*$", re.M)
+BUGFIX_LINE = re.compile(r"^[^\S\n]*(?:类型[:：][^\S\n]*修毛病|type[^\S\n]*[:：][^\S\n]*fix)[^\S\n]*$", re.M | re.I)
 REPRO_PARTS = (("before", "修之前失败的输出"), ("after", "修之后通过的输出"))
 REPRO_OUTPUT_LIMIT = 6000  # 附进审查提示词时每段输出最多带多少个字符；超过的截断并写明原长
 
