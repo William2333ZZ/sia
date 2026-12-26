@@ -200,9 +200,8 @@ def _waiting(home: _Home) -> Iterator[Row]:
 
 def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row]:
     k = home.k
-    for name, gate in gates.logins(k).items():  # only a person can repair a login
-        login = supply.program(name).login
-        yield Row(f"sia {login}" if login else "sia doctor", _begins(gate.why))
+    for gate in gates.logins(k).values():  # only a person can repair a login
+        yield Row(_opens(gate), _begins(gate.why))
     by_id = {a["id"]: a for a in home.attempts}
     for p in kernel_approval.pending(kernel_gate.state_dir(k)):
         yield Row("sia kernel-pending", f"Use this change to the Kernel? {about(by_id[p['run']]) if p['run'] in by_id else p['run']}")
@@ -385,6 +384,14 @@ def _guard(home: _Home) -> Iterator[Row]:
         yield Row("the guard", f"It is stopped. To have it watch SIA again: `python3 {home.k.kernel_dir / 'guard'} resume --home {home.k.home}`")
 
 
+def _opens(g: gates.Gate) -> str:
+    """The command with which a person opens this gate; "" for one that opens by itself."""
+    if g.kind == "login":
+        login = supply.program(g.program).login
+        return f"sia {login}" if login else "sia doctor"
+    return "" if g.until else "sia unpause"
+
+
 def _held_programs(home: _Home) -> Iterator[Row]:
     try:
         closed = gates.paused(home.k, home.k.config.checked(), picking.gate(home.k, home.attempts))
@@ -399,7 +406,7 @@ def _held_programs(home: _Home) -> Iterator[Row]:
         if g.until:
             yield Row(BY_ITSELF, f"{supply.program(g.program).plain}'s plan is used up, or it is rate limited, until {_clock(g.until)}")
         else:
-            yield Row(FIX_CONFIG if g.kind == "picking-config" else "sia unpause", f"SIA paused {what}: {why}. {g.recover}")
+            yield Row(FIX_CONFIG if g.kind == "picking-config" else _opens(g), f"SIA paused {what}: {why}. {g.recover}")
 
 
 def _no_writes(home: _Home) -> Iterator[Row]:
@@ -678,16 +685,23 @@ def _steps(d: doing.Doing) -> list[str]:
 def for_a_program(k) -> str:
     """`sia status --json`: each Run at work, with its station and what goes on there. `now` is null where the program's output
     tells nothing. Each project that SIA takes no Orders for now: since when, why, and the command that settles it
-    (project_queues.settled_by). And each whose tests SIA has not seen pass (projects.tests_to_pass)."""
+    (project_queues.settled_by). Each whose tests SIA has not seen pass (projects.tests_to_pass). And each program that gets no new
+    work now, with why and the command that changes it."""
     k.runs.recover()  # as for a person: a Run whose process died is not at work
     log = _Log.read(k)
+    try:
+        shut = gates.paused(k, k.config.checked(), None).values()
+    except limits.ConfigError:  # then nothing starts at all, and what a person types says why
+        shut = ()
     return json.dumps({"at_work": [
         {"run": a["id"], "station": log.station.get(a["id"], ""), "now": (d := doing.now(a, agents.STEPS)) and {
             "steps": d.steps, "going": [vars(s) for s in d.going], "last": [vars(s) for s in d.last], "since": d.since,
             "todo": [{"text": text, "state": state} for text, state in d.todo]}}
         for a in k.runs.all() if runs.in_work(a)], "closed_projects": [
         {"name": d.name, "repo": d.repo, "since": seen["since"], "why": seen.get("why"), "settled_by": project_queues.settled_by(d, seen)}
-        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))], "tests_to_pass": projects.tests_to_pass(k)}, ensure_ascii=False)
+        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))], "tests_to_pass": projects.tests_to_pass(k), "held_programs": [
+        {"name": g.program, "label": supply.program(g.program).plain, "kind": g.kind, "why": _begins(g.why), "until": g.until,
+         "settled_by": _opens(g)} for g in shut]}, ensure_ascii=False)
 
 
 def of_order(k, at: tuple[str, int]) -> str:

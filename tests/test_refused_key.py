@@ -140,6 +140,9 @@ class Case(unittest.TestCase):
         told = [e["text"] for e in map(json.loads, f.read_text().splitlines()) if e["kind"] == "report"] if f.exists() else []
         return [text for text in told if words in text]
 
+    def held(self) -> list[dict]:
+        return json.loads(self.sia("status", "--json"))["held_programs"]
+
     def on_record(self) -> dict:
         return login_check.broken(Kernel(self.home))
 
@@ -238,9 +241,13 @@ class OneOfTwoPrograms(Case):
         self.wait_for(lambda: self.done("fake") == 3)
         self.assertEqual((len(self.starts()), self.done()), (1, 0))
         self.assertEqual([(e["program"], e["gate"]) for e in self.events("dispatch_paused")], [("cursor", "login")])
+        held, = self.held()
+        self.assertIn("The login of Cursor does not work", held.pop("why"))
+        self.assertEqual(held, {"name": "cursor", "label": "Cursor", "kind": "login", "until": None, "settled_by": "sia cursor-login"})
         self.service.says = None
         self.key.touch()
         self.wait_for(lambda: self.done() == 1, 40)
+        self.assertEqual(self.held(), [])
 
     def test_a_sign_in_that_ended_holds_only_its_program_too_and_each_is_named_once(self):
         self.two_programs(login_check="fail")

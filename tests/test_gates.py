@@ -121,6 +121,8 @@ class FailureStreak(Case):
         self.assertIn("SIA paused new work for fake Claude", status)
         self.assertIn(f"the last 1 Runs with fake Claude (Runs {by_item[one]['number']}) all failed", status)
         self.assertIn("sia unpause", status)
+        held, = json.loads(self.home.sia("status", "--json").stdout)["held_programs"]
+        self.assertEqual([held[x] for x in ("label", "kind", "until", "settled_by")], ["fake Claude", "failures", None, "sia unpause"])
         # The decision maker reopens: counting starts over now, and dispatch goes on.
         r = self.home.sia("unpause")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -315,6 +317,8 @@ class QuotaHit(Case):
         self.assertEqual(len(self.home.attempts()), 1)  # the program that hit the limit gets no new work
         self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["quota"])
         self.assertIn("reported its plan usage used up", self.home.sia("status", "--all").stdout)
+        held, = json.loads(self.home.sia("status", "--json").stdout)["held_programs"]
+        self.assertEqual([held[x] for x in ("kind", "until", "settled_by")], ["quota", resets, ""])
         time.sleep(max(0.0, resets - time.time()) + 0.5)
         self.serve()
         by_item = self.by_item()
