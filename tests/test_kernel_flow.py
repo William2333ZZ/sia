@@ -476,9 +476,9 @@ class InsideTheBox(Case):
                  # The environment is written from nothing; SIA_KCHECK is the throwaway mark for cleaning up
                  # processes, SIA_KBOX tells bin/test --added it is already in the outer sandbox
                  "        allowed = {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SIA_KCHECK', 'SIA_KBOX', 'LOGNAME',\n"
-                 # SIA_TEST_QUIET_PASSES is set by tests/__init__.py itself inside the box (a new check has it once it
-                 # imports tests), not brought in from outside
-                 "                   '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE', 'SIA_TEST_QUIET_PASSES'}\n"
+                 # SIA_TEST_QUIET_PASSES and an empty SIA_HOME are set by tests/__init__.py itself inside the box (a new
+                 # check has them once it imports tests), not brought in from outside
+                 "                   '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE', 'SIA_TEST_QUIET_PASSES', 'SIA_HOME'}\n"
                  "        self.assertLessEqual(set(os.environ), allowed)\n"
                  f"        self.assertNotEqual(os.environ['HOME'], {os.path.expanduser('~')!r})\n"
                  "        open(os.path.join(os.environ['TMPDIR'], 'scratch'), 'w').close()   # the throwaway folder can be written\n")

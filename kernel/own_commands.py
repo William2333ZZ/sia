@@ -45,24 +45,30 @@ INPUT_TOTAL_LIMIT_BYTES = 4 * 1024 * 1024
 POLL_SECONDS = 0.05
 
 
+def split(argv: list[str]) -> tuple[str | None, list[str]]:
+    """The home that the command line names before its command, or None, and the rest from the command's name on, or from
+    another option on. A --home after the name is the command's own."""
+    home = None
+    while argv and argv[0].startswith("--home"):
+        if argv[0].startswith("--home="):
+            home, argv = argv[0][len("--home="):], argv[1:]
+        elif argv[0] == "--home" and len(argv) > 1:
+            home, argv = argv[1], argv[2:]
+        else:
+            break
+    return home, argv
+
+
 def handoff(argv: list[str], kernel_commands) -> int | None:
     """If the command line's first word is not one of the Kernel's own commands, hand it to SIA to run and return the
     exit code. Otherwise return None,
     and the Kernel parses it as usual (including --help and every usage error).
 
-    Before the command name only --home is read (as in kernel/cli.py); everything after the command name goes to SIA
-    as is, and the Kernel does not parse it."""
-    home, i = os.environ.get("SIA_HOME"), 0
-    while i < len(argv) and argv[i].startswith("-"):
-        if argv[i] == "--home" and i + 1 < len(argv):
-            home, i = argv[i + 1], i + 2
-        elif argv[i].startswith("--home="):
-            home, i = argv[i][len("--home="):], i + 1
-        else:
-            return None  # other options (--help and so on) belong to the Kernel
-    if not home or i >= len(argv) or argv[i] in kernel_commands:
+    Everything after the command name goes to SIA as is, and the Kernel does not parse it."""
+    home, words = split(argv)
+    if not home or not words or words[0].startswith("-") or words[0] in kernel_commands:
         return None
-    code, output = run(Path(home), argv[i:])
+    code, output = run(Path(home), words)
     sys.stdout.write(output)
     sys.stdout.flush()
     return code

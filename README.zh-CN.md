@@ -100,11 +100,12 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 最后，`sia start` 会打印出提交第一条 Order 要用的命令，里面已经填好了你的文件夹和编号，照着复制就行。它们做的事是：
 
-1. 第一行告诉这个终端里的 `sia`，SIA 自己的文件夹在哪里。
-2. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。每一站只照这段文字和项目本身干活。
-3. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
-4. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果。
-5. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
+1. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。每一站只照这段文字和项目本身干活。
+2. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
+3. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果。
+4. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
+
+这些命令在哪个终端里都能自己找到 `~/sia-home`。如果你给 SIA 另外指定了文件夹，`sia start` 会先打印一行，告诉终端它在哪里。
 
 想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service install` 把这件事交给系统。
 

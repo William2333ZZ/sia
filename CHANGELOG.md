@@ -40,6 +40,10 @@ On `master` since 0.2.0:
   made for, and runs it on this computer only. The page answers only who has the link that the command prints, which is new
   at each start. It needs Node.js 22 or newer.
 - `sia demo` offers to show its result there, and `sia start` names the command.
+- A command that names no home works on the one at `~/sia-home`, where `sia start` makes it. So a new terminal needs no
+  `export SIA_HOME=...` first. `SIA_HOME` and `--home` go before it, as they did. Without any home, a command says in one
+  sentence how to get one. Before, it printed all its usage. The commands that SIA prints for you to copy name the home only
+  where they have to.
 - SIA can know which folder on your computer is your own checkout of a project, so that its page lists the git worktrees you
   made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
   `sia project onboard ... --folder <folder>`. SIA only shows it. It takes no folder that SIA works in, such as the one

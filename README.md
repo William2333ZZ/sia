@@ -148,13 +148,15 @@ there. The [operator guide](docs/operator-guide.md#what-sia-start-does) lists ea
 At its end, `sia start` prints the commands for your first Order, with your own folder and numbers in them. Copy them
 from there. This is what they do:
 
-1. The first line tells `sia`, in this terminal, where SIA's own folder is.
-2. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
+1. `sia order add` files the Order that you wrote in `order.md`: what to change, where, and what counts as done. The
    stations work from this text and the project alone.
-3. `sia approve` approves it. Nothing runs before that. You can still
+2. `sia approve` approves it. Nothing runs before that. You can still
    [change your mind](docs/operator-guide.md#change-your-mind): `sia order drop` stops the work and closes the Order.
-4. `sia serve --until-idle` does the work, and `sia status` says how it went.
-5. `git pull` brings the merged change from SIA's copy into your folder.
+3. `sia serve --until-idle` does the work, and `sia status` says how it went.
+4. `git pull` brings the merged change from SIA's copy into your folder.
+
+Each of them finds `~/sia-home` by itself, in every terminal. If you named another folder for SIA, `sia start` first prints
+a line that tells the terminal where it is.
 
 To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes each Order you approve.
 `sia service install` has the system do that.

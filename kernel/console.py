@@ -56,7 +56,7 @@ class Refused(Exception):
 
 
 def options(p: argparse.ArgumentParser) -> None:
-    p.add_argument("folder", nargs="?", metavar="HOME", help=f"the SIA home (without it SIA_HOME, else {start.SUGGESTED})")
+    p.add_argument("folder", nargs="?", metavar="HOME", help=f"the SIA home (without it SIA_HOME, else {doctor.USUAL_HOME})")
     p.add_argument("--home", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     p.add_argument("--port", default="0", help="give the page this port at each start. Without it each start has an address of "
                                                "its own, which is safer: no page that a Run left on it can be in your browser")
@@ -66,11 +66,11 @@ def options(p: argparse.ArgumentParser) -> None:
 
 
 def home_of(argv: list[str]) -> str:
-    """The home that `sia open <argv>` means: here it may be named after the command."""
+    """The home that `sia open <argv>` names, or "": here it may stand after the command."""
     p = argparse.ArgumentParser(prog="sia open")
     options(p)
     named = p.parse_args(argv)
-    return named.folder or getattr(named, "home", None) or os.environ.get("SIA_HOME") or os.path.expanduser(start.SUGGESTED)
+    return named.folder or getattr(named, "home", "")
 
 
 def run(home: Path, port: str = "0", own: str | None = None, browser: bool = True) -> int:
@@ -79,9 +79,8 @@ def run(home: Path, port: str = "0", own: str | None = None, browser: bool = Tru
         if signal.getsignal(s) == signal.SIG_DFL:
             signal.signal(s, signal.default_int_handler)
     try:
-        if not start.is_home(home):
-            raise Refused(f"There is no SIA home at {home}: name yours with --home, or make one with "
-                          f"`{doctor.sia(None, 'start')}` for your project or `{doctor.sia(None, 'demo')}` for a sample.")
+        if not doctor.is_home(home):
+            raise Refused(doctor.no_home(home))
         config.Config(home / "kernel").read_machine()
         FOLDER.mkdir(mode=0o700, exist_ok=True)
         (FOLDER / "homes").mkdir(exist_ok=True)

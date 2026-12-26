@@ -5,7 +5,7 @@
         connects the project, asking before each step; run it again to carry on. Cursor does the work; --agent claude-code:
         Claude Code
     sia open  Show the home in your browser, on this computer only; Ctrl-C closes the page and SIA goes on. It needs
-        Node.js 22 or newer, and downloads the page from GitHub the first time (no --home: ~/sia-home)
+        Node.js 22 or newer, and downloads the page from GitHub the first time
     sia --home <home> run "<request>"  Start a Run; returns when it finishes (or stops)
     sia --home <home> stop  Stop the Run in progress (run it from another terminal)
     sia --home <home> resume [N]  Resume a Run stopped partway (still the same Run; its usage adds up)
@@ -52,7 +52,7 @@ approval, it stops at "waiting for the decision maker", and the clock and plan u
     sia --home <home> reject <item> "<reason>"  Reject (write the reason; SIA changes the work to match)
     After you reply, the running SIA takes the reply back to the same session. If SIA is not running, use sia resume.
 
-You can set the environment variable SIA_HOME instead of --home.
+Without --home a command works on the home in the environment variable SIA_HOME, else on ~/sia-home, where `sia start` makes one.
 Exit status: 0 done, 1 failed, 2 refused (for example, limits not filled in), 3 stopped partway (stopped, at a limit,
 or waiting for the decision maker).
 """
@@ -139,18 +139,25 @@ def _main(argv: list[str]) -> int:
         return demo.main(argv[1:])
     if argv[:1] == ["start"]:  # it finds or makes the home, and hands over to that home's Kernel itself
         return start.main(argv[1:])
-    if argv[:1] == ["open"]:
-        argv = ["--home", console.home_of(argv[1:]), *argv]
+    if argv[:1] == ["open"] and (named := console.home_of(argv[1:])):
+        argv = ["--home", named, *argv]
+    named, words = own_commands.split(argv)
+    if named is None and words[:1] != ["--version"]:  # that alone asks which SIA is installed
+        if home := doctor.home_meant():
+            argv = ["--home", home, *argv]
+        elif not {"-h", "--help"} & set(words[:[*words, "--"].index("--")]):  # what comes after -- is no option
+            print(doctor.no_home(doctor.usual_home()), flush=True)
+            return runs.EXIT_REFUSED
     kernels.hand_over(argv)  # when this entry is not the current Kernel, the current Kernel runs the whole command (no return)
     if any(_cut_in_half(arg) for arg in argv):
         print(HALF_CHARACTER, flush=True)
         return runs.EXIT_REFUSED
     p = argparse.ArgumentParser(prog="sia", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--home", default=os.environ.get("SIA_HOME"), required="SIA_HOME" not in os.environ,
-                   help="SIA home (the Kernel config, delivery record and workspaces live here)")
+    p.add_argument("--home", help="SIA home (the Kernel config, delivery record and workspaces live here). "
+                                  f"Without it: SIA_HOME, else {doctor.USUAL_HOME}")
     p.add_argument("--version", action=_Version, nargs=0,
-                   help="the release of the Kernel this home runs, and which Kernel it is")
+                   help="which SIA this is; with --home or SIA_HOME, which Kernel that home runs")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="make a new home: sia init <home> --minutes N [--agent NAME] [--usd N] [--proxy URL] "
                                 "(sia init --help)")
