@@ -249,7 +249,7 @@ def reviewer(item: dict | None, request: str = "", copy: str = "copy", prior_rep
         listed = "\n".join(f"[{i}]\n{text}" for i, text in enumerate(prior_reports, 1))
         lines.append(f"Your earlier fail reports:\n{listed}\n"
                      "Check each first (fixed or not, with evidence), then what the fixes changed. "
-                     "What else you find now goes in followups, unless it is a reason 2.")
+                     "What else you find now goes in followups, unless it is a reason 1 or 2.")
     if repro is not None:
         lines.append(f"The builder's repro: {repro}. Rerun the check on start and on HEAD.")
     lines.append(REVIEWER_TAIL)
