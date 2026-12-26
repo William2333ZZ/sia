@@ -702,7 +702,8 @@ def remove(k, name: str) -> tuple[bool, str]:
         return False, f"Nothing changed: {e}."
     k.record.event("project_removed", None, project=name)
     return True, (f"SIA works on {name} no more. Nothing was deleted: SIA's copy of it, its Orders and what its Runs made stay. Connecting "
-                  "it again goes on from there, and asks for its test command. A goal or a Line of its own you then give it anew.")
+                  "it again goes on from there, and asks for its test command. Give it again then what else it had: a goal, a Line of its "
+                  "own, and on Linux its packages.")
 
 
 def own_queue_problem(k, p: project_tree.Project) -> str:

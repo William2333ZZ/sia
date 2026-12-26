@@ -457,7 +457,7 @@ class Onboarding(Case):
         r = self.home.sia("project", "remove", "front")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("SIA works on front no more. Nothing was deleted", r.stdout)
-        self.assertIn("asks for its test command. A goal or a Line of its own you then give it anew", r.stdout)
+        self.assertIn("asks for its test command. Give it again then what else it had: a goal", r.stdout)
         self.assertEqual(self.raw(), {**before, "projects": {}})
         self.assertNotIn("front", self.home.sia("project", "list").stdout)
         self.onboard(*FRONT, "--seats", "1")

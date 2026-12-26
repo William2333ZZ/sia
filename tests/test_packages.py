@@ -176,7 +176,8 @@ class TheWord(Case):
         self.packages("yes")
         self.register(check="true")
         self.assertTrue(self.named(), "the same repository with another test command")
-        self.home.sia("project", "remove", "front")
+        self.assertIn("Give it again then what else it had: a goal, a Line of its own, and on Linux its packages.",
+                      self.says("project", "remove", "front"))
         self.register(check="true")
         self.assertIsNone(self.named())
         self.packages("yes")

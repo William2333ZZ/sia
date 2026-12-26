@@ -100,8 +100,9 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   [packages](#packages-on-linux). It exits with 0 when the command passed, with 1 when it did
   not or nobody knows, and with 2 for a project that is not registered.
 - `sia project remove my-app` takes a project off SIA again. It deletes nothing: SIA's copy, the Orders and what the
-  Runs made stay, and connecting the project again goes on from there. You then give its test command anew, and a goal
-  or a Line of its own if it had one. It refuses while an Order of the project is approved or at work.
+  Runs made stay, and connecting the project again goes on from there. You then give its test command anew, and what
+  else it had: a goal, a Line of its own, and on Linux its [packages](#packages-on-linux). It refuses while an Order of
+  the project is approved or at work.
 - `sia project onboard … --json` prints one object for a program in place of the report, with `--dry-run` and without:
   `{"name": "my-app", "repo": "local/my-app", "connected": false, "steps": [{"text": "…", "change": true, "undo": "…",
   "note": false}], "needs": "", "says": "", "command": ""}`. `steps` are what it would do or did. When there are none, `says`
