@@ -2,7 +2,7 @@
 may hold up SIA's dispatch.
 
 Reading a project (catching up on finishing steps, taking the next Order) talks to its GitHub, and a slow GitHub can
-hang for minutes. So in parallel each project is read on a thread of its own. The dispatch loop waits at most
+hang for minutes. So each project is read on a thread of its own. The dispatch loop waits at most
 WAIT_SECONDS, does other work if the read is not done, and uses the result when it is. The thread only fetches data;
 every Run is started by the dispatch loop.
 Cannot connect, or any other error: only this one project stops, and it is read again a little later. After

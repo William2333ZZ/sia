@@ -104,7 +104,7 @@ FROZEN = (
     "kernel/order_ops.py",  # orchestrator ops that write Orders, and approve_and_lock
     "kernel/order_queue.py",  # which Order is next, settling it
     "kernel/order_moves.py",  # what the person does with one Order: it stops its Run, and closes and reopens it
-    "kernel/dispatch.py",  # the serial serve loop and what both serve loops decide alike
+    "kernel/dispatch.py",  # which Runs hold their Order, and an Order's way into a Run
     "kernel/ops.py",  # the orchestrator-op registry
     "kernel/desks.py",
     "kernel/project_queues.py",
@@ -213,7 +213,7 @@ CORE_GATE = (
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/order_moves.py",
     "kernel/order_changes.py",  # what a change does to an Order: inbox imports it
-    "kernel/dispatch.py",  # the serial serve loop and the decisions both serve loops share
+    "kernel/dispatch.py",  # an Order's way into a Run: parallel imports it
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with
     "kernel/landing.py",  # the outcomes and the settling the three lines share
@@ -267,9 +267,10 @@ PINNED = (
 
 EXECUTABLE = "+x"  # follows the hash of a file in files() that has the executable bit
 
-# Core tier: the diff, each changed definition in full before and after, and the list of changed definitions, together
-MAX_CORE_REVIEW_LINES = 900  # at most this many lines
-MAX_REVIEW_LINES = 600  # the diff for the approver (line diff of changed files + full text of new files) has at most this many lines; more is refused, not cut
+MAX_REVIEW_LINES = 600  # the diff for the approver (review_rows) has at most this many lines; more is refused, not cut
+MAX_CORE_REVIEW_LINES = 900  # in the core tier and with scope all
+CONTEXT = 10  # unchanged lines shown on each side of a change
+CORE_CONTEXT = 3  # in a core file of the core tier: its changed definitions follow in full
 MAX_REVIEW_LINE_CHARS = 160  # each of its lines has at most this many columns (as shown to a person); more is refused
 # A row as a person reads it: the column cap plus the widest prefix (a diff sign, or a line number "123456| "). A row
 # wider than this (an existing line of prose, which the column cap does not cover) counts once per SHOWN_ROW columns
@@ -1456,9 +1457,8 @@ def gate(base: Path, candidate: Path, rules: Rules | None = None, core: bool = F
             problems += _content_problems(rel, base / rel if rel in old else None, candidate / rel,
                                           in_core=bool(rules.kind_of(rel)) or (scope_all and rel in old), scope_all=scope_all)
     if not problems:  # the approver must read the whole diff: too much to read is refused, not cut
-        in_core = (tuple(r for r in changed if r in old and r in new) if scope_all
-                   else tuple(touched_core(base, candidate, rules)) if core else ())
-        rows, cap = review_rows(base, candidate, in_core), MAX_CORE_REVIEW_LINES if in_core else MAX_REVIEW_LINES
+        in_core = tuple(touched_core(base, candidate, rules)) if core and not scope_all else ()
+        rows, cap = review_rows(base, candidate, in_core, scope_all), review_cap(in_core, scope_all)
         if read_rows(rows) > cap:
             problems.append(f"the change is too big for a person to read: {read_rows(rows)} lines for the approver (a line wider than "
                             f"{SHOWN_ROW} columns counts once per {SHOWN_ROW}), limit {cap}. Split it into several")
@@ -1588,13 +1588,19 @@ def _visibility_problems(rel: str, text: str, was: str | None = None) -> list[st
     return out[:10]
 
 
-def review_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[str]:
-    """The diff for the approver, one line per row (not cleaned): a changed file gets its full line diff, a new file its full text.
+def review_cap(in_core: tuple[str, ...], scope_all: bool) -> int:
+    return MAX_CORE_REVIEW_LINES if in_core or scope_all else MAX_REVIEW_LINES
+
+
+def review_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = (), scope_all: bool = False) -> list[str]:
+    """The diff for the approver, one line per row (not cleaned): a changed file gets its line diff, with CONTEXT unchanged
+    lines on each side of a change, and a new file its full text. So every line that changed is there, and a file's length
+    does not count against the change.
     The Kernel works it out from the two trees itself and does not take the instance's word. A file that cannot be read as text gets one line.
-    in_core: the core files touched in the core tier (touched_core). Their full text after the change is not listed (most are too long). Instead:
-    the full diff, the full text of each changed definition before and after, and the Kernel's own list of "which
-    definitions changed, which top-level statements and imports were added" (_core_rows)."""
-    return [line for _, line, _ in review_rows(base, candidate, in_core)]
+    A changed .py file also gets the Kernel's own list of what changed in it (_listed).
+    in_core: the core files touched in the core tier (touched_core). They also get each changed definition in full before
+    and after, with CORE_CONTEXT lines around each change in the diff (_core_rows)."""
+    return [line for _, line, _ in review_rows(base, candidate, in_core, scope_all)]
 
 
 def read_rows(rows: list[tuple[int, str, str]]) -> int:
@@ -1735,14 +1741,75 @@ def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
         fresh = _new_lines(was, now)
         return rows + [(p if n in fresh else 10 ** 6, row, where)
                        for n, (p, row, where) in enumerate(_numbered(("", 1, 0, now), rel), 1)]
+    rows, found = _listed(rel, was, now), changed_units(was, now)
+    if found is None:
+        return rows
+    changed, added, gone = found
+    for cname, before, after in changed:
+        rows.append((0, f"--- {cname} in {name}: before (lines {before[1]} to {before[2]}) ---", ""))
+        rows += _numbered(before, rel, before=True)
+        rows.append((0, f"--- {cname} in {name}: after (lines {after[1]} to {after[2]}) ---", ""))
+        rows += _numbered(after, rel)
+    for u in added:
+        rows.append((0, f"--- {_label(u)} added in {name} (lines {u[1]} to {u[2]}) ---", ""))
+        rows += _numbered(u, rel)
+    for u in gone:
+        rows.append((0, f"--- {_label(u)} removed from {name} (lines {u[1]} to {u[2]} before) ---", ""))
+        rows += _numbered(u, rel, before=True)
+    return rows
+
+
+def _label(u) -> str:
+    return u[0] or f"(a statement with no name, line {u[1]})"
+
+
+def _in_a_string(text: str) -> set[int]:
+    """The lines of a .py file (numbered from 1) that begin inside a string: what stands there is text, not code."""
+    lines: set[int] = set()
+    opened: list[int] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            kind = tokenize.tok_name[tok.type]
+            if kind.endswith("STRING_START"):
+                opened.append(tok.start[0])
+            elif kind == "STRING" or kind.endswith("STRING_END"):
+                lines.update(range((tok.start[0] if kind == "STRING" else opened.pop()) + 1, tok.end[0] + 1))
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return set()
+    return lines
+
+
+def _turned(was: str, now: str) -> list[str]:
+    """A quote put in or taken out makes text of the code below it, or code of the text, down to the next quote. Those
+    lines do not change, so the diff leaves them out. They are named here."""
+    import difflib
+    old, new, old_text, new_text = was.split("\n"), now.split("\n"), _in_a_string(was), _in_a_string(now)
+    blocks = difflib.SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
+    same = [(b.a + k + 1, b.b + k + 1) for b in blocks for k in range(b.size) if new[b.b + k].strip()]
+    out = []
+    for words, lines in (("were code and are inside a string now", [n for o, n in same if n in new_text and o not in old_text]),
+                         ("were inside a string and are code now", [n for o, n in same if o in old_text and n not in new_text])):
+        runs: list[list[int]] = []
+        for n in lines:
+            if runs and not "".join(new[runs[-1][1]:n - 1]).strip():
+                runs[-1][1] = n
+            else:
+                runs.append([n, n])
+        if runs:
+            out.append(f"**lines that did not change, {words}: " + ", ".join(f"{a} to {b}" if b > a else f"{a}" for a, b in runs) + "**")
+    return out
+
+
+def _listed(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
+    """What the diff of a changed .py file does not say: which definitions, top-level statements and imports changed,
+    which unchanged lines mean something else now, and what the shape check sees."""
+    name = show(rel)
+    if not rel.endswith(".py"):
+        return []
     found = changed_units(was, now)
     if found is None:
         return [(0, f"=== {name}: cannot be read, so the changed definitions cannot be listed ===", "")]
     changed, added, gone = found
-
-    def label(u) -> str:
-        return u[0] or f"(a statement with no name, line {u[1]})"
-
     old_names = {u[0] for u in (units(was) or []) if u[0]}
     seen: set[str] = set()
     twice = sorted({u[0] for u in (units(now) or []) if u[0] and (u[0] in seen or seen.add(u[0]))})
@@ -1751,29 +1818,19 @@ def _core_rows(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
             (0, "changed definitions: " + (", ".join(c[0] for c in changed) or "none"), ""),
             *([(0, "**one name is defined twice, and the later one hides the earlier (the same as changing it): "
                    + ", ".join(shadow) + "**", "")] if shadow else []),
-            (0, "added definitions, top-level statements, imports: " + (", ".join(label(u) for u in added) or "none"), ""),
-            (0, "removed: " + (", ".join(label(u) for u in gone) or "none"), "")]
+            (0, "added definitions, top-level statements, imports: " + (", ".join(_label(u) for u in added) or "none"), ""),
+            (0, "removed: " + (", ".join(_label(u) for u in gone) or "none"), ""),
+            *[(0, row, "") for row in _turned(was, now)]]
     notes = shape_notes(rel, was, now)
-    rows.append((0, "what the shape check sees (the core tier does not refuse for it; please judge): " + ("none" if not notes else ""), ""))
+    rows.append((0, "what the shape check sees, for you to judge: " + ("none" if not notes else ""), ""))
     rows += [(0, "- " + n.split(SHAPE_REFUSED)[0], "") for n in notes]
-    for cname, before, after in changed:
-        rows.append((0, f"--- {cname} in {name}: before (lines {before[1]} to {before[2]}) ---", ""))
-        rows += _numbered(before, rel, before=True)
-        rows.append((0, f"--- {cname} in {name}: after (lines {after[1]} to {after[2]}) ---", ""))
-        rows += _numbered(after, rel)
-    for u in added:
-        rows.append((0, f"--- {label(u)} added in {name} (lines {u[1]} to {u[2]}) ---", ""))
-        rows += _numbered(u, rel)
-    for u in gone:
-        rows.append((0, f"--- {label(u)} removed from {name} (lines {u[1]} to {u[2]} before) ---", ""))
-        rows += _numbered(u, rel, before=True)
     return rows
 
 
 _HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
 
 
-def review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> list[tuple[int, str, str]]:
+def review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = (), scope_all: bool = False) -> list[tuple[int, str, str]]:
     """Each row of review_lines: (prefix width, whole row, where). where is the candidate's file:line for a row of its text,
     the path for a file's header row (a path too long for it is the candidate's), and empty for a row the Kernel
     writes itself; those are folded to fit the line cap here (_fit)."""
@@ -1798,27 +1855,22 @@ def review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = ()) -> l
         else:
             if "\n".join(was).rstrip("\n") == "\n".join(now).rstrip("\n"):
                 out.append((0, "(the text is the same; only the newline at the end of the file changed)", ""))
-            diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=3)][2:]
+            diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=CORE_CONTEXT if rel in in_core else CONTEXT)][2:]
+            parts = (units("\n".join(now)) or []) if rel.endswith(".py") else []
             prose = not rel.endswith(".py")  # text that is not source: the line cap only covers lines written this time, not lines already wide
             was_n = now_n = 0  # line numbers in the file as it was and as changed, read off each hunk header
             for line in diff:
                 hunk = _HUNK.match(line)
                 if hunk:
                     was_n, now_n = int(hunk[1]), int(hunk[2])
-                    out.append((0, line, ""))
+                    out.append((0, line + "".join(f" starts in {name}" for name, first, last, _ in parts if name and first < now_n <= last), ""))
                     continue
                 removed = line[:1] == "-"
                 out.append((10 ** 6 if prose and line[:1] in (" ", "-") else 1, line,
                             _at(rel, was_n if removed else now_n, removed)))
                 was_n, now_n = was_n + (line[:1] != "+"), now_n + (not removed)
-            if rel in in_core and rel in old and rel in new:
-                out += _core_rows(rel, "\n".join(was), "\n".join(now))
-            elif rel in old and rel in new:  # a changed file also gets its full text after the change (with line numbers): the diff alone shows no context
-                out.append((0, f"=== full text after the change: {show(rel)} (with line numbers) ===", ""))
-                fresh = _new_lines("\n".join(was), "\n".join(now)) if prose else None
-                for n, line in enumerate(now, 1):
-                    number = f"{n:4d}| "
-                    out.append((len(number) if fresh is None or n in fresh else 10 ** 6, number + line, _at(rel, n)))
+            if rel in old and rel in new:
+                out += (_core_rows if rel in in_core else _listed)(rel, "\n".join(was), "\n".join(now))
     return [kept for prefix, line, where in out
             for kept in ([(prefix, line, where)] if where else [(0, row, "") for row in _fit(line)])]
 

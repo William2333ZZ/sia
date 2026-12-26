@@ -233,25 +233,23 @@ class InWork(Case):
         self.home.wait_for(lambda: self.ended(1) == ("closed", "completed"))
         self.assertEqual([a["status"] for a in self.home.attempts()], ["abandoned", "succeeded", "succeeded"])
 
-    def test_one_run_at_a_time(self):
-        for then in ("resume", "drop"):
-            with self.subTest(then=then):
+    def test_with_one_place_sia_goes_on_with_the_next_order(self):
+        for move in ("hold", "drop"):
+            with self.subTest(move):
                 self.setUp()
                 self.home.setup({1: writes(1, sleep=6), 2: writes(2)}, parallel=None)
                 self.approve(2)
                 serve = self.serving()
                 self.in_work(1)
-                self.assertIn("SIA starts nothing else", self.order("hold", 1))
-                self.assertEqual(serve.wait(timeout=30), 3)
-                self.assertEqual([a["status"] for a in self.home.attempts()], ["stopped"])
-                if then == "resume":
+                self.order(move, 1)
+                self.home.wait_for(lambda: self.ended(2) == ("closed", "completed"))
+                self.assertEqual([a["status"] for a in self.home.attempts()], ["stopped" if move == "hold" else "abandoned", "succeeded"])
+                if move == "hold":
                     self.said("resume", "1")
-                else:
-                    self.assertIn("start it again for the next Order", self.order("drop", 1))
-                self.serve()
-                self.assertEqual(self.ended(1), ("closed", "completed" if then == "resume" else "not_planned"))
-                self.assertEqual(self.ended(2), ("closed", "completed"))
+                    self.home.wait_for(lambda: self.ended(1) == ("closed", "completed"))
                 self.assertNotIn("held", self.record(1))
+                self.said("stop")
+                serve.wait(timeout=30)
 
     def test_an_order_of_the_local_queue(self):
         self.home.setup({1: writes(1, sleep=6)}, parallel=2)

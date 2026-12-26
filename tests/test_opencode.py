@@ -162,7 +162,7 @@ class OneRun(unittest.TestCase):
         home.config(implementer={**implementer_ok(), "ask": "用哪种颜色？"}, decision={"answers": ["红的"]})
         home.slots([{"implementer": "fake-opencode", "reviewer": "fake-opencode"}])
         home.file_and_approve()
-        r = home.sia("serve", timeout=300)
+        r = home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         (a,) = home.attempts()

@@ -58,6 +58,16 @@ class GateWithScopeAll(Real):
     def test_new_kernel_files_and_removed_tests_are_allowed(self):
         self.assertEqual(self.gate({"kernel/new_part.py": "X = 1\n", OLD_TEST: None}, scope_all=True), "")
 
+    def test_a_new_command_with_its_line_in_the_guide_and_the_changelog_is_short_enough_to_read(self):
+        """Orders #1165 and three before it: the guide, the changelog and the function with all the commands counted whole."""
+        files = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in ("kernel/cli.py", "docs/operator-guide.md", "CHANGELOG.md")}
+        for rel, before, line in (("kernel/cli.py", "    sub = p.add_subparsers(", "    p.add_argument('--new')\n"),
+                                  ("docs/operator-guide.md", "- `sia order drop ", "- `sia new`: new.\n"), ("CHANGELOG.md", "- ", "- New.\n")):
+            head, found, tail = files[rel].partition("\n" + before)
+            self.assertTrue(found, rel)
+            files[rel] = f"{head}\n{line}{before}{tail}"
+        self.assertEqual(self.gate(files, scope_all=True), "")
+
     def test_the_way_back_stays_with_the_decision_role_and_the_refusal_says_why_in_plain_words(self):
         for rel in WAY_BACK:
             with self.subTest(rel):

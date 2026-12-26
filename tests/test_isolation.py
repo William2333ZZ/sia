@@ -474,6 +474,16 @@ class T14_LaunchNamesOnly(unittest.TestCase):
                     self.assertRegex(r.stderr, rf"\n{says}: ")
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS sandbox rules")
+    def test_a_here_document_works_in_the_shell_that_an_instance_gets(self):
+        """zsh writes it into a file first, and takes the shared temp folder for that unless it is told another place."""
+        inst = L.Instance("implementer", F.attempt, F.root / "state-here", "cursor")
+        cursor = agents.CursorAdapter(agents.Cursor("https://api.example.invalid/v1", F.root / "key", {}, "MiniMax-M4"))
+        L.prepare_state(inst, (F.kernel,))
+        for launch in (L.PLAIN, cursor.launch(inst, "x", 1)):
+            r = L.run_sandboxed(inst, [L.build_env(inst)["SHELL"], "-c", "cat <<X\nheld\nX\n"], (F.kernel,), launch=launch)
+            self.assertEqual((r.stdout, r.stderr), ("held\n", ""))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS sandbox rules")
     def test_a_home_below_the_shared_temp_folder_is_reached_with_cursor_too(self):
         home = Path(tempfile.mkdtemp(prefix="sia-isotest-", dir="/private/tmp"))
         self.addCleanup(shutil.rmtree, home, ignore_errors=True)

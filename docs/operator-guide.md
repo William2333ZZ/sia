@@ -106,11 +106,11 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
 | `status <Order or Run>`, `status --all` | One Order (`12`, `my-app#3`) or one Run (`a-0012`); the whole record: every Run, the queue, programs, projects and plan usage |
 | `inbox` | Everything waiting for you |
-| `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item, then `resume` |
+| `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
 | `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The local queue |
 | `approve <N>... [--note "<text>"]` | Approve and lock Orders; `<project>#<N>` for a project's own queue. The note becomes part of the Order's text |
 | `order drop <N> ["<why>"]`, `order hold <N>`, `order back <N>`, `order first <N>` | [Change your mind](#change-your-mind) about one Order |
-| `serve [--until-idle]` | Work approved Orders; with `--until-idle`, stop when the queue is empty |
+| `serve [--until-idle]` | Work approved Orders and wait for more, until `stop`; with `--until-idle`, stop when nothing is left to do |
 | `run "<request>"` | One Run on SIA itself, without an Order |
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
@@ -289,15 +289,12 @@ or back while you have not said yes since. `failed` there says that the Order's 
 GitHub tells people the same. It can come late, and SIA never goes by it against your yes.
 `kernel/state/paused.json` is there while your pause lasts.
 
-With `parallel_attempts` 1, `sia serve` ends when you stop its Run. While you hold that Run, SIA starts nothing else.
-
 ## Keep it running
 
 - `sia service install` has launchd (macOS) or systemd (Linux) start `sia serve` and restart it after a crash or
-  a reboot. Set `parallel_attempts` to 2 or more first: with 1, `serve` exits when the queue is empty.
-- With `parallel_attempts` 2 or more, a Run stopped by a crash, the service manager, GitHub not answering, or its
-  model service being down resumes by itself, up to 3 times. With 1, `serve` stops there; run `sia resume`. A Run you
-  stopped waits for you.
+  a reboot.
+- A Run stopped by a crash, the service manager, GitHub not answering, or its model service being down resumes by
+  itself while `sia serve` runs, up to 3 times. A Run you stopped waits for you.
 - The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
   `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
 
@@ -333,7 +330,7 @@ the modules it names.
 |---|---|---|
 | `limits` | required | `per_attempt_minutes` and `per_attempt_usd` for each Run |
 | `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex`, `opencode` (Linux only), `mcode` or `cursor` |
-| `parallel_attempts` | 1 | How many Runs at once |
+| `parallel_attempts` | 1 | How many Runs at once, 1 or more |
 | `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
 | `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
 | `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops. Until you merge it, the project's next Order starts without it, so two Orders that change the same file conflict. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, never in your folder |
@@ -353,8 +350,8 @@ the modules it names.
 
 ## Let SIA pick its own work
 
-It is off in a new home. To turn it on, set `"picking": {"enabled": true}` and `"parallel_attempts": 2` in the Kernel
-config, then restart `sia serve`. With one seat SIA never picks.
+It is off in a new home. To turn it on, set `"picking": {"enabled": true}` in the Kernel config, then restart
+`sia serve`.
 
 - When the queue is empty, SIA picks: AI writes at most 3 drafts of Orders for SIA's own part. SIA's own checks and the
   Kernel judge each one. A draft that passes waits in `sia inbox`, and nothing runs until you accept it.

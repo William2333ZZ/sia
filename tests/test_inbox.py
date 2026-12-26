@@ -185,7 +185,8 @@ class ProposedOrder(Case):
             return may
         self.assertEqual(keepers(keeper=KEEPER), {1, 2})
         self.assertEqual(keepers(keeper={**KEEPER, "screen": "words"}), {1})
-        for off in ({"keeper": {**KEEPER, "orders": "advise"}}, {"keeper": {**KEEPER, "mode": "shadow"}}, {}, {"keeper": KEEPER, "parallel_attempts": 1},
+        self.assertEqual(keepers(keeper=KEEPER, parallel_attempts=1), {1, 2})
+        for off in ({"keeper": {**KEEPER, "orders": "advise"}}, {"keeper": {**KEEPER, "mode": "shadow"}}, {},
                     {"keeper": KEEPER, "agent": {"adapter": "codex"}}):
             self.assertEqual(keepers(**off), set(), off)
         self.assertIn("the keeper cannot run", keeper.cannot_run(self.k))
@@ -195,21 +196,6 @@ class ProposedOrder(Case):
         self.assertEqual(keepers(keeper=KEEPER), set(), "what an abandoned Run asked is a person's")
         (self.k.state_dir / "a-0001.json").write_text("[]")
         self.assertEqual(keepers(keeper=KEEPER), set(), "a record that cannot be read stops the keeper's round")
-
-    def test_an_answer_that_waits_for_the_settings_says_only_that(self):
-        """WhatAnAnswerDoes.test_an_answer_that_is_kept holds the Kernel to it."""
-        self.propose()
-        self.ask("approve", picking.DONE_BY_WHAT, picking._done_ask("#8 was done by #6", {"issue": 8, "by": 6}, []), "a-0715:d", title="T")
-        self.ask("ask", "Which one?", "", "a-0715:ask:0")
-        self.assertNotIn("is kept", self.printed())
-        self.config(parallel_attempts=1)
-        for item in self.shown():
-            promises = [x for x in item["text"].split("\n") if x.startswith(("If you accept", "If you reject", "If you answer"))]
-            self.assertEqual(len(promises), 1 if item["kind"] == "question" else 2)
-            for x in promises:
-                self.assertRegex(x, r"^If you \w+: your answer is kept until SIA works on several Runs at a time \(parallel_attempts is 1 in this home "
-                                    r"now\)\. Then (the|#8|SIA) ")
-            self.assertEqual(item["text"].count("is kept"), len(promises))
 
     def test_a_title_that_stops_before_the_end_says_so(self):
         for n, (deliverable, shown) in enumerate({
@@ -472,17 +458,15 @@ class Questions(Case):
             self.ask("ask", words, "", f"a-0712:h{n}:question")
             self.assertEqual(self.shown()[-1]["text"].split("\n")[0], f"Answer this question? “{shown}”")
 
-    def test_what_carries_the_run_on_is_true_for_this_home(self):
+    def test_what_carries_the_run_on(self):
         self.ask("ask", "Which one?", "", "a-0712:h1:question")
         self.ask("approve", decision.SPEC, "#3 T\n\nbody", "a-0712:s", issue=3)
         self.ask("approve", decision.CHANGE, "#5 reason: x\n\nAfter the change:\ny", "a-0712:c", issue=5)
         self.ask("approve", decision.LABEL_APPROVAL, "#5: x", "a-0712:l", issue=5)
         self.ask("approve", decision.ORDERS, "x", "a-0712:o", issue=3)
-        for attempts, says in ((2, "The running SIA carries on by itself once Run 712 has all its answers; if SIA is not running, use `sia resume`."),
-                               (1, "SIA works on one Run at a time here and has stopped: use `sia resume` once Run 712 has all its answers.")):
-            self.config(parallel_attempts=attempts)
-            for item in self.shown():
-                self.assertEqual(item["text"].split("\n\n")[0].split("\n")[-1], f"After that: {says}")
+        for item in self.shown():
+            self.assertEqual(item["text"].split("\n\n")[0].split("\n")[-1],
+                             "After that: The running SIA carries on by itself once Run 712 has all its answers; if SIA is not running, use `sia resume`.")
 
     def test_a_question_whose_run_cannot_be_read_still_shows(self):
         for key in ("a-0712:ask:0", "a-0712:h1:question"):
@@ -1152,19 +1136,14 @@ class WhatAnAnswerDoes(test_picking.Case):
         self.gh.close(1, "")  # done: with an approved Order in the queue no round starts
         self.assertIn("too big for now", self.next_round_reads())
 
-    def test_an_answer_that_is_kept(self):
-        """With one Run at a time nothing carries an answer to picking out; the first `sia serve` that works on more does."""
+    def test_an_answer_is_carried_out_with_one_place_too(self):
         self.round_(test_picking.order("Add a --name option to hello"))
-        for attempts, state in ((1, "open"), (2, "closed")):
-            f = self.home.kernel / "config.json"
-            f.write_text(json.dumps({**json.loads(f.read_text()), "parallel_attempts": attempts, "picking": {"enabled": False}}))
-            if attempts == 1:
-                [item] = self.items()
-                self.assertIn("If you reject: your answer is kept until SIA works on several Runs at a time", item["text"])
-                self.dm.reply(item["number"], "reject", "too big for now")
-            r = self.home.sia("serve", "--until-idle", timeout=120)
-            self.assertNotIn("Traceback", r.stdout + r.stderr)
-            self.assertEqual(self.gh.get_issue(1)["state"], state, r.stdout + r.stderr)
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "parallel_attempts": 1, "picking": {"enabled": False}}))
+        [item] = self.items()
+        self.dm.reply(item["number"], "reject", "too big for now")
+        r = self.home.sia("serve", "--until-idle", timeout=120)
+        self.assertEqual((r.returncode, self.gh.get_issue(1)["state"]), (0, "closed"), r.stdout + r.stderr)
 
     def test_a_claim_that_an_order_is_done(self):
         for _ in range(3):

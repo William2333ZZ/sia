@@ -36,13 +36,13 @@ def gone(pid: int) -> bool:
 
 
 class Case(GatesCase):
-    def interrupted(self, how: str) -> None:
+    def interrupted(self, how: str, parallel: int | None = 2) -> None:
         """One Run is half done when it stops. how:
         crash  - the dispatcher and the Run's own process both died (power, out of memory): nobody recorded the stop;
         term   - the dispatcher got SIGTERM (a service manager restarting it, the machine shutting down);
         stop   - a person ran `sia stop`;
         ctrl_c - a person pressed Ctrl-C in the terminal of `sia serve`."""
-        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=2)
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=parallel)
         self.approve(1)
         proc = self.home.background("serve")
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
@@ -61,7 +61,7 @@ class Case(GatesCase):
             proc.send_signal(signal.SIGTERM if how == "term" else signal.SIGINT)
             out, err = proc.communicate(timeout=60)
             self.assertNotIn("Traceback", out + err)
-        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)  # quick this time
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=parallel)  # quick this time
 
     def run_(self) -> dict:
         return self.home.attempts()[0]
@@ -83,7 +83,13 @@ class Case(GatesCase):
 
 class Crash(Case):
     def test_a_run_whose_processes_died_carries_on_with_the_next_serve_without_a_person(self):
-        self.interrupted("crash")
+        self.carried_on(2)
+
+    def test_so_it_does_in_a_home_with_one_place(self):
+        self.carried_on(None)
+
+    def carried_on(self, parallel: int | None) -> None:
+        self.interrupted("crash", parallel)
         self.serve()
         a = self.run_()
         self.assertEqual((a["status"], a["resumes"]), ("succeeded", 1), a["reason"])

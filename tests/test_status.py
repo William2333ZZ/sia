@@ -273,12 +273,6 @@ class InLine(MadeUp):
         self.assertEqual(shown[""][0], "Nothing waits for you, no Run is at work, 3 Orders are in line.")
         self.assertIn("#6  “Fix the parser”  Run 3 goes on by itself", shown[status.IN_LINE])
 
-    def test_with_one_seat_only_a_person_has_it_go_on(self):
-        self.config(parallel_attempts=1)
-        self.run_on(5, status="stopped", stop_kind="crash", reason="It was cut off.")
-        self.assertEqual(self.part(status.WAITS), [
-            "sia resume 1  Run 1 is stopped (SIA's Kernel process exited by accident): #5 “Fix the parser”"])
-
 
 class Idle(MadeUp):
     def test_what_gives_sia_work(self):

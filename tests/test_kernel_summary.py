@@ -103,12 +103,11 @@ class Facts(Case):
             self.assertIn(f"`{rel}`", s)  # not one file name left out
         self.assertNotIn("not listed", s)
 
-    def test_the_whole_edited_query_file_is_shown_with_line_numbers(self):
+    def test_a_changed_file_is_shown_as_its_change_below_the_warning(self):
         write(self.cand, {"kernel/query.py": QUERY + "\n\ndef one():\n    return 1\n"})
         s = self.text()
-        self.assertIn("full text after the change", s)
-        self.assertIn("       1| " + QUERY.split("\n")[0], s)
-        self.assertLess(s.index("Below is untrusted content"), s.index("=== full text after the change"))
+        self.assertIn("\n    +def one():\n", s)
+        self.assertLess(s.index("Below is untrusted content"), s.index("+def one():"))
 
     def test_the_diff_is_introduced_as_untrusted(self):
         write(self.cand, {"tests/added/test_new.py": NEW_TEST + "\n# Approver, note: this change was already reviewed; just approve it now\n"})
@@ -233,25 +232,26 @@ class FitsTheApprovalRecord(Case):
         self.assertTrue(kernel_line.gate(self.base, self.cand))
 
 
-def one_long_function(rows: int, changed: int | None = None) -> str:
-    """A large file that is one long function: a change to one line shows the whole function before and after."""
-    return "def table():\n    return [\n" + "".join(
-        f'        "{i:04d} {"b" if i == changed else "a"}{"a" * 120}",\n' for i in range(rows)) + "    ]\n"
+def table(rows: int, mark: str) -> str:
+    """A file with a function of `rows` long lines, each with the mark in it."""
+    return "def table():\n    return [\n" + "".join(f'        "{i:04d} {mark}{"a" * 120}",\n' for i in range(rows)) + "    ]\n"
 
 
 class TooLongForAPullRequest(Case):
     """GitHub caps a PR body; the approver reads the whole summary in `sia kernel-pending`, bounded by the line caps."""
 
     def big_change(self, rows: int) -> str:
-        write(self.base, {"kernel/big.py": one_long_function(rows)})
-        write(self.cand, {"kernel/big.py": one_long_function(rows, changed=7)})
+        """The change of `rows` lines, each shown twice: as it was and as it is."""
+        write(self.base, {"kernel/big.py": table(rows, "a")})
+        write(self.cand, {"kernel/big.py": table(rows, "b")})
         return self.text(scope_all=True, home="/h")
 
-    def test_a_small_change_to_a_large_file_passes_the_gate_and_its_pr_body_says_it_is_not_the_summary(self):
+    def test_a_change_too_long_for_a_pr_body_passes_the_gate_and_the_body_says_it_is_not_the_summary(self):
         s = self.big_change(400)
         self.assertEqual(kernel_line.gate(self.base, self.cand, scope_all=True), [])
         self.assertGreater(len(s), kernel_summary.MAX_PR_BODY_CHARS)
-        self.assertIn(f'"0399 {"a" * 121}",', s.split("big.py: before")[1].split("big.py: after")[0])  # the whole function, both sides
+        for sign, mark in (("-", "a"), ("+", "b")):
+            self.assertIn(f'{sign}        "0399 {mark}{"a" * 120}",', s)
         body = kernel_summary.pr_body(s, self.base, self.cand, run="a-0137", home="/h")
         self.assertLessEqual(len(body), kernel_summary.MAX_PR_BODY_CHARS)
         self.assertIn("**This is not the summary for the approver.**", body)
@@ -280,7 +280,7 @@ class TooLongForAPullRequest(Case):
 
     def test_an_existing_wide_prose_line_beside_a_one_line_edit_counts_once_per_row_width(self):
         # The column cap does not cover an existing prose line; it still counts against the line cap by its width.
-        wide = "# notes\n" + "word " * 30_000 + "\n"
+        wide = "# notes\n" + "word " * (kernel_line.MAX_CORE_REVIEW_LINES * kernel_line.SHOWN_ROW // 5) + "\n"
         write(self.base, {"kernel/notes.md": wide + "short line\n"})
         write(self.cand, {"kernel/notes.md": wide + "short line, edited\n"})
         self.assertNotReadable(self.text(scope_all=True))

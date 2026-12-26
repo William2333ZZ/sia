@@ -98,13 +98,10 @@ CHECKLIST = {
         "tests": ("tests.test_order_moves",),
     },
     "kernel/dispatch.py": {
-        "prevents": "An Order has at most one unfinished Run at a time; a dispatched Order that is done is still "
-                    "closed or marked failed; dispatching one at a time stops after failures in a row.",
+        "prevents": "An Order has at most one unfinished Run at a time, and one that the person took back does not start.",
         "asks": ("Does doing still count every unfinished Run (waiting for the decision maker, stopped midway, "
                  "reviewed but not yet swapped in) as holding its Order?",
-                 "Do settle and serve still close the Order or withdraw its approval through "
-                 "order_queue.settle_item when they finish? Does serve still stop at the gate for failures in a "
-                 "row?"),
+                 "Does begin still look at the person's yes again after it saved the Run?"),
         "tests": ("tests.test_one_run_per_item", "tests.test_queues", "tests.test_approve_while_serving", "tests.test_gates",
                   "tests.test_parallel", "tests.test_seats"),
     },

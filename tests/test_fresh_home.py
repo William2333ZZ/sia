@@ -153,7 +153,7 @@ class Picks(Case):
             "orders/1.json": self.draft(),
             "orders/2.json": self.draft(title="Everybody sees the Line in use", deliverable="sia lines names the Line in use", serves="B9.9"),
             "orders/3.json": self.draft(why="")}}}}}},
-            picking={"enabled": True, "max_empty_rounds": 1}, parallel_attempts=2)  # one seat never picks
+            picking={"enabled": True, "max_empty_rounds": 1})
         self.sia("serve", "--until-idle")
 
         good, bad, no_reason = self.run_record(1)["picking"]["results"]

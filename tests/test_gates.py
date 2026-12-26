@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import gates, runs
+from kernel import gates, parallel, runs
 from tests.test_parallel import Case as ParallelCase, impl_writes
 
 FAILS = {"turns": [{"error": True, "result": {"skill": "implement"}}]}
@@ -115,7 +115,7 @@ class FailureStreak(Case):
         self.assertIn("error", by_item[one]["reason"])
         # While closed: new approvals are not dispatched, and `sia status` says which gate, the numbers behind it, and how to reopen.
         three = self.home.file_and_approve(title="third", body="Acceptance: the third.")
-        self.serve()
+        self.serve(expect=3)
         self.assertEqual(len(self.home.attempts()), 2)
         status = self.home.sia("status", "--all").stdout
         self.assertIn("SIA paused new work for fake Claude", status)
@@ -258,15 +258,42 @@ class ModelServiceDown(Case):
         self.assertEqual(self.streak(1), {})
 
 
-class OneAtATime(Case):
-    def test_serial_serve_stops_after_the_streak_too(self):
+class OnePlace(Case):
+    def test_a_streak_ends_serve_until_idle_with_what_stopped_it(self):
         self.home.setup({1: FAILS, 2: FAILS, 3: impl_writes({"sia/z.py": "Z = 1\n"})}, parallel=None)
         self.config(pause_after_failures=2)
         self.approve(3)
-        r = self.home.sia("serve", timeout=300)
-        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("the last 2 Runs", r.stdout)
+        out = self.serve(expect=3).stdout
+        self.assertIn("the last 2 Runs", out)
+        self.assertNotIn("No approved work is left", out)
         self.assertEqual(len(self.home.attempts()), 2)
+
+    def test_a_login_that_fails_between_two_orders_ends_it_too(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=3), 2: impl_writes({"sia/two.py": "Y = 1\n"})}, parallel=None)
+        self.approve(2)
+        proc = self.home.background("serve", "--until-idle")
+        self.addCleanup(proc.kill)
+        self.home.wait_for(lambda: self.home.events("call_started"))
+        agent = json.loads((self.home.kernel / "config.json").read_text())["agent"]
+        self.config(agent={**agent, "behaviors": {**agent["behaviors"], "login_check": "fail"}})
+        login = self.home.kernel / "state" / "login.json"
+        login.write_text(json.dumps({**json.loads(login.read_text()), "ok_at": 0}))  # an hour later: the check is due
+        out, err = proc.communicate(timeout=120)
+        self.assertEqual((proc.returncode, [a["status"] for a in self.home.attempts()]), (2, ["succeeded"]), out + err)
+        self.assertIn("a program cannot log in", out)
+        self.assertIn("claude-login", out)
+        self.assertNotIn("No approved work is left", out)
+
+    def test_so_does_a_program_that_is_no_longer_set_up(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=None)
+        why = "SIA did not start: the program is gone. Install it again."
+        with mock.patch.object(parallel.InUse, "why_not_start", return_value=why):
+            k = self.kernel()
+            self.assertEqual(parallel.serve(k, until_idle=True)[0], 0, "no Order is in line")
+            self.approve(1)
+            code, text = parallel.serve(k, until_idle=True)
+        self.assertEqual((code, text), (2, why))
+        self.assertEqual(self.home.attempts(), [])
 
 
 class QuotaHit(Case):
@@ -279,7 +306,7 @@ class QuotaHit(Case):
                                                   "status": "rejected"})
         self.home.setup({1: impl, 2: impl_writes({"sia/y.py": "Y = 1\n"})}, parallel=2)
         one = self.approve(1)[0]
-        self.serve(expect=3)
+        self.assertIn("`sia serve` carries on by itself: Run 1.", self.serve(expect=3).stdout)
         a = self.home.attempts()[0]
         self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "plan"))  # stopped, not failed
         self.assertTrue(json.loads((self.home.kernel / "state" / "items.json").read_text())[str(one)]["approved"])
@@ -294,6 +321,19 @@ class QuotaHit(Case):
         self.assertEqual(by_item[one]["status"], "succeeded", by_item[one]["reason"])
         self.assertEqual(by_item[one]["resumes"], 1)
         self.assertEqual(by_item[two]["status"], "succeeded", by_item[two]["reason"])
+
+    def test_a_slot_of_another_program_counts_also_when_there_are_more_slots_than_places(self):
+        self.home.setup({n: impl_writes({f"sia/f{n}.py": f"N = {n}\n"}) for n in (1, 2)}, parallel=None)
+        agent = json.loads((self.home.kernel / "config.json").read_text())["agent"]
+        (self.home.kernel / "state").mkdir(exist_ok=True)
+        (self.home.kernel / "state" / "programs.json").write_text(json.dumps({"fake": {"until": time.time() + 3600, "attempt": "a-0001"}}))
+        for order, places, programs in ((1, 1, ("fake", "fake-codex")), (2, 2, ("fake", "fake", "fake-codex"))):
+            with self.subTest(places=places):
+                self.config(parallel_attempts=places, agent={**agent, "slots": [{"implementer": p, "reviewer": p} for p in programs]})
+                self.approve(1)
+                self.serve()
+                self.assertEqual([(a["status"], a["programs"]["implementer"]) for a in self.home.attempts()],
+                                 [("succeeded", "fake-codex")] * order)
 
 
 class GitHubWritesCatchUp(Case):

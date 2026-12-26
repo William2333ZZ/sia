@@ -63,7 +63,7 @@ sia demo
 - **Review 审查的不是自己做的东西。** 它在另一个沙箱里运行，不能修改这份改动。在默认的 Line 里，它拿到的是做好的改动，看不到 Implement 的计划、笔记和提交说明（[kernel/review_copy.py](kernel/review_copy.py)）。如果是修 bug，它还会拿到 Implement 报告的修复前后的输出，并把那项检查重新跑一遍。
 - **干活的 AI 不能推送代码。** 在 `sia start` 建好的环境里，干活的程序手里没有能访问你 GitHub 账号的登录凭证。推送代码的是 Kernel，而且要先通过它自己的检查（[SECURITY.md](SECURITY.md#what-the-sandbox-stops)）。
 - **它会改进自己，你随时能退回去。** 提示词和步骤顺序属于 SIA 自己的那部分代码，Run 可以修改它们。这部分每出一个新版本，Kernel 都会先测试，再让它完成一次小改动，证明它还能干活，旧版本也全都留着。`sia rollback <version>` 退回的是 SIA 自己的这部分，不会动你的项目。到 2026 年 12 月 22 日，各次 Run 已经为 SIA 自己合并了 [264 个 pull request](https://github.com/William2333ZZ/sia/pulls?q=is%3Apr+is%3Amerged+base%3Asia-live)，都在 `sia-live` 分支上。你装好的 SIA，起点就是它这样自己改出来的一个版本。
-- **它能自己找下一件事做，改进的是它自己。** 队列空了，SIA 可以起草一些改进 SIA 的 Order。一开始，它只针对自己的记录里已经出现的毛病起草修复，你也可以给它定一个目标。它不会替你的项目找活。这个功能默认关闭，打开时 `parallel_attempts` 要设为 2 或更大，见[让 SIA 自己找活干](docs/operator-guide.md#let-sia-pick-its-own-work)。打开之后每条 Order 仍然由你批准，除非你把自动批准也打开（[ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)）。
+- **它能自己找下一件事做，改进的是它自己。** 队列空了，SIA 可以起草一些改进 SIA 的 Order。一开始，它只针对自己的记录里已经出现的毛病起草修复，你也可以给它定一个目标。它不会替你的项目找活。这个功能默认关闭，打开的办法见[让 SIA 自己找活干](docs/operator-guide.md#let-sia-pick-its-own-work)。打开之后每条 Order 仍然由你批准，除非你把自动批准也打开（[ADR-0024](docs/adr/README.md#adr-0024-sia-picks-its-own-work-when-idle)）。
 - **不用部署任何东西。** SIA 只要 Python 和一个文件夹，没有数据库，也没有要装的依赖包（[tests/test_boundaries.py](tests/test_boundaries.py)）。它的网页由这台电脑上的一个小网络服务提供，只在你打开它的时候运行。
 
 ## 你需要准备什么
@@ -105,6 +105,8 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 3. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
 4. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果。
 5. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
+
+想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service install` 把这件事交给系统。
 
 它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，也可以回答它的问题。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
 
@@ -192,7 +194,7 @@ SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，�
 
 ### 终端要一直开着吗？
 
-不用。先把 `parallel_attempts` 设为 2 或更大，再运行 `sia service install`。之后就算崩溃或重启，SIA 也会继续运行。见[让它一直运行](docs/operator-guide.md#keep-it-running)。
+不用。运行 `sia service install`，之后就算崩溃或重启，SIA 也会继续运行。见[让它一直运行](docs/operator-guide.md#keep-it-running)。
 
 ### 它做到什么程度了？
 

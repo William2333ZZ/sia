@@ -34,7 +34,9 @@ if where:
 os.execvp(argv[1], argv[1:])
 """
 
-# Like bin/sia, except that the system is first taken for Linux and bwrap is faked.
+# Like bin/sia, except that the system is first taken for Linux and bwrap is faked. `sia serve` starts a process of its own
+# for each Run. It gets the lines above the mark too.
+MARK = "# ---- the command"
 ENTRY = """
 import sys
 from pathlib import Path
@@ -42,7 +44,10 @@ sys.path.insert(0, {repo!r})
 from kernel import launcher, survivors
 launcher.SYSTEM, launcher.BWRAP, survivors.PROC = "linux", {bwrap!r}, Path({proc!r})
 launcher.PTRACE_RULE = {ptrace!r}  # a file saying 1, as on Ubuntu: commands cannot read their parent's memory
+{mark}
 from kernel import cli
+from kernel import parallel
+parallel.WORKER_BOOT = open({entry!r}).read().split({mark!r})[0] + parallel.WORKER_BOOT
 sys.exit(cli.main(sys.argv[1:]))
 """
 
@@ -56,7 +61,8 @@ def pretend_linux(case: unittest.TestCase) -> Path:
     (proc / "self" / "ns").mkdir(parents=True)
     (proc / "self" / "ns" / "pid").symlink_to("pid:[1]")
     (tmp / "ptrace_scope").write_text("1\n")
-    entry.write_text(ENTRY.format(repo=str(REPO), bwrap=str(bwrap), proc=str(proc), ptrace=str(tmp / "ptrace_scope")))
+    entry.write_text(ENTRY.format(repo=str(REPO), bwrap=str(bwrap), proc=str(proc), ptrace=str(tmp / "ptrace_scope"),
+                                  entry=str(entry), mark=MARK))
     for module in (test_kernel_skeleton, test_orchestration, test_parallel):
         patch = mock.patch.object(module, "SIA", [sys.executable, str(entry)])
         patch.start()

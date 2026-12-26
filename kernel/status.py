@@ -148,15 +148,12 @@ class _Home:
         return workflow_host.decision_maker(self.k)
 
     @cached_property
-    def paused(self) -> list[tuple[dict, resuming.Verdict, bool]]:
-        """The Runs that are stopped part-way, but for those whose Order the person holds: (Run, why, whether it goes on by
-        itself). Only a SIA with several seats carries one on; with one seat a person does (`sia resume`)."""
+    def paused(self) -> list[tuple[dict, resuming.Verdict]]:
+        """The Runs that are stopped part-way, but for those whose Order the person holds, each with why."""
         if not any(map(runs.is_pending, self.attempts)):
             return []
         verdicts = resuming.verdicts(self.k, self.attempts, {i.get("attempt") for i in self.inbox.open_items()})
-        seats, asked_for = self.raw.get("parallel_attempts", 1) not in (None, 1), resuming.requested(self.k)
-        return [(a, v, v.by_itself and (seats or a["id"] in asked_for)) for a in self.attempts
-                if (v := verdicts.get(a["id"])) and desks.where(a) not in self.held]
+        return [(a, v) for a in self.attempts if (v := verdicts.get(a["id"])) and desks.where(a) not in self.held]
 
 
 def _show(at: tuple[str, int]) -> str:
@@ -184,8 +181,8 @@ def _waiting(home: _Home) -> Iterator[Row]:
     by_id = {a["id"]: a for a in home.attempts}
     for p in kernel_approval.pending(kernel_gate.state_dir(k)):
         yield Row("sia kernel-pending", f"Use this change to the Kernel? {_about(by_id[p['run']]) if p['run'] in by_id else p['run']}")
-    for a, v, by_itself in home.paused:
-        if by_itself or (runs.is_waiting(a) and not v.by_itself):  # what it waits for is above
+    for a, v in home.paused:
+        if v.by_itself or runs.is_waiting(a):  # what it waits for is above
             continue
         yield Row(f"sia resume {a['number']}", f"Run {a['number']} {_stopped(a, v)}: {_about(a)}")
     settled_there = {(desks.SIA, picking.order_asked(i)) for i in home.inbox.open_items()}  # `sia accept` is above
@@ -242,8 +239,8 @@ def _stands_at(a: dict, station: str) -> str:
 
 
 def _line(home: _Home) -> Iterator[Row]:
-    for a, _, by_itself in home.paused:
-        if by_itself:
+    for a, v in home.paused:
+        if v.by_itself:
             yield Row(desks.show(a) or f"Run {a['number']}", _title(a), f"Run {a['number']} goes on by itself")
     waits = []
     for i, desk in enumerate(desks.every(home.k)):

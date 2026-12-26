@@ -10,6 +10,16 @@ On `master` since 0.2.0:
   show a part of your key. The key is now also taken out of an answer that spells it in `\uXXXX` escapes.
 - **Security:** a model service can no longer fill the day's tokens by reporting a count that no request can reach, nor
   keep SIA reading an answer without an end.
+- `sia serve` stays up in every home until `sia stop`, and takes each Order that you approve. While it works it takes your
+  answers, carries on by itself a Run that a crash cut off, and does the next Order while one waits for you. Before, a home
+  with `parallel_attempts` at 1, as a new home has, had a loop that did none of these three, and that ended when nothing was
+  left to do or when a Run waited. If you count on that end, in a script for example, use `sia serve --until-idle`.
+  If you go back with `sia switch-kernel --back` while a Run works in such a home, SIA ends with that Run: type `sia serve`
+  again.
+- `sia service install`, picking and the keeper work with one seat too.
+- A seat that names two programs goes on with one while the other has used up its plan. Before, only a home with one seat
+  did that. When a used-up plan or failed Runs keep `sia serve --until-idle` from every Order, it now says so, and exits
+  with 3. When a login or the set-up does, it says what to do, and exits with 2.
 - In a new home Cursor does the work, on macOS and Linux. `sia start` asks for the model it works with: a service's base
   URL, a model's name, an API key and two token limits. It asks the model for one word before it stores anything.
   `sia cursor-login` does that step alone. For Claude Code, use `sia start --agent claude-code` or
@@ -22,9 +32,10 @@ On `master` since 0.2.0:
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
   now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
 - `sia open` shows a home in your browser with one command. You see what waits for you and answer it there, what is in work,
-  what comes next, and each Line with its stations: which issue is at which one, and what came off. SIA downloads the page
-  the first time, checks that it is the one this SIA was made for, and runs it on this computer only. The page answers only
-  who has the link that the command prints, which is new at each start. It needs Node.js 22 or newer.
+  what comes next, and each Line with its stations: which issue is at which one, and what came off. Each station has a colour
+  of its own, and what waits for you is amber. SIA downloads the page the first time, checks that it is the one this SIA was
+  made for, and runs it on this computer only. The page answers only who has the link that the command prints, which is new
+  at each start. It needs Node.js 22 or newer.
 - `sia demo` offers to show its result there, and `sia start` names the command.
 - SIA can know which folder on your computer is your own checkout of a project, so that its page lists the git worktrees you
   made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
@@ -93,6 +104,8 @@ On `master` since 0.2.0:
   naming what had stopped the Order when SIA proposed it.
 - An Order that is turned down, by you in the inbox or by SIA itself, is now closed on GitHub as not
   planned, no longer as completed.
+- SIA can add a command to its own Kernel. What you read before you approve such a change now shows every line that changed
+  with ten lines around it, not each changed file whole. So a change to a long file is no longer refused as too long to read.
 - An Order labelled `kernel-line` is refused at once while the Kernel Line is off. Before, an ordinary Run worked on it
   and could not finish it.
 - While nothing happens, SIA takes next to no processor time, however many Runs a home holds. Before, it read all of them
@@ -111,6 +124,10 @@ On `master` since 0.2.0:
   sentence of a technical text, and the reason stood nowhere.
 - On macOS, Cursor's file tools work in the sandbox. Before, they refused every write, and Cursor changed each file through
   its shell.
+- On macOS, here documents work in the sandbox, as in `python3 - <<X`. Before, each one failed, and every command that Cursor
+  ran there carried three lines about it.
+- The first look that Review takes at a change works. SIA names the start of a change in its instructions, and now git knows
+  that name too. Before, the command failed in nearly every Run, and Review began again.
 - Your home keeps its versions. To move one to the version a release starts from, run
   `sia switch-sia <tag> --repo .` in your clone. That drops the changes SIA made to its own part in your home;
   `sia switch-sia --back` returns.

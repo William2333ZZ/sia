@@ -606,7 +606,7 @@ def rollback(kernel, target: str) -> tuple[int, str]:
     try:
         kernel.lock()
     except runs.Refused:
-        return runs.EXIT_REFUSED, "Not rolled back: a Run is going on now. Wait for it to end, or stop it first with `sia stop`."
+        return runs.EXIT_REFUSED, "Not rolled back: a Run is going on now (or `sia serve` is running). Wait for it to end, or stop it first with `sia stop`."
     kernel.runs.recover()
     paused = [a for a in kernel.runs.all() if runs.is_pending(a)]
     if paused:
