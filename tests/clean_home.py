@@ -59,7 +59,8 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
         return f"{shlex.join([sys.executable, str(REPO / 'tests/at_terminal.py'), json.dumps(answers)])} {command}"
     model = [("The service's base URL", (t / "address").read_text()), ("The model's name", model_service.MODEL),
              ("The API key, or", model_service.KEY), ("tokens a Run may use", "20"), ("tokens a day", "100")]
-    answers = [("Where?", ""), ("Minutes", "60"), *model, ("Which command", "python3 -m unittest"), ("Connect it?", "y")]
+    answers = [("Where?", ""), ("Minutes", "60"), *model, ("Which command", "python3 -m unittest"), ("Connect it?", "y"),
+               ("among your apps", "n")]  # asked last, and only where there are apps
     return [
         (re.compile(re.escape(URL)),
          lambda run: "\n".join((f"{me('--archive', t, old, new)}", run.replace(URL, (t / "sia.tar.gz").as_uri()),
