@@ -222,6 +222,12 @@ def install_steps(u: Unit, state: str) -> list[list[str]]:
     return {"absent": [load], "loaded": [[LAUNCHCTL, "bootout", f"{_domain()}/{u.name}"], load], "running": []}[state]
 
 
+def resident(k) -> bool:
+    """Whether the system keeps SIA running now."""
+    u = unit(k.home)
+    return state_of(u, *_run(query(u)))[0] == "running"
+
+
 def uninstall_steps(u: Unit, state: str) -> list[list[str]]:
     if u.system == "linux":
         return [[SYSTEMCTL, "--user", "disable", "--now", f"{u.name}.service"]]

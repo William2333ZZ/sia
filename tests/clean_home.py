@@ -60,7 +60,7 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
     model = [("The service's base URL", (t / "address").read_text()), ("The model's name", model_service.MODEL),
              ("The API key, or", model_service.KEY), ("tokens a Run may use", "20"), ("tokens a day", "100")]
     answers = [("Where?", ""), ("Minutes", "60"), *model, ("Which command", "python3 -m unittest"), ("Connect it?", "y"),
-               ("among your apps", "n")]  # asked last, and only where there are apps
+               ("Keep SIA running", "n"), ("among your apps", "n")]  # the last one only where there are apps
     return [
         (re.compile(re.escape(URL)),
          lambda run: "\n".join((f"{me('--archive', t, old, new)}", run.replace(URL, (t / "sia.tar.gz").as_uri()),
@@ -71,7 +71,8 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
         (re.compile(r"^sia start "),
          lambda run: "\n".join((f"{typed(answers, run)} | tee {t / 'start.txt'}",
                                 f"{me('--printed', t, old, new)} > {t / 'order.sh'}", f". {t / 'order.sh'}")),
-         "the answers are typed in a terminal. The agent program and its model are stand-ins: no plan usage. Then the script "
+         "the answers are typed in a terminal, a no to keeping SIA running among them. The agent program and its model are "
+         "stand-ins: no plan usage. Then the script "
          "runs the commands it printed, but for `sia open`, which keeps a page open"),
         (re.compile(r"^sia cursor-login$"), lambda run: typed(model, run),
          "the answers are typed in a terminal, for the same stand-ins"),

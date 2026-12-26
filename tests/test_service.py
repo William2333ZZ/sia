@@ -549,6 +549,11 @@ class Install(Case):
         self.service("install", Manager(), system="linux")
         self.assertIn("4242", self.service("status", Manager(show=UNIT_RUNNING), system="linux")[1])
 
+    def test_the_system_keeps_sia_running_only_while_its_job_runs(self):
+        for answer, want in ((ABSENT, False), (LOADED, False), (RUNNING, True)):
+            with mock.patch.object(service, "_run", return_value=answer), mock.patch.object(sys, "platform", "darwin"):
+                self.assertIs(service.resident(self.kernel), want)
+
     def test_systemd_tells_absent_loaded_and_running_apart_as_launchd_does(self):
         u = self.job("linux")
         self.assertEqual(service.state_of(u, *UNIT_ABSENT), ("absent", ""))

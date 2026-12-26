@@ -192,7 +192,7 @@ FROZEN = (
 # Size now: 69 of the 83 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
-# Also outside the base: sia_switch.py (open), service.py (only cli.py and status.py import it; guard class, ADR-0031) and
+# Also outside the base: sia_switch.py (open), service.py (only cli.py, start.py and status.py import it; guard class, ADR-0031) and
 # console.py, desktop.py, doctor.py, demo.py, start.py, status.py, changes.py, tidy.py and model_login.py (only kernel/cli.py reaches them;
 # listed with the gate, as the entry is, and model_login.py with the credentials).
 CORE_GATE = (

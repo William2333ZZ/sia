@@ -13,6 +13,9 @@ python3 -m unittest tests.test_start -v
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import io
 import json
 import os
 import re
@@ -22,11 +25,13 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import tracemalloc
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from kernel import demo, doctor, runs, sandbox_run
+from kernel import demo, doctor, runs, sandbox_run, service, start
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
 from tests.model_service import KEY, MODEL
@@ -35,11 +40,13 @@ REPO = Path(__file__).resolve().parent.parent
 TOKEN = "sk-ant-oat01-" + "a-made-up-token-" * 3
 # bin/sia, with the sandbox taking a script in a temp folder for an installed program, no call to a real model or to gh.
 SIA = (sys.executable, "-c", model_service.PLAIN_HTTP + f"""import os, sys; sys.path.insert(0, {str(REPO)!r})
-from kernel import cli, console, github_channel, launcher, login_check
+from kernel import cli, console, github_channel, launcher, login_check, start
 github_channel.gh_account = lambda: (launcher.Found("gh", "gh", "/usr/bin/true", ()), "someone", "")
 launcher.unreadable_in_sandbox = lambda found: ""
 login_check.check = lambda k, program, root=None: os.environ.get("CHECK_SAYS", "")
 console.prepare = lambda home: None  # tests/test_open.py gets the page
+if not os.environ.get("BACKGROUND"):
+    start.Guide.background = lambda self, k: False  # its question; the tests in Background answer it
 if os.environ.get("NO_SANDBOX"):
     launcher.sandbox_problem = lambda: "no sandbox here"
 sys.exit(cli.main(sys.argv[1:]))""")
@@ -54,11 +61,30 @@ if sys.argv[1:] == ["setup-token"]:
 else:
     print("0.0.0 (stand-in)")
 """
+# launchctl and systemctl: the job runs as the real ones run it, with the environment of the job and nothing else.
+MANAGER = f"""#!{sys.executable}
+import json, os, subprocess, sys; sys.path.insert(0, {str(REPO)!r})
+from pathlib import Path
+from kernel import demo, service
+home = Path(os.environ["HOME"]) / "sia-home"
+job, config, pid = service.unit(home), home / "kernel" / "config.json", home / "job.pid"
+if {{"bootstrap", "enable"}} & {{*sys.argv}}:
+    assert job.file.read_text() == service.render(job)
+    (home.parent / "config.was").write_text(config.read_text())
+    config.write_text(json.dumps({{**json.loads(config.read_text()), "agent": {{**demo.AGENT, "adapter": "fake"}}}}))
+    pid.write_text(str(subprocess.Popen(job.argv, env={{"HOME": os.environ["HOME"], **dict(job.env)}}, start_new_session=True,
+                                        stdin=subprocess.DEVNULL, stdout=open(job.log, "w"), stderr=subprocess.STDOUT).pid))
+elif {{"print", "show"}} & {{*sys.argv}}:
+    if not pid.exists() or os.system(f"kill -0 {{pid.read_text()}} 2> /dev/null"):
+        sys.exit(113)  # no such job yet
+    print("state = running\\nLoadState=loaded\\nActiveState=active")
+"""
 WHERE, MINUTES, A_RUN, A_DAY = "Where?", "Minutes", "tokens a Run may use", "tokens a day"
 SERVICE, NAMED, SECRET = "The service's base URL", "The model's name", "The API key, or"
 FOLDER, NAME, TEST, CONNECT = "Which folder?", "A short name", "Which command", "Connect it?"
 SAME = "Is it the same project?"
 APP = "Put SIA among your apps"  # only with a Node.js and a desktop, and this computer may have both
+KEEP = "Keep SIA running in the background?"
 OWN = "Do that?"  # keep where their folder is, for a project connected before SIA kept it
 HOME = (WHERE, MINUTES, SERVICE, NAMED, SECRET, A_RUN, A_DAY)  # what a new home asks for
 QUESTIONS = (*HOME, FOLDER, TEST, CONNECT)
@@ -84,6 +110,7 @@ class Case(unittest.TestCase):
         (self.person / ".gitconfig").write_text("[user]\n\tname = a person\n\temail = person@example.invalid\n")
         self.app = self.project("my code/my app")
         self.node("v18.0.0")
+        self.manager("#!/bin/sh\necho no manager here\nexit 9\n")
         self.env = {"HOME": str(self.person), "PATH": f"{self.person / 'node'}:{os.environ['PATH']}", "LANG": "en_US.UTF-8",
                     "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "GIT_CONFIG_NOSYSTEM": "1"}
         self.usual = {WHERE: "", MINUTES: "60", A_RUN: "20", A_DAY: "100", SERVICE: self.service.address, NAMED: MODEL,
@@ -95,6 +122,13 @@ class Case(unittest.TestCase):
         at.parent.mkdir(exist_ok=True)
         at.write_text(f"#!/bin/sh\necho {version}\n")
         at.chmod(0o755)
+
+    def manager(self, text: str) -> None:
+        """The system's service manager, which no test here may reach: this one is before it on the PATH."""
+        for name in ("launchctl", "systemctl"):
+            at = self.person / "node" / name
+            at.write_text(text)
+            at.chmod(0o755)
 
     def project(self, name: str) -> Path:
         app = self.person / name
@@ -294,6 +328,67 @@ class FromNothing(Case):
                                HTTPS_PROXY="http://someone:hunter2@127.0.0.1:1")
         self.assertEqual((code, self.raw()["network"]), (runs.EXIT_PAUSED, {"proxy": "http://127.0.0.1:1"}), out)
         self.assertNotIn("hunter2", out)
+
+
+class Background(Case):
+    def commands(self, out: str) -> list[str]:
+        return [x[4:] for x in out.split("6. Your first Order")[1].splitlines() if x.startswith("    ")]
+
+    def sia(self, *argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(REPO / "bin" / "sia"), "--home", str(self.home), *argv], env=self.env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_after_a_yes_an_approved_order_needs_no_other_command(self):
+        self.manager(MANAGER)
+        self.addCleanup(self.sia, "stop")
+        code, out = self.start(answers=[*self.answered(*QUESTIONS), (KEEP, "")], BACKGROUND="1")
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertIn("  SIA works in the background now.\n", out)
+        alias, add, approve, bring, watch = self.commands(out)
+        self.assertEqual([shlex.split(x)[:2] for x in (add, approve)], [["sia", "order"], ["sia", "approve"]])
+        self.assertNotIn("sia serve", out)
+        self.assertNotIn("attempt_started", self.events(), "nothing runs before a yes")
+        (self.person / "order.md").write_text(demo.ORDER)
+        for lines in ((alias, add, approve), (bring,)):
+            ran = subprocess.run(["bash", "-e", "-c", "shopt -s expand_aliases\n" + "\n".join(lines)], cwd=self.person, env=self.env,
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            end = time.monotonic() + 60
+            while "attempt_ended" not in self.events() and time.monotonic() < end:
+                time.sleep(0.1)
+        said = subprocess.run([sys.executable, "app.py", "--version"], cwd=self.app, capture_output=True, text=True)
+        self.assertEqual(said.stdout, "1.0\n", self.sia("status").stdout)
+        (self.home / "kernel" / "config.json").write_text((self.person / "config.was").read_text())
+        code, out = self.start("start", str(self.app), BACKGROUND="1")
+        self.assertEqual((code, KEEP in out, "sia serve" in out), (runs.EXIT_OK, False, False), "the system keeps it running already")
+
+    def test_ctrl_c_while_sia_starts_leaves_no_doubt_about_what_runs(self):
+        for runs_now in (True, False):
+            with mock.patch.object(start, "ask", return_value=True), mock.patch.object(start.os, "isatty", return_value=True), \
+                    mock.patch.object(service, "resident", side_effect=[False, runs_now]), \
+                    mock.patch.object(service, "command", side_effect=KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(start.Guide.background(None, None), runs_now)
+            self.assertIn("SIA may be starting in the background now. `sia service status` says so, and `sia stop` stops it.", out.getvalue())
+
+    def test_a_no_or_a_manager_that_does_not_take_it_leaves_the_command_for_a_terminal(self):
+        answers = self.answered(*HOME, TEST, CONNECT)
+        for answer, says in (("n", ""), ("\x03", ""), ("", "  SIA did not start: `")):
+            code, out = self.start("start", str(self.app), answers=[*answers, (KEEP, answer)], BACKGROUND="1")
+            answers = []
+            self.assertEqual((code, self.commands(out)[-3]), (runs.EXIT_OK, "sia serve --until-idle"), out)
+            self.assertIn(says, out)
+            self.assertNotIn("SIA works in the background", out)
+            jobs = [x for x in (*self.person.glob("Library/LaunchAgents/*"), *self.person.glob(".config/systemd/user/*"))]
+            self.assertEqual(bool(jobs), bool(says), "only a yes writes a job")
+        out = subprocess.run([*SIA, "start", str(self.app)], env={**self.env, "BACKGROUND": "1"}, stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True).stdout
+        self.assertNotIn(KEEP, out)
+        self.assertIn("sia serve --until-idle", out)
+        with open(self.home / "kernel" / "supervisor.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            code, out = self.start("start", str(self.app), answers=[(KEEP, "n")], BACKGROUND="1")
+        self.assertEqual((code, "sia serve" in out), (runs.EXIT_OK, False), "a second one would not start")
+        self.assertIn("  SIA runs already and takes it, as long as it stays up. `sia service start` has the system keep it running.", out)
 
 
 class CarryingOn(Case):
