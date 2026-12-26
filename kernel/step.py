@@ -81,7 +81,8 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
                                                              time_left, resume, station)
         again = once_more(a, ending, result)
         program = record_call(k, a, nxt, budget, ending, result, seconds, inst_dir, again)
-        end = ending_after_call(k, a, cfg, station_of(a, nxt), program, ending, result, money_left, again)
+        login_check.went_through(k, program, ending, result, seconds)
+        end = ending_after_call(k, a, cfg, station_of(a, nxt), program, ending, result, money_left, again, nxt["role"])
         if end is not None:
             break
     a["active_seconds"] = active()
@@ -223,14 +224,14 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
 
 
 def ending_after_call(k, a: dict, cfg: limits.KernelConfig, station: str, program: str, ending: str, result,
-                      money_left, again: bool = False) -> Ending | None:
+                      money_left, again: bool = False, role: str = "implementer") -> Ending | None:
     """How the segment ends after this call, or None to go on to the next step."""
     if ending == "stopped":
         return runs.Paused.stopped()
     if ending == "time_limit":
         return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
     if result.stop is not None:
-        return supplier_pause(k, a, station, program, result)
+        return supplier_pause(k, a, station, program, result, role)
     if money_left() < 0:
         return runs.Paused.limit_reached(MONEY_REASON)
     who = supply.program(program).plain if program else "The program"  # an old Run's record names none
@@ -253,7 +254,7 @@ def goes_on(when: str) -> str:
 def login_holds(k, station: str, program: str, team) -> runs.Paused | None:
     """How a Run pauses instead of calling a program whose login does not work. One that is on record as that is looked at
     first, so that a repaired login counts at once and no program is started in vain."""
-    if program not in login_check.broken(k) or program not in team.adapters or k.login_works(team.adapters[program]):
+    if program not in login_check.held(k) or program not in team.adapters or k.login_works(team.adapters[program]):
         return None
     return runs.Paused.stopped() if k.stop_requested() else _login_pause(k, station, program)
 
@@ -267,14 +268,14 @@ def _login_pause(k, station: str, program: str) -> runs.Paused:
         f"{goes_on('once the login is fixed')}"))
 
 
-def supplier_pause(k, a: dict, station: str, program: str, result) -> runs.Paused:
+def supplier_pause(k, a: dict, station: str, program: str, result, role: str = "implementer") -> runs.Paused:
     """How a Run pauses when something other than the work stopped the call (result.stop), never failing it. station: where
-    it worked, as a person reads it."""
+    it worked, as a person reads it. role: whose call it was."""
     if isinstance(result.stop, agents.Cap):
         # This call's or this Run's token cap (ADR-0030): waiting does not help and it must not hold back other Runs, so it is not a used-up plan.
         return runs.Paused.limit_reached(f"{result.output} The Kernel stopped and kept the workspace. To carry on, "
                                          "raise this limit first, then run `sia resume`.")
-    until = hold(k, a, program, result)
+    until = hold(k, a, program, result, role)
     if isinstance(result.stop, agents.Quota):
         # This program's plan usage is used up (#95, #38): not a failure. Stop to wait for the reset and carry on then;
         # new work goes to the other program meanwhile.
@@ -300,7 +301,7 @@ def supplier_pause(k, a: dict, station: str, program: str, result) -> runs.Pause
     return _login_pause(k, station, program)
 
 
-def hold(k, a: dict, program: str, result) -> float | None:
+def hold(k, a: dict, program: str, result, role: str = "implementer") -> float | None:
     """Give the program no new work while what stopped its call lasts. A used-up quota: until it resets (returned),
     the time the program or the gateway gave (#38, ADR-0035), else RETRY_SECONDS from now. A broken login, or a key that
     the model service refused: until it works again (login_check). A gateway cap holds nothing: it is this call's or this
@@ -312,7 +313,7 @@ def hold(k, a: dict, program: str, result) -> float | None:
         gates.mark_exhausted(k, program, a, result.output, until)
         return until
     if isinstance(result.stop, agents.Login):
-        login_check.mark_broken(k, program, a, result.output)
+        login_check.mark_broken(k, program, a, result.output, role)
         return None
     if isinstance(result.stop, (agents.Cap, agents.Unavailable, agents.Gone)):
         return None

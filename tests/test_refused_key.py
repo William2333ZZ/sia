@@ -21,9 +21,11 @@ import time
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, calls, doctor, gates, kernel_checks, kernel_flow, login_check, model_login, parallel, runs
+from kernel import agents, calls, doctor, gates, kernel_checks, kernel_flow, login_check, model_login, parallel, runs, status
+from kernel.config import Config
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
 from tests.model_service import KEY, MODEL
@@ -32,36 +34,39 @@ from tests.test_start import NAMED, SECRET, SERVICE
 REPO = Path(__file__).resolve().parent.parent
 REFUSED = 401, {"error": {"message": "no such key"}}
 SILENT = 0, "it takes the question and says nothing"
+SECOND = "stand-in-2"  # a model that the service has too
 DONE = '.sia/result.json {"done": "it is there"}'  # what the model has the stand-in program write
 # bin/sia and the supervisors it starts, with a service that speaks plain http and a script for an installed program.
-STAND_INS = model_service.PLAIN_HTTP + """import sys; sys.path.insert(0, {})
-from kernel import launcher; launcher.unreadable_in_sandbox = lambda found: ""
-"""
-SIA = (sys.executable, "-c", STAND_INS.format(repr(str(REPO))) + f"""import os
-from kernel import cli, login_check, parallel
-parallel.WORKER_BOOT = {STAND_INS.format("sys.argv[1]")!r} + parallel.WORKER_BOOT
+STAND_INS = model_service.PLAIN_HTTP + """import os, sys; sys.path.insert(0, {})
+from kernel import launcher, login_check; launcher.unreadable_in_sandbox = lambda found: ""
 login_check.RECHECK_SECONDS = float(os.environ.get("RECHECK", login_check.RECHECK_SECONDS))
+"""
+SIA = (sys.executable, "-c", STAND_INS.format(repr(str(REPO))) + f"""
+from kernel import cli, parallel
+parallel.WORKER_BOOT = {STAND_INS.format("sys.argv[1]")!r} + parallel.WORKER_BOOT
 sys.exit(cli.main(sys.argv[1:]))""")
 
 
 class Service(model_service.Service):
     """says: what it answers now instead, as (status, body); None: as it should. does: what a Run's agent does when it is answered.
-    questions: (what it said, the question)."""
+    refuses(model, question): whether it refuses the key for this one. questions: (what it said, the question)."""
 
     def __init__(self, test) -> None:
         self.says, self.does, self.questions, self.over = None, DONE, [], threading.Event()
+        self.refuses = lambda model, question: False
         test.addCleanup(self.over.set)
         super().__init__(test)
 
     def answer(self, path: str, login: str, body: dict) -> tuple[int, dict | str]:
         question = body["messages"][-1]["content"]
-        status, said = self.says or super().answer(path, login, body)
+        known = {**body, "model": MODEL} if body["model"] == SECOND else body
+        status, said = self.says or (REFUSED if self.refuses(body["model"], question) else super().answer(path, login, known))
         self.questions.append((status, question))
         if status == 0:
             self.over.wait()
             return 503, "too late"
         if status == 200 and isinstance(said, dict) and question != model_login.ONE_WORD:
-            said["choices"][0]["message"]["content"] = self.does
+            said["choices"][0]["message"]["content"] = self.does if isinstance(self.does, str) else self.does(body["model"], question)
         return status, said
 
 
@@ -171,7 +176,7 @@ class WhileSiaServes(Case):
         self.refused()
         self.assertEqual((len(self.starts()), len(self.said())), (1, 1), "the Run's call, and SIA's own question")
         told, = self.told("SIA paused new work for Cursor")
-        self.assertIn("every five minutes", told)
+        self.assertIn("every five minutes at first and at least once an hour", told)
         for text in (told, self.sia("status"), self.sia("inbox")):
             self.names_the_way_out(text)
         self.assertEqual(self.told("The queue is empty"), [], "an approved Order waits")
@@ -228,6 +233,66 @@ class WhileSiaServes(Case):
         self.service.says = None
         self.key.touch()
         self.wait_for(lambda: self.done() == 2, 40)
+
+
+class ANight(Case):
+    """A login that does not work and nobody there: many rounds of the real dispatcher, with a second for the five minutes between two
+    looks. What the person was told, how often a program started in vain, and what the pages said meanwhile."""
+
+    def night(self) -> list[str]:
+        """What `sia status`, its --json and `sia inbox` said, where they did not name the login."""
+        self.orders("One")
+        self.serving(RECHECK="1")
+        self.wait_for(lambda: self.on_record())
+        silent, end = [], time.monotonic() + 12
+        while time.monotonic() < end:
+            pages = [self.sia("status"), self.sia("inbox"), json.dumps(self.held())]
+            silent += [page for page in pages if "does not work" not in " ".join(page.split())]
+            time.sleep(0.3)
+        self.assertEqual(self.messages(), (1, 0))
+        return silent
+
+    def messages(self) -> tuple[int, int]:
+        """How often the person was told that it does not work, and that it works again."""
+        return len(self.told("SIA paused new work")), len(self.told("reopened"))
+
+    def morning(self) -> None:
+        """It works again, and nobody did anything here."""
+        self.wait_for(lambda: self.told("reopened"), 40)
+        self.wait_for(lambda: any(map(runs.is_succeeded, Kernel(self.home).runs.all())))
+        self.assertEqual((self.messages(), self.on_record(), self.held()), ((1, 1), {}, []))
+        self.assertNotIn("does not work", self.sia("status") + self.sia("inbox"))
+
+    def test_a_key_that_is_refused_for_the_model_of_the_second_role(self):
+        self.write(cursor={**json.loads(self.config.read_text())["cursor"], "models": {"reviewer": SECOND}})
+        self.service.does = lambda model, question: (
+            '.sia/result.json {"verdict": "pass", "report": "good"}' if model == SECOND else DONE if "The reviewer passed" in question else
+            '.sia/result.json {"handoff": "review"}')
+        self.service.refuses = lambda model, question: model == SECOND
+        self.assertEqual(self.night(), [])
+        self.assertEqual(self.starts(), [200, 401], "no program started after the first refusal")
+        self.assertGreater(len(self.said()), 5)
+        self.assertEqual(set(self.said()), {401}, "SIA asks the model that was refused")
+        self.service.refuses = lambda model, question: False
+        self.service.does = '.sia/result.json {"verdict": "pass", "report": "good"}'
+        self.wait_for(lambda: len(self.starts()) > 2)
+        self.service.does = DONE
+        self.morning()
+
+    def test_a_program_whose_look_passes_and_whose_calls_are_refused(self):
+        self.write(agent={"adapter": "fake", "behaviors": {"implementer": {"login_error": True}}})
+        self.assertEqual(self.night(), [])
+        self.assertLessEqual(len(self.events("login_broken")), 4, "each rest is twice the one before: 1, 2, 4 and 8 seconds")
+        self.write(agent={"adapter": "fake", "behaviors": {"implementer": {"result": {"done": "it is there"}}}})
+        self.morning()
+
+    def test_a_model_that_answers_the_look_and_refuses_the_work(self):
+        self.service.refuses = lambda model, question: question != model_login.ONE_WORD
+        silent = self.night()
+        self.assertLessEqual(len(silent), 12, "only while the first call after the answer is under way")
+        self.assertLessEqual(len(self.starts()), 5)
+        self.service.refuses = lambda model, question: False
+        self.morning()
 
 
 class OneOfTwoPrograms(Case):
@@ -423,6 +488,7 @@ class WhatIsAsked(Case):
                                   ((404, "no such model"), False, []), ((402, "top up first"), False, []),
                                   ((429, "slow down"), False, []), ((200, "<html>welcome</html>"), False, []), (None, False, [])):
             with self.subTest(says=says):
+                login_check.forget(self.k, ["cursor"])
                 self.mark()
                 self.service.says = says
                 self.assertEqual((self.look(), list(self.on_record())), (not held, ["cursor"] if held else []))
@@ -468,6 +534,176 @@ class WhatIsAsked(Case):
                 self.service.says = program_asks.return_value = None
                 self.assertTrue(self.look("opencode"))
                 self.assertEqual((self.said(), program_asks.call_count), (([401, 503, 200], 0) if api == "chat" else ([], 3)))
+
+
+class OnRecord(Case):
+    """Codex, whose look only finds that somebody is signed in: what stays on record, and until when."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write(agent={"slots": [{"implementer": "codex", "reviewer": "codex"}]})
+        self.k, self.now = Kernel(self.home), time.time()
+        for patch in (mock.patch.object(login_check, "check", return_value=""),
+                      mock.patch.object(login_check, "time", SimpleNamespace(time=lambda: self.now))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.login = self.home / "codex-login" / "auth.json"
+        self.login.parent.mkdir()
+        self.login.write_text("the first login")
+
+    def refuse(self) -> None:
+        login_check.mark_broken(self.k, "codex", {"id": "a-0001"}, "401 Unauthorized")
+
+    def due(self) -> bool:
+        return login_check.due(self.k, self.team()) == ["codex"]
+
+    def team(self) -> agents.Team:
+        return agents.from_config(self.k.config.checked().agent)
+
+    def look(self) -> bool:
+        return self.k.login_works(self.team().adapters["codex"])
+
+    def minutes(self) -> int:
+        """Until the next look."""
+        began = self.now
+        while not self.due():
+            self.now += 60
+        return round((self.now - began) / 60)
+
+    def announced(self) -> tuple[list[str], list[str]]:
+        new, reopened = gates.announce(self.k, gates.paused(self.k, self.k.config.checked(), None))
+        return [g.program for g in new], reopened
+
+    def pages(self) -> str:
+        return " ".join((status.screen(self.k, 0) + self.k.inbox(beside=status.beside_the_inbox)[1]).split())
+
+    def test_the_rest_before_the_next_look_doubles_up_to_an_hour(self):
+        rests = []
+        for _ in range(7):
+            self.refuse()
+            self.refuse()  # another call that was under way
+            self.assertFalse(self.look(), "a Run asks for itself, and it is too early")
+            rests.append(self.minutes())
+            self.assertTrue(self.look())
+        self.assertEqual(rests, [5, 10, 20, 40, 60, 60, 60])
+
+    def test_it_is_named_until_a_call_went_through_and_the_person_hears_of_it_twice(self):
+        self.refuse()
+        self.assertEqual(self.announced(), (["codex"], []))
+        for _ in range(3):
+            self.minutes()
+            self.assertTrue(self.look())
+            self.assertEqual((gates.paused_programs(self.k), self.announced()), (set(), ([], [])), "it may work, and nobody knows yet")
+            self.assertEqual(gates.paused(self.k, self.k.config.checked(), None), {})
+            self.assertFalse(self.due(), "one try is enough")
+            held, = json.loads(status.for_a_program(self.k))["held_programs"]
+            for said in (self.pages(), held["why"], " ".join(self.k.status()[1].split())):
+                self.assertIn("lets the next work try it", said)
+            self.refuse()
+            self.assertEqual((gates.paused_programs(self.k), self.announced()), ({"codex"}, ([], [])))
+        self.minutes()
+        self.look()
+        self.now += 60
+        login_check.went_through(self.k, "codex", "ok", agents.CallOutcome(True, None, "done"), 5)
+        self.assertEqual((self.announced(), self.on_record()), (([], ["codex"]), {}))
+        self.assertNotIn("does not work", self.pages())
+
+    def test_work_is_looked_for_as_soon_as_its_gate_opens_though_nobody_is_told_yet(self):
+        pool = mock.Mock(k=self.k, cfg=self.k.config.checked(), closed={}, next_look=99.0)
+        pool.resumer.verdicts.return_value = []
+        self.refuse()
+        parallel.Pool.resume_paused(pool, True)
+        self.assertEqual(pool.next_look, 99.0)
+        self.minutes()
+        self.look()
+        parallel.Pool.resume_paused(pool, True)
+        self.assertEqual((pool.next_look, pool.dm.report.call_count), (0.0, 1))
+
+    def test_the_trouble_of_another_program_in_between_changes_nothing(self):
+        self.refuse()
+        self.announced()
+        self.minutes()
+        self.look()
+        login_check.mark_broken(self.k, "mcode", {"id": "a-0002"}, "exit code 3")
+        self.assertEqual(self.announced(), (["mcode"], []))
+        self.now += 60
+        login_check.went_through(self.k, "codex", "ok", agents.CallOutcome(True, None, "done"), 5)
+        self.assertEqual(self.announced(), ([], ["codex"]))
+
+    def test_a_run_by_hand_may_try_it_too(self):
+        self.write(agent={"adapter": "fake", "behaviors": {"implementer": {"result": {"done": "it is there"}}}})
+        login_check.mark_broken(self.k, "fake", {"id": "a-0001"}, "Please log in")
+        self.sia("run", "Something else")
+        self.assertEqual((self.done("fake"), self.on_record()), (1, {}))
+
+    def test_a_look_at_claude_code_is_a_real_call_until_a_call_is_refused_after_it(self):
+        claude = SimpleNamespace(name="claude-code")
+        for on_record in ([], ["claude-code"]):
+            login_check.mark_broken(self.k, "claude-code", {"id": "a-0001"}, "Please log in")
+            self.assertEqual(gates.announce(self.k, gates.logins(self.k))[1], [])
+            self.now += 300
+            self.assertTrue(login_check.look(self.k, claude, None))
+            self.assertEqual((list(self.on_record()), self.announced()), (on_record, ([], [])))
+
+    def test_what_the_person_does_counts_at_once_and_from_the_beginning(self):
+        for _ in range(4):
+            self.refuse()
+            self.minutes()
+            self.look()
+        self.login.write_text("what a call of Codex itself wrote there")
+        self.refuse()
+        self.assertFalse(self.due())
+        self.login.write_text("the person signed in once more")
+        self.assertTrue(self.due())
+        self.assertTrue(self.look())
+        self.refuse()
+        self.assertEqual(self.minutes(), 10)
+
+    def test_a_resume_by_hand_does_not_wait_for_the_next_look(self):
+        self.refuse()
+        with mock.patch.object(parallel, "resume", side_effect=lambda *_: self.due()), \
+                mock.patch.object(Config, "startable", return_value=(None, None)):
+            self.assertTrue(self.k.resume())
+
+    def test_only_a_call_that_reached_the_service_since_then_says_that_it_works(self):
+        for ending, stop, seconds, works in (
+                ("ok", None, 5, True), ("error", None, 5, True), ("quota", agents.Quota(), 5, True), ("quota", agents.Cap(), 5, True),
+                ("login", agents.Login(), 5, False), ("model", agents.Unavailable(), 5, False), ("stopped", None, 5, False),
+                ("error", None, 0, False), ("ok", None, 90, False)):
+            with self.subTest(ending, stop=stop, seconds=seconds):
+                self.refuse()
+                self.now += 60
+                login_check.went_through(self.k, "codex", ending, agents.CallOutcome(ending == "ok", None, "", stop=stop), seconds)
+                self.assertEqual(self.on_record() == {}, works)
+
+    def test_a_record_that_an_older_kernel_wrote_goes_on(self):
+        self.refuse()
+        f = self.home / "kernel/state/login.json"
+        f.write_text(json.dumps({"looked": {"codex": {"at": self.now, "files": ""}}, "broken": {
+            "codex": {"at": self.now, "attempt": "a-0001", "output": "401"}, "mcode": {"at": self.now, "output": "not signed in"}}}))
+        self.assertEqual((self.look(), list(self.on_record()), "tried" in self.on_record()["codex"]), (True, ["codex", "mcode"], True))
+        self.assertTrue(login_check.look(self.k, SimpleNamespace(name="mcode"), None))
+        self.assertEqual(list(self.on_record()), ["codex"], "no call was refused there, so a look can end it")
+
+    def test_every_kind_of_call_drops_it(self):
+        """Those of a Run are above; these are the triage agent's and the core reviewer's."""
+        a = {"id": "a-0001", "number": 1, "programs": {"reviewer": "codex"}, "workspace": str(self.person / "a-0001"), "spent_usd": "0",
+             "calls": [], "order": {}}
+        rules = self.person / "rules.md"
+        rules.write_text("Decide by these.")
+        self.write(decision_maker={"kind": "cli", "role": str(rules), "policy": str(rules)})
+        cfg, adapter = self.k.config.checked(), self.team().adapters["codex"]
+        for name, ask in (("triage", lambda: calls.run_triage(self.k, a, "question", "Which colour?")),
+                          ("core review", lambda: kernel_flow._ask_reviewer(self.k, a, cfg, adapter, self.person, lambda: 60.0))):
+            with self.subTest(name), mock.patch.object(calls, "new_instance"), mock.patch.object(calls, "spend"), \
+                    mock.patch.object(type(self.k.runs), "save"), mock.patch.object(Config, "startable", return_value=(cfg, None)), \
+                    mock.patch.object(calls, "call", return_value=("ok", agents.CallOutcome(True, None, "done"))):
+                self.refuse()
+                self.minutes()
+                self.look()
+                self.now += 60
+                ask()
+                self.assertEqual(self.on_record(), {})
 
 
 if __name__ == "__main__":

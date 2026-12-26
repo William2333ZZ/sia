@@ -147,7 +147,10 @@ People see calls, time, tokens and plan windows, never dollars. Each Run is capp
 `limits.per_attempt_minutes`, by `limits.per_attempt_usd` as a backstop at public prices, and by
 `plan_limits.<program>.per_attempt_calls` (default 80). New dispatch for one program pauses after
 `pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`; while its plan's quota is used
-up, until the reset; and while its login does not work, until SIA finds that it does. While the quota of one is used up
+up, until the reset; and while its login does not work. A login that a real call refused stays on record until a real
+call goes through. A look that asks a model is such a call. One that only finds somebody signed in lets the next call try,
+and each try that is refused doubles the rest before the next look, up to an hour. So one trouble is told once, and its end
+once. While the quota of one is used up
 or its login does not work, a seat that names two programs works with the other.
 The owner pays for a plan, not by the token, and normal work should never meet a gate.
 A Run paused because its model service was not there (ADR-0033) counts like a failed one, once however often it tries,

@@ -2,14 +2,17 @@
 
 - A call that fails on login or credentials (the call result's stop is agents.Login) puts its program on record as one whose
   login does not work. Its Run stops (it can resume; the approval stays), and a dispatch gate holds new work for that
-  program until the record goes (kernel/gates.py). The other programs work on.
+  program (kernel/gates.py). The other programs work on. The record stays until a real call goes through.
 - A look says whether a program can log in. Claude Code makes one tiny call in the sandbox, logged in the same way as an
   instance (cheapest model, one-character answer); Codex checks SIA's own login with `codex login status`. That is done
   before new work, and after a pass not again for CHECK_EVERY_SECONDS. The login of a program that works through the
   Kernel's model gateway is a key, and only its model service can say whether it still takes it. So nothing is asked before
-  a call was refused; then the model is asked for one word (model_login.key_works, which look is given).
+  a call was refused; then the model of the role whose call that was is asked for one word (model_login.key_works, which
+  look is given).
 - A program on record is looked at every RECHECK_SECONDS, at once when SIA starts or its key was written, and by each Run
-  before that calls it. What a look finds is written down: the record says what is true now.
+  before that calls it. A look that asks a model is a real call, so its answer takes the record off. One that only finds
+  somebody signed in opens the gate and leaves the record: the next call decides. So it is with every look at a program whose
+  call was refused again after such an answer. Each of these tries that is refused doubles the rest before the next look.
 - `sia mcode-login`, which the user runs once in a terminal: it runs the CLI's own login on SIA's data directory.
 """
 
@@ -30,6 +33,7 @@ from kernel.records import brief
 
 CHECK_EVERY_SECONDS = 3600
 RECHECK_SECONDS = 300
+MOST_RESTS = 12  # of these between two looks: an hour
 CHECK_TIMEOUT_SECONDS = 120
 LIVE = ("claude-code", "codex")  # the check makes a call or asks the program itself
 REAL = (*LIVE, "mcode")          # ... and the programs whose stored login is checked without one
@@ -40,6 +44,16 @@ def _file(k) -> Path:
 
 
 def _load(k) -> dict:
+    """What login.json holds. An older Kernel knows only "broken", with "at", "attempt" and "output" in a note.
+    - "broken": {program: note}, the logins on record as not working. In a note:
+      "at", "output": when that was found last, and the words for it (mark_broken, look);
+      "attempt": the Run or round whose call was refused. Without one only a look found it, and a look can end it (mark_broken);
+      "role": whose call that was (mark_broken);
+      "tries": how many calls were refused after a look had let the work try it (mark_broken);
+      "tried": when a look let the work try it, until a call is refused again. Its gate is open (look);
+      "since": "at" and "output" of a later look that could not tell (look).
+    - "looked": {program: {"at", "files"}}, the last look, and what the person can change as it was then (look, mark_broken).
+    - "answered": {program: when}: after a call was refused, a model answered a look, and no call has gone through since (look)."""
     try:
         st = json.loads(_file(k).read_text())
     except (OSError, ValueError):
@@ -47,30 +61,65 @@ def _load(k) -> dict:
     return st if isinstance(st, dict) else {}
 
 
-def _update(k, fn) -> None:
+def _update(k, fn):
     with filelock.rewriting(_file(k), lambda: _load(k)) as st:
-        fn(st)
+        return fn(st)
 
 
 def broken(k) -> dict:
-    """{program: note}: the programs whose login is on record as not working. A note has when that was found ("at") and the
-    words for it ("output"); "since" has the same of a later look that could not tell."""
+    """{program: note}: the programs whose login is on record as not working."""
     return _load(k).get("broken") or {}
 
 
-def mark_broken(k, program: str, a: dict, output: str) -> None:
-    note = {"at": time.time(), "attempt": a["id"], "output": output[:300]}
-    _update(k, lambda st: st.setdefault("broken", {}).update({program: note}))
+def held(k) -> dict:
+    """Those of them that get no work. The work may try the others."""
+    return {name: note for name, note in broken(k).items() if "tried" not in note}
+
+
+def unproved(k) -> dict:
+    """{program: when}: the programs whose model answered a look after a call was refused, with no call gone through since. The
+    person hears that it works again with that call: a refusal in between would leave them with a word that is not true."""
+    return _load(k).get("answered") or {}
+
+
+def mark_broken(k, program: str, a: dict, output: str, role: str = "implementer") -> None:
+    """A call was refused. Calls that were under way together count as one try."""
+    now = time.time()
+
+    def fn(st):
+        on_record = st.setdefault("broken", {})
+        was = on_record.get(program, {})
+        on_record[program] = {"at": now, "attempt": a["id"], "output": output[:300], "role": role,
+                              "tries": was.get("tries", 0) + ("tried" in was)}
+        if not _asks(st, program):  # a look at once would only let the next call be refused too
+            last = st.setdefault("looked", {}).setdefault(program, {})
+            last.update(at=now, **({"files": _codex_file(k)} if program == "codex" else {}))  # its own call may have written there
+    _update(k, fn)
     k.record.event("login_broken", a["id"], program=program, output=output[:300])
+
+
+def went_through(k, program: str, ending: str, result: agents.CallOutcome, seconds: float) -> None:
+    """A call of this program ended, that long after it began (0: it was never made). If it began after the login was refused last
+    and was not refused itself, the login works. One that was cut off or found no model service says nothing about it."""
+    st = _load(k)
+    since = (st.get("broken", {}).get(program) or {}).get("at") or st.get("answered", {}).get(program)
+    if since and seconds and time.time() - seconds > since and ending != "stopped" \
+            and not isinstance(result.stop, (agents.Login, agents.Unavailable)):
+        forget(k, [program])
 
 
 def forget(k, programs) -> None:
     """These programs can log in again, or no seat names them any more."""
     def fn(st):
         for name in programs:
-            for part in ("broken", "looked"):
+            for part in ("broken", "looked", "answered"):
                 st.get(part, {}).pop(name, None)
     _update(k, fn)
+
+
+def _asks(st: dict, program: str) -> bool:
+    """Whether a look at this login can say that it works: it asks a model, and no call was refused after such an answer."""
+    return (program in agents.GATEWAY_SETTINGS or program == "claude-code") and program not in st.get("answered", {})
 
 
 def said(k, program: str) -> str:
@@ -79,8 +128,9 @@ def said(k, program: str) -> str:
         words = brief(note.get("output", ""), 300).replace('"', "'").rstrip(".")
         return f'"{words}" ({plan_usage.when(note.get("at")).strip()})'
     note = broken(k).get(program, {})
-    since = note.get("since")
-    return quoted(note) + (f". SIA looked again, and that could not tell: {quoted(since)}" if since else "")
+    since, tried = note.get("since"), note.get("tried")
+    return quoted(note) + (f". SIA looked again, and that could not tell: {quoted(since)}" if since else "") + (
+        f". SIA looked again ({plan_usage.when(tried).strip()}) and lets the next work try it" if tried else "")
 
 
 def what_to_do(k, program: str) -> str:
@@ -244,38 +294,62 @@ def _mcode_sign_in(k) -> tuple[int, str]:
 
 def due(k, team) -> list[str]:
     """The programs of team whose login is looked at now."""
-    if gone := broken(k).keys() - team.programs:
+    if gone := (broken(k).keys() | unproved(k).keys()) - team.programs:
         forget(k, gone)  # no seat names them, so nothing would ever look at them again
-    st, now, out = _load(k), time.time(), []
-    for name, adapter in sorted(team.adapters.items()):
-        last = st.get("looked", {}).get(name, {})
-        since = now - last.get("at", 0)
-        if name in st.get("broken", {}):
-            if since >= RECHECK_SECONDS or last.get("files") != _files(k, adapter):
-                out.append(name)
-        elif name not in agents.GATEWAY_SETTINGS and since >= CHECK_EVERY_SECONDS:
-            out.append(name)
-    return out
+    st = _load(k)
+    return [name for name, adapter in sorted(team.adapters.items()) if _is_due(k, st, adapter)]
+
+
+def _is_due(k, st: dict, adapter: agents.Adapter) -> bool:
+    name = adapter.name
+    note, last = st.get("broken", {}).get(name), st.get("looked", {}).get(name, {})
+    since = time.time() - last.get("at", 0)
+    if note is None:
+        return name not in agents.GATEWAY_SETTINGS and since >= CHECK_EVERY_SECONDS
+    return _changed(last, _files(k, adapter)) or "tried" not in note and since >= RECHECK_SECONDS * min(2 ** note.get("tries", 0), MOST_RESTS)
 
 
 def look_again(k) -> None:
     """A person may have repaired what is on record: it is due now, however short ago the last look was."""
-    _update(k, lambda st: [st.get("looked", {}).pop(name, None) for name in st.get("broken", {})])
+    _update(k, lambda st: [last.update(at=0) for name, last in st.get("looked", {}).items() if name in st.get("broken", {})])
 
 
 def _files(k, adapter) -> str:
-    """What changes when a person writes the key, or the Kernel config, which names it. "" for a login that is no key."""
-    if adapter.name not in agents.GATEWAY_SETTINGS:
-        return ""
-    return f"{filelock.stamp(k.config.real)} {filelock.stamp(Path(adapter.settings.key_file))}"
+    """What changes when a person writes the key, the Kernel config, which names it, or the login of a program whose own command
+    signs in. "" for the others: a command of SIA signs those in (sign_in)."""
+    if adapter.name in agents.GATEWAY_SETTINGS:
+        return f"{filelock.stamp(k.config.real)} {filelock.stamp(Path(adapter.settings.key_file))}"
+    return _codex_file(k) if adapter.name == "codex" else ""
+
+
+def _codex_file(k) -> str:
+    return str(filelock.stamp(agents.login_dir(k, "codex") / launcher.SECRETS[agents.CODEX_LOGIN].login))
+
+
+def _changed(last: dict, files: str) -> bool:
+    return last.get("files", files) != files
 
 
 def look(k, adapter: agents.Adapter, key_works) -> bool:
-    """Look whether a program can log in now, write down what was found, and say it. key_works(k, adapter):
+    """Look whether a program can log in now, write down what was found, and say it: whether work may start. key_works(k, adapter):
     model_login.key_works, which this file cannot import."""
-    name, at = adapter.name, time.time()
-    seen = {"at": at, "files": _files(k, adapter)}  # written first: a look that dies is not repeated at once
-    _update(k, lambda st: st.setdefault("looked", {}).update({name: seen}))
+    name, at, files = adapter.name, time.time(), _files(k, adapter)
+    st = _load(k)
+    if (note := st.get("broken", {}).get(name)) and not _asks(st, name) and not _is_due(k, st, adapter):
+        return "tried" in note  # it could say no more than the last look did
+
+    def begin(st) -> bool:
+        """Written first: a look that dies is not repeated at once. Returns whether the person changed something: then what was
+        found before counts no more."""
+        looked = st.setdefault("looked", {})
+        anew = _changed(looked.get(name, {}), files)
+        looked[name] = {"at": at, "files": files}
+        if anew:
+            st.get("answered", {}).pop(name, None)
+            for part in ("tried", "tries"):
+                st.get("broken", {}).get(name, {}).pop(part, None)
+        return anew
+    anew = _update(k, begin)
     settled = True  # whether the login itself is what fails, not something in the way of it
     if name in agents.GATEWAY_SETTINGS:
         why, settled = key_works(k, adapter)
@@ -285,16 +359,23 @@ def look(k, adapter: agents.Adapter, key_works) -> bool:
         why = "fake login failed" if (getattr(adapter, "behaviors", {}) or {}).get("login_check") == "fail" else ""
     if k.stop_requested():  # it may have cut the look short: what that found says nothing about the login
         return False
-    note = {"at": at, "output": why[:300]}
+    found = {"at": at, "output": why[:300]}
 
-    def fn(st):
+    def end(st) -> None:
         on_record = st.setdefault("broken", {})
-        if not why:
+        was = on_record.get(name, {})
+        refused = was.get("attempt")
+        if why and settled:
+            on_record[name] = {**{x: was[x] for x in ("attempt", "role", "tries") if x in was}, **found}
+        elif why and was:
+            was["since"] = found
+        elif refused and not _asks(st, name):
+            was["tried"] = at
+            was.pop("since", None)
+        elif not why:
             on_record.pop(name, None)
-        elif settled:
-            on_record[name] = note
-        elif name in on_record:
-            on_record[name]["since"] = note
-    _update(k, fn)
+            if refused and not anew:
+                st.setdefault("answered", {})[name] = at
+    _update(k, end)
     k.record.event("login_check_failed", None, problems={name: why}) if why else k.record.event("login_check_passed", None, programs=[name])
     return not why

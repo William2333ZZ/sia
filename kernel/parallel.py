@@ -522,9 +522,10 @@ class Pool:
                     self.launch(a["id"], "resume", seat)
         # Dispatch gates (ADR-0021): a held-back program gets no new work, others go on; work in progress is not cut
         # off. Newly held back and reopened are each told to the decision maker once.
-        closed = self.closed = gates.paused(k, self.cfg, picking.gate(k))
+        was, closed = self.closed, gates.paused(k, self.cfg, picking.gate(k))
+        self.closed = closed
         new, reopened = gates.announce(k, closed)
-        if reopened:
+        if was.keys() - closed.keys():
             self.next_look = 0.0
         for g in new:
             dm.report(gates.text(g))
@@ -551,7 +552,7 @@ class Pool:
         before dispatch went by seat (ADR-0027), or the login of every program that it needs (#22)."""
         if a.get("stop_kind") == "login":
             needs = {a.get("login_of"), *(a.get("programs") or {}).values()}
-            return not self.no_start and not needs & login_check.broken(self.k).keys()
+            return not self.no_start and not needs & login_check.held(self.k).keys()
         return a.get("stop_kind") in ("plan", "seat") and (a.get("plan_wait") or {}).get("until", 0) <= time.time()
 
     def kept_from(self) -> tuple[int, str] | None:

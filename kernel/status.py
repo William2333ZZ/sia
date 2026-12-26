@@ -690,7 +690,7 @@ def for_a_program(k) -> str:
     k.runs.recover()  # as for a person: a Run whose process died is not at work
     log = _Log.read(k)
     try:
-        shut = gates.paused(k, k.config.checked(), None).values()
+        shut = {**gates.logins(k), **gates.paused(k, k.config.checked(), None)}.values()
     except limits.ConfigError:  # then nothing starts at all, and what a person types says why
         shut = ()
     return json.dumps({"at_work": [

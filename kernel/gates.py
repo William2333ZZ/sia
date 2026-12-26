@@ -16,7 +16,8 @@ Kept per program (one Line, one program: Claude Code, Codex); one program paused
   stopped (kernel.supervisor). The program reopens by itself at the reset time (fifteen minutes later if unknown),
   and the dispatcher carries on the Runs that stopped for it.
 - Login not working (kind "login"): it is on record as that (kernel/login_check.py). The program reopens by itself once a look
-  finds that it can log in, and the dispatcher carries on the Runs that stopped for it.
+  finds nothing wrong, and the dispatcher carries on the Runs that stopped for it. The decision maker is told that it works again
+  when a call has gone through, or at once when they changed something themselves.
 
 One Order failing again and again is not handled here: after one failure the Kernel withdraws its approval and adds
 sia-failed, and it is not dispatched again by itself (order_queue.settle_item). Plan usage readings are only shown
@@ -53,6 +54,7 @@ class Gate:
     until: float | None   # reopens by itself at this time; None means it waits for the decision maker
     what: str = ""        # what is paused; empty means "new work for this program"
     outage: bool = False  # "failures" only: open but for the Runs whose model service, or model, was not there
+    trying: bool = False  # "login" only: open, and the next call tells whether it works
 
 
 def _file(k):
@@ -105,12 +107,15 @@ def clear(k, programs: list[str]) -> None:
 
 def announce(k, closed: dict) -> tuple[list[Gate], list[str]]:
     """Compare with what the decision maker was last told: (newly closed gates, programs reopened). Kept in the
-    state, so a dispatcher restart (a Kernel switch) does not repeat it."""
+    state, so a dispatcher restart (a Kernel switch) does not repeat it. A login that no call has proved yet is still the
+    trouble they were told of, though its gate is open."""
     told = _load(k).get("told", {})
+    unproved = login_check.broken(k).keys() | login_check.unproved(k).keys()
+    still = {p: kind for p, kind in told.items() if p not in closed and kind == "login" and p in unproved}
     new = [g for p, g in closed.items() if told.get(p) != g.kind]
-    reopened = [p for p in told if p not in closed]
+    reopened = [p for p in told if p not in closed and p not in still]
     if new or reopened:
-        _update(k, "told", lambda _: {p: g.kind for p, g in closed.items()})
+        _update(k, "told", lambda _: {**still, **{p: g.kind for p, g in closed.items()}})
     return new, reopened
 
 
@@ -205,7 +210,7 @@ def failed_in_a_row(k) -> dict[str, list[int]]:
 
 def paused_programs(k) -> set[str]:
     """Programs the dispatch gates hold back (limit hit, failed in a row, no login): new Runs are not put on their slots."""
-    return set(exhausted_until(k)) | set(failed_in_a_row(k)) | set(login_check.broken(k))
+    return set(exhausted_until(k)) | set(failed_in_a_row(k)) | set(login_check.held(k))
 
 
 def _quota_marks(k) -> dict:
@@ -294,7 +299,7 @@ def pause_text(k) -> str:
 
 def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
     """Programs whose dispatch is paused now, and why. The caller passes the picking gate (kernel/picking.py's gate, or None to leave it out)."""
-    out = logins(k)
+    out = {program: g for program, g in logins(k).items() if not g.trying}
     for program, until in exhausted_until(k).items():
         out.setdefault(program, Gate(
             program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
@@ -309,11 +314,15 @@ def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
 
 
 def logins(k) -> dict[str, Gate]:
-    """The programs whose login is on record as not working. Before the other gates: only a person can open this one."""
-    return {program: Gate(program, "login", f"the login of {supply.program(program).plain} does not work: {login_check.said(k, program)}",
-                          " ".join(login_check.what_to_do(k, program).split()).rstrip(".")
-                          + ". SIA looks again by itself every five minutes, and work that stopped for it carries on once it works", None)
-            for program in sorted(login_check.broken(k))}
+    """The programs whose login is on record as not working. Before the other gates: only a person can repair it."""
+    out = {}
+    for program, note in sorted(login_check.broken(k).items()):
+        fix, trying = " ".join(login_check.what_to_do(k, program).split()).rstrip("."), "tried" in note
+        out[program] = Gate(
+            program, "login", f"the login of {supply.program(program).plain} does not work: {login_check.said(k, program)}",
+            fix if trying else f"{fix}. SIA looks again by itself, every five minutes at first and at least once an hour, and work "
+                               "that stopped for it carries on once it works", None, trying=trying)
+    return out
 
 
 def _failures(k, n: int) -> dict[str, Gate]:
@@ -334,6 +343,8 @@ def _failures(k, n: int) -> dict[str, Gate]:
 
 
 def text(g: Gate) -> str:
+    if g.trying:
+        return f"{g.why[:1].upper()}{g.why[1:]}. {g.recover}."
     what = g.what or f"new work for {supply.program(g.program).plain}"
     return f"SIA paused {what}: {g.why}. Work in progress finishes as usual. {g.recover}."
 
@@ -343,7 +354,7 @@ def resumed_text(program: str) -> str:
 
 
 def status_lines(k, cfg, picking_gate: Gate | None) -> str:
-    gates = paused(k, cfg, picking_gate)
+    gates = {**logins(k), **paused(k, cfg, picking_gate)}
     return "\n".join(text(g) for g in gates.values())
 
 

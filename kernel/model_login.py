@@ -360,13 +360,15 @@ def _ask_models(k, adapter: agents.Adapter) -> tuple[agents.Unready | None, bool
 def key_works(k, adapter: agents.Adapter) -> tuple[str, bool]:
     """For login_check.look, about a key that its service refused: what keeps it from working now, and whether that is the
     service refusing it again. "" for every other answer of the service: it takes the key, and whatever else is wrong there
-    is for the next call to say. No program is started, but for the interface that SIA cannot ask itself."""
+    is for the next call to say. The model of the role whose call was refused is asked: a key may be good for one model alone.
+    No program is started, but for the interface that SIA cannot ask itself."""
+    role = login_check.broken(k).get(adapter.name, {}).get("role", "implementer")
     try:
         if getattr(adapter.settings, "api", "chat") != "chat":
             unready = check(k, adapter.name, k.stop_requested)
             status = _status(unready.why) if unready else 200
         else:
-            status, unready = _one_word(k, k.config, adapter.name, "implementer", k.stop_requested)
+            status, unready = _one_word(k, k.config, adapter.name, role, k.stop_requested)
     except limits.ConfigError as e:
         return limits.refusal_reason(e), False
     if status in (401, 403):

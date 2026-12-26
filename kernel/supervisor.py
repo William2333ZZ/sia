@@ -155,7 +155,7 @@ class Kernel:
             self.preflight()
             for name in sorted(on_record.keys() & adapter.programs):  # a person may have repaired it, and waits for this Run
                 self.login_works(adapter.adapters[name])
-            shut = gates.logins(self)
+            shut = {name: g for name, g in gates.logins(self).items() if not g.trying}
             if shut and seats.room(self, cfg, adapter, (), ()).new_seat(seats.SIA, shut) is None:
                 raise runs.Refused("\n".join(["SIA did not start a new Run.", *map(gates.text, shut.values())]))
         except (limits.ConfigError, runs.Refused) as e:
@@ -450,6 +450,7 @@ class Kernel:
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
             cfg, _ = self.config.startable(self)
+            login_check.look_again(self)
             self.lock(dispatches=True)
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
