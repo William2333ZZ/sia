@@ -191,7 +191,7 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 69 of the 83 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
+# Size now: 70 of the 84 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only cli.py, start.py and status.py import it; guard class, ADR-0031) and

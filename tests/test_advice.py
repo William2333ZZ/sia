@@ -1416,6 +1416,26 @@ class DamagedRecords(Case):
             self.assertIn(f"SIA would say yes.\n│ {WHY}", self.inbox())
 
 
+    def test_an_order_with_a_damaged_record_hides_no_advice_on_the_others(self):
+        """It has none itself: nobody can tell whether it waits. The others keep theirs, and one that has none gets one."""
+        item, lost, other = *self.specs("The plan."), self.failed("Print the list"), self.failed("Print the names")
+        self.assertEqual((self.look(), list(self.given())), (["ok"], [item, lost, other]))
+        records = desks.sia(self.kernel()).items.file
+        whole = records.read_text()
+        for damage in (None, 5, [], "no record", {"lock": 5, "failed": True}):
+            with self.subTest(damage):
+                records.write_text(json.dumps({**json.loads(whole), lost[1:]: damage}))
+                self.assertEqual(list(self.given()), [item, other])
+                self.state(advice={})
+                self.assertEqual((self.look(), self.asked_about()[-1], list(self.given())), (["ok"], [item, other], [item, other]))
+                records.write_text(whole)
+                self.assertEqual((self.look(), self.asked_about()[-1], list(self.given())), (["ok"], [lost], [item, lost, other]))
+
+
+class DamagedRecordsOnThisComputer(DamagedRecords):
+    local = True
+
+
 class WhenTheKeeperIsOff(Case):
     def test_no_model_is_asked_and_nothing_shows(self):
         name, = self.specs("The plan.")

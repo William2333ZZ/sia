@@ -120,8 +120,9 @@ def waiting(k, items: list[dict], issues: list[dict] | None) -> list[Thing]:
     out = [Thing(f"item {i['number']}", _digest([i.get(x) for x in _ASKED]), source=i) for i in items
            if i["kind"] == "approval" and (i.get("triage_note") or NO_OPINION).startswith(NO_OPINION) and not i.get("ref")]
     queue = None if issues is None else {i["number"]: i for i in issues if i["state"] == "open"}
-    records = {int(n): rec for n, rec in desks.sia(k).items.load().items()}
-    beside = [n for n in _beside(k, records, issues) if queue is None or n in queue]
+    damaged: list[str] = []  # nobody can tell whether these wait
+    records = {int(n): rec for n, rec in desks.sia(k).items.load(damaged).items()}
+    beside = [n for n in _beside(k, records, issues) if str(n) not in damaged and (queue is None or n in queue)]
     # A Run needs a yes, and one that failed has ended. So only for the others with a yes are the Runs read.
     doubt = any(records.get(n, {}).get("lock") and not records[n].get("failed") for n in beside)
     taken = {picking.order_asked(i) for i in items} | {n for a in (k.runs.current() if doubt else ()) if runs.unfinished(a)
@@ -132,6 +133,11 @@ def waiting(k, items: list[dict], issues: list[dict] | None) -> list[Thing]:
             out.append(Thing(f"#{n}", keeper.item_digest(order) if order else "",
                              ((records.get(n) or {}).get("lock") or {}).get("version", 0), order or {}))
     return out
+
+
+def _record(k, n: int) -> dict:
+    """The record of an Order in SIA's own queue; that of another one may be damaged."""
+    return desks.sia(k).items.load([]).get(str(n), {})
 
 
 def _digest(parts: list) -> str:
@@ -378,7 +384,7 @@ def _edited(k, t: Thing, verdicts: list[dict]) -> bool:
     Run had, or, when it never had a yes, the one that was handed up."""
     if t.item is not None or not _on_github(k):
         return False
-    if lock := desks.sia(k).items.get(t.number).get("lock"):
+    if lock := _record(k, t.number).get("lock"):
         return any(t.source[x] != lock[x] for x in ("title", "body"))
     then = {digest for n, digest in keeper.handed_up(verdicts) if n == t.number and digest}
     return bool(then) and not then & {t.digest, keeper.item_digest({**t.source, "labels": []})}  # a new label is no new text
@@ -422,7 +428,7 @@ def _order(k, s: keeper.Settings, t: Thing, taken: set[str]) -> Thing:
             parts.append((f"What Review said last ({'it passed' if review.get('verdict') == 'pass' else 'it did not pass'}):",
                           str(review.get("report") or "")))
     lines, whole = _quoted(parts)
-    asks = f"{order_ops.asks_for_yes(order_ops.failed(desk.items.get(t.number), t.source))} "
+    asks = f"{order_ops.asks_for_yes(order_ops.failed(_record(k, t.number), t.source))} "
     return _with_hits(s, replace(t, asks=asks, title=inbox.quoted(order["title"]), lines=lines), keeper.person_only(order, None, None, s.screen == "words"),
                       whole, order, once is not None, taken)
 

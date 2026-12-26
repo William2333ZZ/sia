@@ -1728,13 +1728,16 @@ def finished_lately(k) -> list[dict] | None:
 def known_orders(k, issues: list[dict], attempts: list[dict], finished: list[dict] = ()) -> dict[int, Known]:
     """For duplicate checks: open Orders in SIA's queue, and Orders delivered in the last RECENT_DAYS days (a Run
     succeeded on it, or it is one of finished), by their numbers."""
-    approvals, delivers = desks.sia(k).items.load(), picking.deliverables(attempts)
+    damaged: list[str] = []
+    approvals, delivers = desks.sia(k).items.load(damaged), picking.deliverables(attempts)
 
     def known(n: int, title: str, state: str) -> Known:
         return Known(title, state, "" if delivers.get(n) == title else delivers.get(n, ""))
 
-    out = {i["number"]: known(i["number"], i["title"], "open, approved" if (approvals.get(str(i["number"])) or {}).get("approved")
-                              else "open, not approved") for i in issues if i["state"] == "open"}
+    def standing(n: str) -> str:
+        return "open" if n in damaged else "open, approved" if approvals.get(n, {}).get("approved") else "open, not approved"
+
+    out = {i["number"]: known(i["number"], i["title"], standing(str(i["number"]))) for i in issues if i["state"] == "open"}
     ended = {e.get("attempt"): str(e.get("time", "")) for e in _events(k, ("attempt_ended",))
              if runs.is_succeeded(e)}
     since = time.time() - RECENT_DAYS * 86400
