@@ -306,7 +306,7 @@ class QuotaHit(Case):
                                                   "status": "rejected"})
         self.home.setup({1: impl, 2: impl_writes({"sia/y.py": "Y = 1\n"})}, parallel=2)
         one = self.approve(1)[0]
-        self.serve(expect=3)
+        self.assertIn("`sia serve` carries on by itself: Run 1.", self.serve(expect=3).stdout)
         a = self.home.attempts()[0]
         self.assertEqual((a["status"], a["stop_kind"]), ("stopped", "plan"))  # stopped, not failed
         self.assertTrue(json.loads((self.home.kernel / "state" / "items.json").read_text())[str(one)]["approved"])

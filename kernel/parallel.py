@@ -841,6 +841,9 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool,
         lines.append("Runs stopped part-way: " + ", ".join(f"Run {a['number']}" for a in pending)
                      + ". For those waiting for the decision maker, read and answer with `sia inbox`; then `sia resume` (or "
                        "`sia resume <number>`) carries them on, or `sia abandon <number>` abandons one.")
+        verdicts = resuming.verdicts(k, pending, {a["id"] for a in pending if not runs.ready_to_resume(a, dm.open_items)})
+        if later := [f"Run {a['number']}" for a in pending if verdicts[a["id"]].by_itself and not desks.held(k, a)]:
+            lines[-1] += f" `sia serve` carries on by itself: {', '.join(later)}."
     report = "\n".join(lines + [""] + [attempt_text(a) for a in mine]).rstrip()
     if serving and not stopped and not pending and not kept_from:
         dm.report(report)

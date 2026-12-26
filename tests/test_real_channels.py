@@ -75,6 +75,7 @@ class DecisionMakerOnTheCommandLine(Case):
         paused_wall = time.monotonic()
         self.assertIn("waiting for the decision maker", out)
         self.assertIn("sia inbox", out)
+        self.assertNotIn("carries on by itself: Run 1", out, "it waits for an answer")
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "waiting")
         self.assertIsNone(a["supervisor_pid"])  # no process runs while waiting
