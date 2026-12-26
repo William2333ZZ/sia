@@ -223,6 +223,14 @@ class TheWord(Case):
                                    r".+ is '3 at once'\. It must be a whole number of 1 or more\.\nOnce that is right, the tests of front, and")
             self.assertIn("registry.npmjs.org", said)
         self.assertIn(OURS, self.named())
+        k = Kernel(self.home.path)
+        self.assertEqual(k.config.for_runs, k.config.real, "no SIA has worked here yet, so there is no config from before")
+        with mock.patch.object(launcher, "SYSTEM", "linux"):
+            for before, may_install in ((lambda front: front.pop("packages"), False), (lambda front: None, True)):
+                raw = {**json.loads((self.home.kernel / "config.json").read_text()), "parallel_attempts": 1}
+                before(raw["projects"]["front"])
+                k.config.keep_last_good(json.dumps(raw))
+                self.assertEqual("front may install packages" in projects.packages_said(k), may_install)
         self.config(lambda raw: raw.update(parallel_attempts=1))
         self.assertTrue(self.packages("yes").startswith("The tests of front, and the agents that work on it, may install packages."))
 
@@ -247,11 +255,14 @@ class TheWord(Case):
             file.write_text(json.dumps({**now, "parallel_attempts": "3 at once"}) if now else "{")
             for k.config.follow_last_good in (True, False):  # a Run, and what a person types
                 with self.subTest(begins, missed=missed, a_run=k.config.follow_last_good), mock.patch.object(launcher, "SYSTEM", "linux"):
+                    self.assertEqual(k.config.file, k.config.last_good if k.config.follow_last_good else file)
                     said = projects.about_packages(k, "front", missed)
                     self.assertEqual(len(said), 1 if begins else 0, said)
                     for text, command in said:
                         self.assertEqual((text[:len(begins)], command), (begins, ("project", "packages", "front", "yes", OTHER) if begins == offer else ()))
                         self.assertNotIn(str(self.home.path), text, "a reason can stand where everyone reads it")
+        with mock.patch.object(launcher, "SYSTEM", "linux"):
+            self.assertEqual(projects.closed_hosts(k, "front", {OTHER: egress.OTHER_PORT}), [], "an agent can ask on 443")
 
     def test_on_a_mac_it_changes_nothing(self):
         self.home_with()

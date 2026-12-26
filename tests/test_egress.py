@@ -13,6 +13,7 @@ import os
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -290,6 +291,31 @@ class Relayed(unittest.TestCase):
         self.relay()
         _, answer = self.connect(f"CONNECT {HOST}:443 HTTP/1.1\r\n\r\n".encode())
         self.assertTrue(answer.startswith(b"HTTP/1.1 502 "), answer)
+
+    def test_a_proxy_that_is_down_or_breaks_off_is_the_reason_too(self):
+        def breaks_off(linger: bytes) -> tuple[str, int]:
+            server = socket.create_server(("127.0.0.1", 0))
+            self.addCleanup(server.close)
+
+            def once() -> None:
+                conn, _ = server.accept()
+                conn.recv(4096)
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+                conn.close()
+            threading.Thread(target=once, daemon=True).start()
+            return server.getsockname()
+
+        with socket.create_server(("127.0.0.1", 0)) as gone:
+            down = gone.getsockname()
+        for proxy, why in ((down, b"could not connect to this machine's proxy"),
+                           (breaks_off(struct.pack("ii", 0, 0)), b"gave no usable answer"),
+                           (breaks_off(struct.pack("ii", 1, 0)), b"proxy closed the connection")):  # with a reset
+            with self.subTest(why):
+                r = self.relay(proxy=proxy)
+                _, answer = self.connect(f"CONNECT {HOST}:443 HTTP/1.1\r\n\r\n".encode())
+                self.assertIn(why, answer)
+                self.assertEqual(r.missed, {HOST: egress.PROXY})
+                r.stop()
 
     def test_without_a_proxy_it_connects_to_the_vetted_address_on_443(self):
         seen, far = [], []
