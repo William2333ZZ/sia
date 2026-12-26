@@ -644,10 +644,14 @@ def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, lis
     return parts[0], ([x for x in parts[1:] if x] if code == 1 else [])
 
 
-def _git_can_merge(repo: Path) -> bool:
-    """merge-tree --merge-base needs git 2.40; servers often have 2.34."""
+def git_is(repo: Path, major: int, minor: int) -> bool:
+    """Whether git is at least this version; servers often have 2.34."""
     m = re.search(r"(\d+)\.(\d+)", git(repo, "version"))
-    return bool(m) and (int(m[1]), int(m[2])) >= (2, 40)
+    return bool(m) and (int(m[1]), int(m[2])) >= (major, minor)
+
+
+def _git_can_merge(repo: Path) -> bool:
+    return git_is(repo, 2, 40)  # merge-tree --merge-base
 
 
 def _merge_trees_old_git(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:
