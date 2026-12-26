@@ -672,6 +672,23 @@ class TwoRequests(Case):
         self.assertTrue(seen[0]["advising"])
         self.assertGreater(seen[0]["started_at"], early + 10**5)
 
+    def test_when_the_first_gets_no_answer_at_all_the_second_is_put_all_the_same(self):
+        name, = self.specs("The plan.")
+        for n, (what, silence) in enumerate(WhenNoAnswerComesAtAll.SILENCE.items(), 1):
+            with self.subTest(what):
+                self.endpoint = silence
+                self.again()
+                self.state(advice={})
+                self.assertEqual([r["outcome"] for r in self.round()], ["paused"])
+                self.assertEqual((self.asked_about(), list(self.given())), ([[name]] * n, [name]))
+                self.assertEqual(self.verdicts(), [])
+        self.endpoint = says({"error": {"message": "no such key"}}, status=401)
+        self.again()
+        self.state(advice={})
+        with mock.patch.object(keeper.step, "hold"):  # it would close the program for new work
+            self.assertEqual([r["outcome"] for r in self.round()], ["paused"])
+        self.assertEqual(len(self.asked_about()), n)
+
     def test_where_no_model_can_be_asked_at_all_the_second_is_not_put(self):
         self.specs("The plan.")
         for ending in ("paused", "stopped"):
@@ -743,22 +760,16 @@ class WhoseFailureItIs(Case):
         self.assertEqual((got["asked"], got["given"]), ([good, strange, twice, silent, mute], 1))
         self.assertEqual(got["missed"], {strange: "the answer 'maybe' is neither yes nor no", twice: "2 entries", silent: "0 entries", mute: "it gives no reason"})
 
-    def test_what_says_nothing_about_the_things_is_no_try(self):
-        name, = self.specs("The plan.")
-        for n, status in enumerate((429, 401, 503)):
-            with self.subTest(status):
-                self.adviser = says({"error": {"message": "not now"}}, status=status)
-                self.state(last_advised=0)
-                with mock.patch.object(advice.step, "hold"):  # it would close the program for new work
-                    self.assertEqual(self.look(), ["paused"])
-                self.assertEqual(self.tries(), {name: 0})
-        self.adviser = advises()
-        self.assertEqual((self.look(), list(self.given())), (["ok"], [name]))
-
-    def test_a_stop_is_no_try(self):
-        name, = self.specs("The plan.")
-        with mock.patch.object(advice.calls, "ask", return_value=("stopped", agents.CallOutcome(False, None, ""))):
-            self.assertEqual((self.look(), self.tries()), (["stopped"], {name: 0}))
+    def test_a_plan_limit_a_login_and_a_stop_count_nothing(self):
+        """The same ten are asked about as soon as that is over, and none of them has had a try."""
+        names = self.specs(*(f"Plan {n}." for n in range(12)))
+        for ending, stop, outcome in (("quota", agents.Quota(), "paused"), ("login", agents.Login(), "paused"), ("stopped", None, "stopped")):
+            for _ in range(3):
+                with self.subTest(ending), mock.patch.object(advice.step, "hold"), \
+                        mock.patch.object(advice.calls, "ask", return_value=(ending, agents.CallOutcome(False, None, "Not now.", stop=stop))):
+                    self.assertEqual(self.look(), [outcome])
+                    self.assertEqual((self.requests()[-1]["asked"], self.tries()), (names[:10], dict.fromkeys(names[:10], 0)))
+        self.assertEqual((self.look(), list(self.given())), (["ok"], names[:10]))
 
     def test_a_request_holds_no_more_than_a_model_can_take(self):
         names = self.specs(*("A plan. " * 2300 for _ in range(9)))
@@ -796,6 +807,70 @@ class WhoseFailureItIs(Case):
             self.assertEqual(self.look(), ["paused"])
         self.assertEqual((self.asked_about(), self.tries()), ([[advised]], {}))
         self.assertEqual((self.look(), list(self.given())), (["ok"], [advised, later]))
+
+
+class WhenNoAnswerComesAtAll(Case):
+    """A time-out, or a model service that is away: nobody can tell whether a thing in the request is at fault."""
+    SILENCE = {"time-out": says(TimeoutError("timed out")), "HTTP 500": says({"error": {"message": "down"}}, status=500)}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.keep("on", interval_minutes=30)
+        self.hours, real = 0.0, keeper.time.time
+        clock = mock.patch.object(keeper.time, "time", lambda: real() + self.hours * 3600)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def more(self, *plans) -> list[str]:
+        return self.specs(*plans, start=len(self.home.inbox()) + 1)
+
+    def goes_by(self, hours: float) -> list[tuple[float, list[str]]]:
+        """This time goes by, and the dispatcher looks every half hour: when something was asked, and about what."""
+        out = []
+        for _ in range(int(hours * 2)):
+            before = len(self.sent_for_advice)
+            self.look()
+            out += [(self.hours, asked) for asked in self.asked_about()[before:]]
+            self.hours += 0.5
+        return out
+
+    def test_one_that_gets_none_keeps_the_advice_from_no_other_one(self):
+        for what, silence in self.SILENCE.items():
+            with self.subTest(what):
+                self.keep("on", interval_minutes=30)
+                names, good = self.more(*(f"{what} {n}." for n in range(12))), advises()
+                self.adviser = lambda body: (silence if f"{what} 4." in str(body) else good)(body)
+                self.goes_by(24)
+                got = [name for name in names if name in self.given()]
+                self.assertEqual(got, names[:4] + names[5:])
+                self.assertLess(len(self.goes_by(24)), 5, "and it is asked about less and less often")
+                later, = self.more("Another plan.")
+                self.assertEqual([asked for _, asked in self.goes_by(0.5)], [[later]])
+                self.assertIn(later, self.given())
+                self.adviser = good
+                self.goes_by(24.5)
+                self.assertIn(names[4], self.given(), "nothing was given up")
+
+    def test_while_the_service_is_away_it_is_asked_less_and_less_often(self):
+        for what, silence in self.SILENCE.items():
+            with self.subTest(what):
+                self.keep("on", interval_minutes=30)
+                names = self.more(*(f"{what} {n}." for n in range(9)))
+                self.adviser, began = silence, self.hours
+                self.assertEqual([(at - began, len(asked)) for at, asked in self.goes_by(10)], [(0, 9), (0.5, 3), (1.5, 3), (3.5, 3), (7.5, 1)])
+                later, = self.more("Another plan.")
+                self.assertEqual([asked for _, asked in self.goes_by(1)], [[later]], "what is new is asked about at once, and then rests too")
+                self.adviser = advises()
+                back = self.goes_by(48)
+                self.assertEqual(len(back), 2, "the first answer says that the service is back, and then all of the others go together")
+                self.assertEqual(sorted(back[0][1] + back[1][1]), sorted([*names, later]))
+                self.assertEqual(back[1][0] - back[0][0], 0.5)
+
+    def test_it_rests_for_a_day_at_most(self):
+        self.specs("The plan.")
+        self.adviser = self.SILENCE["time-out"]
+        times = [at for at, _ in self.goes_by(24 * 5)]
+        self.assertEqual([b - a for a, b in zip(times, times[1:])], [0.5, 1, 2, 4, 8, 16, 24, 24, 24])
 
 
 class HowOftenGitHubIsAsked(Case):

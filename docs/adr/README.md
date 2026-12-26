@@ -612,7 +612,13 @@ its own, after the one about chores and Orders, with rules of its own (`kernel/a
 model cannot handle takes no verdict from an Order that has nothing to do with it.
 The request has the list of the Orders that are open or finished, because a title is enough to see that a matter is done.
 Each text is asked about until an answer comes that can be read, three times at most: with up to nine others, then with two,
-then by itself. Then it has no advice until it changes. A plan limit, a login or a network that is down does not count.
+then by itself. Then it has no advice until it changes.
+A request that gets no answer at all, because of a time-out or a model service that is away, does not say whose fault that is.
+So it is no try. But what was in it goes behind the rest and into smaller requests, so one thing that the model cannot handle
+keeps the advice from no other. All that were in such a request rest, for one interval, and twice as long after each further
+one in a row, a day at most. So a day without the service costs six requests, however much waits, and one more for each thing
+that is new. The next answer ends all that. A plan limit, a login or a stop counts nothing. When the request about chores and
+Orders gets no answer at all, the advice is asked for all the same.
 Advice changes nothing: no setting, no mode and nothing in `keeper.allow` makes an answer of it. It is kept with the title and
 a digest of the text it is about, so it does not show beside a text that SIA knows to be another one. But `sia inbox` does
 not ask GitHub. When somebody edits an Order there, the old advice goes only at the keeper's next look: after up to

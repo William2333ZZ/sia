@@ -34,9 +34,10 @@ ANSWERS = ("yes", "no")
 MATERIAL, LIST = "waiting.md", "orders.md"
 REQUEST_CHARS = 120_000  # of the things in one request
 WHY_CHARS = 300          # of the reason that a person sees
-# How many go together into a request, by how often they were asked about and no answer came that can be read. After the
-# last a thing is left without an advice until its text changes: so one that no model can handle holds up no other one.
+# How many go together into a request, by how often they were asked about in vain (_in_vain): so one that no model can handle
+# holds up no other one. After as many tries as there are numbers here a thing is left without an advice until its text changes.
 TOGETHER = keeper.SHRINK
+LONGEST_REST = 86_400  # seconds, for the things that were in a request without any answer (_no_answer)
 # What of an item's record a person is asked to say yes to. Its number and the rest say only where it stands.
 _ASKED = ("what", "title", "content", "change", "issue")
 CUT = f"The rest is not here: this thing has more than the {keeper.ORDER_SHOWN} characters that you can see of one."
@@ -133,26 +134,42 @@ def _digest(parts: list) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
-def _tries(k, t: Thing) -> int:
-    rec = keeper.advices(k, "unanswered").get(t.name)
-    return rec["tries"] if _about(rec, t) and type(rec.get("tries")) is int else 0
+def _number(rec, what: str) -> int:
+    return rec[what] if isinstance(rec, dict) and type(rec.get(what)) is int else 0
+
+
+def _unanswered(kept: dict, things: list[Thing]) -> dict[str, dict]:
+    """What is on record of each of these that was asked about in vain, as it is now; {} for one that was not. kept: that part
+    of the state."""
+    return {t.name: kept[t.name] if _about(kept.get(t.name), t) else {} for t in things}
+
+
+def _in_vain(rec: dict) -> int:
+    """How far such a thing goes behind the others, and into how small a request: by its tries, and by its last request without
+    any answer (_no_answer)."""
+    return _number(rec, "tries") + _number(rec, "silent")
+
+
+def _rests(rec: dict) -> bool:
+    until = rec.get("rests")
+    return isinstance(until, float) and 0 < until - time.time() <= LONGEST_REST
 
 
 def to_ask(k, things: list[Thing], judged: Iterable[keeper.Order], anew: bool = False) -> list[Thing]:
-    """Those of what waits that have no advice as they are now, the ones first that were asked about the fewest times. judged:
-    the Orders that wait for the keeper's verdict. Of these, only the ones that it may not judge are the person's already.
-    anew: another model is asked than the one those times are about."""
+    """Those of what waits that have no advice as they are now and do not rest, the ones first that were asked about in vain the
+    fewest times. judged: the Orders that wait for the keeper's verdict. Of these, only the ones that it may not judge are the
+    person's already. anew: another model is asked than the one those times are about."""
     first = {f"item {o.item}" if o.item is not None else f"#{o.number}" for o in judged if not o.person}
-    kept = keeper.advices(k)
-    tries = {t.name: 0 if anew else _tries(k, t) for t in things}
-    left = [t for t in things if t.name not in first and not _about(kept.get(t.name), t) and tries[t.name] < len(TOGETHER)]
-    return sorted(left, key=lambda t: tries[t.name])
+    kept, before = keeper.advices(k), _unanswered({} if anew else keeper.advices(k, "unanswered"), things)
+    left = [t for t in things if t.name not in first and not _about(kept.get(t.name), t)
+            and _number(before[t.name], "tries") < len(TOGETHER) and not _rests(before[t.name])]
+    return sorted(left, key=lambda t: _in_vain(before[t.name]))
 
 
 def together(k, things: list[Thing]) -> list[Thing]:
-    """The first of these (to_ask) that go into one request: only such as were asked about equally often."""
-    least = _tries(k, things[0]) if things else 0
-    return [t for t in things if _tries(k, t) == least][:TOGETHER[least]]
+    """The first of these (to_ask) that go into one request: only such as were asked about in vain equally often."""
+    times = [_in_vain(rec) for rec in _unanswered(keeper.advices(k, "unanswered"), things).values()]
+    return [t for t, n in zip(things, times) if n == times[0]][:TOGETHER[min(times[0], len(TOGETHER) - 1)]] if things else []
 
 
 def drop_old(k, things: list[Thing]) -> None:
@@ -166,24 +183,24 @@ def drop_old(k, things: list[Thing]) -> None:
 
 # ====================================================================== one request
 
-def give(k, round_id: str, finished: Callable[[], list[dict] | None]) -> None:
-    """The last part of a round: ask what the keeper would answer to what waits, and keep it. finished:
-    keeper.finished_lately, asked once in a round. Whatever goes wrong here is recorded and goes no further."""
+def give(k, round_id: str, began: float, finished: Callable[[], list[dict] | None]) -> None:
+    """The last part of a round: ask what the keeper would answer to what waits, and keep it. began: when the round did.
+    finished: keeper.finished_lately, asked once in a round. Whatever goes wrong here is recorded and goes no further."""
     asked: list[Thing] = []
     extra: dict = {}
     try:
-        outcome, why = _give(k, round_id, finished, asked, extra)
+        outcome, why = _give(k, round_id, began, finished, asked, extra)
     except ConfigError as e:
         outcome, why = "paused", brief(str(e), 300)
     except Exception as e:
         outcome, why = "failed", f"The Kernel's side failed ({e.__class__.__name__}: {brief(str(e), 300)})"
     if outcome in ("paused", "stopped"):
-        _count(k, asked, -1)  # it says nothing about them
+        _count(k, asked, -1)  # it does not say that they are at fault
     if outcome:
         k.record.event("advice_round", None, round=round_id, outcome=outcome, why=why, asked=[t.name for t in asked], **extra)
 
 
-def _give(k, round_id: str, finished, asked: list[Thing], extra: dict) -> tuple[str, str]:
+def _give(k, round_id: str, began: float, finished, asked: list[Thing], extra: dict) -> tuple[str, str]:
     """(the outcome, why), and "" for a round with nothing to ask. asked, extra: what it fills for the record."""
     s, problem = keeper.settings(k.config.raw())
     if problem or s.mode == "off" or gates.person_pause(k) or k.stop_requested():
@@ -228,6 +245,10 @@ def _give(k, round_id: str, finished, asked: list[Thing], extra: dict) -> tuple[
         return "stopped", "It was stopped"
     if result.stop is not None:  # its plan, login or model service
         step.hold(k, a, program, result)
+        if isinstance(result.stop, agents.Unavailable):
+            _no_answer(k, asked, began, s.interval_minutes * 60)
+    elif ending in ("ok", "error", "refused"):  # not when it ran out of time
+        _answers_again(k)
     if not result.ok:
         said = brief(f"{result.output}: {result.error}" if result.error else result.output, 200)
         return "failed" if result.stop is None else "paused", f"No answer came ({ending}; it said: {said})"
@@ -251,9 +272,33 @@ def _that_fit(things: list[Thing]) -> list[Thing]:
 
 def _count(k, things: list[Thing], more: int) -> None:
     """Their tries without an answer that can be read, this many more."""
-    counted = {t.name: {"digest": t.digest, "yes": t.yes, "tries": _tries(k, t) + more, "at": now()} for t in things}
-    if counted:
-        keeper.keep_advices(k, lambda kept: {**kept, **counted}, "unanswered")
+    def counted(kept: dict) -> dict:
+        before = _unanswered(kept, things)
+        return {**kept, **{t.name: {**before[t.name], "digest": t.digest, "yes": t.yes, "tries": _number(before[t.name], "tries") + more,
+                                    "at": now()} for t in things}}
+    if things:
+        keeper.keep_advices(k, counted, "unanswered")
+
+
+def _no_answer(k, asked: list[Thing], began: float, interval: float) -> None:
+    """The request about these got no answer at all: the service is away, or it cannot handle one of them. Nobody can tell which,
+    so it is no try. Each of them gets the number that this request has in the row of those without any answer ("silent"), and
+    whatever has one rests from then on: an interval after the first request in the row, then twice as long after each."""
+    names = {t.name for t in asked}
+
+    def change(kept: dict) -> dict:
+        row = 1 + max((_number(rec, "silent") for rec in kept.values()), default=0)
+        until = began + min(interval * 2 ** min(row - 1, 20), LONGEST_REST)
+        return {name: {**rec, "silent": row if name in names else rec["silent"], "rests": until} if name in names or _number(rec, "silent")
+                else rec for name, rec in kept.items()}
+    keeper.keep_advices(k, change, "unanswered")
+
+
+def _answers_again(k) -> None:
+    """An answer came, so the service works: the row of requests without any is over, and nothing rests."""
+    if any(_number(rec, "silent") for rec in keeper.advices(k, "unanswered").values()):
+        keeper.keep_advices(k, lambda kept: {name: {**rec, "silent": 0, "rests": 0.0} if _number(rec, "silent") else rec
+                                         for name, rec in kept.items()}, "unanswered")
 
 
 # ====================================================================== what the keeper is given

@@ -556,8 +556,9 @@ one or two sentences. You still decide: no setting makes an answer of it. Questi
 `sia kernel-pending` and what waits in the queue of another project have none.
 
 It takes one more call of the keeper's program or model when something new waits, for up to ten things. When no answer comes
-that can be read, SIA asks again, at most three times for each text; `sia keeper report` says what came of it. In a home
-without a keeper nothing is asked.
+that can be read, SIA asks again, at most three times for each text; `sia keeper report` says what came of it. When the model
+does not answer at all, SIA asks less and less often, after one interval at first and once a day at last, until an answer
+comes. What is new is asked about at once. In a home without a keeper nothing is asked.
 
 When somebody edits an Order on GitHub, SIA sees it at the keeper's next look: after up to `keeper.interval_minutes`, or
 longer while you have paused new work or the keeper's model cannot be asked. Until then the inbox shows what SIA said about

@@ -838,20 +838,22 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
         running = _load(k).get("running") or {}
     if running.get("round") != round_id:
         return 1  # the state has no such round (the dispatcher died before recording it): do nothing
-    finished, outcome = functools.cache(lambda: finished_lately(k)), "ok"
+    finished, outcome, may_ask = functools.cache(lambda: finished_lately(k)), "ok", True
     if not running.get("advising"):
         try:
             info = json.loads(given)
             outcome, why, extra = _round(k, round_id, info if isinstance(info, dict) else {}, finished)
         except Exception as e:  # any error in this round only makes this round broken
             outcome, why, extra = "failed", f"The Kernel's side failed ({e.__class__.__name__}: {brief(str(e), 300)})", {}
+        # When it got no answer, that may be for what was in it. After any other pause there is no model to ask, after a stop no time.
+        may_ask = outcome not in ("paused", "stopped") or bool(extra.get("no_answer"))
         try:
             _end_round(k, round_id, outcome, why, extra, goes_on=True)
         except Exception:
             return 1
     try:
-        if outcome not in ("paused", "stopped"):  # else there is no model to ask, or no time
-            advice.give(k, round_id, finished)
+        if may_ask:
+            advice.give(k, round_id, running["started_at"], finished)
         _end_round(k, round_id, outcome, "", {})
     except Exception:
         return 1
@@ -924,6 +926,7 @@ def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | No
                           f"If that is right, {long}"), extra
     if result.stop is not None:  # its plan, login or model service, not the round: nothing is judged, a later round looks
         until = step.hold(k, a, name, result)
+        extra["no_answer"] = isinstance(result.stop, agents.Unavailable)
         if isinstance(result.stop, agents.Quota):
             what = f"is out of plan usage, back around {plan_usage.when(until).strip()}"
         elif isinstance(result.stop, agents.Login):
