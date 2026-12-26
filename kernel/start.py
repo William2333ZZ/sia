@@ -250,7 +250,8 @@ class Guide:
             say("  SIA merges nothing into its copy until this passes there. Once you have committed a repair in your folder, this",
                 "  takes it and tries again:", f"  {doctor.sia(self.home, 'start', str(self.folder))}",
                 "  To register another command:", f"  {self.alone}",
-                *(f"  {x}".replace("\n", "\n  ") for x in projects.packages_notes(k, plan.p.name, missed)))
+                *(f"  {line}" for says, command in projects.about_packages(k, plan.p.name, missed)
+                  for line in (says, *([doctor.sia(self.home, *command)] if command else []))))
 
     def init_line(self, home: Path) -> str:
         """The command that only makes this home; "" where none can be made."""

@@ -311,14 +311,18 @@ class FromNothing(Case):
 
     def test_on_linux_tests_that_fail_end_with_the_word_for_packages(self):
         first = (linux_pretend.pretend_linux(self) / "entry.py").read_text().partition(linux_pretend.MARK)[0]
+        home = self.person / "h"
         code, out = self.start("start", str(self.app), answers=[
-            *self.answered(*HOME), (TEST, "test -d node_modules"), (CONNECT, "y")], FIRST=first)
-        self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app"]), out)
+            (WHERE, str(home)), *self.answered(*HOME[1:]), (TEST, "test -d node_modules"), (CONNECT, "y")], FIRST=first)
+        self.assertEqual((code, list(self.raw(home)["projects"])), (runs.EXIT_OK, ["my-app"]), out)
         said = " ".join(out.split())
         self.assertIn("On Linux you allow that once the project is connected, with `sia project packages <name> yes`", said)
-        offer = "If the tests install packages, allow that with: sia project packages my-app yes"
-        self.assertEqual(said.count(offer), 1, out)
-        self.assertLess(said.index("To register another command:"), said.index(offer))
+        self.assertEqual(said.count("If the tests install packages, allow that with:"), 1, out)
+        self.assertLess(said.index("To register another command:"), said.index("If the tests install packages"))
+        allow = self.printed(out, "If the tests install packages, allow that with")
+        self.assertEqual(allow, ["--home", str(home), "project", "packages", "my-app", "yes"])
+        code, out = self.start(*allow, FIRST=first)
+        self.assertEqual((code, bool(self.raw(home)["projects"]["my-app"]["packages"])), (runs.EXIT_OK, True), out)
 
     def test_a_test_command_is_judged_as_a_run_judges_it_and_its_output_takes_no_room(self):
         k = Kernel(doctor.make_home(self.home, None, 60, None).parent.parent)
