@@ -23,7 +23,7 @@ def how_to_write_them(home: str) -> str:
 
 class WhichHome(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")  # a home's path may only be so long (model_login.no_room)
         self.addCleanup(tmp.cleanup)
         self.person = Path(os.path.realpath(tmp.name))
         self.usual = self.person / "sia-home"

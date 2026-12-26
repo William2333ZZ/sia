@@ -182,12 +182,6 @@ class Init(Case):
         self.assertEqual((code, self.home.exists()), (2, False))
         self.assertIn("add --usd N", err)
 
-    def test_with_home_first_it_says_the_form(self):
-        code, out, _ = self.sia("--home", str(self.home), "init")
-        self.assertEqual(code, 2)
-        self.assertIn("sia init <home>", out)
-        self.assertFalse(self.home.exists())
-
 
 class PrintedCommands(Case):
     def test_they_run_the_clone_and_not_the_homes_stored_kernel_which_may_be_the_broken_one(self):

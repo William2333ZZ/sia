@@ -207,7 +207,7 @@ class Homes(Case):
                 mock.patch("builtins.print") as said:
             self.assertEqual(cli.main(["--home", str(home), "claude-login"]), 2)
             self.assertEqual(got, [])
-            self.assertIn("does not say how this machine reaches the internet", said.call_args[0][0])
+            self.assertIn("does not say how this machine reaches the internet", "".join(call.args[0] for call in said.call_args_list))
             self.home(["fake"], DIRECT)
             self.assertEqual(cli.main(["--home", str(home), "claude-login"]), 0)
         self.assertEqual(got, [{"PATH": "/usr/bin:/bin", "NO_PROXY": "localhost"}])
