@@ -20,6 +20,8 @@ On `master` since 0.2.0:
   If you go back with `sia switch-kernel --back` while a Run works in such a home, SIA ends with that Run: type `sia serve`
   again.
 - `sia service install`, picking and the keeper work with one seat too.
+- What a Run does gives way to your own programs. When you and SIA both want the computer, you come first, and with nothing else to
+  do a Run is as fast as before.
 - A seat that names two programs goes on with one while the other has used up its plan. Before, only a home with one seat
   did that. When a used-up plan or failed Runs keep `sia serve --until-idle` from every Order, it now says so, and exits
   with 3. When a login or the set-up does, it says what to do, and exits with 2.
