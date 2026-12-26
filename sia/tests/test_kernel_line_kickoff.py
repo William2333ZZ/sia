@@ -36,8 +36,8 @@ def prompt(*history, item=KL, **extra):
 
 
 def instructions(text: str) -> str:
-    """The prompt without the Order's own text and the one commit name the repository fixes."""
-    return text.replace(base.TEXT, "").replace("基线", "")
+    """The prompt without the Order's own text."""
+    return text.replace(base.TEXT, "")
 
 
 class Builder(unittest.TestCase):
