@@ -218,7 +218,7 @@ def _is_line(v) -> bool:
 
 def _is_part(*marks: str):
     """One line without the marks that the Kernel sets between the parts of an entry: with them, one entry could look like two."""
-    return lambda v: _is_line(v) and not any(x in normal(v) for x in marks)
+    return lambda v: _is_line(v) and not any("".join(x.split()) in "".join(normal(v).split()) for x in marks)
 
 
 def _are_texts(v) -> bool:
@@ -1068,14 +1068,17 @@ def _seamless(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
+_LINE_ENDS = "\u2028\u2029"  # they end a line for one reader and not for another, so one of them sees a heading that is none
+
+
 def disguise(text) -> str:
     """Why the text looks disguised, in plain words; empty when it does not. Invisible format or control
-    characters (zero-width space, direction controls, a carriage return inside a word...); invisible characters
+    characters (zero-width space, direction controls, a line separator, a carriage return inside a word...); invisible characters
     inside a word (combining grapheme joiner, variation selectors, Hangul fillers..., _HIDDEN); escapes nested many
     times (_decoded never finishes); or a word that mixes Latin letters with Cyrillic or Greek ones (look-alike
     letters to dodge the word lists). Orders written normally never do this."""
     t = str(text).replace("\r\n", "\n")
-    hidden = sorted({f"U+{ord(c):04X}" for c in t if c not in "\n\t" and unicodedata.category(c)[0] == "C"})
+    hidden = sorted({f"U+{ord(c):04X}" for c in t if c not in "\n\t" and unicodedata.category(c)[0] == "C" or c in _LINE_ENDS})
     if hidden:
         return f"contains invisible format or control characters ({', '.join(hidden[:5])})"
     if not _decoded(t)[1]:
