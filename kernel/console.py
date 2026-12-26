@@ -11,6 +11,8 @@ agent can read those of every program.
 
 One page serves a home at a time. It holds a lock for as long as it lives and its link is in the locked file, so a second
 `sia open` finds it there. A page is never looked for by its port: an agent may listen on one and pose as it.
+
+A page that a click opened (kernel/desktop.py) has no terminal. It outlives its command, and ends by itself.
 """
 
 from __future__ import annotations
@@ -29,30 +31,45 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import config, doctor, kernels, launcher, runs, start
+from kernel import config, doctor, kernels, launcher, runs
 
 URL = "https://github.com/William2333ZZ/sia-console.git"
 COMMIT = "ddeda9ce99a712ee97bc9dd34e8fb1e37e731b0b"  # docs/operator-guide.md, Releases, says when to move it
 FOLDER = launcher.HOME / ".sia-open"  # the page as downloaded, and for each home the lock of its page
 OLDEST_NODE = 22
 DOWNLOAD_SECONDS = 60
+UNUSED_MINUTES = 24 * 60  # a page that a click opened ends after so long without a tab: browsers put one to sleep that nobody looks at
+# How long a click waits for what has the lock of its page, before it ends that and starts anew
+ANSWER_SECONDS = 5  # a page that is up
+START_SECONDS = 10  # one that starts, which takes a second or two
+GET_SECONDS = 3 * DOWNLOAD_SECONDS  # a command before that: it may wait for another's download, then need one of its own
+END_SECONDS = 5  # and what it has told to end
+A_MOMENT = 2  # after that a click says that it is at work
 LINK = re.compile(r"http://127\.0\.0\.1:\d+/[\w#=-]*")
+WITH_KEY = re.compile(r"http://127\.0\.0\.1:\d+/#key=[\w-]+")
 # What a locked file says, each word added to the last: the process to stop, and the link once the page is up. It is a web
-# page that leads there, for a browser that is started by a command line.
+# page that leads there, for a browser that is started by a command line. The first process is the command that starts the
+# page, the last one the page.
 HELD, LEADS = "<!-- %d -->", '<script>location.replace("%s")</script>'
 FOUND = re.compile(rf'(?:<!-- \d+ -->)*<!-- (\d+) -->(?:<script>location\.replace\("({LINK.pattern})"\)</script>)?')
 
 
 NO_ROOM = f"There is no room left on this disk for SIA's page, which goes to {FOLDER}: free some, then run this again."
 NO_GIT = f"SIA gets its page with git, which {{}}: {doctor.INSTALL_GIT} Then run this again."
+STUCK = "SIA's page is held up by something that does not end: restart this computer, then run this again."
 
 
 class Refused(Exception):
     """No page, and why, in one sentence with what to do."""
+
+
+def say(*lines: str) -> None:
+    print("\n".join(lines), flush=True)
 
 
 def options(p: argparse.ArgumentParser) -> None:
@@ -63,6 +80,9 @@ def options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-browser", action="store_true", help="leave the browser closed; the link is printed either way")
     p.add_argument("--console", metavar="FOLDER", help="run the copy of SIA console in this folder of yours, unchecked, "
                                                       "instead of the one SIA downloads")
+    p.add_argument("--app", action="store_true", help="put SIA among your apps instead, so that a click opens the page of this home. "
+                                                      "It starts no page now")
+    p.add_argument("--clicked", action="store_true", help=argparse.SUPPRESS)  # how that app runs it
 
 
 def home_of(argv: list[str]) -> str:
@@ -72,37 +92,82 @@ def home_of(argv: list[str]) -> str:
         "the page. It needs Node.js 22 or newer."))
     options(p)
     named = p.parse_args(argv)
+    if named.app and (named.port != "0" or named.no_browser or named.console):
+        p.error("--app takes only a home: a click opens SIA's own page, on a new port each time")
     return named.folder or getattr(named, "home", "")
 
 
-def run(home: Path, port: str = "0", own: str | None = None, browser: bool = True) -> int:
-    """Show home until Ctrl-C. When its page is up already, only say where, and open the browser on that one."""
+def run(home: Path, port: str = "0", own: str | None = None, browser: bool = True, hint: str = "") -> int:
+    """Show home until Ctrl-C. When its page is up already, only say where, and open the browser on that one. hint: one line
+    more, for a person who sees the page come up."""
+    def show() -> int:
+        with _open(_lock_of(home)) as held:
+            if up := _already_up(held):
+                process, link = _answering(up)
+                ends = ("A click opened it, and it ends after a day in which no tab asked it for anything. To stop it now"
+                        if _clicked(held.name, process) else "Ctrl+C in the terminal where it runs stops it, and so does")
+                say(f"The page of this home is open already: {link}", f"{ends}: kill {process}", *([hint] if hint else []))
+                if browser:
+                    _show(link, held.name)
+                return runs.EXIT_OK
+            argv = _command(home, port, own)
+            if hint:
+                say(hint)
+            return _serve(argv, held, browser)
+    return told(show)
+
+
+def click(home: Path, tell) -> int:
+    """Show home as a click does: with no terminal, so a page that has to start outlives this command. It ends with the page
+    or with one sentence, whatever is in the way (_make_way). tell: how a person hears of what takes a while."""
+    waits = threading.Timer(A_MOMENT, tell, ["SIA's page is starting."])
+
+    def tell_now(text: str) -> None:
+        waits.cancel()
+        tell(text)
+
+    def show() -> int:
+        waits.start()
+        try:
+            if not doctor.is_home(home):
+                raise Refused(f"The SIA home that this app opens is gone: put the folder {home} back, then run this again. To have "
+                              f"the app open another one: `{doctor.sia(None, '--home')} FOLDER open --app`")
+            with _open(_lock_of(home)) as held:
+                if link := _make_way(held):
+                    _show(link, held.name)
+                    return runs.EXIT_OK
+                return _leave([*_command(home, tell=tell_now, turn=_take_soon), "--until-unused", str(UNUSED_MINUTES)], held)
+        except KeyboardInterrupt:  # another click ended this one and goes on in its place, or the computer shuts down
+            return runs.EXIT_OK
+        finally:
+            waits.cancel()
+
+    def say_to_who_clicked(*lines: str) -> None:
+        said = "\n".join(lines).replace("run this again", "click SIA again")
+        say(said if "click SIA again" in said else f"{said} Click SIA again when that is repaired.")
+    return runs.EXIT_SAID if told(show, say_to_who_clicked) else runs.EXIT_OK
+
+
+def check(home: Path) -> int:
+    """Refuse a home that no page can show here, or a computer that can show none. It gets no page."""
+    _lock_of(home)
+    _node()
+    return runs.EXIT_OK
+
+
+def prepare(home: Path) -> None:
+    """Check and get all that the page of home needs, so that a first click has only to start it."""
+    _lock_of(home)
+    _command(home)
+
+
+def told(show, say=say) -> int:
+    """The exit code of show, which opens a page or prepares one. What stands in its way is said in one sentence."""
     for s in (signal.SIGTERM, signal.SIGHUP):  # a kill, and the terminal's window closed; nohup has the second one ignored
         if signal.getsignal(s) == signal.SIG_DFL:
             signal.signal(s, signal.default_int_handler)
     try:
-        if not doctor.is_home(home):
-            raise Refused(doctor.no_home(home))
-        config.Config(home / "kernel").read_machine()
-        FOLDER.mkdir(mode=0o700, exist_ok=True)
-        (FOLDER / "homes").mkdir(exist_ok=True)
-        with _open(FOLDER / "homes" / f"{hashlib.sha256(os.fsencode(home)).hexdigest()[:16]}.html") as held:
-            if up := _already_up(held):
-                process, link = up
-                if not _answers(link):
-                    raise Refused(f"The page of this home is open already and does not answer: stop it with `kill -9 {process}`, "
-                                  "then run this again.")
-                say(f"The page of this home is open already: {link}",
-                    f"Ctrl+C in the terminal where it runs stops it, and so does: kill {process}")
-                if browser:
-                    _show(link, held.name)
-                return runs.EXIT_OK
-            argv = [_node(), str((_own(own) if own else _downloaded()) / "server" / "main.js"),
-                    "--home", str(home), "--sia", str(kernels.entry()), "--port", port]
-            if Path(os.path.realpath(tempfile.gettempdir())) in home.parents:
-                # The demo's home, or another that will be thrown away: the page's data goes with it.
-                argv += ["--state", str(home.with_name(f"{home.name}-page"))]
-            return _serve(argv, held, browser)
+        return show()
     except Refused as e:
         say(str(e))
         return runs.EXIT_REFUSED
@@ -133,35 +198,107 @@ def no_node() -> str:
     return ""
 
 
+def thrown_away(home: Path) -> bool:
+    """Whether home is the demo's, or another that will not stay."""
+    return Path(os.path.realpath(tempfile.gettempdir())) in home.parents
+
+
+def _lock_of(home: Path) -> Path:
+    """The file that the page of home locks. Refused when home is none."""
+    if not doctor.is_home(home):
+        raise Refused(doctor.no_home(home))
+    config.Config(home / "kernel").read_machine()
+    FOLDER.mkdir(mode=0o700, exist_ok=True)
+    (FOLDER / "homes").mkdir(exist_ok=True)
+    return FOLDER / "homes" / f"{hashlib.sha256(os.fsencode(home)).hexdigest()[:16]}.html"
+
+
 def _open(path: Path):
     return open(path, "a+", opener=lambda name, flags: os.open(name, flags, 0o600))
+
+
+def _take(held) -> str | None:
+    """None once the lock of this file is ours, else what the file says of who has it."""
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        held.seek(0)
+        return held.read()
+    held.truncate(0)
+    held.write(HELD % os.getpid())
+    held.flush()
+    return None
 
 
 def _already_up(held) -> tuple[str, str] | None:
     """The process and the link of the page that has the lock of this file; None once the lock is ours. While another `sia
     open` has it and no page is up, it waits, and says for whom."""
     say_so = time.monotonic() + 1
-    while True:
-        try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            held.truncate(0)
-            held.write(HELD % os.getpid())
-            held.flush()
-            return None
-        except BlockingIOError:
-            held.seek(0)
-            other = FOUND.fullmatch(held.read())
-            if other and other[2]:
-                return other[1], other[2]
-            if other and time.monotonic() > say_so:
-                say(f"Another `sia open` is starting a page, so this one waits. If Ctrl+Z paused that one, type fg in its terminal, or "
-                    f"stop it: kill {other[1]}; kill -CONT {other[1]}")
-                say_so = float("inf")
+    while (text := _take(held)) is not None:
+        other = FOUND.fullmatch(text)
+        if other and other[2]:
+            return other[1], other[2]
+        if other and time.monotonic() > say_so:
+            say(f"Another `sia open` is starting a page, so this one waits. If Ctrl+Z paused that one, type fg in its terminal, or "
+                f"stop it: kill {other[1]}; kill -CONT {other[1]}")
+            say_so = float("inf")
+        time.sleep(0.1)
+    return None
+
+
+def _make_way(held) -> str | None:
+    """The link of the page that has the lock of this file, once it answers; None once the lock is ours. A click has nobody
+    who could end what is in its way, so it does: a page that another SIA's click started, at once, and all else that has
+    the lock when it has had the time that its step takes. No page keeps anything that would be lost."""
+    while (text := _take(held)) is not None:
+        found = FOUND.fullmatch(text)
+        process, link = found.groups() if found else (None, None)
+        seconds = ANSWER_SECONDS if link else START_SECONDS if text.count("<!--") > 1 else GET_SECONDS
+        if link and _clicked(held.name, process) not in ("", COMMIT):
+            seconds = 0
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and _take(held) == text:
+            if link and _answers(link):
+                return link
             time.sleep(0.1)
+        if _take(held) == text:
+            _end(process, held, text)
+    return None
+
+
+def _end(process: str | None, held, text: str) -> None:
+    """End the process that has the lock of this file, as Ctrl-C does and one that hangs for good, until the file no longer
+    says text."""
+    for s in (signal.SIGTERM, signal.SIGKILL) if process else ():
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(int(process), s)
+            os.kill(int(process), signal.SIGCONT)  # one that is paused hears nothing before
+        end = time.monotonic() + END_SECONDS
+        while time.monotonic() < end:
+            if _take(held) != text:
+                return
+            time.sleep(0.05)
+    raise Refused(STUCK)
+
+
+def _take_soon(held) -> None:
+    """Wait for this lock as a click does that may end nobody who has it: it can be the start of another home's page."""
+    end = time.monotonic() + GET_SECONDS
+    while _take(held) is not None:
+        if time.monotonic() > end:
+            raise Refused(STUCK)
+        time.sleep(0.1)
+
+
+def _answering(up: tuple[str, str]) -> tuple[str, str]:
+    process, link = up
+    if not _answers(link):
+        raise Refused(f"The page of this home is open already and does not answer: stop it with `kill -9 {process}`, then run this again.")
+    return up
 
 
 def _answers(link: str) -> bool:
-    page = http.client.HTTPConnection(urlsplit(link).netloc, timeout=5)
+    page = http.client.HTTPConnection(urlsplit(link).netloc, timeout=ANSWER_SECONDS)
     try:
         page.request("GET", "/")
         return page.getresponse().status == 200
@@ -207,17 +344,26 @@ def _own(folder: str) -> Path:
     return path
 
 
+def _command(home: Path, port: str = "0", own: str | None = None, tell=say, turn=_already_up) -> list[str]:
+    """What runs the page of home, once Node and the page are here. turn: how it waits for another download of the page."""
+    argv = [_node(), str((_own(own) if own else _downloaded(tell, turn)) / "server" / "main.js"),
+            "--home", str(home), "--sia", str(kernels.entry()), "--port", port]
+    if thrown_away(home):  # the page's data goes with it
+        argv += ["--state", str(home.with_name(f"{home.name}-page"))]
+    return argv
+
+
 # ---------------------------------------------------------------- the page as downloaded
 
-def _downloaded() -> Path:
+def _downloaded(tell, turn) -> Path:
     """The files of COMMIT: what an earlier run kept, when that is whole, else new from GitHub."""
     kept = FOLDER / COMMIT
     with _open(FOLDER / "download.lock") as held:
-        _already_up(held)
+        turn(held)
         if _whole(kept):
             return kept / "files"
-        say(f"The copy of SIA's page in {kept} is damaged. Getting it from GitHub again." if kept.exists() else
-            "Getting SIA's page from GitHub. Next time it is here already.")
+        tell(f"The copy of SIA's page in {kept} is damaged. Getting it from GitHub again." if kept.exists() else
+             "Getting SIA's page from GitHub. Next time it is here already.")
         for left in FOLDER.glob(".new-*"):
             shutil.rmtree(left, ignore_errors=True)
         new = Path(tempfile.mkdtemp(prefix=".new-", dir=FOLDER))
@@ -295,13 +441,18 @@ def _env() -> dict[str, str]:
     return env
 
 
-def _serve(argv: list[str], held, browser: bool) -> int:
-    """Run the page until it ends, showing what it prints. The lock of held goes over to the page, and lasts exactly as
-    long. The page is out of the terminal's reach: Ctrl+Z pauses only this process, and the page goes on."""
-    p = subprocess.Popen(argv, env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
+def _start(argv: list[str], held, out) -> subprocess.Popen:
+    p = subprocess.Popen(argv, env=_env(), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, bufsize=0,
                          pass_fds=(held.fileno(),), start_new_session=True)
     held.write(HELD % p.pid)
     held.close()
+    return p
+
+
+def _serve(argv: list[str], held, browser: bool) -> int:
+    """Run the page until it ends, showing what it prints. The lock of held goes over to the page, and lasts exactly as
+    long. The page is out of the terminal's reach: Ctrl+Z pauses only this process, and the page goes on."""
+    p = _start(argv, held, subprocess.PIPE)
     asked, link = [], None
 
     def stop(*_) -> None:
@@ -315,7 +466,7 @@ def _serve(argv: list[str], held, browser: bool) -> int:
                 continue
             if not (line := p.stdout.readline().decode(errors="replace")):
                 break
-            if link is None and (link := LINK.search(line)):
+            if link is None and (link := LINK.search(line)) and p.poll() is None:  # else a click ended it, and has the lock now
                 with open(held.name, "a") as file:
                     file.write(LEADS % link[0])
                 if browser:
@@ -334,5 +485,47 @@ def _serve(argv: list[str], held, browser: bool) -> int:
     return runs.EXIT_FAILED
 
 
-def say(*lines: str) -> None:
-    print("\n".join(lines), flush=True)
+def _leave(argv: list[str], held) -> int:
+    """Start the page, show it once it is up, and leave it running. What it prints, its link too, goes to a file beside the
+    lock, new at each start."""
+    said = Path(held.name).with_suffix(".log")
+    said.unlink(missing_ok=True)
+    with _open(said) as out:
+        p = _start(argv, held, out)
+    end = time.monotonic() + START_SECONDS
+    try:
+        while True:
+            ended, text = p.poll() is not None, said.read_text(errors="replace")
+            if link := WITH_KEY.search(text[:text.rfind("\n") + 1]):  # a line that is not whole yet may hold half a link
+                break
+            if ended:
+                raise Refused(text.strip() or f"The page ended before it was up (exit code {p.returncode}): run this again.")
+            if time.monotonic() > end:
+                raise Refused(f"SIA's page was not up within {START_SECONDS} seconds: run this again.")
+            time.sleep(0.05)
+        _note(held.name).write_text(f"{p.pid} {COMMIT}")
+        with open(held.name, "a") as file:
+            file.write(LEADS % link[0])
+        _show(link[0], held.name)
+    except BaseException:
+        p.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.wait(END_SECONDS)
+        p.kill()
+        raise
+    return runs.EXIT_OK
+
+
+def _note(lock: str) -> Path:
+    """Where a start by a click writes its process and its commit. It is not in the locked file: an older `sia open` reads
+    that one too, and knows no more words than FOUND."""
+    return Path(lock).with_suffix(".clicked")
+
+
+def _clicked(lock: str, process: str) -> str:
+    """The commit of the page that is up as this process when a click started it, else ""."""
+    with contextlib.suppress(OSError, ValueError):
+        started, commit = _note(lock).read_text().split()
+        if started == process:
+            return commit
+    return ""

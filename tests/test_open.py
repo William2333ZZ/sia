@@ -47,7 +47,7 @@ for name in (signal.SIGINT, signal.SIGTERM):
 signal.alarm(900)
 with open(os.environ["STARTED"], "a") as f:
     python = subprocess.run(["python3", "-c", "import sys; print(sys.version)"], capture_output=True, text=True).stdout.strip()
-    print(json.dumps({**said, "program": sys.argv[1], "proxy": os.environ.get("HTTPS_PROXY"), "python": python}), file=f)
+    print(json.dumps({**said, "pid": os.getpid(), "program": sys.argv[1], "proxy": os.environ.get("HTTPS_PROXY"), "python": python}), file=f)
 time.sleep(float(os.environ.get("PAGE_STARTS_IN", 0)))
 print(f"SIA console: http://127.0.0.1:{s.server_port}/#key={secrets.token_urlsafe(32)}\\nCtrl+C stops the console.", flush=True)
 s.serve_forever()
@@ -80,6 +80,7 @@ class Case(unittest.TestCase):
         self.person = tmp / "some on\u00e9"
         self.home, self.bin, self.kept = self.person / "sia-home", self.person / "bin", self.person / ".sia-open"
         self.started, self.browsed = self.person / "started", self.person / "browsed"
+        self.stands = self.person  # where the person types their commands
         self.bin.mkdir(parents=True)
         self.program("node", NODE)
         self.program("browser", BROWSER)
@@ -112,11 +113,13 @@ signal.signal(signal.SIGINT, signal.default_int_handler)  # as in a terminal, al
 from kernel import cli, console
 console.URL, console.COMMIT = {self.page_at!r}, {self.commit!r}
 console.DOWNLOAD_SECONDS = float(os.environ.get("GIT_MAY_TAKE", 60))
+for name in ("ANSWER_SECONDS", "START_SECONDS", "GET_SECONDS", "END_SECONDS", "A_MOMENT"):
+    setattr(console, name, float(os.environ.get(name, getattr(console, name))))
 sys.exit(cli.main(sys.argv[1:]))""", *argv]
 
     def sia(self, *argv: str, answers=(("Ctrl+C stops the console", "\x03"),), **env: str) -> tuple[int, str]:
         """The command at a terminal, with Ctrl-C once the page is up."""
-        code, out = at_terminal.run(self.argv(*argv), list(answers), {**self.env, **env}, self.person)
+        code, out = at_terminal.run(self.argv(*argv), list(answers), {**self.env, **env}, self.stands)
         self.assertNotIn("Traceback", out)
         return code, out
 

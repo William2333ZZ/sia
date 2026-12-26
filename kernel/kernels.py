@@ -577,12 +577,16 @@ def hand_over(argv: list[str], elsewhere: str = "") -> None:
     if known.cmd is None and version_of(target) is None:  # a Kernel before 0.1.0 has no --version: the entry answers
         print(f"{about()}\nThis home's current Kernel, {cur}, is older than 0.1.0 and has no version number.")
         sys.exit(0)
-    came_with = {"start": "start.py", "open": "console.py"}.get(known.cmd)
+    clicked = known.cmd == "open" and "--clicked" in argv  # SIA among the person's apps (kernel/desktop.py)
+    word, came_with = f"`sia {known.cmd}`", {"start": "start.py", "open": "console.py"}.get(known.cmd)
+    if known.cmd == "open" and (clicked or "--app" in argv):
+        word, came_with = "SIA among your apps" if clicked else "`sia open --app`", "desktop.py"
     if came_with and not (target / "kernel" / came_with).is_file():
-        print(f"This home's current Kernel, {cur}, is older than `sia {known.cmd}`. Switch the home to a newer Kernel first "
-              f"(`sia switch-kernel{'' if archived(RUNNING_ROOT) else ' <version>'}`)" + (", or use its own `sia doctor` and `sia project onboard`."
-                                                   if known.cmd == "start" else "."))
-        sys.exit(runs.EXIT_REFUSED)
+        print(f"This home's current Kernel, {cur}, is older than {word}. Switch the home to a newer Kernel first "
+              f"(`sia switch-kernel{'' if archived(RUNNING_ROOT) else ' <version>'}`)" + (
+                  ", or use its own `sia doctor` and `sia project onboard`." if known.cmd == "start" else
+                  ", then click SIA again." if clicked else "."))
+        sys.exit(runs.EXIT_SAID if clicked else runs.EXIT_REFUSED)
     doctor = target / "kernel" / "doctor.py"
     if elsewhere and not (doctor.is_file() and "def elsewhere(" in doctor.read_text(errors="replace")):
         print(f"{elsewhere}\n")
