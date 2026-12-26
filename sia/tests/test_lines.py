@@ -123,7 +123,7 @@ class Detail(unittest.TestCase):
 
 
 class MissingOrRefused(unittest.TestCase):
-    def test_line_without_files_is_not_installed_and_exits_zero(self):
+    def test_line_without_files_is_not_installed_and_exits_one(self):
         data = {"versions": VERSIONS, "lines": [
             {"name": None, "projects": [], "files": []},
             {"name": "draft", "projects": [], "files": []},
@@ -132,11 +132,11 @@ class MissingOrRefused(unittest.TestCase):
         self.assertEqual(listing.returncode, 0, listing.stderr)
         self.assertIn("This Line is not installed.", listing.stdout)
         detail = run_entry("lines", "draft", data=data)
-        self.assertEqual(detail.returncode, 0, detail.stderr)
+        self.assertEqual(detail.returncode, 1, detail.stderr)
         self.assertIn("draft, for no project", detail.stdout)
         self.assertIn("This Line is not installed.", detail.stdout)
 
-    def test_refused_package_shows_the_loader_reason_and_exits_zero(self):
+    def test_refused_package_shows_the_loader_reason_and_exits_one(self):
         bad = {"name": "bad", "purpose": "x", "nodes": [
             {"id": "a", "kind": "agent", "station": "no-such-station"}]}
         data = {"versions": VERSIONS, "lines": [
@@ -144,7 +144,7 @@ class MissingOrRefused(unittest.TestCase):
             {"name": "bad", "projects": ["p"], "files": files_for(bad)},
         ]}
         r = run_entry("lines", "bad", data=data)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("bad, for p", r.stdout)
         self.assertIn("no-such-station", r.stdout)
         listing = run_entry("lines", data=data)
