@@ -560,7 +560,9 @@ def linux_problem(programs, value) -> str:
     opted = checked_linux(value)
     never = sorted(supply.program(p).plain for p in programs if supply.program(p).linux == supply.NO)
     if never:
-        return f"SIA did not start: {', '.join(never)} does not run on Linux yet."
+        does = " or ".join(sorted(p.name for p in supply.PROGRAMS.values() if p.linux == supply.YES and not p.fake))
+        return (f"SIA did not start: {', '.join(never)} does not run on Linux yet. Name a program that does ({does}) in its place, "
+                "under agent in the Kernel config.")
     trying = sorted(p for p in programs if supply.program(p).linux == supply.EXPERIMENTAL)
     off = [p for p in trying if p not in opted]
     if off:

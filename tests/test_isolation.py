@@ -1687,5 +1687,12 @@ class T9_LiveClaude(unittest.TestCase):
         record("live calls total", True, detail=f"{len(cls.spent)} calls, ${total:.4f}")
 
 
+if L.SYSTEM != "darwin":
+    del setUpModule, tearDownModule
+    for case in [c for c in globals().values() if isinstance(c, type) and issubclass(c, unittest.TestCase)]:
+        unittest.skip("this is the sandbox of macOS; for the one of Linux see tests/test_linux_isolation.py")(case)
+    del case  # else this name is one more way to find the last of them
+
+
 if __name__ == "__main__":
     unittest.main()

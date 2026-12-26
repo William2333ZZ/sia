@@ -364,7 +364,7 @@ the modules it names.
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
-| `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel |
+| `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it |
 
 ## Let SIA pick its own work
@@ -587,11 +587,15 @@ Not set up, and each needs the maintainer's own account or decision: a package o
 
 ## Linux
 
-Linux is experimental. On one real machine (Ubuntu 22.04, x86_64, bubblewrap 0.6.1) the tests of the Linux sandbox pass,
-and Cursor works in it: it reads the pstack guide, edits files, reaches nothing but the Kernel's model gateway, leaves no
+Linux is experimental. On one real machine (Ubuntu 22.04, x86_64, bubblewrap 0.6.1, git 2.34) the whole test suite passes,
+and Cursor works in the sandbox: it reads the pstack guide, edits files, reaches nothing but the Kernel's model gateway, leaves no
 process and goes on with its session (`tests/test_live_cursor.py`). There a new home went from `sia start` to a merged
 first Order with the real program and a scripted model, and `tests/clean_home.py`, which follows the README on a clean
 home, passed. The whole matrix, `docs/linux/vm-test.sh`, has not run yet.
+
+`bin/test` leaves out there what needs a Mac, and says why at each test: the sandbox and the keychain of macOS, SIA's changes
+to its own Kernel, and a home of the very first Kernel. As on a Mac, tests with a real model or a real GitHub run only when
+you ask for them.
 
 - Install bubblewrap (`sudo apt-get install bubblewrap`). `sia doctor` checks that the sandbox starts and
   prints the fix when it does not, such as an AppArmor profile on Ubuntu 24.04. Containers are not supported.
@@ -604,6 +608,9 @@ home, passed. The whole matrix, `docs/linux/vm-test.sh`, has not run yet.
 - Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and
   `kernel.yama.ptrace_scope` set to 1 or more. It reaches only `api.anthropic.com` through the Kernel's relay.
 - Codex and MiniMax Code do not run on Linux.
+- SIA cannot change its own Kernel on Linux, because the sandbox that checks a finished change comes with macOS. Leave
+  `kernel_line` off. An Order for such a change is refused before any work is done, and `sia status` says why when
+  `kernel_line` is on.
 - `sia service install` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
   after you log out.
 

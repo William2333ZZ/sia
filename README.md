@@ -113,7 +113,7 @@ You can check each of these in the code.
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
 | Get pull requests on GitHub | Also `gh`, logged in. The repository must be private. |
-| Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 25 December 2026, on a real Ubuntu 22.04 server (x86_64), the tests of the Linux sandbox passed, and a new home went from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. Claude Code on Linux is an experiment that you turn on yourself. |
+| Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. Claude Code on Linux is an experiment that you turn on yourself. |
 
 **Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
 grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it. If you do not have the right one,

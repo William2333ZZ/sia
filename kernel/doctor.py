@@ -109,7 +109,8 @@ def shown(checks: list[Check]) -> list[str]:
 
 def _python() -> Check:
     here = f"Python {'.'.join(map(str, sys.version_info[:3]))} at {sys.executable}"
-    fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's (`brew install python`): "
+    fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's on macOS (`brew install python`) or your "
+           "package manager's on Linux: "
            "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, shlex.quote(str(kernels.entry()))))
     if sys.version_info < MINIMUM_PYTHON:
         return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
@@ -142,7 +143,7 @@ def _gh(raw: dict | None) -> list[Check]:
     required = bool(queue) and queue.get("kind") != "local"
     found, login, why = github_channel.gh_account()
     only = "" if required else "Only Orders or projects on GitHub need it. "
-    there = _tool(found.name, required, f"{only}Install it (https://cli.github.com; `brew install gh`), then "
+    there = _tool(found.name, required, f"{only}Install it (https://cli.github.com; on macOS `brew install gh`), then "
                                         "`gh auth login`.", found)
     if not there.ok:
         return [there]
@@ -242,6 +243,8 @@ def _programs(k, raw: dict | None) -> list[Check]:
     except limits.ConfigError:
         team = None  # the config check says why
     for name in _real_programs(k, raw):
+        if launcher.SYSTEM == "linux" and supply.program(name).linux == supply.NO:
+            continue  # _on_linux says so; no install or login would change it
         if team is not None and supply.program(name).settings:
             # the Kernel config names its programs: the adapter says whether it can start, as startable does before a Run
             unready = team.adapters[name].unready(k)
@@ -442,7 +445,8 @@ def init(argv: list[str]) -> int:
              f"{agent.plain} does the work, the local queue, Runs capped at {caps}, and "
              + (f"the proxy {args.proxy}." if args.proxy else "a direct connection to the internet."),
              "On GitHub, SIA opens each project's pull request and leaves the merge to you (merge_projects). Picking "
-             "its own work, the keeper and changes to the Kernel stay off until you turn them on."]
+             + ("its own work and the keeper" if kernel_gate.not_here() else "its own work, the keeper and changes to the Kernel")
+             + " stay off until you turn them on."]
     if shell and not args.proxy:
         lines.append(f"Your shell sets {', '.join(shell)}, which SIA does not use: this config connects directly. If "
                      'this machine needs a proxy, set "network" in the config to {"proxy": "http://HOST:PORT"}. Only '

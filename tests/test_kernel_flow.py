@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from kernel import (desks, gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, kernel_summary,
-                    landing, picking)
+                    landing, launcher, picking)
 from kernel.supervisor import Kernel
 from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes, reviewer_says
@@ -63,6 +63,8 @@ class Case(unittest.TestCase):
         if line is not None:
             cfg = json.loads((self.home.kernel / "config.json").read_text())
             cfg["kernel_line"] = {"enabled": True, "suite_names": QUICK, **line}
+            if cfg["kernel_line"]["enabled"] is True and (why := kernel_gate.not_here()):
+                self.skipTest(why)
             (self.home.kernel / "config.json").write_text(json.dumps(cfg, ensure_ascii=False))
         r = self.home.sia("switch-kernel", "k1", "--repo", str(self.repo))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -696,6 +698,7 @@ class DiedOnTheWayToApproval(Case):
 class OffByDefault(Case):
     def test_with_the_line_off_its_order_is_refused_before_any_agent_works(self):
         for line, says in ((None, "To turn it on, set kernel_line.enabled"), ({"enabled": "yes"}, "must be true or false")):
+            says = kernel_gate.not_here() or says  # no setting helps there, so none is named
             with self.subTest(line):
                 home = self.home = Home()
                 self.addCleanup(home.cleanup)
@@ -780,6 +783,10 @@ class InstanceCannotTouchTheGuard(unittest.TestCase):
         self.assertTrue(guard.is_dir())
         self.assertEqual((guard / "stopped").read_text(), "{}")
         self.assertEqual((guard / "state.json").read_text(), "{}")
+
+
+BY_MARK = ("the outer sandbox finds such a process by reading what macOS keeps of its environment; no other system has that sandbox, "
+           "and there SIA does not change its own Kernel")
 
 
 class PureParts(unittest.TestCase):
@@ -967,6 +974,7 @@ class PureParts(unittest.TestCase):
             kernel_flow._stage(k, a, base)
         self.assertIn("kernel/pipe.py", str(raised.exception))
 
+    @unittest.skipUnless(launcher.SYSTEM == "darwin", BY_MARK)
     def test_a_double_forked_daemon_is_still_found(self):
         # Measured in review round five: fork -> setsid -> fork again -> setsid again, and the middle one exits at
         # once. The grandchild's parent is 1, in a group of its own,
@@ -991,6 +999,7 @@ class PureParts(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout, "")
 
+    @unittest.skipUnless(launcher.SYSTEM == "darwin", BY_MARK)
     def test_a_process_that_keeps_hopping_is_at_least_noticed(self):
         # Measured in review round six: a process that keeps "sleep a few ms -> fork -> parent exits -> child starts a
         # new session" is always one step ahead of the process table and cannot be cleared.
@@ -1136,8 +1145,14 @@ class PureParts(unittest.TestCase):
 
     def test_settings_default_is_off_and_a_typo_keeps_it_off(self):
         self.assertFalse(kernel_gate.settings({})[0].enabled)
-        st, why = kernel_gate.settings({"kernel_line": {"enabled": True}})
+        with mock.patch.object(launcher, "SYSTEM", "darwin"):
+            st, why = kernel_gate.settings({"kernel_line": {"enabled": True}})
         self.assertTrue(st.enabled and st.approver == "coordinator" and st.require_guard and not why)
+        with mock.patch.object(launcher, "SYSTEM", "linux"):
+            self.assertEqual(kernel_gate.settings({"kernel_line": {"enabled": False}})[1], "")
+            st, why = kernel_gate.settings({"kernel_line": {"enabled": True}})
+        self.assertFalse(st.enabled)
+        self.assertRegex(why, "^kernel_line.enabled in the Kernel config must be false on this computer. .* on a Mac only")
         for wrong in ({"enabled": "yes"}, {"enabled": True, "approver": "nobody"}, {"enabled": True, "aprover": "checks"},
                       {"enabled": True, "per_day": 0}, {"enabled": True, "base_branch": "a..b"}, True,
                       {"enabled": True, "suite_names": ["os"]}):

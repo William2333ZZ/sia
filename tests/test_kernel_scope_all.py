@@ -14,8 +14,9 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from kernel import kernel_approval as ka, kernel_gate, kernel_line, kernel_summary
+from kernel import kernel_approval as ka, kernel_gate, kernel_line, kernel_summary, launcher
 from tests.test_kernel_flow import Case as FlowCase
 from tests.test_kernel_line_open import Real
 from tests.test_parallel import REPO
@@ -145,6 +146,7 @@ class NothingBeyondTheOpenTierInstallsWithoutAPerson(Real):
     with or without a passing core review. Only a person's approval lets it on. The open tier is what the checks tier
     is for (ADR-0023 point 5), so an open-tier change is not part of this rule."""
 
+    @mock.patch.object(launcher, "SYSTEM", "darwin")  # elsewhere the Kernel Line is off, whatever its settings
     def test_every_scope_approver_and_core_tier(self):
         tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-kmatrix-")))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)

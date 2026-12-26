@@ -76,7 +76,16 @@ On `master` since 0.2.0:
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.
-- The demo and the Linux sandbox's tests passed on a real Ubuntu 22.04 server. Linux stays experimental.
+- The whole test suite passes on a real Ubuntu 22.04 machine. It leaves out what needs a Mac, and says so at each test. Linux
+  stays experimental.
+- On Linux SIA says at once that it cannot change its own Kernel there, in `sia status`, in the inbox and when it refuses the
+  Order. Before, the Order went through every station, and only then failed.
+- With the git of Ubuntu 22.04 (2.34), what SIA tells the owner of a partial clone to run now works, and a folder with a damaged
+  history is called damaged. Before, SIA named an option which that git does not have, and called the folder another project.
+- On Linux SIA no longer tells you to install or log in to Codex or MiniMax Code, which do not run there, and names the programs
+  that do. Where it names Homebrew, it says what to use on Linux.
+- A word of more than 255 characters after one of SIA's own commands no longer ends it with an error. An older Python, such as the
+  3.10 of Ubuntu 22.04, stopped at it.
 - A new home starts from version 299 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
   newest version.

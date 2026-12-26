@@ -339,11 +339,13 @@ class Wiped(unittest.TestCase):
                 self.assertEqual(records.wiped(text), want)
 
     def test_a_long_text_takes_no_time(self):
+        # Without the cut that wiped makes first, the longest takes minutes. A server's processor can be slower than a Mac's.
+        most = 0.5 if launcher.SYSTEM == "darwin" else 2
         for unit in ("eyJ-", "eyJ_a-", "eyJaaaaaaaa.", "eyJaaaaaaaa-eyJ-", "://a:b", "token ", "bearer ", "sk-", "-----BEGIN A"):
             with self.subTest(unit):
-                began = time.monotonic()
+                began = time.process_time()  # its own work, however busy the machine is
                 records.wiped(unit * (1024 * 1024 // len(unit)), 8_000)
-                self.assertLess(time.monotonic() - began, 0.5)
+                self.assertLess(time.process_time() - began, most)
 
     def test_a_web_token_is_taken_out_wherever_it_starts(self):
         jwt = "eyJhbGciOiJIUzI1NiJ9.eyJlbWFpbCI6ImJvYkBleGFtcGxlLmNvbSJ9.c2lnbmF0dXJl"

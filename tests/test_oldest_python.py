@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, launcher, limits
+from kernel import agents, launcher, limits, own_commands
 
 REPO = Path(__file__).resolve().parent.parent
 ENTRY = REPO / "bin" / "sia"
@@ -225,6 +225,11 @@ class StateRemoval(unittest.TestCase):
         self.assertEqual((self.outside / "dir" / "keep.txt").read_text(), "KEEP")
         self.assertEqual((self.outside / "file.txt").read_text(), "KEEP")
         self.assertTrue((work / "t").is_dir())
+
+
+class NamedFiles(unittest.TestCase):
+    def test_a_word_longer_than_a_file_name_may_be_names_no_file(self):
+        self.assertEqual(own_commands.named_files(["x" * 300, "--note=" + "x" * 300], REPO, REPO / "no-home"), {})
 
 
 class ResetTimes(unittest.TestCase):
