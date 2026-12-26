@@ -13,14 +13,16 @@ import json
 import re
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from kernel import egress, launcher, projects
+from kernel import egress, launcher, projects, runs
 from kernel.supervisor import Kernel
 from tests.linux_pretend import pretend_linux
+from tests.remote_pretend import Remote
 from tests.test_egress import PUBLIC4, FakeProxy
 from tests.test_parallel import impl_writes, reviewer_note
-from tests.test_projects import Case as ProjectCase
+from tests.test_projects import Case as ProjectCase, git
 
 OURS, OTHER, NEAR, GONE = "registry.example.com", "other.example.com", "near.example.com", "gone.example.com"
 RESOLVES = f"""
@@ -47,6 +49,7 @@ for host in sys.argv[1:]:
     print(host, said)
 sys.exit(closed)
 """
+ONE_ROUND = 5  # the calls of agents for an Order whose work is not handed back: three implement it, two review it
 OPEN, REFUSED, NONE = "HTTP/1.1 200 Connection established", "HTTP/1.1 403 Forbidden", "no network"
 OFFER, REASON = ("If the tests install packages, allow that with:\n    sia project packages front yes",
                  "If the tests install packages, allow that with: `sia project packages front yes`.")
@@ -56,7 +59,7 @@ class Case(ProjectCase):
     def setUp(self):
         with mock.patch.object(tempfile, "tempdir", "/tmp"):  # the way out is a socket in the home, and its path has a limit
             super().setUp()
-        pretend_linux(self, RESOLVES)
+        self.entry = pretend_linux(self, RESOLVES) / "entry.py"
         self.internet = FakeProxy()
         self.addCleanup(self.internet.close)
 
@@ -371,6 +374,7 @@ class TheTests(Case):
         self.assertTrue(a["reason"].endswith(". " + REASON), a["reason"])
         self.assertEqual(a["reason"].count("sia project packages"), 1)
         self.assertNotIn("sia project packages", a["merge_note"], "the agent cannot allow it")
+        self.assertIn("sent back to Implement 2 times", a["reason"], "it asked for no host, so the agent may repair it")
 
     def test_a_run_that_goes_by_the_config_from_before_the_word_says_that(self):
         self.home_with(OURS, agent=impl_writes({"app.txt": "home page\n"}))
@@ -394,6 +398,48 @@ class TheTests(Case):
         self.assertEqual(a["status"], "failed")
         self.assertTrue(a["reason"].endswith(f". The tests asked for {OURS}, which is closed for this project. Allow it with: "
                                              f"`sia project packages front yes {OURS}`."), a["reason"])
+        self.assertEqual(len(self.home.calls()), ONE_ROUND, "no agent can open it, so none is asked to")
+        self.assertNotIn("sent back", a["reason"])
+
+    def test_a_remote_check_that_fails_is_handed_back_whatever_the_tests_asked_for(self):
+        self.home_with(agent=impl_writes({"app.txt": "home page\n"}))
+        self.packages("yes")
+        self.register(check=f"sh -c 'python3 ask.py {OURS}; true'")
+        far = Remote(self)
+        far.patch(self.entry)
+        self.config(lambda raw: raw.update(remote_checks={"far": far.config(["false"], required_for=["front"])}))
+        self.file_for()
+        self.serve()
+        (a,) = self.home.attempts()
+        self.assertRegex(a["reason"], r"^Remote check far failed: .+\(sent back to Implement 2 times, and not sent back again\)")
+        self.assertNotIn("sia project packages", a["reason"])
+
+    def test_a_run_whose_check_asked_for_a_host_in_the_local_network_ends_with_that(self):
+        a = self.run_of(NEAR, word=("yes", NEAR))
+        self.assertTrue(a["reason"].endswith(f"{NEAR} has an address on this computer or in its local network, which stays closed."), a["reason"])
+        self.assertEqual(len(self.home.calls()), ONE_ROUND)
+
+    def test_a_check_that_failed_after_a_merge_is_not_handed_back_for_a_closed_host_either(self):
+        self.home_with(OURS, agent=impl_writes({"app.txt": "home page\n"}, sleep=4))
+        self.packages("yes")
+        self.file_for()
+        serve = self.home.background("serve", "--until-idle")
+        self.addCleanup(serve.communicate)
+        self.home.wait_for(lambda: self.home.attempts() and self.home.attempts()[0]["project"].get("base_commit"))
+        self.seed_more("other.txt")
+        self.home.wait_for(lambda: not runs.unfinished(self.home.attempts()[0]))
+        (a,) = self.home.attempts()
+        self.assertEqual((a["status"], len(self.home.calls())), ("failed", ONE_ROUND), a["reason"])
+        self.assertIn(f"`sia project packages front yes {OURS}`", a["reason"])
+
+    def seed_more(self, name: str) -> None:
+        """Meanwhile somebody else commits this file to the branch that SIA delivers to."""
+        with tempfile.TemporaryDirectory() as d:
+            git(Path(d), "clone", "-q", "-b", "main", str(self.remote()), "work")
+            (Path(d) / "work" / name).write_text("theirs\n")
+            git(Path(d) / "work", "add", "-A")
+            git(Path(d) / "work", "commit", "-q", "-m", "meanwhile")
+            git(Path(d) / "work", "push", "-q", "origin", "HEAD:main")
 
     def test_tests_that_have_no_end_say_it_too(self):
         """An installer that waits for a network it does not have can outlast them."""

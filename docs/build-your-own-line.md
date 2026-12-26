@@ -135,7 +135,8 @@ agents cannot change which command runs.
 - Put the check's scripts in `tools/`, not in the project, where the implementer could edit them.
 - Make an empty or half-done change fail. Compiling is not enough: an empty function compiles.
 - Print the reason for a failure last: the Kernel hands the end of the output back to the implementer, at most
-  twice, then the Run fails.
+  twice, then the Run fails. On Linux it fails at once when the tests asked for a host that is closed, because no agent
+  can open one.
 - Fail clearly when the environment is missing something. On Linux there is no network until you
   [let the project install packages](operator-guide.md#packages-on-linux). List read-only tool
   folders in `sandbox_read` in the Kernel config and pass their paths with `env`:

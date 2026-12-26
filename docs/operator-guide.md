@@ -795,12 +795,12 @@ sia project try my-app
   The command prints each one.
 - **What stays closed.** Every other host, this computer and its local network. A registry with an address in your
   local network stays closed too, also when you name it.
-- **Another registry.** `sia project packages my-app yes registry.example.com` opens that host as well. When the tests
-  asked for a host that is closed, SIA names it with this command. Go gets some modules from `storage.googleapis.com`,
-  and Composer most packages from `api.github.com` and `codeload.github.com`. These are not open by themselves,
-  because everybody can keep files there.
-- **A host that you allowed and the tests do not reach.** SIA says why: it has an address on this computer or in its
-  local network, the tests asked for another port than 443, its name has no address, or your proxy did not connect.
+- **Another registry.** `sia project packages my-app yes registry.example.com` opens that host as well. When tests
+  failed and had asked for a host that is closed, SIA names it with this command. A Run ends with that, because no
+  agent can open a host. Go gets some modules from `storage.googleapis.com`, and Composer most packages from
+  `api.github.com` and `codeload.github.com`. These are not open by themselves, because everybody can keep files there.
+- **A host that you allowed and the tests do not reach.** SIA says why, such as an address in your local network,
+  another port than 443, a name without an address, or a proxy that did not connect.
 - **Fewer hosts.** The list is `projects.my-app.packages` in the [config](#config). Take out what you do not need.
 - **To end it.** `sia project packages my-app no`. It counts for each program that starts from then on.
 

@@ -250,6 +250,11 @@ def _open(k, name: str, raw: dict) -> tuple[str, ...]:
     return tuple(host for host in _hosts(_entry(raw, name)) if host in now)
 
 
+def _runs_reach(k, name: str) -> tuple[str, ...]:
+    """packages for the Runs of a SIA at work, whoever asks."""
+    return _open(k, name, k.config.raw(k.config.for_runs))
+
+
 def _allowed(k, name: str) -> tuple[str, ...] | None:
     """The hosts that the person named, by the real file; None while nobody can read that."""
     return k.config.still(lambda raw: _hosts(_entry(raw, name)))
@@ -279,8 +284,8 @@ def about_packages(k, name: str, missed: dict[str, str] | None) -> list[tuple[st
     if missed is None or launcher.SYSTEM != "linux":
         return []
     out = [(NOT_REACHED[why].format(host), ()) for host, why in missed.items() if why in NOT_REACHED]
-    allowed, there = _allowed(k, name), _open(k, name, k.config.raw(k.config.for_runs))
-    closed = [host for host, why in missed.items() if why == egress.UNLISTED and host not in there]
+    allowed = _allowed(k, name)
+    closed = [host for host in closed_hosts(k, name, missed) if missed[host] == egress.UNLISTED]
     new = [host for host in closed if host not in (allowed or ())]
     allow = ("project", "packages", name, "yes", *new)
     wrong = k.config.trouble().replace(f" {k.config.real}", "")  # everyone can read a reason in a public repository
@@ -291,10 +296,16 @@ def about_packages(k, name: str, missed: dict[str, str] | None) -> list[tuple[st
                     f"Allow {'them' if new[1:] else 'it'} with:", allow))
     elif not allowed:
         out.append(("If the tests install packages, allow that with:", allow))
-    elif closed or not there:
+    elif closed or not _runs_reach(k, name):
         out.append((f"You allowed {_and(closed) or f'packages for {name}'}, but SIA does not go by that yet. Another setting in the "
                     f"Kernel config is wrong, and until it is right SIA goes by the config from before: {wrong}", ()))
     return out
+
+
+def closed_hosts(k, name: str, missed: dict[str, str] | None) -> list[str]:
+    """The hosts among those (about_packages) that no agent can open: the person has not allowed them, or they are in the local network."""
+    there = _runs_reach(k, name)
+    return [host for host, why in (missed or {}).items() if why == egress.LOCAL or why == egress.UNLISTED and host not in there]
 
 
 def _and(names: list[str]) -> str:
@@ -308,8 +319,7 @@ def packages_notes(k, name: str, missed: dict[str, str] | None) -> list[str]:
 
 def packages_said(k) -> str:
     """For `sia status`: the projects whose Runs install packages, and how to end that; "" for none."""
-    raw = k.config.raw(k.config.for_runs)
-    names = [name for name in registered(k) if _open(k, name, raw)]
+    names = [name for name in registered(k) if _runs_reach(k, name)]
     if not names:
         return ""
     return (f"{_and(names)} may install packages from the internet. "

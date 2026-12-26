@@ -684,5 +684,7 @@ SIA does not guess from a test command whether it installs packages. When the te
 ends with the command that gives it.
 Of a try that did not pass SIA keeps the hosts that the tests asked for in vain, not what it said of them. `projects.about_packages`
 makes the sentence for each reader from these hosts and from what is open by then, so it never offers a host that is open already.
+A Run whose check failed after it asked for a host that is closed is not handed back: no agent can open one. It ends with the
+reason and the command. A check that failed without the word asked for no host, so it is handed back like any other.
 Enforced by `projects.packages`, `projects.set_packages`, `launcher._checked`, `launcher.serving_egress`, `agents.with_packages`,
 `kernel/egress.py`, `tests/test_packages.py`, `tests/test_egress.py` and `tests/test_linux_isolation.py`.
