@@ -175,7 +175,7 @@ terminal. To get a pull request instead, see [Orders on GitHub](docs/operator-gu
   With Cursor, a Run also stops at the tokens that you set, and new work waits for tomorrow once the day's are used up.
   With Claude Code you set a spend cap instead, and one call can go past it before the Kernel stops it. After 5 failed
   Runs in a row, new work waits until you run `sia unpause`.
-- Only you can loosen a limit: by editing `$SIA_HOME/kernel/config.json` yourself, or by approving a change to the
+- Only you can loosen a limit: by editing `~/sia-home/kernel/config.json` yourself, or by approving a change to the
   Kernel. The sandbox keeps that file out of reach, and nothing in an Order, a Line package or SIA's own code can change it.
 - SIA's page opens only with the link that `sia open` prints. The link is new at each start, and SIA keeps it from the
   AI at work.
