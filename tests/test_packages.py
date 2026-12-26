@@ -10,6 +10,7 @@ One command reruns it: python3 -m unittest tests.test_packages -v
 from __future__ import annotations
 
 import json
+import re
 import unittest
 from unittest import mock
 
@@ -192,6 +193,108 @@ class TheWord(Case):
             self.config(lambda raw: raw["projects"]["front"].update(packages=[OURS]))
             self.assertEqual(projects.packages(k, "front"), (), "the sandbox of macOS has no such way out")
             self.assertNotIn("packages", projects.list_text(k))
+
+
+class TheTests(Case):
+    """`sia project try` and the check of a Run: the same way out, and the same words when it is missing."""
+
+    def tried(self, passes: bool = False) -> str:
+        """`sia project try front` as a program hears it. A person hears the same, with what to do at the end."""
+        r = self.home.sia("project", "try", "front", "--json")
+        said = json.loads(r.stdout)
+        self.assertEqual((r.returncode, said["passed"]), (0, True) if passes else (1, False), said["says"])
+        told = "\n".join((said["says"], *said["notes"]))
+        self.assertEqual(told.count("sia project packages"), int("sia project packages" in told), "only once")
+        return told
+
+    def test_they_reach_what_the_person_named_and_nothing_else(self):
+        self.home_with(OURS)
+        self.assertIn(f"{OURS} {NONE}", self.tried())
+        self.assertEqual(self.internet.asked, [])
+        self.packages("yes", OURS)
+        self.assertIn(f"{OURS} {OPEN}", self.tried(passes=True))
+        self.assertEqual(self.internet.asked, [f"CONNECT {PUBLIC4}:443 HTTP/1.1"], "by the address that SIA looked at")
+        self.packages("no")
+        self.assertIn(f"{OURS} {NONE}", self.tried(), "at once")
+
+    def test_no_model_is_open_to_them(self):
+        """The address of a program's model is open to that program alone (supply.Program.egress)."""
+        self.home_with("api.anthropic.com")
+        self.packages("yes")
+        self.assertIn(f"api.anthropic.com {REFUSED}", self.tried())
+
+    def test_tests_that_fail_without_the_word_end_with_it(self):
+        self.home_with(OURS)
+        self.assertTrue(self.tried().endswith("\n" + OFFER))
+        said = self.home.sia("project", "try", "front").stdout
+        self.assertEqual((said.splitlines()[-1], said.count(OFFER)), (OFFER, 1))
+        self.assertIn(", or give another command: ", said)
+        (seen,) = json.loads(self.home.sia("status", "--json").stdout)["tests_to_pass"]
+        self.assertEqual(seen["notes"], [OFFER], "SIA's page shows it, also when it is loaded again")
+
+    def test_what_they_asked_for_and_did_not_get_is_named_with_the_command_that_allows_it(self):
+        self.home_with(OURS, "pypi.org", OTHER)
+        self.packages("yes")
+        said = self.tried().splitlines()[-1]
+        self.assertEqual(said, f"The tests asked for {OURS} and {OTHER}, which SIA refused. `sia project packages front yes {OURS} {OTHER}` "
+                               "allows them.")
+        self.packages(*said.split("`")[1].split()[4:])
+        self.tried(passes=True)
+        self.register(check=f"python3 ask.py {OURS} registry.example.org")
+        self.assertEqual(self.tried().splitlines()[-1], "The tests asked for registry.example.org, which SIA refused. `sia project packages "
+                                                        "front yes registry.example.org` allows it.")
+
+    def test_tests_that_fail_for_another_reason_say_nothing_of_packages(self):
+        self.home_with()
+        self.packages("yes")
+        self.register(check="test -f app.txt")
+        self.assertNotIn("sia project packages", self.tried())
+        with mock.patch.object(launcher, "SYSTEM", "darwin"):
+            self.assertEqual(projects.about_packages(Kernel(self.home.path), "front", ()), "", "on macOS nothing is closed to them")
+
+    def run_of(self, *asked: str, word: tuple[str, ...] = (), agent: dict | None = None) -> dict:
+        """One Order for front, whose tests ask for these hosts, done by an agent. The Run's record."""
+        self.home_with(*asked, implementers={1: agent or impl_writes({"app.txt": "home page\n"})})
+        if word:
+            self.packages(*word)
+        self.file_for()
+        r = self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        (a,) = self.home.attempts()
+        return a
+
+    def test_the_check_of_a_run_reaches_them_too(self):
+        a = self.run_of(OURS, word=("yes", OURS))
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertIn(f"CONNECT {PUBLIC4}:443 HTTP/1.1", self.internet.asked)
+        self.assertNotIn(OURS, json.dumps({key: value for key, value in a.items() if key != "project"}),
+                         "what is open is no part of a Run: it is read when a program starts")
+        self.assertNotIn("packages", a["project"])
+
+    def test_a_run_whose_check_fails_without_the_word_ends_with_it(self):
+        a = self.run_of(OURS)
+        self.assertEqual(a["status"], "failed")
+        self.assertTrue(a["reason"].endswith(". " + OFFER), a["reason"])
+        self.assertEqual(a["reason"].count("sia project packages"), 1)
+        self.assertNotIn("sia project packages", a["merge_note"], "the agent cannot allow it")
+
+    def test_a_run_whose_check_asked_for_another_host_names_it(self):
+        a = self.run_of(OURS, word=("yes",))
+        self.assertEqual(a["status"], "failed")
+        self.assertTrue(a["reason"].endswith(f"The tests asked for {OURS}, which SIA refused. `sia project packages front yes {OURS}` allows "
+                                             "it."), a["reason"])
+
+    def test_tests_that_have_no_end_say_it_too(self):
+        """An installer that waits for a network it does not have can outlast them."""
+        self.home_with(implementers={1: impl_writes({"app.txt": "home page\n"})})
+        self.register(check="sleep 77")
+        self.config(lambda raw: raw.update(checks_timeout_seconds=1))
+        said = json.loads(self.home.sia("project", "try", "front", "--json").stdout)
+        self.assertEqual((said["passed"], said["notes"]), (None, [OFFER]))
+        self.file_for()
+        self.serve()
+        (a,) = self.home.attempts()
+        self.assertRegex(a["reason"], r"^The project's check \(`sleep 77`\) ran 1 seconds and had not finished.+ " + re.escape(OFFER) + "$")
 
 
 if __name__ == "__main__":

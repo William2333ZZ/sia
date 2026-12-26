@@ -389,10 +389,10 @@ def _existing(path: Path) -> Path:
 
 # ---------------------------------------------------------------- a project's test command
 
-def try_tests(k, p, notes: tuple[str, ...] = ()) -> tuple[bool | None, str]:
+def try_tests(k, p, notes: tuple[str, ...] = ()) -> tuple[bool | None, str, str]:
     """The project's test command, tried once on the last commit of its branch, laid out as for a Run's checks. It uses no plan.
-    (Whether it passed, None when nobody knows; its last lines, or why not.) What it found is kept, with what SIA said before
-    (notes; projects.tests_found)."""
+    (Whether it passed, None when nobody knows; its last lines, or why not; what the person can do besides, or "".) What it
+    found is kept, with what SIA said before (notes) and with that last word (projects.tests_found)."""
     seconds, problem = candidate_checks.timeout_from(k.config.raw())
     before = projects.tests_said(k, p)
     try:
@@ -402,37 +402,38 @@ def try_tests(k, p, notes: tuple[str, ...] = ()) -> tuple[bool | None, str]:
             repo, commit = _last_commit(k, p)
             if commit is None:
                 raise limits.ConfigError(f"{p.name} has no commit yet, so there is nothing to test")
-            passed, says = _tried(k, p, repo, commit, seconds)
+            passed, says, to_do = _tried(k, p, repo, commit, seconds)
     except (project_tree.BadTree, project_tree.NoBranch, limits.ConfigError, OSError, ValueError) as e:
-        return None, f"Nobody knows yet whether it passes: {str(e).rstrip('.')}."
+        return None, f"Nobody knows yet whether it passes: {str(e).rstrip('.')}.", ""
     if projects.tests_said(k, p) == before:  # else SIA took other commits meanwhile, or the project got another command
-        projects.tests_found(k, p, passed, says, notes)
-    return passed, says
+        projects.tests_found(k, p, passed, says, (*notes, *([to_do] if to_do else ())))
+    return passed, says, to_do
 
 
-def _tried(k, p, repo: Path, commit: str, seconds: float) -> tuple[bool | None, str]:
+def _tried(k, p, repo: Path, commit: str, seconds: float) -> tuple[bool | None, str, str]:
     tree = project_tree.tree_of(repo, commit)
     if why := project_tree.tree_problems(repo, tree):  # each of its Orders would end at once (project_flow)
-        return None, f"SIA cannot work on this project as it is: it {why}."
+        return None, f"SIA cannot work on this project as it is: it {why}.", ""
     try:
         projects.test_command(k, p.check_text, (repo, commit))
     except ValueError as e:  # one from before SIA refused it can pass and test nothing
-        return False, str(e)
+        return False, str(e), ""
 
     def lay_out(folder: Path) -> None:
         project_tree.export(repo, tree, folder)
         line = projects.line_of(k, p.name)
         if line and not projects.line_problem(k, p.name):  # the command may use the tools in ../line/
             line_packages.put_line(k, {"line": {"name": line, "number": line_packages.line_current(k, line)}}, folder.parent)
-    code, out = sandbox_run.try_once(k, p.check, lay_out, seconds)
+    ran: dict = {}
+    code, out = sandbox_run.try_once(k, p.check, lay_out, seconds, projects.packages(k, p.name), ran)
     if code is None:
-        return None, f"It was not done after {seconds:g} seconds, and a Run gives it no more."
+        return None, f"It was not done after {seconds:g} seconds, and a Run gives it no more.", projects.about_packages(k, p.name, ran["refused_hosts"])
     last = _last_lines(out)
     said = f"Its last lines:\n{last}" if last else "It printed nothing."
     if code == 0:
-        return True, said if last else f"{said} If your tests print something when you run them, this command does not run them."
+        return True, said if last else f"{said} If your tests print something when you run them, this command does not run them.", ""
     missing = f" With 127, a shell says that it found no program of that name. {projects.PROGRAMS}" if code == 127 else ""
-    return False, f"It did not pass: exit code {code}.{missing} {said}"
+    return False, f"It did not pass: exit code {code}.{missing} {said}", projects.about_packages(k, p.name, ran["refused_hosts"])
 
 
 COLOUR = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")  # and whatever else a terminal takes as an order
@@ -474,7 +475,7 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
         there, wrong = {}, str(e)
     else:
         wrong = wrong and projects.written_wrong(wrong)
-    p, notes = there.get(name), []
+    p, notes, to_do = there.get(name), [], ""
     if p is None:
         code, passed, says = 2, None, (f"{wrong}." if wrong else f"SIA has no project named {name}." if name else
                                        "Name the project whose test command SIA should try: `sia project try <name>`.")
@@ -486,18 +487,19 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
             if not as_json:
                 questions.say(*(onboard.told(s, False) for s in notes), f"SIA tries `{p.check_text}` once, in the sandbox, on its copy of "
                               f"{p.name}. This uses none of your plan. Ctrl-C ends it.")
-            passed, says = try_tests(k, p, tuple(s.text for s in notes))
+            passed, says, to_do = try_tests(k, p, tuple(s.text for s in notes))
         except KeyboardInterrupt:
             passed, says = None, "It was stopped, so nobody knows yet whether it passes."
         code = 0 if passed else 1
     if as_json:
-        return code, json.dumps({"passed": passed, "says": says, "notes": [s.text for s in notes]}, ensure_ascii=False)
+        return code, json.dumps({"passed": passed, "says": says, "notes": [*(s.text for s in notes), *([to_do] if to_do else [])]},
+                                ensure_ascii=False)
     if passed is False:
         repair = (f"Push a repair to {p.repo} and write this again" if not local else
                   f"Commit a repair in {mine} and write this again" if mine else "Commit a repair in your folder and connect that again")
         says += (f"\nSIA takes no change until it passes. {repair}, or give another command: "
                  f"`sia project onboard {shlex.quote(mine or p.repo)} --check \"<command>\"`")
-    return code, f"It passed. {says}" if passed else says
+    return code, (f"It passed. {says}" if passed else says) + (f"\n{to_do}" if to_do else "")
 
 
 def _taken(k, name: str, mine: str | None) -> list[onboard.Step]:

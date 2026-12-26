@@ -708,7 +708,7 @@ class Trying(Case):
         self.register(check="sh -c 'test -z \"$GH_CONFIG_DIR\"'")
         k = Kernel(self.home.path)
         with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True):
-            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"]), (True, SILENT))
+            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"]), (True, SILENT, ""))
 
     def test_what_nobody_knows_is_not_called_a_failure(self):
         self.register(check="sleep 77")
@@ -1110,9 +1110,9 @@ class LocalQueue(Case):
             (work / "app.txt").unlink()
             self.commit(work, "broken.txt")
             self.onboard(str(work))
-            return True, "2 tests passed"
+            return True, "2 tests passed", ""
         with mock.patch.object(doctor, "_tried", meanwhile):
-            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"]), (True, "2 tests passed"))
+            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"]), (True, "2 tests passed", ""))
         self.assertEqual([(x["name"], x["passed"]) for x in projects.tests_to_pass(k)], [("front", None)])
 
     def test_a_folder_that_was_taken_off_gets_its_name_back(self):

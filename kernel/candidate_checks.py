@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from kernel import boundaries, filelock, launcher, line_packages, ownership, projects, sandbox_run, versions, zone_copy
+from kernel import agents, boundaries, filelock, launcher, line_packages, ownership, projects, sandbox_run, versions, zone_copy
 from kernel.records import now, wiped
 
 # The command SIA's own part runs all its checks with (run at the version's file tree root; CODING_STANDARDS.md names
@@ -844,8 +844,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     """Run CHECK_COMMAND in the sandbox on a whole copy of the candidate tree (plus the Kernel's read-only files).
 
     Return (outcome, reason): the outcome is finished / stopped / time_limit; finished with an empty reason is a pass.
-    keep: when given, put the checks' whole output in keep["output"], and the exit code in keep["code"] when it ran to
-    its end. where: the workspace the copy goes in ("verify" or "precheck")."""
+    keep: when given, put the checks' whole output in keep["output"], the exit code in keep["code"] when it ran to its end, and
+    in keep["to_do"] what the person can do when a project's check failed (projects.about_packages). where: the workspace the copy goes in ("verify" or "precheck")."""
     from kernel import project_flow
     project_check = project_flow.check_command(a)  # an outside project's Run: run its registered command and look only at the exit code (ADR-0025)
     ws = Path(a["workspace"]).parent / f"{a['id']}-{where}"
@@ -873,15 +873,21 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     # one
     # the instance uses when it runs its own tests. stderr goes into the output.
     argv = ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', *(project_check or CHECK_COMMAND)]
-    kind, out, code = sandbox_run.run(kernel, a, inst, launcher.Launch(tuple(argv)), None, timeout, time_left,
-                                      label="checks")
+    hosts = projects.packages(kernel, a["project"]["name"]) if project_check else ()  # SIA's own checks get no way out
+    ran: dict = {}
+    kind, out, code = sandbox_run.run(kernel, a, inst, agents.with_packages(inst, launcher.Launch(tuple(argv)), hosts), None, timeout,
+                                      time_left, label="checks", keep=ran)
     if keep is not None:
         keep["output"] = out
+        keep["to_do"] = projects.about_packages(kernel, a["project"]["name"], ran["refused_hosts"]) if project_check else ""
         if kind == "finished":
             keep["code"] = code
     shutil.rmtree(ws, ignore_errors=True) if where != "verify" else None
     if kind in ("stopped", "time_limit"):
         return kind, ""
+    if kind == "timeout" and project_check is not None:
+        return "finished", (f"The project's check (`{' '.join(project_check)}`) ran {int(timeout)} seconds and had not finished, so the "
+                            "Kernel counts it as a fail")
     if kind == "timeout":
         return "finished", (f"The candidate's own checks ran {int(timeout)} seconds and had not finished, so the Kernel counts it as a fail "
                             "(the checks must finish quickly in the sandbox, offline and at no cost)")
