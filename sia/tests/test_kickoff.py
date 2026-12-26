@@ -686,7 +686,7 @@ class WholeRun(unittest.TestCase):
         filed = self.entry(msg)["kernel"]
         self.assertEqual((filed["op"], filed["title"]), ("file_issue", "one more case"))
         msg["history"] += [{**kernel("file_issue"), "step": "wrapup-followup"}, call(REV, {"done": True}, step="wrapup:ok")]
-        self.assertEqual(self.entry(msg)["done"], {"ok": True, "summary": "把关方审查通过，动手方已收尾。"})
+        self.assertEqual(self.entry(msg)["done"], {"ok": True, "summary": "Review passed the change."})
 
     def test_a_bare_request_like_the_pre_install_task(self):
         self.run_through(None, "add a command `sia echo-7f3a` that prints 7f3a")
