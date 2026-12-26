@@ -85,6 +85,15 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   disk space, then has that program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
 - Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
   `/usr/bin/python3` that ships with macOS is too old.
+- `sia project onboard` takes your folder in a home that keeps its own Orders, as this one does. In a home whose Orders are
+  on GitHub it takes `<owner>/<repo>`, or the repository's address, and works on that repository's default branch unless
+  you give `--branch`. The folder has to be a git repository with a commit; for one without, it prints the line that makes
+  the first commit.
+- `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy. It says
+  whether the command passes, uses none of your plan and changes nothing. With `--json` it prints one object for a program,
+  `{"passed": true, "says": ""}`. `passed` is `null` when nobody knows, for example when the command took longer than a Run
+  gives it, and `says` is the reason or the last lines. It exits with 0 when the command passed, with 1 when it did not or
+  nobody knows, and with 2 for a project that is not registered.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
   repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD, with the
   history that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that
@@ -97,9 +106,9 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.
 - A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
   `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
-- The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
-  files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
-  happens only when it exits 0.
+- The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. SIA refuses a command
+  that cannot run, with the reason. It sees only the files that git holds: no `node_modules`, no virtual environment, no
+  program from your home folder. The merge happens only when it exits 0.
 
 ## Commands
 
@@ -122,6 +131,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
 | `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder` | Register and configure projects |
+| `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
