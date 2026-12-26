@@ -2,8 +2,9 @@
 
 How to run SIA day to day once [the README](../README.md) got you to a first Run. Every command below is `sia <command>`,
 and works on the home at `~/sia-home`. For a home elsewhere, set `SIA_HOME`, or write `sia --home <home> <command>`. Below,
-`$SIA_HOME` stands for the home's folder. In a clone that is not installed, `bin/sia` stands for `sia`. Each command takes
-`--help`. Exit codes: 0 done, 1 failed, 2 refused, 3 stopped partway.
+`$SIA_HOME` stands for the home's folder. In a clone that is not installed, `bin/sia` stands for `sia`. `sia` alone shows the
+commands for every day, `sia help --all` shows each one, and `sia help <command>` says more about one. Exit codes: 0 done,
+1 failed, 2 refused, 3 stopped partway.
 
 ## Words
 

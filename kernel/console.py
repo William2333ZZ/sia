@@ -67,7 +67,9 @@ def options(p: argparse.ArgumentParser) -> None:
 
 def home_of(argv: list[str]) -> str:
     """The home that `sia open <argv>` names, or "": here it may stand after the command."""
-    p = argparse.ArgumentParser(prog="sia open")
+    p = argparse.ArgumentParser(prog="sia open", description=(
+        "Show a home in your browser until Ctrl+C: what waits for you, what is at work and what comes next. SIA goes on without "
+        "the page. It needs Node.js 22 or newer."))
     options(p)
     named = p.parse_args(argv)
     return named.folder or getattr(named, "home", "")

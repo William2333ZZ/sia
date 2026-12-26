@@ -53,7 +53,7 @@ class WhichHome(unittest.TestCase):
             self.assertEqual(self.sia(*named, "lines")[1], "third\n")
 
     def test_without_a_home_every_command_says_in_one_sentence_how_to_get_one(self):
-        for argv in ((), ("status",), ("serve",), ("lines",), ("open", "--no-browser"), ("order", "drop", "1", "--", "-h")):
+        for argv in (("status",), ("serve",), ("lines",), ("open", "--no-browser"), ("order", "drop", "1", "--", "-h")):
             with self.subTest(argv):
                 code, out = self.sia(*argv)
                 self.assertEqual(code, runs.EXIT_REFUSED, out)
@@ -66,7 +66,7 @@ class WhichHome(unittest.TestCase):
         self.assertEqual(self.sia("status", SIA_HOME="")[0], runs.EXIT_REFUSED)
 
     def test_help_and_the_version_need_no_home(self):
-        for argv, says in ((("--help",), "usage: sia "), (("status", "--help"), "usage: sia status "), (("--version",), "SIA ")):
+        for argv, says in (((), "SIA is "), (("status", "--help"), "usage: sia status "), (("--version",), "SIA ")):
             code, out = self.sia(*argv)
             self.assertEqual((code, out[:len(says)]), (runs.EXIT_OK, says))
 
