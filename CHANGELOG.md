@@ -56,6 +56,9 @@ On `master` since 0.2.0:
   Order once more, also one that was done.
 - A yes to a failed Order counts from the moment its Run is over, and also when GitHub does not let SIA change the label.
 - When the record of a Run is lost, no new Run takes the place of another one. Before, that could stop SIA from starting a Run.
+- `sia status N` says at which station a Run at work is, and how long it has been at work. Before, it said "Ran for 0 s" until the Run
+  stopped, and "No program has been called yet" while the first one was at work. The last station is called Deliver there too, as on
+  the page.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.

@@ -237,7 +237,7 @@ def _stands_at(a: dict, station: str) -> str:
     if a.get("in_line"):
         return "in line for Check"
     if phase in ("kernel_waiting", "done") or (a.get("project") or {}).get("pr"):
-        return "at Install"
+        return "at Deliver"
     return "at Check"
 
 
@@ -358,8 +358,8 @@ def _no_writes(home: _Home) -> Iterator[Row]:
     for program in sorted(programs):
         last = sorted((x for x in tried if x[2].get("program") == program), key=lambda x: x[0])[-3:]
         if len(last) == 3 and not any(c["writes"]["made"] for _, _, c in last):
-            yield Row(f"sia status {last[-1][1]}", f"{supply.program(program).plain}'s own tools could write no file the last three times. Its agents "
-                                                   "get by, but can lose their work")
+            yield Row(f"sia status {last[-1][1]}", f"{supply.program(program).plain}'s own tools could write no file the last three times. The "
+                                                   "work goes on another way, but can be lost")
 
 
 def _github(home: _Home) -> Iterator[Row]:
@@ -566,7 +566,7 @@ def one(k, which: str) -> tuple[int, str]:
     k.runs.recover()
     home = _Home(k)
     if (a := next((a for a in home.attempts if a["id"] == which), None)) is not None:
-        return runs.EXIT_OK, _run_text(a)
+        return runs.EXIT_OK, _run_text(home, a)
     try:
         at = desks.parse(which)
     except ValueError:
@@ -577,19 +577,23 @@ def one(k, which: str) -> tuple[int, str]:
         more = [f"Before it, on {_show(at)}: " + ", ".join(f"`sia status {a['id']}`" for a in on_it[:-1])] if on_it[1:] else []
         if same_number is not None and same_number not in on_it:
             more.append(f"Run {at[1]} is about something else: `sia status {same_number['id']}`")
-        return runs.EXIT_OK, "\n\n".join([_run_text(on_it[-1]), *more])
+        return runs.EXIT_OK, "\n\n".join([_run_text(home, on_it[-1]), *more])
     try:
         stands = _stands(home, at)
     except UNREADABLE as e:
         return runs.EXIT_REFUSED, _why(e)
     if stands or same_number is not None:
-        return runs.EXIT_OK, "\n\n".join([*([_run_text(same_number)] if same_number is not None else []), *([stands] if stands else [])])
+        return runs.EXIT_OK, "\n\n".join([*([_run_text(home, same_number)] if same_number is not None else []), *([stands] if stands else [])])
     return runs.EXIT_REFUSED, (f"SIA has no record of {_show(at)}: no Run worked on it, and you did not approve it. "
                                f"`sia approve {_show(at).lstrip('#')}` has SIA do it, if it is an open Order.")
 
 
-def _run_text(a: dict) -> str:
-    return attempt_text({**a, "reason": resuming.reason_text(a)})
+def _run_text(home: _Home, a: dict) -> str:
+    said = {**a, "reason": resuming.reason_text(a)}
+    if not runs.in_work(a):
+        return attempt_text(said)
+    began = home.log.began.get(a["id"])
+    return attempt_text(said, _stands_at(a, home.log.station.get(a["id"], "")), time.time() - began if began else 0.0)
 
 
 def _stands(home: _Home, at: tuple[str, int]) -> str:
