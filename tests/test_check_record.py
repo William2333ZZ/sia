@@ -255,7 +255,7 @@ class NoCoreReview(unittest.TestCase):
                     mock.patch.multiple(kernel_flow, _bound=mock.DEFAULT, _other_family=mock.Mock(return_value=family),
                                         _pinned_in_box=mock.Mock(return_value=("", block, "finished"))), \
                     mock.patch.multiple(kernel_flow.gates, paused=mock.Mock(return_value={})), \
-                    mock.patch.multiple(kernel_flow.login_check, broken=mock.Mock(return_value={})), \
+                    mock.patch.object(kernel_flow.step, "login_holds", return_value=None), \
                     mock.patch.multiple(kernel_flow.agents, from_config=mock.Mock(return_value=mock.Mock(adapters={"codex": adapter}))):
                 out = kernel_flow._core_review(mock.MagicMock(kernel_dir=Path("/nowhere")), a, mock.MagicMock(), st, REPO, REPO, "f" * 64,
                                                ["kernel/runs.py"], rec)

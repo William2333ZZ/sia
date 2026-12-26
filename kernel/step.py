@@ -6,7 +6,7 @@
 1. `next_step`: the checks before anything (stop switch, survivors, a duplicate Run, the time limit), then the answer
    the decision maker gave (handed back to the same session) or the orchestrator's next step: a Kernel operation, a
    call, or done;
-2. `gate_before_call`: the budget for the call, the Order check, the seat and the plan gate;
+2. `gate_before_call`: the budget for the call, the Order check, the seat, the plan gate and a login on record as broken;
 3. `calls.call_agent` runs the agent in the sandbox;
 4. `record_call`: what it cost the Run and what the orchestrator sees of it;
 5. `ending_after_call`: whether the call ended the segment.
@@ -79,8 +79,12 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
         station = {"station": nxt["station"]} if "station" in nxt else {}
         ending, result, seconds, inst_dir = calls.call_agent(k, a, team, nxt["role"], nxt["prompt"], budget, cfg,
                                                              time_left, resume, station)
-        program = record_call(k, a, nxt, budget, ending, result, seconds, inst_dir)
-        end = ending_after_call(k, a, cfg, station_of(a, nxt), program, ending, result, money_left)
+        again = once_more(a, ending, result)
+        if "_answers" in nxt and result.stop is None:  # else the same session gets the answer when the call is made again
+            runs.ctx(a)["history"][-1]["resumed"] = True
+        program = record_call(k, a, nxt, budget, ending, result, seconds, inst_dir, again)
+        login_check.went_through(k, program, ending, result, seconds)
+        end = ending_after_call(k, a, cfg, station_of(a, nxt), program, ending, result, money_left, again, nxt["role"])
         if end is not None:
             break
     a["active_seconds"] = active()
@@ -160,10 +164,21 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
                                                            "wait for the plan usage to reset, keeping the workspace and the "
                                                            f"approval. {goes_on('at that time')}")
         return runs.Paused.limit_reached(f"{held.why} The Kernel stopped and kept the workspace. To carry on, {held.fix}, then run `sia resume`.")
-    return budget
+    return login_holds(k, station_of(a, nxt), a.get("programs", {}).get(role, ""), team) or budget
 
 
-def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, seconds: float, inst_dir) -> str:
+def once_more(a: dict, ending: str, result) -> bool:
+    """Whether this step is done again: its program broke off, which says little about the work. When it does so twice at the same
+    step, the Run ends. A hand-back begins the history anew, and its steps are others."""
+    c = runs.ctx(a)
+    here = workflow_host.key(a, "again", len(c["history"]))
+    if ending != "error" or result.stop is not None or c.get("again") == here:
+        return False
+    c["again"] = here
+    return True
+
+
+def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, seconds: float, inst_dir, again: bool = False) -> str:
     """Charge the call to the Run, add it to the history the orchestrator reads, record it; returns its program."""
     role, prompt = nxt["role"], nxt["prompt"]
     resume = nxt.get("_resume")
@@ -194,9 +209,11 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
         # one turn (#15, measured; ADR-0012). The Kernel books it as it is, counts the excess toward the limit, and records it apart.
         k.record.event("call_over_budget", a["id"], role=role, max_budget_usd=str(budget),
                        cost_usd=str(cost))
-    if result.stop is None and ending not in ("stopped", "time_limit"):
-        # A call that a stop or the time limit cut off (result.stop: its plan, login, cap or model service) is only
-        # booked, not passed to the Workflow; on resume this step is redone.
+    if again or result.stop is not None or ending in ("stopped", "time_limit"):
+        # A call that broke off, or that a stop or the time limit cut off (result.stop: its plan, login, cap or model service), is
+        # only booked, not passed to the Workflow, which then asks for this step once more. What it wrote goes with it.
+        workflow_host.drop_replies(a, role)
+    else:
         entry = {"step": nxt.get("step", ""), "role": role, "ok": ending == "ok",
                  "output": result.output, "skill": workflow_host.skill_of(prompt) or nxt.get("_skill", ""), **station}
         entry.update(workflow_host.after_call(k, a, role, ending, result.session_id, inst_dir, prompt, result.output))
@@ -209,14 +226,14 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
 
 
 def ending_after_call(k, a: dict, cfg: limits.KernelConfig, station: str, program: str, ending: str, result,
-                      money_left) -> Ending | None:
+                      money_left, again: bool = False, role: str = "implementer") -> Ending | None:
     """How the segment ends after this call, or None to go on to the next step."""
     if ending == "stopped":
         return runs.Paused.stopped()
     if ending == "time_limit":
         return runs.Paused.limit_reached(time_reason(k.config.live(cfg).limits))
     if result.stop is not None:
-        return supplier_pause(k, a, station, program, result)
+        return supplier_pause(k, a, station, program, result, role)
     if money_left() < 0:
         return runs.Paused.limit_reached(MONEY_REASON)
     who = supply.program(program).plain if program else "The program"  # an old Run's record names none
@@ -225,9 +242,9 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, station: str, progra
                                     f"({duration(cfg.call_timeout_seconds)}) without ending, so it counts as failed. This Run's "
                                     "process log shows what it was doing; if the work was too much for one call, split the Order "
                                     "into smaller ones.")
-    if ending == "error":
+    if ending == "error" and not again:
         said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
-        return runs.Finished.failed(f"{who} reported an error at the {station} station, so this Run ends as failed. {said}")
+        return runs.Finished.failed(f"{who} reported an error twice at the {station} station, so this Run ends as failed. {said}")
     return None
 
 
@@ -236,14 +253,31 @@ def goes_on(when: str) -> str:
     return f"The running SIA carries on by itself {when}; if SIA is not running, use `sia resume`."
 
 
-def supplier_pause(k, a: dict, station: str, program: str, result) -> runs.Paused:
+def login_holds(k, station: str, program: str, team) -> runs.Paused | None:
+    """How a Run pauses instead of calling a program whose login does not work. One that is on record as that is looked at
+    first, so that a repaired login counts at once and no program is started in vain."""
+    if program not in login_check.held(k) or program not in team.adapters or k.login_works(team.adapters[program]):
+        return None
+    return runs.Paused.stopped() if k.stop_requested() else _login_pause(k, station, program)
+
+
+def _login_pause(k, station: str, program: str) -> runs.Paused:
+    """A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused."""
+    return runs.Paused.for_login(program, (
+        f"The login of {supply.program(program).plain}, which works at the {station} station, has a problem: {login_check.said(k, program)}. "
+        "This work did not go wrong: the Kernel treated it as stopped and kept the workspace and the approval. "
+        f"{login_check.what_to_do(k, program)} "
+        f"{goes_on('once the login is fixed')}"))
+
+
+def supplier_pause(k, a: dict, station: str, program: str, result, role: str = "implementer") -> runs.Paused:
     """How a Run pauses when something other than the work stopped the call (result.stop), never failing it. station: where
-    it worked, as a person reads it."""
+    it worked, as a person reads it. role: whose call it was."""
     if isinstance(result.stop, agents.Cap):
         # This call's or this Run's token cap (ADR-0030): waiting does not help and it must not hold back other Runs, so it is not a used-up plan.
         return runs.Paused.limit_reached(f"{result.output} The Kernel stopped and kept the workspace. To carry on, "
                                          "raise this limit first, then run `sia resume`.")
-    until = hold(k, a, program, result)
+    until = hold(k, a, program, result, role)
     if isinstance(result.stop, agents.Quota):
         # This program's plan usage is used up (#95, #38): not a failure. Stop to wait for the reset and carry on then;
         # new work goes to the other program meanwhile.
@@ -266,30 +300,22 @@ def supplier_pause(k, a: dict, station: str, program: str, result) -> runs.Pause
             f"Kernel stopped and kept the workspace and the approval. {gone.fix}. "
             f"{goes_on('once that is changed')} If the endpoint offers this model again, run `sia resume {a['number']}`.",
             dataclasses.asdict(gone))
-    # A login or credentials problem (#22): treated as stopped, can resume, the approval stays; new work is paused.
-    return runs.Paused.for_login(
-        f"The login of {supply.program(program).plain}, which works at the {station} station, has a problem (it said: {brief(result.output, 160)}). "
-        "This work did not go wrong: the Kernel treated it as stopped and kept the workspace and the approval. "
-        f"{login_check.what_to_do(k, program)} "
-        f"{goes_on('once the login is fixed')}")
+    return _login_pause(k, station, program)
 
 
-def hold(k, a: dict, program: str, result) -> float | None:
+def hold(k, a: dict, program: str, result, role: str = "implementer") -> float | None:
     """Give the program no new work while what stopped its call lasts. A used-up quota: until it resets (returned),
-    the time the program or the gateway gave (#38, ADR-0035), else RETRY_SECONDS from now. A broken login: until it
-    works again (login_check), except a program whose login is its gateway settings (agents.relay_login). It has no
-    login the check can pass or fail, so recording it broken would let the next check report the login recovered; new
-    work stops at its own adapter instead (config.startable, Adapter.unready). A gateway cap holds nothing: it is this
-    call's or this Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries
-    again a limited number of times (ADR-0033). Nor a model that is gone: the paused Run itself holds the program
-    (gates.failure_streak). Any other stop is refused, so a new kind cannot pass for one of these."""
+    the time the program or the gateway gave (#38, ADR-0035), else RETRY_SECONDS from now. A broken login, or a key that
+    the model service refused: until it works again (login_check). A gateway cap holds nothing: it is this call's or this
+    Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries again a limited
+    number of times (ADR-0033). Nor a model that is gone: the paused Run itself holds the program (gates.failure_streak).
+    Any other stop is refused, so a new kind cannot pass for one of these."""
     if isinstance(result.stop, agents.Quota):
         until = result.stop.until or time.time() + plan_usage.RETRY_SECONDS
         gates.mark_exhausted(k, program, a, result.output, until)
         return until
     if isinstance(result.stop, agents.Login):
-        if agents.relay_login(k, program, "fix") is None:
-            login_check.mark_broken(k, program, a, result.output)
+        login_check.mark_broken(k, program, a, result.output, role)
         return None
     if isinstance(result.stop, (agents.Cap, agents.Unavailable, agents.Gone)):
         return None

@@ -14,8 +14,8 @@ import unittest
 from datetime import datetime, timedelta
 from unittest import mock
 
-from kernel import (advice, agents, decision, desks, github_channel, inbox, keeper, launcher, order_drafts, order_ops, picking, runs, sandbox_run,
-                    triage, workflow_host)
+from kernel import (advice, agents, decision, desks, github_channel, inbox, keeper, launcher, login_check, order_drafts, order_ops, picking, runs,
+                    sandbox_run, triage, workflow_host)
 from kernel.limits import ConfigError
 from tests import test_inbox, test_keeper, test_keeper_asks
 from tests.test_keeper_asks import NAME, breaks, chat, says, turned_down, verdict
@@ -855,6 +855,16 @@ class WhoseFailureItIs(Case):
                     self.assertEqual(self.look(), [outcome])
                     self.assertEqual((self.requests()[-1]["asked"], self.tries()), (names[:10], dict.fromkeys(names[:10], 0)))
         self.assertEqual((self.look(), list(self.given())), (["ok"], names[:10]))
+
+    def test_a_refused_key_is_on_record_until_an_answer_comes(self):
+        self.specs("The plan.")
+        good, self.adviser = self.adviser, says({"error": "no such key"}, status=401)
+        self.assertEqual(self.look(), ["paused"])
+        self.assertEqual(login_check.broken(self.kernel())["cursor"]["role"], launcher.KEEPER)
+        f = self.home.kernel / "state" / "login.json"
+        f.write_text(json.dumps({"broken": {"cursor": {"at": 1, "attempt": "a-0001", "output": "HTTP 401", "tried": 2}}}))
+        self.adviser = good
+        self.assertEqual((self.look(), login_check.broken(self.kernel())), (["ok"], {}))
 
     def test_a_request_holds_no_more_than_a_model_can_take(self):
         names = self.specs(*("A plan. " * 2300 for _ in range(9)))

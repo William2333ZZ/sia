@@ -85,21 +85,54 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   disk space, then has that program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
 - Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
   `/usr/bin/python3` that ships with macOS is too old.
+- `sia project onboard` takes your folder in a home that keeps its own Orders, as this one does. In a home whose Orders
+  are on GitHub it takes `<owner>/<repo>`, or the repository's address, and works on that repository's default branch
+  unless you give `--branch`. The folder has to be a git repository with a commit; for one without, it prints the line
+  that makes the first commit. The AI reads every file in that commit, so first name in a `.gitignore` what it should
+  not read, such as `.env`.
+- `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy, with the
+  newest commits. It takes these from GitHub, or from your folder as `sia project onboard` does. It uses none of your
+  plan and says whether the command passed, with the last lines that it printed. Read them once: a test program that
+  finds no tests can pass too. Until the command has passed once, in a try or on the work of a Run, `sia status` says
+  so. With `--json` it prints one object for a program, `{"passed": true, "says": "Its last lines:\n…", "notes": []}`.
+  `passed` is `null` when nobody knows, for example when the command took longer than a Run gives it. `notes` says what
+  it took from your folder first, or why it took nothing, and on Linux what there is to say about
+  [packages](#packages-on-linux). It exits with 0 when the command passed, with 1 when it did
+  not or nobody knows, and with 2 for a project that is not registered.
+- `sia project remove my-app` takes a project off SIA again. It deletes nothing: SIA's copy, the Orders and what the
+  Runs made stay, and connecting the project again goes on from there. You then give its test command anew, and what
+  else it had: a goal, a Line of its own, and on Linux its [packages](#packages-on-linux). It refuses while an Order of
+  the project is approved or at work.
+- `sia project onboard … --json` prints one object for a program in place of the report, with `--dry-run` and without:
+  `{"name": "my-app", "repo": "local/my-app", "connected": false, "steps": [{"text": "…", "change": true, "undo": "…",
+  "note": false}], "needs": "", "says": "", "command": ""}`. `steps` are what it would do or did. When there are none, `says`
+  is why not, and `needs` is what a person can give to go on: `check`, `name`, `same` for `--same`, `public` for `--public`,
+  or `commit`, a first commit in the folder, which the line in `command` makes. It asks nothing at a terminal. It exits with
+  0 when there is a plan or the project is connected, with 2 when something is missing or it cannot be done, and with 1
+  when connecting failed part-way.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
-  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`, starting from your folder's HEAD, with the
-  history that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that
-  lacks files of older commits it takes the last commit alone. That copy does not follow your folder.
-  When the two differ, `sia start <your folder>` and `sia project onboard` say so and print the `git` commands that
-  bring them together. A second folder with the same name whose history parted from the copy can be the same project or
-  another one: `sia start` asks, and `sia project onboard` refuses and says how to go on in both cases.
+  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`. SIA works on the branch that your folder is
+  on when you connect it, or on the one that you name with `--branch`, and starts from its last commit, with the history
+  that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that lacks
+  files of older commits it takes the last commit alone. That copy does not follow your folder by itself. `sia project
+  onboard <your folder>`, `sia project try my-app` and `sia start <your folder>` take what is new on that branch into
+  it, and nothing from another branch. As long as SIA added no work to the copy, that holds for a commit that you
+  changed afterwards too (`git commit --amend`, `git rebase`). When the copy has work that your folder lacks, they print
+  the `git` commands that bring the two together. A second folder with the same name whose history parted from the copy
+  can be the same project or another one: `sia start` asks, and `sia project onboard` refuses and says how to go on in
+  both cases.
 - SIA's page also lists the git worktrees that you made yourself, once SIA knows your own folder of the project. That is the
   folder you connect. For a repository on GitHub, add `--folder ~/code/my-app` to `sia project onboard`, or say it at any
   time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.
 - A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
   `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
-- The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
-  files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
-  happens only when it exits 0.
+- Write the check command as in a terminal, such as `cd web && npm test`. The merge happens only when it exits with 0.
+  SIA refuses a program that the sandbox does not have, a command such as `cd web` alone that tests nothing, and one
+  with `;`, `|` or `&`, where a test that fails would not count. It cannot see everything: when the command passes and
+  prints nothing, look once whether it runs your tests. The command sees only the files that git holds: no
+  `node_modules`, no virtual environment, no program from your home folder. It can install what it needs first, as
+  `npm ci && npm test` does. On Linux that takes one word from you: `sia project packages my-app yes`. See [Packages
+  on Linux](#packages-on-linux).
 
 ## Commands
 
@@ -109,7 +142,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
-| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now and which projects SIA takes no Orders for, for a program |
+| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; for a program: what goes on at the stations now, which projects SIA takes no Orders for, and whose tests have not passed yet |
 | `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
@@ -121,7 +154,9 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
 | `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
-| `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder` | Register and configure projects |
+| `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder`, `remove` | Register and configure projects, or take one off again |
+| `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
+| `project packages <name> yes [<host> …]`, `… no` | On Linux, let a project's tests and agents install packages, or end that |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
@@ -367,8 +402,18 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   reboot too, and `sia service start` starts it again. The first start writes the job, with the `PATH` and proxy settings
   of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
   `sia service install` writes it anew.
+- When the login of a program stops working, or its model service refuses the key, SIA tells you once, with the command
+  that repairs it, such as `sia claude-login`. It starts nothing with that program until then. The other programs work on,
+  and a Run that stopped for the login keeps its place. SIA looks at the login again every five minutes, when it starts,
+  and before a Run that you resume by hand. Once it works, new work and the stopped Runs go on by themselves.
+  For Codex and MiniMax Code a look only finds that somebody is signed in. SIA then lets the work try, and goes on naming
+  the login until a call goes through. While the calls are refused, SIA waits longer each time, up to an hour. It does the
+  same with a model that answers the look and refuses the work. A new key or a new sign-in counts at once. SIA tells you
+  once that the login works again: after your repair, or when a call has gone through.
 - A Run stopped by a crash, the service manager, GitHub not answering, or its model service being down resumes by
   itself while `sia serve` runs, up to 3 times. A Run you stopped waits for you.
+- When a program breaks off a step with an error, SIA does that step once more. When it does so twice at the same step,
+  the Run fails.
 - The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
   `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
 
@@ -439,7 +484,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
-| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github) |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it |
@@ -542,7 +587,11 @@ as a plugin it finds by itself).
 - **It reports no dollars and no plan usage**: the Run's dollar cap does not bind it; the time cap, the call timeout,
   `plan_limits.cursor` and the token limits in `cursor.limits` do. When a call fails, the record gives the reason in
   Cursor's own last report on its standard error. That report never pauses a Run; what the endpoint answers does. An
-  HTTP 401 is a login stop: the key was refused, so a person fixes the key file or the endpoint. An HTTP 500 or above,
+  HTTP 401 is a login stop: the service refused the key. Cursor then gets no new work, and `sia status` and `sia inbox`
+  name `sia cursor-login`, which takes a new key; see [Keep it running](#keep-it-running). SIA asks the model
+  that was refused for one word every five minutes, and at once when the key file or the config was written. A 401 or 403
+  says that the key is still refused. When the service does not answer, SIA tells you both: the key was refused, and
+  nobody could tell since. Any other answer means that the service takes the key, and SIA goes on by itself. In a call, an HTTP 500 or above,
   or no answer, means the model service is down: the Run pauses and goes on by itself, as after a crash. An answer with
   the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run pauses at
   once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on by
@@ -665,8 +714,8 @@ sia --version
 ```
 
 A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again. The Kernel of
-0.2.0 ignores a project's `public`, so there you need not remove it. It writes nothing in a public repository, and a Run
-for one stops at its first write.
+0.2.0 ignores a project's `public` and `packages`, so there you need not remove them. It writes nothing in a public
+repository, and a Run for one stops at its first write. On Linux nothing installs a package there.
 
 Two more things have versions of their own:
 
@@ -715,20 +764,52 @@ you ask for them.
 
 - Install bubblewrap (`sudo apt-get install bubblewrap`). `sia doctor` checks that the sandbox starts and
   prints the fix when it does not, such as an AppArmor profile on Ubuntu 24.04. Containers are not supported.
-- The sandbox has no network. List any read-only folder a Run needs, such as build tools, in `sandbox_read`.
+- The sandbox has no network. List any read-only folder a Run needs, such as build tools, in `sandbox_read`. For a
+  project whose tests install packages, see [Packages on Linux](#packages-on-linux).
 - Cursor is what `sia start` sets up, as on macOS, with the same `cursor` section (see "Cursor as the worker"). Its
   installer needs no Node.js and no account.
 - OpenCode runs with an `opencode` section in the config: the program's path, a model gateway's `https://`
   address, and a key file the Kernel reads outside the sandbox. The Kernel counts tokens against
   `opencode.limits` (`per_call`, `per_run`, `per_day`).
-- Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and
-  `kernel.yama.ptrace_scope` set to 1 or more. It reaches only `api.anthropic.com` through the Kernel's relay.
+- Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and `kernel.yama.ptrace_scope`
+  set to 1 or more. Through the Kernel's relay it reaches `api.anthropic.com` and the package hosts that you named for
+  a project, and nothing else.
 - Codex and MiniMax Code do not run on Linux.
 - SIA cannot change its own Kernel on Linux, because the sandbox that checks a finished change comes with macOS. Leave
   `kernel_line` off. An Order for such a change is refused before any work is done, and `sia status` says why when
   `kernel_line` is on.
 - `sia service start` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
   after you log out.
+
+### Packages on Linux
+
+When the tests of a project install packages, as `npm ci && npm test` does, allow it for that project:
+
+```bash
+sia project packages my-app yes
+sia project try my-app
+```
+
+- **Who gets it.** The project's test command, in `sia project try` and in each Run, and the agents that work on the
+  project. SIA's own checks and other projects do not.
+- **What is open.** The usual hosts of npm, Yarn, PyPI, crates.io, Go, RubyGems and Packagist, over HTTPS on port 443.
+  The command prints each one.
+- **What stays closed.** Every other host, this computer and its local network. A registry with an address in your
+  local network stays closed too, also when you name it.
+- **Another registry.** `sia project packages my-app yes registry.example.com` opens that host as well. When tests
+  failed and had asked for a host that is closed, SIA names it with this command. A Run ends with that, because no
+  agent can open a host. Go gets some modules from `storage.googleapis.com`, and Composer most packages from
+  `api.github.com` and `codeload.github.com`. These are not open by themselves, because everybody can keep files there.
+- **A host that you allowed and the tests do not reach.** SIA says why, such as an address in your local network,
+  another port than 443, a name without an address, or a proxy that did not connect.
+- **Fewer hosts.** The list is `projects.my-app.packages` in the [config](#config). Take out what you do not need.
+- **To end it.** `sia project packages my-app no`. It counts for each program that starts from then on.
+
+The sandbox tells programs of the way out by `HTTPS_PROXY`, which npm, Yarn, pnpm, pip, uv, Cargo, Go, Bundler and Composer
+read. A program that ignores it finds no network. Agents can send what they can read to an open host, because a registry
+also takes what somebody publishes: see [SECURITY.md](../SECURITY.md#what-it-does-not-stop).
+
+On macOS programs in the sandbox reach the internet already, so there the command changes nothing.
 
 ## Remove SIA
 

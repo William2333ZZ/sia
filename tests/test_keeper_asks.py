@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import advice, agents, gates, github_channel, keeper, launcher, runs, sandbox_run
+from kernel import advice, agents, gates, github_channel, keeper, launcher, login_check, runs, sandbox_run
 from tests import test_keeper, test_live_screen, test_picking, test_screen_agent
 
 JUDGE, DEFAULT = "judge-model-1", "worker-model-9"
@@ -382,6 +382,14 @@ class TheAnswer(Asked, test_picking.Case):
         self.round()
         self.assertEqual(self.verdicts(), [(n, "decline", "done"), (more, "decline", "done")], "the first one was never used up")
 
+    def test_an_answer_ends_what_is_on_record_about_the_login(self):
+        n, = self.placed(NAME, orders="act")
+        f = self.home.kernel / "state" / "login.json"
+        f.write_text(json.dumps({"broken": {"cursor": {"at": 1, "attempt": "a-0001", "output": "HTTP 401", "tried": 2}}}))
+        self.endpoint = says(verdict(n, "decline"))
+        self.round()
+        self.assertEqual((self.verdicts(), login_check.broken(self.kernel())), ([(n, "decline", "done")], {}))
+
     def test_no_answer_judges_nothing_is_told_in_plain_words_and_a_later_round_asks_again(self):
         n, = self.placed(NAME, orders="act")
         self.write(call_timeout_seconds=1)
@@ -408,6 +416,10 @@ class TheAnswer(Asked, test_picking.Case):
                 self.assertIn("nothing was judged this round", got["why"])
                 self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()]), ([], [n]))
                 self.assertEqual(gates.exhausted_until(self.kernel()), {}, "one refusal does not pause the program's other work")
+                if name == "the key was refused":
+                    self.assertEqual(self.round(), [], "it asked again with a key that the service refuses")
+                    self.assertEqual(login_check.broken(self.kernel())["cursor"]["role"], launcher.KEEPER)
+                    login_check.forget(self.kernel(), ["cursor"])
         self.assertNotIn(f"#{n} ", self.sia_ok("inbox"))
         self.assertEqual(len(self.home.events("gateway_refused")), 1)
         self.assertIn(f"{len(none)} paused for plan usage, login or no answer", self.sia_ok("keeper", "report"))

@@ -230,6 +230,12 @@ def _take(zone: Path, name: str) -> str | None:
     return None if data is None else data.decode("utf-8", "replace")
 
 
+def drop_replies(a: dict, role: str) -> None:
+    """Deletes the question and the result of a call that did not come to its end: nobody stands behind them."""
+    for name in (RESULT_FILE, QUESTION_FILE):
+        _take(_zone(a, role), name)
+
+
 def _object(text: str | None) -> dict | None:
     """The JSON object this whole text is, in a code fence or not; None for any other text. Half of a character, which
     JSON can hold and no file can, becomes a "?"."""
@@ -295,7 +301,7 @@ def pending_resume(k, a: dict) -> dict | None:
     - the last step was a Kernel operation waiting for the decision maker's approval: redo it as it was
       ({"kernel": op});
     - the last step was a question: fetch the decision maker's answer (raise decision.Waiting while there is
-      none) and hand it back to the same session."""
+      none) and hand it back to the same session. step.run_segment marks it as handed over ("resumed") with the call."""
     c = runs.ctx(a)
     if c.get("pending_op"):
         return {"kernel": desks.untag(a, c["pending_op"])}
@@ -321,8 +327,7 @@ def pending_resume(k, a: dict) -> dict | None:
         if a.get("phase", "work") == "work":  # kept on the Run: both sides' later material carries it, even after a send-back
             a.setdefault("answers", []).append({"role": last["role"], "question": last["question"],
                                                 "answer": answer})
-    last["resumed"] = True
-    step = {"role": last["role"], "step": last.get("step", ""), "_skill": last.get("skill", ""),
+    step = {"role": last["role"], "step": last.get("step", ""), "_skill": last.get("skill", ""), "_answers": True,
             "prompt": f"{calls.ANSWER_PREFIX}{last['answer']}\nContinue the same work.",
             **({"station": last["station"]} if "station" in last else {})}
     if last.get("session"):  # a session id of the wrong form (after_call cleared it): only a new session takes the answer

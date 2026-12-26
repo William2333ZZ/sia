@@ -8,7 +8,9 @@ soon as it checks. A command typed on the command line always reads the real one
 `k.config` is the config of one home:
 - `file`: the file in force, decided afresh on every read;
 - `raw()`: that file as a dict, {} when it does not read as a JSON object; section parsers take this;
-- `still(said)`: whether the real file, too, says what only the person may allow (a repository that everyone may read);
+- `for_runs`: the file that the Runs of a SIA at work go by, whoever asks; `trouble()`: why that is not the real one;
+- `still(said)`: whether the real file, too, says what only the person may allow (a repository that everyone may read, the
+  hosts that a project's programs reach);
 - `checked()`: the limits and settings, ConfigError when they are wrong;
 - `live(fallback)`: the same for a Run already going, which keeps `fallback` while the file is broken;
 - `startable(k)`: everything a Run needs checked before it starts, and the models, program env, tools and
@@ -66,42 +68,46 @@ class Config:
         self.follow_last_good = False
         # Why the dispatcher's last reread failed, while it has not recovered. `sia status` is another process and reads it here (#802).
         self.unread = kernel_dir / "state" / "config-unread.json"
-        self._real_verdict = (None, True)  # ((mtime_ns, size) of the real file, whether it checked)
+        self._real_verdict = (None, "")  # ((mtime_ns, size) of the real file, what trouble() says of it)
         self._live_seen = None  # (mtime_ns of the file in force, what live() returned for it)
 
     @property
     def file(self) -> Path:
         """Which config to read now, decided at each read: the last good one while the real one is broken, the real
         one again as soon as it is fixed. A single command-line command always reads the real one."""
-        if not self.follow_last_good or self._real_checks() or not self.last_good.is_file():
-            return self.real
-        return self.last_good
+        return self.for_runs if self.follow_last_good else self.real
 
-    def _real_checks(self) -> bool:
+    @property
+    def for_runs(self) -> Path:
+        return self.last_good if self.trouble() and self.last_good.is_file() else self.real
+
+    def trouble(self) -> str:
+        """What is wrong with the real file, in plain words, so that a running SIA goes by the last good one; "" for nothing."""
         try:
             st = self.real.stat()
             stamp = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return False
+        except OSError as e:
+            return f"the Kernel config {self.real} cannot be read ({e.strerror})"
         if self._real_verdict[0] != stamp:
             try:
                 check(self.real)
-                self._real_verdict = (stamp, True)
-            except Exception:  # noqa: BLE001 -- whatever it says, it only counts as broken
-                self._real_verdict = (stamp, False)
+                self._real_verdict = (stamp, "")
+            except Exception as e:  # noqa: BLE001 -- whatever it says, it counts as broken
+                self._real_verdict = (stamp, " ".join(limits.refusal_reason(e).split()) or type(e).__name__)
         return self._real_verdict[1]
 
-    def raw(self) -> dict:
+    def raw(self, file: Path | None = None) -> dict:
         try:
-            raw = json.loads(self.file.read_text())
+            raw = json.loads((file or self.file).read_text())
         except (OSError, json.JSONDecodeError):
             return {}
         return raw if isinstance(raw, dict) else {}
 
-    def still(self, said) -> bool | None:
-        """For what the file in force says and only the person may allow, that everyone reads something: whether the real file says
-        it too, as said(config) finds it. What they took back there is taken back, though something else in it is wrong and the last
-        good one is in force. None: the real one does not read as a JSON object now, so nobody can tell."""
+    def still(self, said):
+        """For what the file in force says and only the person may allow, that everyone reads something or that a program reaches a
+        host: what the real file says of it, as said(config) finds it. What they took back there is taken back, though something
+        else in it is wrong and the last good one is in force. None: the real one does not read as a JSON object now, so nobody
+        can tell."""
         try:
             real = json.loads(self.real.read_text())
         except (OSError, ValueError):
@@ -201,13 +207,15 @@ class Config:
         """Change the Kernel config: the block gets it fresh under its lock and changes it in place; it is written
         back whole when the block ends and left untouched when the block raises. A config that does not read as a
         JSON object is never overwritten (Unchanged)."""
-        def load() -> dict:
-            try:
-                raw = json.loads(self.real.read_text())
-            except (OSError, ValueError) as e:
-                raise Unchanged(f"The Kernel config cannot be read ({brief(str(e), 200)})") from None
-            if not isinstance(raw, dict):
-                raise Unchanged("The Kernel config is not a JSON object")
-            return raw
-        with filelock.rewriting(self.real, load, indent=2) as raw:
+        with filelock.rewriting(self.real, self.whole, indent=2) as raw:
             yield raw
+
+    def whole(self) -> dict:
+        """What the person's file says now; Unchanged, with the reason, when it does not read as a JSON object."""
+        try:
+            raw = json.loads(self.real.read_text())
+        except (OSError, ValueError) as e:
+            raise Unchanged(f"The Kernel config cannot be read ({brief(str(e), 200)})") from None
+        if not isinstance(raw, dict):
+            raise Unchanged("The Kernel config is not a JSON object")
+        return raw

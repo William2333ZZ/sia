@@ -33,13 +33,14 @@ from unittest import mock
 
 from kernel import demo, doctor, runs, sandbox_run, service, start
 from kernel.supervisor import Kernel
-from tests import at_terminal, model_service
+from tests import at_terminal, linux_pretend, model_service
 from tests.model_service import KEY, MODEL
 
 REPO = Path(__file__).resolve().parent.parent
 TOKEN = "sk-ant-oat01-" + "a-made-up-token-" * 3
 # bin/sia, with the sandbox taking a script in a temp folder for an installed program, no call to a real model or to gh.
 SIA = (sys.executable, "-c", model_service.PLAIN_HTTP + f"""import os, sys; sys.path.insert(0, {str(REPO)!r})
+exec(os.environ.get("FIRST", ""))  # what pretend_linux has each process run
 from kernel import cli, console, github_channel, launcher, login_check, start
 github_channel.gh_account = lambda: (launcher.Found("gh", "gh", "/usr/bin/true", ()), "someone", "")
 launcher.unreadable_in_sandbox = lambda found: ""
@@ -215,7 +216,9 @@ class FromNothing(Case):
         self.assertNotIn("$", out.split("6. Your first Order")[1])
         self.assertEqual(self.events(), ["project_onboarded"], "no Order was filed, approved or run")
 
-        self.assertIn("ok    it passed", out)
+        self.assertEqual(out.count("SIA works on its own copy of the project"), 1, "what to know first, said once")
+        self.assertLess(out.index("SIA works on its own copy of the project"), out.index(CONNECT))
+        self.assertIn("ok    It passed. Its last lines:", out)
         self.assertEqual(sorted(x.name for x in (self.home / "run").iterdir()), [], "the try left something behind")
 
         self.commit(self.app, "theirs.txt")  # while SIA works, they go on too
@@ -260,15 +263,14 @@ class FromNothing(Case):
             *self.answered(*HOME[2:]),
             (FOLDER, "nowhere"), ("There is no folder", str(self.person / "notes")),
             ("git init", ""), ("Write the folder's path", str(self.app)),
-            (TEST, "python3 -m unittest && make lint"), ("so && would not work", "python3 -m unittest; echo ok"),
-            ("so ; would not work", "make test 2>&1"), ("so > would not work", "python3 -m unittest $ARGS"),
-            ("so $ would not work", "ls *.py"), ("so * would not work", "FOO=1 python3 -m unittest"),
-            ("write it as: env FOO=1 python3 -m unittest", "nosuchprogram --x"), ("finds no program nosuchprogram", "y"),
-            ("finds no program y", "./gone.sh"), ("finds no program ./gone.sh", "python3 -m 'unittest"),
-            ("No closing quotation", "sh -c 'python3 -m unittest; exit 0'"), (CONNECT, "maybe"), ("Answer y or n.", "y")])
+            (TEST, "python3 -m unittest; echo ok"), ("With ;, a test that fails would not count", "nosuchprogram --x"),
+            ("finds no program nosuchprogram", "y"), ("finds no program y", "./gone.sh"),
+            ("has no script ./gone.sh", "python3 -m 'unittest"), ("No closing quotation", "cd . && python3 -m unittest"),
+            (CONNECT, "maybe"), ("Answer y or n.", "y")])
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertEqual(self.raw()["limits"], {"per_attempt_usd": 5, "per_attempt_minutes": 60})
-        self.assertEqual(self.raw()["projects"]["my-app"]["check"], ["sh", "-c", "python3 -m unittest; exit 0"])
+        self.assertEqual(self.raw()["projects"]["my-app"]["check"], ["sh", "-c", "cd . && python3 -m unittest"])
+        self.assertIn("ok    It passed. Its last lines:", out)
         self.assertEqual({k: v for k, v in tree(self.person).items() if not k.startswith("sia-home")}, before)
 
     def test_no_home_is_made_where_git_would_pick_up_its_login(self):
@@ -289,11 +291,38 @@ class FromNothing(Case):
         code, out = self.start("start", str(self.app), answers=[
             *self.answered(*HOME), (TEST, "./run.sh"), (CONNECT, "y")])
         self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app"]), out)
-        self.assertRegex(out, r"note  it did not pass: exit code 3\. Its last lines:\n    no node_modules here\n")
-        change = self.printed(out, "another command")
+        self.assertRegex(out, r"note  It did not pass: exit code 3\. Its last lines:\n    no node_modules here\n")
+        self.assertIn("SIA merges nothing for my-app until its test command passes. Nothing runs before you approve it.", out)
+        said = " ".join(out.split())
+        self.assertLess(said.index("commit first what it should have"), said.index("SIA tests each change with one command"))
+        self.assertEqual(said.count("commit first what it should have"), 1, "before the question, and only there")
+        again, change = self.printed(out, "takes it and tries again"), self.printed(out, "another command")
+        (self.app / "run.sh").write_text("#!/bin/sh\necho 1 test\n")
+        self.git(self.app, "commit", "-q", "-a", "-m", "a repair")
+        code, out = self.start(*again, answers=[(OWN, "y")])
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertRegex(out, r"SIA takes the newer commits of .+(?s:.+)ok    It passed\. Its last lines:\n    1 test\n")
+        self.assertIn("SIA is ready for my-app. Nothing runs before you approve it.", out)
+        self.assertNotIn("another command", out)
+        self.assertNotIn("Now SIA tries", self.start(*again)[1], "it passed")
         subprocess.run([*SIA, *(w.replace("<test command>", "python3 -m unittest") for w in change)], env=self.env,
                        check=True, capture_output=True)
         self.assertEqual(self.raw()["projects"]["my-app"]["check"], ["python3", "-m", "unittest"])
+
+    def test_on_linux_tests_that_fail_end_with_the_word_for_packages(self):
+        first = (linux_pretend.pretend_linux(self) / "entry.py").read_text().partition(linux_pretend.MARK)[0]
+        home = self.person / "h"
+        code, out = self.start("start", str(self.app), answers=[
+            (WHERE, str(home)), *self.answered(*HOME[1:]), (TEST, "test -d node_modules"), (CONNECT, "y")], FIRST=first)
+        self.assertEqual((code, list(self.raw(home)["projects"])), (runs.EXIT_OK, ["my-app"]), out)
+        said = " ".join(out.split())
+        self.assertIn("On Linux you allow that once the project is connected, with `sia project packages <name> yes`", said)
+        self.assertEqual(said.count("If the tests install packages, allow that with:"), 1, out)
+        self.assertLess(said.index("To register another command:"), said.index("If the tests install packages"))
+        allow = self.printed(out, "If the tests install packages, allow that with")
+        self.assertEqual(allow, ["--home", str(home), "project", "packages", "my-app", "yes"])
+        code, out = self.start(*allow, FIRST=first)
+        self.assertEqual((code, bool(self.raw(home)["projects"]["my-app"]["packages"])), (runs.EXIT_OK, True), out)
 
     def test_a_test_command_is_judged_as_a_run_judges_it_and_its_output_takes_no_room(self):
         k = Kernel(doctor.make_home(self.home, None, 60, None).parent.parent)
@@ -318,7 +347,7 @@ class FromNothing(Case):
             *self.answered(*HOME), (TEST, "sleep 77"), (CONNECT, "y"),
             ("Ctrl-C ends only this try", "\x03")])
         self.assertEqual(code, runs.EXIT_OK, out)
-        self.assertIn("note  you stopped it", out)
+        self.assertIn("note  You stopped it", out)
         self.assertIn("another command", out)
         self.assertEqual(list((self.home / "run").glob("*")), [])
 
@@ -634,27 +663,25 @@ class AnExistingHome(Case):
         self.commit(other, "of-sia.txt")
         self.git(other, "push", "-q", "origin", "HEAD:main")
         self.commit(self.app, "theirs.txt")
-        config = self.home / "kernel/config.json"
-        for connected in (True, False):
-            with self.subTest(connected=connected):
-                if not connected:  # as the undo of connecting says
-                    config.write_text(json.dumps({x: y for x, y in self.raw().items() if x != "projects"}))
-                    self.commit(self.app, "more.txt")
-                code, out = self.start("start", str(self.app), answers=[] if connected else self.answered(TEST, CONNECT))
-                self.assertEqual(code, runs.EXIT_OK, out)
-                heads = self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD")
-                self.assertRegex(out, "(?s)SIA's copy.* {}.*{}".format(*(x[:12] for x in heads)))
-                self.assertEqual("commit first" in out, not connected)
-                both = re.search(r"bring the two together:\n((?:      git .+\n)+)", out).group(1)
-                push = subprocess.run(["sh", "-c", both.splitlines()[1]], env=self.env, capture_output=True, text=True)
-                if connected:  # SIA's copy has work that was not pulled yet
-                    self.assertIn("rejected", push.stderr)
-                    self.assertEqual(self.git(copy, "rev-parse", "main"), heads[0])
-                subprocess.run(["sh", "-ec", both], env=self.env, check=True, capture_output=True)
-                self.assertEqual(self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD"))
-                self.assertTrue((self.app / "of-sia.txt").is_file())
         code, out = self.start("start", str(self.app))
-        self.assertNotIn("bring the two together", out)
+        self.assertEqual(code, runs.EXIT_OK, out)
+        heads = self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD")
+        self.assertRegex(out, "(?s)SIA's copy.* {}.*{}".format(*(x[:12] for x in heads)))
+        self.assertNotIn("commit first", out)
+        both = re.search(r"bring the two together:\n((?:      git .+\n)+)", out).group(1)
+        push = subprocess.run(["sh", "-c", both.splitlines()[1]], env=self.env, capture_output=True, text=True)
+        self.assertIn("rejected", push.stderr, "SIA's copy has work that was not pulled yet")
+        self.assertEqual(self.git(copy, "rev-parse", "main"), heads[0])
+        subprocess.run(["sh", "-ec", both], env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD"))
+        self.assertTrue((self.app / "of-sia.txt").is_file())
+        self.assertNotIn("bring the two together", self.start("start", str(self.app))[1])
+        self.commit(self.app, "more.txt")
+        subprocess.run([*SIA, "--home", str(self.home), "project", "remove", "my-app"], env=self.env, check=True, capture_output=True)
+        code, out = self.start("start", str(self.app), answers=self.answered(TEST, CONNECT))
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertIn("SIA takes the newer commits of", out)
+        self.assertEqual(self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD"))
 
     def test_a_folder_whose_history_git_cannot_read_is_refused(self):
         self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
@@ -664,7 +691,7 @@ class AnExistingHome(Case):
         (self.app / ".git/objects" / two[:2] / two[2:]).unlink()
         code, out = self.start("start", str(self.app))
         self.assertEqual(code, runs.EXIT_REFUSED, out)
-        self.assertRegex(out, f"Not connected: .*Could not read {two}")
+        self.assertRegex(out, f"Nothing changed: .*Could not read {two}")
 
     def test_a_project_connected_before_sia_kept_their_folder_is_asked_for_it_once(self):
         self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
@@ -678,13 +705,14 @@ class AnExistingHome(Case):
             self.assertEqual((p.returncode, self.raw()), (runs.EXIT_OK, before), p.stdout + p.stderr)
             self.assertIn("6. Your first Order", p.stdout, "it is not needed, so nothing stops where nobody can be asked")
             self.assertNotIn("Will do", p.stdout)
-        subprocess.run([*SIA, *self.printed(p.stdout, "folder is yours")], env=self.env, check=True, capture_output=True)
+        subprocess.run([*SIA, *self.printed(p.stdout, "This does it")], env=self.env, check=True, capture_output=True)
         self.assertEqual(self.raw(), now)
         (self.home / "kernel/config.json").write_text(json.dumps(before))
         for answer, kept in (("n", before), ("y", now)):
             code, out = self.start("start", str(self.app), answers=[(OWN, answer)])
             self.assertEqual((code, self.raw()), (runs.EXIT_OK, kept), out)
             self.assertIn("Already on SIA, as my-app", out)
+            self.assertNotIn("Connected as", out)
             self.assertIn("6. Your first Order", out, "either answer goes on")
             self.assertNotIn("Now SIA tries", out)
         self.assertNotIn(OWN, self.start("start", str(self.app))[1])

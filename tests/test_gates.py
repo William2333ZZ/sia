@@ -121,6 +121,8 @@ class FailureStreak(Case):
         self.assertIn("SIA paused new work for fake Claude", status)
         self.assertIn(f"the last 1 Runs with fake Claude (Runs {by_item[one]['number']}) all failed", status)
         self.assertIn("sia unpause", status)
+        held, = json.loads(self.home.sia("status", "--json").stdout)["held_programs"]
+        self.assertEqual([held[x] for x in ("label", "kind", "until", "settled_by")], ["fake Claude", "failures", None, "sia unpause"])
         # The decision maker reopens: counting starts over now, and dispatch goes on.
         r = self.home.sia("unpause")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -277,10 +279,10 @@ class OnePlace(Case):
         agent = json.loads((self.home.kernel / "config.json").read_text())["agent"]
         self.config(agent={**agent, "behaviors": {**agent["behaviors"], "login_check": "fail"}})
         login = self.home.kernel / "state" / "login.json"
-        login.write_text(json.dumps({**json.loads(login.read_text()), "ok_at": 0}))  # an hour later: the check is due
+        login.write_text("{}")  # an hour later: the check is due
         out, err = proc.communicate(timeout=120)
-        self.assertEqual((proc.returncode, [a["status"] for a in self.home.attempts()]), (2, ["succeeded"]), out + err)
-        self.assertIn("a program cannot log in", out)
+        self.assertEqual((proc.returncode, [a["status"] for a in self.home.attempts()]), (3, ["succeeded"]), out + err)
+        self.assertIn("the login of fake Claude does not work", out)
         self.assertIn("claude-login", out)
         self.assertNotIn("No approved work is left", out)
 
@@ -315,6 +317,8 @@ class QuotaHit(Case):
         self.assertEqual(len(self.home.attempts()), 1)  # the program that hit the limit gets no new work
         self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["quota"])
         self.assertIn("reported its plan usage used up", self.home.sia("status", "--all").stdout)
+        held, = json.loads(self.home.sia("status", "--json").stdout)["held_programs"]
+        self.assertEqual([held[x] for x in ("kind", "until", "settled_by")], ["quota", resets, ""])
         time.sleep(max(0.0, resets - time.time()) + 0.5)
         self.serve()
         by_item = self.by_item()

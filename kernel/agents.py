@@ -243,8 +243,8 @@ class SessionLedger:
 # Where Codex words an HTTP status: "unexpected status 404 Not Found: ...", "HTTP error: 403", "client error (404 ...".
 CODEX_STATUS = re.compile(r"(?:\bstatus:? |\bHTTP error: |\bstatus (?:client|server) error \()(\d{3})\b")
 CODEX_RECONNECTING = re.compile(r"Reconnecting\.\.\. (\d+)/(\d+) \((.+)\)\Z", re.S)
-CODEX_CUT_OFF_FIX = ("If it keeps happening, check that this machine reaches the internet, and that the proxy the Kernel "
-                     "config's network names is running.")
+CUT_OFF_FIX = ("If it keeps happening, check that this machine reaches the internet, and that the proxy the Kernel "
+               "config's network names is running.")
 
 
 def parse_codex_json(stdout: str, exit_code: int) -> CallOutcome:
@@ -354,7 +354,7 @@ def _opencode_error(raw) -> str:
 
 # How each program says its quota is used up (read only when a call failed, and only in the program's own error
 # report: CallOutcome.error). The program that ran out is noted, and new Runs use the other one for now (#95).
-QUOTA_EXHAUSTED = re.compile(r"usage limit|hit your limit|limit reached|out of credits|quota", re.I)
+QUOTA_EXHAUSTED = re.compile(r"usage limit|hit your (?:[\w-]+ ){0,3}limit|limit reached|out of credits|quota", re.I)
 
 
 # How each program says its login or credentials failed (likewise only when a call failed, and only in the program's
@@ -364,6 +364,8 @@ LOGIN_FAILED = re.compile(
     r"Failed to authenticate|Not logged in|Please run /login|OAuth (?:access )?token|can't save to the Keychain"
     r"|setup-token|refresh token|token_revoked|authentication_error|invalid_grant|401 Unauthorized"
     r"|Please log ?in|not logged in|access token could not be refreshed", re.I)
+# How Claude Code says that its model service was not there for it, or had no room (likewise).
+CLAUDE_CUT_OFF = re.compile(r"Unable to connect|Connection error|timed out|overloaded|temporarily limiting|API Error: (?:5\d\d|429)\b", re.I)
 
 
 def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOutcome:
@@ -386,6 +388,8 @@ def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
     calls opened the pstack copy."""
     out = _said(parse_claude_json(stdout, exit_code), plan_usage.claude_reading(stdout),
                 plan_usage.claude_tokens(stdout))
+    if out.stop is None and CLAUDE_CUT_OFF.search(out.error):
+        out = dataclasses.replace(out, stop=Unavailable(), fix=CUT_OFF_FIX)
     return dataclasses.replace(out, pstack_reads=claude_tool_calls_under(stdout, launcher.PLUGINS["pstack"].copy))
 
 
@@ -414,7 +418,7 @@ def codex_outcome(inst: launcher.Instance, stdout: str, exit_code: int) -> CallO
     out = parse_codex_json(stdout, exit_code)
     out = _said(out, plan_usage.codex_reading(codex_home(inst), out.session_id), plan_usage.codex_tokens(out.usage))
     if isinstance(out.stop, Unavailable):
-        out = dataclasses.replace(out, output=f"Its last try to reconnect failed: {out.output}.", fix=CODEX_CUT_OFF_FIX)
+        out = dataclasses.replace(out, output=f"Its last try to reconnect failed: {out.output}.", fix=CUT_OFF_FIX)
     return out
 
 
@@ -1784,7 +1788,7 @@ code = subprocess.Popen(command, stdin=subprocess.DEVNULL).wait()
 sys.stdout.flush()
 os._exit(code if code >= 0 else 128 - code)
 """
-# The same boot in front of a program with a way out of the Linux sandbox (launcher.Launch.egress, ADR-0039): the port
+# The same boot in front of a program with a way out of the Linux sandbox (launcher.Launch, ADR-0039): the port
 # is its proxy and the socket the Kernel's egress relay (kernel/egress.py), not the model gateway. Its program keeps
 # its standard input (the prompt) and the descriptors the Kernel handed over (a login token's pipe), which the boot
 # above gives OpenCode none of; the boot's own sockets are never inherited (Python makes them non-inheritable).
@@ -1795,13 +1799,24 @@ if EGRESS_BOOT == GATEWAY_BOOT:
 
 
 def through_egress(inst: launcher.Instance, launch: launcher.Launch) -> launcher.Launch:
-    """On Linux, launch behind EGRESS_BOOT with its way out (launcher.serving_egress opens the program's hosts alone);
+    """On Linux, launch behind EGRESS_BOOT with its way out (launcher.serving_egress opens the program's own hosts);
     elsewhere launch as it is (on macOS the sandbox's own network rules apply)."""
     if launcher.SYSTEM != "linux":
         return launch
-    boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / launcher.EGRESS_SOCKET),
-            str(launcher.EGRESS_PORT))
-    return dataclasses.replace(launch, argv=(*boot, *launch.argv), egress=True)
+    return dataclasses.replace(launch, argv=(*_egress_boot(inst), *launch.argv), egress=True)
+
+
+def with_packages(inst: launcher.Instance, launch: launcher.Launch, hosts: tuple[str, ...]) -> launcher.Launch:
+    """launch with a way out to hosts too, which projects.packages names (none off Linux). It stands behind one EGRESS_BOOT: its own
+    way out's, or one more in front of whatever it starts with, which can be the boot of a model gateway."""
+    if not hosts:
+        return launch
+    boot = () if launch.egress else _egress_boot(inst)
+    return dataclasses.replace(launch, argv=(*boot, *launch.argv), packages=hosts)
+
+
+def _egress_boot(inst: launcher.Instance) -> tuple[str, ...]:
+    return (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT))
 PATHS = ("/responses", "/chat/completions")
 CAPS = {"per_call": "per call", "per_run": "per Run", "per_day": "per day"}
 MAX_HEADERS = 32 * 1024
@@ -2338,7 +2353,7 @@ class Gateway:
             if status < 300:
                 self.streak = 0
             if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
-                self._mark("login", "The model gateway answered HTTP 401: the model key was refused")
+                self._mark("login", "The model service refused the key (HTTP 401)")
             if status != 429:
                 return
             now = time.monotonic()
@@ -2616,7 +2631,7 @@ class Team:
 
     def works(self, i: int, held, spent) -> bool:
         """Whether slot i can take a new Run. held: the programs that the dispatch gates hold back (ADR-0021). For one in
-        spent, whose quota is used up, the other program that the slot names stands in."""
+        spent, whose quota is used up or whose login does not work, the other program that the slot names stands in."""
         pair = set(self.programs_at(i).values())
         return all(p not in held or (p in spent and OTHER.get(p) in pair.difference(held)) for p in pair)
 

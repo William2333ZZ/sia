@@ -19,19 +19,24 @@ On `master` since 0.2.0:
   left to do or when a Run waited. If you count on that end, in a script for example, use `sia serve --until-idle`.
   If you go back with `sia switch-kernel --back` while a Run works in such a home, SIA ends with that Run: type `sia serve`
   again.
+- When a program breaks off in the middle of a step, because its model service turned one request down for example, SIA does that
+  step once more. Before, the Run failed at once and lost all that it had done.
+- With Claude Code a Run waits while the network is down or the model service has no room for it, and goes on by itself. Before,
+  it failed.
 - `sia service install`, picking and the keeper work with one seat too.
+- A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
+  who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.
 - What a Run does gives way to your own programs. When you and SIA both want the computer, you come first, and with nothing else to
   do a Run is as fast as before.
 - `sia start` asks at its end whether SIA shall keep running in the background. After a yes, an Order that you approve needs
   no further command.
 - `sia service start` starts SIA again after `sia stop`, also where the guard is installed. It answers once SIA works, or
-  says why it does not. SIA's page has a button for it. A login that you repaired counts at the next start. Before, SIA
-  could refuse for up to five minutes with what its last check had found.
+  says why it does not. SIA's page has a button for it.
 - Between `sia stop` and `sia service start` the later one counts, also while SIA still starts or stops. Before, SIA could
   forget a stop while it still checked its logins.
 - A seat that names two programs goes on with one while the other has used up its plan. Before, only a home with one seat
-  did that. When a used-up plan or failed Runs keep `sia serve --until-idle` from every Order, it now says so, and exits
-  with 3. When a login or the set-up does, it says what to do, and exits with 2.
+  did that. When a used-up plan, failed Runs or a login keep `sia serve --until-idle` from every Order, it now says so, and
+  exits with 3. When the set-up does, it says what to do, and exits with 2.
 - In a new home Cursor does the work, on macOS and Linux. `sia start` asks for the model it works with: a service's base
   URL, a model's name, an API key and two token limits. It asks the model for one word before it stores anything.
   `sia cursor-login` does that step alone. For Claude Code, use `sia start --agent claude-code` or
@@ -39,10 +44,37 @@ On `master` since 0.2.0:
 - `sia doctor` has Cursor and OpenCode answer one word in the sandbox, and tries each model that the config names. Its fix depends
   on what is at fault: the settings, the service, the day's limit or the program. It had only read Cursor's settings, and
   had called OpenCode not installed. Where Cursor works it now notes less than 6 GB of free space.
+- When the login of one of your programs stops working, SIA says so once, with the command that repairs it, and starts
+  nothing with that program. The same holds for a key that its model service refuses. Your other programs work on. SIA
+  looks again every five minutes, when it starts, and at once when you wrote a new key, and then goes on by itself, also
+  with the Runs that stopped. `sia status` and `sia inbox` name the program, the command and what was said last, until a
+  call goes through. Where SIA can only see that somebody is signed in, it lets the work try, less and less often. Before,
+  one login that did not work held up every program and kept `sia serve` from starting, a login that you had repaired
+  could count only five minutes later, and with a refused key SIA started the same Run of Cursor about once a second.
+- Your answer to a question reaches the agent session that asked, also when a login or the plan paused the work in between.
 - `sia init` needs `--usd` only for a program that reports dollars.
 - Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA
   now names the installer of the right one, `agent-host`. It needs no account. An installed `agent-host` goes on working.
+- Every way of connecting a project asks the same. You write the test command as in a terminal: `cd web && npm test`
+  works, where it had passed every change on a Mac and tested nothing. A program that the sandbox does not have, a
+  command that tests nothing, such as `cd web` alone, and one in which a test that fails would not count are refused
+  with the reason. A new project works on the branch that your folder is on, or on the repository's own default branch
+  on GitHub. With `--json`, `sia project onboard` says in data what it would do and what is missing.
+- `sia project try <name>` runs a project's test command once on the newest commits and shows its last lines. SIA
+  remembers whether it passed, and `sia status` names each project whose tests have not passed yet.
+- `sia project onboard <your folder>`, `sia project try <name>` and `sia start <your folder>` take the newer commits of
+  your folder into SIA's copy. Before, you had to type two `git` commands.
+- On Linux a project whose tests install packages can be used: `sia project packages <name> yes` lets its tests, and
+  the agents that work on it, reach the hosts of npm, Yarn, PyPI, crates.io, Go, RubyGems and Packagist. Name another
+  host after `yes`, and take it all back with `no`. Nothing else is open, neither your computer nor its local network.
+  Before, nothing in the sandbox on Linux could install a package. When tests fail for want of that word, or asked for
+  another host, SIA says which command helps, and when a host that you allowed is not reached it says why. On macOS
+  programs reach the internet already.
+- On a Mac, a project's tests find the programs in `/usr/local/bin`, where Homebrew on Intel chips and the installer of
+  Node.js put theirs.
+- `sia project remove <name>` takes a project off SIA again. It deletes nothing, and connecting the project again goes on from
+  there.
 - `sia open` shows a home in your browser with one command. You see what waits for you and answer it there, what is in work,
   what comes next, and each Line with its stations: which issue is at which one, and what came off. An issue in work says what
   goes on at its station right now, and a finished one shows what it changed, line by line. Each station has a colour

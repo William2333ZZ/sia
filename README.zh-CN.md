@@ -115,7 +115,7 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 - 干活的程序在操作系统的沙箱里运行。除了一小份列明的路径，它读不了你的个人文件夹，也只能往自己的文件夹里写。在 macOS 上它能上网，所以它读得到的东西，也就发得出去。沙箱拦得住什么、拦不住什么，见 [SECURITY.md](SECURITY.md)。
 - 每次 Run 到了你设的时间上限就停，每次调用程序最长 30 分钟，每个程序在一次 Run 里最多调用 80 次。用 Cursor 时，一次 Run 用的 token 到了你设的上限也会停；一天的 token 用完了，新的活就等到第二天。用 Claude Code 时，你设的是花费上限，单独一次调用可能先超过它，然后才被 Kernel 停下。连续 5 次 Run 失败之后，新的活会一直等到你运行 `sia unpause`。
-- 只有你能放宽限制：要么亲手改 `$SIA_HOME/kernel/config.json`，要么批准一次对 Kernel 的改动。沙箱里碰不到这个文件，Order、Line 包和 SIA 自己的代码里写什么都改不了它。
+- 只有你能放宽限制：要么亲手改 `~/sia-home/kernel/config.json`，要么批准一次对 Kernel 的改动。沙箱里碰不到这个文件，Order、Line 包和 SIA 自己的代码里写什么都改不了它。
 - SIA 的网页只认 `sia open` 打印出来的链接。每次启动链接都会换新的，SIA 不会让干活的 AI 看到它。
 - 在 GitHub 上，SIA 开完 pull request 就停。只有你设置了 [`merge_projects`](docs/operator-guide.md#config)，它才会自己合并。
 - 下面这些都默认关闭，要你在那个文件里打开：让 SIA 自己找活干，替你决定小事（keeper 和 triage），以及让 SIA 修改 Kernel 本身。

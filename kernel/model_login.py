@@ -147,6 +147,7 @@ def _store(k, program: str, section: dict, key: str) -> str:
                 return refused.why
             with k.config.rewrite() as raw:
                 raw[name] = section
+            login_check.forget(k, [program])
         finally:
             _clear_keys(k, program, new)
     return ""
@@ -252,26 +253,31 @@ WAIT = "SIA needs no change for this. Try again later, or look at your plan at t
 
 
 def _refusal(k, config, program: str, role: str) -> agents.Unready | None:
-    """Put one tiny question to the role's model with the settings in config, through the gateway (calls.ask): None when it
-    answers, else what is wrong and what a person does about it, in plain words."""
+    """None when the role's model answers with the settings in config, else what is wrong and what a person does about it."""
+    return _one_word(k, config, program, role)[1]
+
+
+def _one_word(k, config, program: str, role: str, stopped=lambda: False, seconds: float = 0) -> tuple[int, agents.Unready | None]:
+    """Put one tiny question to the role's model with the settings in config, through the gateway (calls.ask), for so many seconds
+    at most (0: TRY_SECONDS) and until stopped() says so: the HTTP status of the service, 0 when it gave none; and None when the model answers, else what is wrong and what
+    a person does about it, in plain words."""
     section = supply.program(program).settings
     model, where = agents.asked_for(agents.GATEWAY_SETTINGS[program](config.raw().get(section)), role)
     with tempfile.TemporaryDirectory(prefix="sia-model-") as log:
-        ending, out = calls.ask(_no_run(k, config), {"id": _name(), "log_dir": log}, program, role, model,
-                                [{"role": "user", "content": ONE_WORD}], TRY_SECONDS)
+        ending, out = calls.ask(_no_run(k, config, stopped), {"id": _name(), "log_dir": log}, program, role, model,
+                                [{"role": "user", "content": ONE_WORD}], seconds or TRY_SECONDS)
     if ending == "ok":
-        return None
+        return 200, None
     said, login = brief(out.error), login_check.what_to_do(k, program).strip()
     if said in (agents.POINTS_ELSEWHERE, agents.COMPRESSED):
-        return agents.Unready(f"{said}.", login)
+        return 0, agents.Unready(f"{said}.", login)
     if lost := re.fullmatch(r"Cannot reach the model gateway \((\w+)\)", said):
-        return agents.Unready(f"The URL cannot be reached: {NO_CONNECTION.get(lost[1], 'the connection failed')}. SIA connects "
-                              "to it directly, not through a proxy.", login)
-    found = re.search(r"\bHTTP (\d{3})\b", out.output)
-    status, fix = int(found[1]) if found else 0, login
+        return 0, agents.Unready(f"The URL cannot be reached: {NO_CONNECTION.get(lost[1], 'the connection failed')}. SIA connects "
+                                 "to it directly, not through a proxy.", login)
+    status, fix = _status(out.output), login
     if status in (401, 403):
-        return agents.Unready(f"The service refused the key (HTTP {status}). Is it whole, still valid, and a key for this URL?",
-                              login)
+        return status, agents.Unready(f"The service refused the key (HTTP {status}). Is it whole, still valid, and a key for this "
+                                      "URL?", login)
     if status in (402, 429):
         why, fix = f"The service takes no request now (HTTP {status}). The plan or credit there may be used up", WAIT
     elif status >= 500:
@@ -288,7 +294,12 @@ def _refusal(k, config, program: str, role: str) -> agents.Unready | None:
     if where != f"{section}.model":
         why, fix = f"{where} names the model {model}. {why}", \
             fix if fix == WAIT else f"Name a model that the service has in {where}, in {k.config.real}."
-    return agents.Unready(why, fix)
+    return status or (0 if out.stop else 200), agents.Unready(why, fix)
+
+
+def _status(said: str) -> int:
+    found = re.search(r"\bHTTP (\d{3})\b", said)
+    return int(found[1]) if found else 0
 
 
 ORDER_ROLES = ("implementer", "reviewer")
@@ -312,7 +323,7 @@ class _OneWord:
         return dataclasses.replace(start, stdin=prompt) if start.stdin else start
 
 
-def check(k, program: str) -> agents.Unready | None:
+def check(k, program: str, stopped=lambda: False, seconds: float = 0) -> agents.Unready | None:
     """Whether the program can work with this home's settings: None, or what is wrong and what a person does about it.
 
     First SIA itself asks the models of the two roles that every Order needs. What the service, the URL, the key or a
@@ -326,15 +337,43 @@ def check(k, program: str) -> agents.Unready | None:
             adapter = agents.from_config(k.config.checked().agent).adapters[program]
             if capped := adapter.capped(k, ""):
                 return capped
-            tried = set()
-            for role in ORDER_ROLES if getattr(adapter.settings, "api", "chat") == "chat" else ():
-                model = agents.asked_for(adapter.settings, role)[0]
-                if model not in tried and (refused := _refusal(k, k.config, program, role)):
-                    return refused
-                tried.add(model)
-            return _own_word(k, adapter, bool(tried))
+            refused, asked = _ask_models(k, adapter)
+            return refused or _own_word(k, adapter, asked, stopped, seconds or TRY_SECONDS)
         except limits.ConfigError as e:
             return agents.Unready(limits.refusal_reason(e))
+
+
+def _ask_models(k, adapter: agents.Adapter) -> tuple[agents.Unready | None, bool]:
+    """SIA itself asks the models of the two roles that every Order needs, each once: what is wrong with the first that does
+    not answer, and whether the program's interface is one that this question uses."""
+    if getattr(adapter.settings, "api", "chat") != "chat":
+        return None, False
+    tried = set()
+    for role in ORDER_ROLES:
+        model = agents.asked_for(adapter.settings, role)[0]
+        if model not in tried and (refused := _refusal(k, k.config, adapter.name, role)):
+            return refused, True
+        tried.add(model)
+    return None, True
+
+
+def key_works(k, adapter: agents.Adapter) -> tuple[str, bool]:
+    """For login_check.look, about a key that its service refused: what keeps it from working now, and whether that is the
+    service refusing it again. "" for every other answer of the service: it takes the key, and whatever else is wrong there
+    is for the next call to say. The model of the role whose call was refused is asked: a key may be good for one model alone.
+    No program is started, but for the interface that SIA cannot ask itself."""
+    role = login_check.broken(k).get(adapter.name, {}).get("role", "implementer")
+    try:
+        if getattr(adapter.settings, "api", "chat") != "chat":
+            unready = check(k, adapter.name, k.stop_requested, login_check.KEY_SECONDS)
+            status = _status(unready.why) if unready else 200
+        else:
+            status, unready = _one_word(k, k.config, adapter.name, role, k.stop_requested, login_check.KEY_SECONDS)
+    except limits.ConfigError as e:
+        return limits.refusal_reason(e), False
+    if status in (401, 403):
+        return f"The model service refused the key (HTTP {status})", True
+    return "" if unready is None or 0 < status < 500 else unready.why, False
 
 
 def spare(k, program: str) -> list[agents.Unready]:
@@ -346,7 +385,7 @@ def spare(k, program: str) -> list[agents.Unready]:
             and (refused := _refusal(k, k.config, program, role))]
 
 
-def _own_word(k, adapter: agents.Adapter, model_answers: bool) -> agents.Unready | None:
+def _own_word(k, adapter: agents.Adapter, model_answers: bool, stopped, seconds: float) -> agents.Unready | None:
     program, run = adapter.name, k.home / "run"
     for left in run.glob("d-*"):
         shutil.rmtree(left, ignore_errors=True)
@@ -358,8 +397,8 @@ def _own_word(k, adapter: agents.Adapter, model_answers: bool) -> agents.Unready
         inst.write_zone.mkdir(parents=True)
         (inst.attempt_dir / "review").mkdir()
         inst.state_dir.mkdir()
-        ending, out = calls.call(_no_run(k, k.config), a, _OneWord(adapter), inst, ONE_WORD, Decimal("1"),
-                                 SimpleNamespace(call_timeout_seconds=TRY_SECONDS), lambda: float("inf"))
+        ending, out = calls.call(_no_run(k, k.config, stopped), a, _OneWord(adapter), inst, ONE_WORD, Decimal("1"),
+                                 SimpleNamespace(call_timeout_seconds=seconds), lambda: float("inf"))
         printed = "".join(f.read_text(errors="replace")[-65536:] for f in (site / "log").glob("*.err"))
     finally:
         sandbox_run.kill_group(a.get("agent_pgid"), signal.SIGKILL)  # Ctrl-C came while it ran
@@ -378,7 +417,7 @@ def _own_word(k, adapter: agents.Adapter, model_answers: bool) -> agents.Unready
     lines = [x for x in printed.splitlines() if x.strip()]
     last = next((x for x in reversed(lines) if re.search(r"\berror\b", x, re.I)), lines[-1] if lines else "")
     last = brief(agents.service_words(last, agents.read_key(adapter.settings.key_file)))
-    why = f"it gave no answer in {TRY_SECONDS} seconds." if ending == "timeout" else out.output
+    why = f"it gave no answer in {seconds} seconds." if ending == "timeout" else out.output
     more = f" It printed: {last.rstrip('.')}." if last and last.removeprefix("Error: ") not in why else ""
     p = supply.program(program)
     return agents.Unready(
@@ -390,8 +429,8 @@ def _name() -> str:
     return f"check-{int(time.time() * 1000)}"  # what the token record books it on: no Run, and never twice the same
 
 
-def _no_run(k, config) -> SimpleNamespace:
-    """The Kernel as a call sees it, for no Run: no record, no stop switch."""
-    return SimpleNamespace(home=k.home, kernel_dir=k.kernel_dir, config=config, stop_requested=lambda: False,
+def _no_run(k, config, stopped=lambda: False) -> SimpleNamespace:
+    """The Kernel as a call sees it, for no Run: no record, and a stop only where the caller has one."""
+    return SimpleNamespace(home=k.home, kernel_dir=k.kernel_dir, config=config, stop_requested=stopped,
                            record=SimpleNamespace(event=lambda *a, **kw: None), runs=SimpleNamespace(save=lambda a: None),
                            clear=lambda a, ws: survivors.clear(ws))

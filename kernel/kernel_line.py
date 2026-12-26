@@ -97,7 +97,7 @@ FROZEN = (
     "kernel/zone_copy.py",  # copies the work copy into the Kernel's hands
     "kernel/agents.py",
     "kernel/supply.py",  # the agent programs and the supplier each belongs to
-    "kernel/egress.py",  # the Linux sandbox's way out: a program's own hosts on 443, nothing else (ADR-0039)
+    "kernel/egress.py",  # the Linux sandbox's way out: the hosts a start lists, on 443, nothing else (ADR-0039)
     "kernel/own_commands.py",
     "kernel/workflow_host.py",
     "kernel/review_copy.py",  # the workspace baseline and the review copy: what the reviewer reads is what is stored
@@ -191,12 +191,12 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 70 of the 84 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
+# Size now: 71 of the 84 .py files under kernel/ are in the base (including the 10 credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only cli.py, start.py and status.py import it; guard class, ADR-0031) and
-# console.py, desktop.py, doctor.py, demo.py, start.py, status.py, changes.py, tidy.py and model_login.py (only kernel/cli.py reaches them;
-# listed with the gate, as the entry is, and model_login.py with the credentials).
+# console.py, desktop.py, doctor.py, demo.py, start.py, status.py, changes.py and tidy.py (only kernel/cli.py reaches them;
+# listed with the gate, as the entry is).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",

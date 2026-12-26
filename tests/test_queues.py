@@ -337,7 +337,7 @@ class ProjectsInTrouble(Case):
         self.assertEqual(self.front_items(), {})
         f.write_text(good)
         self.assertEqual(self.home.sia("approve", f"front#{n}").returncode, 0)
-        self.assertIn("No queue is named nobody. Register the project first", self.home.sia("approve", "nobody#1").stdout)
+        self.assertIn("No queue is named nobody. Connect the project first (`sia project onboard`)", self.home.sia("approve", "nobody#1").stdout)
 
     def test_a_blocker_in_another_repository_is_not_dispatched(self):
         self.own({1: writes(1)})
@@ -492,6 +492,35 @@ class Slow(Case):
         f.write_text(good)
         self.home.sia("stop")
         self.assertNotIn("Traceback", "".join(p.communicate(timeout=60)))
+
+
+class TakenOff(Case):
+    """`sia project remove`: only once nothing of the project is approved or at work, wherever its Orders are."""
+
+    def remove(self, expect: int) -> str:
+        r = self.home.sia("project", "remove", "front")
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        return r.stdout
+
+    def test_not_while_an_order_is_approved_in_its_own_repository_or_in_sias(self):
+        self.own({})
+        n = self.front_item()
+        self.assertIn(f"SIA is not finished with front: approved front#{n}. ", self.remove(2))
+        self.assertEqual(self.home.sia("order", "drop", f"front#{n}").returncode, 0)
+        self.home.sia("project", "queue", "front", "sia")
+        n = self.file_for()
+        self.assertIn(f"SIA is not finished with front: approved #{n}. ", self.remove(2))
+        self.assertEqual(self.home.sia("order", "drop", str(n)).returncode, 0)
+        self.remove(0)
+
+    def test_not_while_a_run_is_part_way(self):
+        self.own({1: writes(1, ask="Which colour?")}, decision=CLI)
+        n = self.front_item()
+        self.serve(expect=3)
+        self.assertIn(f"SIA is not finished with front: Run 1 (front#{n}). ", self.remove(2), "the same Order is not said twice")
+        self.assertEqual(self.home.sia("order", "drop", f"front#{n}").returncode, 0)
+        self.remove(0)
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["abandoned"])
 
 
 class MovingOver(Case):

@@ -19,7 +19,7 @@ from datetime import datetime
 from functools import cached_property
 
 from kernel import (agents, candidate_checks, config, decision, desks, doing, gates, inbox, keeper, kernel_approval, kernel_gate, limits,
-                    login_check, order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, service, supply,
+                    order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, service, supply,
                     workflow_host)
 from kernel.records import attempt_text, brief
 
@@ -56,6 +56,7 @@ class Facts:
     trouble: Part   # what is held up, and what to do about it
     lately: Part    # the latest first
     advice: str     # how to give SIA work
+    allowed: str = ""  # what the person lets projects do that is closed otherwise, and how to end it
 
 
 def screen(k, columns: int) -> str:
@@ -67,7 +68,7 @@ def screen(k, columns: int) -> str:
 def gather(k) -> Facts:
     k.runs.recover()
     home = _Home(k)
-    return Facts(*(_part(read, home) for read in (_waiting, _at_work, _line, _trouble, _lately)), _advice(home))
+    return Facts(*(_part(read, home) for read in (_waiting, _at_work, _line, _trouble, _lately)), _advice(home), projects.packages_said(k))
 
 
 def _part(read: Callable[[_Home], Iterator[Row]], home: _Home) -> Part:
@@ -200,6 +201,8 @@ def _waiting(home: _Home) -> Iterator[Row]:
 
 def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row]:
     k = home.k
+    for gate in gates.logins(k).values():  # only a person can repair a login
+        yield Row(_opens(gate), _begins(gate.why))
     by_id = {a["id"]: a for a in home.attempts}
     for p in kernel_approval.pending(kernel_gate.state_dir(k)):
         yield Row("sia kernel-pending", f"Use this change to the Kernel? {about(by_id[p['run']]) if p['run'] in by_id else p['run']}")
@@ -334,7 +337,7 @@ def _lately(home: _Home) -> Iterator[Row]:
 # ---------------------------------------------------------------- what is held up
 
 def _trouble(home: _Home) -> Iterator[Row]:
-    for read in (_pause, _not_running, _guard, _held_programs, _login, _no_writes, _github, _damage, _not_dispatched, _settings,
+    for read in (_pause, _not_running, _guard, _held_programs, _no_writes, _github, _damage, _tests, _not_dispatched, _settings,
                  _held_orders, _behind):
         try:
             yield from (Row(r.name, _begins(r.words)) for r in read(home))
@@ -382,25 +385,31 @@ def _guard(home: _Home) -> Iterator[Row]:
         yield Row("the guard", f"It is stopped. To have it watch SIA again: `python3 {home.k.kernel_dir / 'guard'} resume --home {home.k.home}`")
 
 
+def _opens(g: gates.Gate) -> str | None:
+    """The command with which a person opens this gate; "" for one that opens by itself; None when no command does, but the config."""
+    if g.kind == "login":
+        login = supply.program(g.program).login
+        return f"sia {login}" if login else "sia doctor"
+    if g.gone or g.kind == "picking-config":
+        return None
+    return "" if g.until else "sia unpause"
+
+
 def _held_programs(home: _Home) -> Iterator[Row]:
     try:
         closed = gates.paused(home.k, home.k.config.checked(), picking.gate(home.k, home.attempts))
     except limits.ConfigError:  # said above
         return
     for g in closed.values():
+        if g.kind == "login":  # it is above, with what waits for the person
+            continue
         # The Kernel's reason for this one repeats an agent's words, unmarked.
         why = "its last rounds proposed nothing that passes. `sia status --all` says why" if g.kind == "picking-empty" else g.why
         what = g.what or f"new work for {supply.program(g.program).plain}"
         if g.until:
             yield Row(BY_ITSELF, f"{supply.program(g.program).plain}'s plan is used up, or it is rate limited, until {_clock(g.until)}")
         else:
-            yield Row(FIX_CONFIG if g.kind == "picking-config" else "sia unpause", f"SIA paused {what}: {why}. {g.recover}")
-
-
-def _login(home: _Home) -> Iterator[Row]:
-    for name in sorted(login_check.broken(home.k)):
-        p = supply.program(name)
-        yield Row(f"sia {p.login}" if p.login else "sia doctor", f"The login of {p.plain} does not work")
+            yield Row(_opens(g) or FIX_CONFIG, f"SIA paused {what}: {why}. {g.recover}")
 
 
 def _no_writes(home: _Home) -> Iterator[Row]:
@@ -430,6 +439,15 @@ def _github(home: _Home) -> Iterator[Row]:
                                  f"{_clock(seen['since'])}: {seen.get('why')}")
 
 
+def _tests(home: _Home) -> Iterator[Row]:
+    for seen in projects.tests_to_pass(home.k):
+        name, says = seen["name"], seen["says"].partition("\n")[0]
+        yield Row(f"sia project try {name}", (
+            f"The tests of {name} did not pass {_ago(seen['at'])}, so SIA merges nothing for it. This tries them again, on the newest commits" if seen["passed"] is False else
+            f"Nobody knows whether the tests of {name} pass. {says.rstrip('.')}" if says else
+            f"SIA has not tried the tests of {name} yet. It merges nothing for it until they pass"))
+
+
 def _not_dispatched(home: _Home) -> Iterator[Row]:
     held_by: dict[str, list[str]] = {}
     for desk in desks.every(home.k):
@@ -439,7 +457,7 @@ def _not_dispatched(home: _Home) -> Iterator[Row]:
     for why, orders in held_by.items():
         yield Row(orders[0], (f"{len(orders)} Orders cannot start: " if len(orders) > 1 else "It cannot start: ") + why)
     if gone := projects.orphans(home.k):
-        yield Row("sia project add", f"Approved, but their project's queue is not there any more: {', '.join(gone)}")
+        yield Row("sia project onboard", f"Approved, but their project's queue is not there any more: {', '.join(gone)}")
 
 
 def _settings(home: _Home) -> Iterator[Row]:
@@ -498,7 +516,8 @@ def _advice(home: _Home) -> str:
 def text(facts: Facts, columns: int = 0) -> str:
     """columns: how wide the terminal is; 0 for a pipe or a file."""
     wide = min(columns or WIDE, WIDE)
-    last = _wrapped("More: `sia status <Order or Run>` tells about one, `sia status --all` about everything.", wide)
+    last = [*(_wrapped(facts.allowed, wide, 2) if facts.allowed else []),
+            *_wrapped("More: `sia status <Order or Run>` tells about one, `sia status --all` about everything.", wide)]
     head = _wrapped(_sentence(facts), wide, 5)
     parts = {title: _rows(part, wide, 3 if title == HELD_UP else 1) for title, part in (
         (WAITS, facts.waiting), (AT_WORK, facts.at_work), (IN_LINE, facts.line), (HELD_UP, facts.trouble), (ENDED, facts.lately))}
@@ -669,17 +688,25 @@ def _steps(d: doing.Doing) -> list[str]:
 
 def for_a_program(k) -> str:
     """`sia status --json`: each Run at work, with its station and what goes on there. `now` is null where the program's output
-    tells nothing. And each project that SIA takes no Orders for now: since when, why, and the command that settles it
-    (project_queues.settled_by)."""
+    tells nothing. Each project that SIA takes no Orders for now: since when, why, and the command that settles it
+    (project_queues.settled_by). Each whose tests SIA has not seen pass (projects.tests_to_pass). And each program that gets no new
+    work now, or whose login is on record as not working, with why and the command that changes it: "" when it changes by itself, null
+    when the config has to be changed."""
     k.runs.recover()  # as for a person: a Run whose process died is not at work
     log = _Log.read(k)
+    try:
+        shut = {**gates.logins(k), **gates.paused(k, k.config.checked(), None)}.values()
+    except limits.ConfigError:  # then nothing starts at all, and what a person types says why
+        shut = gates.logins(k).values()
     return json.dumps({"at_work": [
         {"run": a["id"], "station": log.station.get(a["id"], ""), "now": (d := doing.now(a, agents.STEPS)) and {
             "steps": d.steps, "going": [vars(s) for s in d.going], "last": [vars(s) for s in d.last], "since": d.since,
             "todo": [{"text": text, "state": state} for text, state in d.todo]}}
         for a in k.runs.all() if runs.in_work(a)], "closed_projects": [
         {"name": d.name, "repo": d.repo, "since": seen["since"], "why": seen.get("why"), "settled_by": project_queues.settled_by(d, seen)}
-        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))]}, ensure_ascii=False)
+        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))], "tests_to_pass": projects.tests_to_pass(k), "held_programs": [
+        {"name": g.program, "label": supply.program(g.program).plain, "kind": g.kind, "why": _begins(g.why), "until": g.until,
+         "settled_by": _opens(g)} for g in shut]}, ensure_ascii=False)
 
 
 def of_order(k, at: tuple[str, int]) -> str:

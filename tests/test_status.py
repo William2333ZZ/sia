@@ -22,7 +22,7 @@ from pathlib import Path
 
 from unittest import mock
 
-from kernel import desks, doctor, gates, github_channel, keeper, order_moves, order_ops, order_queue, picking, runs, service, status
+from kernel import desks, doctor, gates, github_channel, keeper, login_check, order_moves, order_ops, order_queue, picking, runs, service, status
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests.test_gates import FAILS
@@ -487,7 +487,7 @@ class HeldUp(MadeUp):
         a = self.run_on(1, status="running")
         gates.mark_exhausted(self.k, "fake", a, "used up", time.time() + 90 * 60)
         self.k.record.event("github_unavailable", None, error="no route")
-        status.login_check.mark_broken(self.k, "fake", a, "401")
+        login_check.mark_broken(self.k, "codex", a, "Not logged in")
         self.approve(7)
         items = json.loads((f := self.home.kernel / "state" / "items.json").read_text())
         items["7"]["lock"]["project"] = "my-app"
@@ -495,8 +495,9 @@ class HeldUp(MadeUp):
         shown = self.held_up()
         self.assertRegex(shown, r"wait +Fake Claude's plan is used up, or it is rate limited, until (\d\d-\d\d )?\d\d:\d\d")
         self.assertRegex(shown, r"wait +GitHub does not answer since \d\d:\d\d\. SIA tries again by itself")
-        self.assertRegex(shown, r"sia claude-login +The login of fake Claude does not work")
-        self.assertRegex(shown, r"#7 +It cannot start: The project it points to, my-app, is not registered")
+        self.assertNotIn("login", shown, "it waits for the person, so it is said there, and once")
+        self.assertRegex(" ".join(self.part(status.WAITS)), r'sia doctor +The login of Codex does not work: "Not logged in"')
+        self.assertRegex(shown, r"#7 +It cannot start: The project it points to, my-app, is not connected \(connect it with `sia project onboard`\)")
         self.k.record.event("github_back", None)
         self.assertNotIn("GitHub", self.held_up())
 

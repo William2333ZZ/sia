@@ -37,7 +37,7 @@ sys.path.insert(0, str(REPO))
 
 from kernel import agents, calls, decision, desks, launcher, limits, ops, order_queue, resuming, runs, supervisor, workflow_host  # noqa: E402
 from kernel import github_channel  # noqa: E402
-from kernel.github_channel import FakeGitHub, GhGitHub  # noqa: E402
+from kernel.github_channel import FakeGitHub, GhGitHub, calls_nobody  # noqa: E402
 from kernel.records import Record  # noqa: E402
 from tests.test_orchestration import Home, implementer_ok  # noqa: E402
 
@@ -385,7 +385,7 @@ class SkillCopyCheck(unittest.TestCase):
 
 class InstanceUsesHomebrewTools(unittest.TestCase):
     def test_path_prefers_homebrew_and_gh_is_found_not_hardcoded(self):
-        self.assertTrue(launcher.BASE_PATH.startswith("/opt/homebrew/bin:"))
+        self.assertTrue(launcher.BASE_PATH.startswith("/opt/homebrew/bin:/usr/local/bin:"), "before the system's own")
         on_base = shutil.which("gh", path=launcher.BASE_PATH)
         if on_base:
             self.assertEqual(launcher.find("gh").path, on_base)
@@ -562,6 +562,23 @@ class GhChannelWithFakeGh(unittest.TestCase):
         url, auth = self.gh.git_remote()
         self.assertEqual(url, "https://github.com/o/r.git")
         self.assertEqual(auth[-1], f"credential.https://github.com.helper=!{self.gh_path} auth git-credential")
+
+    def test_a_pull_request_calls_nobody_and_its_code_stays_as_it_is(self):
+        kept = ["a@b.example and left-pad@1.3", "`npm i @types/node`", "https://medium.com/@name/post", "[x](https://medium.com/@name)", "a @ b",
+                "```css\n@media print {}\n```", "1. Run:\n   ```sh\n   npm i @types/node\n   ```", "~~~\n@media\n~~~~", "````\n```\n@media\n```\n````",
+                "```\r\n@media\r\n```\r\n"]
+        for text in kept:
+            with self.subTest(text):
+                self.assertEqual(calls_nobody(text), text)
+        for text in ("the @media rule", "@reviewer", "(@reviewer)", "caf\u00e9@reviewer", "[x](https://medium.com/a)@reviewer", "a ` b @reviewer", "\\`@reviewer`",
+                     "``a @reviewer` b", "`one\n@reviewer`", "```\ncode\n```\n@reviewer\n```\ncode\n```", "````\n```\n````\n@reviewer\n```\n"):
+            with self.subTest(text):
+                self.assertEqual(calls_nobody(text), text.replace("@", "\uff20"))
+        self.gh.open_pr("t", "@media", "sia/a-0001", "main")
+        self.gh.edit_pr(77, "t", "@media")
+        self.gh.pr_comment(77, "@media")
+        self.gh.close_pr(77, "@media")
+        self.assertEqual([c["stdin"] for c in self.log() if "--body-file" in c["args"]], ["\uff20media"] * 4)
 
     def test_an_issue_is_closed_before_the_closing_comment_and_a_failed_close_says_nothing(self):
         """A comment saying the issue was closed, on an issue still open, misleads whoever reads it."""

@@ -1,7 +1,8 @@
 """A model service on this machine and an agent program that works with it, for tests: never the real ones.
 
 The service knows one key and one model. The program is a script that does what the Kernel asks of the real one: it reads
-its config.toml and its prompt, asks the model through the Kernel's gateway and prints the answer.
+its config.toml and its prompt, asks the model through the Kernel's gateway and prints the answer. An answer that begins with
+.sia/ is a file for it to write: its name and, after a space, its text.
 """
 
 from __future__ import annotations
@@ -31,6 +32,10 @@ try:
     answer = json.load(urllib.request.urlopen(asked))["choices"][0]["message"]["content"]
 except OSError as e:
     sys.exit(f"Error: the model cannot be reached: {{e}}")
+if answer.startswith(".sia/"):
+    name, text = answer.split(" ", 1)
+    os.makedirs(".sia", exist_ok=True)
+    print(text, file=open(name, "w"))
 session = "019b0c4e-0000-7000-8000-000000000001"
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": session}}))
 print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "result": answer, "session_id": session}}))

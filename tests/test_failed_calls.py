@@ -433,6 +433,20 @@ class CodexWords(unittest.TestCase):
             self.assertIsNone(stop(why), why)
 
 
+class ClaudeWords(unittest.TestCase):
+    """What stopped a call of Claude Code, by its own report of an error."""
+
+    def test_an_outage_and_a_used_up_plan_are_waited_for_and_the_rest_is_a_failure(self):
+        for said, stop in (("API Error: Unable to connect to API (ConnectionRefused)", agents.Unavailable()), ("API Error: Request timed out.", agents.Unavailable()),
+                           ("API Error: Repeated 529 Overloaded errors", agents.Unavailable()), ("API Error: 500 Internal server error", agents.Unavailable()),
+                           ("You've hit your weekly limit · resets 10pm (Asia/Shanghai)", agents.Quota()), ("API Error: 400 This organization has been disabled.", None),
+                           ("Not logged in. Please run /login", agents.Login())):
+            for is_error in (True, False):  # False: the agent wrote these words in its answer
+                with self.subTest(said, is_error=is_error):
+                    out = agents.claude_outcome(json.dumps({"type": "result", "is_error": is_error, "result": said, "session_id": SID}), int(is_error))
+                    self.assertEqual((out.stop, bool(out.fix)), (stop if is_error else None, is_error and stop == agents.Unavailable()))
+
+
 class CarriesOn(CodexCase):
     """The whole way through `sia serve`: the service is down for the first call and answers the next."""
 
@@ -451,6 +465,12 @@ class CarriesOn(CodexCase):
         a, = self.home.attempts()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")], [("model", 1)])
+
+    def test_a_wait_does_not_use_up_the_second_try_of_its_step(self):
+        works = implementer_ok()
+        self.serve_until_idle({**works, "turns": [{"unserved": True}, {"error": True}, *works["turns"]]})
+        a, = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
 
     def test_a_service_that_stays_down_goes_to_a_person_after_the_cap(self):
         self.serve_until_idle({"turns": [{"unserved": True}]})
@@ -537,6 +557,9 @@ class GoneModel(GatesCase):
                          [("stopped", "cursor"), ("succeeded", "fake"), ("succeeded", "fake")])
         self.assertEqual([(e["program"], e["gate"]) for e in self.home.events("dispatch_paused")], [("cursor", "failures")])
         self.assertEqual(self.home.events("self_resumed"), [])
+        held, = json.loads(self.home.sia("status", "--json").stdout)["held_programs"]
+        self.assertEqual((held["kind"], held["settled_by"]), ("failures", None), "`sia unpause` brings no model back")
+        self.assertRegex(self.home.sia("status").stdout, r"edit config\.json +SIA paused new work for Cursor")
         self.write(cursor={**cursor, "model": "another"})
         self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")], [("model_gone", 1)])

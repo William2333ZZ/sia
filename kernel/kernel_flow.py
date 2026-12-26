@@ -647,6 +647,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
                                     label=core_review.ROLE)
     except calls.NotStarted:  # no answer; a model gateway that cannot be set up is the Kernel's problem and goes up
         return "error", None, None
+    login_check.went_through(k, adapter.name, ending, result, time.monotonic() - started)
     cost = result.session_total_usd or Decimal("0")
     calls.spend(a, cost, {"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                           "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
@@ -704,10 +705,12 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
             "but the Kernel config names only one program under agent. "
             "The Kernel will not fall back to the same program: decision maker, add a seat of another "
             "program (for example Codex) in agent.slots, log in, then `sia resume`")))
+    if paused := step.login_holds(k, "Core review", name, team):
+        return unasked(landing.Parked(paused))
     # A gate only an outage closed does not hold the review: a Run the outage stopped goes on past it (ADR-0033), and
     # asking is how the Kernel learns whether the service is back.
     gate = gates.paused(k, cfg, None).get(name)
-    blocked = (login_check.broken(k).get(name) and "its login is broken") or (gate and not gate.outage and "its dispatch is paused") \
+    blocked = (gate and not gate.outage and "its dispatch is paused") \
         or ((unready := team.adapters[name].unready(k)) and f"it cannot start now: {unready.why}")
     if blocked:
         return unasked(landing.Parked(runs.Paused.stopped(
@@ -757,7 +760,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
                 return stop(ending)
             if result is not None and result.stop is not None:
                 # the reviewer's plan, login or model service, not the candidate: wait, review it later
-                return park(step.supplier_pause(k, a, "Core review", name, result))
+                return park(step.supplier_pause(k, a, "Core review", name, result, launcher.TRIAGE))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
                            outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,

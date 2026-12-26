@@ -43,8 +43,8 @@ from typing import Callable
 
 from kernel import (advice, agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, order_moves, picking,
-                    project_flow, projects,
+from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, model_login, onboard, order_moves, picking,
+                    project_flow, projects, questions,
                     resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
@@ -151,7 +151,13 @@ class Kernel:
             self.lock()
             if paused := gates.pause_text(self):
                 raise runs.Refused(f"SIA did not start a new Run. {paused}")
+            on_record = login_check.broken(self)
             self.preflight()
+            for name in sorted(on_record.keys() & adapter.programs):  # a person may have repaired it, and waits for this Run
+                self.login_works(adapter.adapters[name], questions.say)
+            shut = {name: g for name, g in gates.logins(self).items() if not g.trying}
+            if shut and seats.room(self, cfg, adapter, (), ()).new_seat(seats.SIA, shut) is None:
+                raise runs.Refused("\n".join(["SIA did not start a new Run.", *map(gates.text, shut.values())]))
         except (limits.ConfigError, runs.Refused) as e:
             self.record.event("start_refused", None, request=request, reason=str(e))
             return runs.EXIT_REFUSED, str(e)
@@ -204,8 +210,10 @@ class Kernel:
                                   "itself, except what always goes to you.")
         return runs.EXIT_OK, dm.stats_text()
 
-    def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str) -> tuple[int, str]:
-        """The decision maker's `sia project add <name> <owner/repo> --check "<command>"` / `sia project list` (ADR-0025)."""
+    def project(self, action: str, name: str | None, repo: str | None, check: str, branch: str | None,
+                more: tuple[str, ...] = ()) -> tuple[int, str]:
+        """The decision maker's `sia project add <name> <owner/repo> --check "<command>"` / `sia project list` (ADR-0025). more: the
+        hosts that `sia project packages <name> yes` names."""
         if action == "list":
             return runs.EXIT_OK, projects.list_text(self)
         if action == "queue":
@@ -219,6 +227,12 @@ class Kernel:
                 return runs.EXIT_REFUSED, ("Not changed: write `sia project public <name> yes` (everyone may read what SIA writes in the "
                                            "project's repository) or `... no` (SIA writes there only while it is private).")
             ok, text = projects.set_public(self, name, repo == "yes")
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "packages":
+            if not name or repo not in ("yes", "no") or (repo == "no" and more):
+                return runs.EXIT_REFUSED, ("Not changed: write `sia project packages <name> yes` (its tests, and the agents that work on it, "
+                                           "may install packages), `... yes <host>` (from that host too) or `... no` (from none).")
+            ok, text = projects.set_packages(self, name, repo == "yes", more)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "goal":
             if not (name and (repo or "").strip()):
@@ -235,9 +249,14 @@ class Kernel:
                 return runs.EXIT_REFUSED, "Not changed: write `sia project folder <name> <your folder>` (without a folder SIA forgets it)."
             ok, text = projects.set_folder(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "remove":
+            if not name:
+                return runs.EXIT_REFUSED, "Not changed: write `sia project remove <name>`. `sia project list` shows the names."
+            ok, text = projects.remove(self, name)
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if not (name and repo and check.strip()):
             return runs.EXIT_REFUSED, "Not registered: write `sia project add <name> <owner/repo> --check \"<command>\"`."
-        ok, text = projects.add(self, name, repo, check, branch or "main")
+        ok, text = projects.add(self, name, repo, check, branch)
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def onboard(self, target: str | None, **how) -> tuple[int, str]:
@@ -272,7 +291,7 @@ class Kernel:
                 return runs.EXIT_OK, "\n".join(lines) or "No Orders yet."
             p = projects.registered(self).get(project) if project else None
             if project and p is None:
-                raise runs.Refused(f"No Order opened: project {project} is not registered (first `sia project add`).")
+                raise runs.Refused(f"No Order opened: project {project} is not registered (first `sia project onboard`).")
             if not (title or "").strip() or not body_file:
                 raise runs.Refused("No Order opened: write `sia order add --title \"title\" --body-file file`.")
             try:
@@ -424,13 +443,22 @@ class Kernel:
         """Before new work. Another Run is no reason to refuse it: one that waits or is stopped part-way holds only its own
         Order, and one that a dead dispatcher left at work is taken over by the next (#39)."""
         self.runs.recover()
-        ok, why, _ = login_check.gate(self, self.config.startable(self)[1])  # the login check before work starts (#22)
-        if not ok:
-            raise runs.Refused(why)
+        # The login check before work starts (#22). What is on record as not working holds nobody up: the dispatch loop looks at
+        # that beside its work.
+        team = self.config.startable(self)[1]
+        login_check.look_again(self)
+        for name in login_check.due(self, team):
+            if name not in login_check.broken(self):
+                self.login_works(team.adapters[name], questions.say)
+
+    def login_works(self, adapter, say=None) -> bool:
+        """Look whether this program can log in now. What was found is on record then. say: for a person who waits for it."""
+        return login_check.look(self, adapter, model_login.key_works, say)
 
     def resume(self, number: int | None = None) -> tuple[int, str]:
         try:
             cfg, _ = self.config.startable(self)
+            login_check.look_again(self)
             self.lock(dispatches=True)
         except limits.ConfigError as e:
             return runs.EXIT_REFUSED, str(e)
@@ -686,9 +714,6 @@ class Kernel:
             self.config.startable(self)
         except limits.ConfigError as e:
             return str(e).rstrip(".")
-        names = ", ".join(supply.program(p).plain for p in sorted(login_check.broken(self)))
-        if names:
-            return f"the login of {names} does not work"
         closed = {p: g for p, g in gates.paused(self, cfg, None).items() if p in team.programs}
         room = seats.room(self, cfg, team, (), ())
         if closed and (not room.can_start(closed) or room.new_seat(seats.SIA, closed) is None):

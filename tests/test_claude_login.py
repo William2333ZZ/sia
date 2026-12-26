@@ -7,6 +7,7 @@ Rerun with one command: python3 -m unittest tests.test_claude_login -v
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import io
 import json
@@ -15,6 +16,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -186,41 +188,62 @@ class LoginErrorIsAStopNotAFailure(Case):
         self.assertTrue(Items(self.home.kernel).get(n).get("approved"))  # the approval stays
         self.assertNotIn("sia-failed", self.home.gh.get_issue(n).get("labels", []))  # not labelled as failed
         self.assertTrue(self.home.events("login_broken"))
-        # login broken: nothing new is dispatched.
+        # login broken, and the check says so too: nothing new is dispatched.
+        self.configure(impl, login_check="fail")
         self.home.file_and_approve(title="another Order")
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual(len(self.home.attempts()), 1, r.stdout)
-        self.assertIn("cannot log in", r.stdout)
-        # Fix the login (here: the fake agent stops reporting a login error; skip the "check again in 5 minutes" wait):
-        # the check passes and the stopped Run resumes on its own.
+        self.assertIn("the login of fake Claude does not work", r.stdout)
+        # Fix the login (here: the fake agent stops reporting a login error): SIA looks at its start, the check passes and the
+        # stopped Run resumes on its own.
         self.configure(implementer_ok())
-        f = self.home.kernel / "state" / "login.json"
-        st = json.loads(f.read_text())
-        st["tried_at"] = 0
-        f.write_text(json.dumps(st))
         r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         first = self.home.attempts()[0]
         self.assertEqual(first["status"], "succeeded", first["reason"])
-        self.assertTrue(self.home.events("login_restored"))
+        self.assertEqual(login_check.broken(Kernel(self.home.path)), {})
 
 
 class LoginCheckBeforeDispatch(Case):
-    def test_failed_check_refuses_to_start_with_what_to_do(self):
+    def test_failed_check_starts_no_work_and_says_what_to_do(self):
         self.configure(implementer_ok(), login_check="fail")
         self.home.file_and_approve()
         r = self.home.sia("serve", "--until-idle", timeout=300)
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("paused dispatching new work: a program cannot log in", r.stdout)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("the login of fake Claude does not work", r.stdout)
         self.assertIn("claude-login", r.stdout)
         self.assertEqual(self.home.attempts(), [])
         # The person repairs it and starts SIA at once: what the last check found does not stand in their way.
         self.configure(implementer_ok())
-        for code, starts in ((1, 2), (0, 0)):  # a sign-in that did not finish repaired nothing
+        r = self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertEqual((r.returncode, [a["status"] for a in self.home.attempts()]), (0, ["succeeded"]), r.stdout + r.stderr)
+
+    def test_only_a_sign_in_that_finished_takes_the_login_off_the_record(self):
+        self.configure(implementer_ok())
+        k = Kernel(self.home.path)
+        for code, on_record in ((1, ["claude-code"]), (0, [])):
+            login_check.mark_broken(k, "claude-code", {"id": "a-0001"}, "Please log in")
             with mock.patch.object(claude_login, "run", return_value=(code, "")), mock.patch.object(Config, "read_machine", return_value=""):
-                login_check.sign_in(Kernel(self.home.path), "claude-login")
-            r = self.home.sia("serve", "--until-idle", timeout=300)
-            self.assertEqual(r.returncode, starts, r.stdout + r.stderr)
+                login_check.sign_in(k, "claude-login")
+            self.assertEqual(sorted(login_check.broken(k)), on_record)
+
+
+class TwoLooksAtOnce(unittest.TestCase):
+    def test_a_run_and_the_dispatcher_do_not_use_one_folder_at_the_same_time(self):
+        """A Run looks at a login before its call while the dispatcher looks at it too, and the look empties its folder at its end."""
+        with tempfile.TemporaryDirectory() as tmp:
+            k, inside, most = mock.Mock(home=Path(tmp)), [], []
+
+            def looks(k, root):
+                inside.append(root)
+                most.append(len(inside))
+                time.sleep(0.3)
+                inside.pop()
+                return ""
+            with mock.patch.object(login_check, "_check_claude", looks), mock.patch.object(login_check.agents, "not_installed", return_value=None), \
+                    concurrent.futures.ThreadPoolExecutor() as pool:
+                self.assertEqual(list(pool.map(lambda _: login_check.check(k, "claude-code"), range(2))), ["", ""])
+        self.assertEqual(most, [1, 1])
 
 
 if __name__ == "__main__":

@@ -38,7 +38,8 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
   release 0.2.0 this was open on macOS too, and such a mount could hide the Kernel store.
 - Reaching this machine's own services. On macOS every local address is closed except the proxy's port and any
   proxy port you name in `program_env`, and so are IPv6 and unix sockets other than DNS. On Linux the sandbox
-  has no network at all, and the Kernel relays only the model requests.
+  has no network at all. The Kernel relays the model requests, and what a project's tests and agents ask of the package
+  hosts that you named for it. It connects to no address of this machine or of your local network for them.
 - Running past its limits. Each Run has a time cap and a backstop spend cap, each call a timeout, and the Kernel
   stops the Run when one trips. `sia stop` stops every Run at once.
 
@@ -49,7 +50,8 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
 - **What an agent can read, it can send.** On macOS agents reach the internet over IPv4 and other machines on
   your local network, because the sandbox cannot tell those addresses apart. They reach whatever your proxy
   forwards to. Name lookups stay open, and a lookup can carry data out. Assume anything inside a Run's workspace,
-  and any secret an agent can read, can leave the machine.
+  and any secret an agent can read, can leave the machine. On Linux that holds for the agents and tests of a project
+  after `sia project packages <name> yes`: they can send what they read to the hosts that you allowed.
 - **A proxy that reaches back in.** The sandbox closes this machine's own addresses, but if your proxy forwards to
   them, agents reach local services through it. `sia doctor` reports it. The fix is on the proxy: make it refuse
   loopback and private destinations. Until then, a service of yours that asks for no password is open to agents. SIA's
