@@ -798,6 +798,8 @@ sia project try my-app
   asked for a host that is closed, SIA names it with this command. Go gets some modules from `storage.googleapis.com`,
   and Composer most packages from `api.github.com` and `codeload.github.com`. These are not open by themselves,
   because everybody can keep files there.
+- **A host that you allowed and the tests do not reach.** SIA says why: it has an address on this computer or in its
+  local network, the tests asked for another port than 443, its name has no address, or your proxy did not connect.
 - **Fewer hosts.** The list is `projects.my-app.packages` in the [config](#config). Take out what you do not need.
 - **To end it.** `sia project packages my-app no`. It counts for each program that starts from then on.
 

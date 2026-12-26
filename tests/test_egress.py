@@ -154,10 +154,15 @@ class Relayed(unittest.TestCase):
 
     def relay(self, hosts=(HOST,), proxy="fake") -> egress.Relay:
         r = egress.Relay(hosts, self.proxy.address if proxy == "fake" else proxy,
-                         resolve=lambda host, port, type=0: infos(*self.resolved[host]))
+                         resolve=self.resolve)
         r.start(self.path)
         self.addCleanup(r.stop)
         return r
+
+    def resolve(self, host: str, port: int, type: int = 0) -> list:
+        if host not in self.resolved:
+            raise socket.gaierror(socket.EAI_NONAME, "nodename nor servname provided, or not known")
+        return infos(*self.resolved[host])
 
     def connect(self, head: bytes) -> tuple[socket.socket, bytes]:
         s = socket.socket(socket.AF_UNIX)
@@ -214,16 +219,43 @@ class Relayed(unittest.TestCase):
         self.assertEqual(self.proxy.asked, [])
         self.assertEqual(r.refused, 7)
 
-    def test_the_names_it_refused_are_kept_once_each_and_ten_at_most(self):
-        """A text tells the person which host the tests asked for, so only a name that they could allow is kept."""
-        r = self.relay(hosts=(HOST, "local.example.com"))
-        for asked in ("registry.example.com:443", "registry.example.com:443", f"{HOST}:443", f"{HOST}:80", f"{PUBLIC4}:443",
-                      "local.example.com:443", "no_name:443"):
+    def test_the_hosts_it_did_not_open_are_kept_once_each_with_the_reason_and_ten_at_most(self):
+        """A text tells the person which host the tests asked for and why they did not reach it. An address is no host's name."""
+        r = self.relay(hosts=(HOST, "v6.example.com", "local.example.com", "gone.example.com"))
+        for asked in ("registry.example.com:443", "registry.example.com:443", f"{HOST}:443", "v6.example.com:8443", f"{PUBLIC4}:443",
+                      "local.example.com:443", "no_name:443", "no_name:80", "gone.example.com:443"):
             self.connect(f"CONNECT {asked} HTTP/1.1\r\n\r\n".encode())
-        self.assertEqual(r.names, ["registry.example.com"])
+        kept = {"registry.example.com": egress.UNLISTED, "v6.example.com": egress.OTHER_PORT, "local.example.com": egress.LOCAL,
+                "gone.example.com": egress.UNKNOWN}
+        self.assertEqual(r.missed, kept)
         for i in range(12):
             self.connect(f"CONNECT h{i}.example.com:443 HTTP/1.1\r\n\r\n".encode())
-        self.assertEqual(r.names, ["registry.example.com", *(f"h{i}.example.com" for i in range(9))])
+        self.assertEqual(r.missed, {**kept, **{f"h{i}.example.com": egress.UNLISTED for i in range(6)}})
+
+    def test_a_host_that_it_opened_after_all_was_not_missed(self):
+        """An installer asks again. What another port was asked for stays closed."""
+        r = self.relay(hosts=(HOST, "v6.example.com"))
+        self.connect(b"CONNECT v6.example.com:8443 HTTP/1.1\r\n\r\n")
+        self.proxy.answer = b"HTTP/1.1 403 Forbidden\r\n\r\n"
+        for host in (HOST, "v6.example.com"):
+            self.connect(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())
+        self.assertEqual(r.missed, {"v6.example.com": egress.OTHER_PORT, HOST: egress.PROXY})
+        self.proxy.answer = b"HTTP/1.1 200 Connection established\r\n\r\n"
+        for host in (HOST, "v6.example.com"):
+            self.connect(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())
+        self.assertEqual(r.missed, {"v6.example.com": egress.OTHER_PORT})
+
+    def test_a_name_without_an_address_gets_an_answer(self):
+        self.relay(hosts=("gone.example.com",))
+        _, answer = self.connect(b"CONNECT gone.example.com:443 HTTP/1.1\r\n\r\n")
+        self.assertTrue(answer.startswith(b"HTTP/1.1 502 "), answer)
+
+    def test_without_a_proxy_a_host_that_does_not_answer_is_missed(self):
+        r = self.relay(proxy=None)
+        with mock.patch.object(egress.socket, "create_connection", side_effect=ConnectionRefusedError):
+            _, answer = self.connect(f"CONNECT {HOST}:443 HTTP/1.1\r\n\r\n".encode())
+        self.assertTrue(answer.startswith(b"HTTP/1.1 502 "), answer)
+        self.assertEqual(r.missed, {HOST: egress.SILENT})
 
     def test_the_head_has_one_deadline_however_slowly_it_comes(self):
         r = self.relay()

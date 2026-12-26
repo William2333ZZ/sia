@@ -880,8 +880,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
                                       time_left, label="checks", keep=ran)
     if keep is not None:
         keep["output"] = out
-        offer = projects.about_packages(kernel, a["project"]["name"], ran["refused_hosts"]) if project_check else ()
-        keep["to_do"] = f"{offer[0]}: `{offer[1]}`." if offer else ""
+        about = projects.about_packages(kernel, a["project"]["name"], ran["missed"]) if project_check else []
+        keep["to_do"] = " ".join(f"{says} `{command}`." if command else says for says, command in about)
         if kind == "finished":
             keep["code"] = code
     shutil.rmtree(ws, ignore_errors=True) if where != "verify" else None

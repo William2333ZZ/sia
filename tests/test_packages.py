@@ -2,7 +2,7 @@
 reach the hosts that the person named, and nothing else.
 
 Fake agents and a fake GitHub in throwaway homes that take this machine for Linux (tests/linux_pretend.py). A proxy on this
-machine stands in for the internet, and every name resolves to one made-up address, so nothing leaves the machine. What the real
+machine stands in for the internet, and SIA resolves each name to a made-up address, so nothing leaves the machine. What the real
 bubblewrap keeps closed is in tests/test_linux_isolation.py.
 One command reruns it: python3 -m unittest tests.test_packages -v
 """
@@ -22,11 +22,16 @@ from tests.test_egress import PUBLIC4, FakeProxy
 from tests.test_parallel import impl_writes, reviewer_note
 from tests.test_projects import Case as ProjectCase
 
-OURS, OTHER = "registry.example.com", "other.example.com"
+OURS, OTHER, NEAR, GONE = "registry.example.com", "other.example.com", "near.example.com", "gone.example.com"
 RESOLVES = f"""
+import socket
 from kernel import egress
 real = egress.Relay.__init__
-egress.Relay.__init__ = lambda relay, hosts, proxy: real(relay, hosts, proxy, lambda *a, **k: [(2, 1, 6, "", ({PUBLIC4!r}, 443))])
+def resolve(host, *a, **k):
+    if host == {GONE!r}:
+        raise socket.gaierror(socket.EAI_NONAME, "not known")
+    return [(2, 1, 6, "", ("192.168.1.7" if host == {NEAR!r} else {PUBLIC4!r}, 443))]
+egress.Relay.__init__ = lambda relay, hosts, proxy: real(relay, hosts, proxy, resolve)
 """
 # In the project: it asks for each host as an installer does, says what it was told, and fails when one is not open.
 ASK = """import os, socket, sys
@@ -36,7 +41,7 @@ for host in sys.argv[1:]:
     said = "no network"
     if way_out.port:
         with socket.create_connection((way_out.hostname, way_out.port)) as s:
-            s.sendall(f"CONNECT {host}:443 HTTP/1.1\\r\\n\\r\\n".encode())
+            s.sendall(f"CONNECT {host if ':' in host else host + ':443'} HTTP/1.1\\r\\n\\r\\n".encode())
             said = s.recv(999).decode().partition("\\r\\n")[0]
     closed += " 200 " not in said
     print(host, said)
@@ -257,13 +262,27 @@ class TheTests(Case):
         self.assertEqual(self.tried().splitlines()[-2:], ["The tests asked for registry.example.org, which SIA refused. To allow it:",
                                                           "    sia project packages front yes registry.example.org"])
 
+    def test_a_host_that_is_allowed_and_not_reached_comes_with_the_reason(self):
+        self.home_with(NEAR, GONE, f"{OURS}:8443")
+        self.packages("yes", NEAR, GONE, OURS)
+        for reasons in ((f"{NEAR} has an address on this computer or in its local network, which stays closed.",
+                         f"No address was found for {GONE}.",
+                         f"The tests asked for {OURS} on another port than 443, and only port 443 is open."),
+                        (f"The proxy of this computer did not connect to {OTHER}.",)):
+            with self.subTest(reasons):
+                self.assertEqual("\n".join(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"]), "\n".join(reasons))
+                self.assertEqual(self.home.sia("project", "try", "front").stdout.splitlines()[-len(reasons):], [*reasons])
+            self.packages("yes", OTHER)
+            self.register(check=f"python3 ask.py {OTHER}")
+            self.internet.answer = b"HTTP/1.1 403 Forbidden\r\n\r\n"
+
     def test_tests_that_fail_for_another_reason_say_nothing_of_packages(self):
         self.home_with()
         self.packages("yes")
         self.register(check="test -f app.txt")
         self.assertNotIn("sia project packages", self.tried())
         with mock.patch.object(launcher, "SYSTEM", "darwin"):
-            self.assertEqual(projects.about_packages(Kernel(self.home.path), "front", ()), (), "on macOS nothing is closed to them")
+            self.assertEqual(projects.about_packages(Kernel(self.home.path), "front", {}), [], "on macOS nothing is closed to them")
 
     def test_the_check_of_a_run_reaches_them_too(self):
         a = self.run_of(OURS, word=("yes", OURS))

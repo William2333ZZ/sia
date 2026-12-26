@@ -4,7 +4,7 @@
 process) through launcher's sandbox arguments, with the secret it names handed over, copies its output into the
 Run's process record as it comes, ends its whole process group when it is stopped, out of time or past its timeout,
 clears what the instance left behind (k.clear) and returns (ending, stdout, exit code). A caller that passes keep gets the
-tail of its standard error in keep["stderr"], and the hosts it asked for in vain in keep["refused_hosts"]. An agent call that
+tail of its standard error in keep["stderr"], and the hosts it asked for in vain in keep["missed"]. An agent call that
 goes through the Kernel's model gateway (calls.call hands it in as relay) has it served here for the length of the call,
 and so has a launch with a way out of the Linux sandbox its egress relay (launcher.serving_egress, ADR-0039).
 """
@@ -95,7 +95,7 @@ def run(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str
     """Run a process in the sandbox (_sandboxed). With a model gateway (relay, ADR-0030) it serves the call, and a call the
     gateway cuts (its token cap, or the upstream refusing for quota: agents.Gateway._heard) ends as quota, unless the
     Run's time ran out. keep: when given, keep["stderr"] gets the last STDERR_TAIL bytes of its standard error, and
-    keep["refused_hosts"] the hosts it asked its way out for and did not reach because nobody listed them."""
+    keep["missed"] the hosts it asked its way out for and did not reach, with the reasons (egress.Relay.missed)."""
     if relay is None:
         return _sandboxed(k, a, inst, launch, stdin, timeout, time_left, label, keep=keep)
     gw = relay
@@ -138,7 +138,7 @@ def _sandboxed(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, std
     if relay is not None and relay.refused:  # how many connections it refused; nothing they asked for or said
         k.record.event("egress_refused", a["id"], count=relay.refused)
     if keep is not None:
-        keep["refused_hosts"] = tuple(relay.names) if relay is not None else ()
+        keep["missed"] = dict(relay.missed) if relay is not None else {}
         with open(out_file.with_suffix(".err"), "rb") as err:
             err.seek(max(0, err.seek(0, os.SEEK_END) - STDERR_TAIL))
             keep["stderr"] = err.read().decode("utf-8", "replace")
@@ -244,7 +244,7 @@ def try_once(k, command: tuple[str, ...], put, timeout: float, hosts: tuple[str,
     """A project's check command, run as a Run's checks run it (candidate_checks.run) and ended by the same code, but for
     no Run: no record, no stop switch, and nothing left behind. No keychain either: a project's Run starts only where agents
     cannot read it. put(folder) lays the files out there. hosts: where it may install packages from (projects.packages); keep, when
-    given, gets keep["refused_hosts"] as in run. Return (exit code, the end of what it printed); no code when it was not done in
+    given, gets keep["missed"] as in run. Return (exit code, the end of what it printed); no code when it was not done in
     timeout seconds. One at a time: the caller holds the lock (doctor.try_tests)."""
     site = k.home / "run" / "try-once"
     shutil.rmtree(site, ignore_errors=True)
@@ -261,7 +261,7 @@ def try_once(k, command: tuple[str, ...], put, timeout: float, hosts: tuple[str,
             kind, code = _watched(no_run, a, inst, launch, None, timeout, lambda: timeout, launcher.build_env(inst, launch),
                                   (), out, _Tail())
         if keep is not None:
-            keep["refused_hosts"] = tuple(relay.names) if relay is not None else ()
+            keep["missed"] = dict(relay.missed) if relay is not None else {}
         return code if kind == "finished" else None, out.kept.decode("utf-8", "replace")
     finally:
         kill_group(a.get("agent_pgid"), signal.SIGKILL)  # Ctrl-C came while it ran

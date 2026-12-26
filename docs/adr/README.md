@@ -670,7 +670,8 @@ A yes writes the hosts of npm, Yarn, PyPI, crates.io, Go, RubyGems and Packagist
 the person sees each one there and can take one out. `yes <host>` adds a host. Only the name of a host is taken, no address.
 Two that installers are sent on to are not among them, because everybody can put a file there: `storage.googleapis.com`, where
 Go's proxy sends for some modules, and `codeload.github.com`, where most packages of Composer are. SIA names the hosts that the
-tests asked for in vain, ten at most, and the one command that allows them.
+tests asked for in vain, ten at most, and the one command that allows them. For a host that is allowed and was not reached all the
+same it says why (`egress.Relay.missed`), so that nobody allows it once more for nothing.
 The word is the person's alone. No Order, label, agent, Line or file of a project can set it, and a project gets none from another.
 It is read from the real config each time a program starts, so a `no` counts for the next one, also while another setting is wrong
 and SIA goes by the config from before. While that file cannot be read, nothing is open. A Run's record does not keep it.

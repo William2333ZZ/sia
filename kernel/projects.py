@@ -251,18 +251,30 @@ def _hosts(entry: dict | None) -> tuple[str, ...]:
     return tuple(x for x in said if isinstance(x, str) and egress.NAME.fullmatch(x)) if isinstance(said, list) else ()
 
 
-def about_packages(k, name: str, refused: tuple[str, ...]) -> tuple[str, ...]:
-    """(What the person can do, the command for it) when the tests of this project failed and packages may be why; empty when that
-    is not so. refused: the hosts that the tests asked for and SIA refused. Whether they install any nobody can tell without the
-    word: a program that finds no network asks for no host."""
+# What a person hears of a host that they allowed and that the tests of a project did not reach all the same.
+NOT_REACHED = {
+    egress.OTHER_PORT: "The tests asked for {} on another port than 443, and only port 443 is open.",
+    egress.LOCAL: "{} has an address on this computer or in its local network, which stays closed.",
+    egress.UNKNOWN: "No address was found for {}.",
+    egress.PROXY: "The proxy of this computer did not connect to {}.",
+    egress.SILENT: "{} did not answer.",
+}
+
+
+def about_packages(k, name: str, missed: dict[str, str]) -> list[tuple[str, str]]:
+    """What the person hears of packages when the tests of this project failed, each with the command that goes with it, or "".
+    missed: the hosts that the tests asked for and did not reach, with the reasons (egress.Relay.missed). Whether they install
+    anything nobody can tell without the word: a program that finds no network asks for no host."""
     if launcher.SYSTEM != "linux":
-        return ()
+        return []
+    out = [(NOT_REACHED[why].format(host), "") for host, why in missed.items() if why in NOT_REACHED]
+    closed = [host for host, why in missed.items() if why == egress.UNLISTED]
     if not packages(k, name):
-        return "If they install packages, let them", f"sia project packages {name} yes"
-    if refused:
-        return (f"The tests asked for {' and '.join(refused)}, which SIA refused. To allow {'them' if refused[1:] else 'it'}",
-                f"sia project packages {name} yes {' '.join(refused)}")
-    return ()
+        out.append(("If they install packages, let them:", f"sia project packages {name} yes"))
+    elif closed:
+        out.append((f"The tests asked for {' and '.join(closed)}, which SIA refused. To allow {'them' if closed[1:] else 'it'}:",
+                    f"sia project packages {name} yes {' '.join(closed)}"))
+    return out
 
 
 def packages_said(k) -> str:

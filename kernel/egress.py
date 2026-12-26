@@ -45,7 +45,10 @@ CONNECT_SECONDS = 15
 IDLE_SECONDS = 600  # a tunnel that carries no byte either way for this long is closed
 MAX_TUNNELS = 64
 LONGEST_PATH = 100  # bytes: a unix socket's path must fit in sockaddr_un on both systems
-MOST_NAMES = 10  # refused names kept from one start, for a text that a person reads
+MOST_NAMES = 10  # hosts kept in Relay.missed, for a text that a person reads
+# Why a start did not reach a host: nobody listed it, it asked for another port, the name leads to this computer or its local
+# network, the name has no address, the machine's proxy did not connect, or without one the host itself did not answer.
+UNLISTED, OTHER_PORT, LOCAL, UNKNOWN, PROXY, SILENT = "unlisted", "other port", "local", "unknown", "proxy", "silent"
 # A host name as DNS writes it, in lower case: dotted labels of letters, digits and hyphens, no trailing dot. An IP
 # address never matches (its last label is digits), so a program cannot name an address.
 NAME = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -59,12 +62,12 @@ _REASONS = {400: "Bad Request", 403: "Forbidden", 405: "Method Not Allowed", 408
 
 
 class Refused(Exception):
-    """What the relay answers instead of a tunnel: an HTTP status and why, in plain words. unlisted: the host, when all that
-    is wrong with it is that nobody listed it."""
+    """What the relay answers instead of a tunnel: an HTTP status and why, in plain words. host and missed: what Relay.missed
+    keeps of it, when the request named a host."""
 
-    def __init__(self, status: int, why: str, unlisted: str = "") -> None:
+    def __init__(self, status: int, why: str, host: str = "", missed: str = "") -> None:
         super().__init__(why)
-        self.status, self.why, self.unlisted = status, why, unlisted
+        self.status, self.why, self.host, self.missed = status, why, host, missed
 
 
 def target(head: bytes, hosts: tuple[str, ...]) -> str:
@@ -75,11 +78,11 @@ def target(head: bytes, hosts: tuple[str, ...]) -> str:
         raise Refused(405, "the relay only opens CONNECT <host>:443")
     host, sep, port = m[1].decode("ascii").lower().rpartition(":")
     if not sep or port != str(PORT):
-        raise Refused(403, f"the relay only opens port {PORT}")
+        raise Refused(403, f"the relay only opens port {PORT}", host if NAME.fullmatch(host) else "", OTHER_PORT)
     if not NAME.fullmatch(host):
         raise Refused(403, f"{host[:100]} is not the name of a host")
     if host not in hosts:
-        raise Refused(403, f"{host[:100]} is not a host this program may reach", unlisted=host)
+        raise Refused(403, f"{host[:100]} is not a host this program may reach", host, UNLISTED)
     return host
 
 
@@ -103,11 +106,11 @@ def public(host: str, infos: list) -> list[str]:
         except ValueError:
             raise Refused(502, f"{host} resolves to something that is no address") from None
         if not _global(ip):
-            raise Refused(403, f"{host} resolves to {ip}, which is not on the public internet")
+            raise Refused(403, f"{host} resolves to {ip}, which is not on the public internet", host, LOCAL)
         if str(ip) not in out:
             out.append(str(ip))
     if not out:
-        raise Refused(502, f"{host} resolves to no address")
+        raise Refused(502, f"{host} resolves to no address", host, UNKNOWN)
     return out
 
 
@@ -187,7 +190,7 @@ class Relay:
         self._open: set[socket.socket] = set()
         self.tunnels = 0
         self.refused = 0  # connections refused during this start: a count, for the record of the call
-        self.names: list[str] = []  # the first MOST_NAMES hosts it refused because nobody listed them
+        self.missed: dict[str, str] = {}  # the first MOST_NAMES hosts asked for and not reached, each with the reason
 
     def serve(self, client: socket.socket) -> None:
         """Answer one connection from inside the sandbox: a tunnel to an allowed host, or a refusal."""
@@ -205,9 +208,11 @@ class Relay:
         try:
             head, early = _head(client, HEAD_SECONDS)
             host = target(head, self.hosts)
-            up, extra = self._open_to(host, public(host, self.resolve(host, PORT, type=socket.SOCK_STREAM)))
+            up, extra = self._open_to(host, public(host, self._resolved(host)))
             with self._lock:
                 self._open.add(up)
+                if self.missed.get(host) != OTHER_PORT:  # it answers now, and an installer asks more than once
+                    self.missed.pop(host, None)
             client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n" + extra)
             if early:
                 up.sendall(early)
@@ -215,8 +220,8 @@ class Relay:
         except Refused as e:
             with self._lock:
                 self.refused += 1
-                if e.unlisted and e.unlisted not in self.names and len(self.names) < MOST_NAMES:
-                    self.names.append(e.unlisted)
+                if e.host and len(self.missed) < MOST_NAMES:
+                    self.missed.setdefault(e.host, e.missed)
             _reply(client, e.status, e.why)
         except OSError:
             pass
@@ -228,6 +233,13 @@ class Relay:
             if up is not None:
                 up.close()
 
+    def _resolved(self, host: str) -> list:
+        """What getaddrinfo gives for host; nothing when nobody knows that name."""
+        try:
+            return self.resolve(host, PORT, type=socket.SOCK_STREAM)
+        except OSError:
+            return []
+
     def _open_to(self, host: str, addresses: list[str]) -> tuple[socket.socket, bytes]:
         """A connection to one of addresses on port 443, and any bytes the proxy sent past its answer."""
         if self.proxy is None:
@@ -236,26 +248,26 @@ class Relay:
                     return socket.create_connection((address, PORT), timeout=CONNECT_SECONDS), b""
                 except OSError:
                     continue
-            raise Refused(502, f"could not connect to {host}")
+            raise Refused(502, f"could not connect to {host}", host, SILENT)
         try:
             up = socket.create_connection(self.proxy, timeout=CONNECT_SECONDS)
         except OSError:
-            raise Refused(502, "could not connect to this machine's proxy") from None
+            raise Refused(502, "could not connect to this machine's proxy", host, PROXY) from None
         try:
             authority = _authority(addresses[0])
             up.sendall(f"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n".encode())
             try:
                 answer, extra = _head(up, CONNECT_SECONDS)
             except Refused:
-                raise Refused(502, "this machine's proxy gave no usable answer in time") from None
+                raise Refused(502, "this machine's proxy gave no usable answer in time", host, PROXY) from None
             if not _PROXY_ANSWER.fullmatch(answer.split(b"\r\n", 1)[0]):
-                raise Refused(502, f"this machine's proxy would not connect to {host}")
+                raise Refused(502, f"this machine's proxy would not connect to {host}", host, PROXY)
         except Refused:
             up.close()
             raise
         except OSError:
             up.close()
-            raise Refused(502, "this machine's proxy closed the connection") from None
+            raise Refused(502, "this machine's proxy closed the connection", host, PROXY) from None
         return up, extra
 
     def start(self, path: str) -> None:
