@@ -45,6 +45,7 @@ CHECKS_DECIDE = ("That yes only starts the work. SIA uses the finished change wi
                  "shows what waits).")
 LINE_IS_OFF = ("As this home is set now, that work ends at once: SIA refuses the Order before any work is done on it, because the Kernel "
                "Line, the only way to change the Kernel, is off (kernel_line in the Kernel config).")
+NOT_ON_THIS_COMPUTER = "On this computer that work ends at once: SIA refuses the Order before any work is done on it. {}."  # kernel_gate.not_here
 _ORDER_LINE = re.compile(r"([\w.-]*#\d+) (.*)")
 _CHANGED_TO = "\n\nAfter the change:\n"
 NOT_FOUND = "The two texts were not compared, because the old one was not found. Read the whole new text."
@@ -209,8 +210,10 @@ def _home(k, dm, verdicts: list[dict]) -> Home:
         may = keeper.may_answer(k, dm.open_items())
     except Exception:  # a damaged record stops a round of the keeper in the same place
         may = ()
+    never = kernel_gate.not_here()
     return Home(keeper_may=frozenset(may), keeper_left=keeper.left_to_a_person(verdicts),
-                kernel_change=LINE_IS_OFF if not line.enabled else CHECKS_DECIDE if line.approver == "checks" else STARTS_ONLY)
+                kernel_change=NOT_ON_THIS_COMPUTER.format(never) if never else LINE_IS_OFF if not line.enabled else
+                CHECKS_DECIDE if line.approver == "checks" else STARTS_ONLY)
 
 
 def _each(of: list, make, lost) -> list[dict]:
