@@ -1,6 +1,6 @@
 {
   "name": "delivery-summary",
-  "purpose": "核对上游成果和审查结论，汇总实际完成的内容。",
+  "purpose": "Checks what was made against the review verdict and sums up what was actually delivered.",
   "criteria": ["如实写出验收结论、待确认问题和已知限制", "列出交付物清单"],
   "runner": "agent",
   "agents": [{"role": "交付汇总", "skills": []}],

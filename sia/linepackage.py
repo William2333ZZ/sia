@@ -53,11 +53,11 @@ def seat_of(node) -> str:
 
 def check_station_id(nid: str) -> None:
     if not STATION_RE.fullmatch(nid):
-        raise DefinitionError(f"节点 id“{nid}”不合内核对 station 的写法（小写字母或数字开头，可含连字符，最长 40）",
-                              node=nid, fix="把 id 改成小写字母、数字和连字符，如 \"transpile\"")
+        raise DefinitionError(f'definition.json: the node id "{nid}" is not a station name the Kernel accepts '
+                              f'(it must start with a lowercase letter or digit, may hold hyphens, and be at most 40 long).')
     if nid in RESERVED_IDS or nid.startswith(RESERVED_PREFIXES):
-        raise DefinitionError(f"节点 id“{nid}”是编排自己用的步骤名（{'、'.join(sorted(RESERVED_IDS))}，或 wrapup-、skill- 开头）",
-                              node=nid, fix="换一个 id")
+        raise DefinitionError(f'definition.json: the node id "{nid}" is a step name the orchestration uses itself '
+                              f'({", ".join(sorted(RESERVED_IDS))}, or one that starts with wrapup- or skill-).')
 
 
 def _library(d: Path) -> dict:
@@ -67,7 +67,7 @@ def _library(d: Path) -> dict:
         try:
             lib.update(stationlib.load_dir(sdir))
         except (stationlib.StationError, UnicodeDecodeError) as e:
-            raise DefinitionError(f"Line 包里的站不合格：{e}", where="stations/", fix="照 sia/stations/ 里的格式改") from e
+            raise DefinitionError(str(e)) from e
     return lib
 
 
@@ -81,18 +81,19 @@ def _tools(d: Path) -> tuple:
 def load(msg: dict) -> LinePackage:
     line = msg.get("line")
     if "project" not in msg:
-        raise DefinitionError("输入里有 line 却没有 project：Line 包只在项目 Run 里出现", where="line")
+        raise DefinitionError("the input has a Line but no project; a Line package appears only in a project Run.")
     if not isinstance(line, dict) or not isinstance(line.get("name"), str) or not line["name"] \
             or not isinstance(line.get("dir"), str) or not line["dir"]:
-        raise DefinitionError("line 必须是带非空 name 和 dir 的对象", where="line")
+        raise DefinitionError('the input "line" must be an object with a non-empty "name" and "dir".')
     d = Path(line["dir"])
     if not d.is_absolute() or not d.is_dir():
-        raise DefinitionError(f"line.dir 必须是存在的绝对路径目录：{line['dir']}", where="line")
+        raise DefinitionError(f'the Line folder "{line["dir"]}" is not an absolute path to a folder that exists.')
     path = d / "definition.json"
     lib = _library(d)
     defn = definition.load(str(path), lib)
     if defn.name != line["name"]:
-        raise DefinitionError(f"Line 包的定义名“{defn.name}”和 line.name“{line['name']}”对不上", where="definition.json")
+        raise DefinitionError(f'definition.json: the definition is named "{defn.name}", '
+                              f'but the Line is called "{line["name"]}".')
     definition.check_executable(defn)
     definition.check_roles_wired(defn, str(path))
     seats, role_of = {}, {}
@@ -101,8 +102,8 @@ def load(msg: dict) -> LinePackage:
         seats[n.id] = seat_of(n)
         role_of[n.id] = n.role
         if n.kind == "agent" and n.reviews and not n.reject_to:
-            raise DefinitionError(f"审查站 {n.id} 没写 reject_to：审不过没有地方可退", node=n.id,
-                                  fix="给它写 reject_to 和 max_reworks（退回到上游的某一站）")
+            raise DefinitionError(f'definition.json: the review node "{n.id}" has no "reject_to"; '
+                                  f"there is no node to send a failed review back to.")
     nodes = tuple(replace(n, role=seats[n.id], seat=seats[n.id] if n.kind == "agent" else "") for n in defn.nodes)
     wrapup = defn.wrapup
     if wrapup is not None:
@@ -111,8 +112,8 @@ def load(msg: dict) -> LinePackage:
         else:
             wseat = next((seats[n.id] for n in defn.nodes if role_of[n.id] == wrapup.role), "")
             if not wseat:
-                raise DefinitionError(f"wrapup 的 role“{wrapup.role}”既不是沙箱身份，也不是任何节点的角色", where="wrapup",
-                                      fix="wrapup 的 role 写成节点用过的角色，或 implementer / reviewer")
+                raise DefinitionError(f'definition.json: "wrapup" names the role "{wrapup.role}", '
+                                      f'which is neither a seat (implementer, reviewer) nor the role of any node.')
         wrapup = replace(wrapup, role=wseat)
     seated = replace(defn, nodes=nodes, wrapup=wrapup)
     return LinePackage(line["name"], str(d), seated, lib, role_of, dict(defn.roles), _tools(d))

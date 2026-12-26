@@ -16,7 +16,7 @@ CR = "/mattpocock-skills:code-review"
 # #897: what SIA says before the Line's role prompt, written out in full so a changed word fails.
 BUILDER_PREAMBLE = (
     'You are working on project "demo" (o/demo, branch main). '
-    'The repo in your current folder is a copy of it (git; the start commit is "基线").\n'
+    'The repo in your current folder is a copy of it (git; the start commit is "start").\n'
     "Check command: true\n"
     "The change must pass it. Do not weaken the scripts or settings it runs to get a pass.\n"
     "Do not change files under .github/; such a change is handed back.\n"
@@ -115,6 +115,35 @@ class Reading(Base):
 
     def test_station_falls_back_to_sia_stations(self):
         self.assertIn("review", linepackage.load(self.msg()).library)  # 包里没有 review，用 sia/stations/ 的
+
+    def test_a_refusal_names_the_file_and_the_place(self):
+        def faulty_definition(d):
+            obj = json.loads((d / "definition.json").read_text(encoding="utf-8"))
+            obj["nodes"][3]["reject_to"] = "biuld"
+            (d / "definition.json").write_text(json.dumps(obj), encoding="utf-8")
+
+        def faulty_station(d):
+            obj = json.loads((d / "stations" / "analyze.json").read_text(encoding="utf-8"))
+            obj["runner"] = "magic"
+            (d / "stations" / "analyze.json").write_text(json.dumps(obj), encoding="utf-8")
+
+        def faulty_roles(d):
+            obj = json.loads((d / "definition.roles.json").read_text(encoding="utf-8"))
+            del obj["roles"][0]["prompt"]
+            (d / "definition.roles.json").write_text(json.dumps(obj), encoding="utf-8")
+
+        for mutate, file_name, place in ((faulty_definition, "definition.json", "check-it"),
+                                         (faulty_station, "stations/analyze.json", "analyze"),
+                                         (faulty_roles, "definition.roles.json", "analyst")):
+            with self.subTest(file=file_name):
+                d = make_pkg(Path(self.root) / file_name.replace("/", "_"))
+                mutate(d)
+                with self.assertRaises(definition.DefinitionError) as cm:
+                    linepackage.load(self.msg(d=d))
+                reason = str(cm.exception)
+                self.assertTrue(reason.startswith(file_name + ": "), reason)
+                self.assertIn(place, reason)
+                self.assertIsNone(re.search(r"[\u3000-\u9fff]", reason), reason)
 
     def test_unreadable_or_bad_packages_are_errors(self):
         for case in ("missing_dir", "no_definition", "bad_json", "wrong_name", "relative", "no_project", "bad_station",
@@ -264,7 +293,7 @@ class Prompts(Base):
                 self.assertNotIn(old, p)
         for text in (BUILDER_PREAMBLE, REVIEWER_PREAMBLE):
             self.assertLess(len(text.encode("utf-8")), 600)
-            self.assertTrue(text.replace("基线", "").isascii())
+            self.assertTrue(text.isascii())
 
     def test_review_prompt_shape(self):
         out = self.decide(ANALYZED, TRANSPILED, kern())

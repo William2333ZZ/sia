@@ -205,9 +205,8 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self._run("{not json").returncode, 2)
 
     def test_dispatchable_exit_zero(self):
-        from sia import lines
         good = copy.deepcopy(GOOD)
-        good["line"]["name"] = sorted(lines._load_lines())[0]
+        good["line"]["name"] = "default"
         r = self._run(json.dumps(good))
         self.assertEqual(r.returncode, 0, r.stdout)
 

@@ -76,7 +76,6 @@ requirement.md、design.md。需求和方案原文能否在各站之间留在工
 
 from __future__ import annotations
 
-import difflib
 import json
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -94,12 +93,7 @@ _FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject
 
 
 class DefinitionError(ValueError):
-    """node：出问题的节点 id；where：不属于某个节点时的位置（如 wrapup）；fix：具体怎么改。
-    sia lines check 靠这三项把 parse 的拒绝讲成“哪一站、什么问题、怎么改”，规则只在 parse 里写一遍。"""
-
-    def __init__(self, msg: str, node: str = "", fix: str = "", where: str = "", nodes: tuple = ()):
-        super().__init__(msg)
-        self.node, self.fix, self.where, self.nodes = node, fix, where, tuple(nodes)  # nodes：问题涉及的多个节点 id
+    pass
 
 
 @dataclass(frozen=True)
@@ -140,250 +134,151 @@ class Definition:
 
 
 ENTRY_INPUTS = frozenset({"request"})  # Line 自己提供给第一站的东西
-KIND_NAMES = {"request": "需求", "work_product": "成果", "verdict": "审查结论", "check_report": "检查报告",
-              "installed_version": "换上的新版本", "requirement": "需求定稿", "design": "设计",
-              "review": "审查意见", "delivery": "交付汇总", "analysis": "分析", "order": "可派的 Order"}  # 东西的名字讲给人听
 
 
-def kind_name(k: str) -> str:
-    return KIND_NAMES.get(k, k)
-
-
-def _str_list(node: dict, key: str, nid: str) -> tuple:
+def _str_list(node: dict, key: str, nid: str, source: str) -> tuple:
     v = node.get(key, [])
     if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
-        raise DefinitionError(f"节点 {nid} 的 {key} 必须是非空字符串列表", node=nid, fix=f"{key} 写成 [\"a\", \"b\"] 这样的非空字符串列表")
+        raise DefinitionError(f'{source}: the node "{nid}" needs "{key}" to be a list of non-empty strings.')
     return tuple(v)
 
 
-def _near(name: str, lib: dict) -> str:
-    close = difflib.get_close_matches(name, list(lib), n=2, cutoff=0.5)
-    return f"库里相近的有 {'、'.join(close)}" if close else f"库里现有的站：{'、'.join(lib)}"
-
-
-def _parse_node(raw, i: int, lib: dict, seen) -> tuple:
-    """一个节点的全部检查：(Node 或 None, 问题列表)。同一个节点能查到的问题一次收全（每条带位置和改法）；
-    某项本身不合格、会让后面的检查变成凭空多报时，只跳过依赖它的那几项。有问题就没有 Node。"""
+def _parse_node(raw, i: int, lib: dict, seen: set, source: str) -> Node:
+    """一个节点的全部检查，遇到第一处不合格就抛 DefinitionError。"""
     if not isinstance(raw, dict):
-        return None, [DefinitionError(f"第 {i + 1} 个节点不是一个对象，必须是对象", where=f"nodes 里第 {i + 1} 项", fix="每一站写成 {\"id\": ..., \"kind\": ..., ...}")]
+        raise DefinitionError(f"{source}: the node at position {i + 1} must be an object.")
     nid = raw.get("id")
     if not isinstance(nid, str) or not nid:
-        return None, [DefinitionError(f"第 {i + 1} 个节点缺 id", where=f"nodes 里第 {i + 1} 项", fix="给它起一个不重复的名字，如 \"id\": \"work\"")]
-    where = f"节点 {nid}"
-    errs: list = []
-
-    def err(msg: str, fix: str) -> None:
-        errs.append(DefinitionError(msg, node=nid, fix=fix))
-
-    def tried(fn, *args):
-        try:
-            return fn(*args)
-        except DefinitionError as e:
-            errs.append(e)
-            return None
-
+        raise DefinitionError(f"{source}: the node at position {i + 1} is missing its id.")
+    where = f'the node "{nid}"'
     if nid in seen:
-        err(f"有两个节点用了同一个 id（重复的节点 id）：{nid}", "给其中一个改个名字")
-        return None, errs  # 重复 id 的节点只报这一条：它别的问题会被标到第一个同名节点的位置，改名后再查
+        raise DefinitionError(f'{source}: there are two nodes with the id "{nid}".')
     kind = raw.get("kind")
     if kind not in KINDS:
-        err(f"{where}的 kind 写成了 {kind!r}，只能是 {'、'.join(KINDS)}", "kind 只能写 \"agent\"（Agent 做）或 \"gate\"（闸门）")
-        kind = None
+        allowed = " or ".join(f'"{k}"' for k in KINDS)
+        raise DefinitionError(f'{source}: {where} has "kind" set to {kind!r}; it must be {allowed}.')
     op = raw.get("op", "")
-    op_ok = False
-    if kind == "gate":
-        op_ok = isinstance(op, str) and op in GATE_OPS
-        if not op_ok:
-            err(f"{where}的闸门操作 {op!r} 不支持：只支持 {', '.join(sorted(GATE_OPS))}", f"把 op 改成 {' 或 '.join(repr(k) for k in sorted(GATE_OPS))}")
+    if kind == "gate" and not (isinstance(op, str) and op in GATE_OPS):
+        raise DefinitionError(f"{source}: {where} has the gate op {op!r}, which is not supported; "
+                              f"the gate ops are: {', '.join(sorted(GATE_OPS))}.")
     role = raw.get("role")
     reviews = False
-    station_ok = True
-    station_typed = True
     sname = raw.get("station", "")
     if not isinstance(sname, str):
-        err(f"{where}的 station 必须写成站名（字符串）", "例如 \"station\": \"implement\"")
-        sname, station_ok, station_typed = "", False, False
-    elif sname and kind == "agent":
+        raise DefinitionError(f'{source}: {where} needs "station" to be the name of a station (a string).')
+    if sname and kind == "agent":
         st = lib.get(sname)
         if st is None:
-            err(f"{where}引用了不存在的 Station：{sname}（库里没有）", f"改成库里有的站名：{_near(sname, lib)}")
-            station_ok = False
-        elif st.runner != "agent":
-            err(f"{where}引用的 Station {sname} 由内核做，不能作智能体节点", "把它写到顶层 after 里；这里换成有 Agent 的站")
-            station_ok = False
-        else:
-            role = role if role is not None else st.role
-            reviews = st.reviews
-    if station_ok and kind is not None and (not isinstance(role, str) or not role):
-        err(f"{where}缺 role（没写 station，也没写 role）", "写上 \"station\": \"库里的站名\"（推荐），或写 \"role\"（闸门必须写 role）")
-    if kind is not None:
-        extra = set(raw) - _FIELDS[kind]
-        if extra:
-            err(f"{where}（{kind}）有不认识的字段：{'、'.join(sorted(extra))}", f"删掉它们；{kind} 节点只认 {'、'.join(sorted(_FIELDS[kind]))}")
-    params = (tried(_params, raw, nid, op) or ()) if op_ok else ()
+            raise DefinitionError(f'{source}: {where} uses the station "{sname}", which is not in the station library.')
+        if st.runner != "agent":
+            raise DefinitionError(f'{source}: {where} uses the station "{sname}", which the Kernel runs; '
+                                  f"it cannot be an agent node.")
+        role = role if role is not None else st.role
+        reviews = st.reviews
+    if not isinstance(role, str) or not role:
+        if kind == "agent":
+            raise DefinitionError(f'{source}: {where} has no role; write "role" or name a "station" that has one.')
+        raise DefinitionError(f'{source}: {where} has no role; every gate needs a "role".')
+    extra = set(raw) - _FIELDS[kind]
+    if extra:
+        raise DefinitionError(f'{source}: {where} ({kind}) has unknown fields: {", ".join(sorted(extra))}.')
+    params = _params(raw, nid, op, source) if op in GATE_OPS else ()
     brief = raw.get("brief", "")
     if not isinstance(brief, str):
-        err(f"{where}的 brief 必须是字符串", "brief 写成一两句话的字符串，或删掉")
-    produces = (tried(_str_list, raw, "produces", nid) or ()) if kind == "agent" else ()
-    extra_criteria = (tried(_str_list, raw, "criteria", nid) or ()) if kind == "agent" else ()
-    if extra_criteria and not sname and station_typed:
-        err(f"{where}写了 criteria，但没引用 Station：Line 只能给某一站加要求", "加上 station，或删掉 criteria")
+        raise DefinitionError(f'{source}: {where} needs "brief" to be a string.')
+    produces = _str_list(raw, "produces", nid, source) if kind == "agent" else ()
+    extra_criteria = _str_list(raw, "criteria", nid, source) if kind == "agent" else ()
+    if extra_criteria and not sname:
+        raise DefinitionError(f'{source}: {where} has "criteria" but names no station; '
+                              f"a Line can only add criteria to a station.")
     if len(set(produces)) != len(produces):
         dup = sorted({x for x in produces if produces.count(x) > 1})
-        err(f"{where}声明了重复的产物名：{'、'.join(dup)}", f"produces 里每个名字只留一个（重复的：{'、'.join(dup)}）")
+        raise DefinitionError(f'{source}: {where} lists the same artifact twice: {", ".join(dup)}.')
     seat = raw.get("seat", "")
     if kind == "agent" and "seat" in raw and seat not in SEATS:
-        err(f"{where}的 seat 写成了 {seat!r}，只能是 {'、'.join(SEATS)}", f"seat 写 \"implementer\" 或 \"reviewer\"，或删掉它")
-        seat = ""
+        allowed = " or ".join(f'"{s}"' for s in SEATS)
+        raise DefinitionError(f'{source}: {where} has "seat" set to {seat!r}; it must be {allowed}.')
     reject_to = raw.get("reject_to", "")
     max_reworks = raw.get("max_reworks", 0)
-    types_ok = True
     if not isinstance(reject_to, str):
-        err(f"{where}的 reject_to 必须写成节点 id（字符串）", "例如 \"reject_to\": \"work\"")
-        types_ok = False
+        raise DefinitionError(f'{source}: {where} needs "reject_to" to be a node id (a string).')
     if not isinstance(max_reworks, int) or isinstance(max_reworks, bool) or max_reworks < 0:
-        err(f"{where}的 max_reworks 必须是不小于 0 的整数", "写成 2 之类的数字")
-        types_ok = False
-    if types_ok:
-        if max_reworks and not reject_to:
-            err(f"{where}写了最多退几次，但没写退回到哪一站：写了 max_reworks 就必须写 reject_to", "加上 \"reject_to\": \"要退回的节点 id\"，或删掉 max_reworks")
-        if reject_to and max_reworks < 1:
-            err(f"{where}写了退回目标但没写最多退几次：写了 reject_to 就必须写 max_reworks 且不小于 1（0 次等于不许退回，reject_to 白写）",
-                f"加上 \"max_reworks\": 2（退回 {reject_to} 最多几次，至少 1），或删掉 reject_to")
-    needs = tried(_str_list, raw, "needs", nid)
-    if errs:
-        return None, errs
+        raise DefinitionError(f'{source}: {where} needs "max_reworks" to be a whole number, 0 or more.')
+    if max_reworks and not reject_to:
+        raise DefinitionError(f'{source}: {where} sets "max_reworks" without "reject_to"; '
+                              f'to send work back, name the node with "reject_to".')
+    if reject_to and max_reworks < 1:
+        raise DefinitionError(f'{source}: {where} sets "reject_to" without "max_reworks"; '
+                              f'give "max_reworks" a number of at least 1.')
+    needs = _str_list(raw, "needs", nid, source)
     return Node(nid, kind, role, needs, produces, brief, op,
-                reject_to, max_reworks, sname, reviews, params, extra_criteria, seat), []
+                reject_to, max_reworks, sname, reviews, params, extra_criteria, seat)
 
 
-def _top_key_errors(obj: dict) -> list:
+def _check_top_keys(obj: dict, source: str) -> None:
     """顶层不认识的键：运行时也拒绝（写错的 afterr 之类不能悄悄不生效）。"""
-    errs = []
     for k in obj:
         if k not in TOP_KEYS:
-            close = difflib.get_close_matches(str(k), TOP_KEYS, n=1, cutoff=0.5)
-            hint = f"是不是写错了？应该是 {close[0]}，改成它" if close else "删掉它"
-            errs.append(DefinitionError(f"顶层有不认识的键：{k}（运行时会拒绝它）", where=f"顶层的“{k}”",
-                                        fix=f"{hint}（认的键：{'、'.join(TOP_KEYS)}）"))
-    return errs
+            raise DefinitionError(f'{source}: unknown top-level key "{k}"; '
+                                  f"the top-level keys are: {', '.join(TOP_KEYS)}.")
 
 
-def collect(obj, library: dict | None = None, executable: bool = False):
-    """(问题列表, Definition 或 None)：校验的规则只在这里写一遍，把能查到的问题一次收全（每条是带位置和改法的 DefinitionError）。
-    每个节点、每项顶层设置各把自己的问题收全；某个节点本身不合格时，依赖它的检查先跳过（改好再查），不凭空多报。
-    executable：再查运行时的限制（check_executable）。parse 取第一条抛出，sia lines check 把它们改写成大白话。"""
+def parse(obj, library: dict | None = None, source: str = "definition.json") -> Definition:
+    """library：{站名: Station}；不给就用 sia/stations/ 里的库。检查到第一处不合格就抛 DefinitionError。"""
     lib = stationlib.default_library() if library is None else library
-    errs: list = []
     if not isinstance(obj, dict) or not isinstance(obj.get("nodes"), list) or not obj["nodes"]:
-        if isinstance(obj, dict):  # 顶层键和 nodes 无关，先报（写错的 afterr 不用等 nodes 改好才看到）
-            errs.extend(_top_key_errors(obj))
-        errs.append(DefinitionError("定义必须是带非空 nodes 列表的对象", where="最外层", fix="照 sia lines new 生成的文件改"))
-        return errs, None
-
-    def attempt(fn, *args):
-        try:
-            return fn(*args)
-        except DefinitionError as e:
-            errs.append(e)
-            return None
-
-    errs.extend(_top_key_errors(obj))
+        raise DefinitionError(f'{source}: a definition must be an object with a non-empty "nodes" list.')
+    _check_top_keys(obj, source)
     name = obj.get("name", "")
     if not isinstance(name, str):
-        errs.append(DefinitionError("name 必须是字符串", where="name", fix="写成 \"name\": \"my-line\""))
+        raise DefinitionError(f'{source}: "name" must be a string.')
     purpose = obj.get("purpose", "")
     if not isinstance(purpose, str):
-        errs.append(DefinitionError("purpose 必须是字符串", where="purpose", fix="写成一句话的字符串，或删掉 purpose"))
+        raise DefinitionError(f'{source}: "purpose" must be a string.')
     nodes: dict[str, Node] = {}
-    seen: dict = {}  # 出现过的 id（不论节点合不合格）
-    bad: set = set()  # 自己有问题的节点 id
+    seen: set = set()
     for i, raw in enumerate(obj["nodes"]):
-        n, node_errs = _parse_node(raw, i, lib, seen)
-        errs.extend(node_errs)
-        rid = raw.get("id") if isinstance(raw, dict) else None
-        if n is not None:
-            nodes[n.id] = n
-        if isinstance(rid, str) and rid and rid not in seen:
-            seen[rid] = None
-            if n is None:
-                bad.add(rid)
-    tainted: set = set()  # 依赖了不存在或不合格节点的节点：它们的上下游检查先跳过
+        n = _parse_node(raw, i, lib, seen, source)
+        nodes[n.id] = n
+        seen.add(n.id)
     for n in nodes.values():
         for d in n.needs:
             if d not in nodes:
-                tainted.add(n.id)
-                if d not in bad:
-                    errs.append(DefinitionError(f"节点 {n.id} 依赖的“{d}”不存在", node=n.id,
-                                                fix=f"needs 里只能写本定义里有的节点 id（现有：{'、'.join(seen)}）"))
-    grew = True
-    while grew:  # 间接依赖了不合格节点的也算：它们依赖上游结构的检查先跳过
-        grew = False
-        for n in nodes.values():
-            if n.id not in tainted and any(d in tainted for d in n.needs):
-                tainted.add(n.id)
-                grew = True
-    view = {k: replace(n, needs=tuple(d for d in n.needs if d in nodes)) for k, n in nodes.items()}
-    ordered, left = order_by_needs(list(view.values()), lambda n: n.id, lambda n: n.needs)
+                raise DefinitionError(f'{source}: the node "{n.id}" needs "{d}", which is not a node.')
+    ordered, left = order_by_needs(list(nodes.values()), lambda n: n.id, lambda n: n.needs)
     if left:
-        errs.append(DefinitionError(f"依赖绕成了圈（有环），涉及：{'、'.join(sorted(n.id for n in left))}", where="needs", fix="去掉其中一条 needs，让它们有先后"))
-    for n in view.values():
-        if n.id not in tainted:
-            if n.reject_to not in bad:  # 指向不合格节点的引用：它自己的问题已经报过，改好再查
-                attempt(_check_reject_target, view, n, list(seen))
-            if not any(ref.split('.')[0] in bad for _, refs in n.params for ref in refs):
-                attempt(_check_params, view, n)
-        else:  # 依赖了坏节点：只查与上游结构无关的引用（id 是否存在、是否指向自己），其余等上游改好再查
-            if n.reject_to and n.reject_to not in bad:
-                attempt(_check_reject_exists, view, n, list(seen))
-            attempt(_check_param_sources_exist, view, n, bad, list(seen))
-        if executable:
-            attempt(_check_executable_node, n)
-    after_raw = obj.get("after", [])
-    after = attempt(_after, after_raw, lib, errs)
-    if not left:
-        for n in view.values():
-            if n.station and n.id not in tainted:
-                attempt(_check_station, view, n, lib)
-                attempt(_check_review_target, view, n, lib)
-        if after is not None and not bad and not tainted:
-            items = [(n.id, n.needs, n.station, n.kind) for n in ordered]
-            for i, (s, provided, missing) in enumerate(after_flow(items, after, lib), 1):
-                if missing:
-                    errs.append(_io_error(f"after 里的“{s}”（内核第 {i} 站）", lib[s], provided, missing, lib, kernel=True, first=i == 1))
-    wrapup = None
-    raw_wrap = obj.get("wrapup")
-    wnode = raw_wrap.get("node") if isinstance(raw_wrap, dict) else None
-    if not (isinstance(wnode, str) and wnode in bad):
-        wrapup = attempt(_wrapup, raw_wrap, view)
-    deliverable = ""
-    dnode = obj.get("deliverable", "")
-    if not (isinstance(dnode, str) and dnode in bad):
-        deliverable = attempt(_deliverable_node, dnode, view) or ""
-    if errs:
-        return errs, None
-    return [], Definition(name, tuple(ordered), after, wrapup, purpose, deliverable)
-
-
-def parse(obj, library: dict | None = None) -> Definition:
-    """library：{站名: Station}；不给就用 sia/stations/ 里的库。有问题抛第一条 DefinitionError；要全部问题用 collect。"""
-    errs, defn = collect(obj, library)
-    if errs:
-        raise errs[0]
-    return defn
+        raise DefinitionError(f"{source}: the needs of these nodes form a cycle: "
+                              f"{', '.join(sorted(n.id for n in left))}.")
+    for n in nodes.values():
+        _check_reject_target(nodes, n, source)
+        _check_params(nodes, n, source)
+    after = _after(obj.get("after", []), lib, source)
+    for n in nodes.values():
+        if n.station:
+            _check_station(nodes, n, lib, source)
+            _check_review_target(nodes, n, lib, source)
+    if after:
+        items = [(n.id, n.needs, n.station, n.kind) for n in ordered]
+        for i, (s, provided, missing) in enumerate(after_flow(items, after, lib), 1):
+            if missing:
+                raise _io_error(source, s, lib[s], provided, missing, kernel=True)
+    wrapup = _wrapup(obj.get("wrapup"), nodes, source)
+    deliverable = _deliverable_node(obj.get("deliverable", ""), nodes, source)
+    return Definition(name, tuple(ordered), after, wrapup, purpose, deliverable)
 
 
 
-def _deliverable_node(raw, nodes: dict) -> str:
+def _deliverable_node(raw, nodes: dict, source: str) -> str:
     if raw == "":
         return ""
     n = nodes.get(raw) if isinstance(raw, str) else None
     if n is None or n.kind != "agent" or not n.produces:
-        raise DefinitionError(f"deliverable {raw!r} 必须是一个声明了产物的智能体节点的 id", where="deliverable",
-                              fix="deliverable 写成某个声明了 produces 的智能体节点的 id，或删掉它")
+        raise DefinitionError(f'{source}: "deliverable" is {raw!r}; it must be the id of an agent node '
+                              f'that lists what it hands on in "produces".')
     if any(raw in m.needs for m in nodes.values()):
-        raise DefinitionError(f"deliverable 的节点 {raw} 必须是尾节点（没有别的节点依赖它）", where="deliverable",
-                              fix="改成没有别的节点依赖的尾节点，或删掉 deliverable")
+        dep = next(m.id for m in nodes.values() if raw in m.needs)
+        raise DefinitionError(f'{source}: the node "{raw}" named by "deliverable" must be a last node, '
+                              f'but the node "{dep}" needs it.')
     return raw
 
 
@@ -401,97 +296,76 @@ def order_by_needs(items: list, id_of, needs_of):
     return ordered, []
 
 
-def _params(raw: dict, nid: str, op: str) -> tuple:
-    where = f"节点 {nid}"
+def _params(raw: dict, nid: str, op: str, source: str) -> tuple:
+    where = f'the node "{nid}"'
     given = raw.get("params", {})
     if not isinstance(given, dict):
-        raise DefinitionError(f"{where}的 params 必须是对象", node=nid, fix="写成 {\"参数名\": \"节点.产物\"}")
+        raise DefinitionError(f'{source}: {where} needs "params" to be an object.')
     need = GATE_OPS[op]
     if set(given) != set(need):
-        raise DefinitionError(f"{where}的闸门操作 {op} 的参数必须正好是 {', '.join(need) or '（无）'}，"
-                              f"现在写了 {', '.join(sorted(given)) or '（无）'}", node=nid, fix=f"params 只写 {', '.join(need) or '（无）'}")
+        raise DefinitionError(f'{source}: {where} has the gate op "{op}", whose params must be exactly '
+                              f'{", ".join(need) or "(none)"}; the node has '
+                              f'{", ".join(sorted(given)) or "(none)"}.')
     out = []
     for k in need:
         v = given[k]
         refs = [v] if isinstance(v, str) else v
         if not isinstance(refs, list) or not refs or not all(isinstance(x, str) and x.count(".") == 1 for x in refs):
-            raise DefinitionError(f"{where}的参数 {k} 必须是 \"节点.产物\" 或它们的列表", node=nid, fix=f"{k} 写成 \"节点id.产物名\"，如 \"work.work_product\"")
+            raise DefinitionError(f'{source}: {where}: the param "{k}" must be "<node>.<artifact>" '
+                                  f"or a list of those.")
         out.append((k, tuple(refs)))
     return tuple(out)
 
 
-def _check_params(nodes: dict, n: Node) -> None:
+def _check_params(nodes: dict, n: Node, source: str) -> None:
     for k, refs in n.params:
         for ref in refs:
             src, art = ref.split(".")
             if src not in _ancestors(nodes, n.id):
-                raise DefinitionError(f"节点 {n.id} 的参数 {k} 来自 {src}，但它不在闸门的上游", node=n.id, fix=f"{k} 只能取闸门上游节点的产物；或给闸门补上 needs")
+                raise DefinitionError(f'{source}: the param "{k}" of the node "{n.id}" names "{src}", '
+                                      f"which is not a node before it.")
             if art not in nodes[src].produces:
-                raise DefinitionError(f"节点 {n.id} 的参数 {k} 要 {src} 的产物 {art}，但 {src} 没声明它", node=n.id, fix=f"在 {src} 的 produces 里加上 {art}，或改成它声明过的产物")
+                raise DefinitionError(f'{source}: the param "{k}" of the node "{n.id}" names the artifact '
+                                      f'"{art}" of "{src}", but "{src}" does not list it in "produces".')
 
 
-def _check_reject_exists(nodes: dict, n: Node, known: list) -> None:
-    """tainted 节点用：只查退回目标存在、不是自己，不查它在不在上游。"""
-    if n.reject_to not in nodes:
-        raise DefinitionError(f"节点 {n.id} 的退回目标“{n.reject_to}”不存在", node=n.id, fix=f"reject_to 只能写本定义里的节点 id（现有：{'、'.join(known)}）")
-    if n.reject_to == n.id:
-        raise DefinitionError(f"节点 {n.id} 的退回目标是它自己，不能退回到自己", node=n.id, fix="改成它上游的某一站；它是第一站就删掉 reject_to 和 max_reworks")
-
-
-def _check_param_sources_exist(nodes: dict, n: Node, bad: set, known: list) -> None:
-    """tainted 节点用：只查参数引用的来源节点 id 存在（指向不合格节点的不报），不查它在不在闸门上游。"""
-    for k, refs in n.params:
-        for ref in refs:
-            src = ref.split(".")[0]
-            if src not in nodes and src not in bad:
-                raise DefinitionError(f"节点 {n.id} 的参数 {k} 来自 {src}，但本定义里没有这个节点", node=n.id,
-                                      fix=f"{k} 只能取本定义里节点的产物（现有：{'、'.join(known)}）")
-
-
-def _wrapup(raw, nodes: dict):
+def _wrapup(raw, nodes: dict, source: str):
     if raw is None:
         return None
     if not isinstance(raw, dict) or set(raw) - {"node", "role", "requests", "skills"}:
-        raise DefinitionError("wrapup 必须是只带 node、role、requests、skills 的对象", where="wrapup",
-                              fix="wrapup 写成对象，只留 node、role、requests、skills 这几个键，其余删掉")
+        raise DefinitionError(f'{source}: "wrapup" must be an object with only the keys '
+                              f'node, role, requests and skills.')
     nid = raw.get("node")
     if not isinstance(nid, str) or nid not in nodes or nodes[nid].kind != "agent":
-        raise DefinitionError(f"wrapup 的 node {nid!r} 必须是一个智能体节点", where="wrapup",
-                              fix=f"把 wrapup 的 node 改成某个智能体节点的 id（一个字符串，现有：{'、'.join(k for k, v in nodes.items() if v.kind == 'agent')}）")
+        raise DefinitionError(f'{source}: "wrapup" names the node {nid!r}; it must be an agent node.')
     role = raw.get("role", nodes[nid].role)
     if not isinstance(role, str) or not role:
-        raise DefinitionError("wrapup 的 role 必须是非空字符串", where="wrapup", fix="role 写成非空的角色名，或删掉它沿用该节点的角色")
+        raise DefinitionError(f'{source}: "wrapup" needs "role" to be a non-empty string.')
     reqs = raw.get("requests", list(WRAPUP_REQUESTS))
     if not isinstance(reqs, list) or not all(isinstance(x, str) for x in reqs) or set(reqs) - set(WRAPUP_REQUESTS):
-        raise DefinitionError(f"wrapup 的 requests 只能取 {', '.join(WRAPUP_REQUESTS)}", where="wrapup",
-                              fix=f"requests 写成列表，里面只放 {'、'.join(WRAPUP_REQUESTS)}")
+        raise DefinitionError(f'{source}: "wrapup" requests must come from: {", ".join(WRAPUP_REQUESTS)}.')
     skills = raw.get("skills")
     if skills is not None and (not isinstance(skills, list) or not all(isinstance(k, str) and k for k in skills)):
-        raise DefinitionError("wrapup 的 skills 必须是技能名列表", where="wrapup", fix="skills 写成技能名的列表")
+        raise DefinitionError(f'{source}: "wrapup" needs "skills" to be a list of skill names.')
     if skills:
-        known = rolelib.skill_roles(rolelib.load(str(Path(__file__).parent / "definitions" / "default.roles.json")))
+        known = rolelib.skill_roles(rolelib.load(str(Path(__file__).parent / "definitions" / "default.roles.json")),
+                                    source="default.roles.json")
         bad = [k for k in skills if k not in known]
         if bad:
-            raise DefinitionError(f"wrapup 的 skills 里有不存在的技能：{', '.join(bad)}（可选：{', '.join(sorted(known))}）", where="wrapup",
-                              fix=f"skills 里只留可选的技能：{'、'.join(sorted(known))}")
+            raise DefinitionError(f'{source}: "wrapup" names skills that do not exist: {", ".join(bad)}; '
+                                  f'the skills are: {", ".join(sorted(known))}.')
     return Wrapup(nid, role, tuple(reqs), None if skills is None else tuple(skills))
 
 
-def _after(raw, lib: dict, errs: list | None = None):
-    """给了 errs 就把每个坏条目都收进去（返回 None）；不给就抛第一条。"""
+def _after(raw, lib: dict, source: str):
     if not isinstance(raw, list) or not all(isinstance(x, str) and x for x in raw):
-        raise DefinitionError("after 必须是 Station 名的字符串列表", where="after", fix="写成 [\"check\", \"install\"] 这样")
-    bad = []
+        raise DefinitionError(f'{source}: "after" must be a list of station names.')
     for s in raw:
         if s not in lib:
-            bad.append(DefinitionError(f"after 引用了不存在的 Station：{s}（库里没有）", where=f"after 里的“{s}”", fix=f"改成库里有的站名：{_near(s, lib)}"))
-        elif lib[s].runner != "kernel":
-            bad.append(DefinitionError(f"after 里的 Station {s} 不是内核做的站：after 里的 Station 必须由内核做（runner 为 kernel）", where=f"after 里的“{s}”", fix="after 里只放内核做的站；有 Agent 的站写进 nodes"))
-    if bad:
-        if errs is None:
-            raise bad[0]
-        errs.extend(bad)
-        return None
+            raise DefinitionError(f'{source}: "after" names the station "{s}", which is not in the station library.')
+        if lib[s].runner != "kernel":
+            raise DefinitionError(f'{source}: "after" names the station "{s}", which is not run by the Kernel; '
+                                  f'"after" takes only stations with "runner": "kernel".')
     return tuple(raw)
 
 
@@ -538,78 +412,35 @@ def after_flow(items, after, lib: dict) -> list:
     return out
 
 
-def _makers(lib: dict, need: str, exclude: str, runner: str) -> list:
-    return [s.name for s in lib.values() if need in s.outputs and s.name != exclude and s.runner == runner]
+def _io_error(source: str, label: str, st, provided: set, missing: list, kernel: bool = False) -> DefinitionError:
+    names = ", ".join(f'"{m}"' for m in missing)
+    got = ", ".join(sorted(provided)) or "none"
+    if kernel:
+        return DefinitionError(f'{source}: "after" names the station "{st.name}", which needs {names} '
+                               f'as input, but the station before it does not hand that on '
+                               f'(what it hands on: {got}).')
+    return DefinitionError(f'{source}: {label} uses the station "{st.name}", which needs {names} as input, '
+                           f'but no station before it hands that on (what they hand on: {got}).')
 
 
-def _makers_each(lib: dict, missing: list, exclude: str, runner: str) -> str:
-    """每个缺的东西分别说谁交出它：只缺一样时是“，库里交出它的有 X”；缺多样时逐样列，没有的明说没有。"""
-    per = [(m, _makers(lib, m, exclude, runner)) for m in missing]
-    who = "内核站" if runner == "kernel" else "Agent 站"
-    if len(missing) == 1:
-        return f"，库里交出它的有 {'、'.join(per[0][1])}" if per[0][1] else ""
-    return "（" + "；".join(f"“{kind_name(m)}”" + (f"库里交出它的有 {'、'.join(ns)}" if ns else f"没有{who}交出它") for m, ns in per) + "）"
-
-
-def _io_error(label: str, st, provided: set, missing: list, lib: dict, kernel: bool = False, first: bool = False,
-              nid: str = "") -> DefinitionError:
-    """进出对不上：按出问题的位置分别给改法（Agent 站排在最前 / 排在后面 / after 里第一个内核站 / after 里后面的内核站）。
-    缺的每样东西分别找交出它的站，不拿第一样顶替全部。"""
-    names = "、".join(f"“{kind_name(m)}”" for m in missing)
-    got = "、".join(kind_name(p) for p in sorted(provided)) or "（无）"
-    maker = _makers_each(lib, missing, st.name, "kernel" if kernel else "agent")
-    if kernel and first:
-        agents = _makers_each(lib, missing, st.name, "agent")
-        kernel_has = [m for m in missing if _makers(lib, m, st.name, "kernel")]
-        fix = (f"after 里的第一站拿到的是最后一个 Agent 站交出的东西（{got}）："
-               + (f"让最后的 Agent 站交出{names}{agents}，或" if any(_makers(lib, m, st.name, "agent") for m in missing)
-                  else f"库里没有 Agent 站交出{names}，")
-               + (f"把它挪到交出{names}的内核站之后{maker}" if len(kernel_has) == len(missing)
-                  else f"把它挪到交出它们的内核站之后{maker}；没有内核站交出的，就只能删掉 after 里的 {st.name}"))
-    elif kernel:
-        def nm(ms):
-            return "、".join(f"“{kind_name(m)}”" for m in ms)
-        none = [m for m in missing if not _makers(lib, m, st.name, "kernel")]
-        some = [m for m in missing if m not in none]
-        parts = []
-        if some:
-            parts.append(f"在它前面放一个交出{nm(some)}的内核站{_makers_each(lib, some, st.name, 'kernel')}（如 after 里先放 check）")
-        if none:
-            parts.append(f"没有内核站交出{nm(none)}：调整 after 的顺序（让能交出它的站排在前面），或删掉 after 里的 {st.name}")
-        else:
-            parts.append("或调整顺序")
-        fix = "，".join(parts) if not none else "；".join(parts)
-    elif first:
-        entry = [s.name for s in lib.values() if s.runner == "agent" and set(s.inputs) <= ENTRY_INPUTS]
-        fix = (f"它排在最前，只能拿到“需求”：换成只要“需求”的站（{'、'.join(entry)}），"
-               f"或先加一个交出{names}的站{maker}，并写进它的 needs")
-    else:
-        fix = f"在它前面（needs）放一个交出{names}的站{maker}，或调整顺序"
-    who = f"after 里的 Station {st.name}" if kernel else f"{label}（Station {st.name}）"
-    lack = "前一站没有交出它" if kernel else "上游没有哪一站交出它"
-    msg = f"{who}需要{names}，但{lack}（现在拿到的只有：{got}）：进出对不上"
-    return DefinitionError(msg, node=nid, where="" if nid else label, fix=fix)
-
-
-def _check_station(nodes: dict, n: Node, lib: dict) -> None:
+def _check_station(nodes: dict, n: Node, lib: dict, source: str) -> None:
     st = lib[n.station]
     prev = _upstream_stations(nodes, n.id)
     if prev is not None:
         provided = set().union(*(lib[nodes[p].station].outputs for p in prev)) if prev else set(ENTRY_INPUTS)
         missing = missing_inputs(st, provided)
         if missing:
-            raise _io_error(f"节点 {n.id}", st, provided, missing, lib, first=not prev, nid=n.id)
+            raise _io_error(source, f'the node "{n.id}"', st, provided, missing)
 
 
-def _check_review_target(nodes: dict, n: Node, lib: dict) -> None:
-    """和进出检查分开查，一个节点两种问题都能一次报出来。"""
+def _check_review_target(nodes: dict, n: Node, lib: dict, source: str) -> None:
     st = lib[n.station]
     prev = _upstream_stations(nodes, n.id)
     if st.reviews:
         reviewed = [nodes[p].station for p in (prev or [])] + ([nodes[n.reject_to].station] if n.reject_to in nodes else [])
         if st.name in reviewed:
-            raise DefinitionError(f"节点 {n.id} 是审查类的 Station {st.name}，不能审同一个 Station 做出来的东西", node=n.id,
-                                  fix="审的和做的要不同的站，换一个站来审或来做")
+            raise DefinitionError(f'{source}: the node "{n.id}" uses the review station "{st.name}", '
+                                  f"which cannot review what the same station made.")
 
 
 def _ancestors(nodes: dict, nid: str) -> set:
@@ -623,43 +454,33 @@ def _ancestors(nodes: dict, nid: str) -> set:
     return seen
 
 
-def _check_reject_target(nodes: dict, n: Node, known: list) -> None:
+def _check_reject_target(nodes: dict, n: Node, source: str) -> None:
     # 改写自 LoopForge internal/domain/workflow_reject.go：只能退回到严格上游，退回才不会成环。
     if not n.reject_to:
         return
     if n.reject_to not in nodes:
-        raise DefinitionError(f"节点 {n.id} 的退回目标“{n.reject_to}”不存在", node=n.id, fix=f"reject_to 只能写本定义里的节点 id（现有：{'、'.join(known)}）")
+        raise DefinitionError(f'{source}: the node "{n.id}" sends an issue back to "{n.reject_to}", '
+                              f"which is no node before it.")
     if n.reject_to == n.id:
-        ups = sorted(_ancestors(nodes, n.id))
-        fix = (f"改成它上游的某一站（{'、'.join(ups)}）" if ups
-               else "它是第一站，没有上游可退：删掉 reject_to 和 max_reworks（要退回就先给它加 needs）")
-        raise DefinitionError(f"节点 {n.id} 的退回目标是它自己，不能退回到自己", node=n.id, fix=fix)
+        raise DefinitionError(f'{source}: the node "{n.id}" sends an issue back to itself; '
+                              f"it must name a node before it.")
     if n.reject_to not in _ancestors(nodes, n.id):
-        raise DefinitionError(f"节点 {n.id} 的退回目标“{n.reject_to}”不在它的上游：只能退回到上游节点", node=n.id,
-                              fix="只能退回到沿 needs 往前能走到的站，要么改 reject_to，要么给本站补上 needs")
+        raise DefinitionError(f'{source}: the node "{n.id}" sends an issue back to "{n.reject_to}", '
+                              f"which is no node before it.")
 
 
-def _check_executable_node(n: Node) -> None:
+def _check_executable_node(n: Node, source: str) -> None:
     if (n.reject_to or n.max_reworks) and not n.reviews:
-        raise DefinitionError(f"节点 {n.id} 写了 reject_to / max_reworks，但不是审查站（审查类 Station 的节点），运行时不会按它退回",
-                              node=n.id, fix="只在审查类的站（如 review）上写 reject_to / max_reworks，其余节点删掉")
+        raise DefinitionError(f'{source}: the node "{n.id}" has "reject_to" or "max_reworks", '
+                              f"but it does not use a review station; only a review node can send work back.")
 
 
-def check_executable(defn: Definition) -> None:
+def check_executable(defn: Definition, source: str = "definition.json") -> None:
     """运行时（sia/workflow.py）不会执行的字段：遇到就明确报错，不静默忽略。
     reject_to / max_reworks 只对审查类 Station 的节点有执行；写在别的节点上不会生效，拒绝。
-    所有这样的节点一次列全。角色文件的同类检查见 check_roles_wired。"""
-    errs = []
+    角色文件的同类检查见 check_roles_wired。"""
     for n in defn.nodes:
-        try:
-            _check_executable_node(n)
-        except DefinitionError as e:
-            errs.append(e)
-    if len(errs) == 1:
-        raise errs[0]
-    if errs:
-        raise DefinitionError("；".join(str(e) for e in errs), node=errs[0].node, fix="；".join(dict.fromkeys(e.fix for e in errs)),
-                              nodes=tuple(e.node for e in errs))
+        _check_executable_node(n, source)
 
 
 def _roles_file(path: str) -> Path:
@@ -677,21 +498,29 @@ def check_roles_wired(defn: Definition, path: str) -> None:
     try:
         roles = rolelib.load(str(f))
     except rolelib.RoleError as e:
-        raise DefinitionError(f"节点 {', '.join(n.id for n in bare)} 没写 brief，要按 {f.name} 取角色提示词，但它不合格：{e}", where=f"角色文件 {f.name}", fix="照角色文件的格式改，或给节点写 brief",
-                              nodes=tuple(n.id for n in bare)) from e
+        detail = str(e)
+        prefix = f"{f.name}: "
+        if detail.startswith(prefix):
+            detail = detail[len(prefix):]
+        ids = ", ".join(f'"{n.id}"' for n in bare)
+        raise DefinitionError(f"{f.name}: the nodes without a brief ({ids}) need a prompt from this file, "
+                              f"but it is not usable: {detail}") from e
     missing = rolelib.missing_roles(Definition(defn.name, tuple(bare)), roles)
     if missing:
-        raise DefinitionError(f"{f.name} 里没有角色：{', '.join(missing)}（节点没写 brief，要按角色文件取角色提示词）", where=f"角色文件 {f.name}", fix="在文件里加上这些角色，或给节点写 brief",
-                              nodes=tuple(n.id for n in bare if n.role in missing))
+        names = ", ".join(f'"{m}"' for m in missing)
+        ids = ", ".join(f'"{n.id}"' for n in bare if n.role in missing)
+        raise DefinitionError(f"{f.name}: no role named {names}; the nodes that have no brief need it: {ids}.")
 
 
 def load(path: str, library: dict | None = None) -> Definition:
     """library：站库；不给就用 sia/stations/ 里的（按现场里的 Line 包走时给包里的站叠上去的那份）。"""
+    p = Path(path)
     try:
         with open(path, encoding="utf-8") as f:
-            defn = parse(json.load(f), library)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
-        raise DefinitionError(f"读不了定义文件 {path}：{e}", where="定义文件", fix="检查路径和 JSON 格式") from e
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise DefinitionError(f"{p.name}: cannot read this definition file: {e}") from e
+    defn = parse(data, library, source=p.name)
     try:
         roles = tuple((r.name, r.prompt) for r in rolelib.load(str(_roles_file(path))).values())
     except rolelib.RoleError:
