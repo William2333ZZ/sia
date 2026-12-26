@@ -1057,6 +1057,7 @@ class PublicByThePersonsWord(PublicCase):
         self.register()
         self.make_public()
         self.say("yes")
+        self.remote()
         f, k = self.home.kernel / "config.json", Kernel(self.home.path)
         k.config.keep_last_good(f.read_text())
         k.config.follow_last_good = True  # as the dispatcher and the processes it starts
@@ -1092,12 +1093,18 @@ class PublicByThePersonsWord(PublicCase):
                 ask()
             self.assertIn(why, str(said.exception))
             self.assertFalse(said.exception.public)
+        self.assertFalse(self.goes_on(k))
+
+    def goes_on(self, k) -> bool:
+        """Whether SIA has a Run for front, which stopped because of this, try its delivery again by itself."""
+        return project_tree.reachable(k, {"project": {"name": "front", "repo": "someone/sia-front", "branch": "main", "check": ["true"]}})
 
     def test_while_the_list_of_projects_is_wrong_nobody_can_tell(self):
         self.home.setup({}, parallel=2)
         self.register()
         self.make_public()
         self.say("yes")
+        self.remote()
         f, k = self.home.kernel / "config.json", Kernel(self.home.path)
         good, other = json.loads(f.read_text()), {"other": {"repo": "nonsense"}}
         front = good["projects"]["front"]
@@ -1115,7 +1122,7 @@ class PublicByThePersonsWord(PublicCase):
                     self.nobody_can_tell(k, wrong)
                     self.make_public(False)
                     desks._private.clear()
-                    self.assertEqual(self.writable(k), (True, True), "a private repo needs no word")
+                    self.assertEqual((*self.writable(k), self.goes_on(k)), (True, True, True), "a private repo needs no word")
                     self.make_public()
                     desks._private.clear()
                     if isinstance(entries, dict) and "front" in entries:  # a no is one all the same
@@ -1124,6 +1131,7 @@ class PublicByThePersonsWord(PublicCase):
                         with self.assertRaises(desks.NotPrivate) as no:
                             desks.Desk(k, name="front", repo="someone/sia-front").check_writable()
                         self.assertTrue(no.exception.public)
+                        self.assertTrue(self.goes_on(k), "the delivery then says that it needs the person's word")
 
     def deliver(self, meanwhile) -> dict:
         """One Order for front, whose repo everyone may read; meanwhile(): while its Run is at work. The Run's record."""
@@ -1151,22 +1159,32 @@ class PublicByThePersonsWord(PublicCase):
         self.assertNotIn("sia/", git(self.remote(), "for-each-ref"))
 
     def waits_for_the_file(self, change, why: str) -> None:
-        """While a Run is at work change() is made to the text of the config. The Run waits, saying why, and goes on by itself once
-        the text is as it was."""
-        f = self.home.kernel / "config.json"
+        """While a Run is at work change() is made to the text of the config. The Run waits, however long that lasts and with none
+        of its tries used up, and goes on by itself once the text is as it was."""
+        f, good = self.home.kernel / "config.json", []
 
         def meanwhile() -> None:
-            text = f.read_text()
-            f.write_text(change(text))
-            self.home.wait_for(lambda: self.home.attempts()[0]["status"] == "stopped")
-            (a,) = self.home.attempts()
-            self.assertEqual(a["stop_kind"], "github", a["reason"])
-            self.assertIn("Cannot tell whether everyone may still read", a["reason"])
-            self.assertIn(why, a["reason"])
-            self.assertEqual(self.project_gh()._load()["prs"], {})
-            f.write_text(text)
+            good.append(f.read_text())
+            f.write_text(change(good[0]))
         a = self.deliver(meanwhile)
+        self.assertEqual(a["status"], "stopped", a["reason"])
+        self.assertIn("Cannot tell whether everyone may still read", a["reason"])
+        self.assertIn(why, a["reason"])
+        self.home.sia("serve", "--until-idle", timeout=300)
+        self.assertEqual((self.home.events("self_resumed"), self.project_gh()._load()["prs"]), ([], {}))
+        for right in (False, True):  # while it is wrong, and before SIA has looked again
+            if right:
+                f.write_text(good[0])
+            said = self.home.sia("status", "--all").stdout
+            self.assertIn("Run 1 carries on by itself while SIA runs (the Kernel config was wrong or could not be read", said)
+            self.assertNotIn("GitHub cannot be reached", said)
+            for text in (said, self.home.sia("status", "1").stdout):
+                self.assertIn("- Result: stopped, and goes on by itself while SIA runs\n", text)
+                self.assertNotIn("waiting for you", text)
+        self.serve()
+        (a,) = self.home.attempts()
         self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(len(self.home.events("self_resumed")), 1)
 
     def test_a_file_that_somebody_saves_just_then_is_no_no(self):
         self.waits_for_the_file(lambda text: text[:-9], "because the Kernel config file cannot be read now")

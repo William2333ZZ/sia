@@ -92,6 +92,12 @@ class Paused:
         return cls("stopped", reason, "github")
 
     @classmethod
+    def for_word(cls, reason: str) -> Paused:
+        """Nobody can tell from the Kernel config whether everyone may read what the delivery writes: carried on once one can
+        (ADR-0025)."""
+        return cls("stopped", reason, "word")
+
+    @classmethod
     def for_model(cls, reason: str) -> Paused:
         """An agent program's model service was not there: carried on by itself, a limited number of times (ADR-0033)."""
         return cls("stopped", reason, "model")

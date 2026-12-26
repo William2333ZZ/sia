@@ -268,9 +268,10 @@ Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself
 
-While `sia serve` runs, a Run stopped by a crash, by the service manager, by GitHub not answering, or by an agent
-program's model service not being there resumes by itself, at most `self_resume.max_per_run` (3) times, with growing
-waits.
+While `sia serve` runs, a Run stopped by a crash, by the service manager, by GitHub not answering, by a Kernel config
+that does not show whether everyone may read a project (ADR-0025), or by an agent program's model service not being there
+resumes by itself, at most `self_resume.max_per_run` (3) times, with growing waits. For GitHub and for that config the
+Kernel looks first, and uses no try while the answer is missing.
 The model service was not there (`agents.Unavailable`) when a call failed and upstream answered the program's last
 request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last try to
 reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use, a 4xx)

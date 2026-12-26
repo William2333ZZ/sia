@@ -655,7 +655,7 @@ def one(k, which: str) -> tuple[int, str]:
 
 
 def _run_text(home: _Home, a: dict) -> str:
-    said = {**a, "reason": resuming.reason_text(a)}
+    said = {**resuming.shown(home.k, [a])[0], "reason": resuming.reason_text(a)}
     if not runs.in_work(a):
         return attempt_text(said)
     began, stands, d = home.log.began.get(a["id"]), _stands_at(a, home.log.station.get(a["id"], "")), doing.now(a, agents.STEPS)

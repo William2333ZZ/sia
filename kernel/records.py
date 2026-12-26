@@ -315,11 +315,12 @@ def attempt_text(a: dict, stands: str = "", going: float = 0.0) -> str:
     """stands, going: at which station a Run at work is, and how many seconds ago it started or went on (0: not known). Its
     own record counts its time only when it stops."""
     from kernel import runs
+    result = "stopped, and goes on by itself while SIA runs" if a.get("goes_on") else STATUS_PLAIN[a["status"]]  # resuming.shown
     lines = [run_heading(a),
              f"- Improvement asked for: {a['request']}",
              *([f"- Belongs to an external project: {a['project']['name']}" + (f" ({a['project']['repo']})" if a['project'].get('repo') else "")]
                if a.get("project") else []),
-             f"- Result: {STATUS_PLAIN[a['status']]}" + (f", {stands}" if stands else "")]
+             f"- Result: {result}" + (f", {stands}" if stands else "")]
     if runs.is_running(a) and a.get("phase") and not stands:
         lines.append(f"- Reached: {phase_plain(a)}")
     if a.get("reason"):

@@ -419,15 +419,17 @@ def _objects_of(*repos: Path, ends: str = ""):
 
 
 def reachable(k, a: dict) -> bool:
-    """Can this project Run's repo be reached now: git can list the refs and GitHub's API answers (neither fetches
-    anything).
-    The dispatcher asks before it resumes by itself a project Run that paused because it could not connect
+    """Can this project Run's repo be reached now: git can list the refs, GitHub's API answers (neither fetches
+    anything), and one can tell whether SIA may write there. That it may not is an answer: the delivery then says so.
+    The dispatcher asks before it resumes by itself a project Run that paused because it could not connect or tell
     (ADR-0033)."""
     try:
         p = project(a)
         gh = channel(k, p)
         project_refs(k, p, gh)
-        gh.visibility()
+        gh.must_be_private()
+    except desks.NotPrivate as e:
+        return e.public
     except Exception:  # noqa: BLE001 - anything wrong counts as not connected
         return False
     return True

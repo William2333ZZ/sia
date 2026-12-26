@@ -557,7 +557,7 @@ class Kernel:
             return runs.EXIT_OK, "\n\n".join(x for x in (
                 "No Runs yet.", queue, self._gates_text(), candidate_checks.remote_status(self)) if x).strip()
         # Written now from the Run states (not read from summary.md): a summary an older Kernel wrote lacks the "old way, too high" note (#35).
-        text = summary_text(attempts)
+        text = summary_text(resuming.shown(self, attempts))
         plan = plan_usage.status_line(self.kernel_dir)  # how much of each program's plan is used now (#38, only shown to a person)
         head = "\n".join(x for x in (queue, self._gates_text(), *(desks.todo_text(d) for d in desks.every(self)), plan,
                                      candidate_checks.remote_status(self),
