@@ -1,20 +1,21 @@
-"""SIA 自己的命令的入口（sia/commands.py）的检查。
+"""Checks for the entry point of SIA's own commands (sia/commands.py).
 
-像内核那样运行入口：一个独立的 Python 进程，从标准输入读 JSON，看标准输出和退出码。
-内核替换版本之前会在沙箱里运行这里的检查，所以入口坏了的候选版本换不上。
+Runs the entry the way the Kernel does: a separate Python process reads JSON from standard input
+and its standard output and exit code are checked. The Kernel runs these checks in the sandbox
+before swapping a version, so a candidate with a broken entry point cannot be swapped in.
 """
 
 import json
-import os
+import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 TOP = Path(__file__).resolve().parent.parent.parent
+CJK = re.compile(r"[\u3000-\u9fff]")
 
-VERSIONS = [{"version": 1, "installed_at": "2026-01-01T00:00:00+08:00", "summary": "种子版本",
+VERSIONS = [{"version": 1, "installed_at": "2026-01-01T00:00:00+08:00", "summary": "seed version",
              "cost_usd": "0", "current": True}]
 
 
@@ -40,13 +41,13 @@ class Entry(unittest.TestCase):
             with self.subTest(raw_message=raw_message):
                 r = run_entry(raw_message=raw_message)
                 self.assertNotEqual(r.returncode, 0)
-                self.assertEqual(r.stdout.strip(), "内核给的数据读不出来。")
+                self.assertEqual(r.stdout.strip(), "The Kernel's data could not be read.")
                 self.assertEqual(r.stderr, "")
 
     def test_unknown_command_is_explained_plainly_and_exits_nonzero(self):
         r = run_entry("不存在的命令", "参数")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("没有“不存在的命令”这个命令", r.stdout)
+        self.assertIn('No command named "不存在的命令".', r.stdout)
         self.assertIn("sia --help", r.stdout)
         self.assertEqual(r.stderr, "")
 
@@ -59,7 +60,8 @@ class Entry(unittest.TestCase):
                 self.assertEqual(r.stderr, "")
 
 
-# 退出码本身有含义的命令：bootstrap-check 有不满足/查不了的条件时退出 1，没点名清单时退出 2（见 sia/bootstrap_check.py）
+# Commands whose exit codes carry meaning: bootstrap-check exits 1 when conditions are not met
+# and 2 when no checklist is named (see sia/bootstrap_check.py).
 OK_CODES = {"bootstrap-check": (0, 1, 2)}
 
 BAD_DATA = [{}, None, [], "坏", 7, {"versions": None}, {"versions": "坏"}, {"versions": {"a": 1}},
@@ -70,7 +72,7 @@ BAD_DATA = [{}, None, [], "坏", 7, {"versions": None}, {"versions": "坏"}, {"v
 
 
 class EveryCommandSurvivesBadData(unittest.TestCase):
-    """给每条登记的命令喂坏数据，检查它仍能正常退出并输出内容。"""
+    """Feeds bad data to every registered command and checks it still exits cleanly with output."""
 
     def test_every_registered_command_survives_bad_data(self):
         from sia import commands
@@ -91,50 +93,60 @@ class EveryCommandSurvivesBadData(unittest.TestCase):
             for data in [{"versions": [None]}, {"versions": "坏"}, "坏"]:
                 with self.subTest(command=name, data=data):
                     r = run_entry(name, data=data)
-                    self.assertNotIn("还没有任何版本", r.stdout)
+                    self.assertNotIn("no versions yet", r.stdout)
 
 
-def run_with(versions):
-    return run_entry("versions", versions=versions)
+def run_with(versions, *args):
+    return run_entry("versions", *args, versions=versions)
 
 
 def version(n, **kw):
-    v = {"version": n, "installed_at": "2026-12-09T14:04:07+08:00", "summary": "改了点东西",
+    v = {"version": n, "installed_at": "2026-12-09T14:04:07+08:00", "summary": "changed something",
          "cost_usd": "0", "current": False}
     v.update(kw)
     return v
 
 
 class VersionsCommand(unittest.TestCase):
-    def test_lists_every_version_in_plain_words_and_marks_current(self):
-        r = run_with([version(1, summary="种子版本\n细节"),
-                      version(2, installed_at="2026-12-10T09:05:00", summary="加了列版本的命令",
+    def test_lists_every_version_newest_first_and_marks_the_one_in_use(self):
+        r = run_with([version(1, summary="seed version\nmore detail"),
+                      version(2, installed_at="2026-12-10T09:05:00", summary="added the versions command",
                               cost_usd="1.5", current=True)])
         self.assertEqual(r.returncode, 0, r.stderr)
-        for expected in ["一共有 2 个版本", "第 1 版", "种子版本", "没花钱",
-                         "第 2 版（现在正在运行的就是这一版）", "2026年12月10日 09:05",
-                         "加了列版本的命令", "这一版花了 1.50 美元"]:
-            self.assertIn(expected, r.stdout)
-        self.assertNotIn("细节", r.stdout)
-        self.assertEqual(r.stdout.count("现在正在运行"), 1)
+        self.assertIn("SIA has 2 versions.", r.stdout)
+        self.assertIn("In use: version 2.", r.stdout)
+        self.assertIn("version 1  installed 2026-12-09 14:04  changed: seed version\nmore detail", r.stdout)
+        self.assertIn("version 2 (in use)  installed 2026-12-10 09:05  changed: added the versions command",
+                      r.stdout)
+        self.assertLess(r.stdout.index("version 2"), r.stdout.index("version 1"))
+        self.assertEqual(r.stdout.count("(in use)"), 1)
         self.assertEqual(r.stderr, "")
+
+    def test_no_money_is_shown(self):
+        for cost in ("1.5", "12.345", "0.004", "0", "1e30", "NaN", None):
+            with self.subTest(cost=cost):
+                out = run_with([version(1, cost_usd=cost)]).stdout
+                for word in ("$", "USD", "dollar", "cost", "spent", "1.50", "12.35"):
+                    self.assertNotIn(word, out)
 
     def test_no_versions_is_explained(self):
         r = run_with([])
         self.assertEqual(r.returncode, 0)
-        self.assertIn("还没有任何版本", r.stdout)
+        self.assertIn("SIA has no versions yet.", r.stdout)
         self.assertEqual(r.stderr, "")
 
     def test_bad_version_entries_are_counted_and_reported(self):
-        for versions, total, bad_count in [([None], 1, 1), ([{"version": 1}, "坏", 3], 3, 2)]:
+        for versions, total, bad_count, wording in [
+            ([None], 1, 1, "1 version entry has no usable form"),
+            ([{"version": 1}, "坏", 3], 3, 2, "2 version entries have no usable form"),
+        ]:
             with self.subTest(versions=versions):
                 r = run_with(versions)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertIn(f"SIA 一共有 {total} 个版本", r.stdout)
-                self.assertIn(f"有 {bad_count} 条版本信息格式不对，没法列出来。", r.stdout)
-                self.assertNotIn("还没有任何版本", r.stdout)
-                self.assertNotIn("没有正在运行的版本", r.stdout)
-                self.assertEqual("第 1 版" in r.stdout, total > bad_count)
+                self.assertIn(f"SIA has {total} version", r.stdout)
+                self.assertIn(wording, r.stdout)
+                self.assertNotIn("no versions yet", r.stdout)
+                self.assertEqual("version 1" in r.stdout, total > bad_count)
 
     def test_bad_versions_container_is_reported(self):
         for versions in [{}, "", 0, False, "x", 3, {"a": 1}]:
@@ -142,204 +154,133 @@ class VersionsCommand(unittest.TestCase):
                 r = run_with(versions)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(r.stderr, "")
-                self.assertIn("版本列表格式不对，没法列出来。", r.stdout)
-                self.assertNotIn("还没有任何版本", r.stdout)
-        for data in ["坏", [1], None]:
+                self.assertIn("The version list is not a list, so SIA cannot list versions.", r.stdout)
+                self.assertNotIn("no versions yet", r.stdout)
+        for data in ["坏", [1], None, {"versions": None}, {}]:
             with self.subTest(data=data):
                 r = run_entry("versions", data=data)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertIn("版本列表格式不对，没法列出来。", r.stdout)
-                self.assertNotIn("还没有任何版本", r.stdout)
-                self.assertNotIn("一共有", r.stdout)
+                self.assertIn("The version list is not a list, so SIA cannot list versions.", r.stdout)
+                self.assertNotIn("no versions yet", r.stdout)
+                self.assertNotIn("SIA has", r.stdout)
 
-    def test_summary_becomes_one_plain_sentence(self):
-        cases = {
-            "# 变更说明\n\n加了命令": "加了命令",
-            "# 任务单 #12：加日报": "加日报",
-            "**加了日报**。顺便改了排版。还有别的。": "加了日报。",
-            "- 修好了退回": "修好了退回",
-            "": "（没有写改了什么）",
-            "把 x | y 的写法改成 z": "把 x | y 的写法改成 z",
-            "| a | b |\n|---|---|\n| 1 | 2 |\n真正的话": "真正的话",
-            "a | b\n--|--\n正文": "正文",
-            "## 为什么\n慢\n## 改了什么：加了命令": "加了命令",
-            "## 改了什么不重要\n废话\n## 改了什么\n真的": "真的",
-            "先说背景\n## 改了什么？\n真的": "真的",
-            "先说背景\n## 改了什么（本版）\n真的": "真的",
-            "先说背景\n## 改了什么 (本版): 真的": "真的",
-            "## 改了什么\n\n## 其他\n别的": "别的",
-            "## 为什么\n慢\n## 改了什么\n加了命令。\n其他": "加了命令。",
-            "## 为什么\n- **改了什么**：不对\n## 改了什么\n对。": "对。",
-            "- **改了什么**：只有这句\n其他": "只有这句",
-        }
-        for summary, expected in cases.items():
-            with self.subTest(summary=summary):
-                out = run_with([version(1, summary=summary)]).stdout
-                self.assertIn(f"  这一版改了什么：{expected}\n", out)
-                self.assertNotIn("#", out)
-                self.assertNotIn("**", out)
-                self.assertNotIn("顺便", out)
-        long_out = run_with([version(1, summary="很" * 200)]).stdout
-        self.assertIn("……", long_out)
-        self.assertLess(len(long_out), 200)
-
-    def test_markdown_residue_is_removed_from_summary(self):
-        cases = {
-            "<!-- 注释 -->\n加了命令。": "加了命令。",
-            "<!--\n多行\n注释\n-->\n加了命令。": "加了命令。",
-            "- [x] 加了命令。": "加了命令。",
-            "见[文档](http://x.io/a)里的说明。": "见文档里的说明。",
-            "任务单 #33：加了命令。": "加了命令。",
-            "这是任务单 #33 的改动。": "这是任务单 #33 的改动。",
-            "## 改了什么\n任务单 #34 的不阻断问题都修了。": "任务单 #34 的不阻断问题都修了。",
-            "按任务单#12、任务单#13 修了。": "按任务单#12、任务单#13 修了。",
-            "用 <!-- 来注释。之后正常。": "用 来注释。",
-            "见[链接](https://e.com/a_(b))。": "见链接。",
-            "## 为什么\n因为慢。\n\n## 改了什么\n加了命令。": "加了命令。",
-            "**改了什么**：加了命令。": "加了命令。",
-        }
-        for summary, expected in cases.items():
-            with self.subTest(summary=summary):
-                out = run_with([version(1, summary=summary)]).stdout
-                self.assertIn(f"  这一版改了什么：{expected}\n", out)
-                for bad in ["Traceback", "None", "<!", "-->", "[", "](", "**"]:
-                    self.assertNotIn(bad, out)
-                # 标题记号不许漏进输出；“#”只在预期本来就带“#”（如“任务单 #33”）时放过
-                self.assertNotIn("##", out)
-                self.assertFalse(
-                    any(line.lstrip().startswith("#") for line in out.splitlines()), out)
-                if "#" not in expected:
-                    self.assertNotIn("#", out)
-
-    def test_malformed_version_data_gives_plain_words_and_exit_zero(self):
-        cases = [
-            [version(1), None, "x", version(2, cost_usd="1e30")],
-            [{"summary": "有内容。"}, version(2)],
-            [version(1, current="false"), version(2)],
+    def test_summary_is_shown_word_for_word(self):
+        summaries = [
+            "# 变更说明\n\n加了命令",
+            "**加粗**的句子。还有别的。",
+            "- 修好了退回",
+            "把 x | y 的写法改成 z",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n真正的话",
+            "见[文档](http://x.io/a)里的说明。",
+            "任务单 #33：加了命令。",
+            "很" * 200,
         ]
-        for versions in cases:
-            with self.subTest(versions=versions):
-                r = run_with(versions)
-                self.assertEqual(r.returncode, 0)
-                self.assertEqual(r.stderr, "")
-                for bad in ["Traceback", "None", "Error"]:
-                    self.assertNotIn(bad, r.stdout)
-        out = run_with([version(1, current="false"), version(2)]).stdout
-        self.assertNotIn("现在正在运行的就是这一版", out)
-        out = run_with([{"summary": "有内容。"}, version(2)]).stdout
-        self.assertIn("第 2 版", out)
-        self.assertIn("有内容。", out)
-
-    def test_non_text_summaries_are_shown_as_missing(self):
-        for summary in [None, False, {"a": 1}, ["a"], 5]:
+        for summary in summaries:
             with self.subTest(summary=summary):
-                versions = [version(1, summary=summary)]
-                self.assertIn("这一版改了什么：（没有写改了什么）", run_with(versions).stdout)
+                out = run_with([version(1, summary=summary)]).stdout
+                self.assertIn(f"changed: {summary}\n", out)
 
-    def test_missing_or_null_versions_say_there_are_none(self):
-        for data in [{}, {"versions": None}, {"versions": []}]:
-            with self.subTest(data=data):
-                r = run_entry("versions", data=data)
-                self.assertEqual(r.returncode, 0)
-                self.assertIn("SIA 还没有任何版本。", r.stdout)
-                self.assertNotIn("不完整", r.stdout)
+    def test_version_without_a_summary_says_so(self):
+        for summary in ["", "   ", None, False, {"a": 1}, ["a"], 5]:
+            with self.subTest(summary=summary):
+                out = run_with([version(1, summary=summary)]).stdout
+                self.assertIn("changed: no summary", out)
 
-    def test_bad_costs_do_not_crash_or_show_wrong_amounts(self):
-        for bad in ["NaN", "sNaN", "-1", "Infinity", "-Infinity", "abc", None]:
-            with self.subTest(cost=bad):
-                r = run_with([version(1, cost_usd=bad), version(2, current=True)])
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertIn("花费不详", r.stdout)
-                self.assertIn("第 2 版（现在", r.stdout)
-        self.assertIn("花了 12.35 美元", run_with([version(1, cost_usd="12.345")]).stdout)
-        self.assertIn("花了不到 0.01 美元", run_with([version(1, cost_usd="0.004")]).stdout)
+    def test_version_without_a_time_says_so(self):
+        for installed_at in ["", "not a time", None, 5, {}, []]:
+            with self.subTest(installed_at=installed_at):
+                out = run_with([version(1, installed_at=installed_at)]).stdout
+                self.assertIn("installed time unknown", out)
 
-    def test_missing_cost_is_reported_as_unknown(self):
-        v = version(1)
-        del v["cost_usd"]
-        r = run_with([v])
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("这一版花费不详", r.stdout)
+    def test_time_is_shown_in_local_time_and_date_only_has_no_clock(self):
+        from datetime import datetime
+        out = run_with([version(1, installed_at="2026-12-09T23:30:00+00:00")]).stdout
+        t = datetime.fromisoformat("2026-12-09T23:30:00+00:00").astimezone()
+        self.assertIn(f"installed {t.year:04d}-{t.month:02d}-{t.day:02d} {t.hour:02d}:{t.minute:02d}", out)
+        out = run_with([version(1, installed_at="2026-12-09")]).stdout
+        self.assertIn("installed 2026-12-09  changed:", out)
 
-    def test_only_one_version_is_marked_running(self):
+    def test_300_versions_show_the_ten_newest_and_point_to_all(self):
+        versions = [version(n) for n in range(1, 301)]
+        out = run_with(versions).stdout
+        self.assertIn("SIA has 300 versions.", out)
+        shown = [line for line in out.splitlines() if line.startswith("version ")]
+        self.assertEqual([line.split()[1] for line in shown],
+                         [str(n) for n in range(300, 290, -1)])
+        self.assertIn("sia versions --all", out)
+        self.assertNotIn("version 290 ", out)
+
+    def test_all_shows_every_version_without_the_hint(self):
+        versions = [version(n) for n in range(1, 301)]
+        out = run_with(versions, "--all").stdout
+        shown = [line for line in out.splitlines() if line.startswith("version ")]
+        self.assertEqual(len(shown), 300)
+        self.assertEqual(shown[-1].split()[1], "1")
+        self.assertNotIn("sia versions --all", out)
+
+    def test_ten_or_fewer_shows_all_and_does_not_name_all(self):
+        for count in (1, 10):
+            with self.subTest(count=count):
+                versions = [version(n) for n in range(1, count + 1)]
+                out = run_with(versions).stdout
+                shown = [line for line in out.splitlines() if line.startswith("version ")]
+                self.assertEqual(len(shown), count)
+                self.assertNotIn("--all", out)
+
+    def test_version_in_use_is_named_on_the_first_line_when_old(self):
+        versions = [version(n, current=(n == 5)) for n in range(1, 301)]
+        out = run_with(versions).stdout
+        first_line = out.splitlines()[0]
+        self.assertIn("In use: version 5.", first_line)
+        self.assertNotIn("(in use)", out)
+        self.assertNotIn("version 5 ", "\n".join(line for line in out.splitlines()
+                                                 if line.startswith("version ")))
+
+    def test_version_in_use_is_marked_in_the_list_when_recent(self):
+        versions = [version(n, current=(n == 300)) for n in range(1, 301)]
+        out = run_with(versions).stdout
+        self.assertIn("In use: version 300.", out.splitlines()[0])
+        self.assertIn("version 300 (in use)  ", out)
+        self.assertEqual(out.count("(in use)"), 1)
+
+    def test_no_version_in_use_is_said_plainly(self):
+        out = run_with([version(1)]).stdout
+        self.assertIn("No version is marked as in use.", out)
+        self.assertNotIn("(in use)", out)
+
+    def test_only_one_version_is_marked_in_use(self):
         out = run_with([version(1, current=True), version(2, current=True)]).stdout
-        self.assertEqual(out.count("现在正在运行"), 1)
-        self.assertIn("第 2 版（现在", out)
+        self.assertEqual(out.count("(in use)"), 1)
+        self.assertIn("version 2 (in use)", out)
 
-    def test_no_running_version_is_said_plainly(self):
-        self.assertIn("目前没有正在运行的版本", run_with([version(1)]).stdout)
-
-    def test_non_boolean_current_does_not_override_running_version(self):
+    def test_non_boolean_current_does_not_override_version_in_use(self):
         for invalid_current in ["false", 1]:
             with self.subTest(current=invalid_current):
                 r = run_entry("versions", versions=[{"version": 1, "current": True},
                                                     {"version": 2, "current": invalid_current}])
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertIn("第 1 版（现在正在运行的就是这一版）", r.stdout)
-                self.assertIn("\n第 2 版\n", r.stdout)
-                self.assertEqual(r.stdout.count("现在正在运行"), 1)
+                self.assertIn("version 1 (in use)", r.stdout)
+                self.assertIn("\nversion 2  ", r.stdout)
+                self.assertEqual(r.stdout.count("(in use)"), 1)
 
-    def test_time_is_shown_in_local_time_and_date_only_has_no_clock(self):
-        out = run_with([version(1, installed_at="2026-12-09T23:30:00+00:00")]).stdout
-        from datetime import datetime
-        t = datetime.fromisoformat("2026-12-09T23:30:00+00:00").astimezone()
-        self.assertIn(f"{t.year}年{t.month}月{t.day}日 {t.hour:02d}:{t.minute:02d}", out)
-        out = run_with([version(1, installed_at="2026-12-09")]).stdout
-        self.assertIn("换上的时间：2026年12月9日\n", out)
+    def test_entry_without_a_usable_number_is_named_not_none(self):
+        out = run_with([{"summary": "has content"}, version(2)]).stdout
+        self.assertIn("a version whose number cannot be read", out)
+        self.assertIn("version 2", out)
+        self.assertNotIn("None", out)
 
+    def test_commands_py_prints_no_chinese_of_its_own(self):
+        source = (TOP / "sia" / "commands.py").read_text(encoding="utf-8")
+        self.assertIsNone(CJK.search(source), "sia/commands.py contains Chinese of its own")
+        for argv in (("versions",), ("not-a-command",)):
+            with self.subTest(argv=argv):
+                out = run_entry(*argv, versions=[version(1, summary="plain summary")]).stdout
+                self.assertIsNone(CJK.search(out), out)
 
-class LinesFiles(unittest.TestCase):
-    """sia lines new/check 经真实入口的方式（data 里有 output_dir、files）。"""
-
-    def _good(self):
-        from sia import linedesign
-        return json.dumps(linedesign.starter("x"), ensure_ascii=False)
-
-    def test_new_writes_into_output_dir(self):
-        from sia import linedesign
-        with tempfile.TemporaryDirectory() as t:
-            r = run_entry("lines", "new", "x", data={"versions": VERSIONS, "output_dir": t})
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertEqual(json.loads((Path(t) / "x.json").read_text(encoding="utf-8")), linedesign.starter("x"))
-            self.assertNotIn("已生成", r.stdout)
-
-    def test_new_without_output_dir_fails_honestly(self):
-        with tempfile.TemporaryDirectory() as t:
-            r = subprocess.run([sys.executable, "-I", "-c",
-                                "import runpy, sys; sys.path.insert(0, sys.argv[1]); "
-                                "runpy.run_module('sia.commands', run_name='__main__')", str(TOP)],
-                               input=json.dumps({"protocol": 1, "argv": ["lines", "new", "x"],
-                                                 "data": {"versions": VERSIONS}}),
-                               capture_output=True, text=True, timeout=60, cwd=t)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertNotIn("已生成", r.stdout)
-            self.assertIn("output_dir", r.stdout)
-            self.assertEqual(os.listdir(t), [])
-
-    def test_check_uses_data_files_even_if_not_on_disk(self):
-        entry = {"path": "/no/such/dir/x.json", "text": self._good()}
-        r = run_entry("lines", "check", "x.json", data={"versions": VERSIONS, "files": {"x.json": entry}})
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("能用", r.stdout)
-        self.assertIn("没有检查", r.stdout)  # 角色文件没查，如实说
-
-    def test_check_bad_definition_exits_1(self):
-        entry = {"path": "/x.json", "text": json.dumps({"name": "x", "nodes": []})}
-        r = run_entry("lines", "check", "x.json", data={"versions": VERSIONS, "files": {"x.json": entry}})
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("不能用", r.stdout)
-        self.assertIn("怎么改", r.stdout)
-
-    def test_check_error_entry_exits_2_with_reason(self):
-        entry = {"path": "/x.json", "error": "文件太大了"}
-        r = run_entry("lines", "check", "x.json", data={"versions": VERSIONS, "files": {"x.json": entry}})
+    def test_unknown_line_name_exits_two(self):
+        r = run_entry("lines", "nope")
         self.assertEqual(r.returncode, 2)
-        self.assertIn("文件太大了", r.stdout)
-
-    def test_check_unnamed_file_gives_usage(self):
-        r = run_entry("lines", "check", "x.json", data={"versions": VERSIONS, "files": {}})
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("用法：sia lines check <定义文件>", r.stdout)
+        self.assertIn("default", r.stdout)
 
 
 if __name__ == "__main__":

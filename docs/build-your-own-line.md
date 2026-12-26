@@ -111,25 +111,19 @@ the check an agent runs is the same check the Kernel runs. They run in the sandb
 `console.json` is read only by a console, not by the Kernel: `{"line": "<name>", "stations": [{"id": "<node
 id>", "label": "<name>", "color": "#rrggbb"}]}`.
 
-## 7. Check a package before you install it
-
-`sia line install` checks only the shape: a `line/` folder, plain files only, at most 5 MB, a valid `name`. The
-full rules run when a Run starts, and a broken package fails that Run. So run the same loader yourself first,
-from the folder that holds the `sia/` of the version you run, with an absolute path:
+## 7. Check a package
 
 ```bash
-python3 -B -c '
-import json, sys
-from sia import linepackage
-d = sys.argv[1]
-name = json.load(open(d + "/definition.json", encoding="utf-8"))["name"]
-p = linepackage.load({"project": {}, "line": {"name": name, "dir": d}})
-print([(n.id, n.seat or "gate") for n in p.defn.nodes], p.tools)
-' /abs/path/to/pkg/line
+sia line install <pkg>
+sia lines <name>
 ```
 
-It prints each node with its seat and the scripts in `tools/`, or raises `DefinitionError` naming the node and
-the problem. Put this in the package's own tests.
+`sia line install` checks only the shape: a `line/` folder, plain files only, at most 5 MB, a valid `name`.
+`sia lines <name>` reads the whole package by the rules that a Run follows. It shows the Line Station by Station,
+or names the file and what is wrong in it.
+
+Do this before a project uses the Line. Until then it does nothing, and later a broken one fails each Run that
+starts on it. After a repair, install it again.
 
 ## 8. The check command
 

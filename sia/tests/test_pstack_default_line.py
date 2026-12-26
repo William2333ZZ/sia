@@ -33,7 +33,7 @@ PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
 PASS = 'The reviewer passed the change. Write {"done": "<one paragraph>"}.'
 FIX_REPRO = '\nThis is a bug fix: put "repro" (check, before, after) in the handoff again.'
 SHOWN = "The builder's repro: "
-RERUN = ". Rerun the check on 基线 and on HEAD."
+RERUN = ". Rerun the check on start and on HEAD."
 REPRO_LINE = SHOWN + json.dumps(REPRO, ensure_ascii=False) + RERUN
 
 
@@ -560,11 +560,12 @@ class FixPromptMentionsRepro(unittest.TestCase):
     def test_held_pass_on_a_bugfix_item(self):
         p = self._fix(passed(), repro=None)
         self.assertTrue(p.startswith("The reviewer failed the change. Report:\n" + held("before and after")), p)
-        self.assertTrue(p.endswith("Fix it, then hand off again." + FIX_REPRO), p)
+        self.assertTrue(p.endswith("hand off again." + FIX_REPRO), p)
 
     def test_second_fail_carries_it_too(self):
         h = [handoff(REPRO), kernel("review_copy"), self.FAILED, handoff(REPRO, step="fix"), kernel("review_copy"), self.FAILED]
         p = decide(*h)["next"]["prompt"]
+        self.assertIn("what did both assume?", p)
         self.assertEqual(p.count(FIX_REPRO), 1)
         self.assertTrue(p.endswith(FIX_REPRO))
 

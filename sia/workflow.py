@@ -238,7 +238,7 @@ def _hold_bugfix_passes(h: list[dict], item: dict | None) -> list[dict]:
 # 范围照实：新增角色只改这个文件，只覆盖 SIA 这边的分工表和说明的生成。流程定义的节点用自己的 brief 字段，
 # 不按角色名取 ROLE_BRIEF，所以新角色的提示词要在流程定义里写进节点才有人收到；内核那张分工表也要同步（见上）。
 ROLES = roledef.load(str(Path(__file__).parent / "definitions" / "default.roles.json"))
-SKILL_ROLES = roledef.skill_roles(ROLES)
+SKILL_ROLES = roledef.skill_roles(ROLES, source="default.roles.json")
 
 
 def brief(r: roledef.Role, tgt: dict | None = None) -> str:
@@ -257,9 +257,10 @@ def brief(r: roledef.Role, tgt: dict | None = None) -> str:
         out = out.replace(k, v)
     stray = sorted(set(re.findall(r"@@[^@\s]*@@", out)))
     if stray:
-        raise roledef.RoleError(f"角色 {r.name} 的提示词里有不认识的占位符：{', '.join(stray)}")
+        raise roledef.RoleError(f'default.roles.json: the role "{r.name}" has unknown placeholders in its prompt: '
+                                f'{", ".join(stray)}.')
     if "@@DATA@@" not in r.prompt:
-        raise roledef.RoleError(f"角色 {r.name} 的提示词必须含 @@DATA@@（数据规则）")
+        raise roledef.RoleError(f'default.roles.json: the role "{r.name}" needs @@DATA@@ (the data rule) in its prompt.')
     return out
 
 
@@ -301,21 +302,12 @@ def _remote_check_names(item: dict | None) -> list[str]:
 
 # 默认定义：现有流程的前半段“动手→交审→审查”。审查判定、退回、收尾、交决定方仍在下面的现有代码里，没有搬进定义；
 # 只有默认 Line 本身（DEFAULT_DEFINITION）的审查站走现有的判定代码；别的定义哪怕站也叫 review，都按定义判定。
-# 默认 Line（改软件）自己加在 implement、review 两站上的要求；Station 里只留任何 Line 复用都成立的通用层（#190）。
-DEFAULT_WORK_CRITERIA = ["改动带有能证明它有效的测试", "改动已提交到实现区的 git"]
-DEFAULT_REVIEW_CRITERIA = [
-    "只有两类理由可判不通过（没满足验收条件、会让结果出错），不通过时结论标明属于哪一类",
-    "其余发现（更严谨、相邻情形、原有毛病、测试辅助代码盲区）记进 followups，不作为不通过的理由",
-    "复审只核对前一次不通过的理由是否解决及修复是否引入这两类问题，不扩大范围",
-    "认为验收条件本身不够时用 amend 或向决定方提问，不用不通过来补"]
 DEFAULT_DEFINITION = definition.parse({
     "name": "默认：动手→交审→审查",
     "nodes": [
-        {"id": "work", "kind": "agent", "station": "implement", "brief": ROLE_BRIEF[IMPLEMENTER],
-         "criteria": DEFAULT_WORK_CRITERIA},
+        {"id": "work", "kind": "agent", "station": "implement", "brief": ROLE_BRIEF[IMPLEMENTER]},
         {"id": "review-copy", "kind": "gate", "role": IMPLEMENTER, "needs": ["work"], "op": "review_copy"},
-        {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"],
-         "criteria": DEFAULT_REVIEW_CRITERIA},
+        {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"]},
     ],
     "after": ["check", "install"],  # 检查、换上由内核做（见 sia/stations/）
     "wrapup": {"node": "review", "role": REVIEWER},  # 审查通过后由把关方收尾；收尾里请求什么都行
@@ -1248,7 +1240,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None) -> dict:
                      _wrapup_prompt(f"不通过，已到退回上限（{MAX_RETURNS} 次）", False,
                                     en=f"fail (returned to the builder {MAX_RETURNS} times, the limit)"), True)
     report = r.get("report") or h[-1].get("output", "")
-    return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item)), True)
+    return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item), last=fails == MAX_RETURNS), True)
 
 
 def _pending_followups(h: list[dict]) -> dict | None:
@@ -1311,5 +1303,20 @@ def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn) -> dict:
         return _kernel("suggest_label", "wrapup-op", issue=s.get("issue"), label=s.get("label"),
                        note=s.get("note", ""))
     if verdict == "ok":
-        return _done(True, "把关方审查通过，动手方已收尾。")
-    return _done(False, "把关方审查没有通过（或动手方放弃），这一项按失败收尾。")
+        return _done(True, "Review passed the change.")
+    last = _last_verdict(h)
+    if last.get("verdict") == "fail":
+        why = last.get("why")
+        if isinstance(why, str) and why.strip():
+            return _done(False, f"Review did not pass the change: {why}")
+        return _done(False, "Review did not pass the change.")
+    return _done(False, "The work ended without a finished change.")
+
+
+def _last_verdict(h: list[dict]) -> dict:
+    """最近一次审查结论（_conclusion）的结果；还没有结论时为空。"""
+    for e in reversed(h):
+        if _conclusion(e):
+            res = e.get("result")
+            return res if isinstance(res, dict) else {}
+    return {}

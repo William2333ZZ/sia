@@ -54,8 +54,8 @@ LEFT_OUT = {
         "sia/tests/test_order_picking.py::test_docs_describe_second_class",
         "sia/tests/test_picking_evidence_rule.py::test_rule_12_untouched",
         "sia/tests/test_picking_evidence_rule.py::ChecklistAndGoalHonest"),
-    "tests that count on files which only the whole version has": (
-        "sia/tests/test_kernel_doc_citations.py", "sia/tests/test_glossary.py::test_unused_words_are_left_out"),
+    "a test that counts on files which only the whole version has": (
+        "sia/tests/test_glossary.py::test_unused_words_are_left_out",),
 }
 # The tests of the picking rules judge drafts against the owner's goal and list. Here they get a goal and a list of their
 # own, so a new home's owner may change those pages.
@@ -105,6 +105,7 @@ REWORDED = {
         (r"（[^（）\n]*(?<!`)#(?!9\d{3})\d{2,}[^（）\n]*）", ""),
         (r"(?<!`)#(?!9\d{3})(\d{3,})\b", r"#9\1")),
     "sia/tests/test_triage_role.py": ((r"#(162|520)\b", r"#9\1"),),
+    "sia/tests/test_kernel_doc_citations.py": ((r"\(len\(files\), 150\)", "(len(files), 50)"),),
     "sia/tests/test_decision_policy.py": (
         (r'(?m)^ +self\.assertIn\("#214", rules\["L"\]\)\n +case1 = .*\n +self\.assertIn\("#190".*\n', ""),
         (r', "docs/research"\)', ")")),

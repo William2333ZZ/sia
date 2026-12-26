@@ -39,14 +39,9 @@ BOOT = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
 # At most this many bytes each of standard output and standard error; beyond that it is stopped (which also keeps the
 # disk of the SIA home from filling up).
 OUTPUT_LIMIT_BYTES = 1024 * 1024
-# Working with the user's files (ADR-0015 addendum): the Kernel reads the files named on the command line and puts
-# their content in data.files;
-# the Kernel moves the files the command writes into data.output_dir to the user's current directory (it never
-# overwrites one that exists).
+# The Kernel reads the files that the user names on the command line and puts their content in data.files.
 INPUT_FILE_LIMIT_BYTES = 1024 * 1024
 INPUT_TOTAL_LIMIT_BYTES = 4 * 1024 * 1024
-OUTPUT_FILE_LIMIT_BYTES = 1024 * 1024
-OUTPUT_FILES_LIMIT = 20
 POLL_SECONDS = 0.05
 
 
@@ -102,7 +97,6 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
                         "lines": _lines(home),
                         "cwd": str(cwd), "files": named_files(argv[1:], cwd, home)}}
     site = home / "commands" / f"{os.getpid()}-{secrets.token_hex(4)}"
-    written: list[str] = []
     try:
         code_root = site / "code"
         shutil.copytree(store.tree(number) / "sia", code_root / "sia",
@@ -111,13 +105,8 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
         inst = launcher.Instance(launcher.ORCHESTRATOR, code_root, site / "state",
                                  keychain=config.reads_keychain(home / "kernel"))
         launcher.prepare_state(inst, (home / "kernel",))
-        out_dir = inst.state_dir / "out"
-        out_dir.mkdir()
-        message["data"]["output_dir"] = str(out_dir)
         kind, code, out, err = _run_sandboxed(inst, site, json.dumps(message),
                                               limits.command_timeout_seconds(home / "kernel" / "config.json"))
-        if kind == "finished" and code == 0:
-            written = deliver(out_dir, cwd)
     except (OSError, ValueError) as e:
         record.event("own_command", None, command=name, version=number, outcome="not_started", error=str(e))
         return EXIT_FAILED, (f"SIA's command \"{name}\" could not start ({e}). The Kernel's own commands are not affected.\n")
@@ -129,10 +118,8 @@ def run(home: Path, argv: list[str]) -> tuple[int, str]:
             pass
 
     record.event("own_command", None, command=name, version=number, outcome=kind, exit_code=code,
-                 stderr=_tail(err.decode("utf-8", "replace"), 1000), files=written)
+                 stderr=_tail(err.decode("utf-8", "replace"), 1000))
     text = out.decode("utf-8", "replace")
-    if written:  # files the Kernel wrote to the user for the command: say which were written and which were not
-        text = text + ("" if not text or text.endswith("\n") else "\n") + "\n".join(written) + "\n"
     if kind == "timeout":
         return EXIT_FAILED, (f"SIA's command \"{name}\" did not finish in time, and the Kernel stopped it. "
                              "The Kernel's own commands are not affected.\n")
@@ -180,38 +167,6 @@ def named_files(args: list[str], cwd: Path, home: Path) -> dict:
                 entry["error"] = f"Cannot read it ({e.strerror})"
             out[candidate] = entry
     return out
-
-
-def deliver(out_dir: Path, cwd: Path) -> list[str]:
-    """Move the files the command wrote into out_dir to the user's current directory. Only plain files at the top
-    level; when one with the same name exists, it is not overwritten.
-    Return one sentence per line for the user."""
-    notes: list[str] = []
-    entries = sorted(out_dir.iterdir(), key=lambda p: p.name)
-    for i, p in enumerate(entries):
-        name = p.name
-        if i >= OUTPUT_FILES_LIMIT:
-            notes.append(f"（内核）Did not write {name}: at most {OUTPUT_FILES_LIMIT} files at a time.")
-            continue
-        if p.is_symlink() or not p.is_file() or name.startswith("."):
-            notes.append(f"（内核）Did not write {name}: only plain files are written (no links, directories or hidden files).")
-            continue
-        if p.stat().st_size > OUTPUT_FILE_LIMIT_BYTES:
-            notes.append(f"（内核）Did not write {name}: over {OUTPUT_FILE_LIMIT_BYTES // 1024} KB.")
-            continue
-        dest = cwd / name
-        try:
-            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        except FileExistsError:
-            notes.append(f"（内核）Did not write {dest}: a file with that name exists, and it was not overwritten.")
-            continue
-        except OSError as e:
-            notes.append(f"（内核）Did not write {dest}: {e.strerror}.")
-            continue
-        with os.fdopen(fd, "wb") as f:
-            f.write(p.read_bytes())
-        notes.append(f"（内核）Wrote {dest}")
-    return notes
 
 
 def _limit_file_size() -> None:

@@ -1,6 +1,6 @@
 {
   "name": "implement",
-  "purpose": "把工作项做成实现区里的改动。",
+  "purpose": "Makes the change in a sandbox, on its own copy.",
   "criteria": ["改动满足工作项的验收条件"],
   "runner": "agent",
   "agents": [{"role": "implementer", "skills": ["grill-with-docs", "to-spec", "to-tickets", "implement", "tdd", "diagnosing-bugs", "pr"]}],

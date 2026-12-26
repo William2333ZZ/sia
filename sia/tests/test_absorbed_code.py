@@ -33,25 +33,25 @@ class RejectTarget(unittest.TestCase):
         definition.parse({"nodes": self.chain("g")})
 
     def test_non_ancestors_are_rejected(self):
-        self.rejects(self.chain("b"), "不能退回到自己")
-        self.rejects(self.chain("x"), "不在它的上游")
-        self.rejects(self.chain("ghost"), "不存在")
-        self.rejects([n("a", reject_to="b", max_reworks=1), n("b", ["a"])], "不在它的上游")  # 下游也不行
+        self.rejects(self.chain("b"), "sends an issue back to itself")
+        self.rejects(self.chain("x"), "which is no node before it")
+        self.rejects(self.chain("ghost"), "which is no node before it")
+        self.rejects([n("a", reject_to="b", max_reworks=1), n("b", ["a"])], "which is no node before it")  # 下游也不行
 
     def test_diamond_may_reject_to_the_source(self):
         definition.parse({"nodes": [n("s"), n("l", ["s"]), n("r", ["s"]),
                                     n("j", ["l", "r"], reject_to="s", max_reworks=1)]})
 
     def test_reject_to_needs_max_reworks_of_at_least_one(self):
-        self.rejects([n("a"), n("b", ["a"], reject_to="a")], "必须写 max_reworks")
-        self.rejects([n("a"), n("b", ["a"], reject_to="a", max_reworks=0)], "必须写 max_reworks")
+        self.rejects([n("a"), n("b", ["a"], reject_to="a")], 'sets "reject_to" without "max_reworks"')
+        self.rejects([n("a"), n("b", ["a"], reject_to="a", max_reworks=0)], 'sets "reject_to" without "max_reworks"')
 
     def test_field_shapes(self):
-        self.rejects([n("a"), n("b", ["a"], max_reworks=1)], "必须写 reject_to")
+        self.rejects([n("a"), n("b", ["a"], max_reworks=1)], 'without "reject_to"')
         self.rejects([n("a"), n("b", ["a"], reject_to="a", max_reworks=-1)], "max_reworks")
         self.rejects([n("a"), n("b", ["a"], reject_to="a", max_reworks=True)], "max_reworks")
-        self.rejects([n("a", produces=["x", "x"])], "重复的产物名")
-        self.rejects([{"id": "g", "kind": "gate", "role": "甲", "op": "review_copy", "reject_to": "g"}], "不认识的字段")
+        self.rejects([n("a", produces=["x", "x"])], "lists the same artifact twice")
+        self.rejects([{"id": "g", "kind": "gate", "role": "甲", "op": "review_copy", "reject_to": "g"}], "unknown fields")
 
 
 class ShippedRoles(unittest.TestCase):
@@ -82,11 +82,11 @@ class RoleFormat(unittest.TestCase):
 
     def test_bad_roles(self):
         self.rejects({"roles": []}, "roles")
-        self.rejects({"roles": [{"prompt": "x"}]}, "缺 name")
-        self.rejects({"roles": [{"name": "甲"}]}, "缺 prompt")
-        self.rejects({"roles": [{"name": "甲", "prompt": " "}]}, "缺 prompt")
-        self.rejects({"roles": [{"name": "甲", "prompt": "x"}, {"name": "甲", "prompt": "y"}]}, "重复")
-        self.rejects({"roles": [{"name": "甲", "prompt": "x", "model": "m"}]}, "不支持的字段")
+        self.rejects({"roles": [{"prompt": "x"}]}, "missing its name")
+        self.rejects({"roles": [{"name": "甲"}]}, "missing its prompt")
+        self.rejects({"roles": [{"name": "甲", "prompt": " "}]}, "missing its prompt")
+        self.rejects({"roles": [{"name": "甲", "prompt": "x"}, {"name": "甲", "prompt": "y"}]}, "two roles named")
+        self.rejects({"roles": [{"name": "甲", "prompt": "x", "model": "m"}]}, "unknown fields")
         self.rejects({"roles": [{"name": "甲", "prompt": "x", "skills": "tdd"}]}, "skills")
 
     def test_good_role(self):

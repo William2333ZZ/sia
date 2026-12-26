@@ -56,71 +56,78 @@ class Station:
     tools: tuple = ()
 
 
-def _strs(raw: dict, key: str, where: str, required: bool) -> tuple:
+def _strs(raw: dict, key: str, where: str, required: bool, source: str) -> tuple:
     v = raw.get(key, None if required else [])
     if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v) or (required and not v):
-        raise StationError(f"{where}的 {key} 必须是{'非空' if required else ''}字符串列表")
+        kind = "a non-empty list of non-empty strings" if required else "a list of non-empty strings"
+        raise StationError(f'{source}: {where} needs "{key}" to be {kind}.')
     return tuple(v)
 
 
-def parse_station(raw) -> Station:
+def parse_station(raw, source: str | None = None) -> Station:
+    if source is None:
+        raw_name = raw.get("name") if isinstance(raw, dict) else None
+        source = f"stations/{raw_name}.json" if isinstance(raw_name, str) and raw_name else "stations/<unnamed>.json"
     if not isinstance(raw, dict):
-        raise StationError("Station 必须是对象")
+        raise StationError(f"{source}: a station must be a JSON object.")
     name = raw.get("name")
     if not isinstance(name, str) or not name:
-        raise StationError("Station 缺 name")
-    where = f"Station {name}"
+        raise StationError(f"{source}: this station is missing its name.")
+    where = f'the station "{name}"'
     extra = set(raw) - _FIELDS
     if extra:
-        raise StationError(f"{where}有不支持的字段：{', '.join(sorted(extra))}")
+        raise StationError(f'{source}: {where} has unknown fields: {", ".join(sorted(extra))}.')
     purpose = raw.get("purpose")
     if not isinstance(purpose, str) or not purpose.strip():
-        raise StationError(f"{where}缺 purpose")
+        raise StationError(f'{source}: {where} is missing its "purpose".')
     runner = raw.get("runner")
     if runner not in RUNNERS:
-        raise StationError(f"{where}的 runner 未知：{runner!r}（只有 {', '.join(RUNNERS)}）")
+        allowed = " or ".join(f'"{r}"' for r in RUNNERS)
+        raise StationError(f'{source}: {where} has "runner" set to {runner!r}; it must be {allowed}.')
     reviews = raw.get("reviews", False)
     if not isinstance(reviews, bool):
-        raise StationError(f"{where}的 reviews 必须是布尔值")
+        raise StationError(f'{source}: {where} needs "reviews" to be true or false.')
     agents = raw.get("agents", [])
     if not isinstance(agents, list) or not all(isinstance(a, dict) for a in agents):
-        raise StationError(f"{where}的 agents 必须是对象列表")
+        raise StationError(f'{source}: {where} needs "agents" to be a list of objects.')
     role, skills = "", ()
     if runner == "kernel":
         if agents:
-            raise StationError(f"{where}由内核做，agents 必须为空")
+            raise StationError(f'{source}: {where} is run by the Kernel, so its "agents" must be empty.')
     else:
         if len(agents) != 1:
-            raise StationError(f"{where}的 agents 必须恰好一个（一站多个 Agent 合作留给以后的项）")
+            raise StationError(f'{source}: {where} needs exactly one agent (several agents at one Station are not supported yet).')
         a = agents[0]
         bad = set(a) - {"role", "skills"}
         if bad:
-            raise StationError(f"{where}的 agent 有不支持的字段：{', '.join(sorted(bad))}")
+            raise StationError(f'{source}: {where}: its agent has unknown fields: {", ".join(sorted(bad))}.')
         role = a.get("role")
         if not isinstance(role, str) or not role:
-            raise StationError(f"{where}的 agent 缺 role")
-        skills = _strs(a, "skills", f"{where}的 agent", False)
+            raise StationError(f'{source}: {where}: its agent is missing its "role".')
+        skills = _strs(a, "skills", f"{where}'s agent", False, source)
     env = raw.get("environment", {})
     if not isinstance(env, dict) or set(env) - _ENV_FIELDS:
-        raise StationError(f"{where}的 environment 必须是只含 {', '.join(sorted(_ENV_FIELDS))} 的对象")
-    return Station(name, purpose, _strs(raw, "criteria", where, True), runner,
-                   _strs(raw, "inputs", where, True), _strs(raw, "outputs", where, True), reviews, role, skills,
-                   _strs(env, "reads", f"{where}的 environment", False),
-                   _strs(env, "writes", f"{where}的 environment", False),
-                   _strs(env, "tools", f"{where}的 environment", False))
+        raise StationError(f'{source}: {where} needs "environment" to be an object with only these keys: {", ".join(sorted(_ENV_FIELDS))}.')
+    return Station(name, purpose, _strs(raw, "criteria", where, True, source), runner,
+                   _strs(raw, "inputs", where, True, source), _strs(raw, "outputs", where, True, source), reviews, role, skills,
+                   _strs(env, "reads", f"{where}'s environment", False, source),
+                   _strs(env, "writes", f"{where}'s environment", False, source),
+                   _strs(env, "tools", f"{where}'s environment", False, source))
 
 
 def load_dir(path) -> dict:
     """读一个目录里的全部 *.json，返回 {站名: Station}；站名重复报错。"""
     lib: dict[str, Station] = {}
     for p in sorted(Path(path).glob("*.json")):
+        source = f"stations/{p.name}"
         try:
             with open(p, encoding="utf-8") as f:
-                st = parse_station(json.load(f))
-        except (OSError, json.JSONDecodeError) as e:
-            raise StationError(f"读不了 Station 文件 {p}：{e}") from e
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            raise StationError(f"{source}: cannot read this station file: {e}") from e
+        st = parse_station(data, source=source)
         if st.name in lib:
-            raise StationError(f"重复的 Station 名：{st.name}")
+            raise StationError(f'{source}: the station name "{st.name}" is used by two files in stations/.')
         lib[st.name] = st
     return lib
 

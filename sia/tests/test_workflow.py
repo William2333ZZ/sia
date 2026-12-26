@@ -254,7 +254,9 @@ class Review(unittest.TestCase):
         for item in (None, {"number": 7, "title": "t", "body": "b"}, KL):
             nxt = decide(*self._fail_history(), item=item)["next"]
             self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "fix"))
-            self.assertEqual(nxt["prompt"], "The reviewer failed the change. Report:\n有一条做不到\nFix it, then hand off again.")
+            self.assertEqual(nxt["prompt"], "The reviewer failed the change. Report:\n有一条做不到\n"
+                                            "Each finding is one example. Follow {pstack}/skills/principle-fix-root-causes/SKILL.md: "
+                                            "fix its cause and every other place with the same fault, then hand off again.")
 
     def test_pass_after_skill_wraps_up_ok_and_files_followups(self):
         h = [call(REV, {"skill": "code-review"}, step="review"),
@@ -321,8 +323,8 @@ class Review(unittest.TestCase):
         for h in (fails, gave_up):
             for item in (KL, None):
                 prompt = decide(*h, item=item)["next"]["prompt"]
-                self.assertIn('This change was not adopted: the running version is still "基线".', prompt)
-                self.assertIn("Reproduce on 基线 before you file anything.", prompt)
+                self.assertIn('This change was not adopted: the running version is still "start".', prompt)
+                self.assertIn("Reproduce on start before you file anything.", prompt)
 
     def test_passing_wrapup_has_no_not_adopted_note(self):
         h = [call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "做完了"})]
@@ -353,7 +355,7 @@ class Review(unittest.TestCase):
         for item in (KL, None):
             p = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), item=item)["next"]["prompt"]
             self.assertIn("Fail only for (1) an acceptance criterion not met or (2) the change breaking behaviour that worked before", p)
-            self.assertIn("Everything else goes in followups.", p)
+            self.assertIn("All else, and what no user would hit, goes in followups.", p)
             self.assertNotIn("round", p)
 
     def test_reviewer_brief_draws_the_fail_line(self):
@@ -366,14 +368,12 @@ class Review(unittest.TestCase):
         self.assertIn("不借复审扩大范围", text)
         self.assertIn("amend", text)
 
-    def test_review_station_states_the_line(self):
+    def test_review_station_holds_only_the_generic_layer(self):
         from sia import station
-        from sia import definition
-        node = next(n for n in workflow.DEFAULT_DEFINITION.nodes if n.station == "review")
-        crit = " ".join(c for c, _ in definition.effective_criteria(station.default_library()["review"], node.criteria))
-        self.assertIn("followups", crit)
-        self.assertIn("会让结果出错", crit)
-        self.assertNotIn("followups", " ".join(station.default_library()["review"].criteria))
+        lib = station.default_library()
+        crit = " ".join(lib["review"].criteria)
+        self.assertNotIn("followups", crit)
+        self.assertIn("验收条件都满足", crit)
 
 
 class Ending(unittest.TestCase):
@@ -646,6 +646,33 @@ class RefusedReviewCopyDone(unittest.TestCase):
              call(IMPL, {"done": "x"})]
         out = decide(*h, item=self.item)
         self.assertEqual(out["next"]["step"], "wrapup:ok")
+
+
+class WrapupSummary(unittest.TestCase):
+    """#1166: the wrap-up ends with one plain sentence, read from the last verdict."""
+
+    def test_a_passed_wrapup_says_review_passed_the_change(self):
+        from sia.tests.test_change_note import SAMPLE
+        h = [call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review"),
+             call(IMPL, {"done": "d"}), call(REV, {"done": True}, step="wrapup:ok")]
+        self.assertEqual(decide(*h)["done"], {"ok": True, "summary": "Review passed the change."})
+
+    def test_a_failed_wrapup_quotes_the_why_of_the_last_verdict_as_it_is(self):
+        h = [call(REV, {"verdict": "fail", "report": "r", "why": "The list still crashes."}, step="review"),
+             call(IMPL, {"give_up": "cannot"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
+        self.assertEqual(decide(*h)["done"], {"ok": False,
+                                              "summary": "Review did not pass the change: The list still crashes."})
+
+    def test_a_failed_wrapup_without_a_why_says_only_that_review_did_not_pass(self):
+        h = [call(REV, {"verdict": "fail", "report": "r"}, step="review"),
+             call(IMPL, {"give_up": "cannot"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
+        self.assertEqual(decide(*h)["done"], {"ok": False, "summary": "Review did not pass the change."})
+
+    def test_anything_else_says_the_work_ended_without_a_finished_change(self):
+        h = [call(REV, {"report": "只有报告"}, step="review"),
+             call(IMPL, {"done": "d"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
+        self.assertEqual(decide(*h)["done"], {"ok": False,
+                                              "summary": "The work ended without a finished change."})
 
 
 if __name__ == "__main__":

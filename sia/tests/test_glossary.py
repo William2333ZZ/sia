@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import unittest
 
+from sia.tests.test_kernel_doc_citations import kernel_owned
+
 ROOT = Path(__file__).resolve().parents[2]
 GLOSSARY = ROOT / "GLOSSARY.md"
 
@@ -54,6 +56,8 @@ def chinese_in_use():
     for folder in SCAN_DIRS:
         for path in (ROOT / folder).rglob("*"):
             if not path.is_file() or "__pycache__" in path.parts or path == Path(__file__).resolve():
+                continue
+            if kernel_owned(path.relative_to(ROOT).as_posix()):
                 continue
             try:
                 body = path.read_text(encoding="utf-8")
