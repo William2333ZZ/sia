@@ -220,12 +220,20 @@ class AtWork(MadeUp):
                 ("at Check", {"role": "reviewer"}, {"phase": "verify"}),
                 ("in line for Check", {"role": "reviewer"}, {"phase": "verify", "in_line": True}),
                 ("at Check", {}, {"phase": "project_land", "project": {"name": "my-app"}}),
-                ("at Install", {}, {"phase": "project_land", "project": {"name": "my-app", "pr": 3}})):
+                ("at Deliver", {}, {"phase": "project_land", "project": {"name": "my-app", "pr": 3}})):
             with self.subTest(station, **fields):
                 a = self.run_on(5, status="running", **fields)
                 if called:
                     self.k.record.event("call_started", a["id"], **called)
                 self.assertEqual(self.part(status.AT_WORK)[-1].split("  ")[-1], f"Run {a['number']}, {station}, 1 min")
+
+    def test_one_run_says_it_too(self):
+        for resumes, said in ((0, ""), (2, " since it went on; stopped and resumed 2 times")):
+            with self.subTest(resumes=resumes):
+                a = self.run_on(5, status="running", agent_pgid=2**30, resumes=resumes, active_seconds=90.0 * resumes)
+                self.k.record.event("call_started", a["id"], role="implementer")
+                self.assertRegex(status.one(self.k, a["id"])[1],
+                                 rf"\n- Result: in progress, at Implement\n- At work for \d+ s{said}\n- Workspace")
 
 
 class InLine(MadeUp):
