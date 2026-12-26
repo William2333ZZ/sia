@@ -791,6 +791,9 @@ class Launch:
     # Linux: the program reaches the hosts of its supply.Program.egress through the Kernel's egress relay (ADR-0039):
     # its argv starts with the boot that joins EGRESS_PORT in the sandbox to EGRESS_SOCKET (agents.EGRESS_BOOT)
     egress: bool = False
+    # Linux: the hosts a person named for the packages of the project it works for (projects.packages, ADR-0047), through
+    # the same relay and behind the same boot (agents.with_packages)
+    packages: tuple[str, ...] = ()
     stdin: str | None = None                 # written to the program's standard input (a prompt too long for argv)
     # The port the model gateway boot listens on inside the sandbox (ADR-0030, ADR-0042). OpenCode keeps GATEWAY_PORT.
     # A cursor launch names the port cursor_port picks for this instance, so two calls of one Run listen apart.
@@ -829,8 +832,8 @@ AGENT_MARK = "SIA_AGENT"
 
 def _checked(inst: Instance, launch: Launch) -> None:
     """A launch against the program family it starts (Instance.program): the variables it adds are in LAUNCH_ENV for
-    that family, compared exactly; its secret belongs to that family (Secret.family); a way out only on Linux, for a
-    family with hosts to reach (supply.Program.egress)."""
+    that family, compared exactly; its secret belongs to that family (Secret.family); a way out only on Linux, to its own
+    hosts only for a family that has any (supply.Program.egress)."""
     extra = [name for name, _ in launch.env if name not in LAUNCH_ENV.get(inst.program, ())]
     if extra:
         raise ValueError(f"a launch of {inst.program} may not add {extra} to the environment (launcher.LAUNCH_ENV)")
@@ -838,6 +841,8 @@ def _checked(inst: Instance, launch: Launch) -> None:
         raise ValueError(f"{launch.secret} is {SECRETS[launch.secret].family}'s secret, not {inst.program}'s")
     if launch.egress and (SYSTEM != "linux" or not supply.program(inst.program).egress):
         raise ValueError(f"a launch of {inst.program} has no way out of the sandbox here (supply.Program.egress, Linux)")
+    if launch.packages and SYSTEM != "linux":
+        raise ValueError("only the Linux sandbox has a way out for packages (projects.packages)")
 
 
 def ancestors(p: Path) -> list[str]:
@@ -1200,9 +1205,10 @@ def bwrap_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = ()
 
 
 def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
-    """The Linux environment: no proxy (there is no network in the sandbox), no gh login. A launch with a way out (Launch.egress) gets the
-    boot's port in its own sandbox as its proxy, and what macOS gives every instance of that program: its own temp
-    folder, no self-update, no traffic it does not need (which the relay would refuse anyway)."""
+    """The Linux environment: no proxy (there is no network in the sandbox), no gh login. A launch with a way out (Launch.egress,
+    Launch.packages) gets the boot's port in its own sandbox as its proxy. One to its program's own hosts also gets what macOS
+    gives every instance of that program: its own temp folder, no self-update, no traffic it does not need (which the relay
+    would refuse anyway). Yarn 2 and newer read no proxy variable but their own."""
     tools = [str(d) for p in inst.read for d in ((p,) if p.name == "bin" else (p / "bin",)) if d.is_dir()]
     way_out = f"http://127.0.0.1:{EGRESS_PORT}"
     return _added({
@@ -1214,8 +1220,10 @@ def _linux_env(inst: Instance, launch: Launch) -> dict[str, str]:
         "SHELL": "/bin/bash",
         "LANG": "C.UTF-8",
         "GIT_TERMINAL_PROMPT": "0",
-        **({"HTTPS_PROXY": way_out, "HTTP_PROXY": way_out, "NO_PROXY": "localhost,127.0.0.1,::1",
-            "CLAUDE_CODE_TMPDIR": str(inst.tmp), "DISABLE_AUTOUPDATER": "1",
+        **({"HTTPS_PROXY": way_out, "HTTP_PROXY": way_out, "NO_PROXY": "localhost,127.0.0.1,::1"}
+           if launch.egress or launch.packages else {}),
+        **({"YARN_HTTPS_PROXY": way_out, "YARN_HTTP_PROXY": way_out} if launch.packages else {}),
+        **({"CLAUDE_CODE_TMPDIR": str(inst.tmp), "DISABLE_AUTOUPDATER": "1",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"} if launch.egress else {}),
     }, inst, launch)
 
@@ -1710,10 +1718,10 @@ def handed_over(inst: Instance, launch: Launch, kernel_dir: Path) -> tuple[dict[
     return {secret.pipe: str(r)}, (r,)
 
 
-# ---------------------------------------------------------------- the way out of the Linux sandbox (ADR-0039)
-# Inside the sandbox a launch with a way out (Launch.egress) runs behind agents.EGRESS_BOOT, which listens on
-# EGRESS_PORT there and joins each connection to EGRESS_SOCKET in the instance's state folder. serving_egress serves
-# that socket from outside for the length of the start (kernel/egress.py): CONNECT to the program's hosts on 443 only.
+# ---------------------------------------------------------------- the way out of the Linux sandbox (ADR-0039, ADR-0047)
+# Inside the sandbox a launch with a way out (Launch.egress, Launch.packages) runs behind agents.EGRESS_BOOT, which listens
+# on EGRESS_PORT there and joins each connection to EGRESS_SOCKET in the instance's state folder. serving_egress serves
+# that socket from outside for the length of the start (kernel/egress.py): CONNECT to the launch's hosts on 443 only.
 EGRESS_SOCKET = "egress.sock"
 EGRESS_PORT = 8766
 
@@ -1721,14 +1729,16 @@ EGRESS_PORT = 8766
 @contextlib.contextmanager
 def serving_egress(inst: Instance, launch: Launch):
     """The egress relay of one start, for a launch with a way out (and nothing for any other): the hosts of the
-    instance's program family alone (supply.Program.egress), through the proxy the Kernel config names (or directly
-    without one). Yields the relay (None without one); it is stopped, and its socket removed, when the start ends."""
-    if not launch.egress:
+    instance's program family (supply.Program.egress) for Launch.egress, and the hosts in Launch.packages, through the proxy
+    the Kernel config names (or directly without one). Yields the relay (None without one); it is stopped, and its socket
+    removed, when the start ends."""
+    if not (launch.egress or launch.packages):
         yield None
         return
     _checked(inst, launch)
     proxy = _network.proxy
-    relay = egress.Relay(supply.program(inst.program).egress, (proxy.host, proxy.port) if proxy else None)
+    own = supply.program(inst.program).egress if launch.egress else ()
+    relay = egress.Relay((*own, *launch.packages), (proxy.host, proxy.port) if proxy else None)
     try:
         relay.start(str(inst.state_dir / EGRESS_SOCKET))
     except OSError as e:
@@ -1871,7 +1881,7 @@ def unreadable(inst: Instance, launch: Launch, file: Path, protected: tuple[Path
     first = () if supply.program(program).opens_paths else ("resolve",)
     try:
         p = run_sandboxed(inst, [sys.executable, "-I", "-S", "-c", READ_CHECK, str(file), *first], protected,
-                          timeout=READ_CHECK_SECONDS, launch=replace(launch, stdin=None, egress=False))
+                          timeout=READ_CHECK_SECONDS, launch=replace(launch, stdin=None, egress=False, packages=()))
     except (OSError, subprocess.SubprocessError) as e:
         return f"the check did not run ({type(e).__name__})"
     return "" if p.returncode == 0 else (p.stderr.strip().splitlines() or [f"exit code {p.returncode}"])[-1][:300]

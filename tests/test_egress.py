@@ -214,6 +214,17 @@ class Relayed(unittest.TestCase):
         self.assertEqual(self.proxy.asked, [])
         self.assertEqual(r.refused, 7)
 
+    def test_the_names_it_refused_are_kept_once_each_and_ten_at_most(self):
+        """A text tells the person which host the tests asked for, so only a name that they could allow is kept."""
+        r = self.relay(hosts=(HOST, "local.example.com"))
+        for asked in ("registry.example.com:443", "registry.example.com:443", f"{HOST}:443", f"{HOST}:80", f"{PUBLIC4}:443",
+                      "local.example.com:443", "no_name:443"):
+            self.connect(f"CONNECT {asked} HTTP/1.1\r\n\r\n".encode())
+        self.assertEqual(r.names, ["registry.example.com"])
+        for i in range(12):
+            self.connect(f"CONNECT h{i}.example.com:443 HTTP/1.1\r\n\r\n".encode())
+        self.assertEqual(r.names, ["registry.example.com", *(f"h{i}.example.com" for i in range(9))])
+
     def test_the_head_has_one_deadline_however_slowly_it_comes(self):
         r = self.relay()
         s = socket.socket(socket.AF_UNIX)
@@ -349,6 +360,37 @@ class Boot(unittest.TestCase):
         self.assertEqual(p.stdout.splitlines(), ["stdin:the prompt", "pipe:not-a-real-token",
                                                  "relay:HTTP/1.1 200 Connection established"])
 
+    def says(self, path: Path, words: str) -> str:
+        """A socket at path that says words to who joins it, and a free port to join it at."""
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+        server.bind(str(path))
+        server.listen()
+
+        def answer() -> None:
+            with server.accept()[0] as client:
+                client.sendall(words.encode())
+        threading.Thread(target=answer, daemon=True).start()
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            return str(free.getsockname()[1])
+
+    def test_it_stands_before_the_boot_of_a_model_gateway_too(self):
+        """OpenCode and Cursor start behind a boot already. With packages this one stands before theirs: each port leads to its
+        own socket, and the program gets its stdin as before."""
+        child = ("import socket, sys\n"
+                 "print([socket.create_connection(('127.0.0.1', int(p))).recv(99).decode() for p in sys.argv[1:]], sys.stdin.read())")
+        for program, boot, stdin in (("cursor", agents.EGRESS_BOOT, "the prompt"), ("opencode", agents.GATEWAY_BOOT, "")):
+            with self.subTest(program):
+                d = Path(tempfile.mkdtemp(prefix="eg-"))
+                self.addCleanup(shutil.rmtree, d, True)
+                packages, model = self.says(d / "egress", "the registry"), self.says(d / "gateway", "the model")
+                p = subprocess.run([sys.executable, "-I", "-c", agents.EGRESS_BOOT, str(d / "egress"), packages,
+                                    sys.executable, "-I", "-c", boot, str(d / "gateway"), model,
+                                    sys.executable, "-I", "-c", child, packages, model],
+                                   input="the prompt", capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.stdout, f"['the registry', 'the model'] {stdin}\n", p.stderr)
+
     def test_the_gateway_boot_still_gives_its_program_neither(self):
         p = self.run_boot(agents.GATEWAY_BOOT)
         self.assertNotEqual(p.returncode, 0)
@@ -419,6 +461,36 @@ class Plumbing(unittest.TestCase):
             with launcher.serving_egress(self.inst, launcher.Launch(("x",))) as relay:
                 self.assertIsNone(relay)
                 self.assertFalse(sock.exists())
+
+    def test_the_hosts_a_person_named_are_open_beside_the_programs_own_and_never_the_other_way_round(self):
+        """A project's tests run as no program of their own: they get what the person named and no model's address."""
+        tests, call = launcher.Launch(("x",)), launcher.Launch(("x",), egress=True)
+        with self.linux():
+            for launch, opened in ((tests, (HOST,)), (call, ("api.anthropic.com", HOST))):
+                with self.subTest(opened), \
+                        launcher.serving_egress(self.inst, agents.with_packages(self.inst, launch, (HOST,))) as relay:
+                    self.assertEqual(relay.hosts, opened)
+
+    def test_packages_open_one_way_out_and_only_on_linux(self):
+        launch = launcher.Launch(("x",))
+        boot = [sys.executable, "-I", "-c", agents.EGRESS_BOOT, str(self.dir / "s" / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT)]
+        with self.linux():
+            self.assertEqual(agents.with_packages(self.inst, launch, ()), launch, "no host is named: nothing opens")
+            self.assertEqual(list(agents.with_packages(self.inst, launch, (HOST,)).argv), [*boot, "x"])
+            own = agents.through_egress(self.inst, launch)
+            self.assertEqual(agents.with_packages(self.inst, own, (HOST,)).argv, own.argv, "it stands behind that boot already")
+        with mock.patch.object(launcher, "SYSTEM", "darwin"), self.assertRaises(ValueError):
+            launcher.build_env(self.inst, launcher.Launch(("x",), packages=(HOST,)))
+
+    def test_the_installers_find_the_way_out_and_this_machine_stays_direct(self):
+        """NO_PROXY: what a program sends to its model goes to the gateway's port on 127.0.0.1, not to the relay."""
+        with self.linux():
+            env = launcher.build_env(self.inst, launcher.Launch(("x",), packages=(HOST,)))
+        way_out = f"http://127.0.0.1:{launcher.EGRESS_PORT}"
+        self.assertEqual({k: v for k, v in env.items() if "PROXY" in k}, {
+            "HTTPS_PROXY": way_out, "HTTP_PROXY": way_out, "NO_PROXY": "localhost,127.0.0.1,::1",
+            "YARN_HTTPS_PROXY": way_out, "YARN_HTTP_PROXY": way_out})
+        self.assertFalse([k for k in env if "CLAUDE" in k], "a project's test is no Claude Code")
 
 
 if __name__ == "__main__":

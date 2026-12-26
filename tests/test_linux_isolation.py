@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -250,6 +251,44 @@ class Egress(Case):
             r = launcher.run_sandboxed(inst, list(launch.argv), launch=launch)
         self.assertEqual(r.stdout.splitlines(), ["HTTP/1.1 200 Connection established", "HTTP/1.1 403 Forbidden",
                                                  "direct: closed"], r.stderr)
+        self.assertEqual(proxy.asked, [f"CONNECT {PUBLIC4}:443 HTTP/1.1"])
+
+    def test_the_hosts_of_a_projects_packages_are_open_behind_a_model_gateway_too(self):
+        """What a person named for a project, and nothing else: not another host, not the program's own, not this machine. The
+        boot of a model gateway stands behind this one, as at OpenCode and Cursor."""
+        from tests.test_egress import PUBLIC4, FakeProxy, infos
+        proxy = FakeProxy()
+        self.addCleanup(proxy.close)
+        port = proxy.address[1]
+        net = launcher.Network(said=True, proxy=launcher.Proxy(f"http://127.0.0.1:{port}", "127.0.0.1", port))
+        real = launcher.egress.Relay
+        inst = self.inst()
+        launcher.prepare_state(inst)
+        gateway = socket.socket(socket.AF_UNIX)
+        self.addCleanup(gateway.close)
+        gateway.bind(str(inst.state_dir / agents.GATEWAY_SOCKET))
+        gateway.listen()
+        threading.Thread(target=lambda: gateway.accept()[0].sendall(b"the model"), daemon=True).start()
+        child = ("import os, socket\n"
+                 "from urllib.parse import urlsplit\n"
+                 "way_out = urlsplit(os.environ['HTTPS_PROXY'])\n"
+                 "def ask(host):\n"
+                 "    s = socket.create_connection((way_out.hostname, way_out.port), timeout=10)\n"
+                 "    s.sendall(f'CONNECT {host}:443 HTTP/1.1\\r\\n\\r\\n'.encode())\n"
+                 "    return s.recv(100).decode().splitlines()[0]\n"
+                 "for host in ('registry.example.com', 'other.example.com', 'api.anthropic.com', 'local.example.com'): print(ask(host))\n"
+                 f"print(socket.create_connection(('127.0.0.1', {agents.OPENCODE_PORT}), timeout=10).recv(99).decode())\n"
+                 "try:\n"
+                 f"    socket.create_connection(('127.0.0.1', {port}), timeout=3); print('this machine: open')\n"
+                 "except OSError: print('this machine: closed')\n")
+        launch = agents.with_packages(inst, launcher.Launch((
+            sys.executable, "-I", "-c", agents.GATEWAY_BOOT, str(inst.state_dir / agents.GATEWAY_SOCKET), str(agents.OPENCODE_PORT),
+            sys.executable, "-I", "-c", child)), ("registry.example.com", "local.example.com"))
+        with mock.patch.object(launcher, "_network", net), mock.patch.object(launcher.egress, "Relay", lambda h, p: real(
+                h, p, resolve=lambda host, *a, **k: infos("127.0.0.1" if host == "local.example.com" else PUBLIC4))):
+            r = launcher.run_sandboxed(inst, list(launch.argv), launch=launch)
+        self.assertEqual(r.stdout.splitlines(), ["HTTP/1.1 200 Connection established", *["HTTP/1.1 403 Forbidden"] * 3,
+                                                 "the model", "this machine: closed"], r.stderr)
         self.assertEqual(proxy.asked, [f"CONNECT {PUBLIC4}:443 HTTP/1.1"])
 
 

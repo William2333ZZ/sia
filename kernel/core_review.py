@@ -204,8 +204,9 @@ CHECKLIST = {
                   "tests.test_finding_programs"),
     },
     "kernel/egress.py": {
-        "prevents": "A program with a way out of the Linux sandbox reaches only its own hosts (supply.Program.egress), "
-                    "by name, over TLS on port 443, and nothing on this machine or a local network (ADR-0039).",
+        "prevents": "A start with a way out of the Linux sandbox reaches only the hosts it lists (its program's own, and "
+                    "those a person named for its project's packages), by name, over TLS on port 443, and nothing on this "
+                    "machine or a local network (ADR-0039, ADR-0047).",
         "asks": ("Does the relay still answer only CONNECT <host>:443 for a listed name, compared exactly, with no "
                  "address, other port, other method or trailing dot let through?",
                  "Does it still resolve the name itself and refuse it when any address is not public (loopback, "

@@ -5,7 +5,10 @@ runs inside its sandbox behind a small boot (agents.EGRESS_BOOT) that listens on
 connection to a unix socket in the instance's state directory; the program gets HTTPS_PROXY=http://127.0.0.1:<port>.
 A Relay serves that socket from outside the sandbox for the length of one start, and does one thing:
 
-    CONNECT <host>:443    for a host in the program's list (supply.Program.egress), compared by name
+    CONNECT <host>:443    for a host that this start may reach, compared by name
+
+Such a host is one of the program's own (supply.Program.egress), or one that a person named for the packages of the project
+that the start works for (projects.packages, ADR-0047).
 
 It resolves the name itself and refuses it when any address it resolves to is not on the public internet (loopback,
 private, link-local, shared, reserved, multicast; for IPv6 anything outside global unicast 2000::/3, so also every form
@@ -42,9 +45,10 @@ CONNECT_SECONDS = 15
 IDLE_SECONDS = 600  # a tunnel that carries no byte either way for this long is closed
 MAX_TUNNELS = 64
 LONGEST_PATH = 100  # bytes: a unix socket's path must fit in sockaddr_un on both systems
+MOST_NAMES = 10  # refused names kept from one start, for a text that a person reads
 # A host name as DNS writes it, in lower case: dotted labels of letters, digits and hyphens, no trailing dot. An IP
 # address never matches (its last label is digits), so a program cannot name an address.
-_NAME = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+NAME = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _REQUEST = re.compile(rb"CONNECT ([!-~]{1,300}) HTTP/1\.[01]")
 _PROXY_ANSWER = re.compile(rb"HTTP/1\.[01] 200(?: [ -~]*)?")
 # The only IPv6 addresses opened: global unicast. Outside it are the forms that carry an IPv4 address (::/96, the
@@ -55,11 +59,12 @@ _REASONS = {400: "Bad Request", 403: "Forbidden", 405: "Method Not Allowed", 408
 
 
 class Refused(Exception):
-    """What the relay answers instead of a tunnel: an HTTP status and why, in plain words."""
+    """What the relay answers instead of a tunnel: an HTTP status and why, in plain words. unlisted: the host, when all that
+    is wrong with it is that nobody listed it."""
 
-    def __init__(self, status: int, why: str) -> None:
+    def __init__(self, status: int, why: str, unlisted: str = "") -> None:
         super().__init__(why)
-        self.status, self.why = status, why
+        self.status, self.why, self.unlisted = status, why, unlisted
 
 
 def target(head: bytes, hosts: tuple[str, ...]) -> str:
@@ -71,8 +76,10 @@ def target(head: bytes, hosts: tuple[str, ...]) -> str:
     host, sep, port = m[1].decode("ascii").lower().rpartition(":")
     if not sep or port != str(PORT):
         raise Refused(403, f"the relay only opens port {PORT}")
-    if not _NAME.fullmatch(host) or host not in hosts:
-        raise Refused(403, f"{host[:100]} is not a host this program may reach")
+    if not NAME.fullmatch(host):
+        raise Refused(403, f"{host[:100]} is not the name of a host")
+    if host not in hosts:
+        raise Refused(403, f"{host[:100]} is not a host this program may reach", unlisted=host)
     return host
 
 
@@ -180,6 +187,7 @@ class Relay:
         self._open: set[socket.socket] = set()
         self.tunnels = 0
         self.refused = 0  # connections refused during this start: a count, for the record of the call
+        self.names: list[str] = []  # the first MOST_NAMES hosts it refused because nobody listed them
 
     def serve(self, client: socket.socket) -> None:
         """Answer one connection from inside the sandbox: a tunnel to an allowed host, or a refusal."""
@@ -207,6 +215,8 @@ class Relay:
         except Refused as e:
             with self._lock:
                 self.refused += 1
+                if e.unlisted and e.unlisted not in self.names and len(self.names) < MOST_NAMES:
+                    self.names.append(e.unlisted)
             _reply(client, e.status, e.why)
         except OSError:
             pass
