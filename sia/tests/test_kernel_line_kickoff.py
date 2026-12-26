@@ -65,8 +65,8 @@ class Reviewer(unittest.TestCase):
 
     def test_the_kickoff_omits_sia_lessons_references(self):
         p = prompt(*REVIEW)
-        for ref in ("../impl/docs/agents/lessons.md", "copy/AGENTS.md", "./lessons.md",
-                    "copy/docs/agents/lessons.md", "supplies the lessons to apply"):
+        for ref in ("./lessons.md", "copy/AGENTS.md", "copy/docs/agents/lessons.md",
+                    "supplies the lessons to apply"):
             self.assertNotIn(ref, p)
         self.assertEqual(p, base.prompt(*REVIEW).replace(base.REVIEWER_LESSONS, ""))
 
