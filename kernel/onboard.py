@@ -3,14 +3,15 @@
 What it does, in this order. Each step first looks at how things are and leaves alone what is already so: run again,
 it changes nothing and says so. --dry-run stops after looking and says what it would do.
 
-1. The project's repo answers and is private (the Kernel pushes branches and PRs there, and on an own queue writes on
-   its Orders); the target branch is there, or the repo is empty and the first Order makes it.
+1. The project's repo answers. It is private, or the person says that everyone may read what SIA writes there (the Kernel
+   pushes branches and PRs, and on an own queue writes on its Orders): with --public, or as the answer to the one question
+   this command asks at a terminal. The target branch is there, or the repo is empty and the first Order makes it.
 2. On a local queue (github.kind "local"), a directory given as the project: its HEAD becomes the target branch of
    the Kernel's local repo for the project, only while that branch does not exist.
 3. A Line given as a package directory is installed (as `sia line install` does); one given by name must be installed.
-4. The registration (repo, branch, check, queue, Line, the person's own folder) and the project's seats: one write of the
-   Kernel config through k.config.rewrite(), refused unless the whole result still checks (registry; config.check when
-   seats change).
+4. The registration (repo, branch, check, queue, Line, that word, the person's own folder) and the project's seats: one
+   write of the Kernel config through k.config.rewrite(), refused unless the whole result still checks (registry;
+   config.check when seats change).
 5. Orders filed in SIA's queue on GitHub point at the project with the label project:<name>, so SIA's repo gets that
    label. An own queue needs none: the Kernel makes the labels it uses when it first uses them (ADR-0027).
 
@@ -28,7 +29,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kernel import config, desks, line_packages, project_tree, projects
+from kernel import config, desks, line_packages, project_tree, projects, questions
 from kernel.limits import ConfigError, refusal_reason
 from kernel.records import brief
 from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
@@ -52,6 +53,15 @@ class NeedsSame(Refused):
 
 class NeedsCheck(Refused):
     """The project is not registered yet, and no check command was given for it."""
+
+
+class NeedsWord(Refused):
+    """The repo is public, and the person has not said that everyone may read what SIA writes there."""
+
+    def __init__(self, repo: str) -> None:
+        super().__init__(f"{repo} is a public repo, so everyone could read what SIA writes there: {projects.WHAT_IT_WRITES}. If "
+                         "they may, run the same command with --public. If not, make the repo private first")
+        self.repo = repo
 
 
 @dataclass(frozen=True)
@@ -91,13 +101,34 @@ class Plan:
 
 def command(k, target: str | None, name: str | None = None, check: str | None = None, branch: str | None = None,
             queue: str | None = None, seats: int | None = None, line: str | None = None, folder: str | None = None,
-            dry_run: bool = False) -> tuple[int, str]:
-    """`sia project onboard <owner/repo or directory> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--folder] [--dry-run]`."""
+            public: bool = False, dry_run: bool = False) -> tuple[int, str]:
+    """`sia project onboard <owner/repo or directory> [--name] [--check] [--branch] [--queue] [--seats] [--line] [--folder] [--public] [--dry-run]`."""
+    about = (k, target or "", name, check, branch, queue, seats, line, folder)
     try:
-        plan = look(k, target or "", name, check, branch, queue, seats, line, folder)
+        try:
+            plan = look(*about, public=public)
+        except NeedsWord as e:
+            if dry_run:
+                raise
+            _ask_for_the_word(e)
+            plan = look(*about, public=True)
     except (Refused, ConfigError) as e:
         return EXIT_REFUSED, f"Not connected: {str(e).rstrip('.')}. Nothing was changed."
     return (EXIT_OK, _report(plan, dry_run)) if dry_run else connect(k, plan)
+
+
+def _ask_for_the_word(e: NeedsWord) -> None:
+    """Returns after the person's yes. Where there is no terminal to ask in, e stands: it names the option that says it."""
+    try:
+        said = questions.ask(f"{e.repo} is a public repo. Everyone could read what SIA writes there: {projects.WHAT_IT_WRITES}.\n"
+                             "May everyone read that? [y/n] ", questions.yes, no="")
+    except questions.Stopped:
+        raise e from None
+    except KeyboardInterrupt:  # Ctrl-C or Ctrl-D at the question: not said
+        print()
+        raise e from None
+    if not said:
+        raise Refused(f"{e.repo} is a public repo, and you do not want everyone to read what SIA writes there. Make it private first")
 
 
 def connect(k, plan: Plan) -> tuple[int, str]:
@@ -116,10 +147,11 @@ def connect(k, plan: Plan) -> tuple[int, str]:
 
 def look(k, target: str, name: str | None = None, check: str | None = None, branch: str | None = None,
          queue: str | None = None, seats: int | None = None, line: str | None = None, folder: str | None = None,
-         same: bool = False) -> Plan:
+         same: bool = False, public: bool = False) -> Plan:
     """What connecting target would change, changing nothing. Refused when it cannot be done (NeedsName and
-    NeedsCheck: until a name or the check command is given; NeedsSame: until the person said it is the same project), and
-    ConfigError when git cannot read the folder or SIA's copy."""
+    NeedsCheck: until a name or the check command is given; NeedsSame: until the person said it is the same project;
+    NeedsWord: until they said that everyone may read what SIA writes in this public repo), and ConfigError when git cannot
+    read the folder or SIA's copy."""
     raw = k.config.raw()
     reg, problem = projects.registry(raw)
     if problem:
@@ -161,6 +193,10 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
                          "(the Kernel runs only this one, and merges only when it passes)")
     if queue and (queue == "own" or "queue" in entry):
         entry["queue"] = queue
+    if public:
+        if local:
+            raise Refused(projects.NOBODY_READS)
+        entry["public"] = True
     install, entry_line = _line(k, name, line)
     if entry_line:
         entry["line"] = entry_line
@@ -172,7 +208,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     reach, refs = _reach(k, plan)
     seats_step = _seats(k, raw, candidate, plan, seats)
     label = [] if local or plan.p.own_queue else [_label(k, plan)]
-    plan.steps = [reach, *_seed_step(k, plan, refs, same), *install[1:], _register(plan, before),
+    plan.steps = [reach, *_public_step(k, plan), *_seed_step(k, plan, refs, same), *install[1:], _register(plan, before),
                   _queue(plan, before), _line_step(k, plan), seats_step, *_folder_step(k, plan, seed, folder), *label]
     plan.first_order = _first_order(raw, plan.p, local, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)
@@ -204,7 +240,7 @@ def _registered(reg: dict, repo: str, name: str | None, branch: str | None):
 
 
 def _reach(k, plan: Plan) -> tuple[Step, dict]:
-    """The repo answers and is private, and its branch is there unless it is empty or about to be seeded. Its refs."""
+    """The repo answers and SIA may write there, and its branch is there unless it is empty or about to be seeded. Its refs."""
     p = plan.p
     gh = project_tree.channel(k, p)
     try:
@@ -213,17 +249,26 @@ def _reach(k, plan: Plan) -> tuple[Step, dict]:
         private = gh.visibility()["private"]
     except (ConfigError, OSError, KeyError, ValueError) as e:
         raise Refused(f"Cannot reach {p.repo} ({brief(str(e), 200)})") from None
-    if not private:
-        raise Refused(f"{p.repo} is a public repo. The Kernel pushes branches and opens PRs there, and the PRs hold the "
-                      "change notes and review verdicts; in a public repo that is publishing. "
-                      "Make the repo private first")
+    if not desks.may_write(p, private):
+        raise NeedsWord(p.repo)
     if p.own_queue and (plan.old_entry or {}).get("queue") != "own":
         if why := projects.own_queue_problem(k, p):
             raise Refused(why.rstrip("。."))
     if plan.seed is None and (problem := project_tree.missing_branch(p, set(refs))):
         raise Refused(f"{p.repo}: {problem}. If the branch name is wrong, run it again with --branch")
-    return Step(f"{p.repo} can be reached and is a private repo"
+    return Step(f"{p.repo} can be reached and is a {'private' if private else 'public'} repo"
                 + ("" if refs or plan.seed else f"; it is empty now, and the Kernel creates the {p.branch} branch when the first Order is done")), refs
+
+
+def _public_step(k, plan: Plan) -> list[Step]:
+    """The person's word that everyone may read what SIA writes in the repo, when they gave it."""
+    p = plan.p
+    if not p.public:
+        return []
+    new = (plan.old_entry or {}).get("public") is not True
+    return [Step(f"Everyone may read what SIA writes in {p.repo}, as you said", new,
+                 f"Undo: `sia project public {p.name} no`"),
+            *(Step(why, note=True) for why in [projects.stands_still(k)] if why)]
 
 
 def head_of(folder: Path) -> str:
@@ -407,7 +452,7 @@ def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | No
     if local:
         how = f"`sia order add --project {p.name} --title \"<title>\" --body-file <body.md>`, then `sia approve <the number it gives>`"
     elif p.own_queue:
-        how = f"open an issue in {p.repo}, then `sia approve {p.name}#<number>`"
+        how = f"open an issue in {p.repo}{', which everyone can read' if p.public else ''}, then `sia approve {p.name}#<number>`"
     else:
         sia_repo = (raw.get("github") or {}).get("repo")
         how = (f"open an issue in {sia_repo}" if sia_repo else "open an issue in SIA's repo") \

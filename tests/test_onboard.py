@@ -16,8 +16,9 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from kernel import project_tree, publish, start
+from kernel import claude_login, onboard, project_tree, publish, start
 from kernel.supervisor import Kernel
+from tests import at_terminal
 from tests.linux_pretend import pretend_linux
 from tests.test_line_package import Case as LineCase
 from tests.test_orchestration import SIA
@@ -262,6 +263,77 @@ class Onboarding(Case):
                 self.assertIn(said, self.onboard(*FRONT, expect=2))
                 self.assertEqual(self.snapshot(), before)
 
+    def public_repo(self) -> None:
+        self.home.setup({}, parallel=2)
+        claude_login.save_token(self.home.kernel, b"made up")  # its agents do not read the keychain
+        self.seed({"README.md": "front end\n"})
+        self.project_gh()._write({**self.project_gh()._load(), "private": False})
+
+    def asked(self, *keys: str, expect: int, more: tuple = ()) -> str:
+        """Onboarding front at a terminal; keys: what the person types at the question."""
+        code, shown = at_terminal.run([*SIA, "--home", str(self.home.path), "project", "onboard", *FRONT, *more],
+                                      [("May everyone read that? [y/n] ", x) for x in keys], seconds=30)
+        self.assertNotIn("Traceback", shown)
+        self.assertEqual(code, expect, shown)
+        return shown
+
+    def test_a_public_repo_is_connected_once_the_person_says_that_everyone_may_read_it(self):
+        self.public_repo()
+        before = self.snapshot()
+        with self.subTest("where nothing can be asked, the way is named"):
+            for more in ((), ("--dry-run",)):
+                said = self.onboard(*FRONT, *more, expect=2)
+                self.assertIn("run the same command with --public", said)
+                self.assertIn("its commits and pull requests, with the Order's title, what changed and why", said, "what everyone could read")
+            self.assertIn("run the same command with --public", self.asked(expect=2, more=("--dry-run",)), "a look only asks nothing")
+        with self.subTest("no, and Ctrl-C"):
+            self.assertIn("you do not want everyone to read what SIA writes there", self.asked("n", expect=2))
+            self.assertIn("run the same command with --public", self.asked("\x03", expect=2))
+            self.assertIn("run the same command with --public", self.asked("\x04", expect=2))
+        self.assertEqual(self.snapshot(), before)
+        with self.subTest("yes"):
+            said = self.asked("what?", "y", expect=0)
+            self.assertIn("someone/sia-front is a public repo. Everyone could read what SIA writes there", said)
+            self.assertIn("Done: Everyone may read what SIA writes in someone/sia-front, as you said. Undo: `sia project public front no`", said)
+            self.assertIn("someone/sia-front can be reached and is a public repo", said)
+            self.assertIs(self.raw()["projects"]["front"]["public"], True)
+        with self.subTest("again: no question, no change"):
+            before = self.snapshot()
+            self.assertIn("Already: Everyone may read what SIA writes", self.asked(expect=0))
+            self.assertEqual(self.snapshot(), before)
+        with self.subTest("the undo it names"):
+            self.assertEqual(self.home.sia("project", "public", "front", "no").returncode, 0)
+            self.assertNotIn("public", self.raw()["projects"]["front"])
+
+    def test_with_the_option_nothing_is_asked_and_a_connected_project_gets_the_word_too(self):
+        self.public_repo()
+        self.project_gh()._write({**self.project_gh()._load(), "private": True})
+        self.assertNotIn("Everyone may read", self.onboard(*FRONT))
+        self.project_gh()._write({**self.project_gh()._load(), "private": False})
+        self.assertIn("--public", self.onboard("someone/sia-front", expect=2))
+        said = self.onboard("someone/sia-front", "--public", "--queue", "own")
+        self.assertIn("Done: Everyone may read", said)
+        self.assertIn("open an issue in someone/sia-front, which everyone can read, then", said)
+        self.assertIn("Nothing changed", self.onboard("someone/sia-front"))
+        with self.subTest("another branch of the repo is another project, and nothing was said of it"):
+            git(self.remote(), "branch", "dev", "main")
+            dev = ("someone/sia-front", "--name", "dev", "--branch", "dev", "--check", CHECK)
+            self.project_gh("dev")._write({**self.project_gh()._load()})
+            shutil.copytree(self.remote(), self.project_gh("dev")._repo(), dirs_exist_ok=True)
+            self.assertIn("--public", self.onboard(*dev, expect=2))
+        with self.subTest("the option belongs to onboard"):
+            before = self.snapshot()
+            r = self.home.sia("project", "add", "other", "someone/other", "--check", CHECK, "--public")
+            self.assertEqual((r.returncode, self.snapshot()), (2, before))
+            self.assertIn("`sia project public <name> yes`", r.stdout)
+
+    def test_the_word_comes_with_what_to_do_while_agents_can_read_the_keychain(self):
+        self.public_repo()
+        with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True):
+            code, said = onboard.command(Kernel(self.home.path), "someone/sia-front", check=CHECK, public=True)
+        self.assertEqual(code, 0, said)
+        self.assertIn("Note: SIA starts no Run while its agents can read this computer's keychain", said)
+
     def test_a_missing_branch_or_check_is_refused(self):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"}, branch="master")
@@ -476,6 +548,19 @@ class LocalQueue(Case):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(git(repo, "--git-dir", str(repo), "show", "main:app.txt"), "home page\n")
         return a
+
+    def test_without_github_nobody_is_asked_who_may_read(self):
+        work = self.local_home({1: impl_writes({"app.txt": "home page\n"})})
+        self.assertIn("this SIA has no GitHub", self.onboard(str(work), "--check", CHECK, "--public", expect=2))
+        code, said = at_terminal.run([*SIA, "--home", str(self.home.path), "project", "onboard", str(work), "--check", CHECK], [])
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("everyone", said.lower())
+        before = self.snapshot()
+        r = self.home.sia("project", "public", "front", "yes")
+        self.assertEqual((r.returncode, self.snapshot()), (2, before))
+        self.assertIn("this SIA has no GitHub", r.stdout)
+        self.first_order(self.home.kernel / "state/projects/front/local.git")
+        self.assertEqual(json.loads(self.home.sia("status", "--json").stdout)["closed_projects"], [])
 
     def far_away(self, whole: Path, *args: str) -> Path:
         """A clone made with these options, of a project whose repository cannot be reached any more."""

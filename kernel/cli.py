@@ -210,6 +210,8 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     sp.add_argument("--line", help="onboard: the Line its Orders go through: an installed Line's name, "
                                     "or a Line package directory (installed if it is not yet)")
     sp.add_argument("--folder", help="onboard: your own checkout of the owner/repo, so that SIA's page lists your git worktrees")
+    sp.add_argument("--public", action="store_true", help="onboard: everyone may read what SIA writes in this public repository; "
+                                                          "without it onboard asks, or refuses where it cannot ask")
     sp.add_argument("--dry-run", action="store_true", help="onboard: only say what it would do; change nothing")
     ln = command("line", "Install a Line, list them, or undo an install",
                  "install <directory> takes the directory with line/ inside. back <name> goes back to the package before (ADR-0030)")
@@ -381,10 +383,13 @@ def _main(argv: list[str]) -> int:
     elif args.cmd == "project" and args.action == "onboard":
         code, report = kernel.onboard(args.name, name=args.as_name, check=args.check, branch=args.branch,
                                       queue=args.queue, seats=args.seats, line=args.line, folder=args.folder,
-                                      dry_run=args.dry_run)
+                                      public=args.public, dry_run=args.dry_run)
     elif args.cmd == "project" and args.folder is not None:
         code, report = 2, ("Not changed: --folder goes with `sia project onboard`. For a project that is connected already, write "
                            "`sia project folder <name> <your folder>`.")
+    elif args.cmd == "project" and args.public:
+        code, report = 2, ("Not changed: --public goes with `sia project onboard`. For a project that is connected already, write "
+                           "`sia project public <name> yes`.")
     elif args.cmd == "project":
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch)
     elif args.cmd == "line":
