@@ -26,7 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, calls, doctor, gates, kernel_checks, kernel_flow, login_check, model_login, parallel, runs, status
+from kernel import agents, calls, doctor, gates, kernel_checks, kernel_flow, launcher, login_check, model_login, parallel, runs, status
 from kernel.config import Config
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
@@ -562,7 +562,8 @@ class WhatIsAsked(Case):
         rules = self.person / "rules.md"
         rules.write_text("Decide by these.")
         self.write(decision_maker={"kind": "cli", "role": str(rules), "policy": str(rules)})
-        with mock.patch.object(calls, "call") as call:
+        with mock.patch.object(calls, "call") as call, mock.patch.object(launcher, "HOME", self.person), \
+                mock.patch.object(launcher, "unreadable_in_sandbox", return_value=""):  # the stand-in, also where Cursor is not installed
             answer, _, why = calls.run_triage(self.k, a, "question", "Which colour?")
         self.assertEqual((answer, call.call_count), (None, 0))
         self.assertIn("the login of Cursor, which should give it, does not work", why)
