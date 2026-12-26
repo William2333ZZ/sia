@@ -673,10 +673,12 @@ def wrong_queue(desk: Desk, issue: dict | None) -> str:
 
 def why_not_worked_on(desk: Desk, issue: dict | None) -> str:
     """Why SIA would work on this Order for nothing now: it may not write where the Order is filed, or in the repository of
-    the project that the Order is for (may_write). "" when it may."""
+    the project that the Order is for (may_write), or the list with that project is wrong. "" when none of it holds."""
     name = label_of_project((issue or {}).get("labels")) if desk.is_sia else None
+    if why := desk.why_not_writable() or (wrong_projects(desk.k) if name else ""):
+        return why
     other = next((d for d in of_projects(desk.k) if d.name == name), None) if name else None
-    return desk.why_not_writable() or (other.why_not_writable() if other else "")
+    return other.why_not_writable() if other else ""
 
 
 def label_of_project(labels) -> str | None:

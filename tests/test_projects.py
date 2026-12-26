@@ -1323,6 +1323,25 @@ class RefusedBeforeTheWork(PublicCase):
                     order_ops.approve_and_lock(desk, n, "why", None)
                 self.assertEqual((desk.gh.get_issue(n)["labels"], desk.items.get(n)["approved"]), (["project:front"], False))
 
+    def test_none_is_approved_while_the_list_of_projects_is_wrong_and_sias_own_are(self):
+        self.ready({})
+        n, own = (self.home.gh.create_issue("make the home page", "Acceptance: there is app.txt.", labels=labels) for labels in (("project:front",), ()))
+        f = self.home.kernel / "config.json"
+        good, wrong = f.read_text(), 'Project other\'s repo must be written as "owner/repo"'
+        self.config(lambda raw: raw["projects"].update(other={"repo": "nonsense"}))
+        desk = desks.sia(Kernel(self.home.path))
+        said = self.home.sia("approve", str(n))
+        self.assertEqual(said.returncode, 2, said.stdout)
+        for text in (said.stdout, order_ops.why_not_approvable(desk, n, desk.gh.get_issue(n))):
+            self.assertIn(wrong, text)
+            self.assertIn("kernel/config.json", text)
+        with self.assertRaisesRegex(config.limits.ConfigError, wrong):  # how the triage agent and a Run approve
+            order_ops.approve_and_lock(desk, n, "why", None)
+        self.assertEqual((desk.gh.get_issue(n)["labels"], desk.items.get(n)["approved"]), (["project:front"], False))
+        self.assertEqual(self.home.sia("approve", str(own)).returncode, 0, "an Order of SIA's own")
+        f.write_text(good)
+        self.assertEqual(self.home.sia("approve", str(n)).returncode, 0)
+
     def test_an_approved_one_does_not_start_until_the_person_has_said_it(self):
         self.ready({1: impl_writes({"app.txt": "home page\n"}), 2: impl_writes({"sia/x.py": "X = 1\n"})})
         self.file_for()
