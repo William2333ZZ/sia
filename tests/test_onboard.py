@@ -510,6 +510,7 @@ class YourOwnFolder(Case):
         self.assertEqual(self.snapshot(), before)
         self.assertIn("Undo: `sia project folder front`", self.onboard(*FRONT, "--folder", str(self.mine)))
         self.assertEqual(self.kept(), str(self.mine))
+        self.assertEqual(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"], [], "a try looks on GitHub, not there")
         before = self.snapshot()
         for again in ((), ("--folder", str(self.mine))):
             self.assertIn("Nothing changed", self.onboard(*FRONT, *again))
@@ -992,6 +993,7 @@ class LocalQueue(Case):
         git(work, "branch", "-m", "master")
         self.commit(work, "more.txt")
         self.takes_newer(work)
+        self.assertIn(f"branch main, at the last commit of {work} (", self.onboard(str(work)), "that folder has no branch main")
         self.assertEqual(self.raw()["projects"]["front"]["branch"], "main")
         self.assertEqual(git(copy, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/main\n")
 
@@ -1118,6 +1120,11 @@ class LocalQueue(Case):
         self.assertEqual(self.home.sia("project", "remove", "shop").returncode, 0)
         self.assertIn("SIA has its own copy of the project", self.onboard(str(work), "--check", CHECK))
         self.assertEqual(list(self.raw()["projects"]), ["shop"])
+        for name in ("blog", "old"):
+            self.onboard(str(work), "--check", CHECK, "--name", name)
+        self.assertEqual(self.home.sia("project", "remove", "old").returncode, 0)
+        self.onboard(str(work), "--check", CHECK)
+        self.assertEqual(sorted(self.raw()["projects"]), ["blog", "front", "shop"], "which of the two is not known")
 
     def test_a_folder_that_is_no_project_is_told_so(self):
         work = self.local_home()
@@ -1506,14 +1513,12 @@ class LocalQueue(Case):
         self.assertEqual(now(), before)
 
     def test_a_shallow_clone_that_got_the_rest_later_stays_the_same_project(self):
-        clone = self.far_away(self.local_home(), "--depth", "1")
+        clone = self.far_away(self.local_home({1: impl_writes({"app.txt": "home page\n"})}), "--depth", "1")
         self.onboard(str(clone), "--check", CHECK)
         git(clone, "fetch", "-q", "--unshallow", str(self.home.path / "far away"))
         self.with_older(clone)
-        git(clone, "checkout", "-q", "old")
-        self.assertIn("SIA's copy of the project is at commit", self.onboard(str(clone)))
-        git(clone, "checkout", "-q", "main")
-        self.bring_together(clone, ["pull", "fetch"])
+        self.takes_newer(clone)
+        self.first_order(self.home.kernel / "state/projects/front/local.git")
 
     def test_a_partial_clone_that_lacks_nothing_is_like_any_other(self):
         clone = self.far_away(self.local_home(), "--filter=blob:limit=1m")

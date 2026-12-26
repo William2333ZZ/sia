@@ -185,9 +185,9 @@ Enforced by `kernel/picking.py`, `kernel/order_drafts.py` and `tests/test_pickin
 
 ## ADR-0025. Runs for registered projects
 
-A project is registered in `projects.<name>` (`repo`, `branch`, `check`) by `sia project add` or
-`sia project onboard`. The Kernel runs only that check command, then pushes `sia/<Run>` and merges into the
-target branch. A project repository is private, or the person has said for it that everyone may read what SIA
+A project is registered in `projects.<name>` (`repo`, `branch`, `check`) by `sia project onboard`, or by
+`sia project add`, which writes the entry and looks at nothing else. The Kernel runs only that check command, then
+pushes `sia/<Run>` and merges into the target branch. A project repository is private, or the person has said for it that everyone may read what SIA
 writes there: `"public": "<owner>/<repo>"` in `projects.<name>`, set by `sia project public <name> yes` or by
 `sia project onboard`, which asks or takes `--public`. The word names the repository it was said for and counts for no
 other, also not when somebody changes `repo` by hand, and no agent, Line, Order or label can set it. Without it SIA

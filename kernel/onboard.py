@@ -303,9 +303,8 @@ def _name_of(k, reg: dict, src: Path) -> str | None:
     """The project whose copy started from the directory src, when that says it: its name can be another than src's. One that was
     taken off counts too, so that connecting it again goes on from there."""
     there = [x for x in project_tree.local_copies(k) if project_tree.started_from(k, x, src)]
-    now = [x for x in there if x in reg and reg[x].repo == f"local/{x}"]
-    off = [x for x in there if x not in reg]
-    return next((found[0] for found in (now, off) if len(found) == 1), None)
+    found = [x for x in there if x in reg and reg[x].repo == f"local/{x}"] or [x for x in there if x not in reg]
+    return found[0] if len(found) == 1 else None
 
 
 def _registered(reg: dict, repo: str, name: str | None, branch: str | None):
@@ -402,11 +401,11 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool, mine: project_tree.Folder 
     if there == at:
         plan.seed = None
         return [Step(f"SIA has its own copy of the project: branch {p.branch}, at the last commit of {whose} ({at[:12]})"), *note]
-    related, brings_older = project_tree.history(k, p, src, at, there), project_tree.brings_older(k, p, src, at, there)
+    related = project_tree.history(k, p, src, at, there)
     came_from = project_tree.started_from(k, p.name, src)
     its_own = same or came_from or projects.folder_of(plan.old_entry or {}) == str(src)
     goes_on = related == "newer" and its_own
-    if (goes_on or came_from and project_tree.untouched(k, p, there)) and not brings_older and not project_tree.lacks(src, at):
+    if (goes_on or came_from and project_tree.untouched(k, p, there)) and not project_tree.lacks(src, at):
         _fits(src, at)
         plan.seed_commit, plan.seed_was = at, there
         plan.spare.append(Step(
@@ -427,7 +426,7 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool, mine: project_tree.Folder 
                         "with --same and bring the two together later. If it is another project, give it another name with --name")
     plan.seed = None
     commands = [*pull, f"git -C {shlex.quote(str(src))} push {shlex.quote(str(copy))} HEAD:{p.branch}"]
-    if brings_older:
+    if project_tree.brings_older(k, p, src, at, there):
         commands = [*([_refetch(src)] if project_tree.lacks(src, at) else []),
                     *pull, f"git -C {shlex.quote(str(copy))} fetch --unshallow {shlex.quote(str(src))} HEAD:{p.branch}"]
     return [Step(f"SIA's copy of the project is at commit {there[:12]}, and {whose} is at {at[:12]}. Orders start from "
