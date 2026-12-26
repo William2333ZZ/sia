@@ -159,7 +159,7 @@ Each of them finds `~/sia-home` by itself, in every terminal. If you named anoth
 a line that tells the terminal where it is.
 
 To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes each Order you approve.
-`sia service install` has the system do that.
+`sia service start` has the system do that.
 
 The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run
 and answer its questions. If you let `sia start` put SIA among your apps, a click there does the same without a
@@ -280,7 +280,7 @@ cannot count on a `node_modules` folder or a virtual environment.
 
 ### Do I have to keep a terminal open?
 
-No. Run `sia service install`. SIA then keeps running after a crash or a restart. See
+No. Run `sia service start`. SIA is then back after a crash, and when you log in after a restart, until `sia stop`. See
 [Keep it running](docs/operator-guide.md#keep-it-running).
 
 ### How finished is it?

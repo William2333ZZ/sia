@@ -107,7 +107,7 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 这些命令在哪个终端里都能自己找到 `~/sia-home`。如果你给 SIA 另外指定了文件夹，`sia start` 会先打印一行，告诉终端它在哪里。
 
-想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service install` 把这件事交给系统。
+想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service start` 把这件事交给系统。
 
 它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，也可以回答它的问题。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
 
@@ -195,7 +195,7 @@ SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，�
 
 ### 终端要一直开着吗？
 
-不用。运行 `sia service install`，之后就算崩溃或重启，SIA 也会继续运行。见[让它一直运行](docs/operator-guide.md#keep-it-running)。
+不用。运行 `sia service start`，之后 SIA 崩溃了会自己恢复，电脑重启后你一登录它也会回来，直到你运行 `sia stop`。见[让它一直运行](docs/operator-guide.md#keep-it-running)。
 
 ### 它做到什么程度了？
 

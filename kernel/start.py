@@ -329,7 +329,7 @@ class Guide:
             f"    sia approve {number}",
             "    sia serve --until-idle", "",
             "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
-            "  `sia service install` has the system do that.", "",
+            "  `sia service start` has the system do that.", "",
             "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at",
             f"  {_caps(k.config.raw())}. `sia status` says how it went, and `sia changes {number}` what it changed.",
             "  Then bring the result into your folder:",

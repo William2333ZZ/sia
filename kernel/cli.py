@@ -79,7 +79,7 @@ GUIDE = {
     "See and answer": (("status", "inbox", "changes <N>", "lines"),
                        ("answer <item> \"<answer>\"", "accept <item>", "reject <item> \"<why>\"", "overrule <N>", "triage",
                         "triage-note", "keeper")),
-    "Keep it running": (("serve", "service install", "pause", "rollback <version>", "doctor"),
+    "Keep it running": (("serve", "service start", "pause", "rollback <version>", "doctor"),
                         ("unpause", "stop", "resume", "abandon", "tidy", "publish", "versions")),
     "Change SIA's Kernel": ((), ("switch-kernel", "switch-sia", "kernel-pending", "approve-kernel", "reject-kernel",
                                  "reopen-kernel-line")),
@@ -124,7 +124,7 @@ def _guide(what: dict[str, str], every: bool) -> str:
 
 
 def _named(form: str) -> str:
-    """The command in a form of GUIDE: `order drop` in `order drop <N>`, `service` in `service install`."""
+    """The command in a form of GUIDE: `order drop` in `order drop <N>`, `service` in `service start`."""
     words = form.split(" ")
     return " ".join(words[:2]) if words[0] == "order" else words[0]
 
@@ -182,9 +182,10 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
         "why", nargs="?", default="", help="why, for `sia status` to show")
     command("unpause", "Start new work again after a pause",
             "The pause is yours, or SIA's own after repeated failures. Read the reason first: `sia status` shows it")
-    command("service", "Let the system keep `sia serve` running", "install has launchd on macOS or systemd on Linux start it after "
-            "a login and after a crash, but not after `sia stop`. uninstall ends that, and status shows how it is (ADR-0031)").add_argument(
-        "action", choices=("install", "uninstall", "status"))
+    command("service", "Let the system keep `sia serve` running", "start has launchd on macOS or systemd on Linux run it in the "
+            "background, also after a login and after a crash, until `sia stop`. install does the same and writes the job anew, with "
+            "the PATH and proxy of this terminal. uninstall ends that, and status shows how it is (ADR-0031)").add_argument(
+        "action", choices=("start", "install", "uninstall", "status"))
     command("triage", "How often SIA's first opinion was yours too", "It lists where the two differ")
     sp = command("project", "Connect a project, or change how SIA works on it",
                  "onboard <owner/repo or directory> connects one in one step: it checks the repository, registers it, sets its queue "
@@ -287,11 +288,18 @@ def main(argv: list[str]) -> int:
     try:
         code = _main(argv)
     except decision.Damaged as e:  # it stops whatever was asked, `serve` too
-        print(e, flush=True)
+        _say(str(e))
         code = runs.EXIT_REFUSED
     if line := _elsewhere(argv):
-        print(f"\n{line}", flush=True)
+        _say(f"\n{line}")
     return code
+
+
+def _say(text: str) -> None:
+    try:
+        print(text, flush=True)
+    except BrokenPipeError:  # nobody reads on, as in `sia status | head`: what is left to say goes nowhere
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
 def _elsewhere(argv: list[str]) -> str:
@@ -361,7 +369,7 @@ def _main(argv: list[str]) -> int:
     elif args.cmd == "run":
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":
-        code, report = kernel.serve(until_idle=args.until_idle)
+        code, report = kernel.serve(until_idle=args.until_idle, held_back=lambda: service.held_back(argv))
     elif args.cmd == "tidy":
         code, report = tidy.command(kernel, args.days, args.yes)
     elif args.cmd == "approve":
@@ -443,5 +451,5 @@ def _main(argv: list[str]) -> int:
         if marked and code != 0:
             note += "\n" + failed
         report = report + ("\n" + note if note else "")
-    print(report, flush=True)
+    _say(report)
     return code

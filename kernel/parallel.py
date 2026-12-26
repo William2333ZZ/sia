@@ -29,6 +29,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -91,10 +92,10 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
 
 # ---------------------------------------------------------------- dispatch
 
-def serve(k, until_idle: bool = False) -> tuple[int, str]:
+def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: "") -> tuple[int, str]:
     """Dispatch. The approved Orders are the queue: whichever slot frees up takes the next one. When the queue is empty
     and all slots are free, it stays and waits for new approvals (`sia stop` or Ctrl-C stops it); with until_idle it
-    stops and reports (#39)."""
+    stops and reports (#39). held_back: whether the service has to leave SIA stopped, and what to say then."""
     target = kernels.should_reexec(k)
     if target is not None:  # the decision maker switched Kernels: the dispatcher starts straight from the current one (#88)
         kernels.reexec(k, target, "serve_start")
@@ -102,9 +103,18 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         cfg, _ = k.config.startable(k)
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
         _ = desk.gh  # a wrong config is refused here
+        dm.open_items()  # and a damaged record of the inbox or of the Orders, which would end the first round
+        for d in desks.every(k):
+            d.items.readable()
         k.lock(dispatches=True)
+        k.runs.recover()  # a Run whose dispatcher is gone is at work no more, so a stop that was meant for it is over
+        if held := held_back():  # a stop came since this process looked for one
+            return runs.EXIT_OK, held
+        _forget_old_stop(k)
         k.preflight()
-    except (limits.ConfigError, runs.Refused) as e:
+    except runs.Busy as e:  # SIA works. That is no word on how its start went
+        return runs.EXIT_REFUSED, str(e)
+    except (limits.ConfigError, runs.Refused, decision.Damaged) as e:
         k.record.event("start_refused", None, request="serve", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
@@ -112,6 +122,13 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)  # a normal stop leaves no heartbeat. A crash or a kill does not get here, so the file stays for the guard
     return out
+
+
+def _forget_old_stop(k) -> None:
+    """A stop that no one took up before does not apply to the dispatcher that has just taken the lock. One that comes from now on
+    does, also while it still checks that the programs can log in."""
+    if not any(runs.is_running(a) for a in k.runs.current()):
+        k.stop_switch.unlink(missing_ok=True)
 
 
 def _heartbeat(k) -> Path:
@@ -149,6 +166,7 @@ def _to_resume(k, dm, number: int | None) -> list[dict]:
 def resume(k, cfg, number: int | None) -> tuple[int, str]:
     """Resume Runs stopped part-way: with a number, only that Run; without one, every Run that can resume (at most
     parallel_attempts at once). The caller holds the run lock."""
+    _forget_old_stop(k)
     try:
         # `sia run` works in a home that names no decision maker, so carrying its Run on does too: only a question needs one.
         dm = workflow_host.decision_maker(k) if k.config.raw().get("decision_maker") else decision.CommandLineDecisionMaker(k.kernel_dir)
@@ -203,8 +221,6 @@ class Pool:
     @classmethod
     def open(cls, k, cfg, desk, dm, resume: list[str], resident: bool = False) -> Pool:
         k.catch_stop_signals()
-        if not any(runs.is_running(a) for a in k.runs.current()):
-            k.stop_switch.unlink(missing_ok=True)  # a stop no one took up before does not apply to this one
         # Supervisors still running that the last dispatcher left when it exited by accident: adopt them; they keep
         # their slots, which are refilled when they finish (#39).
         k.runs.recover()

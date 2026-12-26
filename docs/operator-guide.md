@@ -125,7 +125,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
 | `keeper report`, `triage` | What the keeper did, and how often SIA's first opinion agreed with your decision |
-| `service install`, `uninstall`, `status` | Keep `serve` running under launchd or systemd |
+| `service start`, `install`, `uninstall`, `status` | Run `serve` in the background under launchd or systemd, until `stop` |
 | `doctor`, `init`, `publish` | Check the machine, make a home, send pending GitHub writes |
 | `cursor-login`, `claude-login`, `mcode-login` | Say which model Cursor works with, store SIA's Claude login, sign in to SIA's MiniMax Code data directory |
 
@@ -348,8 +348,11 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
 
 ## Keep it running
 
-- `sia service install` has launchd (macOS) or systemd (Linux) start `sia serve` and restart it after a crash or
-  a reboot.
+- `sia service start` has launchd (macOS) or systemd (Linux) run `sia serve` in the background, and start it again after a
+  crash, and when you log in after a reboot. It says whether SIA works, or why it does not. `sia stop` ends that, across a
+  reboot too, and `sia service start` starts it again. The first start writes the job, with the `PATH` and proxy settings
+  of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
+  `sia service install` writes it anew.
 - A Run stopped by a crash, the service manager, GitHub not answering, or its model service being down resumes by
   itself while `sia serve` runs, up to 3 times. A Run you stopped waits for you.
 - The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
@@ -364,7 +367,8 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load it with `launchctl`. On Linux, `systemd` in
   place of `launchd` prints a user service and timer.
 - To stop everything at once, run `sia stop`. With the guard installed, `python3 ~/sia-home/kernel/guard stop
-  --home ~/sia-home` ends every process of the home without any Kernel code.
+  --home ~/sia-home` ends every process of the home without any Kernel code. SIA then starts only after the same command with
+  `resume` in place of `stop`.
 - What a Run does gives way to the other programs on the computer, while `sia serve` keeps its own priority.
 
 ### Tidy
@@ -686,12 +690,12 @@ you ask for them.
 - SIA cannot change its own Kernel on Linux, because the sandbox that checks a finished change comes with macOS. Leave
   `kernel_line` off. An Order for such a change is refused before any work is done, and `sia status` says why when
   `kernel_line` is on.
-- `sia service install` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
+- `sia service start` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
   after you log out.
 
 ## Remove SIA
 
-Run `sia service uninstall` if you installed the service, unload the guard's launchd job if you installed it,
+Run `sia service uninstall` if you use the service, unload the guard's launchd job if you installed it,
 and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat. If SIA is
 among your apps, delete it there too. Then take the program away:
 

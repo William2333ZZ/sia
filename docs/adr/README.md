@@ -260,10 +260,13 @@ Enforced by `kernel/launcher.py` (`bwrap_argv`), `kernel/line_packages.py`, `tes
 
 ## ADR-0031. The service manager keeps `sia serve` running
 
-`sia service install` has launchd or systemd start `sia serve` and restart it after a crash or a reboot.
-`sia service uninstall` and `sia service status` undo and show it.
+`sia service start` has launchd or systemd run `sia serve` in the background, and start it again after a crash, and when
+the person logs in after a reboot. `sia service install` also writes the job anew. `sia service uninstall` and
+`sia service status` undo and show it.
 No person should have to restart the dispatcher.
-A stop mark from `sia stop` or the guard keeps the service down until a person starts it.
+A stop mark from `sia stop` or the guard keeps the service down until a person starts it. `sia service start` lifts what
+`sia stop` left, the guard's mark too, and says whether the dispatcher came up. The guard's emergency stop waits for a
+person's `guard resume`.
 Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself

@@ -17,8 +17,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from kernel import claude_login, launcher
+from kernel import claude_login, launcher, login_check
+from kernel.config import Config
+from kernel.supervisor import Kernel
 from tests.test_orchestration import Home, implementer_ok
 
 TOKEN = "sk-ant-oat01-" + "Ab3_x-" * 16
@@ -211,6 +214,13 @@ class LoginCheckBeforeDispatch(Case):
         self.assertIn("paused dispatching new work: a program cannot log in", r.stdout)
         self.assertIn("claude-login", r.stdout)
         self.assertEqual(self.home.attempts(), [])
+        # The person repairs it and starts SIA at once: what the last check found does not stand in their way.
+        self.configure(implementer_ok())
+        for code, starts in ((1, 2), (0, 0)):  # a sign-in that did not finish repaired nothing
+            with mock.patch.object(claude_login, "run", return_value=(code, "")), mock.patch.object(Config, "read_machine", return_value=""):
+                login_check.sign_in(Kernel(self.home.path), "claude-login")
+            r = self.home.sia("serve", "--until-idle", timeout=300)
+            self.assertEqual(r.returncode, starts, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

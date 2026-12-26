@@ -19,7 +19,7 @@ from datetime import datetime
 from functools import cached_property
 
 from kernel import (agents, candidate_checks, config, decision, desks, doing, gates, inbox, keeper, kernel_approval, kernel_gate, limits,
-                    login_check, order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, supply,
+                    login_check, order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, service, supply,
                     workflow_host)
 from kernel.records import attempt_text, brief
 
@@ -380,7 +380,8 @@ def _not_running(home: _Home) -> Iterator[Row]:
         yield Row("sia doctor", f"{k.config.NO_RUN}: {limits.refusal_reason(e)}")
         return
     if not home.running:
-        yield Row("sia serve", f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
+        starts = "sia service start" if service.unit(k.home).file.exists() else "sia serve"
+        yield Row(starts, f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
 
 
 def _guard(home: _Home) -> Iterator[Row]:
