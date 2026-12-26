@@ -1240,7 +1240,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None) -> dict:
                      _wrapup_prompt(f"不通过，已到退回上限（{MAX_RETURNS} 次）", False,
                                     en=f"fail (returned to the builder {MAX_RETURNS} times, the limit)"), True)
     report = r.get("report") or h[-1].get("output", "")
-    return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item)), True)
+    return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item), last=fails == MAX_RETURNS), True)
 
 
 def _pending_followups(h: list[dict]) -> dict | None:
@@ -1303,5 +1303,20 @@ def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn) -> dict:
         return _kernel("suggest_label", "wrapup-op", issue=s.get("issue"), label=s.get("label"),
                        note=s.get("note", ""))
     if verdict == "ok":
-        return _done(True, "把关方审查通过，动手方已收尾。")
-    return _done(False, "把关方审查没有通过（或动手方放弃），这一项按失败收尾。")
+        return _done(True, "Review passed the change.")
+    last = _last_verdict(h)
+    if last.get("verdict") == "fail":
+        why = last.get("why")
+        if isinstance(why, str) and why.strip():
+            return _done(False, f"Review did not pass the change: {why}")
+        return _done(False, "Review did not pass the change.")
+    return _done(False, "The work ended without a finished change.")
+
+
+def _last_verdict(h: list[dict]) -> dict:
+    """最近一次审查结论（_conclusion）的结果；还没有结论时为空。"""
+    for e in reversed(h):
+        if _conclusion(e):
+            res = e.get("result")
+            return res if isinstance(res, dict) else {}
+    return {}
