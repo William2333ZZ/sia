@@ -378,7 +378,7 @@ class Onboarding(Case):
         self.home.setup({}, parallel=2)
         self.seed({"README.md": "front end\n"}, branch="trunk")
         git(self.remote(), "symbolic-ref", "HEAD", "refs/heads/trunk")
-        self.assertIn("Registered: branch trunk of someone/sia-front", self.onboard(*FRONT, "--dry-run"))
+        self.assertIn("SIA works on branch trunk of someone/sia-front, and tests each change with `", self.onboard(*FRONT, "--dry-run"))
         self.assertIn("branch dev does not exist; the repo has trunk", self.onboard(*FRONT, "--branch", "dev", expect=2))
         self.onboard(*FRONT)
         git(self.remote(), "branch", "next", "trunk")

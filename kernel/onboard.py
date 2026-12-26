@@ -253,7 +253,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     about = [Step(_what_sia_does(plan), note=True)] if before is None else []
     # A home that keeps its own Orders has the project's repo beside them, and no labels.
     plan.steps = [*about, *([] if local else [reach]), *_public_step(k, plan), *_seed_step(k, plan, refs, same, start), *install[1:],
-                  _register(plan, before), *([] if local else [_queue(plan, before)]), _line_step(k, plan), seats_step,
+                  _register(plan, before, local), *([] if local else [_queue(plan, before)]), _line_step(k, plan), seats_step,
                   *_folder_step(k, plan, seed, folder), *label]
     plan.first_order = _first_order(raw, plan.p, local, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)
@@ -434,12 +434,13 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
     return (src, step), lname
 
 
-def _register(plan: Plan, before) -> Step:
+def _register(plan: Plan, before, local: bool) -> Step:
     p = plan.p
     changed = before is None or (before.branch, before.check) != (p.branch, p.check)
     undo = (f"Undo: by hand, remove {p.name} from projects in the Kernel config" if before is None else
             f"Undo: connect it again with branch {before.branch} and check command `{before.check_text}`")
-    return Step(f"Registered: branch {p.branch} of {p.repo}, check command `{p.check_text}`", changed, undo)
+    of = "" if local else f" of {p.repo}"
+    return Step(f"SIA works on branch {p.branch}{of}, and tests each change with `{p.check_text}`", changed, undo)
 
 
 def _queue(plan: Plan, before) -> Step:
@@ -465,11 +466,12 @@ def _seats(k, raw: dict, candidate: dict, plan: Plan, want: int | None) -> Step:
     name, slots = plan.p.name, (raw.get("agent") or {}).get("slots")
     mine = [i for i, s in enumerate(slots) if isinstance(s, dict) and s.get("agency") == name] \
         if isinstance(slots, list) else []
-    pool_text = "Seats: none only for it; it shares the common pool with SIA"
+    pool_text = "It shares SIA's seats with everything else (a seat does one Run at a time)"
+    own_text = "SIA keeps {} of its seats only for it (a seat does one Run at a time)"
     if want is not None and want < 0:
         raise Refused("The number of seats must be 0 or more")
     if want is None or want == len(mine):
-        return Step(f"Seats: {len(mine)} only for it" if mine else pool_text)
+        return Step(own_text.format(len(mine)) if mine else pool_text)
     if not isinstance(slots, list) or not all(isinstance(s, dict) for s in slots):
         raise Refused("agent in the Kernel config is not written by slots (agent.slots), so there are no seats to give")
     new = [dict(s) for s in slots]
@@ -483,7 +485,7 @@ def _seats(k, raw: dict, candidate: dict, plan: Plan, want: int | None) -> Step:
         del new[i]["agency"]
     _check_whole(k, {**candidate, "agent": {**raw["agent"], "slots": new}})
     plan.old_slots, plan.slots = slots, new
-    return Step(f"Seats: {want} only for it" if want else pool_text, True, f"Undo: connect it again with {len(mine)} seats only for it")
+    return Step(own_text.format(want) if want else pool_text, True, f"Undo: connect it again with {len(mine)} seats only for it")
 
 
 def _folder_step(k, plan: Plan, seed: Path | None, named: str | None) -> list[Step]:
