@@ -2616,7 +2616,7 @@ class Team:
 
     def works(self, i: int, held, spent) -> bool:
         """Whether slot i can take a new Run. held: the programs that the dispatch gates hold back (ADR-0021). For one in
-        spent, whose quota is used up, the other program that the slot names stands in."""
+        spent, whose quota is used up or whose login does not work, the other program that the slot names stands in."""
         pair = set(self.programs_at(i).values())
         return all(p not in held or (p in spent and OTHER.get(p) in pair.difference(held)) for p in pair)
 

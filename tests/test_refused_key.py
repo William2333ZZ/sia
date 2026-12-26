@@ -23,7 +23,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, doctor, gates, kernel_checks, kernel_flow, login_check, model_login, parallel, runs
+from kernel import agents, calls, doctor, gates, kernel_checks, kernel_flow, login_check, model_login, parallel, runs
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
 from tests.model_service import KEY, MODEL
@@ -305,6 +305,7 @@ class StoppedAndStartedAgain(Case):
         self.assertEqual((len(self.starts()), len(self.said()), len(self.told("SIA paused"))), (1, self.asked + 1, 1))
         self.sia("stop")
         again.wait(60)
+        self.assertIn("cursor-login", self.sia("status"))
         self.service.says = None
         self.serving()
         self.wait_for(lambda: self.done() == 2, 40)
@@ -321,6 +322,12 @@ class StoppedAndStartedAgain(Case):
         self.sia("resume")
         self.assertEqual((self.done(), self.on_record()), (1, {}))
         self.assertNotIn("refused the key", self.sia("status"))
+
+    def test_after_a_new_key_nothing_is_said_of_the_old_one_also_before_sia_starts(self):
+        self.service.says = None
+        code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], [(SERVICE, ""), (NAMED, ""), (SECRET, KEY)],
+                                    self.env, self.person)
+        self.assertEqual((code, self.on_record()), (0, {}), out)
 
     def test_so_does_a_new_run_by_hand(self):
         self.service.says = None
@@ -409,6 +416,18 @@ class WhatIsAsked(Case):
         for self.service.says in ((503, "in repair"), (403, "no")):
             self.look()
         self.assertNotRegex(gates.logins(self.k)["cursor"].why, "HTTP 401|HTTP 503")
+
+    def test_the_triage_agent_is_not_started_either(self):
+        self.mark()
+        self.service.says = REFUSED
+        a = {"id": "a-0001", "programs": {"implementer": "fake", "reviewer": "cursor"}, "workspace": str(self.person / "a-0001"), "spent_usd": "0"}
+        rules = self.person / "rules.md"
+        rules.write_text("Decide by these.")
+        self.write(decision_maker={"kind": "cli", "role": str(rules), "policy": str(rules)})
+        with mock.patch.object(calls, "call") as call:
+            answer, _, why = calls.run_triage(self.k, a, "question", "Which colour?")
+        self.assertEqual((answer, call.call_count), (None, 0))
+        self.assertIn("the login of Cursor, which should give it, does not work", why)
 
     def test_a_program_that_no_seat_names_any_more_is_forgotten(self):
         self.mark("opencode")
