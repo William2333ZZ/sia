@@ -98,7 +98,7 @@ falls back to this table.
 | `kernel/core_review.py` | The core review and its checklist. Changing it can pass a core change unreviewed |
 | `kernel/ownership.py`, `kernel/boundaries.py` | What counts as a Kernel file; the boundary scan. Changing them can relabel a Kernel file as SIA's |
 | `kernel/resuming.py` | Which stopped Runs carry on by themselves. Changing it can resume a Run a person stopped |
-| `kernel/onboard.py`, `kernel/claude_login.py`, `kernel/login_check.py` | Project registration (private repositories only), credentials and the login check |
+| `kernel/onboard.py`, `kernel/claude_login.py`, `kernel/login_check.py` | Project registration (a public repository only with the person's word), credentials and the login check |
 | `kernel/cli.py`, `kernel/__main__.py`, `kernel/__init__.py`, `bin/` | The entry points: approve and stop come in here; `bin/test` runs the whole check |
 | `guard/`, `kernel/service.py` | The guard (rollback, hard stop) and the service installer |
 | `.github/` | Code owners and workflows on GitHub |

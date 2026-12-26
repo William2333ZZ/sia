@@ -58,6 +58,11 @@ On `master` since 0.2.0:
   made there. It is the folder you connect; for a repository on GitHub, use `sia project folder <name> <folder>` or
   `sia project onboard ... --folder <folder>`. SIA only shows it. It takes no folder that SIA works in, such as the one
   of a Run, neither here nor as the project you connect.
+- SIA can work on a public repository. `sia project onboard <owner/repo>` says what everyone could read there and asks once, or
+  takes `--public` as your answer. For a connected project, use `sia project public <name> yes`, and `no` to take it back.
+  Without it SIA writes nothing there, as before, and now it says so before any work is spent: it approves no Order for such a
+  project and starts none. Before, the Run did all its work first and stopped at the delivery. What other people write in
+  the repository still does not count.
 - A shallow clone (`git clone --depth 1`) or a partial one (`--filter=blob:none`) can be connected. Before, the first Order in
   a shallow one stopped with "Cannot fetch branch", and a partial one was not connected. If a project of yours stopped that
   way, delete SIA's copy of it (`sia project list` shows where it is), connect the folder again and run `sia resume`.

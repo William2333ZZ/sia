@@ -94,6 +94,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - SIA's page also lists the git worktrees that you made yourself, once SIA knows your own folder of the project. That is the
   folder you connect. For a repository on GitHub, add `--folder ~/code/my-app` to `sia project onboard`, or say it at any
   time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.
+- A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
+  `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
 - The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
   files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
   happens only when it exits 0.
@@ -106,7 +108,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
-| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now, for a program |
+| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now and which projects SIA takes no Orders for, for a program |
 | `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
@@ -118,7 +120,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
 | `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
-| `project onboard`, `add`, `list`, `queue`, `goal`, `line`, `folder` | Register and configure projects |
+| `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder` | Register and configure projects |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
@@ -557,8 +559,15 @@ there as a pull request into a `sia-live` branch.
 - Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
   every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
 - A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
-  put text in front of the AI. A project's repository must be private; the Kernel stops before it writes to a
-  public one.
+  put text in front of the AI.
+- A project's repository is private, or you have said for it that everyone may read what SIA writes there: its branches and
+  commits, its pull requests, and, where the Orders are issues there, SIA's questions, your answers and the reasons. Say
+  it with `sia project public <name> yes` and take it back with `no`. It counts for that one repository, it also needs
+  `sia claude-login` where Claude Code works on a Mac, and what other people write there still does not count.
+- Without that word SIA writes nothing in a public repository. It approves no Order for it and starts none, and
+  `sia status` says so. A Run at work when the repository turns public stops before its next write there.
+- Before you say it, read a pull request that SIA made. It names your private Orders repository, the check command and the
+  Run. It also holds what the agents wrote, and that can name a path of your computer. SIA takes none of that out.
 - The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
   account that can reach only SIA's repositories limits what a mistake can touch.
 
@@ -593,7 +602,9 @@ sia switch-kernel --back
 sia --version
 ```
 
-A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again.
+A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again. The Kernel of
+0.2.0 ignores a project's `public`, so there you need not remove it. It writes nothing in a public repository, and a Run
+for one stops at its first write.
 
 Two more things have versions of their own:
 
