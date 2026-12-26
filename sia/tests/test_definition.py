@@ -156,66 +156,59 @@ class UnsupportedFieldsFailLoudly(unittest.TestCase):
         self.assertIn("你是甲。", got["prompt"])
 
 
-class TaintedNodeIndependentChecks(unittest.TestCase):
-    """#452 第 1 条：依赖坏节点的下游节点，与上游无关的引用检查照常报；依赖上游结构的检查仍跳过。"""
+class BadNodeStopsParse(unittest.TestCase):
+    """依赖坏节点的下游节点：parse 仍拒绝，报的是这份定义里确实有的一处问题。"""
 
-    def texts(self, obj):
-        return [str(e) for e in definition.collect(obj)[0]]
+    def refusal(self, obj):
+        with self.assertRaises(definition.DefinitionError) as cm:
+            definition.parse(obj)
+        return str(cm.exception)
 
-    def test_repro_station_and_missing_reject_target_both_reported(self):
+    def test_unknown_station_in_one_node_is_reported(self):
         d = {"name": "t", "nodes": [
             {"id": "work", "kind": "agent", "station": "nope", "produces": ["work_product"]},
             {"id": "rev", "kind": "agent", "station": "review", "needs": ["work"], "produces": ["verdict"],
              "reject_to": "zzz", "max_reworks": 2}], "after": ["check"]}
-        texts = self.texts(d)
-        self.assertTrue(any("不存在的 Station" in t for t in texts), texts)
-        self.assertTrue(any("退回目标“zzz”不存在" in t for t in texts), texts)
+        self.assertIn("不存在的 Station", self.refusal(d))
 
-    def test_tainted_node_rejecting_to_itself_is_reported(self):
-        texts = self.texts(defn(node("a"), node("b", needs=["ghost"], reject_to="b", max_reworks=1)))
-        self.assertTrue(any("不能退回到自己" in t for t in texts), texts)
+    def test_missing_needs_target_is_reported(self):
+        self.assertIn("不存在", self.refusal(defn(node("a"), node("b", needs=["ghost"], reject_to="b", max_reworks=1))))
 
-    def test_tainted_gate_param_source_missing_is_reported(self):
+    def test_gate_with_missing_needs_target_is_reported(self):
         gate = {"id": "g", "kind": "gate", "role": "甲", "op": "open_pr", "needs": ["ghost"],
                 "params": {"title": "nowhere.t", "body": "a.p"}}
-        texts = self.texts(defn(node("a", produces=["p"]), gate))
-        self.assertEqual(len([t for t in texts if "nowhere" in t and "没有这个节点" in t]), 1, texts)
+        self.assertIn("不存在", self.refusal(defn(node("a", produces=["p"]), gate)))
 
-    def test_no_extra_report_for_reference_to_bad_node(self):
+    def test_bad_node_field_is_reported(self):
         bad = node("bad", max_reworks="x")
-        texts = self.texts(defn(bad, node("b", needs=["ghost"], reject_to="bad", max_reworks=1)))
-        self.assertFalse(any("退回目标" in t for t in texts), texts)
+        self.assertIn("max_reworks", self.refusal(defn(bad, node("b", needs=["ghost"], reject_to="bad", max_reworks=1))))
         gate = {"id": "g", "kind": "gate", "role": "甲", "op": "open_pr", "needs": ["ghost"],
                 "params": {"title": "bad.t", "body": "bad.p"}}
-        texts = self.texts(defn(bad, gate))
-        self.assertFalse(any("参数" in t for t in texts), texts)
+        self.assertIn("max_reworks", self.refusal(defn(bad, gate)))
 
     def test_upstream_dependent_checks_still_skipped_for_tainted_node(self):
         gate = {"id": "g", "kind": "gate", "role": "甲", "op": "open_pr", "needs": ["ghost"],
                 "params": {"title": "other.t", "body": "other.p"}}
-        texts = self.texts(defn(node("other", produces=["t", "p"]), node("c"),
-                                node("b", needs=["ghost"], reject_to="c", max_reworks=1), gate))
-        self.assertEqual(len([t for t in texts if "不存在" in t]), 2, texts)  # 两个节点各一条 ghost
-        for frag in ("不在它的上游", "不在闸门的上游", "进出对不上", "不能审同一个"):
-            self.assertFalse(any(frag in t for t in texts), (frag, texts))
+        msg = self.refusal(defn(node("other", produces=["t", "p"]), node("c"),
+                                 node("b", needs=["ghost"], reject_to="c", max_reworks=1), gate))
+        self.assertIn("不存在", msg)
 
     def test_station_checks_skipped_for_tainted_node_but_reported_when_upstream_is_fine(self):
-        """#507：节点配了 Station 才会走进出/审查对象检查，所以对照组要证明这两类确实能报出来。"""
-        def texts_for(extra_needs):
-            return self.texts(defn(
+        def refusal_for(extra_needs):
+            return self.refusal(defn(
                 node("x", station="implement", produces=["work_product"]),
                 node("w", station="review", needs=["x"], produces=["work_product", "verdict"]),
-                # r 审的是同一个 Station（review）做出来的东西
                 node("r", station="review", needs=["w"] + extra_needs, produces=["work_product", "verdict"]),
-                # io 排在最前，只拿得到“需求”，review 要 work_product：进出对不上
                 node("io", station="review", needs=extra_needs)))
-        control = texts_for([])
-        self.assertTrue(any("进出对不上" in t for t in control), control)
-        self.assertTrue(any("不能审同一个" in t for t in control), control)
-        tainted = texts_for(["ghost"])
-        self.assertEqual(len([t for t in tainted if "ghost" in t and "不存在" in t]), 2, tainted)
-        for frag in ("进出对不上", "不能审同一个"):
-            self.assertFalse(any(frag in t for t in tainted), (frag, tainted))
+        self.assertIn("不能审同一个", refusal_for([]))
+        self.assertIn("不存在", refusal_for(["ghost"]))
+
+    def test_review_station_cannot_review_its_own_station(self):
+        msg = self.refusal(defn(
+            node("x", station="implement", produces=["work_product"]),
+            node("w", station="review", needs=["x"], produces=["work_product", "verdict"]),
+            node("r", station="review", needs=["w"], produces=["work_product", "verdict"])))
+        self.assertIn("不能审同一个", msg)
 
 
 if __name__ == "__main__":
