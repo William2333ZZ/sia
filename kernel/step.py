@@ -276,20 +276,17 @@ def supplier_pause(k, a: dict, station: str, program: str, result) -> runs.Pause
 
 def hold(k, a: dict, program: str, result) -> float | None:
     """Give the program no new work while what stopped its call lasts. A used-up quota: until it resets (returned),
-    the time the program or the gateway gave (#38, ADR-0035), else RETRY_SECONDS from now. A broken login: until it
-    works again (login_check), except a program whose login is its gateway settings (agents.relay_login). It has no
-    login the check can pass or fail, so recording it broken would let the next check report the login recovered; new
-    work stops at its own adapter instead (config.startable, Adapter.unready). A gateway cap holds nothing: it is this
-    call's or this Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries
-    again a limited number of times (ADR-0033). Nor a model that is gone: the paused Run itself holds the program
-    (gates.failure_streak). Any other stop is refused, so a new kind cannot pass for one of these."""
+    the time the program or the gateway gave (#38, ADR-0035), else RETRY_SECONDS from now. A broken login, or a key that
+    the model service refused: until it works again (login_check). A gateway cap holds nothing: it is this call's or this
+    Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries again a limited
+    number of times (ADR-0033). Nor a model that is gone: the paused Run itself holds the program (gates.failure_streak).
+    Any other stop is refused, so a new kind cannot pass for one of these."""
     if isinstance(result.stop, agents.Quota):
         until = result.stop.until or time.time() + plan_usage.RETRY_SECONDS
         gates.mark_exhausted(k, program, a, result.output, until)
         return until
     if isinstance(result.stop, agents.Login):
-        if agents.relay_login(k, program, "fix") is None:
-            login_check.mark_broken(k, program, a, result.output)
+        login_check.mark_broken(k, program, a, result.output)
         return None
     if isinstance(result.stop, (agents.Cap, agents.Unavailable, agents.Gone)):
         return None

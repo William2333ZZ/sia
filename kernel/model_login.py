@@ -326,15 +326,35 @@ def check(k, program: str) -> agents.Unready | None:
             adapter = agents.from_config(k.config.checked().agent).adapters[program]
             if capped := adapter.capped(k, ""):
                 return capped
-            tried = set()
-            for role in ORDER_ROLES if getattr(adapter.settings, "api", "chat") == "chat" else ():
-                model = agents.asked_for(adapter.settings, role)[0]
-                if model not in tried and (refused := _refusal(k, k.config, program, role)):
-                    return refused
-                tried.add(model)
-            return _own_word(k, adapter, bool(tried))
+            refused, asked = _ask_models(k, adapter)
+            return refused or _own_word(k, adapter, asked)
         except limits.ConfigError as e:
             return agents.Unready(limits.refusal_reason(e))
+
+
+def _ask_models(k, adapter: agents.Adapter) -> tuple[agents.Unready | None, bool]:
+    """SIA itself asks the models of the two roles that every Order needs, each once: what is wrong with the first that does
+    not answer, and whether the program's interface is one that this question uses."""
+    if getattr(adapter.settings, "api", "chat") != "chat":
+        return None, False
+    tried = set()
+    for role in ORDER_ROLES:
+        model = agents.asked_for(adapter.settings, role)[0]
+        if model not in tried and (refused := _refusal(k, k.config, adapter.name, role)):
+            return refused, True
+        tried.add(model)
+    return None, True
+
+
+def still_refused(k, program: str) -> str:
+    """For login_check.gate, about a program whose key its service refused: "" once the models answer again, else why they do
+    not. Whatever else keeps them from it is no repair. No program is started, but for the interface that SIA cannot ask."""
+    try:
+        refused, asked = _ask_models(k, agents.from_config(k.config.checked().agent).adapters[program])
+    except limits.ConfigError as e:
+        return limits.refusal_reason(e)
+    unready = refused if asked else check(k, program)
+    return unready.why if unready else ""
 
 
 def spare(k, program: str) -> list[agents.Unready]:

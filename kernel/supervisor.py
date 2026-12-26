@@ -43,7 +43,7 @@ from typing import Callable
 
 from kernel import (advice, agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, onboard, order_moves, picking,
+from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, model_login, onboard, order_moves, picking,
                     project_flow, projects,
                     resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
@@ -429,7 +429,8 @@ class Kernel:
         """Before new work. Another Run is no reason to refuse it: one that waits or is stopped part-way holds only its own
         Order, and one that a dead dispatcher left at work is taken over by the next (#39)."""
         self.runs.recover()
-        ok, why, _ = login_check.gate(self, self.config.startable(self)[1])  # the login check before work starts (#22)
+        # the login check before work starts (#22)
+        ok, why, _ = login_check.gate(self, self.config.startable(self)[1], model_login.still_refused)
         if not ok:
             raise runs.Refused(why)
 

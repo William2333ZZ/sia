@@ -17,9 +17,12 @@ import sys
 import tempfile
 import time
 import unittest
+from http.client import HTTPConnection
 from pathlib import Path
+from unittest import mock
 
-from kernel import doctor
+from kernel import agents, doctor, login_check, model_login
+from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
 from tests.model_service import KEY, MODEL
 from tests.test_start import NAMED, SECRET, SERVICE
@@ -106,10 +109,11 @@ class Case(unittest.TestCase):
     def said(self) -> list[int]:
         return [status for status, _ in self.service.questions]
 
-    def told(self) -> list[str]:
-        """What SIA told the person by itself."""
+    def told(self, words: str) -> list[str]:
+        """What SIA told the person by itself with these words in it."""
         f = self.home / "kernel/channel/decision-log.jsonl"
-        return [e["text"] for e in map(json.loads, f.read_text().splitlines()) if e["kind"] == "report"] if f.exists() else []
+        told = [e["text"] for e in map(json.loads, f.read_text().splitlines()) if e["kind"] == "report"] if f.exists() else []
+        return [text for text in told if words in text]
 
     def refused(self) -> None:
         """Wait until the service refused a Run's call, and then long enough for that Run to start a few times more."""
@@ -129,19 +133,19 @@ class WhileSiaServes(Case):
         self.refused()
         self.assertLessEqual(len(self.said()), 2, "the Run's call, and SIA's own question")
         self.assertEqual([e["action"] for e in self.events("worker_started")], ["start"], "a Run was started in vain")
-        told, = self.told()
-        for text in (told, self.sia("status")):
+        told, = self.told("paused dispatching")
+        for text in (told, self.sia("status"), self.sia("inbox")):
             text = " ".join(text.split())
             self.assertIn("refused the key", text)
             self.assertIn("cursor-login", text)
+            self.assertNotRegex(text, "[Nn]othing (waits|is waiting) for you")
         self.service.says = None
         code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], [(SERVICE, ""), (NAMED, ""), (SECRET, KEY)],
                                     self.env, self.person)
         self.assertEqual(code, 0, out)
         self.wait_for(self.went_on, 40)  # and not after RECHECK_SECONDS
-        self.assertEqual(len(self.told()[1:2]), 1)
-        self.assertIn("goes on", self.told()[1])
-        self.assertNotIn("cursor-login", self.sia("status"))
+        self.assertEqual((len(self.told("paused dispatching")), len(self.told("works again"))), (1, 1))
+        self.assertNotIn("cursor-login", self.sia("status") + self.sia("inbox"))
 
     def test_only_an_answer_of_the_model_repairs_it_and_then_it_goes_on_by_itself(self):
         self.orders("One", "Two")
@@ -152,7 +156,7 @@ class WhileSiaServes(Case):
             self.service.says, before = says, len(self.said())
             self.wait_for(lambda: len(self.said()) >= before + 2, 20)
             self.assertEqual(len(self.events("worker_started")), 1, f"a Run was started in vain while the service said {says}")
-        self.assertEqual(len(self.told()), 1)
+        self.assertEqual((len(self.told("paused dispatching")), len(self.told("works again"))), (1, 0))
         self.service.says = None
         self.wait_for(self.went_on)
 
@@ -178,6 +182,51 @@ class StoppedAndStartedAgain(Case):
         self.write(parallel_attempts=1)
         self.serving()
         self.wait_for(self.went_on, 40)
+
+
+class WhatIsAsked(Case):
+    """The login check with the question that the dispatcher and `sia serve` hand it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.k = Kernel(self.home)
+        for name, stand_in in (("kernel.login_check.CHECK_EVERY_SECONDS", 0), ("kernel.login_check.RECHECK_SECONDS", 0), (
+                "http.client.HTTPSConnection", lambda host, port, timeout, context: HTTPConnection(host, port, timeout=timeout))):
+            patch = mock.patch(name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def check(self) -> tuple[bool, bool]:
+        """(whether new work may start, whether that is new)"""
+        may, _, restored = login_check.gate(self.k, agents.from_config(self.k.config.checked().agent), model_login.still_refused)
+        return may, restored
+
+    def test_nothing_as_long_as_no_call_was_refused(self):
+        self.service.says = REFUSED
+        self.assertEqual([self.check() for _ in range(3)], [(True, False)] * 3)
+        self.assertEqual(self.said(), [])
+
+    def test_each_model_that_every_order_needs_and_each_once(self):
+        cursor = json.loads(self.config.read_text())["cursor"]
+        self.write(cursor={**cursor, "models": {"reviewer": "another", "triage": "a-third"}})
+        login_check.mark_broken(self.k, "cursor", {"id": "a-0001"}, "refused")
+        self.assertEqual((self.check(), self.said()), ((False, False), [200, 404]))
+        self.write(cursor={**cursor, "models": {"reviewer": MODEL, "triage": "a-third"}})
+        self.assertEqual((self.check(), self.said()[2:]), ((True, True), [200]))
+
+    def test_opencode_is_asked_about_as_doctor_does(self):
+        raw = json.loads(self.config.read_text())
+        opencode = {"binary": "/b", "provider": "gw", **raw["cursor"]}
+        for api in ("chat", "responses"):  # the second is one that SIA's own question does not use
+            with self.subTest(api=api), mock.patch.object(model_login, "_own_word") as program_asks:
+                self.write(agent={"slots": [{"implementer": "opencode", "reviewer": "opencode"}]}, opencode={**opencode, "api": api})
+                login_check.mark_broken(self.k, "opencode", {"id": "a-0001"}, "refused")
+                self.service.questions.clear()
+                self.service.says, program_asks.return_value = REFUSED, agents.Unready("refused")
+                self.assertEqual(self.check(), (False, False))
+                self.service.says = program_asks.return_value = None
+                self.assertEqual(self.check(), (True, True))
+                self.assertEqual((self.said(), program_asks.call_count), (([401, 200], 0) if api == "chat" else ([], 2)))
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import advice, agents, gates, github_channel, keeper, launcher, runs, sandbox_run
+from kernel import advice, agents, gates, github_channel, keeper, launcher, login_check, runs, sandbox_run
 from tests import test_keeper, test_live_screen, test_picking, test_screen_agent
 
 JUDGE, DEFAULT = "judge-model-1", "worker-model-9"
@@ -408,6 +408,9 @@ class TheAnswer(Asked, test_picking.Case):
                 self.assertIn("nothing was judged this round", got["why"])
                 self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()]), ([], [n]))
                 self.assertEqual(gates.exhausted_until(self.kernel()), {}, "one refusal does not pause the program's other work")
+                if name == "the key was refused":
+                    self.assertEqual(self.round(), [], "it asked again with a key that the service refuses")
+                    login_check.gate(self.kernel(), types.SimpleNamespace(programs={"cursor"}), lambda k, program: "")
         self.assertNotIn(f"#{n} ", self.sia_ok("inbox"))
         self.assertEqual(len(self.home.events("gateway_refused")), 1)
         self.assertIn(f"{len(none)} paused for plan usage, login or no answer", self.sia_ok("keeper", "report"))

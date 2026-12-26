@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from kernel import (agents, decision, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
-                    login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
+                    login_check, model_login, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text, brief
 
 REPO = Path(__file__).resolve().parent.parent
@@ -316,6 +316,8 @@ class Pool:
             return True
         # The Kernel config changed (slots, places, limits): reread it before dispatching new Runs; Runs already going are not touched (#88).
         conf.refresh(dm)
+        if conf.cfg is not self.cfg and login_check.new_settings(k):
+            self.next_look = 0.0  # it may name another key in place of the refused one
         self.cfg, self.team = conf.cfg, conf.team
         # Kernel switch (#88): while draining, dispatch nothing new; when fully drained, swap in; if the current Kernel
         # is not this one, switch to it (the new process takes over the slots at work).
@@ -480,7 +482,7 @@ class Pool:
             # here too: a new supervisor would surely fail to start, so nothing is dispatched either.
             why, restored = self.conf.why_not_start(), False
             if not why:
-                _, why, restored = login_check.gate(k, self.team)
+                _, why, restored = login_check.gate(k, self.team, model_login.still_refused)
             if why and not self.login_told:
                 dm.report(why)
             self.login_told = bool(why)

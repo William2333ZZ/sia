@@ -607,23 +607,23 @@ class LoginAndStatus(Case):
         paused = step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "cursor", result)
         self.assertIn("key_file", paused.reason)
         self.assertNotIn("claude-login", paused.reason)
-        # Cursor's login is its gateway settings: the stop is not recorded where the login check looks, so the check
-        # has nothing of it to clear or to report as recovered.
-        self.assertEqual(login_check.broken(self.k), {})
+        self.assertEqual(sorted(login_check.broken(self.k)), ["cursor"])
         paused = step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "claude-code", result)
         self.assertIn("claude-login", paused.reason)
-        self.assertEqual(sorted(login_check.broken(self.k)), ["claude-code"])
+        self.assertEqual(sorted(login_check.broken(self.k)), ["claude-code", "cursor"])
 
-    def test_a_login_stop_is_not_reported_recovered_after_the_recheck(self):
+    def test_a_login_stop_is_recovered_only_when_the_model_answers(self):
         from kernel import login_check, step
         result = agents.CallOutcome(False, Decimal("0"), "401 from the gateway", stop=agents.Login())
         step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "cursor", result)
         team = agents.from_config({"adapter": "cursor", "cursor": {**GOOD, "key_file": str(self.key)}})
         with self.ready():
-            ok, why, restored = login_check.gate(self.k, team, force=True)
-        self.assertEqual((ok, why, restored), (True, "", False))
+            ok, why, restored = login_check.gate(self.k, team, lambda k, program: "HTTP 503", force=True)
+            self.assertEqual((ok, restored, sorted(login_check.broken(self.k))), (False, False, ["cursor"]))
+            self.assertIn("key_file", why)
+            self.assertNotIn("login_restored", self.k.record.seen)
+            self.assertEqual(login_check.gate(self.k, team, lambda k, program: "", force=True), (True, "", True))
         self.assertEqual(login_check.broken(self.k), {})
-        self.assertNotIn("login_restored", self.k.record.seen)
 
     def test_another_programs_login_stop_is_recorded_and_recovered_as_before(self):
         from kernel import login_check, step

@@ -2338,7 +2338,7 @@ class Gateway:
             if status < 300:
                 self.streak = 0
             if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
-                self._mark("login", "The model gateway answered HTTP 401: the model key was refused")
+                self._mark("login", "The model service refused the key (HTTP 401)")
             if status != 429:
                 return
             now = time.monotonic()

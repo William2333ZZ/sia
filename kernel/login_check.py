@@ -2,7 +2,9 @@
 
 - Before a new Run is dispatched, check that every agent program it needs can log in: Claude Code makes one tiny call
   in the sandbox, logged in the same way as an instance (cheapest model, one-character answer); Codex checks SIA's
-  own login with `codex login status`. After a pass, no check for CHECK_EVERY_SECONDS.
+  own login with `codex login status`. After a pass, no check for CHECK_EVERY_SECONDS. The login of a program that works
+  through the Kernel's model gateway is a key, and only its model service can say whether it still takes it. So nothing is
+  asked before a call was refused; then the model is asked for one word (model_login.still_refused, which gate is given).
 - When a call fails on login or credentials (the call result's stop is agents.Login), that Run ends as stopped (it can
   resume; the approval stays). The Kernel records "login broken", stops dispatching new work and tells the decision
   maker what to do. It then checks again every RECHECK_SECONDS; once a check passes it dispatches again and resumes
@@ -221,11 +223,14 @@ def _mcode_sign_in(k) -> tuple[int, str]:
     return 0, f"Signed in. For SIA, MiniMax Code uses the login in {settings.data_dir}."
 
 
-def _check(k, team) -> dict[str, str]:
+def _check(k, team, recorded: dict, still_refused) -> dict[str, str]:
+    """recorded: the programs whose login is on record as broken."""
     problems = {}
     for program in sorted(team.programs):
         if program in REAL:
             why = check(k, program)
+        elif program in agents.GATEWAY_SETTINGS:
+            why = still_refused(k, program) if program in recorded else ""
         else:  # fake program: tests use behaviors.login_check in the Kernel config to fake a broken login
             adapter = team.adapters[program]
             why = "fake login failed" if (getattr(adapter, "behaviors", {}) or {}).get("login_check") == "fail" else ""
@@ -234,17 +239,18 @@ def _check(k, team) -> dict[str, str]:
     return problems
 
 
-def gate(k, team, force: bool = False) -> tuple[bool, str, bool]:
+def gate(k, team, still_refused, force: bool = False) -> tuple[bool, str, bool]:
     """Ask before a new Run is dispatched: may we dispatch? Returns (may dispatch, the plain reason when not, whether
-    this just recovered from "login broken")."""
+    this just recovered from "login broken"). still_refused(k, program): model_login.still_refused, which this file cannot
+    import."""
     st = _load(k)
     now = time.time()
     was_broken = bool(st.get("broken"))
     if not force and not was_broken and now - st.get("ok_at", 0) < CHECK_EVERY_SECONDS:
         return True, "", False
-    if was_broken and not force and now - st.get("tried_at", 0) < RECHECK_SECONDS:
+    if was_broken and not force and now - st.get("tried_at", 0) < RECHECK_SECONDS and not new_settings(k):
         return False, _blocked_text(k, st["broken"]), False
-    problems = _check(k, team)
+    problems = _check(k, team, st.get("broken") or {}, still_refused)
     if problems:
         def fn(s):
             s["tried_at"] = now
@@ -261,6 +267,17 @@ def gate(k, team, force: bool = False) -> tuple[bool, str, bool]:
     if was_broken:
         k.record.event("login_restored", None)
     return True, "", was_broken
+
+
+def new_settings(k) -> bool:
+    """Whether the Kernel config, which names the key, was written since the last check of a key that was refused."""
+    st = _load(k)
+    if not any(program in agents.GATEWAY_SETTINGS for program in st.get("broken") or {}):
+        return False
+    try:
+        return k.config.real.stat().st_mtime > st.get("tried_at", 0)
+    except OSError:
+        return False
 
 
 def _blocked_text(k, br: dict) -> str:

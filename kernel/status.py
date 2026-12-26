@@ -200,6 +200,9 @@ def _waiting(home: _Home) -> Iterator[Row]:
 
 def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row]:
     k = home.k
+    for name in sorted(login_check.broken(k).keys() & agents.GATEWAY_SETTINGS.keys()):  # only a person has another key
+        p = supply.program(name)
+        yield Row(f"sia {p.login}" if p.login else "sia doctor", f"The model service of {p.plain} refused the key, so no new work starts")
     by_id = {a["id"]: a for a in home.attempts}
     for p in kernel_approval.pending(kernel_gate.state_dir(k)):
         yield Row("sia kernel-pending", f"Use this change to the Kernel? {about(by_id[p['run']]) if p['run'] in by_id else p['run']}")
@@ -398,7 +401,7 @@ def _held_programs(home: _Home) -> Iterator[Row]:
 
 
 def _login(home: _Home) -> Iterator[Row]:
-    for name in sorted(login_check.broken(home.k)):
+    for name in sorted(login_check.broken(home.k).keys() - agents.GATEWAY_SETTINGS.keys()):  # a refused key is above
         p = supply.program(name)
         yield Row(f"sia {p.login}" if p.login else "sia doctor", f"The login of {p.plain} does not work")
 
