@@ -351,6 +351,7 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   place of `launchd` prints a user service and timer.
 - To stop everything at once, run `sia stop`. With the guard installed, `python3 ~/sia-home/kernel/guard stop
   --home ~/sia-home` ends every process of the home without any Kernel code.
+- What a Run does gives way to the other programs on the computer, while `sia serve` keeps its own priority.
 
 ### Tidy
 
