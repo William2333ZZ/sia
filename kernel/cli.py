@@ -10,6 +10,8 @@
     sia --home <home> stop  Stop the Run in progress (run it from another terminal)
     sia --home <home> resume [N]  Resume a Run stopped partway (still the same Run; its usage adds up)
     sia --home <home> abandon [N]  Abandon a Run stopped partway (the workspace is kept)
+    sia --home <home> tidy [--days N] [--yes]  Delete the copies that Runs which succeeded and ended more than N days
+        ago keep (14 without N): their work folders, their program homes and their baselines. Records and logs stay
     sia --home <home> status  How SIA stands now, on one screen: what waits for you, what is at work, what comes next, what is
         held up and what to do about it
     sia --home <home> status <Order or Run>  One of them (12, my-app#3 or a-0012)
@@ -62,7 +64,7 @@ import os
 import sys
 from pathlib import Path
 
-from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, publish, version_flow
+from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, publish, tidy, version_flow
 from kernel import console, demo, doctor, model_login, runs, service, sia_switch, start, status, supply
 from kernel.supervisor import Kernel
 
@@ -167,6 +169,11 @@ def _main(argv: list[str]) -> int:
     st.add_argument("--all", action="store_true", help="the whole record: every Run, the queue, the programs and plan usage")
     sub.add_parser("serve", help="do the approved work and wait for more, until `sia stop`").add_argument(
         "--until-idle", action="store_true", help="stop when nothing is left to do or in progress")
+    ty = sub.add_parser("tidy", help="delete the copies that Runs which succeeded and ended long ago keep; records and "
+                                     "logs stay")
+    ty.add_argument("--days", type=int, default=tidy.DEFAULT_DAYS,
+                    help=f"Runs that ended more than this many days ago (default {tidy.DEFAULT_DAYS})")
+    ty.add_argument("--yes", action="store_true", help="delete without asking")
     # Several Runs may be stopped at once: give the Run number. resume with no number resumes every Run that can resume.
     for name in ("resume", "abandon"):
         sub.add_parser(name).add_argument("number", nargs="?", type=int, help="the Run number")
@@ -294,6 +301,8 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":
         code, report = kernel.serve(until_idle=args.until_idle)
+    elif args.cmd == "tidy":
+        code, report = tidy.command(kernel, args.days, args.yes)
     elif args.cmd == "approve":
         code, report = kernel.approve(args.numbers, args.note)
     elif args.cmd in supply.LOGINS:

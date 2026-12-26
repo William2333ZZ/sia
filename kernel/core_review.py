@@ -704,6 +704,18 @@ CHECKLIST = {
                  "Are an agent's words still between quote marks that they cannot end (inbox.quoted)?"),
         "tests": ("tests.test_status",),
     },
+    "kernel/tidy.py": {
+        "prevents": "`sia tidy` deletes only the copies of Runs that succeeded, are over and ended more than N days ago, "
+                    "by their records; a folder without a record, a link and everything else stay, and a link inside a "
+                    "deleted folder is never followed.",
+        "asks": ("Can any folder go that is not a work folder, a program home or a baseline of a Run that succeeded and "
+                 "ended long ago? Can work/<Run>-before-<time> go, or a link, or a folder without a record?",
+                 "Does it still use launcher._remove_tree and follow no link? Does anything other than the listed copies "
+                 "get deleted (records, logs, other Runs)?",
+                 "With no terminal and no --yes, does it delete nothing and exit 2? Does it ask once, and delete only "
+                 "after a y? Does a folder it cannot delete leave the others deleted and exit 1?"),
+        "tests": ("tests.added.test_tidy",),
+    },
     "kernel/records.py": {
         "prevents": "The delivery record and events are append-only and recorded truly; the Line gate and dispatch gates read from them.",
         "asks": ("Could events be changed, deleted or recorded too few?",
