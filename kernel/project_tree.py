@@ -1,6 +1,6 @@
 """The Kernel's own git for external projects (protected Kernel, ADR-0025).
 
-Every git call here runs isolated (`_ISOLATE`: no global or system config, no hooks, no filters). The Kernel keeps
+Every git call here but one (`forward`) runs isolated (`_ISOLATE`: no global or system config, no hooks, no filters). The Kernel keeps
 a bare mirror of each registered project and fetches its target branch into it (`fetch`); it writes a directory into
 a tree (`stage`) and a tree back into a directory (`export`) itself, refusing paths that would leave the directory or
 collide; `merge_trees` merges in the mirror; `shape_problems` says what a candidate may not contain. `Project` is a
@@ -10,7 +10,9 @@ registered project; `channel` is its GitHub channel.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import errno
+import hashlib
 import os
 import re
 import shlex
@@ -18,6 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,6 +79,11 @@ class BadTree(Exception):
     retry does not help."""
 
 
+class Moved(ConfigError):
+    """SIA's own copy of a project is at another commit than a moment ago: a Run delivered, or took what is new in the folder. Nothing
+    changed."""
+
+
 class NoBranch(Exception):
     """The registered branch does not exist in the project repo, and the repo is not empty (most likely the branch
     name was registered wrong): a retry does not help."""
@@ -103,7 +111,7 @@ _ISOLATE = ("-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/nu
 
 def _env(index: Path | None) -> dict[str, str]:
     env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
-    env.update(publish.IDENTITY, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+    env.update(github_channel.IDENTITY, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
                GIT_ATTR_NOSYSTEM="1", GIT_NO_LAZY_FETCH="1")
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
@@ -249,18 +257,32 @@ def _head_of(said: list[list[str]]) -> str:
 @dataclass(frozen=True)
 class Folder:
     """A person's folder of a project as git has it: the branch that it is on, "" for none, and the commit of each ref ({} without
-    a commit)."""
+    a commit). branch: the one of its branches that SIA goes by, "" for the commit that the folder is at, whatever that is."""
     path: Path
     on: str
     refs: dict[str, str]
+    branch: str = ""
 
-    def has(self, branch: str) -> bool:
-        return f"refs/heads/{branch}" in self.refs
+    def of(self, branch: str) -> Folder:
+        """Its branch of the name that SIA's own has. Where it has none, as in a project from before the two had one name, it is the
+        branch that the folder is on."""
+        return dataclasses.replace(self, branch=branch if f"refs/heads/{branch}" in self.refs else self.on)
 
-    def at(self, branch: str) -> str:
-        """The commit that SIA's branch of this name starts from: the one of the folder's own branch of that name. Where it has none,
-        as on no branch, or in a project from before the two had one name, it is the commit that the folder is at."""
-        return self.refs[f"refs/heads/{branch}" if self.has(branch) else "HEAD"]
+    @property
+    def at(self) -> str:
+        """The commit that SIA goes by; "" when it is not there."""
+        return self.refs.get(f"refs/heads/{self.branch}" if self.branch else "HEAD", "")
+
+    @property
+    def aside(self) -> bool:
+        """It is on another branch than that now."""
+        return self.branch not in ("", self.on)
+
+    @property
+    def seen(self) -> str:
+        """The ref in SIA's copy for the commit that the two had in common last: this branch of this folder had everything before it once.
+        Another branch, and another clone, has one of its own."""
+        return SEEN + hashlib.sha256(os.fsencode(f"{self.path}\n{self.branch}")).hexdigest()[:16]
 
 
 def folder_at(path: Path) -> Folder:
@@ -279,60 +301,117 @@ def _ls_remote(*asked: str, auth: tuple[str, ...], repo: Path | None = None) -> 
     return [line.split("\t", 1) for line in out.splitlines() if "\t" in line]
 
 
-def seed_branch(k, p: Project, src: Path, commit: str, was: str = "") -> None:
-    """A local queue's project whose files come from a directory on this machine: its commit becomes p's branch in the
+# In the Kernel's local repo (seed_branch). In its config the directory that it took commits from last, which can be another than the
+# person's own folder now (projects.folder_of), and the branch there. And as refs the commit that it had in common last with each such
+# branch (Folder.seen), the work of each Run that does not fit there any more, that of each one which SIA offers no more
+# (own_folder.take), and each commit that p's branch was at before it went another way.
+SOURCE, BRANCH, SEEN, ASIDE, LEFT, BEFORE = "sia.source", "sia.branch", "refs/sia/seen/", "refs/sia/aside/", "refs/sia/left/", "refs/sia/before/"
+
+
+def seed_branch(k, p: Project, folder: Folder, was: str = "", work: dict[str, str] | None = None, also: Iterable[str] = ()) -> None:
+    """A local queue's project whose files come from a directory on this machine: the commit there becomes p's branch in the
     Kernel's local repo, with the history that the directory has, or that commit alone when files of older ones are missing
-    there. was: the commit that this branch is at; "" while it is not there. Anything else is a ConfigError: nothing is
-    overwritten. What was taken before stays there too (TAKEN)."""
+    there. was: the commit that this branch is at; "" while it is not there. work: {commit: its ref}, what that branch has and the
+    directory has not, which is put on top (put_on). also: what else changes with it, as git update-ref reads it. Anything else is a
+    ConfigError: nothing is overwritten."""
     gh = channel(k, p)
     gh.must_be_private()
     repo = Path(gh.git_remote()[0])
     # Without --update-shallow git only warns: it takes a shallow clone's commit but not the note that its history ends there
-    git(repo, "fetch", "-q", "--no-tags", "--update-shallow", *(["--depth=1"] if lacks(src, commit) else []), str(src), commit)
-    git(repo, "update-ref", f"refs/heads/{p.branch}", commit, was)
-    git(repo, "update-ref", TAKEN + commit, commit)
-    git(repo, "config", SOURCE, str(src))
+    git(repo, "fetch", "-q", "--no-tags", "--update-shallow", *(["--depth=1"] if not was and lacks(folder.path, folder.at) else []),
+        str(folder.path), folder.at)
+    tip, made, stuck = put_on(repo, folder.at, work or {})
+    if stuck:
+        raise ConfigError(f"The two do not go together ({listed(x for paths in stuck.values() for x in paths)})")
+    moves = [f"update refs/heads/{p.branch} {tip} {was}" if was else f"create refs/heads/{p.branch} {tip}", f"update {folder.seen} {folder.at}",
+             *(f"update {work[old]} {new} {old}" for old, new in made.items()), *also]
+    if was and not is_before(repo, was, tip):
+        moves.append(f"update {BEFORE}{was} {was}")
+    if not move_refs(repo, moves):
+        raise Moved(f"SIA's copy of {p.name} changed meanwhile. Do this again")
+    goes_by(repo, folder)
 
 
-# In the Kernel's local repo (seed_branch): in its config the directory that it took commits from last, which can be another than the
-# person's own folder now (projects.folder_of), and a ref for each commit that it took.
-SOURCE, TAKEN = "sia.source", "refs/sia/taken/"
+def move_refs(repo: Path, moves: Iterable[str]) -> bool:
+    """All of what is said here as git update-ref reads it, or nothing: False when a ref is not where one of them says."""
+    return git(repo, "update-ref", "--stdin", stdin="".join(f"{x}\n" for x in moves), ok=(0, 128))[0] == 0
+
+
+def is_before(repo: Path, one: str, other: str) -> bool:
+    """Whether the commit one is the other, or in its history."""
+    return git(repo, "merge-base", "--is-ancestor", one, other, ok=(0, 1))[0] == 0
+
+
+def put_on(repo: Path, onto: str, work: Iterable[str]) -> tuple[str, dict[str, str], dict[str, list[str]]]:
+    """What each of these commits changed, one after the other, as new commits on top of another one: (the last commit, {old: new}, {old:
+    the paths} for each that is left out because the two do not go together there). Each is tried by itself, so one that is left out holds
+    up no other. It is tried again once another one went on top, as it can have been made on that one. A commit whose change is there
+    already is in neither."""
+    tip, made, stuck = onto, {}, dict.fromkeys(work, [])
+    while stuck:
+        rest, stuck = stuck, {}
+        for commit in rest:
+            tree, clash = merge_trees(repo, f"{commit}^", commit, tip)
+            if clash:
+                stuck[commit] = clash
+            elif tree != tree_of(repo, tip):
+                said = git(repo, "log", "-1", "--format=%B", commit).strip()
+                tip = made[commit] = git(repo, "commit-tree", tree, "-p", tip, stdin=f"{said}\n").strip()
+        if len(stuck) == len(rest):
+            break
+    return tip, made, stuck
+
+
+def goes_by(repo: Path, folder: Folder) -> None:
+    """The Kernel's local repo takes its commits from this directory and this branch there from now on."""
+    for key, value in ((SOURCE, str(folder.path)), (BRANCH, folder.branch)):
+        if git(repo, "config", "--get", key, ok=(0, 1))[1] != os.fsencode(f"{value}\n"):  # two Runs that start at once do not both write
+            git(repo, "config", key, value)
+
+
+def branch_there(k, name: str) -> str | None:
+    """The branch of the person's folder that the Kernel's local repo of this project goes by, "" for whatever the folder is at. None
+    when it was made before this was kept."""
+    code, said = git(local_copy(k, name), "config", "--get", BRANCH, ok=(0, 1, 128))
+    return None if code else said.decode(errors="surrogateescape").removesuffix("\n")
+
+
+def source_there(k, name: str) -> str:
+    """The directory that the commits in the Kernel's local repo of this project came from last. "" when it is not there, or was made
+    before this was kept."""
+    said = git(local_copy(k, name), "config", "--get", SOURCE, ok=(0, 1, 128))[1]
+    return said.decode(errors="surrogateescape").removesuffix("\n")
 
 
 def started_from(k, name: str, src: Path) -> bool:
-    """Whether the commits in the Kernel's local repo of this project came from the directory src. No for one that is not there, or was made
-    before this was kept."""
-    said = git(local_copy(k, name), "config", "--get", SOURCE, ok=(0, 1, 128))[1]
-    return said.decode(errors="surrogateescape") == f"{src}\n"
-
-
-def untouched(k, p: Project, tip: str) -> bool:
-    """Whether p's branch in the Kernel's local repo, which is at tip, has only what came from the person's folder: SIA added
-    nothing to that. No for what an older Kernel took."""
-    return git(local_copy(k, p.name), "rev-parse", "-q", "--verify", TAKEN + tip, ok=(0, 1, 128))[0] == 0
+    return source_there(k, name) == str(src)
 
 
 def git_dir(folder: Path) -> Path:
     """What git is told to read a person's folder: a bare repository has no .git in it."""
-    return folder / ".git" if (folder / ".git").exists() else folder
+    return folder / ".git" if os.path.exists(folder / ".git") else folder  # Path.exists can raise for a folder that nobody may read
 
 
-def lacks(folder: Path, commit: str, *walk: str) -> bool:
+def lacks(folder: Path, commit: str, *walk: str, copy: Path | None = None) -> bool:
     """Whether a person's folder lacks files of this commit or of one before it, as a partial clone can (`git clone --filter`);
-    with "--no-walk", of this commit alone, as after `git clone --sparse`. Only in a clone set up as partial does git go
-    through the whole history for the answer."""
+    with "--no-walk", of this commit alone, as after `git clone --sparse`; with "^<commit>", of those that SIA's copy, which is at that one,
+    has to get: also older ones, where that copy starts later. Only in a clone set up as partial does git go through the
+    whole history for the answer."""
     own = git_dir(folder)
     if git(own, "config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$", ok=(0, 1))[0]:
         return False
-    with _objects_of(own, ends=_ends(own)) as objects:
+    repos = [own, copy] if copy else [own]
+    with _objects_of(*repos, ends="".join(map(_ends, repos))) as objects:
         return git(objects, "rev-list", "--quiet", "--objects", *walk, commit, ok=(0, 128))[0] != 0
 
 
-def agents_folder(k, folder: Path) -> str:
-    """Why a folder that a person named is not one of their own: SIA's agents write there, or in the repository it belongs to.
-    "" for any other. Asked before git reads anything in the folder: git starts programs that a repository names, as the person.
-    It finds a person's mistake, not every trick: agents can make a link in their repository lead elsewhere while SIA looks. That
-    no program of theirs starts from here is up to _ISOLATE. k: None while there is no home yet."""
+def not_for_sia(k, folder: Path) -> str:
+    """Why SIA cannot use a folder that a person named: it may not read it, or it is not one of their own, as SIA's agents write there, or
+    in the repository it belongs to. "" for any other. Asked before git reads anything in the folder: git starts programs that a
+    repository names, as the person. It finds a person's mistake, not every trick: agents can make a link in their repository lead
+    elsewhere while SIA looks. That no program of theirs starts from here is up to _ISOLATE. k: None while there is no home yet."""
+    if not os.access(folder, os.R_OK | os.X_OK):
+        return f"You may not read {folder}, so SIA cannot either"
     if _agents_write(k, folder):
         return f"{folder} is a folder that SIA works in. Name your own folder of the project"
     if os.path.isfile(folder / "kernel" / "config.json"):
@@ -382,7 +461,7 @@ def not_a_checkout(k, p: Project, named: str) -> str:
     folder = Path(named).resolve()
     if not os.path.isdir(folder):
         return f"There is no folder {folder}"
-    if why := agents_folder(k, folder):
+    if why := not_for_sia(k, folder):
         return why
     own = git_dir(folder)
     if git(own, "rev-parse", "--git-dir", ok=(0, 128))[0]:
@@ -399,15 +478,16 @@ def not_a_checkout(k, p: Project, named: str) -> str:
     commits = []
     for whose, repo, ref in ((str(folder), own, "HEAD"),
                              (f"SIA's copy of {p.name}", local_copy(k, p.name), f"refs/heads/{p.branch}")):
-        commit = git(repo, "rev-parse", "-q", "--verify", ref, ok=(0, 1, 128))[1].decode().strip()  # history() says whether it is there
+        commit = git(repo, "rev-parse", "-q", "--verify", ref, ok=(0, 1, 128))[1].decode().strip()  # related() says whether it is there
         if not commit:
             return f"{whose} has no commit yet, so nothing shows that both are one project"
         commits.append(commit)
-    return "" if history(k, p, folder, *commits) else unrelated(k, p, folder)
+    with both(k, p, folder) as repo:
+        return "" if related(repo, *commits) else unrelated(k, p, folder)
 
 
 def unrelated(k, p: Project, folder: Path) -> str:
-    """What to say of a folder when history() finds nothing that it shares with SIA's copy of p."""
+    """What to say of a folder when related() finds nothing that it shares with SIA's copy of p."""
     if _ends(git_dir(folder)):
         return (f"{folder} is a shallow clone, without the project's older commits, so nothing shows whether it is {p.name}. "
                 f"Fetch them with `git -C {shlex.quote(str(folder))} fetch --unshallow` and do this again")
@@ -431,20 +511,24 @@ def ignored(top: Path, folder: Path) -> bool:
                    ok=(0, 1, 128))[0] == 0
 
 
-def history(k, p: Project, src: Path, head: str, tip: str) -> str:
-    """How the directory src (HEAD at head) and p's branch in the Kernel's local repo (at tip) are related, as far as the
-    two repositories know: "newer" when src has all that is in SIA's copy, and "older" the other way round; "parted" when both
-    only start from the same commits, as one project does whose two copies went on, and two projects made from one template; ""
-    when they share none."""
-    own, copy = git_dir(src), local_copy(k, p.name)
-    with _objects_of(own, copy, ends=_ends(own) + _start(k, p, src)) as both:  # neither repository need have the other's commit
-        for said, ask in (("newer", ("--is-ancestor", tip, head)), ("older", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
-            if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
-                return said
-        # An older git (2.34) takes a commit that it cannot read for the end of the history; this stops there. That head is
-        # not there at all, as in a partial clone, is no fault.
-        git(both, "rev-list", "--quiet", "--ignore-missing", head, tip)
-    return ""
+@contextlib.contextmanager
+def both(k, p: Project, src: Path):
+    """A repository that has what the directory src and the Kernel's local repo of p have, as far back as the two know it: neither need
+    have the other's commits."""
+    own = git_dir(src)
+    with _objects_of(own, local_copy(k, p.name), ends=_ends(own) + _start(k, p, src)) as repo:
+        yield repo
+
+
+def related(repo: Path, head: str, tip: str) -> bool:
+    """Whether the commit head of a person's folder and tip of the Kernel's local repo share a commit, in the repo that both() gives, as
+    two copies of one project do, and two projects made from one template."""
+    if git(repo, "merge-base", head, tip, ok=(0, 1, 128))[0] == 0:
+        return True
+    # An older git (2.34) takes a commit that it cannot read for the end of the history; this stops there. That head is
+    # not there at all, as in a partial clone, is no fault.
+    git(repo, "rev-list", "--quiet", "--ignore-missing", head, tip)
+    return False
 
 
 def _start(k, p: Project, src: Path) -> str:
@@ -457,14 +541,133 @@ def _start(k, p: Project, src: Path) -> str:
         return "" if git(objects, "rev-list", "--quiet", "--no-walk", *older, ok=(0, 128))[0] == 0 else ends
 
 
-def brings_older(k, p: Project, src: Path, head: str, tip: str) -> bool:
-    """Whether head, in the directory src, brings commits from before SIA's copy of p (at tip) starts. That copy takes no push
-    of these: it has to fetch all the older ones. Back from new commits git comes to SIA's own; from older ones, to a first one."""
-    own, copy = git_dir(src), local_copy(k, p.name)
-    if not (ends := _ends(copy)):
-        return False
-    with _objects_of(own, copy, ends=_ends(own) + ends) as both:
-        return git(both, "rev-list", "--max-parents=0", "--max-count=1", head, f"^{tip}") != ""
+@dataclass(frozen=True)
+class Open:
+    """Where a person has the branch open that SIA goes by: their folder, or another git worktree of it."""
+    path: Path
+    there: bool = True     # git finds that worktree at this place. One can be on a disk that is away, or be moved or deleted, and git still counts it
+    rebased: bool = False  # a rebase that the branch is in stands still there, of it alone or of a whole stack (`git rebase --update-refs`). At its
+                           # end git writes the branch itself, and fails when that is at another commit by then
+
+
+def checked_out(folder: Folder) -> Open | None:
+    """Where that branch is open; None for nowhere."""
+    own, name = git_dir(folder.path), f"refs/heads/{folder.branch}"
+    if not folder.aside:
+        return None if own == folder.path else Open(folder.path)  # a bare repository has no files
+    trees = [x.splitlines() for x in git(own, "worktree", "list", "--porcelain").split("\n\n") if x]
+    mine, common = (Path(git(own, "rev-parse", of).removesuffix("\n")) for of in ("--absolute-git-dir", "--git-common-dir"))
+    for at in (common, *common.glob("worktrees/*")):
+        named = [at / x for x in ("rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs")]
+        if any(name in x.read_text().splitlines() for x in named if x.is_file()):
+            path = folder.path if at.samefile(mine) else Path(trees[0][0].removeprefix("worktree ")) if at == common else (
+                at / (at / "gitdir").read_text().removesuffix("\n")).parent
+            return Open(path, _is_at(path, common, "HEAD"), True)
+    for said in trees:
+        if f"branch {name}" in said:
+            path = Path(said[0].removeprefix("worktree "))
+            return Open(path, _is_at(path, common, name))
+    return None
+
+
+def _is_at(path: Path, common: Path, head: str) -> bool:
+    """Whether the git worktree of that repository which has this open is at this place. Something else can stand there by now, and git, asked in a
+    plain folder, answers for the repository around it."""
+    code, said = git(path / ".git", "rev-parse", "--git-common-dir", "--symbolic-full-name", "HEAD", ok=(0, 128))
+    theirs, _, there = os.fsdecode(said).removesuffix("\n").rpartition("\n")
+    return code == 0 and there == head and Path(theirs).samefile(common)
+
+
+def is_lost(folder: Folder, path: Path) -> bool:
+    """Whether the git worktree of that folder which git knows at this place is there, and only does not find the folder any more, as after one of
+    the two was moved."""
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        its = path / ".git"
+        leads = path / its.read_text().removeprefix("gitdir: ").removesuffix("\n")
+        known = Path(git(git_dir(folder.path), "rev-parse", "--git-common-dir").removesuffix("\n"), "worktrees", leads.name)
+        return not leads.exists() and (known / (known / "gitdir").read_text().removesuffix("\n")).samefile(its)
+    return False
+
+
+class InTheWay(ConfigError):
+    """What the person has at these paths is in no commit, and what is to come would take its place."""
+    def __init__(self, why: str, paths: Iterable[bytes]) -> None:
+        super().__init__(why)
+        self.paths = tuple(map(os.fsdecode, paths))
+
+    def of(self, repo: Path, commit: str) -> bool:
+        """Whether this commit is one that puts something there."""
+        return any(x == path or x.startswith(f"{path}/") for path in changed(repo, f"{commit}^", commit) for x in self.paths)
+
+
+class Halfway(ConfigError):
+    """git had to stop in the middle, and part of what it was to bring is in the person's folder."""
+
+
+def forward(folder: Path, commit: str) -> None:
+    """A person's folder goes forward to this commit, which has all that the folder has. Their own git does it, by their settings: a filter
+    such as that of Git LFS makes files there. No hook runs, as a hook can be a file of the project, which this very step brings: an
+    agent wrote it. What is in no commit stays as it is, also what they only staged or what git ignores, and a file that they took away
+    does not come back. ConfigError when it cannot: then nothing changed, but for Halfway. The next time goes on from there."""
+    env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
+
+    def run(*args: str, stdin: bytes = b"", index: str = "") -> bytes:
+        done = subprocess.run(["git", "-C", str(folder), "-c", "core.hooksPath=/dev/null", *args], input=stdin, capture_output=True,
+                              env={**env, **({"GIT_INDEX_FILE": index} if index else {})}, timeout=publish.GIT_TIMEOUT_SECONDS)
+        if done.returncode:
+            raise ConfigError(f"git says: {brief(' '.join(done.stderr.decode(errors='replace').split()), 600)}")
+        return done.stdout
+
+    def at(path: bytes) -> bytes:
+        return os.path.join(os.fsencode(folder), path)
+
+    stages = [x.partition(b"\t") for x in run("ls-files", "-s", "-z").split(b"\0") if x]
+    halted = run("rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").splitlines()
+    if any(not entry.endswith(b" 0") for entry, _, _ in stages) or any(os.path.exists(at(x)) for x in halted):
+        raise ConfigError(f"A merge in {folder}, or something like it, is not over. `git status` there says how to finish it and how to end it. Do one of "
+                          "the two, and then this again")
+    said = run("diff-tree", "-r", "-z", "--no-renames", "HEAD", commit).split(b"\0")
+    was, comes = ({path: b"%s %s 0" % (x[mode], x[mode + 2]) for entry, path in zip(said[::2], said[1::2])
+                   if (x := entry.lstrip(b":").split()) and int(x[mode], 8)} for mode in (0, 1))  # {path: its entry in the index}
+
+    def into(entries: dict[bytes, bytes | None], index: str = "") -> None:
+        run("update-index", "-z", "--index-info", stdin=b"".join(b"%s\t%s\0" % (x or b"0 " + b"0" * 40, path) for path, x in entries.items()), index=index)
+
+    def there() -> set[bytes]:
+        """Those that the folder has already as they are to come."""
+        with tempfile.TemporaryDirectory(prefix="sia-forward-") as tmp:
+            index = str(Path(tmp) / "index")
+            into(comes, index)
+            return comes.keys() - set(run("ls-files", "-m", "-z", index=index).split(b"\0"))
+
+    staged, deleted = {path: entry for entry, _, path in stages}, set(run("ls-files", "-d", "-z").split(b"\0"))
+    if away := {x for x in was.keys() & comes.keys() if x in deleted or x not in staged and not os.path.lexists(at(x))}:
+        raise InTheWay(f"SIA changed {listed(map(os.fsdecode, sorted(away)))}, which your last commit has and your folder has no more. Commit that "
+                       f"it is gone, or get it back with `git -C {shlex.quote(str(folder))} checkout HEAD -- <file>`, and do this again", away)
+    already, changed = there(), set(run("diff", "--name-only", "--no-renames", "-z", "HEAD").split(b"\0"))
+    # A file can take the place of a whole folder. Then what is in that folder and in no commit is theirs, and not the folder
+    folders = {x for x in comes.keys() - was.keys() if os.path.isdir(at(x)) and not os.path.islink(at(x))}
+    new = {x for x in run("--literal-pathspecs", "ls-files", "-o", "-z", "--", *folders).split(b"\0") if x} if folders else set()
+    own = {x for x in {*was, *comes} - folders if staged.get(x) not in (was.get(x), comes.get(x)) or
+           x not in already and (x not in was or x in changed) and os.path.lexists(at(x))}
+    new, edited, why = new | (own - was.keys()), own & was.keys(), []
+    if new:
+        why.append(f"{listed(map(os.fsdecode, sorted(new)))} of yours {'is' if len(new) == 1 else 'are'} in no commit, and SIA's work puts "
+                   + ("a file of its own there. Move it or rename it" if len(new) == 1 else "files of its own there. Move them or rename them"))
+    if edited:
+        why.append(f"SIA's work touches {listed(map(os.fsdecode, sorted(edited)))}, and what you changed there is in no commit yet. Commit that")
+    if why:
+        raise InTheWay(". ".join(why) + ", and do this again", new | edited)
+    marked = {x: was.get(x) for x in already if staged.get(x) != comes[x]}  # git takes them for changes of the person, which are in its way
+    into({x: comes[x] for x in marked})
+    try:
+        run("merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", commit)
+    except ConfigError as e:
+        into(marked)
+        if came := there() - already:
+            raise Halfway(f"{str(e).rstrip('.')}. By then it had brought in {listed(map(os.fsdecode, sorted(came)))}. What stood there before is in your last "
+                          "commit. Do this again once git can go on, and the rest comes in") from None
+        raise
 
 
 def _ends(repo: Path) -> str:
@@ -821,7 +1024,7 @@ def _merge_blobs(repo: Path, tmp: Path, base, mine, yours) -> tuple[bool, str]:
 
 # ====================================================================== three things a candidate must not hold
 
-def _changed(repo: Path, base_tree: str, tree: str) -> set[str]:
+def changed(repo: Path, base_tree: str, tree: str) -> set[str]:
     return {x for x in git(repo, "diff-tree", "-r", "-z", "--name-only", "--no-renames", base_tree, tree).split("\0")
             if x}
 
@@ -852,7 +1055,7 @@ def tree_problems(repo: Path, tree: str) -> str:
 def shape_problems(repo: Path, base_tree: str, tree: str) -> str:
     """What a tree to deliver must not hold: changes under .github/ against base_tree; anything tree_problems lists in
     the whole tree. The reason in plain words, or an empty string."""
-    github = sorted(c for c in _changed(repo, base_tree, tree) if _normal(c.split("/", 1)[0]) == ".github")
+    github = sorted(c for c in changed(repo, base_tree, tree) if _normal(c.split("/", 1)[0]) == ".github")
     problems = []
     if github:
         problems.append(f"changed files under .github/ ({listed(github)}): a branch the Kernel pushes triggers the project repo's"

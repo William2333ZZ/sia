@@ -241,7 +241,7 @@ class FromNothing(Case):
         code, out = self.start(answers=self.answered(*QUESTIONS))
         self.assertEqual(code, runs.EXIT_OK, out)
         commands = [x.strip() for x in out.split("6. Your first Order")[1].splitlines() if x.startswith("    ")]
-        self.assertEqual([x.split()[0] for x in commands], ["sia", "sia", "sia", "git", "sia"], out)
+        self.assertEqual([x.split()[0] for x in commands], ["sia"] * 5, out)
         self.assertNotIn("start-up", out)
         key, = (self.home / "kernel/credentials").iterdir()
         key.write_text("zz-a-key-from-last-year\n")
@@ -294,13 +294,13 @@ class FromNothing(Case):
         self.assertRegex(out, r"note  It did not pass: exit code 3\. Its last lines:\n    no node_modules here\n")
         self.assertIn("SIA merges nothing for my-app until its test command passes. Nothing runs before you approve it.", out)
         said = " ".join(out.split())
-        self.assertLess(said.index("commit first what it should have"), said.index("SIA tests each change with one command"))
-        self.assertEqual(said.count("commit first what it should have"), 1, "before the question, and only there")
+        self.assertLess(said.index("commit what it should have"), said.index("SIA tests each change with one command"))
+        self.assertEqual(said.count("commit what it should have"), 1, "before the question, and only there")
         again, change = self.printed(out, "takes it and tries again"), self.printed(out, "another command")
         (self.app / "run.sh").write_text("#!/bin/sh\necho 1 test\n")
         self.git(self.app, "commit", "-q", "-a", "-m", "a repair")
-        code, out = self.start(*again, answers=[(OWN, "y")])
-        self.assertEqual(code, runs.EXIT_OK, out)
+        code, out = self.start(*again)
+        self.assertEqual((code, OWN in out), (runs.EXIT_OK, False), out)
         self.assertRegex(out, r"SIA takes the newer commits of .+(?s:.+)ok    It passed\. Its last lines:\n    1 test\n")
         self.assertIn("SIA is ready for my-app. Nothing runs before you approve it.", out)
         self.assertNotIn("another command", out)
@@ -378,7 +378,7 @@ class Background(Case):
         self.assertNotIn("sia serve", out)
         self.assertNotIn("attempt_started", self.events(), "nothing runs before a yes")
         (self.person / "order.md").write_text(demo.ORDER)
-        for lines in ((alias, add, approve), (bring,)):
+        for lines in ((alias, add, approve), (alias, bring)):
             ran = subprocess.run(["bash", "-e", "-c", "shopt -s expand_aliases\n" + "\n".join(lines)], cwd=self.person, env=self.env,
                                  capture_output=True, text=True, timeout=60)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
@@ -655,33 +655,30 @@ class AnExistingHome(Case):
         self.assertNotIn("Nothing to do", out)
         self.assertIn("FAIL  the Kernel config", out)
 
-    def test_a_copy_that_is_behind_their_folder_is_said_with_the_commands_that_bring_both_together(self):
+    def test_what_the_copy_has_and_their_folder_lacks_is_said_with_the_command_that_brings_it_in(self):
         self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
         copy = self.home / "kernel/state/projects/my-app/local.git"
         other = self.person / "other"
         self.git(self.person, "clone", "-q", "-b", "main", str(copy), str(other))
         self.commit(other, "of-sia.txt")
-        self.git(other, "push", "-q", "origin", "HEAD:main")
-        self.commit(self.app, "theirs.txt")
+        self.git(other, "push", "-q", "origin", "HEAD:main", "HEAD:refs/heads/sia/a-0001")  # as a Run delivers it
+        (self.home / "kernel/state/attempts").mkdir(parents=True, exist_ok=True)
+        (self.home / "kernel/state/attempts/a-0001.json").write_text(json.dumps(
+            {"id": "a-0001", "number": 1, "status": "succeeded", "project": {"name": "my-app"}, "item": {"number": 1}, "calls": [], "history": []}))
         code, out = self.start("start", str(self.app))
         self.assertEqual(code, runs.EXIT_OK, out)
-        heads = self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD")
-        self.assertRegex(out, "(?s)SIA's copy.* {}.*{}".format(*(x[:12] for x in heads)))
-        self.assertNotIn("commit first", out)
-        both = re.search(r"bring the two together:\n((?:      git .+\n)+)", out).group(1)
-        push = subprocess.run(["sh", "-c", both.splitlines()[1]], env=self.env, capture_output=True, text=True)
-        self.assertIn("rejected", push.stderr, "SIA's copy has work that was not pulled yet")
-        self.assertEqual(self.git(copy, "rev-parse", "main"), heads[0])
-        subprocess.run(["sh", "-ec", both], env=self.env, check=True, capture_output=True)
-        self.assertEqual(self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD"))
-        self.assertTrue((self.app / "of-sia.txt").is_file())
-        self.assertNotIn("bring the two together", self.start("start", str(self.app))[1])
+        self.assertIn("work that is not there yet. This brings it in:\n      sia project bring my-app\n", out)
+        self.commit(self.app, "theirs.txt")
+        code, out = self.start("start", str(self.app))
+        self.assertEqual((code, OWN in out), (runs.EXIT_OK, False), out)
+        self.assertRegex(out, r"SIA takes the newer commits of .+ The finished work that your folder lacks stays, on top of it")
+        self.assertEqual(self.git(copy, "rev-parse", "main~1"), self.git(self.app, "rev-parse", "HEAD"))
         self.commit(self.app, "more.txt")
         subprocess.run([*SIA, "--home", str(self.home), "project", "remove", "my-app"], env=self.env, check=True, capture_output=True)
         code, out = self.start("start", str(self.app), answers=self.answered(TEST, CONNECT))
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertIn("SIA takes the newer commits of", out)
-        self.assertEqual(self.git(copy, "rev-parse", "main"), self.git(self.app, "rev-parse", "HEAD"))
+        self.assertEqual(self.git(copy, "rev-parse", "main~1"), self.git(self.app, "rev-parse", "HEAD"))
 
     def test_a_folder_whose_history_git_cannot_read_is_refused(self):
         self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
@@ -726,14 +723,15 @@ class AnExistingHome(Case):
         before = self.raw()
         code, out = self.start("start", str(theirs), answers=[(SAME, "maybe"), ("Answer y or n", "n"), (NAME, "n")])
         self.assertEqual((code, self.raw()), (runs.EXIT_PAUSED, before), out)
-        self.assertRegex(out, r"SIA already has a project named my-app, whose history parted from this folder's")
-        self.assertNotIn("bring the two together", out)
-        code, out = self.start("start", str(theirs), answers=[(SAME, "y")])
-        self.assertEqual((code, self.raw()), (runs.EXIT_OK, before), out)
-        self.assertRegex(out, r"bring the two together:\n      git .+ pull .+\n      git .+ push .+\n")
+        self.assertIn("SIA already has a project named my-app, and this folder starts from the same commits as that one", out)
         code, out = self.start("start", str(theirs), answers=[
             (SAME, "n"), (NAME, "my app"), (SAME, "n"), (NAME, "theirs"), *self.answered(TEST, CONNECT)])
         self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app", "theirs"]), out)
+        again = self.person / "another/my app"
+        self.git(self.person, "clone", "-q", str(theirs), str(again))
+        code, out = self.start("start", str(again), answers=[(SAME, "y"), (OWN, "y")])
+        self.assertEqual((code, self.raw()["projects"]["my-app"]["folder"]), (runs.EXIT_OK, str(again)), out)
+        self.assertIn("It had 1 commit that is not there any more", out)
 
     def test_a_name_that_a_github_project_has_is_asked_about_until_one_is_free(self):
         self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
@@ -765,9 +763,9 @@ class AnExistingHome(Case):
         self.assertIn("Already on SIA, as third-site", self.start("start", "third/site")[1])
 
     def test_a_folder_name_no_project_can_have_is_asked_about(self):
-        folder = self.project("\u00e9\u00e8")
+        folder = self.project("\u03b1\u03b2")
         code, out = self.start("start", str(folder), answers=[
-            *self.answered(*HOME), (NAME, "\u00e9"), ("Use a to z", "accents"),
+            *self.answered(*HOME), (NAME, "\u03b1"), ("Use a to z", "accents"),
             (TEST, "false"), (CONNECT, "y")])
         self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["accents"]), out)
         change = self.printed(out, "another command")

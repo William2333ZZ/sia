@@ -142,7 +142,7 @@ sia start ~/code/my-app
    your bill. SIA then asks the model for one word, and stores nothing until it answers.
 4. Which command tests your project. SIA tries it once.
 
-SIA works on its own copy and never writes in your folder. Answer `n` to stop, and it prints the command that goes on from
+SIA works on its own copy and writes in your folder only when you say so. Answer `n` to stop, and it prints the command that goes on from
 there. The [operator guide](docs/operator-guide.md#what-sia-start-does) lists each step.
 
 At its end, `sia start` prints the commands for your first Order, with your own folder and numbers in them. Copy them
@@ -154,7 +154,7 @@ from there. This is what they do:
    [change your mind](docs/operator-guide.md#change-your-mind): `sia order drop` stops the work and closes the Order.
 3. `sia serve --until-idle` does the work. `sia start` leaves this line out when you let it keep SIA running in the
    background: then SIA takes the Order by itself. `sia status` says how it went, and `sia changes` what it changed.
-4. `git pull` brings the merged change from SIA's copy into your folder.
+4. `sia project bring` brings the finished change from SIA's copy into your folder.
 
 Each of them finds `~/sia-home` by itself, in every terminal. If you named another folder for SIA, `sia start` first prints
 a line that tells the terminal where it is.
@@ -264,8 +264,9 @@ mostly written by Claude Code, and Runs that failed are not counted. Another mod
 
 ### Can it break my project?
 
-SIA never writes in your folder. The change waits in SIA's copy until you pull it, or in a pull request until you merge
-it. Only if you turn on [`merge_projects`](docs/operator-guide.md#config) does SIA merge pull requests by itself.
+Not by itself. A finished change waits in SIA's copy until you bring it in with `sia project bring`, which adds commits
+to your folder and takes none away, or in a pull request until you merge it. Only if you turn on
+[`merge_projects`](docs/operator-guide.md#config) does SIA merge pull requests by itself.
 
 ### Where does my code go?
 

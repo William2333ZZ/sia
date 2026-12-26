@@ -168,7 +168,7 @@ def _not_there(k, program: str, at: tuple[Path, str] | None) -> str:
     if (repo / path).is_file():
         return (f"{program} is in your folder and in no commit, and SIA sees only what is committed. If it is a script of yours, commit it. "
                 "If it came with a package, have the command install that first, as npm ci && npm test does.")
-    return f"The project has no script {program}."
+    return f"The project has no script {program}. SIA runs the command in the project's top folder: write the path from there."
 
 
 def name_problem(name) -> str:
@@ -457,6 +457,13 @@ def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "",
                                            ensure_ascii=False))
 
 
+def tests_of_older_commits(k, p: project_tree.Project) -> None:
+    """p has newer commits now. That its tests failed was said of older ones, so nobody has tried it as it is. A pass stands: SIA tests
+    each change on the newest commits before it takes it."""
+    if (said := tests_said(k, p)) and not said["passed"]:
+        tests_found(k, p, None)
+
+
 def tests_to_pass(k) -> list[dict]:
     """The connected projects whose tests SIA has not seen pass, so that it can merge nothing for them: {"name", "passed", "says",
     "notes", "at"}, as tests_found kept it, with what there is to say of packages now among the notes. A project from before this
@@ -464,6 +471,11 @@ def tests_to_pass(k) -> list[dict]:
     return [{"name": p.name, **{key: said[key] for key in ("passed", "says")},
              "notes": [*said["notes"], *packages_notes(k, p.name, said.get("missed"))], "at": said["at"]}
             for p in registered(k).values() if (said := tests_said(k, p)) and not said["passed"]]
+
+
+def tests_passed(k) -> list[dict]:
+    """The connected projects whose test command passed when SIA ran it last, and when: {"name", "at"}."""
+    return [{"name": p.name, "at": said["at"]} for p in registered(k).values() if (said := tests_said(k, p)) and said["passed"]]
 
 
 def tests_said(k, p: project_tree.Project) -> dict | None:
@@ -657,9 +669,9 @@ def set_line(k, name: str, line: str | None) -> tuple[bool, str]:
 
 
 def folder_of(entry: dict) -> str | None:
-    """Where the person's own checkout of a project is on this machine, as its registration `entry` says. SIA's page reads
-    it there to list the git worktrees they made. The Kernel works on its own copy and never in that folder, so registry()
-    leaves it out: no Project has it, and a wrong one stops nothing."""
+    """Where the person's own checkout of a project is on this machine, as its registration `entry` says. In a home without GitHub
+    own_folder takes their commits from there, and brings finished work in when they say so. SIA's page lists the git worktrees that
+    they made there. registry() leaves it out: a wrong one stops nothing."""
     folder = entry.get("folder")
     return folder if isinstance(folder, str) else None
 
@@ -681,9 +693,13 @@ def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
     except (config.Unchanged, ConfigError) as e:
         return False, f"Nothing changed: {str(e).rstrip('.')}."
     k.record.event("project_folder_set", None, project=name, folder=str(path) if path else None)
+    local = (k.config.raw().get("github") or {}).get("kind") == "local"
     if path:
-        return True, f"SIA knows {path} as your own folder of {name}, so that its page lists your git worktrees. Nothing else uses it."
-    return True, (f"SIA forgot your own folder of {name}, {was}. The folder itself stays as it is." if was else
+        return True, f"SIA knows {path} as your own folder of {name}" + (
+            f". It takes your newer commits from there, and `sia project bring {name}` brings finished work in." if local else
+            ", so that its page lists your git worktrees. Nothing else uses it.")
+    return True, (f"SIA forgot your own folder of {name}, {was}. The folder itself stays as it is"
+                  + (", and SIA takes no newer commits from there." if local else ".") if was else
                   f"SIA knows no folder of yours for {name}. To name one: `sia project folder {name} <your folder>`.")
 
 
