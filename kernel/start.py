@@ -24,9 +24,6 @@ from kernel import project_tree, projects, questions, runs, service, supply
 from kernel.questions import Stopped, agree, ask, positive, say
 from kernel.supervisor import Kernel
 
-QUOTED = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)  # what a shell takes as it is
-SHELL = re.compile(r"&&|\|\||[;|&<>()$`*]|(?<!\S)~")
-
 
 def options(p: argparse.ArgumentParser) -> None:
     p.add_argument("project", nargs="?", help="your project's folder, a git repository; left out, it asks")
@@ -293,22 +290,8 @@ class Guide:
                     "  when the command exits with 0. The command sees the files that git holds. It does not see",
                     "  node_modules, a virtual environment or programs in your home folder. No shell runs it: for more",
                     "  than one step, such as installing packages first, name a script in the project.")
-                check = ask("  Which command tests the project, such as python3 -m unittest? ", self.command)
-
-    def command(self, answer: str) -> str:
-        """The test command as typed; ValueError for one that cannot run: it has shell syntax, or no such program."""
-        words = shlex.split(answer)
-        if not words:
-            raise ValueError("SIA needs a command that says whether a change is good.")
-        if found := SHELL.search(QUOTED.sub("", answer)):
-            raise ValueError(f"No shell runs it, so {found[0]} would not work. Put the steps in a script and name the "
-                             "script.")
-        if re.match(r"\w+=", words[0]):
-            raise ValueError(f"No shell runs it, so write it as: env {answer}")
-        if not doctor.sandbox_has(Kernel(self.home), words[0], self.folder):
-            raise ValueError(f"The sandbox finds no program {words[0]}. It has the system's programs, Homebrew's on macOS, and "
-                             "the scripts in your project.")
-        return answer
+                check = ask("  Which command tests the project, such as python3 -m unittest? ",
+                            lambda typed: projects.test_command(k, typed, self.folder) and typed)
 
     def first_order(self) -> None:
         k, p = Kernel(self.home), self.project

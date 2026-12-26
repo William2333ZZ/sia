@@ -112,8 +112,8 @@ class Registry(Case):
 
     def test_bad_names_and_branches_are_refused(self):
         self.home.setup({}, parallel=2)
-        for args in (("Front!", "a/b", "--check", "x"), ("front", "not-a-repo", "--check", "x"),
-                     ("front", "a/b", "--check", "x", "--branch", "sia/x"), ("front", "a/b")):
+        for args in (("Front!", "a/b", "--check", "true"), ("front", "not-a-repo", "--check", "true"),
+                     ("front", "a/b", "--check", "true", "--branch", "sia/x"), ("front", "a/b")):
             r = self.home.sia("project", "add", *args)
             self.assertNotEqual(r.returncode, 0, args)
         self.assertNotIn("projects", json.loads((self.home.kernel / "config.json").read_text()))
@@ -122,11 +122,29 @@ class Registry(Case):
         self.home.setup({}, parallel=2)
         for branch, said in (("sia/x", "cannot start with sia/"), ("-x", "is not a usable branch name"), ("a..b", "is not a usable "
                                                                                                                   "branch name")):
-            r = self.home.sia("project", "add", "front", "a/b", "--check", "x", f"--branch={branch}")
+            r = self.home.sia("project", "add", "front", "a/b", "--check", "true", f"--branch={branch}")
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn(said, r.stdout, branch)
             if branch != "sia/x":
                 self.assertNotIn("sia/", r.stdout, branch)
+
+    def test_a_check_command_that_cannot_run_is_refused_with_the_reason(self):
+        """`cd web && npm test` would start /usr/bin/cd, which ends with 0 whatever changed."""
+        self.home.setup({}, parallel=2)
+        for typed, said in (("cd web && npm test", "so && would not work. Put the steps in a script"), ("cd web\nnpm test", "so a second line would"),
+                            ("npm test | tee log", "so | would not work"), ("npm test ~/x", "so ~ would not work"), ("sh -c 'exit 1", "No closing quotation"),
+                            ("CI=1 npm test", "write it as: env CI=1 npm test"), ("nosuchprogram", "finds no program nosuchprogram"),
+                            ("sh" + " x" * 20, "at most 20 words"), ("sh " + "x" * 501, "at most 20 words"), ("sh ''", "at most 20 words")):
+            with self.subTest(typed[:20]):
+                r = self.home.sia("project", "add", "front", "a/b", "--check", typed)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn(said, r.stdout)
+        self.assertNotIn("projects", json.loads((self.home.kernel / "config.json").read_text()))
+        for typed, words in (("sh -c 'cd web && npm test'", ["sh", "-c", "cd web && npm test"]), ('env CI=1 sh "a  b"', ["env", "CI=1", "sh", "a  b"]),
+                             ("./test.sh", ["./test.sh"]), ("sh -c 'one\ntwo' ", ["sh", "-c", "one\ntwo"])):
+            with self.subTest(typed):  # ./test.sh: whether a repository on GitHub has it, nothing here can say
+                self.register(check=typed)
+                self.assertEqual(json.loads((self.home.kernel / "config.json").read_text())["projects"]["front"]["check"], words)
 
     def test_an_item_for_an_unregistered_project_is_not_dispatched(self):
         self.home.setup({1: impl_writes({"app.txt": "hi\n"})}, parallel=2)

@@ -231,6 +231,14 @@ class _Tail:
         pass
 
 
+def has(k, program: str, folder: Path | None) -> bool:
+    """Whether a check command's first word names a program where the sandbox looks for it: on an instance's PATH, or, with
+    a slash in it, in the project's folder."""
+    inst = launcher.Instance("implementer", k.home / "run", k.home / "run", read=k.sandbox_read)
+    return program in launcher.PYTHON_NAMES or shutil.which(
+        str(folder / program) if "/" in program else program, path=launcher.build_env(inst)["PATH"]) is not None
+
+
 def try_once(k, command: tuple[str, ...], put, timeout: float) -> tuple[int | None, str]:
     """A project's check command, run as a Run's checks run it (candidate_checks.run) and ended by the same code, but for
     no Run: no record, no stop switch, and nothing left behind. put(folder) lays the files out there. Return (exit code,

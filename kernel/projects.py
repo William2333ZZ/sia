@@ -36,7 +36,7 @@ import shlex
 from dataclasses import replace
 from pathlib import Path
 
-from kernel import config, desks, line_packages, login_check, project_queues, project_tree, runs
+from kernel import config, desks, line_packages, login_check, project_queues, project_tree, runs, sandbox_run
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -67,6 +67,32 @@ def _branch_ok(b) -> bool:
 def _check_ok(c) -> bool:
     return (isinstance(c, list) and 0 < len(c) <= MAX_CHECK_ARGS
             and all(isinstance(x, str) and x and len(x) <= MAX_CHECK_ARG and "\0" not in x for x in c))
+
+
+QUOTED = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)  # what a shell takes as it is
+SHELL = re.compile(r"&&|\|\||[;|&<>()$`*\n]|(?<!\S)~")
+
+
+def test_command(k, typed: str, folder: Path | None = None) -> list[str]:
+    """The words of a project's test command as a person typed it; ValueError, with what to do, for one that cannot run. No
+    shell runs it: `cd web && npm test` would start /usr/bin/cd, which ends with 0 and so passes every change.
+    folder: the project, where a script of its own is looked for; None for a repository on GitHub, whose files are not here."""
+    words = shlex.split(typed)
+    if not words:
+        raise ValueError("SIA needs a command that says whether a change is good.")
+    if found := SHELL.search(QUOTED.sub("", typed.strip())):
+        sign = "a second line" if found[0] == "\n" else found[0]
+        raise ValueError(f"No shell runs it, so {sign} would not work. Put the steps in a script and name the script.")
+    if re.match(r"\w+=", words[0]):
+        raise ValueError(f"No shell runs it, so write it as: env {typed}")
+    if not _check_ok(words):
+        raise ValueError(f"It can have at most {MAX_CHECK_ARGS} words, none of them empty or longer than {MAX_CHECK_ARG} letters. "
+                         "Put the steps in a script and name the script.")
+    unseen = "/" in words[0] and (folder is None or words[0].startswith("../line/"))  # that is there only while the command runs
+    if not unseen and not sandbox_run.has(k, words[0], folder):
+        raise ValueError(f"The sandbox finds no program {words[0]}. It has the system's programs, Homebrew's on macOS, and "
+                         "the scripts in your project.")
+    return words
 
 
 def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
@@ -233,9 +259,9 @@ def lines_text(k) -> str:
 def add(k, name: str, repo: str, check: str, branch: str = "main") -> tuple[bool, str]:
     """The decision maker's `sia project add`: written into the Kernel config."""
     try:
-        argv = shlex.split(check or "")
-    except ValueError as e:
-        return False, f"Not registered: the check command is written wrong ({e})."
+        argv = test_command(k, check)
+    except (ValueError, ConfigError) as e:
+        return False, f"Not registered: the check command cannot run. {str(e).rstrip('.')}."
     try:
         with k.config.rewrite() as raw:
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}

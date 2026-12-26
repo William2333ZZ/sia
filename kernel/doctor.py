@@ -376,14 +376,6 @@ def _existing(path: Path) -> Path:
 
 # ---------------------------------------------------------------- a project's test command
 
-def sandbox_has(k, program: str, folder: Path) -> bool:
-    """Whether a check command's first word names a program where the sandbox looks for it: on an instance's PATH, or, with
-    a slash in it, in the project's folder."""
-    inst = launcher.Instance("implementer", k.home / "run", k.home / "run", read=k.sandbox_read)
-    return program in launcher.PYTHON_NAMES or shutil.which(
-        str(folder / program) if "/" in program else program, path=launcher.build_env(inst)["PATH"]) is not None
-
-
 def try_tests(k, p) -> Check:
     """The project's test command, tried once on what SIA's copy holds (sandbox_run.try_once): it uses no plan. A
     note, never a failure: only the person knows whether it should pass now."""
