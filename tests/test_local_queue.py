@@ -90,7 +90,7 @@ class Store(Case):
         for text in ("", "{", "[]", "{}", '{"next": 1, "issues": [], "prs": {}}'):
             f.write_text(text)
             gh = github_channel.LocalGitHub(f)
-            for use in (lambda: gh.list_issues(), lambda: gh.create_issue("a", "b")):
+            for use in (gh.list_issues, lambda: gh.list_finished("2026-01-01"), lambda: gh.create_issue("a", "b")):
                 with self.assertRaises(ConfigError):
                     use()
             self.assertEqual(f.read_text(), text, "the file was not touched")

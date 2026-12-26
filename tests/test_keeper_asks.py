@@ -24,7 +24,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, gates, keeper, launcher, runs, sandbox_run
+from kernel import agents, gates, github_channel, keeper, launcher, runs, sandbox_run
 from tests import test_keeper, test_live_screen, test_picking, test_screen_agent
 
 JUDGE, DEFAULT = "judge-model-1", "worker-model-9"
@@ -446,6 +446,63 @@ class TheAnswer(Asked, test_picking.Case):
         got, = self.round()
         self.assertLess(time.monotonic() - started, 20)
         self.assertEqual((got["outcome"], self.home.events("order_verdict"), self.home.approved()), ("stopped", [], set()))
+
+
+class WhatIsFinished(Asked, test_picking.Case):
+    """What was closed as completed counts for a verdict, also when no Run worked on it."""
+
+    def closed(self, title: str, days_ago: float = 0, not_planned: bool = False) -> int:
+        n = self.home.gh.create_issue(title, "x")
+        self.home.gh.close(n, "", not_planned)
+        queue = self.home.gh._load()
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days_ago * 86400))
+        queue["issues"][str(n)]["closed_at"] = at
+        self.home.gh._write(queue)
+        return n
+
+    def listed(self) -> str:
+        return self.sent[-1][2]["messages"][1]["content"].split("# Duplicate check: ")[1]
+
+    def test_an_order_that_somebody_finished_by_hand_is_on_the_list_and_another_one_can_be_its_duplicate(self):
+        n, more = self.placed(NAME, SHOUT, orders="act")
+        done, old = self.closed(NAME[0]), self.closed("Long ago", keeper.RECENT_DAYS + 2)
+        given_up = self.closed("Given up", not_planned=True)
+        self.endpoint = says(verdict(n), {**verdict(more, "duplicate", SHOUT[1]), "of": done})
+        self.home.gh.fail_next("list_finished", 1)  # one hiccup: asked again
+        with mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0,)):
+            self.round()
+        self.assertRegex(self.listed(), rf"- #{done} .Add a --name flag.: closed as completed on \d{{4}}-\d\d-\d\d\n")
+        for other in (old, given_up):
+            self.assertNotIn(f"- #{other} ", self.listed())
+        self.assertNotIn("not whole", self.listed())
+        self.assertEqual(self.verdicts(), [(n, "person", "done"), (more, "duplicate", "done")])
+        self.assertIn(f"It has the title of #{done}", self.why_of(n))
+
+    def test_when_github_does_not_give_it_the_round_goes_on_and_the_list_says_that_it_is_not_whole(self):
+        n, = self.placed(NAME, orders="act")
+        self.closed("Something else")
+        self.home.gh.fail_next("list_finished", -1)
+        self.endpoint = says(verdict(n, "decline"))
+        with mock.patch.object(github_channel, "READ_RETRY_DELAYS", ()):
+            got, = self.round()
+        self.assertEqual((got["outcome"], self.verdicts()), ("ok", [(n, "decline", "done")]))
+        self.assertIn("This list is not whole: GitHub did not answer", self.listed())
+        self.assertIn(f"- #{n} ", self.listed())
+
+    def test_it_is_asked_for_once_in_a_round_with_orders_and_not_in_another(self):
+        self.placed(orders="act")
+        self.write(pause_after_failures=1)
+        k = self.kernel()
+        a = k.runs.create("an Order")
+        a["programs"] = {"implementer": "fake-codex", "reviewer": "fake-codex"}
+        k.runs.end_segment(a, runs.Finished.failed("the check failed"))
+        with mock.patch.object(github_channel.FakeGitHub, "list_finished", return_value=[]) as asked:
+            self.round()
+            self.assertEqual((len(self.sent), asked.call_count), (1, 0), "a round about the pause alone")
+            for title in ("One", "Two"):
+                self.home.gh.create_issue(title, NAME[1])
+            self.round()
+        self.assertEqual((len(self.sent), asked.call_count), (2, 1))
 
 
 class ComingBack(Asked, test_picking.Case):

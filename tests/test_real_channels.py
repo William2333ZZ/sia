@@ -439,6 +439,8 @@ elif args[:2] == ["issue", "list"] and "all" in args:
                        "blockedBy": {"nodes": []}, "author": {"login": "o"},
                        "comments": [{"body": "c0", "author": {"login": "o"}}, {"body": "c1", "author": {"login": "someone"}},
                                     {"body": "c2", "author": None}]}]))
+elif args[:2] == ["issue", "list"] and "--search" in args:
+    print(json.dumps([{"number": 3, "title": "t", "closedAt": "2026-02-04T05:06:07Z", "author": {"login": "o"}}]))
 elif args[:2] == ["issue", "list"]:
     print(json.dumps([{"number": 3, "title": "t", "body": "b", "state": "OPEN", "labels": [],
                        "blockedBy": {"nodes": []}, "author": {"login": "o"}, "comments": []}]))
@@ -523,6 +525,12 @@ class GhChannelWithFakeGh(unittest.TestCase):
                        "-R", "o/r"], [c["args"] for c in calls])  # only the owner's issues are asked for (ADR-0036)
         self.assertIn(["api", "repos/o/r/contents/GOAL.md?ref=main", "-H", "Accept: application/vnd.github.raw"],
                       [c["args"] for c in calls])  # gh api takes the repository in the path, not -R
+
+    def test_what_was_finished_since_a_day_is_asked_for_by_a_search_of_the_owners_issues(self):
+        self.assertEqual(self.gh.list_finished("2026-02-03"), [{"number": 3, "title": "t", "closed_at": "2026-02-04T05:06:07Z"}])
+        self.assertEqual([c["args"] for c in self.log()],
+                         [["issue", "list", "--state", "closed", "--author=o", "--search", "closed:>=2026-02-03 reason:completed",
+                           "-L", "1000", "--json", "number,title,closedAt,author", "-R", "o/r"]])
 
     def test_labels_are_listed_and_made_on_the_one_repo(self):
         self.assertEqual(self.gh.labels(), ["needs-triage"])

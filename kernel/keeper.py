@@ -124,7 +124,7 @@ SHRINK = (MAX_ORDERS, 3, 1)
 # what it saw whole)
 ORDER_SHOWN = 20000
 ORDER_POLL_SECONDS = 60    # how often at most the dispatch loop fetches Orders from GitHub (the pace dispatch fetches Orders at)
-RECENT_DAYS = 14           # how many days back "recently delivered" looks, for duplicates
+RECENT_DAYS = 14           # how many days back what is finished counts, for duplicates
 # Orders filed by Runs have their own approval paths (specs, locked Orders and follow-ups go through triage; picking's
 # drafts wait in the inbox): not taken as opened directly by someone.
 RUN_MADE = ("sia-spec", "sia-ticket", "needs-triage", picking.LABEL)
@@ -819,14 +819,15 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
         return "failed", cannot_run(k), {}
     busy = [x for x in given.get("busy") or [] if isinstance(x, str)]
     facts = _facts(k, busy)
-    orders, known = (), None
+    orders, known, finished = (), None, None
     if s.order_tier != "off" and not gates.person_pause(k):
         try:
             reconcile_orders(k)  # first settle the verdicts the last round did not record an outcome for (the daily cap counts what was really approved)
             issues = desks.sia(k).gh.list_issues()
             most = SHRINK[min(_load(k).get("failures", 0), len(SHRINK) - 1)] if model else MAX_ORDERS
             orders = tuple(waiting_orders(k, facts["items"], issues, s.screen, most))
-            known = known_orders(k, issues, facts["attempts"])
+            finished = finished_lately(k) if orders else None
+            known = known_orders(k, issues, facts["attempts"], finished or [])
         except ConfigError:
             orders = ()  # GitHub cannot be reached right now: no Order verdicts this round; next round looks again
     seen = look(k, cfg, busy, facts, tuple(o.number for o in orders))
@@ -846,7 +847,7 @@ def _round(k, round_id: str, given: dict) -> tuple[str, str, dict]:
     _prune(state.parent.parent)
     shutil.rmtree(ws, ignore_errors=True)
     (ws / "review").mkdir(parents=True)
-    write_materials(k, cfg, facts, seen, ws / "materials", orders, known)
+    write_materials(k, cfg, facts, seen, ws / "materials", orders, known, finished is not None)
     a = {"id": round_id, "kind": KIND, "agent_pgid": None, "log_dir": str(k.runs_dir / KIND / round_id)}
     started = time.monotonic()
     limit = float(cfg.limits.per_attempt_seconds)  # the per-Run time and cost limits and the call timeout hold for a keeper round too
@@ -1012,7 +1013,7 @@ def status_view(status: str, attempts: list[dict], hidden: dict[int, str]) -> st
     return "\n\n".join([head.rstrip(), *sections])
 
 
-def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), known=None) -> None:
+def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), known=None, whole: bool = True) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     st = _load(k)
     attempts = facts["attempts"]
@@ -1086,7 +1087,7 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
     if not facts["items"]:
         lines.append("(None now.)")
     (dest / "inbox.md").write_text("\n".join(lines) + "\n")
-    _write_orders(dest, orders, known or {}, facts["items"])
+    _write_orders(dest, orders, known or {}, facts["items"], whole)
 
     filed: dict[str, list[int]] = {}
     for n, src in workflow_host.filed_by(k).items():
@@ -1126,7 +1127,7 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
     (dest / "runs.md").write_text("\n".join(lines) + "\n")
 
 
-def _write_orders(dest: Path, orders, known: dict, items: list[dict]) -> None:
+def _write_orders(dest: Path, orders, known: dict, items: list[dict], whole: bool = True) -> None:
     """orders.md: every Order handed in for a verdict this round (its whole text in a quote block), and the Orders for
     duplicate checks. The evidence of a verdict must be found here (grounded): each Order's text, the picking round's note, the duplicate section."""
     if not orders:
@@ -1151,10 +1152,15 @@ def _write_orders(dest: Path, orders, known: dict, items: list[dict]) -> None:
                   f"sentence {said(h.sentence, 300)}" for h in o.hits] + ([""] if o.hits else [])
         if o.note:
             lines += [f"The picking round's own note ({clean(runs.get(o.item), 40)}):", "", *quoted(o.note, OWN_NOTE_SHOWN), ""]
-    lines += [f"# Duplicate check: open Orders and Orders delivered in the last {RECENT_DAYS} days", ""]
-    lines += [f"- #{n} {said(x.title, 100)}: {x.state}" + (f". It delivers {said(x.delivers, 200)}" if x.delivers else "")
-              for n, x in sorted(known.items())] or ["(None.)"]
+    lines += [f"# Duplicate check: open Orders and Orders finished in the last {RECENT_DAYS} days", "", *known_lines(known, whole)]
     (dest / "orders.md").write_text("\n".join(lines) + "\n")
+
+
+def known_lines(known: dict, whole: bool) -> list[str]:
+    """known_orders as a list to read. whole: False when GitHub did not give what was finished (finished_lately)."""
+    return [*([] if whole else ["(This list is not whole: GitHub did not answer, so an Order that was finished without a Run can be missing.)", ""]),
+            *([f"- #{n} {said(x.title, 100)}: {x.state}" + (f". It delivers {said(x.delivers, 200)}" if x.delivers else "")
+               for n, x in sorted(known.items())] or ["(None.)"])]
 
 
 def _run_outcome(a: dict, installed: dict) -> str:
@@ -1614,9 +1620,19 @@ class Known(NamedTuple):
         return [x for x in (self.title, self.delivers) if x]
 
 
-def known_orders(k, issues: list[dict], attempts: list[dict]) -> dict[int, Known]:
+def finished_lately(k) -> list[dict] | None:
+    """The Orders in SIA's queue closed as completed in the last RECENT_DAYS days, also those that no Run worked on; None
+    when GitHub did not say. It is a search on GitHub: once in a round, never at the dispatcher's look."""
+    since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - RECENT_DAYS * 86400))
+    try:
+        return desks.sia(k).gh.list_finished(since)
+    except ConfigError:
+        return None
+
+
+def known_orders(k, issues: list[dict], attempts: list[dict], finished: list[dict] = ()) -> dict[int, Known]:
     """For duplicate checks: open Orders in SIA's queue, and Orders delivered in the last RECENT_DAYS days (a Run
-    succeeded on it), by their numbers."""
+    succeeded on it, or it is one of finished), by their numbers."""
     approvals, delivers = desks.sia(k).items.load(), picking.deliverables(attempts)
 
     def known(n: int, title: str, state: str) -> Known:
@@ -1631,7 +1647,7 @@ def known_orders(k, issues: list[dict], attempts: list[dict]) -> dict[int, Known
         n, at = (a.get("item") or {}).get("number"), ended.get(a["id"])
         if isinstance(n, int) and n not in out and at and (_moment(at) or 0) >= since:
             out[n] = known(n, str(a["item"].get("title", "")), f"Run {a['number']} ({a['id']}) delivered it on {at[:10]}")
-    return out
+    return {i["number"]: known(i["number"], i["title"], f"closed as completed on {i['closed_at'][:10]}") for i in finished} | out
 
 
 def _title_key(title) -> str:

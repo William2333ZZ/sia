@@ -680,8 +680,8 @@ class SupplierNames(unittest.TestCase):
 # tests/test_trusted_authors.py (RealChannel) calls each one with untrusted content in every answer.
 GH_READS = {
     "visibility": {("repo", "view")}, "labels": {("label", "list")}, "get_issue": {("issue", "view")},
-    "list_issues": {("issue", "list")}, "read_file": {("api", "?")}, "find_pr": {("pr", "list")},
-    "get_pr": {("pr", "view")},
+    "list_issues": {("issue", "list")}, "list_finished": {("issue", "list")}, "read_file": {("api", "?")},
+    "find_pr": {("pr", "list")}, "get_pr": {("pr", "view")},
 }
 GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),
              ("label", "create"),
