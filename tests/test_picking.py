@@ -1347,7 +1347,7 @@ class WhyNothingRuns(Case):
         state = self.home.kernel / "state"
         (state / "programs.json").write_text(json.dumps({"fake": {"until": time.time() + 600, "attempt": "a-0001"}}))
         self.assertIn("no seat can take new work: fake Claude reported its plan usage used up", self.why())
-        (state / "login.json").write_text(json.dumps({"broken": {"fake": {"output": "no login"}}, "tried_at": time.time()}))
+        (state / "login.json").write_text(json.dumps({"broken": {"fake": {"output": "no login"}}, "looked": {"fake": {"at": time.time(), "files": ""}}}))
         self.assertIn("the login of fake Claude does not work", self.why())
         self.home.sia("stop")
         proc.communicate(timeout=60)

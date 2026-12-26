@@ -617,6 +617,7 @@ class LoginAndStatus(Case):
         result = agents.CallOutcome(False, Decimal("0"), "401 from the gateway", stop=agents.Login())
         step.supplier_pause(self.k, {"id": "a-1"}, "implementer", "cursor", result)
         team = agents.from_config({"adapter": "cursor", "cursor": {**GOOD, "key_file": str(self.key)}})
+        self.k.stop_requested.return_value = False
         with self.ready():
             for answer, works in ((("HTTP 503", False), False), (("", False), True)):
                 self.assertEqual((login_check.look(self.k, team.adapters["cursor"], lambda k, adapter: answer),
