@@ -366,10 +366,12 @@ exit $code
             page.write_text(test_open.PAGE)
             self.newer()
             (self.bin / "git").unlink(missing_ok=True)
+        again = "in a terminal, make this app again with `.* open --app`"
         cases = (
             ("an old Node.js", lambda: self.program("node", test_open.NODE.replace("v22.4.1", "v18.0.0")), node_is_well,
-             "v18.0.0.*install Node.js 22"),
-            ("no version of Node.js", lambda: self.program("node", "no program\n"), node_is_well, "install Node.js 22"),
+             rf"at {re.escape(str(self.bin / 'node'))} is not new enough for the page \(v18\.0\.0\): {again}"),
+            ("no version of Node.js", lambda: self.program("node", "no program\n"), node_is_well,
+             rf"names no version\): {again}"),
             ("no home", lambda: self.home.rename(self.person / "moved"), lambda: (self.person / "moved").rename(self.home),
              f"put the folder {re.escape(str(self.home))} back"),
             ("an older Kernel", an_older_kernel, back_to_this_kernel, "older than SIA among your apps.*switch-kernel"),
@@ -397,11 +399,33 @@ exit $code
                 (said,) = self.dialogs()
                 self.assertRegex(said, f"(?s){about}")
                 self.assertRegex(said, "[Cc]lick SIA again")
-                self.assertNotRegex(said, r"(?i)\bkill\b|\bfg\b|terminal|ctrl|run this again|make this app again|traceback")
+                self.assertNotRegex(said, r"(?i)\bkill\b|\bfg\b|ctrl|run this again|SIA did not start|traceback")
+                self.assertEqual("terminal" in said, again in about, said)
                 self.assertEqual(self.opened(), [])
                 repairs()
         self.click()
         self.until(self.opened)
+
+    def test_a_nodejs_that_moved_is_found_again_as_the_dialog_says(self):
+        """The app keeps the PATH of the day it was made, so what they install or move since then changes nothing for a click."""
+        path, before, now = self.path_without_node(), self.person / "node-22.4", self.person / "node-24"
+        for system in self.both():
+            for folder in (before, now):
+                folder.mkdir(exist_ok=True)
+                self.program("node", test_open.NODE)
+            (self.bin / "node").rename(before / "node")
+            self.app(PATH=f"{before}:{path}")
+            (before / "node").rename(now / "node")
+            self.click()
+            (said,) = self.dialogs()
+            self.assertRegex(said, r"no longer finds.*[Cc]lick SIA again")
+            self.assertNotRegex(said, "this computer does not have|install")
+            command = re.search(r"in a terminal, make this app again with `([^`]+)`", said)[1]
+            subprocess.run(["/bin/sh", "-c", command], env={**self.env, "SYSTEM": system, "PATH": f"{now}:{path}"},
+                           cwd=self.person, stdin=subprocess.DEVNULL, capture_output=True, check=True)
+            self.click()
+            self.until(self.opened)
+            (now / "node").unlink()
 
     def test_when_sia_itself_does_not_start_it_says_how_to_make_the_app_again(self):
         entry = self.entry.read_text()

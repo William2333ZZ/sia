@@ -102,6 +102,15 @@ class Case(unittest.TestCase):
         (self.bin / name).write_text(text)
         (self.bin / name).chmod(0o755)
 
+    def path_without_node(self) -> str:
+        """Their PATH, without the Node.js that this computer may have."""
+        links = self.person / "links"  # these may lie beside it
+        links.mkdir()
+        for name, at in (("git", shutil.which("git")), ("python3", sys.executable)):
+            (links / name).symlink_to(at)
+        return os.pathsep.join([str(self.bin), str(links), *(
+            d for d in os.environ["PATH"].split(os.pathsep) if not (Path(d) / "node").exists())])
+
     def git(self, *args: str) -> str:
         return subprocess.run(["git", "-C", str(self.github), "-c", "user.name=t", "-c", "user.email=t@t", "-c",
                                "commit.gpgsign=false", *args], check=True, capture_output=True, text=True).stdout.strip()
@@ -461,11 +470,7 @@ class WhatIsMissing(Case):
         self.program("node", "no program\n" * 3)
         self.refused(fix=r"names no version.*install Node\.js 22 or newer")
         (self.bin / "node").unlink()
-        path = os.pathsep.join(d for d in self.env["PATH"].split(os.pathsep) if not (Path(d) / "node").exists())
-        links = self.person / "links"  # git may lie beside a real node
-        links.mkdir()
-        (links / "git").symlink_to(shutil.which("git"))
-        self.refused(fix=r"does not have: install Node\.js 22 or newer from https://nodejs\.org", PATH=f"{path}:{links}")
+        self.refused(fix=r"does not have: install Node\.js 22 or newer from https://nodejs\.org", PATH=self.path_without_node())
         self.assertFalse((self.kept / self.commit).exists(), "it downloaded a page that cannot run")
 
     def test_no_network(self):

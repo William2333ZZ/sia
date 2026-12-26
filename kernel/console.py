@@ -65,7 +65,10 @@ STUCK = "SIA's page is held up by something that does not end: restart this comp
 
 
 class Refused(Exception):
-    """No page, and why, in one sentence with what to do."""
+    """No page, and why, in one sentence with what to do. clicked: the same for who clicked, where that is something else."""
+    def __init__(self, why: str, clicked: str = "") -> None:
+        super().__init__(why)
+        self.clicked = clicked or why
 
 
 def say(*lines: str) -> None:
@@ -137,13 +140,16 @@ def click(home: Path, tell) -> int:
                     _show(link, held.name)
                     return runs.EXIT_OK
                 return _leave([*_command(home, tell=tell_now, turn=_take_soon), "--until-unused", str(UNUSED_MINUTES)], held)
+        except Refused as e:
+            raise Refused(e.clicked) from None
         except KeyboardInterrupt:  # another click ended this one and goes on in its place, or the computer shuts down
             return runs.EXIT_OK
         finally:
             waits.cancel()
 
     def say_to_who_clicked(*lines: str) -> None:
-        said = "\n".join(lines).replace("run this again", "click SIA again")
+        said = "\n".join(lines).replace("run this again", "click SIA again").replace(
+            "make this app again", f"make this app again with `{doctor.sia(home, 'open', '--app')}`")
         say(said if "click SIA again" in said else f"{said} Click SIA again when that is repaired.")
     return runs.EXIT_SAID if told(show, say_to_who_clicked) else runs.EXIT_OK
 
@@ -326,14 +332,19 @@ def _show(link: str, file: str) -> None:
 
 def _node() -> str:
     fix = f"install Node.js {OLDEST_NODE} or newer from https://nodejs.org, then run this again."
+    # The app has the PATH of the day it was made, so it may not find what is here
+    again = (f"in a terminal, make this app again, then click SIA again. If there is no Node.js {OLDEST_NODE} or newer now, "
+             "that command says how to get one.")
     if not (node := shutil.which("node")):
-        raise Refused(f"The page runs on Node.js, which this computer does not have: {fix}")
+        raise Refused(f"The page runs on Node.js, which this computer does not have: {fix}",
+                      f"The page runs on Node.js, which SIA's app no longer finds: {again}")
     try:
         said = subprocess.run([node, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
     except OSError:  # a file by that name that is no program
         said = ""
     if not (m := re.match(r"v(\d+)\.", said)) or int(m[1]) < OLDEST_NODE:
-        raise Refused(f"The Node.js at {node} is not new enough for the page ({said or 'it names no version'}): {fix}")
+        why = f"The Node.js at {node} is not new enough for the page ({said or 'it names no version'})"
+        raise Refused(f"{why}: {fix}", f"{why}: {again}")
     return node
 
 
