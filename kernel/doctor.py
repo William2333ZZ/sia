@@ -334,6 +334,9 @@ def _logins(k, raw: dict) -> list[Check]:
         root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
         try:
             why = login_check.check(k, name, root / "check")
+        except login_check.Untold as e:
+            out.append(Check(False, f"nobody can tell whether {plain} works: {e}", "Look at this machine's network, then run this again."))
+            continue
         finally:
             shutil.rmtree(root, ignore_errors=True)
         out += [Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip())] if why else [

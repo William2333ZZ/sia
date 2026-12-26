@@ -163,9 +163,13 @@ def _sia(k) -> str:
 
 # ---------------------------------------------------------------- check
 
+class Untold(Exception):
+    """The check came to no result: it ran into its time limit, or the network was not there. That says nothing about the login."""
+
+
 def check(k, program: str, root: Path | None = None) -> str:
-    """One real program's live login check, as before dispatch: "" when it passes, else what is wrong. A program that
-    is not installed says so, not that its login failed. root: where the Claude Code check makes its instance (another
+    """One real program's live login check, as before dispatch: "" when it passes, else what is wrong; Untold when nobody can
+    tell. A program that is not installed says so, not that its login failed. root: where the Claude Code check makes its instance (another
     one than a serving Kernel's, for `sia doctor`)."""
     if program == "mcode":  # its programs and data directory are named in the Kernel config, not found on the PATH
         return _check_mcode(k)
@@ -200,14 +204,16 @@ def _check_claude(k, root: Path) -> str:
                                env=env, pass_fds=fds, cwd=str(inst.write_zone), capture_output=True, text=True,
                                timeout=CHECK_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return f"Claude Code's login check had no result in {CHECK_TIMEOUT_SECONDS} seconds (the network or proxy may be down)."
+        raise Untold(f"Claude Code's login check had no result in {CHECK_TIMEOUT_SECONDS} seconds (the network or proxy may be down).") from None
     finally:
         for fd in fds:
             os.close(fd)
         shutil.rmtree(root, ignore_errors=True)
-    out = agents.parse_claude_json(p.stdout, p.returncode)
+    out = agents.claude_outcome(p.stdout, p.returncode)
     if out.ok:
         return ""
+    if out.error and not isinstance(out.stop, agents.Login):  # its own report names another cause
+        raise Untold(f"Claude Code could not ask its model (it said: {out.error.strip()[:200]}).")
     return f"Claude Code cannot log in (it said: {(out.output or p.stderr).strip()[:200]})."
 
 
@@ -220,7 +226,7 @@ def _check_codex(k) -> str:
         p = subprocess.run([str(agents.codex_binary()), "login", "status"], env=env, capture_output=True,
                            text=True, timeout=CHECK_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return f"Codex's login check had no result ({e})."
+        raise Untold(f"Codex's login check had no result ({e}).") from None
     if p.returncode == 0:
         return ""
     return f"Codex cannot log in (it said: {(p.stdout + p.stderr).strip()[:200]})."
@@ -354,7 +360,10 @@ def look(k, adapter: agents.Adapter, key_works) -> bool:
     if name in agents.GATEWAY_SETTINGS:
         why, settled = key_works(k, adapter)
     elif name in REAL:
-        why = check(k, name)
+        try:
+            why = check(k, name)
+        except Untold as e:
+            why, settled = str(e), False
     else:  # fake program: tests use behaviors.login_check in the Kernel config to fake a broken login
         why = "fake login failed" if (getattr(adapter, "behaviors", {}) or {}).get("login_check") == "fail" else ""
     if k.stop_requested():  # it may have cut the look short: what that found says nothing about the login

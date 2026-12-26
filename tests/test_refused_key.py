@@ -585,6 +585,46 @@ class WhatIsAsked(Case):
                 self.assertEqual((self.said(), program_asks.call_count), (([401, 503, 200], 0) if api == "chat" else ([], 3)))
 
 
+class NoWord(Case):
+    """A look at a sign-in that came to no result says nothing about the login."""
+
+    def look(self, program: str, ran) -> str:
+        """What is on record after a look at it, whose program ended like that. "" for nothing."""
+        k = Kernel(self.home)
+        run = mock.Mock(side_effect=[ran])
+        with mock.patch.object(login_check, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=None)), \
+                mock.patch.multiple(login_check.agents, not_installed=lambda name: None, codex_logged_in=lambda login: True, claude_launch=mock.DEFAULT,
+                                    through_egress=mock.DEFAULT, codex_binary=mock.DEFAULT), \
+                mock.patch.multiple(login_check.launcher, claude_binary=mock.DEFAULT, prepare_state=mock.DEFAULT, sandboxed_argv=mock.DEFAULT,
+                                    build_env=lambda *_: {}, handed_over=lambda *_: ({}, ()), serving_egress=mock.MagicMock()):
+            k.login_works(SimpleNamespace(name=program))
+        run.assert_called_once()
+        gate = gates.logins(k).get(program)
+        return gate.why if gate else ""
+
+    def test_it_makes_no_record_and_takes_none_away(self):
+        def claude(said: str) -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess([], 1, json.dumps({"type": "result", "is_error": True, "result": said}), "")
+        cut_off, signed_out = "API Error: Unable to connect to API (ConnectionRefused)", "Not logged in. Please run /login"
+        for program, ran, words, settled in (
+                ("claude-code", subprocess.TimeoutExpired("claude", 120), "no result in 120 seconds", False),
+                ("claude-code", claude(cut_off), cut_off, False),
+                ("claude-code", claude(signed_out), signed_out, True),
+                ("codex", subprocess.TimeoutExpired("codex", 120), "timed out", False),
+                ("codex", OSError("no more processes"), "no more processes", False),
+                ("codex", subprocess.CompletedProcess([], 1, "Not logged in", ""), "Not logged in", True)):
+            with self.subTest(program, ran=ran):
+                k = Kernel(self.home)
+                login_check.forget(k, [program])
+                self.assertIn(words if settled else "", self.look(program, ran))
+                self.assertEqual(program in self.on_record(), settled)
+                login_check.mark_broken(k, program, {"id": "a-0001"}, "HTTP 401")
+                login_check.look_again(k)
+                why = self.look(program, ran)
+                self.assertIn(words, why)
+                self.assertEqual("HTTP 401" in why, not settled, "what the call was told stands beside it")
+
+
 class OnRecord(Case):
     """Codex, whose look only finds that somebody is signed in: what stays on record, and until when."""
 

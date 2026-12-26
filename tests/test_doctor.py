@@ -392,6 +392,12 @@ class Doctor(Case):
             self.assertEqual((code, asked), (0, ["claude-code"]), out)
             self.assertIn("note  the program that does the work was not asked for a word (--no-login-check)", out)
 
+    def test_a_login_check_without_a_result_blames_no_login(self):
+        self.make()
+        with mock.patch("kernel.login_check.check", side_effect=login_check.Untold("it had no result in 120 seconds")):
+            found, = doctor._logins(Kernel(self.home), self.raw())
+        self.assertEqual((found.ok, "no result in 120 seconds" in found.says, "login" in found.fix), (False, True, False))
+
     def test_a_login_that_works_and_is_still_on_record_is_said_and_left_there(self):
         self.make()
         k, f = Kernel(self.home), self.home / "kernel" / "state" / "login.json"
