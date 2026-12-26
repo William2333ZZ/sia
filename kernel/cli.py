@@ -156,6 +156,7 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     st = command("status", "What needs you, what is at work and what is next").add_mutually_exclusive_group()
     st.add_argument("which", nargs="?", help="only this Order (12, my-app#3) or this Run (a-0012)")
     st.add_argument("--all", action="store_true", help="the whole record: every Run, the queue, the programs and plan usage")
+    st.add_argument("--json", action="store_true", help="for a program: what goes on at the stations now")
     command("serve", "Do the approved work, until `sia stop`").add_argument(
         "--until-idle", action="store_true", help="stop when nothing is left to do or in progress")
     # Several Runs may be stopped at once: give the Run number. resume with no number resumes every Run that can resume.
@@ -404,6 +405,8 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.inbox(args.json, _columns(), status.beside_the_inbox)
     elif args.cmd == "status" and args.which:
         code, report = status.one(kernel, args.which)
+    elif args.cmd == "status" and args.json:
+        code, report = 0, status.for_a_program(kernel)
     elif args.cmd == "status" and not args.all:
         code, report = 0, status.screen(kernel, _columns())
     else:

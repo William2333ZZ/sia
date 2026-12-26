@@ -50,7 +50,7 @@ from typing import Callable, Iterator, Protocol
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import claude_login, filelock, kernel_line, launcher, plan_usage, supply
+from kernel import claude_login, doing, filelock, kernel_line, launcher, plan_usage, supply
 from kernel.limits import ConfigError
 from kernel.records import brief, now, once, wiped
 
@@ -1483,6 +1483,96 @@ def _texts(x) -> Iterator[str]:
     elif isinstance(x, (dict, list)):
         for y in x.values() if isinstance(x, dict) else x:
             yield from _texts(y)
+
+
+# What a step with each tool of a program does, and which of its arguments is the subject (kernel/doing.py). A tool that is
+# not here is doing.OTHER, with its name as the subject.
+_CURSOR_STEPS = {
+    "readToolCall": (doing.READS, "path"), "grep": (doing.SEARCHES, "pattern"), "glob": (doing.SEARCHES, "glob_pattern"),
+    "search_replace": (doing.CHANGES, "file_path"), "write": (doing.CHANGES, "file_path"), "Delete": (doing.CHANGES, "path"),
+    "shellToolCall": (doing.RUNS, "description"), "Execute": (doing.RUNS, ""),
+    "get_command_or_subagent_output": (doing.WAITS, ""), "web_search": (doing.SEARCHES, "query"),
+}
+_CLAUDE_STEPS = {
+    "Read": (doing.READS, "file_path"), "Grep": (doing.SEARCHES, "pattern"), "Glob": (doing.SEARCHES, "pattern"),
+    "Edit": (doing.CHANGES, "file_path"), "Write": (doing.CHANGES, "file_path"), "NotebookEdit": (doing.CHANGES, "notebook_path"),
+    "Bash": (doing.RUNS, "description"), "TaskOutput": (doing.WAITS, ""), "WebSearch": (doing.SEARCHES, "query"),
+}
+
+
+def cursor_steps(out: bytes) -> Iterator[doing.Event]:
+    """What cursor-agent did so far, by its output, which may end in the middle of a line."""
+    for line in _output_lines(out, b'{"type":"tool_call"'):
+        call, ms, given = str(line.get("call_id")), line.get("timestamp_ms"), line.get("tool_call")
+        at = ms / 1000 if type(ms) is int and 0 < ms < 10**13 else None  # to the year 2286: a time that a calendar can show
+        if line.get("subtype") != "started":
+            yield doing.Ended(call, at)
+        elif isinstance(given, dict):
+            for name, x in given.items():
+                if name == "function" and isinstance(x, dict):
+                    yield _step(call, _CURSOR_STEPS, str(x.get("name")), _arguments(x.get("arguments")), at)
+                elif isinstance(x, dict):
+                    yield _step(call, _CURSOR_STEPS, name, _arguments(x.get("args")), at)
+
+
+def claude_steps(out: bytes) -> Iterator[doing.Event]:
+    """What Claude Code did so far, by its output, which may end in the middle of a line."""
+    tasks = set()  # calls that go on as a task, such as a command in the background: their result can come long before their end
+    for line in _output_lines(out, b'{"type":"assistant"', b'{"type":"user"', b'{"type":"system","subtype":"task_'):
+        at, task = _written(line.get("timestamp") or line.get("written_at")), str(line.get("tool_use_id"))
+        if line.get("subtype") == "task_started":
+            tasks.add(task)
+        elif line.get("subtype") == "task_notification":
+            tasks.discard(task)
+            yield doing.Ended(task, at)
+        content = line["message"].get("content") if isinstance(line.get("message"), dict) else None
+        for x in content if isinstance(content, list) else ():
+            if isinstance(x, dict) and x.get("type") == "tool_use":
+                yield _step(str(x.get("id")), _CLAUDE_STEPS, str(x.get("name")), _arguments(x.get("input")), at)
+            elif isinstance(x, dict) and x.get("type") == "tool_result" and str(x.get("tool_use_id")) not in tasks:
+                yield doing.Ended(str(x.get("tool_use_id")), at)
+
+
+def _written(at) -> float | None:
+    """The time in a line of Claude Code's: 2026-12-26T08:00:00.123Z."""
+    try:
+        return datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp() if isinstance(at, str) else None
+    except (ValueError, OverflowError):
+        return None
+
+
+STEPS = {"cursor": cursor_steps, "claude-code": claude_steps}  # by the program's family (supply.Program)
+
+
+def _output_lines(out: bytes, *begins: bytes) -> Iterator[dict]:
+    """The whole lines that begin so. Most of the output is something else, and an hour of it can be tens of megabytes."""
+    for line in out.split(b"\n")[:-1]:
+        if line.startswith(begins):
+            try:
+                yield json.loads(line)
+            except (ValueError, RecursionError):  # not JSON, or a number or a nesting without an end
+                continue
+
+
+def _arguments(given) -> dict:
+    if isinstance(given, str):
+        try:
+            given = json.loads(given)
+        except (ValueError, RecursionError):
+            return {}
+    return given if isinstance(given, dict) else {}
+
+
+def _step(call: str, steps: dict[str, tuple[str, str]], tool: str, args: dict, at: float | None = None) -> doing.Event:
+    if tool in ("todo_write", "TodoWrite"):  # the program's own list, not a step of the work
+        states = {"completed": doing.DONE, "in_progress": doing.NOW, "cancelled": ""}
+        entries = [x for x in args["todos"] if isinstance(x, dict)] if isinstance(args.get("todos"), list) else []
+        return doing.Listed({str(x.get("id", i)): (x["content"] if isinstance(x.get("content"), str) else "",
+                                                   states.get(str(x.get("status")), doing.LATER))
+                             for i, x in enumerate(entries)}, args.get("merge") is True, at)
+    does, key = steps.get(tool, (doing.OTHER, None))
+    subject = tool if key is None else args.get(key)
+    return doing.Began(call, does, subject if isinstance(subject, str) else "", at)
 
 
 def cursor_argv(resume_session: str | None = None) -> list[str]:

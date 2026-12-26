@@ -82,6 +82,10 @@ On `master` since 0.2.0:
 - `sia status N` says at which station a Run at work is, and how long it has been at work. Before, it said "Ran for 0 s" until the Run
   stopped, and "No program has been called yet" while the first one was at work. The last station is called Deliver there too, as on
   the page.
+- `sia status` says what goes on at a station right now, such as "now runs a command, for 5 min" or "now thinks". `sia status 12` lists
+  the last steps with their files, and the list that the program keeps of what it has to do. This works for Cursor and Claude Code.
+  No text of a command is shown, because one may hold a secret. `sia status --json` gives the same to a program.
+- Keys of Google and Slack are taken out of what a program said, like the others that SIA knows by their form.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.
