@@ -243,7 +243,8 @@ def _yes(question: str) -> bool:
 
 def _env(root: Path) -> dict[str, str]:
     return {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(root / "user"), "TMPDIR": str(root / "tmp"),
-            "GIT_CONFIG_NOSYSTEM": "1"}
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "SIA_HOME": str(root / "sia-home")}  # what `sia` means here, so that no report ends with how to name this home
 
 
 def _run(root: Path, *argv: str, meanwhile=lambda: None) -> None:
