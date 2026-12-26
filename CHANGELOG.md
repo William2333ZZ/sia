@@ -93,6 +93,8 @@ On `master` since 0.2.0:
   naming what had stopped the Order when SIA proposed it.
 - An Order that is turned down, by you in the inbox or by SIA itself, is now closed on GitHub as not
   planned, no longer as completed.
+- SIA can add a command to its own Kernel. What you read before you approve such a change now shows every line that changed
+  with ten lines around it, not each changed file whole. So a change to a long file is no longer refused as too long to read.
 - An Order labelled `kernel-line` is refused at once while the Kernel Line is off. Before, an ordinary Run worked on it
   and could not finish it.
 - While nothing happens, SIA takes next to no processor time, however many Runs a home holds. Before, it read all of them

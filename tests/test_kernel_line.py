@@ -7,6 +7,8 @@ It only reads files and parses source; it runs none of the candidate's code. Rer
 from __future__ import annotations
 
 import os
+import random
+import re
 import shutil
 import tempfile
 import time
@@ -412,19 +414,39 @@ class FileShape(Case):
                 self.edit_query("\n\nY = '" + "y" * (n - 6) + "'\n")
                 self.assertEqual(self.gate() == [], ok, self.gate())
 
-    def test_the_whole_edited_file_is_shown_with_line_numbers(self):
-        self.edit_query("\n\ndef one():\n    return 1\n")
-        lines = kernel_line.review_lines(self.base, self.cand)
-        text = "\n".join(lines)
-        self.assertIn("full text after the change", text)
-        total = len((self.cand / "kernel/query.py").read_text().split("\n"))
-        numbered = [line for line in lines if line[:4].strip().isdigit() and line[4:6] == "| "]
-        self.assertEqual(len(numbered), total)
-        self.assertIn("   1| " + QUERY.split("\n")[0], lines)
-        self.assertTrue(any(line.endswith("| def one():") for line in numbered))
-        write(self.cand, {"tests/added/test_new.py": NEW_TEST})
-        text = "\n".join(kernel_line.review_lines(self.base, self.cand))
-        self.assertEqual(text.count("full text after the change"), 1)  # a new file is already full text; not listed twice
+    def test_a_change_costs_what_it_changes_however_long_the_file_is(self):
+        guide = "docs/operator-guide.md"
+        lines = [f"Line {i}." for i in range(3 * kernel_line.MAX_REVIEW_LINES)]
+        write(self.base, {guide: "\n".join(lines)})
+        write(self.cand, {guide: "\n".join([*lines[:900], "A new line.", *lines[900:]])})
+        self.assertEqual(self.gate(), [])
+        around = kernel_line.CONTEXT
+        self.assertEqual(kernel_line.review_lines(self.base, self.cand)[2:],
+                         [" " + x for x in lines[900 - around:900]] + ["+A new line."] + [" " + x for x in lines[900:900 + around]])
+
+    def test_what_the_approver_sees_holds_the_whole_change(self):
+        """The rows shown for a changed file, put onto the old file, give the new one. So nothing that changed is missing."""
+        dice = random.Random(7)
+        was = [f"x{i % 40} = {i % 7}" for i in range(400)]
+        for _ in range(30):
+            now = list(was)
+            for _ in range(dice.randint(1, 8)):
+                at = dice.randrange(len(now))
+                now[at:at + dice.randint(0, 5)] = [f"y{dice.randrange(40)} = 1" for _ in range(dice.randint(0, 5))]
+            write(self.base, {"kernel/query.py": "\n".join(was)})
+            write(self.cand, {"kernel/query.py": "\n".join(now)})
+            for mode in ({}, {"scope_all": True}):
+                seen, at = [], 0
+                for row in kernel_line.review_lines(self.base, self.cand, **mode)[1:]:
+                    if row.startswith("==="):
+                        break
+                    if hunk := re.match(r"@@ -(\d+)(,0)?", row):
+                        start = int(hunk[1]) - (not hunk[2])
+                        seen, at = seen + was[at:start], start
+                    else:
+                        seen += [row[1:]] if row[0] in " +" else []
+                        at += row[0] in " -"
+                self.assertEqual(seen + was[at:], now)
 
     def test_a_line_that_would_not_show_in_full_is_refused(self):
         # < and & expand before a person sees them: a run of < at the start of a line pushes the code after it beyond
