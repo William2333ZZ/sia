@@ -257,15 +257,15 @@ def _refusal(k, config, program: str, role: str) -> agents.Unready | None:
     return _one_word(k, config, program, role)[1]
 
 
-def _one_word(k, config, program: str, role: str, stopped=lambda: False) -> tuple[int, agents.Unready | None]:
-    """Put one tiny question to the role's model with the settings in config, through the gateway (calls.ask), until stopped()
-    says so: the HTTP status of the service, 0 when it gave none; and None when the model answers, else what is wrong and what
+def _one_word(k, config, program: str, role: str, stopped=lambda: False, seconds: float = 0) -> tuple[int, agents.Unready | None]:
+    """Put one tiny question to the role's model with the settings in config, through the gateway (calls.ask), for so many seconds
+    at most (0: TRY_SECONDS) and until stopped() says so: the HTTP status of the service, 0 when it gave none; and None when the model answers, else what is wrong and what
     a person does about it, in plain words."""
     section = supply.program(program).settings
     model, where = agents.asked_for(agents.GATEWAY_SETTINGS[program](config.raw().get(section)), role)
     with tempfile.TemporaryDirectory(prefix="sia-model-") as log:
         ending, out = calls.ask(_no_run(k, config, stopped), {"id": _name(), "log_dir": log}, program, role, model,
-                                [{"role": "user", "content": ONE_WORD}], TRY_SECONDS)
+                                [{"role": "user", "content": ONE_WORD}], seconds or TRY_SECONDS)
     if ending == "ok":
         return 200, None
     said, login = brief(out.error), login_check.what_to_do(k, program).strip()
@@ -323,7 +323,7 @@ class _OneWord:
         return dataclasses.replace(start, stdin=prompt) if start.stdin else start
 
 
-def check(k, program: str, stopped=lambda: False) -> agents.Unready | None:
+def check(k, program: str, stopped=lambda: False, seconds: float = 0) -> agents.Unready | None:
     """Whether the program can work with this home's settings: None, or what is wrong and what a person does about it.
 
     First SIA itself asks the models of the two roles that every Order needs. What the service, the URL, the key or a
@@ -338,7 +338,7 @@ def check(k, program: str, stopped=lambda: False) -> agents.Unready | None:
             if capped := adapter.capped(k, ""):
                 return capped
             refused, asked = _ask_models(k, adapter)
-            return refused or _own_word(k, adapter, asked, stopped)
+            return refused or _own_word(k, adapter, asked, stopped, seconds or TRY_SECONDS)
         except limits.ConfigError as e:
             return agents.Unready(limits.refusal_reason(e))
 
@@ -360,13 +360,15 @@ def _ask_models(k, adapter: agents.Adapter) -> tuple[agents.Unready | None, bool
 def key_works(k, adapter: agents.Adapter) -> tuple[str, bool]:
     """For login_check.look, about a key that its service refused: what keeps it from working now, and whether that is the
     service refusing it again. "" for every other answer of the service: it takes the key, and whatever else is wrong there
-    is for the next call to say. No program is started, but for the interface that SIA cannot ask itself."""
+    is for the next call to say. The model of the role whose call was refused is asked: a key may be good for one model alone.
+    No program is started, but for the interface that SIA cannot ask itself."""
+    role = login_check.broken(k).get(adapter.name, {}).get("role", "implementer")
     try:
         if getattr(adapter.settings, "api", "chat") != "chat":
-            unready = check(k, adapter.name, k.stop_requested)
+            unready = check(k, adapter.name, k.stop_requested, login_check.KEY_SECONDS)
             status = _status(unready.why) if unready else 200
         else:
-            status, unready = _one_word(k, k.config, adapter.name, "implementer", k.stop_requested)
+            status, unready = _one_word(k, k.config, adapter.name, role, k.stop_requested, login_check.KEY_SECONDS)
     except limits.ConfigError as e:
         return limits.refusal_reason(e), False
     if status in (401, 403):
@@ -383,7 +385,7 @@ def spare(k, program: str) -> list[agents.Unready]:
             and (refused := _refusal(k, k.config, program, role))]
 
 
-def _own_word(k, adapter: agents.Adapter, model_answers: bool, stopped) -> agents.Unready | None:
+def _own_word(k, adapter: agents.Adapter, model_answers: bool, stopped, seconds: float) -> agents.Unready | None:
     program, run = adapter.name, k.home / "run"
     for left in run.glob("d-*"):
         shutil.rmtree(left, ignore_errors=True)
@@ -396,7 +398,7 @@ def _own_word(k, adapter: agents.Adapter, model_answers: bool, stopped) -> agent
         (inst.attempt_dir / "review").mkdir()
         inst.state_dir.mkdir()
         ending, out = calls.call(_no_run(k, k.config, stopped), a, _OneWord(adapter), inst, ONE_WORD, Decimal("1"),
-                                 SimpleNamespace(call_timeout_seconds=TRY_SECONDS), lambda: float("inf"))
+                                 SimpleNamespace(call_timeout_seconds=seconds), lambda: float("inf"))
         printed = "".join(f.read_text(errors="replace")[-65536:] for f in (site / "log").glob("*.err"))
     finally:
         sandbox_run.kill_group(a.get("agent_pgid"), signal.SIGKILL)  # Ctrl-C came while it ran
@@ -415,7 +417,7 @@ def _own_word(k, adapter: agents.Adapter, model_answers: bool, stopped) -> agent
     lines = [x for x in printed.splitlines() if x.strip()]
     last = next((x for x in reversed(lines) if re.search(r"\berror\b", x, re.I)), lines[-1] if lines else "")
     last = brief(agents.service_words(last, agents.read_key(adapter.settings.key_file)))
-    why = f"it gave no answer in {TRY_SECONDS} seconds." if ending == "timeout" else out.output
+    why = f"it gave no answer in {seconds} seconds." if ending == "timeout" else out.output
     more = f" It printed: {last.rstrip('.')}." if last and last.removeprefix("Error: ") not in why else ""
     p = supply.program(program)
     return agents.Unready(

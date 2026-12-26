@@ -329,7 +329,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
     adapter = team.adapters.get(name)
     if adapter is None:
         return None, policy, f"the program {name!r}, which should give it, has no seat in the Kernel config"
-    if name in login_check.broken(k) and not k.login_works(adapter):
+    if name in login_check.held(k) and not k.login_works(adapter):
         return None, policy, f"the login of {supply.program(name).plain}, which should give it, does not work"
     inst = new_instance(k, a, launcher.TRIAGE, supply.program(adapter.name).family, Path(os.path.realpath(ws)))
     budget = max(k.config.live(cfg).limits.per_attempt_usd - Decimal(a["spent_usd"]), Decimal("0.01"))
@@ -341,6 +341,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
         ending, result = call(k, a, adapter, inst, prompt, budget, cfg, lambda: float("inf"))
     except limits.ConfigError as e:
         return None, policy, str(e)
+    login_check.went_through(k, name, ending, result, time.monotonic() - started)
     cost = result.session_total_usd or Decimal("0")
     spend(a, cost, {"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                     "seconds": round(time.monotonic() - started, 2), "session": result.session_id,

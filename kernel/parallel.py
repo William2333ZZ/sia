@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from kernel import (agents, decision, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
-                    login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
+                    login_check, order_queue, picking, project_queues, publish, questions, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text, brief
 
 REPO = Path(__file__).resolve().parent.parent
@@ -177,6 +177,8 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
     for a in ready:  # a `sia resume` the decision maker typed (with SIA not running): the same event as one typed while it runs
         desks.take_up(k, a)
         k.record.event("resume_requested", a["id"], by="decision_maker")
+    for program in sorted({p for a in ready for p in (a.get("programs") or {}).values()} & login_check.held(k).keys()):
+        questions.say(login_check.looks_at(program))  # each Run looks before it calls that program
     out = Pool.open(k, cfg, None, dm, resume=[a["id"] for a in ready]).run()
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)
@@ -209,6 +211,7 @@ class Pool:
     seen_approvals: list | None = None
     github_error: str = ""
     github_fails: int = 0  # how many times in a row GitHub was unreachable when taking Orders
+    said_held: dict[str, str] | None = None  # the gates {program: kind} that the last idle report was about; None: nothing held new work
     idle_since: int | None = 0  # while resident: where in touched to count from since the last idle report; None means idle now (already reported)
     drain_told: bool = False
     no_start: str = ""  # why no worker could start, when that was last looked at
@@ -492,6 +495,7 @@ class Pool:
         if self.desk is None:
             return
         self.looks = {name: x for name, x in self.looks.items() if x.is_alive()}
+        say = None if self.resident or self.workers or self.adopted else questions.say  # else the person waits for this alone
         on_record = login_check.broken(self.k)
         for name in login_check.due(self.k, self.team):
             adapter = self.team.adapters[name]
@@ -499,7 +503,7 @@ class Pool:
                 if before_new_work:
                     self.k.login_works(adapter)
             elif name not in self.looks:
-                self.looks[name] = threading.Thread(target=self.k.login_works, args=(adapter,), daemon=True)
+                self.looks[name] = threading.Thread(target=self.k.login_works, args=(adapter, say), daemon=True)
                 self.looks[name].start()
 
     def resume_requested(self) -> None:
@@ -522,9 +526,10 @@ class Pool:
                     self.launch(a["id"], "resume", seat)
         # Dispatch gates (ADR-0021): a held-back program gets no new work, others go on; work in progress is not cut
         # off. Newly held back and reopened are each told to the decision maker once.
-        closed = self.closed = gates.paused(k, self.cfg, picking.gate(k))
+        was, closed = self.closed, gates.paused(k, self.cfg, picking.gate(k))
+        self.closed = closed
         new, reopened = gates.announce(k, closed)
-        if reopened:
+        if was.keys() - closed.keys():
             self.next_look = 0.0
         for g in new:
             dm.report(gates.text(g))
@@ -551,7 +556,7 @@ class Pool:
         before dispatch went by seat (ADR-0027), or the login of every program that it needs (#22)."""
         if a.get("stop_kind") == "login":
             needs = {a.get("login_of"), *(a.get("programs") or {}).values()}
-            return not self.no_start and not needs & login_check.broken(self.k).keys()
+            return not self.no_start and not needs & login_check.held(self.k).keys()
         return a.get("stop_kind") in ("plan", "seat") and (a.get("plan_wait") or {}).get("until", 0) <= time.time()
 
     def kept_from(self) -> tuple[int, str] | None:
@@ -640,10 +645,19 @@ class Pool:
             # just went idle (with GitHub unreachable it is unknown whether the queue is empty, so say nothing): report
             # once, then wait quietly without repeating
             if self.idle_since is not None and not self.github_error:
-                _idle_report(self.k, self.dm, self.touched[self.idle_since:], self.kept_from() is not None)
+                self.say_idle(self.touched[self.idle_since:])
                 self.idle_since = None
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
         return True
+
+
+    def say_idle(self, touched: list[str]) -> None:
+        """The idle report. While the same gates hold and no Run ended, the last one still says it all: a login that is tried again and
+        again opens its gate each time, for a call that is refused once more."""
+        held = {p: g.kind for p, g in self.closed.items()} if self.kept_from() else None
+        if held is None or held != self.said_held or not all(runs.is_pending(self.k.runs.get(i)) for i in touched):
+            _idle_report(self.k, self.dm, touched, held is not None)
+        self.said_held = held
 
 
 class InUse:

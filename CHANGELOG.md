@@ -21,6 +21,8 @@ On `master` since 0.2.0:
   again.
 - When a program breaks off in the middle of a step, because its model service turned one request down for example, SIA does that
   step once more. Before, the Run failed at once and lost all that it had done.
+- With Claude Code a Run waits while the network is down or the model service has no room for it, and goes on by itself. Before,
+  it failed.
 - `sia service install`, picking and the keeper work with one seat too.
 - A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
   who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.
@@ -45,9 +47,11 @@ On `master` since 0.2.0:
 - When the login of one of your programs stops working, SIA says so once, with the command that repairs it, and starts
   nothing with that program. The same holds for a key that its model service refuses. Your other programs work on. SIA
   looks again every five minutes, when it starts, and at once when you wrote a new key, and then goes on by itself, also
-  with the Runs that stopped. `sia status` and `sia inbox` name the program, the command and what was said last. Before,
+  with the Runs that stopped. `sia status` and `sia inbox` name the program, the command and what was said last, until a
+  call goes through. Where SIA can only see that somebody is signed in, it lets the work try, less and less often. Before,
   one login that did not work held up every program and kept `sia serve` from starting, a login that you had repaired
   could count only five minutes later, and with a refused key SIA started the same Run of Cursor about once a second.
+- Your answer to a question reaches the agent session that asked, also when a login or the plan paused the work in between.
 - `sia init` needs `--usd` only for a program that reports dollars.
 - Cursor can fill a seat on Linux too, in the sandbox as it was. It was tried on a real Ubuntu 22.04 machine.
 - The command SIA gives to install Cursor had come to install another program of the same name, which SIA cannot run. SIA

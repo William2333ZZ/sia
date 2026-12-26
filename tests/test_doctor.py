@@ -25,7 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, claude_login, cli, config, doctor, github_channel, kernels, launcher
+from kernel import agents, claude_login, cli, config, doctor, github_channel, kernels, launcher, login_check
 from kernel.supervisor import Kernel
 
 REPO = Path(__file__).resolve().parent.parent
@@ -391,6 +391,31 @@ class Doctor(Case):
                 code, out, _ = self.sia("--home", str(self.home), "doctor", "--no-login-check")
             self.assertEqual((code, asked), (0, ["claude-code"]), out)
             self.assertIn("note  the program that does the work was not asked for a word (--no-login-check)", out)
+
+    def test_a_login_check_without_a_result_blames_no_login(self):
+        self.make()
+        for untold in (login_check.Untold("it had no result in 120 seconds"), login_check.Untold("its plan is used up", "Wait until it is back.")):
+            with self.subTest(str(untold)), mock.patch("kernel.login_check.check", side_effect=untold):
+                found, = doctor._logins(Kernel(self.home), self.raw())
+                self.assertEqual((found.ok, str(untold) in found.says, found.fix), (False, True, untold.fix))
+        self.assertNotIn("login", login_check.Untold("").fix)
+
+    def test_a_login_that_works_and_is_still_on_record_is_said_and_left_there(self):
+        self.make()
+        k, f = Kernel(self.home), self.home / "kernel" / "state" / "login.json"
+        for name, way in (("claude-code", mock.patch("kernel.login_check.check", return_value="")),
+                          ("cursor", mock.patch.multiple("kernel.model_login", check=mock.Mock(return_value=None), spare=lambda *_: []))):
+            with self.subTest(name), way:
+                self.rewrite(agent={"slots": [{"implementer": name, "reviewer": name}]}, cursor=CURSOR)
+                raw = self.raw()
+                self.assertEqual([c.ok for c in doctor._logins(k, raw)], [True])
+                login_check.mark_broken(k, name, {"id": "a-0001"}, "HTTP 401")
+                before = f.read_text()
+                works, note = doctor._logins(k, raw)
+                self.assertEqual((works.ok, note.ok, f.read_text()), (True, None, before))
+                self.assertIn("still on record as not working", note.says)
+                self.assertIn("next look", note.fix)
+                login_check.forget(k, [name])
 
     def test_proxy_variables_the_shell_sets_are_named_and_not_used(self):
         env = {k: v for k, v in os.environ.items() if k not in doctor.SHELL_PROXY}

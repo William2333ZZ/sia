@@ -323,7 +323,7 @@ def _logins(k, raw: dict) -> list[Check]:
         if name in agents.GATEWAY_SETTINGS:
             stopped = model_login.check(k, name)
             if stopped is None:
-                out.append(Check(True, f"{plain} reaches its model and answers in the sandbox"))
+                out += [Check(True, f"{plain} reaches its model and answers in the sandbox"), *_still_on_record(k, name)]
                 out += [Check(None, f"Orders do not need this model: {x.why}", x.fix) for x in model_login.spare(k, name)]
             elif stopped.until:  # nothing to mend: it goes on by itself
                 out.append(Check(None, f"{plain} was not asked: {stopped.why} It goes on tomorrow",
@@ -334,12 +334,23 @@ def _logins(k, raw: dict) -> list[Check]:
         root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
         try:
             why = login_check.check(k, name, root / "check")
+        except login_check.Untold as e:
+            out.append(Check(False, f"nobody can tell whether {plain} works: {e}", e.fix))
+            continue
         finally:
             shutil.rmtree(root, ignore_errors=True)
-        out.append(Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip()) if why
-                   else Check(True, f"{plain} is logged in" + (" and answers in the sandbox" if name in login_check.LIVE else
-                                                             " (its stored login; the first call tells whether it still works)")))
+        out += [Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip())] if why else [
+            Check(True, f"{plain} is logged in" + (" and answers in the sandbox" if name in login_check.LIVE else
+                                                   " (its stored login; the first call tells whether it still works)")),
+            *_still_on_record(k, name)]
     return out
+
+
+def _still_on_record(k, name: str) -> list[Check]:
+    """`sia doctor` only reads, so what SIA has on record about a login that works again stays there."""
+    return [Check(None, f"that login is still on record as not working: {login_check.said(k, name)}",
+                  "SIA finds out by itself, at its next look or call. A look comes within an hour, and at once when SIA starts or after `sia resume`.")
+            ] if name in login_check.broken(k) else []
 
 
 def _shell_proxy() -> list[Check]:

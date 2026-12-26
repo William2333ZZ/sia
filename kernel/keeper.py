@@ -730,7 +730,7 @@ class Watch:
         if k.stop_requested() or kernels_draining(k):
             return ""
         name, _ = judge(cfg)
-        if name is None or name in gates.exhausted_until(k) or name in login_check.broken(k):
+        if name is None or name in gates.exhausted_until(k) or name in login_check.held(k):
             return ""  # nothing to run on in the config, or it is at its plan limit or its login is broken: not now
         orders, unadvised = self._waiting(s, rests, anew)
         seen = look(k, cfg, busy, orders=orders)
@@ -927,6 +927,7 @@ def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | No
                                     lambda: limit - (time.monotonic() - started))
     extra.update(seconds=round(time.monotonic() - started, 2), tokens=result.tokens, session=result.session_id,
                  model=result.model or None, answered=ending == "ok", **result.seen())
+    login_check.went_through(k, name, ending, result, time.monotonic() - started)
     words = brief(f"{result.output}: {result.error}" if model and result.error else result.output, 200)
     if ending == "stopped":
         return "stopped", "It was stopped", extra
@@ -937,7 +938,7 @@ def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | No
         return "failed", (f"The model's endpoint turned the request down ({words}); nothing was judged this round. {result.fix} "
                           f"If that is right, {long}"), extra
     if result.stop is not None:  # its plan, login or model service, not the round: nothing is judged, a later round looks
-        until = step.hold(k, a, name, result)
+        until = step.hold(k, a, name, result, launcher.KEEPER)
         extra["no_answer"] = isinstance(result.stop, agents.Unavailable)
         if isinstance(result.stop, agents.Quota):
             what = f"is out of plan usage, back around {plan_usage.when(until).strip()}"
