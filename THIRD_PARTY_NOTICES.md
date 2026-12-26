@@ -12,6 +12,7 @@ The code from LoopForge, Orca, and Orbis is in SIA's own part.
 A copy of one version of that part is on `master`.
 Every version is on the `sia-live` branch, the `sia/*` branches, and the pull requests that publish SIA running versions.
 The files under `docs/research/` that the tables below name are on those branches only.
+So are the files marked "until version N": later versions of SIA's own part, and `master`, no longer have them.
 The code first appeared in commit `64be87e`.
 To list the branches and pull requests that carry that commit, run `git for-each-ref --contains 64be87e`.
 
@@ -96,8 +97,8 @@ The files here that come from LoopForge are in this table.
 | `internal/domain/workflow_reject_test.go`, `internal/engine/workflow_validate_split_test.go` | `sia/tests/test_absorbed_code.py` |
 | `internal/domain/agent.go`, type `AgentDefinition` | `sia/role.py` |
 | `internal/evolution/replay.go`, `internal/evolution/sop_metrics.go`, `docs/token-pricing.md` | `sia/metrics.py` |
-| `migrations/seed/001_public_catalog.sql`, the `generic-product-delivery` workflow and its four roles | `sia/definitions/product-delivery.json`, `sia/definitions/product-delivery.roles.json` |
-| The role prompts in `migrations/seed/001_public_catalog.sql` | Some sentences in `sia/definitions/hardware-review.roles.json` |
+| `migrations/seed/001_public_catalog.sql`, the `generic-product-delivery` workflow and its four roles | `sia/definitions/product-delivery.json`, `sia/definitions/product-delivery.roles.json`, until version 298 |
+| The role prompts in `migrations/seed/001_public_catalog.sql` | Some sentences in `sia/definitions/hardware-review.roles.json`, until version 298 |
 | Excerpts from the files above and from other LoopForge files | `docs/research/orca-loopforge-absorption.md` |
 
 The LoopForge `LICENSE` file at that commit reads:
@@ -201,7 +202,7 @@ SOFTWARE.
 - Copyright line: `Copyright (c) 2026 WGooold and Orbis contributors`
 - License: MIT.
   The Orbis `THIRD-PARTY-NOTICES.md` lists no third-party source for the file copied here.
-- Files here: `sia/ui/tokens.css`, adapted from `packages/relay/src/web/tokens.css`.
+- Files here: `sia/ui/tokens.css`, until version 297, adapted from `packages/relay/src/web/tokens.css`.
   Its header keeps the Orbis copyright and license notice.
 
 ```text

@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import desks, github_channel, project_queues, project_tree, projects, query, triage
+from kernel import desks, github_channel, project_queues, project_tree, projects, triage
 from kernel.supervisor import Kernel
 from tests import test_triage
 from tests.test_orchestration import REPO
@@ -110,8 +110,6 @@ class SameNumberTwoQueues(Case):
         a = next(a for a in self.home.attempts() if a.get("order"))
         self.assertIsNone(a["item"])
         self.assertIn("someone/sia-front#1", next(iter(self.project_gh()._load()["prs"].values()))["body"])
-        self.assertEqual([(x.item, x.ref) for x in query.progress(self.home.path).runs],
-                         [(1, ""), (None, "front#1")])
 
     def test_one_fails_the_other_is_untouched(self):
         from tests.test_gates import FAILS

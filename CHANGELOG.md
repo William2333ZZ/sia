@@ -49,20 +49,48 @@ On `master` since 0.2.0:
   itself when it looks for its next work. Cursor had this on macOS from 16 to 25 December. Its agents got by with commands,
   so most Runs ended well, and nobody saw it until finished work was lost.
 - A Run no longer fails because its program printed a number of thousands of digits, or open brackets without an end.
+- An Order whose text has a line separator in it, as text pasted from a web page may have, can be done. Before, each Run on it
+  failed at its first step, and so did a call whose reply had one.
+- SIA starts again after it was killed while it made a new Run's folder. Before, it stopped at that folder at every start.
+- When SIA is killed right after a Run is over, the next start closes that Run's Order or marks it failed. Before, SIA did the
+  Order once more, also one that was done.
+- A yes to a failed Order counts from the moment its Run is over, and also when GitHub does not let SIA change the label.
+- When the record of a Run is lost, no new Run takes the place of another one. Before, that could stop SIA from starting a Run.
+- `sia status N` says at which station a Run at work is, and how long it has been at work. Before, it said "Ran for 0 s" until the Run
+  stopped, and "No program has been called yet" while the first one was at work. The last station is called Deliver there too, as on
+  the page.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.
 - The demo and the Linux sandbox's tests passed on a real Ubuntu 22.04 server. Linux stays experimental.
-- A new home starts from version 295 of SIA's own part. Before, it started from the first one. So a project's own Line
+- A new home starts from version 299 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
   newest version.
+- When Review sends an issue back, it says why in one plain sentence. The page shows it under the issue, and the station reads the whole
+  report as before.
+- A condition of SIA's goal that is no longer wanted can be marked `Void:` in its title. Before, only a Chinese word did that.
 - You can change your mind about one Order: `sia order drop` stops its work and closes it, `sia order hold` takes your yes
   back and keeps the work, `sia order back` opens a dropped one again, and `sia order first` puts one at the front.
   `sia pause` starts nothing new until `sia unpause`, and `sia approve --note` adds a note to the Order's text.
   See [Change your mind](docs/operator-guide.md#change-your-mind).
+- `sia board` is gone. It wrote a page once, which showed no more than SIA knew at that moment. `sia open` shows the home as it is.
+- The four example Lines are gone from SIA's own part. No Order could ever go to one of them, and `sia lines` listed them next
+  to the Line that does the work.
+- `sia versions` says what each version changed. For nearly all of them it had said "What changed", the heading of the note.
 - `sia status` fits on one screen: what waits for you, what is at work, what comes next, what is held up and what to do
   about it, and the last results, at most 30 lines. `sia status 12` tells about one Order, `sia status a-0012` about one
   Run. The whole record, which it printed before, is `sia status --all`: change a script that reads it.
+- `sia status` counts the Orders that failed among what waits for you, also when your Orders are issues on GitHub. Before, only
+  the page did.
+- The printed `sia inbox` shows an Order that SIA proposed once. Before, it came a second time as data for SIA's programs, which
+  could be half of the text. That copy is left out only when it says nothing else, and `--json` always has it.
+- Your yes to try a failed Order again always counts. Before, the label `sia-failed` could reach GitHub after your yes. Then the
+  Order stood in line and SIA never took it. SIA goes by its own record now, and takes the label off when it begins.
+- What an Order copies in from another document is quoted, so that a heading in it no longer passes for one of the Order's.
+- The keeper, too, reads a proposed Order once. Before, it was given both copies, so many an Order was longer than what it
+  reads and went to you for that alone.
+- When the keeper leaves a proposed Order to you, the inbox says why: its own reason, or the Kernel's. Before, it went on
+  naming what had stopped the Order when SIA proposed it.
 - An Order that is turned down, by you in the inbox or by SIA itself, is now closed on GitHub as not
   planned, no longer as completed.
 - An Order labelled `kernel-line` is refused at once while the Kernel Line is off. Before, an ordinary Run worked on it

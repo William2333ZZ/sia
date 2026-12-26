@@ -19,7 +19,6 @@
   ["", "work_picked", {"issue": 1}],
   ["", "seed_version_stored", {"version": 1}],
   ["", "published", {"op": "start"}],
-  ["", "approval_cleared", {"issue": 1}],
   ["", "work_picked", {"issue": 2}],
   ["", "work_picked", {"issue": 3}],
   ["a-0001", "attempt_started", {"item": 1}],
@@ -110,8 +109,8 @@
  ],
  "items": {
   "1": {"approved": false, "lock": {"version": 1, "title": "item 1", "body": "Acceptance: item 1.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}},
-  "2": {"approved": false, "lock": {"version": 1, "title": "item 2", "body": "Acceptance: item 2.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}},
-  "3": {"approved": true, "lock": {"version": 1, "title": "item 3", "body": "Acceptance: item 3.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}}
+  "2": {"approved": false, "lock": {"version": 1, "title": "item 2", "body": "Acceptance: item 2.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}, "failed": true},
+  "3": {"approved": false, "lock": {"version": 1, "title": "item 3", "body": "Acceptance: item 3.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}}
  },
  "runs": [
   {"id": "a-0001", "status": "succeeded", "phase": "done", "programs": {"implementer": "fake-codex", "reviewer": "fake-codex"}, "resumes": 0, "item": 1, "slot": 0},

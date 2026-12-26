@@ -470,7 +470,10 @@ class OrderMovedOn(Case):
 
     def test_the_keeper_leaves_a_draft_that_failed_before_to_a_person(self):
         desks.sia(self.k).gh.add_label(1, order_ops.FAILED_LABEL)
-        self.assertIn("It failed before", {o.number: o.person for o in self.keeper_judges()}[1])
+        desks.sia(self.k).items.fail(2, "a-0001")  # GitHub missed the label
+        judged = {o.number: o.person for o in self.keeper_judges()}
+        for n in (1, 2):
+            self.assertIn("It failed before", judged[n])
 
 
 class DecidedOnTheOrderItself(Case):

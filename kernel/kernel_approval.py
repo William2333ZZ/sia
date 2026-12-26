@@ -153,7 +153,7 @@ CORRUPT_NOTE = ("{n} lines in the approval record (approvals.jsonl) cannot be re
 def _lines(d: Path) -> tuple[list[dict], int]:
     """(the readable entries, the count of unreadable lines). Unreadable: not JSON, not an object, bytes that do not decode."""
     try:
-        lines = (Path(d) / "approvals.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = filelock.json_lines((Path(d) / "approvals.jsonl").read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return [], 0
     good, bad = [], 0

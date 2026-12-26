@@ -310,19 +310,24 @@ def warnings(a: dict) -> list[str]:
     return out
 
 
-def attempt_text(a: dict) -> str:
+def attempt_text(a: dict, stands: str = "", going: float = 0.0) -> str:
+    """stands, going: at which station a Run at work is, and how many seconds ago it started or went on (0: not known). Its
+    own record counts its time only when it stops."""
     from kernel import runs
     lines = [run_heading(a),
              f"- Improvement asked for: {a['request']}",
              *([f"- Belongs to an external project: {a['project']['name']}" + (f" ({a['project']['repo']})" if a['project'].get('repo') else "")]
                if a.get("project") else []),
-             f"- Result: {STATUS_PLAIN[a['status']]}"]
-    if runs.is_running(a) and a.get("phase"):
+             f"- Result: {STATUS_PLAIN[a['status']]}" + (f", {stands}" if stands else "")]
+    if runs.is_running(a) and a.get("phase") and not stands:
         lines.append(f"- Reached: {phase_plain(a)}")
     if a.get("reason"):
         lines.append(f"- Note: {a['reason']}")
-    lines.append(f"- Ran for {duration(a['active_seconds'])}"
-                 + (f"; stopped and resumed {a['resumes']} times (usage added up)" if a.get("resumes") else ""))
+    again = f"; stopped and resumed {a['resumes']} times" if a.get("resumes") else ""
+    if not stands:
+        lines.append(f"- Ran for {duration(a['active_seconds'])}" + (f"{again} (usage added up)" if again else ""))
+    elif going:
+        lines.append(f"- At work for {duration(going)}" + (f" since it went on{again}" if again else ""))
     if a["calls"]:
         lines.append("- Usage (by plan, per program):")
         lines += usage_lines(a)
@@ -344,7 +349,7 @@ def attempt_text(a: dict) -> str:
                 spent += f", tokens {plan_usage.tokens_text(tokens)}"
             lines.append(f"  {i}. {who}: {OUTCOME_PLAIN[c['outcome']]}, {spent}"
                          + (f", model {c['model']}" if c.get("model") else ""))
-    else:
+    elif not (runs.is_running(a) and a.get("agent_pgid")):  # a call is in the record once it is over
         lines.append("- No program has been called yet.")
     lines.append(f"- Workspace kept at: {a['workspace']}")
     if a.get("log_dir"):

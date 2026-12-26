@@ -109,7 +109,7 @@ def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
     if st.current() is None:
         st.bootstrap(lambda dest: ownership.build_seed(dest, cfg.sia_code_dir))
     base = st.current()
-    number = len(k.runs.all()) + 1
+    number = k.runs.next_number()
     attempt_id = f"a-{number:04d}"
     tree = st.candidates / attempt_id / "tree"
     shutil.rmtree(tree.parent, ignore_errors=True)

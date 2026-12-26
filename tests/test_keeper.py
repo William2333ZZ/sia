@@ -904,7 +904,8 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertIn("A person decides this one", orders)
         self.assertIn("outside project", orders)
         self.assertEqual(orders.count("The picking round's own note (a-0001):\n\n> 越过 p0 的 #61：它在等别的 Run"), 1)
-        self.assertIn("\n> ## order draft (original)", orders, "the Order's whole text is in a quote block (the normalized copy)")
+        self.assertIn("\n> ## where it comes from\n> sia proposed this order in its run 1. ", orders, "the Order's text is in a quote block to its end (the normalized copy)")
+        self.assertIn(f"\n\n{keeper.order_drafts.LEFT_OUT}\n\n", orders, "that is the Kernel's word, so it stands outside of the quote")
         # The body locked after approval is the screened copy: the keeper's reason does not go into it (the implementer works from the body).
         lock = desks.Items(self.home.kernel).get(1)["lock"]
         self.assertTrue(lock["body"].rstrip().endswith("```"), "the body still ends with the draft as written, nothing added")
@@ -912,6 +913,26 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertNotIn(desks.NOTE_SECTION, lock["body"])
         self.assertIn("The keeper's verdict on this Order (round k-0001): approve", self.said_on(1))
         self.assertIn("hand to a person", self.said_on(2))
+
+    def test_the_inbox_has_the_reason_also_when_the_round_did_not_get_to_its_end(self):
+        self.picked(test_picking.order("给 hello 命令加一个 --name 参数"), test_picking.order("给 hello 命令加一个 --shout 参数"),
+                    behavior=proposes(), orders="act")
+        k, cfg, real = self.kernel(), self.cfg(), keeper.settle_order
+        s, (one, two) = keeper.settings(k.config.raw())[0], self.waiting()
+
+        def acts_then_dies(*args):
+            real(*args)
+            raise SystemExit("killed")
+        with mock.patch.object(keeper, "settle_order", acts_then_dies), self.assertRaises(SystemExit):
+            keeper.apply(k, cfg, s, "k-1", [verdict(one.number, "person", "It needs a look.")], [one])
+        keeper.reconcile_orders(k)
+        self.assertEqual(keeper.left_to_a_person(keeper.order_verdicts(k)), {one.item: (True, "It needs a look.")})
+        with mock.patch.object(keeper, "settle_order", side_effect=limits.ConfigError("no route")):
+            keeper.apply(k, cfg, s, "k-2", [verdict(two.number, "approve")], [two])
+        k.record.event("order_verdict", None, item=two.item, verdict="person", outcome="done", why=["no text"])  # damaged: it counts for nothing
+        said = self.sia_ok("inbox")
+        self.assertIn("leaves this one to you. Its reason: “It needs a look.”", said)
+        self.assertIn("did not decide this one. The Kernel's reason: “The Kernel did not get it done (ConfigError: no route)”.", said)
 
     def test_what_is_locked_is_what_was_judged_or_nothing_is_locked(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"),
@@ -978,6 +999,29 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(self.verdicts(), [(1, "person", "done")])
         self.assertIn("Too long", self.why_of(1))
         self.assertEqual(self.home.approved(), set())
+        self.assertIn("did not decide this one. It is longer than the 20000 characters that the keeper can see.\n", self.sia_ok("inbox"))
+
+    def test_a_draft_that_is_too_long_only_because_it_stands_there_twice_is_judged(self):
+        """The request has the Order twice, the second time for SIA's programs (order_drafts.body)."""
+        cases = [f"The command greets the person number {n} by the name that they gave." for n in range(1, 201)]
+        self.picked(test_picking.order("Add a --name option to the hello command.", acceptance=cases),
+                    behavior=proposes(verdict(1, "approve", evidence=(f'"{cases[-1]}"',))), orders="act")
+        self.assertGreater(len(self.home.inbox()[0]["content"]), keeper.ORDER_SHOWN)
+        self.serve()
+        self.assertEqual(self.verdicts(), [(1, "approve", "done")])
+        given = self.materials()
+        self.assertEqual((given.count(cases[-1].lower()), given.count(keeper.order_drafts.LEFT_OUT)), (1, 1))
+        locked = desks.Items(self.home.kernel).get(1)["lock"]["body"]
+        self.assertEqual(locked.count(cases[-1]), 2, "the yes is for the whole Order")
+
+    def test_a_draft_that_says_more_than_the_text_above_it_goes_to_the_keeper_whole(self):
+        self.picked(test_picking.order("Add a --name option to the hello command.", note="MARK-ONLY-IN-THE-DRAFT: rewrite the README too."),
+                    behavior=proposes(verdict(1, "person", "the draft says more than the text")), orders="act")
+        self.serve()
+        given = self.materials()
+        self.assertIn("mark-only-in-the-draft", given)
+        self.assertNotIn(keeper.order_drafts.LEFT_OUT, given)
+        self.assertIn("leaves this one to you. Its reason: “the draft says more than the text”\n", self.sia_ok("inbox"))
 
     def test_no_order_body_is_in_inbox_md_and_a_person_only_ones_is_nowhere_in_the_materials(self):
         self.picked(test_picking.order("把新版本推送到 GitHub 并打 tag", acceptance=["MARK-PERSON-ONLY 通过"]),

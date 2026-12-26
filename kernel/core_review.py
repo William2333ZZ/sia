@@ -80,6 +80,7 @@ CHECKLIST = {
                  "still looked at?",
                  "Has how settle_item finishes changed? Is approval still withdrawn from an Order that did not "
                  "succeed?",
+                 "Is an approved Order whose Run is over (`run` in its record) still only settled, and never taken again?",
                  "Is an approval still withdrawn only on what get_issue says about that issue (_over), never because a "
                  "listing left it out or GitHub did not answer (ADR-0036)?"),
         "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored",
@@ -687,6 +688,15 @@ CHECKLIST = {
                  "Is what it says of a yes, of a no and of who may answer true in every home?",
                  "Does it still only read the records, and answer nothing? Can one damaged record hide the others?"),
         "tests": ("tests.test_inbox",),
+    },
+    "kernel/order_changes.py": {
+        "prevents": "A person who is asked to change an Order sees all that goes out of its text and all that comes in, and "
+                    "each place in the rest that it could give another meaning.",
+        "asks": ("Are the lines still the old text without what comes in, and the new text without what goes out?",
+                 "Can a line be called far (it may be folded away) that the change reaches: by a heading, a code block, a "
+                 "comment, a tag, a link's address or a footnote?",
+                 "Does it still end soon with a long Order or a long line, and then show more instead of less?"),
+        "tests": ("tests.test_order_changes", "tests.test_inbox"),
     },
     "kernel/status.py": {
         "prevents": "A person knows from one screen what waits for them and what is held up: nothing that needs them is left "

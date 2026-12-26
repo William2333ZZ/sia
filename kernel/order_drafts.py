@@ -94,7 +94,7 @@ def own_title(order: dict) -> str:
 
 def reason(order: dict) -> str:
     """Why this is worth doing, on one line that is no heading: it stands above the Kernel's own headings."""
-    return _line(order.get("why")).lstrip("# ")
+    return re.sub(r"^(?:#+(?: |$))+", "", _line(order.get("why")))  # "## Why now", not "#420 is done"
 
 
 def names(order: dict) -> list[str]:
@@ -166,6 +166,10 @@ def kernel_order(order: dict) -> str:
 def body(order: dict, attempt_id: str) -> str:
     """The Order's body: a few sections for people, first what somebody needs who decides on it, plus the original draft.
     This is what gets locked on approval, and the implementer works from it. The console reads the reason under "Why"."""
+    return f"{_for_people(order, attempt_id)}\n{DRAFT_HEADING}\n```json\n{json.dumps(order, ensure_ascii=False, indent=1)}\n```"
+
+
+def _for_people(order: dict, attempt_id: str) -> str:
     parts = [*(["## Why", reason(order), ""] if reason(order) else []),
              "## Deliverable", _s(order.get("deliverable")), "",
              "## Done when", *[f"- {x}" for x in _strs(order.get("acceptance"))], "",
@@ -175,15 +179,14 @@ def body(order: dict, attempt_id: str) -> str:
               "## Original request", _s(order.get("raw_request")), ""]
     qa = _dicts(order.get("qa"))
     if qa:
-        plain = {"answered": "answered", "inferred": "inferred, not yet confirmed by anyone", "pending": "waiting for an answer"}
         parts += ["## Questions and answers",
                   *[f"- Q: {_s(q.get('question'))} A: {_s(q.get('answer'))}"
-                    f" ({plain.get(q.get('status'), q.get('status'))})" for q in qa], ""]
+                    f" ({_ANSWERS.get(q.get('status'), q.get('status'))})" for q in qa], ""]
     refs = _dicts(order.get("references"))
     if refs:
         parts.append("## Referenced content (copied in)")
         for r in refs:
-            parts += [f"### {_s(r.get('ref'))}", _s(r.get("content")), ""]
+            parts += [f"### {_s(r.get('ref'))}", *(f"> {x}" if x else ">" for x in _s(r.get("content")).split("\n")), ""]
     deps = _dicts(order.get("depends_on"))
     if deps:
         parts += ["## Depends on", *[f"- {_s(d.get('ref'))} ({'swapped in' if d.get('landed') is True else 'not swapped in'}"
@@ -191,15 +194,72 @@ def body(order: dict, attempt_id: str) -> str:
     parts += ["## Where it comes from", f"SIA proposed this Order in its Run {int(attempt_id.removeprefix('a-'))}. The Kernel recorded that itself."]
     if _CONDITION.fullmatch(serves(order)):  # nothing else, so that no words of an agent's stand beside the Kernel's
         parts.append(f"The draft says that it serves condition {serves(order)} of SIA's goal.")
-    parts.append("")
-    parts += [DRAFT_HEADING, "```json", json.dumps(order, ensure_ascii=False, indent=1), "```"]
-    return "\n".join(parts)
+    return "\n".join([*parts, ""])
 
 
 # The heading above the draft in an Order's body. The keeper finds the draft by it (keeper.draft_in). Older Orders have
 # the Chinese one. Every release reads both, so the English one can be written (ADR-0038).
 DRAFT_HEADING = "## Order draft (original)"
 DRAFT_HEADINGS = (DRAFT_HEADING, "## Order 草稿原文")
+_ANSWERS = {"answered": "answered", "inferred": "inferred, not yet confirmed by anyone", "pending": "waiting for an answer"}
+
+
+_LIKE_A_HEADING = re.compile(r"^\s*#(?!\d)", re.M)  # "#12 is done" is none
+
+
+def _is_text(v) -> bool:
+    """With a heading of its own, the rest of a field could pass for another field."""
+    return isinstance(v, str) and not _LIKE_A_HEADING.search(normal(v))
+
+
+def _is_line(v) -> bool:
+    return _is_text(v) and len(v.strip().splitlines()) <= 1
+
+
+def _is_part(*marks: str):
+    """One line without the marks that the Kernel sets between the parts of an entry: with them, one entry could look like two."""
+    return lambda v: _is_line(v) and not any("".join(x.split()) in "".join(normal(v).split()) for x in marks)
+
+
+def _are_texts(v) -> bool:
+    return isinstance(v, list) and all(map(_is_text, v))
+
+
+def _only(of: dict, v) -> bool:
+    return isinstance(v, dict) and all(x in of and of[x](v[x]) for x in v)
+
+
+def _each(**of):
+    return lambda v: isinstance(v, list) and all(_only(of, x) for x in v)
+
+
+# Each field of a draft that `_for_people` writes out, and what its value has to be so that nothing of it is lost there and
+# nothing in it looks like something else, such as an answer that AI guessed like one that a person gave. The title is
+# not written out: `without_draft` looks for it where the person sees it. The last three are fixed words.
+_WRITTEN_OUT = {
+    "why": _is_text, "deliverable": _is_text, "raw_request": _is_text, "acceptance": _are_texts, "out_of_scope": _are_texts,
+    "line": lambda v: _only({"name": _is_line, "reason": _is_text}, v),
+    "qa": _each(**dict.fromkeys(("question", "answer"), _is_part(*(f"({x})" for x in _ANSWERS.values()))), status=lambda v: _is_text(v) and v in _ANSWERS),
+    "references": _each(ref=_is_line, content=lambda v: isinstance(v, str)),  # quoted, so it passes for nothing else
+    "depends_on": _each(**dict.fromkeys(("ref", "evidence"), _is_part("; evidence:")), landed=lambda v: isinstance(v, bool)),
+    "serves": lambda v: _is_text(v) and (not v.strip() or bool(_CONDITION.fullmatch(_line(v))) and serves({"serves": v}) == _line(v)),
+    "title": _is_text, SOURCE_FIELD: lambda v: v == SOURCE, "status": lambda v: v == "draft",
+    "labels": lambda v: _are_texts(v) and set(v) <= set(ALLOWED_LABELS),
+}
+
+
+# What stands in the place of the draft for whoever gets the text without it.
+LEFT_OUT = "Left out here: the same Order once more, as SIA's programs read it. It says nothing else."
+
+
+def without_draft(text: str, order: dict | None, title: str) -> str | None:
+    """An Order's text without the draft at its end, when the draft says nothing that the person does not see without it;
+    None otherwise. order: the draft as the Kernel reads it in that text (keeper.draft_in). title: the one that they see.
+    `body` has to make this very text of the draft, letter for letter, and to write out all that it says."""
+    run = re.search(r"in its Run (\d{1,9})\. The Kernel recorded that itself\.", text)
+    if not (order and run and _only(_WRITTEN_OUT, order)) or _line(order.get("title")) not in ("", title):
+        return None
+    return _for_people(order, f"a-{run[1]}") if body(order, f"a-{run[1]}") == text else None
 
 
 # ---------------------------------------------------------------- does a person have to approve
@@ -781,8 +841,11 @@ def sensitive_hits(order: dict) -> list[dict]:
 def sensitive(order: dict, words: bool = True) -> list[str]:
     """Why a person must approve this draft: the kinds it touches, in plain words. An empty list means the Kernel
     saw no reason for a person. Reads the draft_text text; a [Kernel] tag at the start of the title or of the
-    deliverable counts as Kernel. words: as _kinds."""
+    deliverable counts as Kernel. A disguise counts anywhere in the draft: the keeper gets the text without the
+    characters that nobody sees (normal), and has to see what it approves. words: as _kinds."""
     kinds = _kinds(names(order), draft_text(order), words)
+    if DISGUISE not in kinds and any(map(disguise, _texts(order))):
+        kinds.append(DISGUISE)
     if any(q.get("status") == "inferred" for q in _dicts(order.get("qa"))):
         kinds.append(INFERRED)
     return kinds
@@ -1005,14 +1068,17 @@ def _seamless(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
+_LINE_ENDS = "\u2028\u2029"  # they end a line for one reader and not for another, so one of them sees a heading that is none
+
+
 def disguise(text) -> str:
     """Why the text looks disguised, in plain words; empty when it does not. Invisible format or control
-    characters (zero-width space, direction controls, a carriage return inside a word...); invisible characters
+    characters (zero-width space, direction controls, a line separator, a carriage return inside a word...); invisible characters
     inside a word (combining grapheme joiner, variation selectors, Hangul fillers..., _HIDDEN); escapes nested many
     times (_decoded never finishes); or a word that mixes Latin letters with Cyrillic or Greek ones (look-alike
     letters to dodge the word lists). Orders written normally never do this."""
     t = str(text).replace("\r\n", "\n")
-    hidden = sorted({f"U+{ord(c):04X}" for c in t if c not in "\n\t" and unicodedata.category(c)[0] == "C"})
+    hidden = sorted({f"U+{ord(c):04X}" for c in t if c not in "\n\t" and unicodedata.category(c)[0] == "C" or c in _LINE_ENDS})
     if hidden:
         return f"contains invisible format or control characters ({', '.join(hidden[:5])})"
     if not _decoded(t)[1]:

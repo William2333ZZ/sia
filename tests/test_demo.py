@@ -92,7 +92,7 @@ class Case(unittest.TestCase):
 
     def nothing_is_left(self) -> None:
         self.assertEqual(list(self.temp.iterdir()), [])
-        running = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True).stdout
+        running = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True, errors="replace").stdout
         self.assertNotIn(str(self.temp), running)
 
 

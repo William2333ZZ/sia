@@ -100,7 +100,7 @@ class TheRealProgram(Case):
             self.assertIn("A-FILE", heard[-1])
             for word in ("THE-KEY", "WAY-OUT", self.key.read_text().strip()):
                 self.assertNotIn(word, heard[-1])
-            left = subprocess.run(["ps", "-axo", "args"], capture_output=True, text=True).stdout
+            left = subprocess.run(["ps", "-axo", "args"], capture_output=True, text=True, errors="replace").stdout
             self.assertNotIn(str(inst.state_dir), left)
             self.assertNotIn(mark, left)
             steps.append(streamed({"content": "going on"}, "stop"))

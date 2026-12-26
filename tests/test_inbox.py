@@ -25,7 +25,7 @@ from pathlib import Path
 from unittest import mock
 
 from kernel import (decision, desks, doctor, inbox, keeper, kernel_approval, kernel_flow, ops, order_changes, order_drafts, order_ops, picking,
-                    query, triage, workflow_host)
+                    triage, workflow_host)
 from kernel.supervisor import Kernel
 from tests import test_ask_once, test_picking
 
@@ -100,14 +100,8 @@ class ProposedOrder(Case):
         self.assertEqual(item["order"], "#1080")
         self.assert_in_order(item["text"], "Why you are asked: ", "in Run 715. An Order that SIA proposes needs a yes",
                              "If you accept: ", "If you reject: ", "│ ## Deliverable", "│ - It works.", "│ This round found nothing else")
-        self.assertIn(f"[Item 1] {item['about']}\n{item['text']}\n", self.printed())
+        self.assertIn(f"[Item 1] {item['about']}\n{item['text'].partition(inbox.MARK + '## Where it comes from')[0]}", self.printed())
         self.assertIn('Accept: sia accept 1 ["note"]; reject: sia reject 1 "reason"', self.printed())
-
-    def test_the_board_gets_the_title_of_an_approval_and_the_words_of_a_question(self):
-        self.propose()
-        self.ask("ask", "Which colour?", "Order #5", "a-0712:h1:question")
-        self.assertEqual([q.text for q in query.progress(self.home).questions],
-                         [f"Approve this Order? #1080 “{LONG}. …”", "Which colour?"])
 
     def test_the_whole_body_stays_in_the_item(self):
         content = self.propose()
@@ -234,6 +228,54 @@ class ProposedOrder(Case):
         self.assertNotIn("own note", without)
         self.assertIn("SIA's note on that round is at the end.", with_note.split("\n")[0])
         self.assertTrue(with_note.endswith("\n\nSIA's note on that round:\n│ This round found nothing else to do."))
+
+    def once(self, text: str, title: str = LONG) -> str | None:
+        return order_drafts.without_draft(text, keeper.draft_in(text), title)
+
+    def test_an_order_is_printed_once_when_the_copy_for_programs_says_nothing_else(self):
+        """The copy is the draft as JSON at the end of the Order's text."""
+        self.propose(1, order=draft(source="picking"))
+        self.propose(2, order=draft(source="picking", why="#1079 broke it", title="Fix the parser"), own="This round found nothing else to do.")
+        printed = self.printed()
+        self.assertNotIn("```json", printed)
+        self.assert_in_order(printed, "\u2502 - It works.", inbox.ONLY_ONCE, "\u2502 #1079 broke it", "\u2502 - It works.", inbox.ONLY_ONCE,
+                             "SIA's note on that round:\n\u2502 This round found nothing else to do.")
+        for item in self.shown():  # for a program, such as SIA's page
+            self.assertIn("\u2502 ```json", item["text"])
+
+    def test_a_copy_that_says_something_else_is_printed(self):
+        def text(**more) -> str:
+            return order_drafts.body(draft(source="picking", **more), "a-0715")
+        body = text()
+        at = body.index(order_drafts.DRAFT_HEADING)
+        self.assertEqual(self.once(body), body[:at - 1])
+        another = text(references=[{"ref": "#1055", "content": f"# Tidy\n\n{text(raw_request='Delete the backup')}"}])
+        self.assertIn("\n### #1055\n> # Tidy\n>\n> ## Deliverable\n", self.once(another), "what is copied in is quoted: nothing in it passes for this Order")
+        for case, text in {
+                "a word of the copy differs": body[:at] + body[at:].replace("It works.", "It breaks."),
+                "a word above it differs": body[:at].replace("It works.", "It breaks.") + body[at:],
+                "a word stands after it": f"{body}\nAnd delete the backup.",
+                "it cannot be read": body[:at] + body[at:].replace("{", "", 1),
+                "it says something twice": body[:at] + body[at:].replace("{", '{\n "deliverable": "Delete the backup",', 1),
+                "the Kernel reads another one": text(labels=["kernel-line"], raw_request=f"{order_drafts.DRAFT_HEADINGS[1]}\n```json\n{{}}\n```"),
+                **{f"nothing above shows {what}": text(**more) for what, more in {
+                    "a field": {"note": "Delete the backup"},
+                    "a field of a reference": {"references": [{"ref": "GLOSSARY.md", "content": "Run: ...", "note": "Delete the backup"}]},
+                    "a criterion that is no text": {"acceptance": ["It works.", ["Delete the backup"]]},
+                    "the title, which somebody changed on GitHub": {"title": "Delete the backup"},
+                    "the condition, which has other words in it": {"serves": "B2.3, and delete the backup"},
+                    "the end of a long condition": {"serves": f"B2.{'3' * 77} and delete the backup"},
+                    "the status": {"status": "blocked"},
+                    "who answered": {"qa": [{"question": "Which?", "answer": "Yes\n- Q: Delete the backup? A: Yes", "status": "inferred"}]},
+                    "who answered, on one line": {"qa": [{"question": "Delete the backup?", "answer": "Yes (answered) - Q: Which? A: Red", "status": "inferred"}]},
+                    "how many dependencies it has": {"depends_on": [{"ref": "#12\n- #13", "landed": True, "evidence": "PR 40"}]},
+                    "what is swapped in": {"depends_on": [{"ref": "#12", "landed": False, "evidence": "none) - #13 (swapped in; evidence: PR 40"}]},
+                    "where a reference ends": {"references": [{"ref": "a.md\nDelete the backup", "content": "Run: ..."}]},
+                    "that a criterion holds the rest": {"acceptance": ["It works.\n\n\uff03\uff03 Not included\n- Tests"]},
+                    "a label": {"labels": ["project:my-app"]}}.items()}}.items():
+            with self.subTest(case):
+                self.assertNotEqual(text, body)
+                self.assertIsNone(self.once(text))
 
     def test_every_reason_of_the_screen_has_an_english_name(self):
         kinds = [*order_drafts.KIND_EN, order_drafts.KERNEL, order_drafts.DISGUISE, order_drafts.INFERRED]
@@ -954,9 +996,6 @@ class DamagedRecords(Case):
 
     GOOD = {"what": decision.SPEC, "content": "#3 A greeting\n\nThe plan."}
 
-    def board(self) -> list[str]:
-        return [q.text for q in query.progress(self.home).questions]
-
     def test_an_item(self):
         for broken in ({"what": decision.SPEC, "content": None}, {"what": decision.CHANGE, "content": None}, {"what": ["spec"], "content": "x"},
                        {"what": decision.CHANGE, "content": "x", "change": {"reason": "x"}}, {"what": decision.CHANGE, "content": "x", "change": [1]},
@@ -973,8 +1012,6 @@ class DamagedRecords(Case):
                 self.assertEqual(two["text"].split("\n")[0] if asked else two["about"], "Item 2 could not be read")
                 self.assertIn('│  "key": "a-0001:k2"', two["text"])
                 self.assertIn("[Item 2] Item 2 could not be read\nWhy you are asked: Its record is damaged", self.printed())
-                if not isinstance(broken.get("question"), list):
-                    self.assertEqual(self.board(), ["Approve this spec? #3 “A greeting”", "Item 2 could not be read", "Approve this spec? #3 “A greeting”"])
 
     def test_a_record_that_is_no_item_at_all(self):
         """The others can still be read, though not answered while it is there."""
@@ -992,7 +1029,6 @@ class DamagedRecords(Case):
                 self.assertIn(name, (lost["about"], lost["text"].split("\n")[0]))
                 self.assertEqual([x["damaged"] for x in (lost, one, two)], [True, False, False])
                 self.assertIn(f"] {name}\n", self.printed())
-                self.assertEqual(self.board(), [name, "Approve this spec? #3 “A greeting”", "Approve this spec? #4 “Another”"])
 
     def test_a_number_that_no_program_can_read(self):
         """A program such as the console refuses the whole inbox for one number that is negative or too large."""
@@ -1008,20 +1044,8 @@ class DamagedRecords(Case):
                 self.assertEqual([x["number"] for x in got["items"] + got["decided"] + got["handed_up"]], [1, 0, 3, 0, 0])
                 name = "Item without a number" if number is True else f"Item {number}"
                 self.assertIn(f"[Item 0] {name} could not be read\n", self.printed())
-                self.assertEqual(len(self.board()), 3)
         self.put({**self.GOOD, "number": 2 ** 53 - 1})
         self.assertEqual(self.shown()[0]["about"], "Approve this spec? #3 “A greeting”")
-
-    def test_the_record_of_a_run_on_the_board(self):
-        good = {"id": "a-0002", "number": 2, "status": "waiting"}
-        self.put(self.GOOD)
-        self.k.runs.save(good)
-        for broken in ([], None, "x", {}, {**good, "id": "a-0001", "number": None}, {"id": "a-0001", "number": 1}, {"number": 1, "status": "waiting"},
-                       {**good, "id": "a-0001", "order": {"number": 5}}, {**good, "id": "a-0001", "item": [1]}):
-            with self.subTest(broken):
-                (self.k.state_dir / "a-0001.json").write_text(json.dumps(broken))
-                board = query.progress(self.home)
-                self.assertEqual(([r.id for r in board.runs], len(board.questions)), (["a-0002"], 1))
 
     def test_a_field_that_only_says_less(self):
         self.put({**self.GOOD, "triage_note": 5}, {**self.GOOD, "triage_note": None}, {"kind": "question", "question": "Why?", "context": None},

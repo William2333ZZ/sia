@@ -53,7 +53,7 @@ def stands(desk: desks.Desk, n: int) -> tuple[At, dict | None]:
         return (At.DONE if order_ops.done(desk, n, issue) else At.DROPPED), None
     if rec["approved"]:
         return At.LINE, None
-    return (At.FAILED if order_ops.FAILED_LABEL in issue["labels"] else At.OPEN), None
+    return (At.FAILED if order_ops.failed(rec, issue) else At.OPEN), None
 
 
 def _goes_on(k, a: dict) -> bool:
@@ -74,7 +74,8 @@ def _halt(desk: desks.Desk, n: int, a: dict | None) -> dict | None:
 
 
 def _ending(a: dict) -> str:
-    return brief(a["reason"].partition("\n")[0], 300)
+    said = brief(a["reason"].partition("\n")[0], 300)
+    return said if said.endswith((".", "!", "?", "\u3002", "\u2026")) else f"{said}."
 
 
 def _drop(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]:
@@ -107,7 +108,7 @@ def _drop(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
     except ConfigError as e:
         return runs.EXIT_PAUSED, (f"SIA does not work on {shown} any more, but {shown} is not closed yet ({brief(str(e), 200)}). "
                                   f"`sia order drop {arg}` again closes it.{said}")
-    desk.items.let_go(n)
+    desk.items.over(n)
     k.record.event("order_dropped", a and a["id"], **desk.ref(n), why=why)
     return runs.EXIT_OK, f"{shown} is dropped: it is closed as not planned. `sia order back {arg}` opens it again.{said}"
 
@@ -126,7 +127,10 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
         return runs.EXIT_OK, f"SIA does not work on {shown} until you say so: `sia approve {arg}`.{left}"
     run = f"Run {a['number']}"
     if not runs.is_pending(a):
-        desk.items.let_go(n)
+        if runs.is_succeeded(a):
+            desk.items.let_go(n)
+        else:  # its worker says so too, but afterwards it could not tell this from a drop
+            desk.items.fail_held(n)
         return (runs.EXIT_REFUSED if runs.is_succeeded(a) else runs.EXIT_OK), \
             (f"{run} ended before it could be stopped, and {shown} is done. {_ending(a)}" if runs.is_succeeded(a) else
              f"{run} ended before it could be stopped, without doing {shown}: {_ending(a)} SIA takes it again only when you "

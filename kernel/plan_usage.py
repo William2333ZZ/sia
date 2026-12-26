@@ -82,7 +82,7 @@ def _windows_claude(info: dict) -> dict[str, dict]:
 def claude_reading(stdout: str) -> dict | None:
     """The reading of the last rate_limit_event of this Claude Code call: {"status", "windows": {name: {used_percent, resets_at}}}."""
     last = None
-    for line in stdout.splitlines():
+    for line in filelock.json_lines(stdout):
         if "rate_limit" not in line:
             continue
         try:
@@ -107,7 +107,7 @@ def codex_reading(codex_home: Path, session: str) -> dict | None:
     for f in sorted(sessions.rglob(f"*{session}*.jsonl")):
         if f.is_symlink() or not f.is_file():
             continue
-        for line in f.read_text(errors="replace").splitlines():
+        for line in filelock.json_lines(f.read_text(errors="replace")):
             if "rate_limits" not in line:
                 continue
             try:
@@ -140,7 +140,7 @@ def codex_reading(codex_home: Path, session: str) -> dict | None:
 def claude_tokens(stdout: str) -> dict | None:
     """This call's tokens (subagents included), split into "input / cache read / cache write / output"."""
     final = None
-    for line in stdout.splitlines():
+    for line in filelock.json_lines(stdout):
         if '"result"' not in line:
             continue
         try:

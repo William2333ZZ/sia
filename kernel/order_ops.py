@@ -7,6 +7,8 @@ the keeper and picking.
 
 from __future__ import annotations
 
+from contextlib import suppress
+
 from kernel import decision, desks, runs, triage, workflow_host
 from kernel.limits import ConfigError
 from kernel.records import exactly_now
@@ -17,6 +19,13 @@ FAILED_LABEL = "sia-failed"
 TAKEN_BACK = "taken back"  # the memo of a yes that came to nothing (desks.TakenBack); other memos hold a sentence
 LONGEST_ORDER = 60_000  # characters. GitHub takes 65,536, and a note from the decision maker comes on top
 TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfix")
+
+
+def failed(rec: dict, issue: dict) -> bool:
+    """Whether the last Run on an Order failed and the person has not said yes since. SIA's record of it (desks.Items)
+    decides. The label on GitHub tells people. It can come late or never, so SIA goes by it only for a failure that the
+    record does not know, and never against a yes."""
+    return bool(rec.get("failed")) or not rec.get("approved") and FAILED_LABEL in (issue.get("labels") or ())
 
 
 def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, note: str = "",
@@ -55,7 +64,8 @@ def approve_and_lock(desk: desks.Desk, n: int, why: str, attempt: str | None, no
     body = desks.with_note(issue["body"], note, by)
     if body != issue["body"]:
         gh.edit_body(n, body)
-    version = desk.items.approve(n, issue["title"], body, why, desk.project_of(issue.get("labels")), said)
+    version = desk.items.approve(n, issue["title"], body, why, desk.project_of(issue.get("labels")), said,
+                                 lambda run: runs.is_failed(run_over(desk, n, run) or {}))
     if version is None:  # taken back since the look above
         raise desks.TakenBack(desks.taken_back(desk, n))
     k.record.event("item_locked", attempt, **desk.ref(n), version=version, reason=why)
@@ -87,6 +97,12 @@ def order_problem(desk: desks.Desk, n: int, issue: dict | None) -> str:
     return f"{desk.show(n)}: {why}." if why else ""
 
 
+def take_label_off(desk: desks.Desk, n: int) -> None:
+    """Order n is not a failed one any more. Its record says so, so a label that GitHub keeps holds up nothing."""
+    with suppress(ConfigError):
+        desk.gh.remove_label(n, FAILED_LABEL)
+
+
 def done(desk: desks.Desk, n: int, issue: dict) -> bool:
     """Whether SIA did this closed Order, which its last Run says. "Completed" alone does not: Kernels from before
     `sia order` closed the Orders that were turned down that way too, and so may the person."""
@@ -102,6 +118,18 @@ def last_run(desk: desks.Desk, n: int) -> dict | None:
 def run_on(desk: desks.Desk, n: int) -> dict | None:
     """The Run that has not ended on Order n; None when there is none."""
     return next((a for a in reversed(desk.k.runs.all()) if desks.where(a) == (desk.name, n) and runs.unfinished(a)), None)
+
+
+def run_over(desk: desks.Desk, n: int, run: str | None) -> dict | None:
+    """The Run of this name, when it did Order n and has succeeded or failed; else None. When a record was lost, its
+    name can be that of a Run on another Order by now. One that an old Kernel ended says nothing about its Order."""
+    try:
+        a = desk.k.runs.get(run) if run else None
+    except (OSError, ValueError):
+        return None
+    if a is None or desks.where(a) != (desk.name, n) or runs.unfinished(a) or runs.is_abandoned(a) or desks.ended_by_old_kernel(a):
+        return None
+    return a
 
 
 def _run_in_the_way(desk: desks.Desk, n: int, note: str) -> str:
@@ -139,13 +167,13 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
         chosen.append((desk, n, issue))
     ok, lines = True, []
     for desk, n, issue in chosen:
-        desk.gh.remove_label(n, FAILED_LABEL)
         try:
             approve_and_lock(desk, n, "approved by the decision maker", None, note=note, said=said)
         except desks.TakenBack as e:
             ok = False
             lines.append(f"Not approved: {e}.")
             continue
+        take_label_off(desk, n)
         lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" in {desk.repo}."))
     return ok, "\n".join(lines)
 

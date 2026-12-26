@@ -365,6 +365,14 @@ class QueryTest(VersionTestCase):
         self.assertEqual(rows[1].cost_usd, "0.04")
         self.assertTrue(rows[1].installed_at)
 
+    def test_the_summary_is_what_the_note_says_and_not_its_heading(self):
+        for note, says in (("## What changed\n\nReviewers give one reason.\n\n## What ran\nAll tests.", "Reviewers give one reason."),
+                           ("## \u6539\u4e86\u4ec0\u4e48\n- A test goes.", "- A test goes."), ("What changed:\nA test goes.", "A test goes."),
+                           ("# Order 36: read two projects\n\n## What changed\n- A record.", "Order 36: read two projects"),
+                           ("Added a greeting command", "Added a greeting command"), ("## What changed\n", ""), ("", "")):
+            with self.subTest(note):
+                self.assertEqual(query._summary(note), says)
+
     def test_follows_rollback(self):
         self.home.sia("rollback", "1")
         self.assertEqual([r.current for r in query.versions(self.home.path)], [True, False])
@@ -388,9 +396,7 @@ class QueryTest(VersionTestCase):
         # The interface only reads; it has no write at all.
         public = {n for n, v in vars(query).items()
                   if not n.startswith("_") and callable(v) and getattr(v, "__module__", "") == query.__name__}
-        self.assertEqual(public, {"versions", "VersionInfo",  # the progress data (ADR-0015 addendum) is read only too:
-                                  "progress", "Progress", "RunInfo", "QuestionInfo", "SlotInfo", "LineInfo",
-                                  "WindowInfo", "QuotaInfo"})
+        self.assertEqual(public, {"versions", "VersionInfo", "lines", "LineInfo"})
 
     def test_empty_home_gives_nothing_and_creates_nothing(self):
         empty = Home()

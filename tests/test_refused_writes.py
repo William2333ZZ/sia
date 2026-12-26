@@ -100,7 +100,7 @@ class Said(test_status.MadeUp):
 
     def said(self) -> str:
         """The row about the writes, on one line; nothing else that is held up."""
-        found = re.search(r"sia status a-\d+ Cursor's own tools .*? lose their work", " ".join(" ".join(self.part(status.HELD_UP)).split()))
+        found = re.search(r"sia status a-\d+ Cursor's own tools .*? can be lost", " ".join(" ".join(self.part(status.HELD_UP)).split()))
         return found[0] if found else ""
 
     def test_the_status_says_so_after_three_calls_and_until_one_can_write_again(self):
@@ -108,7 +108,7 @@ class Said(test_status.MadeUp):
         self.run_on(1, status="succeeded", calls=[self.call(1, 4, 0), self.call(2, 0, 3), self.call(3, 0, 1)])
         self.assertEqual(self.said(), "", "a file or two can be locked")
         self.run_on(2, status="succeeded", calls=[self.call(4, 0, 2)])
-        said = "sia status a-0002 Cursor's own tools could write no file the last three times. Its agents get by, but can lose their work"
+        said = "sia status a-0002 Cursor's own tools could write no file the last three times. The work goes on another way, but can be lost"
         self.assertEqual(self.said(), said)
         self.run_on(3, status="running", calls=[self.call(5, 0, 0), self.call(6, 1, 0, "opencode")])
         self.assertEqual(self.said(), said, "neither call shows that Cursor can")
