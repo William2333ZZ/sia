@@ -1536,7 +1536,7 @@ def person_only(issue: dict, item: dict | None, rec: dict | None, words: bool = 
     on the copy fetched before carrying out a verdict: labels or body changed in between are caught too (ADR-0032). item: picking's draft in the inbox.
     words: keeper.screen is "words"; without it the word hits are the keeper's to answer (screen_hits), and only what
     order_drafts keeps in code decides here: the [Kernel] tag, disguise, inferred answers, a secret written out."""
-    if order_ops.FAILED_LABEL in (issue.get("labels") or ()):
+    if order_ops.failed(rec or {}, issue):
         return "It failed before: whether to do it again is a person's call"
     if item is not None:
         return order_problem(item, words) or _draft_problem(item, issue, rec or {}, words)

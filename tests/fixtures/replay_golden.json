@@ -351,7 +351,7 @@
  ],
  "items": {
   "1": {"approved": false, "lock": {"version": 1, "title": "item 1", "body": "Acceptance: item 1.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}},
-  "2": {"approved": false, "lock": {"version": 1, "title": "item 2", "body": "Acceptance: item 2.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}},
+  "2": {"approved": false, "lock": {"version": 1, "title": "item 2", "body": "Acceptance: item 2.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}, "failed": true},
   "3": {"approved": false, "lock": {"version": 1, "title": "item 3", "body": "Acceptance: item 3.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}},
   "4": {"approved": false, "lock": {"version": 1, "title": "item 4", "body": "Acceptance: item 4.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}},
   "5": {"approved": false, "lock": {"version": 1, "title": "item 5", "body": "Acceptance: item 5.", "history": [{"version": 1, "reason": "approved by the decision maker"}], "project": null}},

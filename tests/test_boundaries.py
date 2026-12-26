@@ -598,7 +598,8 @@ class KernelLayers(unittest.TestCase):
 
     def test_every_kernel_module_has_a_layer(self):
         modules = {p.stem for p in KERNEL.glob("*.py")} - {"__init__"}
-        self.assertEqual(sorted(modules - set(LAYERS)), [], "\nGive each new kernel module its layer in LAYERS.")
+        self.assertEqual(sorted(modules - set(LAYERS)), [], "\nGive each new kernel module its layer in LAYERS, and its place on the "
+                         "Kernel Line's lists (tests.test_kernel_line and tests.test_core_review hold those).")
         self.assertEqual(sorted(set(LAYERS) - modules), [], "\nThese modules are gone: drop them from LAYERS.")
 
     def test_imports_follow_the_layers(self):

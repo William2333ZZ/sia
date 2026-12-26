@@ -7,6 +7,7 @@ Run. The serve loops that use them are kernel/dispatch.py (serial) and kernel/pa
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 
 from kernel import desks, order_ops, runs, workflow_host
 from kernel.limits import ConfigError
@@ -17,8 +18,8 @@ from kernel.records import brief
 
 
 def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
-    """The next Order that can be done: approved, locked, still open, never failed, and every Order blocking it is
-    closed; one the person put first wins (the latest of them), then the lowest number.
+    """The next Order that can be done: approved, locked, still open, and every Order blocking it is closed; one the
+    person put first wins (the latest of them), then the lowest number.
     taken: Orders a Run is already doing (or that stopped halfway); not taken again (in parallel, ADR-0016).
     seated(project name or None): whether that Agency has a free seat now; skipped if not (ADR-0027). Not given:
     not checked."""
@@ -28,13 +29,15 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
     # Approved but no longer open (closed when done, or closed by hand by the decision maker): withdraw the
     # approval, so the queue no longer lists it (#100, one batch).
     # Only on what GitHub says about that issue itself: a listing that left it out is no evidence (ADR-0036).
-    open_numbers = {i["number"] for i in issues if i["state"] == "open"}
+    open_issues = {i["number"]: i for i in issues if i["state"] == "open"}
     for n, rec in items.items():
-        if (rec.get("approved") or rec.get("held")) and int(n) not in open_numbers and int(n) not in taken \
-                and (why := _over(gh, int(n))):
-            store.set_approved(int(n), False)
-            store.let_go(int(n))
-            k.record.event("approval_cleared", None, **desk.ref(int(n)), why=why)
+        given = rec.get("approved") or rec.get("held")
+        if (given or rec.get("failed")) and int(n) not in open_issues and int(n) not in taken and (why := _over(gh, int(n))):
+            store.over(int(n))
+            if given:
+                k.record.event("approval_cleared", None, **desk.ref(int(n)), why=why)
+        elif int(n) in open_issues and not rec.get("failed") and order_ops.failed(rec, open_issues[int(n)]):
+            store.see_failed(int(n), rec)
     filed, firsts = workflow_host.filed_by(k, desk.name), store.firsts()
     for issue in sorted(issues, key=lambda i: turn(firsts, i["number"])):
         if issue["number"] in taken:
@@ -43,8 +46,6 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
         if issue["state"] != "open" or not rec.get("approved") or not rec.get("lock"):
             continue
         if source_holds(desk, issue["number"], rec, filed):
-            continue
-        if order_ops.FAILED_LABEL in issue["labels"]:
             continue
         item_project = (rec["lock"] or {}).get("project")  # only what the lock recorded; no key: a SIA self-change
         if desks.project_problem(k, {"project": item_project}):
@@ -59,8 +60,11 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
         blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
         if any(b is None or b["state"] != "closed" for b in blockers):
             continue
+        if order_ops.FAILED_LABEL in issue["labels"]:  # from the failure before the yes, whenever GitHub got it
+            with suppress(desks.NotPrivate):
+                gh.remove_label(issue["number"], order_ops.FAILED_LABEL)
         out = {"number": issue["number"], "title": rec["lock"]["title"], "body": rec["lock"]["body"],
-               "labels": list(issue["labels"]), "blocked_by": list(issue["blocked_by"])}
+               "labels": [x for x in issue["labels"] if x != order_ops.FAILED_LABEL], "blocked_by": list(issue["blocked_by"])}
         if item_project is not None:
             out["project"] = item_project
         if not desk.is_sia:
@@ -216,7 +220,7 @@ def settle_item(k, a: dict, text: str) -> str:
             return (f"\n{shown} is done, but GitHub could not close it yet (approval withdrawn; "
                     f"SIA will close it by itself): {e}")
         return f"\nClosed {shown}."
-    desk.items.set_approved(n, False)
+    desk.items.fail(n)
     try:
         desk.gh.add_label(n, order_ops.FAILED_LABEL)
         labelled = ""

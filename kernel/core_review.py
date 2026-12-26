@@ -688,6 +688,15 @@ CHECKLIST = {
                  "Does it still only read the records, and answer nothing? Can one damaged record hide the others?"),
         "tests": ("tests.test_inbox",),
     },
+    "kernel/order_changes.py": {
+        "prevents": "A person who is asked to change an Order sees all that goes out of its text and all that comes in, and "
+                    "each place in the rest that it could give another meaning.",
+        "asks": ("Are the lines still the old text without what comes in, and the new text without what goes out?",
+                 "Can a line be called far (it may be folded away) that the change reaches: by a heading, a code block, a "
+                 "comment, a tag, a link's address or a footnote?",
+                 "Does it still end soon with a long Order or a long line, and then show more instead of less?"),
+        "tests": ("tests.test_order_changes", "tests.test_inbox"),
+    },
     "kernel/status.py": {
         "prevents": "A person knows from one screen what waits for them and what is held up: nothing that needs them is left "
                     "out without a count, and what could not be read is said and never looks like nothing.",

@@ -100,7 +100,7 @@ class ProposedOrder(Case):
         self.assertEqual(item["order"], "#1080")
         self.assert_in_order(item["text"], "Why you are asked: ", "in Run 715. An Order that SIA proposes needs a yes",
                              "If you accept: ", "If you reject: ", "│ ## Deliverable", "│ - It works.", "│ This round found nothing else")
-        self.assertIn(f"[Item 1] {item['about']}\n{item['text']}\n", self.printed())
+        self.assertIn(f"[Item 1] {item['about']}\n{item['text'].partition(inbox.MARK + '## Where it comes from')[0]}", self.printed())
         self.assertIn('Accept: sia accept 1 ["note"]; reject: sia reject 1 "reason"', self.printed())
 
     def test_the_board_gets_the_title_of_an_approval_and_the_words_of_a_question(self):
@@ -234,6 +234,54 @@ class ProposedOrder(Case):
         self.assertNotIn("own note", without)
         self.assertIn("SIA's note on that round is at the end.", with_note.split("\n")[0])
         self.assertTrue(with_note.endswith("\n\nSIA's note on that round:\n│ This round found nothing else to do."))
+
+    def once(self, text: str, title: str = LONG) -> str | None:
+        return order_drafts.without_draft(text, keeper.draft_in(text), title)
+
+    def test_an_order_is_printed_once_when_the_copy_for_programs_says_nothing_else(self):
+        """The copy is the draft as JSON at the end of the Order's text."""
+        self.propose(1, order=draft(source="picking"))
+        self.propose(2, order=draft(source="picking", why="#1079 broke it", title="Fix the parser"), own="This round found nothing else to do.")
+        printed = self.printed()
+        self.assertNotIn("```json", printed)
+        self.assert_in_order(printed, "\u2502 - It works.", inbox.ONLY_ONCE, "\u2502 #1079 broke it", "\u2502 - It works.", inbox.ONLY_ONCE,
+                             "SIA's note on that round:\n\u2502 This round found nothing else to do.")
+        for item in self.shown():  # for a program, such as SIA's page
+            self.assertIn("\u2502 ```json", item["text"])
+
+    def test_a_copy_that_says_something_else_is_printed(self):
+        def text(**more) -> str:
+            return order_drafts.body(draft(source="picking", **more), "a-0715")
+        body = text()
+        at = body.index(order_drafts.DRAFT_HEADING)
+        self.assertEqual(self.once(body), body[:at - 1])
+        another = text(references=[{"ref": "#1055", "content": f"# Tidy\n\n{text(raw_request='Delete the backup')}"}])
+        self.assertIn("\n### #1055\n> # Tidy\n>\n> ## Deliverable\n", self.once(another), "what is copied in is quoted: nothing in it passes for this Order")
+        for case, text in {
+                "a word of the copy differs": body[:at] + body[at:].replace("It works.", "It breaks."),
+                "a word above it differs": body[:at].replace("It works.", "It breaks.") + body[at:],
+                "a word stands after it": f"{body}\nAnd delete the backup.",
+                "it cannot be read": body[:at] + body[at:].replace("{", "", 1),
+                "it says something twice": body[:at] + body[at:].replace("{", '{\n "deliverable": "Delete the backup",', 1),
+                "the Kernel reads another one": text(labels=["kernel-line"], raw_request=f"{order_drafts.DRAFT_HEADINGS[1]}\n```json\n{{}}\n```"),
+                **{f"nothing above shows {what}": text(**more) for what, more in {
+                    "a field": {"note": "Delete the backup"},
+                    "a field of a reference": {"references": [{"ref": "GLOSSARY.md", "content": "Run: ...", "note": "Delete the backup"}]},
+                    "a criterion that is no text": {"acceptance": ["It works.", ["Delete the backup"]]},
+                    "the title, which somebody changed on GitHub": {"title": "Delete the backup"},
+                    "the condition, which has other words in it": {"serves": "B2.3, and delete the backup"},
+                    "the end of a long condition": {"serves": f"B2.{'3' * 77} and delete the backup"},
+                    "the status": {"status": "blocked"},
+                    "who answered": {"qa": [{"question": "Which?", "answer": "Yes\n- Q: Delete the backup? A: Yes", "status": "inferred"}]},
+                    "who answered, on one line": {"qa": [{"question": "Delete the backup?", "answer": "Yes (answered) - Q: Which? A: Red", "status": "inferred"}]},
+                    "how many dependencies it has": {"depends_on": [{"ref": "#12\n- #13", "landed": True, "evidence": "PR 40"}]},
+                    "what is swapped in": {"depends_on": [{"ref": "#12", "landed": False, "evidence": "none) - #13 (swapped in; evidence: PR 40"}]},
+                    "where a reference ends": {"references": [{"ref": "a.md\nDelete the backup", "content": "Run: ..."}]},
+                    "that a criterion holds the rest": {"acceptance": ["It works.\n\n\uff03\uff03 Not included\n- Tests"]},
+                    "a label": {"labels": ["project:my-app"]}}.items()}}.items():
+            with self.subTest(case):
+                self.assertNotEqual(text, body)
+                self.assertIsNone(self.once(text))
 
     def test_every_reason_of_the_screen_has_an_english_name(self):
         kinds = [*order_drafts.KIND_EN, order_drafts.KERNEL, order_drafts.DISGUISE, order_drafts.INFERRED]

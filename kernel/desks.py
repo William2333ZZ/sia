@@ -347,6 +347,8 @@ class Items:
       end of the Order takes it back.
     - "lock": the text that was approved, with its versions. approve and lock write it.
     - "source": the Run that proposed the Order (set_source).
+    - "failed": its last Run ended without doing it, and it waits for the person (fail; see_failed for one that an older
+      Kernel gave up). A yes that counts takes it out, and so do the end of the Order (over) and wait_for_yes.
 
     Three more are times, and say what the person wants of the Order (kernel/order_moves.py):
 
@@ -364,9 +366,9 @@ class Items:
     def load(self) -> dict:
         data = json.loads(self.file.read_text()) if self.file.exists() else {}
         for rec in data.values():
-            if rec.get("approved"):  # a Kernel from before these two approves without taking them out
-                rec.pop("held", None)
-                rec.pop("no", None)
+            if rec.get("approved"):  # a Kernel from before these approves without taking them out
+                for field in ("held", "no", "failed"):
+                    rec.pop(field, None)
             elif rec.get("held"):  # one from before `no` wrote only this
                 rec.setdefault("no", rec["held"])
         return data
@@ -403,7 +405,7 @@ class Items:
             if not self.takes_yes(n, said):
                 return None
             version = self._lock(n, title, body, reason, project)
-            self._change(n, approved=True, held=None, no=None)
+            self._change(n, approved=True, held=None, no=None, failed=None)
             return version
 
     def _lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
@@ -435,7 +437,26 @@ class Items:
         self._write(data)
 
     def set_approved(self, n: int, approved: bool) -> None:
-        self._set(n, approved=approved, **({"held": None, "no": None} if approved else {"first": None}))
+        self._set(n, approved=approved, **({"held": None, "no": None, "failed": None} if approved else {"first": None}))
+
+    def fail(self, n: int) -> None:
+        """The Run on Order n ended without doing it, so the approval is over. The Order waits for the person, but for one
+        that they dropped meanwhile: they took it back, nothing holds it any more, and nobody has said that it failed."""
+        with filelock.hold(self.lock_file):
+            rec = self.get(n)
+            dropped = rec.get("no") and not rec.get("held") and not rec.get("failed")
+            self._change(n, approved=False, first=None, failed=None if dropped else True)
+
+    def see_failed(self, n: int, seen: dict) -> None:
+        """GitHub says that Order n failed and is open, and its record, read before that look (seen), does not say so. A
+        record that changed since then knows better."""
+        with filelock.hold(self.lock_file):
+            if self.get(n) == seen:
+                self._change(n, failed=True)
+
+    def over(self, n: int) -> None:
+        """Order n is closed, or its issue is gone: nothing is left to approve, to hold or to try again. The person's no stands."""
+        self._set(n, approved=False, first=None, held=None, failed=None)
 
     def set_source(self, n: int, attempt_id: str) -> None:
         """Record which Run proposed this Order (#100): it is not dispatched before that Run ends."""
@@ -448,7 +469,7 @@ class Items:
 
     def wait_for_yes(self, n: int) -> None:
         """The person has Order n open again: nothing is held, and no yes from before counts."""
-        self._set(n, approved=False, first=None, held=None, no=exactly_now())
+        self._set(n, approved=False, first=None, held=None, no=exactly_now(), failed=None)
 
     def let_go(self, n: int) -> None:
         """Nothing is left to hold: the Order is closed, or its Run is over. The person's no stands."""
