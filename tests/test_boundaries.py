@@ -567,6 +567,14 @@ class StandardLibraryOnly(unittest.TestCase):
                                     "When a third-party package is really needed, ask the decision maker first; do not import it.")
 
 
+class FieldsNamedOnce(unittest.TestCase):
+    def test_no_class_in_the_kernel_names_a_field_twice(self):
+        """Python keeps the last of the two and says nothing: two values then share one field."""
+        fields = {(where(p, c.lineno), c.name): [n.target.id for n in c.body if isinstance(n, ast.AnnAssign)]
+                  for p in sources(KERNEL) for c in ast.walk(ast.parse(p.read_text())) if isinstance(c, ast.ClassDef)}
+        self.assertEqual([(*at, x) for at, names in fields.items() for x in sorted(set(names)) if names.count(x) > 1], [])
+
+
 class RunRecordOwner(unittest.TestCase):
     """A Run's record has one owner, kernel/runs.py: it alone writes the lifecycle fields, says what a status means,
     and knows where the records are. Everyone else asks it."""
