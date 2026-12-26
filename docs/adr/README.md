@@ -681,5 +681,7 @@ What an agent of the project can read, it can send to those hosts, because a reg
 an agent reaches the whole internet already, so there the command changes nothing.
 SIA does not guess from a test command whether it installs packages. When the tests of a project without the word fail, the text
 ends with the command that gives it.
+Of a try that did not pass SIA keeps the hosts that the tests asked for in vain, not what it said of them. `projects.about_packages`
+makes the sentence for each reader from these hosts and from what is open by then, so it never offers a host that is open already.
 Enforced by `projects.packages`, `projects.set_packages`, `launcher._checked`, `launcher.serving_egress`, `agents.with_packages`,
 `kernel/egress.py`, `tests/test_packages.py`, `tests/test_egress.py` and `tests/test_linux_isolation.py`.

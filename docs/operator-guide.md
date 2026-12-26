@@ -96,7 +96,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   finds no tests can pass too. Until the command has passed once, in a try or on the work of a Run, `sia status` says
   so. With `--json` it prints one object for a program, `{"passed": true, "says": "Its last lines:\n…", "notes": []}`.
   `passed` is `null` when nobody knows, for example when the command took longer than a Run gives it. `notes` says what
-  it took from your folder first, or why it took nothing. It exits with 0 when the command passed, with 1 when it did
+  it took from your folder first, or why it took nothing, and on Linux what there is to say about
+  [packages](#packages-on-linux). It exits with 0 when the command passed, with 1 when it did
   not or nobody knows, and with 2 for a project that is not registered.
 - `sia project remove my-app` takes a project off SIA again. It deletes nothing: SIA's copy, the Orders and what the
   Runs made stay, and connecting the project again goes on from there. You then give its test command anew, and a goal

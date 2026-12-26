@@ -845,7 +845,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
 
     Return (outcome, reason): the outcome is finished / stopped / time_limit; finished with an empty reason is a pass.
     keep: when given, put the checks' whole output in keep["output"], the exit code in keep["code"] when it ran to its end, and
-    in keep["to_do"] what the person can do when a project's check failed (projects.about_packages).
+    in keep["missed"] the hosts that a project's check asked for in vain (projects.about_packages).
     where: the workspace the copy goes in ("verify" or "precheck")."""
     from kernel import project_flow
     project_check = project_flow.check_command(a)  # an outside project's Run: run its registered command and look only at the exit code (ADR-0025)
@@ -880,8 +880,7 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
                                       time_left, label="checks", keep=ran)
     if keep is not None:
         keep["output"] = out
-        about = projects.about_packages(kernel, a["project"]["name"], ran["missed"]) if project_check else []
-        keep["to_do"] = " ".join(f"{says} `{command}`." if command else says for says, command in about)
+        keep["missed"] = ran["missed"]
         if kind == "finished":
             keep["code"] = code
     shutil.rmtree(ws, ignore_errors=True) if where != "verify" else None

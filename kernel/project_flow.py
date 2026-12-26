@@ -341,7 +341,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
                                                               "when it is fixed, run `sia resume` to go on with the delivery"))
                 elif far.kind == candidate_checks.FAILED:
                     what, remote, failure = f"the remote check {far.name}", True, f"Remote check {far.name} failed: {far.why}"
-                    ran.update(code=1, output=far.log, to_do="")
+                    ran.update(code=1, output=far.log, missed=None)
                 else:
                     pr["remote_notes"] = list(far.notes)
         if kind in ("stopped", "time_limit"):
@@ -374,7 +374,8 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
                 return landing.Again()
             rounds = a.get("merge_rounds", 0)
             return landing.Rejected(failure + (f" (sent back to Implement {rounds} times, and not sent back again)" if rounds else ""),
-                                    to_do=ran.get("to_do", ""))
+                                    to_do=" ".join(says + (f" `sia {' '.join(command)}`." if command else "") for says, command in
+                                                   projects.about_packages(k, p.name, ran.get("missed"))))
         if k.stop_requested():  # stopped after the checks and before the push: do not push
             return landing.Parked(runs.Paused.stopped())
         try:

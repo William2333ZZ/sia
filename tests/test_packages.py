@@ -48,7 +48,8 @@ for host in sys.argv[1:]:
 sys.exit(closed)
 """
 OPEN, REFUSED, NONE = "HTTP/1.1 200 Connection established", "HTTP/1.1 403 Forbidden", "no network"
-OFFER, REASON = "If they install packages, let them:\n    sia project packages front yes", "If they install packages, let them: `sia project packages front yes`."
+OFFER, REASON = ("If the tests install packages, allow that with:\n    sia project packages front yes",
+                 "If the tests install packages, allow that with: `sia project packages front yes`.")
 
 
 class Case(ProjectCase):
@@ -247,20 +248,51 @@ class TheTests(Case):
         said = self.home.sia("project", "try", "front").stdout
         self.assertEqual((said.rstrip().endswith("\n" + OFFER), said.count(OFFER)), (True, 1), said)
         self.assertIn(", or give another command: ", said)
+        self.assertEqual(self.notes(), [OFFER], "SIA's page shows it, also when it is loaded again")
+
+    def notes(self) -> list[str]:
+        """What SIA's page shows of the try that did not pass."""
         (seen,) = json.loads(self.home.sia("status", "--json").stdout)["tests_to_pass"]
-        self.assertEqual(seen["notes"], [OFFER], "SIA's page shows it, also when it is loaded again")
+        self.assertEqual(list(seen), ["name", "passed", "says", "notes", "at"])
+        return seen["notes"]
+
+    def test_what_is_said_of_an_earlier_try_goes_by_what_is_open_now(self):
+        """The person acts on it, and it says what is left to do before the tests have run once more."""
+        third = "third.example.com"
+        self.home_with(OURS, OTHER, third)
+        self.tried()
+        self.assertEqual(self.notes(), [OFFER])
+        self.packages("yes")
+        self.assertEqual(self.notes(), [], "the word is given")
+        self.packages("no")
+        self.assertEqual(self.notes(), [OFFER], "and taken back")
+        self.packages("yes")
+        self.tried()
+        all_three = [f"The tests asked for {OURS}, {OTHER} and {third}, which are closed for this project. Allow them with:\n"
+                     f"    sia project packages front yes {OURS} {OTHER} {third}"]
+        self.assertEqual(self.notes(), all_three)
+        self.packages("yes", OTHER)
+        self.assertEqual(self.notes(), [f"The tests asked for {OURS} and {third}, which are closed for this project. Allow them with:\n"
+                                        f"    sia project packages front yes {OURS} {third}"])
+        self.packages("yes", OURS, third)
+        self.assertEqual(self.notes(), [])
+        self.packages("no")
+        self.assertEqual(self.notes(), all_three)
+        self.packages("yes", OURS, OTHER, third)
+        self.tried(passes=True)
 
     def test_what_they_asked_for_and_did_not_get_is_named_with_the_command_that_allows_it(self):
         self.home_with(OURS, "pypi.org", OTHER)
         self.packages("yes")
         *_, says, command = self.tried().splitlines()
-        self.assertEqual((says, command), (f"The tests asked for {OURS} and {OTHER}, which SIA refused. To allow them:",
+        self.assertEqual((says, command), (f"The tests asked for {OURS} and {OTHER}, which are closed for this project. Allow them with:",
                                            f"    sia project packages front yes {OURS} {OTHER}"))
         self.packages(*command.split()[4:])
         self.tried(passes=True)
         self.register(check=f"python3 ask.py {OURS} registry.example.org")
-        self.assertEqual(self.tried().splitlines()[-2:], ["The tests asked for registry.example.org, which SIA refused. To allow it:",
-                                                          "    sia project packages front yes registry.example.org"])
+        self.assertEqual(self.tried().splitlines()[-2:], [
+            "The tests asked for registry.example.org, which is closed for this project. Allow it with:",
+            "    sia project packages front yes registry.example.org"])
 
     def test_a_host_that_is_allowed_and_not_reached_comes_with_the_reason(self):
         self.home_with(NEAR, GONE, f"{OURS}:8443")
@@ -270,7 +302,8 @@ class TheTests(Case):
                          f"The tests asked for {OURS} on another port than 443, and only port 443 is open."),
                         (f"The proxy of this computer did not connect to {OTHER}.",)):
             with self.subTest(reasons):
-                self.assertEqual("\n".join(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"]), "\n".join(reasons))
+                self.assertEqual(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"], [*reasons])
+                self.assertEqual(self.notes(), [*reasons])
                 self.assertEqual(self.home.sia("project", "try", "front").stdout.splitlines()[-len(reasons):], [*reasons])
             self.packages("yes", OTHER)
             self.register(check=f"python3 ask.py {OTHER}")
@@ -302,8 +335,8 @@ class TheTests(Case):
     def test_a_run_whose_check_asked_for_another_host_names_it(self):
         a = self.run_of(OURS, word=("yes",))
         self.assertEqual(a["status"], "failed")
-        self.assertTrue(a["reason"].endswith(f"The tests asked for {OURS}, which SIA refused. To allow it: `sia project packages front yes {OURS}`."),
-                        a["reason"])
+        self.assertTrue(a["reason"].endswith(f". The tests asked for {OURS}, which is closed for this project. Allow it with: "
+                                             f"`sia project packages front yes {OURS}`."), a["reason"])
 
     def test_tests_that_have_no_end_say_it_too(self):
         """An installer that waits for a network it does not have can outlast them."""

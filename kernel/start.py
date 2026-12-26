@@ -241,15 +241,16 @@ class Guide:
         try:
             say("", f"  Now SIA tries `{plan.p.check_text}` once, in the sandbox, on its copy. This uses none of your plan.",
                 "  Ctrl-C ends only this try.")
-            passed, says, to_do = doctor.try_tests(k, plan.p)
+            passed, says, missed = doctor.try_tests(k, plan.p)
         except KeyboardInterrupt:
-            passed, says, to_do = None, "You stopped it, so nobody knows yet whether it passes.", ""
+            passed, says, missed = None, "You stopped it, so nobody knows yet whether it passes.", None
         says = ("It passed. " if passed else "") + says
         say(*doctor.shown([doctor.Check(passed or None, says.replace("\n", "\n    "))]))
         if not passed:
             say("  SIA merges nothing into its copy until this passes there. Once you have committed a repair in your folder, this",
                 "  takes it and tries again:", f"  {doctor.sia(self.home, 'start', str(self.folder))}",
-                "  To register another command:", f"  {self.alone}", *([f"  {to_do}".replace("\n", "\n  ")] if to_do else []))
+                "  To register another command:", f"  {self.alone}",
+                *(f"  {x}".replace("\n", "\n  ") for x in projects.packages_notes(k, plan.p.name, missed)))
 
     def init_line(self, home: Path) -> str:
         """The command that only makes this home; "" where none can be made."""

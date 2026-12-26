@@ -16,12 +16,13 @@ import signal
 import subprocess
 import tempfile
 import time
+import unittest
 from pathlib import Path
 from unittest import mock
 
 from kernel import claude_login, doctor, launcher, limits, onboard, project_tree, projects, publish, start
 from kernel.supervisor import Kernel
-from tests import at_terminal
+from tests import at_terminal, test_orchestration
 from tests.linux_pretend import pretend_linux
 from tests.test_line_package import Case as LineCase
 from tests.test_orchestration import SIA
@@ -514,7 +515,8 @@ class YourOwnFolder(Case):
         self.assertEqual(self.snapshot(), before)
         self.assertIn("Undo: `sia project folder front`", self.onboard(*FRONT, "--folder", str(self.mine)))
         self.assertEqual(self.kept(), str(self.mine))
-        self.assertEqual(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"], [], "a try looks on GitHub, not there")
+        self.assertEqual(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"], CLOSED[launcher.SYSTEM == "linux"],
+                         "a try looks on GitHub, not there")
         before = self.snapshot()
         for again in ((), ("--folder", str(self.mine))):
             self.assertIn("Nothing changed", self.onboard(*FRONT, *again))
@@ -647,12 +649,15 @@ class YourOwnFolder(Case):
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
 
 
+# What a try says beside its result when the tests ran and did not pass, and nobody said yet that they may install packages.
+CLOSED = {True: ["If the tests install packages, allow that with:\n    sia project packages front yes"], False: []}
 QUIET = "It printed nothing."
 SILENT = f"{QUIET} If your tests print something when you run them, this command does not run them."
 
 
 class Trying(Case):
     """`sia project try`: the test command once, as a Run runs it, for no Run and with nothing left behind."""
+    linux = launcher.SYSTEM == "linux"
 
     def setUp(self):
         super().setUp()
@@ -660,7 +665,8 @@ class Trying(Case):
         self.seed({"README.md": "front end\n"})
 
     def began(self, *more: str) -> subprocess.Popen:
-        p = subprocess.Popen([*SIA, "--home", str(self.home.path), "project", "try", "front", "--json", *more], stdout=subprocess.PIPE, text=True)
+        p = subprocess.Popen([*test_orchestration.SIA, "--home", str(self.home.path), "project", "try", "front", "--json", *more],
+                             stdout=subprocess.PIPE, text=True)
         self.addCleanup(p.stdout.close)
         self.addCleanup(p.kill)
         return p
@@ -669,7 +675,8 @@ class Trying(Case):
         out = p.communicate(timeout=60)[0]
         self.assertEqual(len(out.splitlines()), 1, out)
         said = json.loads(out)
-        self.assertEqual((list(said), said["notes"]), (["passed", "says", "notes"], []))
+        ran_in_vain = said["says"].startswith(("It did not pass: exit code ", "It was not done after "))
+        self.assertEqual((list(said), said["notes"]), (["passed", "says", "notes"], CLOSED[self.linux and ran_in_vain]))
         self.assertEqual(list((self.home.path / "run").glob("*")), [], "it left something behind")
         return p.returncode, said["passed"], said["says"]
 
@@ -708,7 +715,7 @@ class Trying(Case):
         self.register(check="sh -c 'test -z \"$GH_CONFIG_DIR\"'")
         k = Kernel(self.home.path)
         with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock, return_value=True):
-            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"]), (True, SILENT, ""))
+            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"])[:2], (True, SILENT))
 
     def test_what_nobody_knows_is_not_called_a_failure(self):
         self.register(check="sleep 77")
@@ -769,8 +776,7 @@ class Trying(Case):
         self.assertIn("sia project try front  SIA has not tried the tests of front yet. It merges nothing for it until they pass", self.held_up())
         self.tried(self.began())
         seen, = self.to_pass()
-        offer = "\nIf they install packages, let them: `sia project packages front yes`." if launcher.SYSTEM == "linux" else ""
-        self.assertEqual((seen["passed"], seen["says"]), (False, f"It did not pass: exit code 1. {QUIET}{offer}"))
+        self.assertEqual((seen["passed"], seen["says"], seen["notes"]), (False, f"It did not pass: exit code 1. {QUIET}", CLOSED[self.linux]))
         self.assertRegex(self.held_up(), r"The tests of front did not pass .+, so SIA merges nothing for it\. This tries them again")
         self.onboard(*FRONT[:-1], "test -f README.md")
         self.assertEqual([x["says"] for x in self.to_pass()], [""], "nobody has tried the new command yet")
@@ -811,6 +817,15 @@ class Trying(Case):
         both = [self.began(), self.began()]
         self.assertEqual([p.wait(60) for p in both], [0, 0])
         self.assertEqual([self.tried(p) for p in both], [(0, True, SILENT)] * 2)
+
+
+@unittest.skipIf(launcher.SYSTEM == "linux", "Trying is that there")
+class TryingOnLinux(Trying):
+    linux = True
+
+    def setUp(self):
+        super().setUp()
+        pretend_linux(self)
 
 
 def until(there, seconds: float = 30) -> None:
@@ -1111,9 +1126,9 @@ class LocalQueue(Case):
             (work / "app.txt").unlink()
             self.commit(work, "broken.txt")
             self.onboard(str(work))
-            return True, "2 tests passed", ""
+            return True, "2 tests passed", None
         with mock.patch.object(doctor, "_tried", meanwhile):
-            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"]), (True, "2 tests passed", ""))
+            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"])[:2], (True, "2 tests passed"))
         self.assertEqual([(x["name"], x["passed"]) for x in projects.tests_to_pass(k)], [("front", None)])
 
     def test_a_folder_that_was_taken_off_gets_its_name_back(self):

@@ -261,20 +261,29 @@ NOT_REACHED = {
 }
 
 
-def about_packages(k, name: str, missed: dict[str, str]) -> list[tuple[str, str]]:
-    """What the person hears of packages when the tests of this project failed, each with the command that goes with it, or "".
-    missed: the hosts that the tests asked for and did not reach, with the reasons (egress.Relay.missed). Whether they install
-    anything nobody can tell without the word: a program that finds no network asks for no host."""
-    if launcher.SYSTEM != "linux":
+def about_packages(k, name: str, missed: dict[str, str] | None) -> list[tuple[str, tuple[str, ...]]]:
+    """What the person hears of packages when the tests of this project ran and did not pass, each with the words after `sia` of the
+    command that goes with it, if there is one. It is made anew for each reader, because it goes by what is open now. missed: the
+    hosts that the tests asked for and did not reach, with the reasons (egress.Relay.missed); None when they passed or did not
+    run. Whether they install anything nobody can tell without the word: a program that finds no network asks for no host."""
+    if missed is None or launcher.SYSTEM != "linux":
         return []
-    out = [(NOT_REACHED[why].format(host), "") for host, why in missed.items() if why in NOT_REACHED]
-    closed = [host for host, why in missed.items() if why == egress.UNLISTED]
-    if not packages(k, name):
-        out.append(("If they install packages, let them:", f"sia project packages {name} yes"))
-    elif closed:
-        out.append((f"The tests asked for {' and '.join(closed)}, which SIA refused. To allow {'them' if closed[1:] else 'it'}:",
-                    f"sia project packages {name} yes {' '.join(closed)}"))
+    out = [(NOT_REACHED[why].format(host), ()) for host, why in missed.items() if why in NOT_REACHED]
+    given = packages(k, name)
+    closed = [host for host, why in missed.items() if why == egress.UNLISTED and host not in given]
+    allow = ("project", "packages", name, "yes", *closed)
+    if closed:
+        *most, last = closed
+        out.append((f"The tests asked for {', '.join(most)}{' and ' if most else ''}{last}, which {'are' if most else 'is'} closed for "
+                    f"this project. Allow {'them' if most else 'it'} with:", allow))
+    elif not given:
+        out.append(("If the tests install packages, allow that with:", allow))
     return out
+
+
+def packages_notes(k, name: str, missed: dict[str, str] | None) -> list[str]:
+    """about_packages as SIA's page takes it: a line that begins with four spaces is a command."""
+    return [says + (f"\n    sia {' '.join(command)}" if command else "") for says, command in about_packages(k, name, missed)]
 
 
 def packages_said(k) -> str:
@@ -397,23 +406,26 @@ def _tests_file(k, name: str) -> Path:
     return k.kernel_dir / "state" / "projects" / name / "tests.json"
 
 
-def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "", notes: tuple[str, ...] = ()) -> None:
+def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "", notes: tuple[str, ...] = (),
+                missed: dict[str, str] | None = None) -> None:
     """Keeps what p's test command said of the project as it is, until it passes: in a try or on a Run's change. passed: None when
-    nobody knows, says "" when nobody has tried it yet. notes: what SIA said besides, such as why a repair did not reach it."""
+    nobody knows, says "" when nobody has tried it yet. notes: what SIA said besides, such as why a repair did not reach it.
+    missed: as in about_packages."""
     file = _tests_file(k, p.name)
     if not passed:
         file.parent.mkdir(parents=True, exist_ok=True)
         filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "notes": list(notes),
-                                                "at": time.time()}, ensure_ascii=False))
+                                                "missed": missed, "at": time.time()}, ensure_ascii=False))
     elif tests_said(k, p):
         file.unlink(missing_ok=True)
 
 
 def tests_to_pass(k) -> list[dict]:
     """The connected projects whose tests SIA has not seen pass, so that it can merge nothing for them: {"name", "passed", "says",
-    "notes", "at"}, as tests_found kept it. A project from before this was kept is not among them, nor one whose test command is
-    another now."""
-    return [{"name": p.name, **{key: said[key] for key in ("passed", "says", "notes", "at")}}
+    "notes", "at"}, as tests_found kept it, with what there is to say of packages now among the notes. A project from before this
+    was kept is not among them, nor one whose test command is another now."""
+    return [{"name": p.name, **{key: said[key] for key in ("passed", "says")},
+             "notes": [*said["notes"], *packages_notes(k, p.name, said.get("missed"))], "at": said["at"]}
             for p in registered(k).values() if (said := tests_said(k, p))]
 
 
