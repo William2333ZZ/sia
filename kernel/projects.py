@@ -208,8 +208,9 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
             return {}, (f"Project {name}'s public must name the repository in which everyone may read what SIA writes, as "
                         f"\"public\": \"{p['repo']}\"; leave it out when nobody else may")
         if "packages" in p and p["packages"] != list(_hosts(p)):
-            return {}, (f"Project {name}'s packages must be a list of host names in lower case, such as [\"registry.example.com\"]; "
-                        "leave it out when its tests install none")
+            return {}, (f"Project {name}'s packages must be a list of host names in lower case, such as [\"registry.example.com\"]; " +
+                        (f"`sia project packages {name} no` takes it out, and then `sia project packages {name} yes` writes it anew"
+                         if launcher.SYSTEM == "linux" else "leave it out, because on macOS it changes nothing"))
         if p.get("line") is not None and not (isinstance(p["line"], str) and line_packages.NAME_RE.fullmatch(p["line"])):
             return {}, f"Project {name}'s line must be a Line's name (lowercase letters, digits and hyphens)"
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)

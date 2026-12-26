@@ -171,6 +171,15 @@ class TheWord(Case):
             self.assertIsNone(self.named())
             self.config(lambda raw: raw["projects"].pop("other", None))
 
+    def test_an_entry_written_wrong_by_hand_comes_with_what_repairs_it(self):
+        self.home_with()
+        self.config(lambda raw: raw["projects"]["front"].update(packages="registry.example.com"))
+        commands = re.findall("`sia project packages front (.+?)`", self.packages("yes", expect=2))
+        self.assertEqual(commands, ["no", "yes"])
+        for command in commands:
+            self.packages(command)
+        self.assertEqual(self.named(), [*projects.USUAL_PACKAGES])
+
     def test_it_stays_with_the_repository_it_was_said_of(self):
         self.home_with()
         self.packages("yes")
