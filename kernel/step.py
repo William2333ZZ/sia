@@ -79,8 +79,9 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
         station = {"station": nxt["station"]} if "station" in nxt else {}
         ending, result, seconds, inst_dir = calls.call_agent(k, a, team, nxt["role"], nxt["prompt"], budget, cfg,
                                                              time_left, resume, station)
-        program = record_call(k, a, nxt, budget, ending, result, seconds, inst_dir)
-        end = ending_after_call(k, a, cfg, station_of(a, nxt), program, ending, result, money_left)
+        again = once_more(a, ending, result)
+        program = record_call(k, a, nxt, budget, ending, result, seconds, inst_dir, again)
+        end = ending_after_call(k, a, cfg, station_of(a, nxt), program, ending, result, money_left, again)
         if end is not None:
             break
     a["active_seconds"] = active()
@@ -163,7 +164,18 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
     return login_holds(k, station_of(a, nxt), a.get("programs", {}).get(role, ""), team) or budget
 
 
-def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, seconds: float, inst_dir) -> str:
+def once_more(a: dict, ending: str, result) -> bool:
+    """Whether this step is done again: its program broke off, which says little about the work. When it does so twice at the same
+    step, the Run ends. A hand-back begins the history anew, and its steps are others."""
+    c = runs.ctx(a)
+    here = workflow_host.key(a, "again", len(c["history"]))
+    if ending != "error" or result.stop is not None or c.get("again") == here:
+        return False
+    c["again"] = here
+    return True
+
+
+def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, seconds: float, inst_dir, again: bool = False) -> str:
     """Charge the call to the Run, add it to the history the orchestrator reads, record it; returns its program."""
     role, prompt = nxt["role"], nxt["prompt"]
     resume = nxt.get("_resume")
@@ -194,9 +206,11 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
         # one turn (#15, measured; ADR-0012). The Kernel books it as it is, counts the excess toward the limit, and records it apart.
         k.record.event("call_over_budget", a["id"], role=role, max_budget_usd=str(budget),
                        cost_usd=str(cost))
-    if result.stop is None and ending not in ("stopped", "time_limit"):
-        # A call that a stop or the time limit cut off (result.stop: its plan, login, cap or model service) is only
-        # booked, not passed to the Workflow; on resume this step is redone.
+    if again or result.stop is not None or ending in ("stopped", "time_limit"):
+        # A call that broke off, or that a stop or the time limit cut off (result.stop: its plan, login, cap or model service), is
+        # only booked, not passed to the Workflow, which then asks for this step once more. What it wrote goes with it.
+        workflow_host.drop_replies(a, role)
+    else:
         entry = {"step": nxt.get("step", ""), "role": role, "ok": ending == "ok",
                  "output": result.output, "skill": workflow_host.skill_of(prompt) or nxt.get("_skill", ""), **station}
         entry.update(workflow_host.after_call(k, a, role, ending, result.session_id, inst_dir, prompt, result.output))
@@ -209,7 +223,7 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
 
 
 def ending_after_call(k, a: dict, cfg: limits.KernelConfig, station: str, program: str, ending: str, result,
-                      money_left) -> Ending | None:
+                      money_left, again: bool = False) -> Ending | None:
     """How the segment ends after this call, or None to go on to the next step."""
     if ending == "stopped":
         return runs.Paused.stopped()
@@ -225,9 +239,9 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, station: str, progra
                                     f"({duration(cfg.call_timeout_seconds)}) without ending, so it counts as failed. This Run's "
                                     "process log shows what it was doing; if the work was too much for one call, split the Order "
                                     "into smaller ones.")
-    if ending == "error":
+    if ending == "error" and not again:
         said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
-        return runs.Finished.failed(f"{who} reported an error at the {station} station, so this Run ends as failed. {said}")
+        return runs.Finished.failed(f"{who} reported an error twice at the {station} station, so this Run ends as failed. {said}")
     return None
 
 

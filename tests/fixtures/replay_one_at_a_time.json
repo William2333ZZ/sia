@@ -71,6 +71,8 @@
   ["a-0002", "programs_assigned", {"slot": 0, "programs": {"implementer": "fake-codex", "reviewer": "fake-codex"}}],
   ["a-0002", "call_started", {}],
   ["a-0002", "call_finished", {}],
+  ["a-0002", "call_started", {}],
+  ["a-0002", "call_finished", {}],
   ["a-0002", "attempt_ended", {"status": "failed", "phase": "work"}],
   ["a-0003", "attempt_started", {"item": 3}],
   ["a-0003", "worker_started", {"action": "start"}],
@@ -136,6 +138,7 @@
  ],
  "state_keys": [
   "active_seconds",
+  "again",
   "agent_pgid",
   "answers",
   "base_version",

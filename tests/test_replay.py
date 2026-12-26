@@ -8,7 +8,8 @@ program blocked mid-way.
 Compared with tests/fixtures/replay_*.json, all recorded on master b3aa653 (before 1b). Only a Kernel change meant to
 change default behavior may re-record them (the English slices of ADR-0038 changed only the recorded lock reasons;
 cleaning an ended Run's state folders added only the Run key state_programs; the one serve loop of ADR-0016 added to
-Two a worker process for each Run and the announced dispatch gate):
+Two a worker process for each Run and the announced dispatch gate; a step whose program broke off is done once more, which
+added a second call to the Run that fails in One and Two, and the Run key again):
 
     SIA_RECORD_REPLAY=1 python3 -m unittest tests.test_replay
 """

@@ -230,6 +230,12 @@ def _take(zone: Path, name: str) -> str | None:
     return None if data is None else data.decode("utf-8", "replace")
 
 
+def drop_replies(a: dict, role: str) -> None:
+    """Deletes the question and the result of a call that did not come to its end: nobody stands behind them."""
+    for name in (RESULT_FILE, QUESTION_FILE):
+        _take(_zone(a, role), name)
+
+
 def _object(text: str | None) -> dict | None:
     """The JSON object this whole text is, in a code fence or not; None for any other text. Half of a character, which
     JSON can hold and no file can, becomes a "?"."""

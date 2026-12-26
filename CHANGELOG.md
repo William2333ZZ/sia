@@ -19,6 +19,8 @@ On `master` since 0.2.0:
   left to do or when a Run waited. If you count on that end, in a script for example, use `sia serve --until-idle`.
   If you go back with `sia switch-kernel --back` while a Run works in such a home, SIA ends with that Run: type `sia serve`
   again.
+- When a program breaks off in the middle of a step, because its model service turned one request down for example, SIA does that
+  step once more. Before, the Run failed at once and lost all that it had done.
 - `sia service install`, picking and the keeper work with one seat too.
 - A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
   who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.
