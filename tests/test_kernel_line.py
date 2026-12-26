@@ -420,12 +420,11 @@ class FileShape(Case):
         write(self.base, {guide: "\n".join(lines)})
         write(self.cand, {guide: "\n".join([*lines[:900], "A new line.", *lines[900:]])})
         self.assertEqual(self.gate(), [])
-        around = kernel_line.CONTEXT
         self.assertEqual(kernel_line.review_lines(self.base, self.cand)[2:],
-                         [" " + x for x in lines[900 - around:900]] + ["+A new line."] + [" " + x for x in lines[900:900 + around]])
+                         [f" Line {i}." for i in range(890, 900)] + ["+A new line."] + [f" Line {i}." for i in range(900, 910)])
 
     def test_what_the_approver_sees_holds_the_whole_change(self):
-        """The rows shown for a changed file, put onto the old file, give the new one. So nothing that changed is missing."""
+        """The rows shown for a changed file, with what they skip, give the old file and the new one."""
         dice = random.Random(7)
         was = [f"x{i % 40} = {i % 7}" for i in range(400)]
         for _ in range(30):
@@ -436,17 +435,45 @@ class FileShape(Case):
             write(self.base, {"kernel/query.py": "\n".join(was)})
             write(self.cand, {"kernel/query.py": "\n".join(now)})
             for mode in ({}, {"scope_all": True}):
-                seen, at = [], 0
+                sides, at = {"-": [], "+": []}, 0
                 for row in kernel_line.review_lines(self.base, self.cand, **mode)[1:]:
                     if row.startswith("==="):
                         break
                     if hunk := re.match(r"@@ -(\d+)(,0)?", row):
                         start = int(hunk[1]) - (not hunk[2])
-                        seen, at = seen + was[at:start], start
+                        sides, at = {sign: side + was[at:start] for sign, side in sides.items()}, start
                     else:
-                        seen += [row[1:]] if row[0] in " +" else []
+                        for sign, side in sides.items():
+                            side += [row[1:]] if row[0] in " " + sign else []
                         at += row[0] in " -"
-                self.assertEqual(seen + was[at:], now)
+                self.assertEqual([side + was[at:] for side in sides.values()], [was, now])
+
+    def test_lines_that_a_quote_far_above_them_turned_into_text_are_named(self):
+        code = "def gate(x):\n" + "".join(f"    if x == {i}:\n        return {i}\n" for i in range(30))
+        off = code.replace("    if x == 3:", "    '''\n    if x == 3:").replace("    if x == 27:", "    '''\n    if x == 27:")
+        for was, now, says in ((code, off, "were code and are inside a string now: 9 to 56"),
+                               (off, code, "were inside a string and are code now: 8 to 55")):
+            write(self.base, {"kernel/query.py": was})
+            write(self.cand, {"kernel/query.py": now})
+            for mode in ({}, {"scope_all": True}, {"in_core": ("kernel/query.py",)}):
+                with self.subTest(says=says, mode=mode):
+                    rows = kernel_line.review_lines(self.base, self.cand, **mode)
+                    self.assertIn(f"**lines that did not change, {says}**", rows)
+                    self.assertIn("changed definitions: gate", rows)
+                    self.assertTrue([r for r in rows if r.startswith("@@") and r.endswith("@@ starts in gate")], rows)
+
+    def test_a_change_that_leaves_all_other_lines_what_they_were_names_none(self):
+        write(self.base, {"kernel/query.py": 'def one():\n    """One."""\n\n    return 1\n'})
+        write(self.cand, {"kernel/query.py": 'def one():\n    """One.\n\n    And more.\n    """\n\n    return 1\n'})
+        self.assertNotIn("did not change", "\n".join(kernel_line.review_lines(self.base, self.cand)))
+
+    def test_a_core_file_gets_three_lines_around_a_change_and_the_definition_in_full(self):
+        was = "def one():\n" + "".join(f"    x{i} = {i}\n" for i in range(30))
+        write(self.base, {"kernel/query.py": was})
+        write(self.cand, {"kernel/query.py": was.replace("x15 = 15", "x15 = 0")})
+        rows = kernel_line.review_lines(self.base, self.cand, ("kernel/query.py",))
+        self.assertEqual(rows[2:10], [f"     x{i} = {i}" for i in (12, 13, 14)] + ["-    x15 = 15", "+    x15 = 0"] + [f"     x{i} = {i}" for i in (16, 17, 18)])
+        self.assertIn("--- one in kernel/query.py: after (lines 1 to 31) ---", rows)
 
     def test_a_line_that_would_not_show_in_full_is_refused(self):
         # < and & expand before a person sees them: a run of < at the start of a line pushes the code after it beyond

@@ -171,11 +171,12 @@ def write(base: Path, candidate: Path, *, run: str, evidence: dict | None = None
         shown = [kernel_line.clean(line) for _, line, _ in diff]
         too_many = kernel_line.read_rows(diff) > cap
         too_long = len(kernel_line.wide_lines(diff))
-        out += ["", "**The whole diff** (the Kernel worked it out from the two trees itself; a changed file gets every line that changed, "
-                    f"with the {kernel_line.CONTEXT} lines before and after it, and a new file its full text"
-                    + ("; a core file also gets each changed definition in full, before and after" if in_core else "")
-                    + f"; at most {cap} lines, {kernel_line.MAX_REVIEW_LINE_CHARS} columns a line (a Chinese character takes two); more and the gate refuses outright. "
-                    "Either all of it is here or not one line: never only a part)"]
+        out += ["", "**The whole diff** (the Kernel worked it out from the two trees itself. A changed file gets every line that changed, "
+                    f"with the {kernel_line.CONTEXT} lines before and after it, then a list of what changed in it; a new file gets its full text. "
+                    + (f"A core file gets {kernel_line.CORE_CONTEXT} lines before and after, then each changed definition in full, "
+                       "before and after; when it is no Python file, its full text after the change. " if in_core else "")
+                    + f"At most {cap} lines, {kernel_line.MAX_REVIEW_LINE_CHARS} columns a line (a Chinese character takes two); "
+                    "more and the gate refuses outright. Either all of it is here or not one line: never only a part)"]
         if too_many or too_long:
             # What the approver sees may only be refused whole, never shortened in any way: if it cannot show in full, not one line is listed.
             out += [f"- Not listed: {kernel_line.read_rows(diff)} lines in all" + (f", {too_long} of them too long to show in full" if too_long else "")

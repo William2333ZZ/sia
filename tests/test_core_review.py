@@ -358,6 +358,7 @@ class Summary(Real):
         text = kernel_summary.write(self.base, cand, run="a-0001", evidence={"gate": True, "guard": True}, core=review)
         self.assertIn("# Core tier: other core", text)
         self.assertLess(text.index("Core tier"), text.index("The whole diff"))
+        self.assertIn("A core file gets 3 lines before and after, then each changed definition in full", text)
         self.assertIn(core_review.CHECKLIST[ORDINARY]["prevents"], text)
         self.assertIn("The 9 items that pass on the old Kernel", text)
         self.assertIn("trap", text)

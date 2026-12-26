@@ -270,6 +270,7 @@ EXECUTABLE = "+x"  # follows the hash of a file in files() that has the executab
 MAX_REVIEW_LINES = 600  # the diff for the approver (review_rows) has at most this many lines; more is refused, not cut
 MAX_CORE_REVIEW_LINES = 900  # in the core tier and with scope all
 CONTEXT = 10  # unchanged lines shown on each side of a change
+CORE_CONTEXT = 3  # in a core file of the core tier: its changed definitions follow in full
 MAX_REVIEW_LINE_CHARS = 160  # each of its lines has at most this many columns (as shown to a person); more is refused
 # A row as a person reads it: the column cap plus the widest prefix (a diff sign, or a line number "123456| "). A row
 # wider than this (an existing line of prose, which the column cap does not cover) counts once per SHOWN_ROW columns
@@ -1596,9 +1597,9 @@ def review_lines(base: Path, candidate: Path, in_core: tuple[str, ...] = (), sco
     lines on each side of a change, and a new file its full text. So every line that changed is there, and a file's length
     does not count against the change.
     The Kernel works it out from the two trees itself and does not take the instance's word. A file that cannot be read as text gets one line.
-    scope_all: a changed .py file also gets the Kernel's own list of which definitions, statements and imports changed (_listed).
-    in_core: the core files touched in the core tier (touched_core). They get that list too, and each changed definition in
-    full before and after (_core_rows)."""
+    A changed .py file also gets the Kernel's own list of what changed in it (_listed).
+    in_core: the core files touched in the core tier (touched_core). They also get each changed definition in full before
+    and after, with CORE_CONTEXT lines around each change in the diff (_core_rows)."""
     return [line for _, line, _ in review_rows(base, candidate, in_core, scope_all)]
 
 
@@ -1762,8 +1763,46 @@ def _label(u) -> str:
     return u[0] or f"(a statement with no name, line {u[1]})"
 
 
+def _in_a_string(text: str) -> set[int]:
+    """The lines of a .py file (numbered from 1) that begin inside a string: what stands there is text, not code."""
+    lines: set[int] = set()
+    opened: list[int] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            kind = tokenize.tok_name[tok.type]
+            if kind.endswith("STRING_START"):
+                opened.append(tok.start[0])
+            elif kind == "STRING" or kind.endswith("STRING_END"):
+                lines.update(range((tok.start[0] if kind == "STRING" else opened.pop()) + 1, tok.end[0] + 1))
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return set()
+    return lines
+
+
+def _turned(was: str, now: str) -> list[str]:
+    """A quote put in or taken out makes text of the code below it, or code of the text, down to the next quote. Those
+    lines do not change, so the diff leaves them out. They are named here."""
+    import difflib
+    old, new, old_text, new_text = was.split("\n"), now.split("\n"), _in_a_string(was), _in_a_string(now)
+    blocks = difflib.SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
+    same = [(b.a + k + 1, b.b + k + 1) for b in blocks for k in range(b.size) if new[b.b + k].strip()]
+    out = []
+    for words, lines in (("were code and are inside a string now", [n for o, n in same if n in new_text and o not in old_text]),
+                         ("were inside a string and are code now", [n for o, n in same if o in old_text and n not in new_text])):
+        runs: list[list[int]] = []
+        for n in lines:
+            if runs and not "".join(new[runs[-1][1]:n - 1]).strip():
+                runs[-1][1] = n
+            else:
+                runs.append([n, n])
+        if runs:
+            out.append(f"**lines that did not change, {words}: " + ", ".join(f"{a} to {b}" if b > a else f"{a}" for a, b in runs) + "**")
+    return out
+
+
 def _listed(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
-    """Which definitions, top-level statements and imports of a changed .py file changed, and what the shape check sees there."""
+    """What the diff of a changed .py file does not say: which definitions, top-level statements and imports changed,
+    which unchanged lines mean something else now, and what the shape check sees."""
     name = show(rel)
     if not rel.endswith(".py"):
         return []
@@ -1780,9 +1819,10 @@ def _listed(rel: str, was: str, now: str) -> list[tuple[int, str, str]]:
             *([(0, "**one name is defined twice, and the later one hides the earlier (the same as changing it): "
                    + ", ".join(shadow) + "**", "")] if shadow else []),
             (0, "added definitions, top-level statements, imports: " + (", ".join(_label(u) for u in added) or "none"), ""),
-            (0, "removed: " + (", ".join(_label(u) for u in gone) or "none"), "")]
+            (0, "removed: " + (", ".join(_label(u) for u in gone) or "none"), ""),
+            *[(0, row, "") for row in _turned(was, now)]]
     notes = shape_notes(rel, was, now)
-    rows.append((0, "what the shape check sees (the core tier does not refuse for it; please judge): " + ("none" if not notes else ""), ""))
+    rows.append((0, "what the shape check sees, for you to judge: " + ("none" if not notes else ""), ""))
     rows += [(0, "- " + n.split(SHAPE_REFUSED)[0], "") for n in notes]
     return rows
 
@@ -1815,20 +1855,21 @@ def review_rows(base: Path, candidate: Path, in_core: tuple[str, ...] = (), scop
         else:
             if "\n".join(was).rstrip("\n") == "\n".join(now).rstrip("\n"):
                 out.append((0, "(the text is the same; only the newline at the end of the file changed)", ""))
-            diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=CONTEXT)][2:]
+            diff = [line for line in difflib.unified_diff(was, now, lineterm="", n=CORE_CONTEXT if rel in in_core else CONTEXT)][2:]
+            parts = (units("\n".join(now)) or []) if rel.endswith(".py") else []
             prose = not rel.endswith(".py")  # text that is not source: the line cap only covers lines written this time, not lines already wide
             was_n = now_n = 0  # line numbers in the file as it was and as changed, read off each hunk header
             for line in diff:
                 hunk = _HUNK.match(line)
                 if hunk:
                     was_n, now_n = int(hunk[1]), int(hunk[2])
-                    out.append((0, line, ""))
+                    out.append((0, line + "".join(f" starts in {name}" for name, first, last, _ in parts if name and first < now_n <= last), ""))
                     continue
                 removed = line[:1] == "-"
                 out.append((10 ** 6 if prose and line[:1] in (" ", "-") else 1, line,
                             _at(rel, was_n if removed else now_n, removed)))
                 was_n, now_n = was_n + (line[:1] != "+"), now_n + (not removed)
-            if rel in old and rel in new and (scope_all or rel in in_core):
+            if rel in old and rel in new:
                 out += (_core_rows if rel in in_core else _listed)(rel, "\n".join(was), "\n".join(now))
     return [kept for prefix, line, where in out
             for kept in ([(prefix, line, where)] if where else [(0, row, "") for row in _fit(line)])]
