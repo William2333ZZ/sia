@@ -39,7 +39,7 @@ import stat
 import sys
 from pathlib import Path
 
-from kernel import calls, decision, desks, github_channel, launcher, line_packages, ownership, runs, sandbox_run
+from kernel import calls, decision, desks, filelock, github_channel, launcher, line_packages, ownership, runs, sandbox_run
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, Follower, brief, follow
 
@@ -163,8 +163,8 @@ def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
     if kind == "timeout":
         return None, f"The Workflow gave no next step within {ORCHESTRATOR_TIMEOUT_SECONDS} seconds."
     try:
-        step = json.loads(stdout.strip().splitlines()[-1])
-    except (IndexError, json.JSONDecodeError):
+        step = json.loads(filelock.json_lines(stdout.strip())[-1])
+    except json.JSONDecodeError:
         return None, f"The Workflow gave no next step that could be read (exit code {code})."
     if why := line_packages.line_not_echoed(a, step):
         return None, why

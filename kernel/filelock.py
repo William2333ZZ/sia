@@ -10,6 +10,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import stat
 from contextlib import contextmanager
 from pathlib import Path
@@ -75,6 +76,12 @@ def rewriting(path: Path, load, indent: int | None = None):
         data = load()
         yield data
         replace_text(path, json.dumps(data, ensure_ascii=False, indent=indent))
+
+
+def json_lines(text: str) -> list[str]:
+    """The lines of a text that has one JSON record on each. JSON may hold U+2028, U+2029 and U+0085 as they are, so a
+    record goes on after them. str.splitlines() cuts it there."""
+    return re.split(r"\r\n?|\n", text)
 
 
 NOTE_MAX_BYTES = 1_000_000

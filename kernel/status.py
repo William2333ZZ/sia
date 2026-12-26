@@ -257,8 +257,8 @@ def _line(home: _Home) -> Iterator[Row]:
 
 
 def _approved(home: _Home, queue: str) -> Iterator[tuple[str, int]]:
-    """The Orders in this queue that have the person's yes and still have to be done. The record of one that is done keeps
-    the yes: only a later one has it done again."""
+    """The Orders in this queue that have the person's yes and still have to be done. One that is done can still have its
+    yes, until SIA has closed it: only a later yes has it done again."""
     done = {desks.where(a): a["id"] for a in home.attempts if desks.where(a) and runs.is_succeeded(a)}
     for at, rec in home.orders.items():
         if at[0] == queue and rec.get("approved") and rec.get("lock") and at not in home.on:

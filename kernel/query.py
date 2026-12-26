@@ -21,8 +21,8 @@ import re as _re
 from dataclasses import dataclass as _dataclass
 from pathlib import Path as _Path
 
-from kernel import (agents as _agents, decision as _decision, inbox as _inbox, limits as _limits, plan_usage as _plan,
-                    runs as _runs, supply as _supply, versions as _versions)
+from kernel import (agents as _agents, decision as _decision, filelock as _filelock, inbox as _inbox, limits as _limits,
+                    plan_usage as _plan, runs as _runs, supply as _supply, versions as _versions)
 from kernel.records import STATUS_PLAIN as _STATUS, brief as _brief, phase_plain as _phase
 
 # The heading that a change note begins with, in either language.
@@ -150,7 +150,7 @@ def progress(home) -> Progress:
     started, ended, calling = {}, {}, {}
     events = kernel_dir / "records" / "events.jsonl"
     if events.is_file():
-        for line in events.read_text(errors="replace").splitlines():
+        for line in _filelock.json_lines(events.read_text(errors="replace")):
             try:
                 e = _json.loads(line)
             except ValueError:

@@ -385,6 +385,19 @@ class OddOutput(unittest.TestCase):
                     self.assertEqual((out.ok, out.output, out.session_id), (True, "done", "s"))
             self.assertEqual(agents.claude_tool_calls_under(f"{odd}\n", Path("/w")), 0)
 
+    def test_a_reply_goes_on_after_a_sign_that_is_no_line_break_in_json(self):
+        said = "One line.\u2028Another.\u2029A third.\x85The end."
+        part = {"type": "text", "sessionID": "s", "part": {"text": said}}
+        for read, lines in (
+                (agents.parse_claude_json, ({"type": "result", "result": said, "session_id": "s", "total_cost_usd": 0},)),
+                (agents.parse_codex_json, ({"type": "thread.started", "thread_id": "s"}, {"type": "item.completed", "item": {"type": "agent_message", "text": said}},
+                                           {"type": "turn.completed"})),
+                (agents.parse_opencode_json, (part, {"type": "step_finish", "sessionID": "s", "part": {"reason": "stop"}})),
+                (agents.parse_mcode_json, ({"type": "exec.result", "status": "succeeded", "sessionId": "s", "output": said},))):
+            with self.subTest(read=read.__name__):
+                out = read("\r\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n", 0)
+                self.assertEqual((out.ok, out.output, out.session_id), (True, said, "s"))
+
 
 class CodexWords(unittest.TestCase):
     """Codex counts its tries to reach its service. Only a call that ended on the last of them is the service's fault."""

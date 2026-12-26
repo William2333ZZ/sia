@@ -22,6 +22,7 @@ from datetime import datetime
 from unittest import mock
 
 from kernel import desks, doctor, gates, github_channel, keeper, order_moves, order_ops, order_queue, picking, runs, status
+from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests.test_gates import FAILS
 from tests.test_orchestration import LIMITS, SIA
@@ -374,6 +375,74 @@ class Waits(MadeUp):
                 self.assertEqual(order_queue.take_next(sia)["number"], n)
                 self.assertNotIn(order_ops.FAILED_LABEL, sia.gh.get_issue(n)["labels"])
                 sia.gh.close(n, "")
+
+    def test_a_label_that_cannot_be_taken_off_holds_up_no_order(self):
+        sia = desks.sia(self.k)
+        n = sia.gh.create_issue("Drop the old check", "", [order_ops.FAILED_LABEL])
+        with mock.patch.object(github_channel.FakeGitHub, "remove_label", side_effect=ConfigError("no right to change labels")):
+            self.assertTrue(order_ops.approve(self.k, [n])[0])
+            self.assertEqual(order_queue.take_next(sia)["number"], n)
+
+    def test_a_yes_that_comes_while_hold_finds_the_run_over_stands(self):
+        n = desks.sia(self.k).gh.create_issue("Drop the old check", "")
+        self.approve(n)
+        self.run_on(n, status="running")
+
+        def over_and_approved_again(desk, n, a):
+            self.k.runs.end_segment(a, runs.Finished.failed("The checks failed."))
+            order_queue.settle_item(self.k, self.k.runs.get(a["id"]), "")
+            order_ops.approve(self.k, [n])
+            return a
+        with mock.patch.object(order_moves, "_halt", over_and_approved_again):
+            order_moves.command(self.k, "hold", n)
+        self.assertEqual(order_queue.take_next(desks.sia(self.k))["number"], n)
+
+    def test_a_yes_is_for_the_run_at_work_or_for_the_next_one(self):
+        """Its worker says that a Run failed a little after it is over, and the person can say yes again in between."""
+        sia = desks.sia(self.k)
+        for again in ("while it works", "once it is over", "once it is over and after a hold"):
+            with self.subTest(again):
+                n = sia.gh.create_issue("Drop the old check", "")
+                order_ops.approve(self.k, [n])
+                a = self.run_on(n, status="running")
+                self.k.works_on(a)
+                if again == "while it works":
+                    order_ops.approve(self.k, [n])
+                self.k.runs.end_segment(a, runs.Finished.failed("The checks failed."))
+                if again.endswith("hold"):
+                    order_moves.command(self.k, "hold", n)
+                if again != "while it works":
+                    order_ops.approve(self.k, [n])
+                order_queue.settle_item(self.k, a, "")
+                self.assertEqual((order_queue.take_next(sia) or {}).get("number"), None if again == "while it works" else n)
+                sia.gh.close(n, "")
+
+    def test_an_order_that_was_done_is_done_again_only_after_another_yes(self):
+        sia = desks.sia(self.k)
+        for looks_first in (True, False):
+            with self.subTest(looks_first=looks_first):
+                n = sia.gh.create_issue("Drop the old check", "")
+                order_ops.approve(self.k, [n])
+                a = self.run_on(n, status="running")
+                self.k.works_on(a)
+                self.k.runs.end_segment(a, runs.Finished.succeeded("Done."))
+                order_queue.settle_item(self.k, a, "")
+                sia.gh.reopen(n)
+                if looks_first:
+                    self.assertIsNone(order_queue.take_next(sia))
+                order_ops.approve(self.k, [n])
+                self.assertEqual((order_queue.take_next(sia) or {}).get("number"), n)
+                sia.gh.close(n, "")
+
+    def test_a_lost_record_ties_no_order_to_the_run_that_gets_its_name(self):
+        sia = desks.sia(self.k)
+        lost, other = (sia.gh.create_issue(title, "") for title in ("Drop the old check", "Sort the names"))
+        order_ops.approve(self.k, [lost])
+        a = self.run_on(lost, status="running")
+        self.k.works_on(a)
+        (self.k.state_dir / f"{a['id']}.json").unlink()
+        self.assertEqual(self.run_on(other, status="succeeded")["id"], a["id"])
+        self.assertEqual(order_queue.take_next(sia)["number"], lost)
 
     def test_an_order_waits_that_failed_by_itself_while_the_person_held_it(self):
         n = desks.sia(self.k).gh.create_issue("Drop the old check", "")

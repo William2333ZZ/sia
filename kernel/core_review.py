@@ -80,6 +80,7 @@ CHECKLIST = {
                  "still looked at?",
                  "Has how settle_item finishes changed? Is approval still withdrawn from an Order that did not "
                  "succeed?",
+                 "Is an approved Order whose Run is over (`run` in its record) still only settled, and never taken again?",
                  "Is an approval still withdrawn only on what get_issue says about that issue (_over), never because a "
                  "listing left it out or GitHub did not answer (ADR-0036)?"),
         "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored",

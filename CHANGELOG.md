@@ -49,6 +49,13 @@ On `master` since 0.2.0:
   itself when it looks for its next work. Cursor had this on macOS from 16 to 25 December. Its agents got by with commands,
   so most Runs ended well, and nobody saw it until finished work was lost.
 - A Run no longer fails because its program printed a number of thousands of digits, or open brackets without an end.
+- An Order whose text has a line separator in it, as text pasted from a web page may have, can be done. Before, each Run on it
+  failed at its first step, and so did a call whose reply had one.
+- SIA starts again after it was killed while it made a new Run's folder. Before, it stopped at that folder at every start.
+- When SIA is killed right after a Run is over, the next start closes that Run's Order or marks it failed. Before, SIA did the
+  Order once more, also one that was done.
+- A yes to a failed Order counts from the moment its Run is over, and also when GitHub does not let SIA change the label.
+- When the record of a Run is lost, no new Run takes the place of another one. Before, that could stop SIA from starting a Run.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
   version, moves a home to the SIA that is installed.

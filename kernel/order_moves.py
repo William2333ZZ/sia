@@ -127,9 +127,10 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
         return runs.EXIT_OK, f"SIA does not work on {shown} until you say so: `sia approve {arg}`.{left}"
     run = f"Run {a['number']}"
     if not runs.is_pending(a):
-        if not runs.is_succeeded(a):
-            desk.items.fail(n)  # while it is held: its worker, which says so too, cannot tell this from a drop afterwards
-        desk.items.let_go(n)
+        if runs.is_succeeded(a):
+            desk.items.let_go(n)
+        else:  # its worker says so too, but afterwards it could not tell this from a drop
+            desk.items.fail_held(n)
         return (runs.EXIT_REFUSED if runs.is_succeeded(a) else runs.EXIT_OK), \
             (f"{run} ended before it could be stopped, and {shown} is done. {_ending(a)}" if runs.is_succeeded(a) else
              f"{run} ended before it could be stopped, without doing {shown}: {_ending(a)} SIA takes it again only when you "

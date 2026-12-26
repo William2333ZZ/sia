@@ -669,6 +669,42 @@ class Hazards(Case):
                     self.serve()
                     self.assertEqual(self.home.calls(), [], "no agent worked on it")
 
+    def test_sia_is_killed_while_it_prepares_a_run(self):
+        self.home.setup({1: writes(1)}, parallel=2)
+        self.approve(1)
+        k = self.kernel()
+        with mock.patch.object(type(k.runs), "save", side_effect=SystemExit("killed")), self.assertRaises(SystemExit):
+            self.begun(k, 1)
+        self.serve()
+        self.assertEqual([(a["id"], a["status"]) for a in self.home.attempts()], [("a-0001", "succeeded")])
+        self.assertEqual(len(list((self.home.path / "work").glob("a-0001-before-*/impl"))), 1, "nothing is deleted")
+
+    def test_no_run_takes_the_number_of_another_when_a_record_is_lost(self):
+        self.home.setup({}, parallel=2)
+        k = self.kernel()
+        for request in ("Add a flag", "Sort the names"):
+            k.runs.save(k.runs.create(request))
+        (k.state_dir / "a-0001.json").unlink()
+        self.assertEqual(k.runs.create("Read the config once")["id"], "a-0003")
+
+    def test_a_worker_is_killed_once_its_run_is_over(self):
+        """What is left, to close the Order or to mark it failed, the next dispatcher does. It does not do the Order again."""
+        for work, ended in ((writes(1), ("closed", "completed")), (FAILS, ("open", None))):
+            with self.subTest(ended=ended):
+                self.setUp()
+                self.home.setup({1: work}, parallel=2)
+                self.approve(1)
+                k = self.kernel()
+                landing.drive(k, self.begun(k, 1), *k.config.startable(k))
+                self.assertTrue(self.record(1)["approved"])
+                self.serve()
+                self.assertEqual([a["id"] for a in self.home.attempts()], ["a-0001"])
+                self.assertEqual(self.ended(1), ended)
+        self.assertTrue(self.record(1)["failed"])
+        self.approve(1)
+        self.serve()
+        self.assertEqual([a["id"] for a in self.home.attempts()], ["a-0001", "a-0002"], "a new yes is for a new Run")
+
     def test_the_run_ends_by_itself_while_it_is_being_stopped(self):
         for move in ("hold", "drop"):
             for ending, code, said in ((runs.Finished.succeeded("Swapped in version 2."), 2, "#1 is done. Swapped in version 2."),

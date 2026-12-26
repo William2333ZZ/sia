@@ -7,11 +7,10 @@ Run. The serve loops that use them are kernel/dispatch.py (serial) and kernel/pa
 from __future__ import annotations
 
 import json
-from contextlib import suppress
 
-from kernel import desks, order_ops, runs, workflow_host
+from kernel import desks, filelock, order_ops, runs, workflow_host
 from kernel.limits import ConfigError
-from kernel.records import brief
+from kernel.records import attempt_text, brief
 
 
 # ====================================================================== Serving
@@ -45,6 +44,11 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
         rec = items.get(str(issue["number"]), {})
         if issue["state"] != "open" or not rec.get("approved") or not rec.get("lock"):
             continue
+        if left := order_ops.run_over(desk, issue["number"], rec.get("run")):  # its worker was killed before it settled this
+            if not _over(gh, issue["number"]):  # a listing can be older than the close
+                k.record.event("order_settled_late", left["id"], **desk.ref(issue["number"]))
+                settle_item(k, left, attempt_text(left))
+            continue
         if source_holds(desk, issue["number"], rec, filed):
             continue
         item_project = (rec["lock"] or {}).get("project")  # only what the lock recorded; no key: a SIA self-change
@@ -61,8 +65,7 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
         if any(b is None or b["state"] != "closed" for b in blockers):
             continue
         if order_ops.FAILED_LABEL in issue["labels"]:  # from the failure before the yes, whenever GitHub got it
-            with suppress(desks.NotPrivate):
-                gh.remove_label(issue["number"], order_ops.FAILED_LABEL)
+            order_ops.take_label_off(desk, issue["number"])
         out = {"number": issue["number"], "title": rec["lock"]["title"], "body": rec["lock"]["body"],
                "labels": [x for x in issue["labels"] if x != order_ops.FAILED_LABEL], "blocked_by": list(issue["blocked_by"])}
         if item_project is not None:
@@ -179,7 +182,7 @@ def _approved_after_end(k, rec: dict, attempt_id: str) -> bool:
     ended = ""
     f = k.kernel_dir / "records" / "events.jsonl"
     if f.is_file():
-        for line in f.read_text(errors="replace").splitlines():
+        for line in filelock.json_lines(f.read_text(errors="replace")):
             if attempt_id in line and '"attempt_ended"' in line:
                 try:
                     e = json.loads(line)
@@ -219,8 +222,12 @@ def settle_item(k, a: dict, text: str) -> str:
             desks.todo_add(desk, {"op": "close", **desk.ref(n), "attempt": a["id"]}, e)
             return (f"\n{shown} is done, but GitHub could not close it yet (approval withdrawn; "
                     f"SIA will close it by itself): {e}")
+        desk.items.over(n)  # not only at the next look: the person can open it again and say yes before that
         return f"\nClosed {shown}."
-    desk.items.fail(n)
+    if not desk.items.fail(n, a["id"]):
+        said = f"{shown} was not done. You approved it again since then, so SIA takes it once more."
+        workflow_host.decision_maker(k).report(f"{said}\n\n{text}")
+        return f"\n{said}"
     try:
         desk.gh.add_label(n, order_ops.FAILED_LABEL)
         labelled = ""
