@@ -616,14 +616,15 @@ since, because that can have done what the advice says is missing. Then all that
 in one request as far as they fit, so the model sees two that contradict each other side by side. An old one stays until the new
 one is there. When SIA last finished an Order it reads in its own record, without GitHub. So a home where nothing is finished
 asks nothing again, and a busy one about once in six hours while up to ten things wait.
-When no answer comes that can be read, the thing is asked about three times at most: with up to nine others, then with two,
+When an answer comes that does not serve, the thing is asked about three times at most: with up to nine others, then with two,
 then by itself. After that it has no advice, or keeps its old one, until its text changes.
-A request that gets no answer at all, because of a time-out or a model service that is away, does not say whose fault that is.
-So it is no try. But what was in it goes behind the rest and into smaller requests, so one thing that the model cannot handle
-keeps the advice from no other. All that were in such a request rest, for one interval, and twice as long after each further
-one in a row, a day at most. So with an interval of half an hour a day without the service costs six requests, however much
-waits, and one more for each thing that is new. The next answer ends all that. A plan limit, a login or a stop counts nothing. When the request about chores and
-Orders gets no answer at all, the advice is asked for all the same.
+A request that gets no answer at all does not say whose fault that is: the time ran out, the model service was away or
+turned it down, or the program ended with an error. How it ended decides that, not the words of the error. So it is no try.
+But what was in it goes behind the rest and into smaller requests, so one thing that the model cannot handle keeps the
+advice from no other. All that were in such a request rest, for one interval, and twice as long after each further one in a
+row, a day at most. So with an interval of half an hour a day without the service costs six requests, however much waits,
+and one more for each thing that is new. The next answer ends all that. A plan limit, a token cap, a login or a stop counts
+nothing. When the request about chores and Orders gets no answer at all, the advice is asked for all the same.
 Advice changes nothing: no setting, no mode and nothing in `keeper.allow` makes an answer of it. It is kept with the title and
 a digest of the text it is about, so it does not show beside a text that SIA knows to be another one. But `sia inbox` does
 not ask GitHub. When somebody edits an Order there, the old advice goes only at the keeper's next look: after up to

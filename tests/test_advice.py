@@ -14,10 +14,11 @@ import unittest
 from datetime import datetime, timedelta
 from unittest import mock
 
-from kernel import advice, agents, decision, desks, github_channel, inbox, keeper, order_drafts, order_ops, picking, runs, triage, workflow_host
+from kernel import (advice, agents, decision, desks, github_channel, inbox, keeper, launcher, order_drafts, order_ops, picking, runs, sandbox_run,
+                    triage, workflow_host)
 from kernel.limits import ConfigError
 from tests import test_inbox, test_keeper, test_keeper_asks
-from tests.test_keeper_asks import NAME, says, verdict
+from tests.test_keeper_asks import NAME, breaks, chat, says, turned_down, verdict
 from tests.test_picking import CLI, Case as PickingCase
 
 WHY = "People can greet somebody by name. Nothing speaks against it."
@@ -816,12 +817,13 @@ class WhoseFailureItIs(Case):
         self.assertEqual((got["asked"], got["given"]), ([good, strange, twice, silent, mute], 1))
         self.assertEqual(got["missed"], {strange: "the answer 'maybe' is neither yes nor no", twice: "2 entries", silent: "0 entries", mute: "it gives no reason"})
 
-    def test_a_plan_limit_a_login_and_a_stop_count_nothing(self):
+    def test_a_plan_limit_a_token_cap_a_login_and_a_stop_count_nothing(self):
         """The same ten are asked about as soon as that is over, and none of them has had a try."""
         names = self.specs(*(f"Plan {n}." for n in range(12)))
-        for ending, stop, outcome in (("quota", agents.Quota(), "paused"), ("login", agents.Login(), "paused"), ("stopped", None, "stopped")):
+        for ending, stop, outcome in (("quota", agents.Quota(), "paused"), ("quota", agents.Cap(), "paused"), ("login", agents.Login(), "paused"),
+                                      ("stopped", None, "stopped")):
             for _ in range(3):
-                with self.subTest(ending), mock.patch.object(advice.step, "hold"), \
+                with self.subTest(ending, stop=stop), mock.patch.object(advice.step, "hold"), \
                         mock.patch.object(advice.calls, "ask", return_value=(ending, agents.CallOutcome(False, None, "Not now.", stop=stop))):
                     self.assertEqual(self.look(), [outcome])
                     self.assertEqual((self.requests()[-1]["asked"], self.tries()), (names[:10], dict.fromkeys(names[:10], 0)))
@@ -865,10 +867,7 @@ class WhoseFailureItIs(Case):
         self.assertEqual((self.look(), list(self.given())), (["ok"], [advised, later]))
 
 
-class WhenNoAnswerComesAtAll(Case):
-    """A time-out, or a model service that is away: nobody can tell whether a thing in the request is at fault."""
-    SILENCE = {"time-out": says(TimeoutError("timed out")), "HTTP 500": says({"error": {"message": "down"}}, status=500)}
-
+class HoursGoBy(Case):
     def setUp(self) -> None:
         super().setUp()
         self.keep("on", interval_minutes=30)
@@ -889,6 +888,21 @@ class WhenNoAnswerComesAtAll(Case):
             out += [(self.hours, asked) for asked in self.asked_about()[before:]]
             self.hours += 0.5
         return out
+
+    def comes_back(self, what: str, silence) -> None:
+        """No request of ten hours gets an answer, and then each does: each thing gets its advice, so none of those was a try."""
+        names = self.more(*(f"{what} {n}." for n in range(3)))
+        self.adviser = silence
+        self.assertGreater(len(self.goes_by(10)), 3)
+        self.assertFalse(set(names) & set(self.given()))
+        self.adviser = advises()
+        self.goes_by(24)
+        self.assertLessEqual(set(names), set(self.given()))
+
+
+class WhenNoAnswerComesAtAll(HoursGoBy):
+    """A time-out, or a model service that is away: nobody can tell whether a thing in the request is at fault."""
+    SILENCE = {"time-out": says(TimeoutError("timed out")), "HTTP 500": says({"error": {"message": "down"}}, status=500)}
 
     def test_one_that_gets_none_keeps_the_advice_from_no_other_one(self):
         for what, silence in self.SILENCE.items():
@@ -922,11 +936,71 @@ class WhenNoAnswerComesAtAll(Case):
                 self.assertEqual(sorted(back[0][1] + back[1][1]), sorted([*names, later]))
                 self.assertEqual(back[1][0] - back[0][0], 0.5)
 
+    def test_however_it_ends_it_is_no_try(self):
+        for what, silence in {**self.SILENCE, "the connection is lost inside it": breaks(ConnectionResetError("reset")),
+                              "an error beside it": turned_down(200), "it is cut off": says(chat("[]", finish="length")), "it is empty": says(chat("")),
+                              "the model refuses to give one": says(chat(None, refusal="I will not.")), "the request is too long": turned_down(400),
+                              "no such model": says({"error": {"code": "model_not_found"}}, status=404)}.items():
+            with self.subTest(what):
+                self.comes_back(what, silence)
+
+    def test_an_answer_that_does_not_serve_is_a_try(self):
+        self.specs("The plan.")
+        self.adviser = says("I will not talk about this.")
+        self.assertEqual(len(self.goes_by(10)), 3)
+        self.adviser = advises()
+        self.assertEqual((self.goes_by(24), self.given()), ([], {}))
+
     def test_it_rests_for_a_day_at_most(self):
         self.specs("The plan.")
         self.adviser = self.SILENCE["time-out"]
         times = [at for at, _ in self.goes_by(24 * 5)]
         self.assertEqual([b - a for a, b in zip(times, times[1:])], [0.5, 1, 2, 4, 8, 16, 24, 24, 24])
+
+
+class WhenAProgramGivesNoAnswer(HoursGoBy):
+    """The same where an agent program gives the advice, as Claude Code does. How a call ends and what the program prints are made
+    up, with the errors in the words of Claude Code; what the Kernel makes of it is real."""
+    judge, seats = None, [{"implementer": "fake", "reviewer": "fake"}]
+
+    def setUp(self) -> None:
+        super().setUp()
+        for module, name, stand_in in ((sandbox_run, "run", self.program), (launcher, "unreadable", lambda *args: "")):
+            patched = mock.patch.object(module, name, stand_in)
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def program(self, k, a, inst, *args, **kwargs) -> tuple[str, str, int]:
+        """It writes what `adviser` answers, or ends as that says."""
+        given = inst.write_zone.parent / "materials" / "waiting.md"
+        if given.exists():
+            body = {"messages": [{}, {"content": f"===== waiting.md =====\n\n{given.read_text()}"}]}
+            self.sent_for_advice.append((None, None, body))
+            ended = self.adviser(body)
+            if isinstance(ended[0], str):
+                return ended
+            (inst.write_zone / keeper.OUTPUT).write_text(json.loads(b"".join(ended[2]))["choices"][0]["message"]["content"])
+        else:
+            (inst.write_zone / keeper.OUTPUT).write_text("[]")
+        return self.ends("Done.")
+
+    def ends(self, said: str, error: bool = False) -> tuple[str, str, int]:
+        """It ends by itself, with this in its last line."""
+        return "finished", json.dumps({"type": "result", "is_error": error, "result": said, "session_id": "s", "total_cost_usd": 0.01}), int(error)
+
+    def test_however_it_ends_it_is_no_try(self):
+        for what, ended in {"past its timeout": ("timeout", "", -15), "the time is up": ("time_limit", "", -15), "no last line": ("finished", "", 1),
+                            "overloaded": self.ends("API Error: 529 Overloaded", True),
+                            "no connection": self.ends("API Error: Unable to connect to API (ConnectionRefused)", True)}.items():
+            with self.subTest(what):
+                self.comes_back(what, lambda body: ended)
+
+    def test_an_answer_that_does_not_serve_is_a_try(self):
+        self.specs("The plan.")
+        self.adviser = says("I will not talk about this.")
+        self.assertEqual(len(self.goes_by(10)), 3)
+        self.adviser = advises()
+        self.assertEqual((self.goes_by(24), self.given()), ([], {}))
 
 
 class AnAdviceGetsOld(Case):

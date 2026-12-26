@@ -7,7 +7,7 @@ touch the other.
 
 - `waiting` finds the things: the requests in the inbox, and the Orders beside it that failed or that nobody approved.
 - `give` picks those that go into one request (`to_ask`, `together`), has them written out (`handed`, `write`), asks, and
-  keeps what came back: an advice, with a digest of the text that it is about, or one more try without an answer.
+  keeps what came back: an advice, with a digest of the text that it is about, or one more try when the answer does not serve.
 - `shown` gives the inbox the advices that are still about the text as it is.
 - `outdated` stops a yes to an Order that has another text by now than the one that its advice is about.
 """
@@ -223,10 +223,9 @@ def give(k, round_id: str, began: float, finished: Callable[[], list[dict] | Non
         outcome, why = _give(k, round_id, began, finished, asked, extra)
     except ConfigError as e:
         outcome, why = "paused", brief(str(e), 300)
+        _count(k, asked, -1)  # no model was asked
     except Exception as e:
         outcome, why = "failed", f"The Kernel's side failed ({e.__class__.__name__}: {brief(str(e), 300)})"
-    if outcome in ("paused", "stopped"):
-        _count(k, asked, -1)  # it does not say that they are at fault
     if outcome:
         k.record.event("advice_round", None, round=round_id, outcome=outcome, why=why, asked=[t.name for t in asked], **extra)
 
@@ -272,15 +271,17 @@ def _give(k, round_id: str, began: float, finished, asked: list[Thing], extra: d
                                     lambda: limit - (time.monotonic() - started))
     extra.update(program=program, model=result.model or None, seconds=round(time.monotonic() - started, 2), tokens=result.tokens,
                  session=result.session_id)
-    if ending == "stopped":
-        return "stopped", "It was stopped"
     if result.stop is not None:  # its plan, login or model service
         step.hold(k, a, program, result)
-        if isinstance(result.stop, agents.Unavailable):
-            _no_answer(k, asked, began, s.interval_minutes * 60)
-    elif ending in ("ok", "error", "refused"):  # not when it ran out of time
+    if ending == "ok":
         _answers_again(k)
-    if not result.ok:
+    elif ending in ("stopped", "quota", "login"):
+        _count(k, asked, -1)  # it does not say that they are at fault
+    else:
+        _no_answer(k, asked, began, s.interval_minutes * 60)
+    if ending == "stopped":
+        return "stopped", "It was stopped"
+    if ending != "ok":
         said = brief(f"{result.output}: {result.error}" if result.error else result.output, 200)
         return "failed" if result.stop is None else "paused", f"No answer came ({ending}; it said: {said})"
     entries, why = keeper.read_proposals(ws / "review")
@@ -313,8 +314,10 @@ def _count(k, things: list[Thing], more: int) -> None:
 
 def _no_answer(k, asked: list[Thing], began: float, interval: float) -> None:
     """The request about these got no answer at all: the service is away, or it cannot handle one of them. Nobody can tell which,
-    so it is no try. Each of them gets the number that this request has in the row of those without any answer ("silent"), and
-    whatever has one rests from then on: an interval after the first request in the row, then twice as long after each."""
+    so it is no try, and the one that was counted before it goes. Each of them gets the number that this request has in the row
+    of those without any answer ("silent"), and whatever has one rests from then on: an interval after the first request in the
+    row, then twice as long after each."""
+    _count(k, asked, -1)
     names = {t.name for t in asked}
 
     def change(kept: dict) -> dict:
