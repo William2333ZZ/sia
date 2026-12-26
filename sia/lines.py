@@ -238,4 +238,4 @@ def render_one(wanted: str, data=None) -> tuple[str, int]:
     if line is None:
         names = ", ".join(ln["name"] for ln in lines)
         return f'No Line is called "{name}". The Lines are: {names}.', 2
-    return _render_line(line), 0
+    return _render_line(line), 1 if line["reason"] else 0
