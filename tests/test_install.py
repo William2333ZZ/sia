@@ -165,8 +165,8 @@ class Case(unittest.TestCase):
         self.assertEqual([p.name for p in self.app.parent.iterdir()], [])
 
     def installed(self) -> str:
-        """What the command says it is, reached by its place on the PATH."""
-        code, out = self.sh("sia --version", PATH=f"{self.command.parent}:{self.env['PATH']}")
+        """Which SIA is installed, asked as the installer asks it, and reached by its place on the PATH."""
+        code, out = self.sh("sia --version", PATH=f"{self.command.parent}:{self.env['PATH']}", SIA_HOME="")
         self.assertEqual(code, 0, out)
         self.assertIn(str(self.app), out)
         return out.split(" (")[0]

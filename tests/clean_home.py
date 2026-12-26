@@ -79,7 +79,7 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
         (re.compile(r"^sia init "), lambda run: f'rm -rf "$SIA_HOME"\n{run}',
          "the home that `sia start` made is deleted first, to set up again by hand"),
         (re.compile(r"--body-file order\.md"),
-         lambda run: f"{me('--fake-agent')} \"$SIA_HOME/kernel/config.json\"\n{me('--write', 'order.md')}\n{run}",
+         lambda run: f"{me('--fake-agent')} \"${{SIA_HOME:-$HOME/sia-home}}/kernel/config.json\"\n{me('--write', 'order.md')}\n{run}",
          "first the agents become the test suite's fake one (kernel/fake_agent.py), and order.md is written"),
         (re.compile(r"^sia serve --until-idle$"), lambda run: f"{run}\nsia status --all | grep '^- Result: done$' >/dev/null",
          "then the Run must be done"),

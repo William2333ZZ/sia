@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import doctor, runs, versions
+from kernel import doctor, kernels, runs, versions
 from tests.test_kernel_skeleton import SIA
 
 
@@ -133,6 +133,17 @@ class WhichHome(unittest.TestCase):
         for argv, says in (((), "SIA is "), (("status", "--help"), "usage: sia status "), (("--version",), "SIA ")):
             code, out = self.sia(*argv)
             self.assertEqual((code, out[:len(says)]), (runs.EXIT_OK, says))
+
+    def test_the_version_is_that_of_the_usual_home_which_can_be_older_than_what_is_installed(self):
+        """As after `sia switch-kernel --back`."""
+        self.make("sia-home")
+        old = self.usual / "kernel" / "kernels" / "old"
+        for file, text in (("bin/sia", "print('SIA 0.1.9')\n"), ("kernel/supervisor.py", ""), ("kernel/kernels.py", 'VERSION = "0.1.9"\n')):
+            (old / file).parent.mkdir(parents=True, exist_ok=True)
+            (old / file).write_text(text)
+        (old.parent / "current.json").write_text(json.dumps({"current": old.name}))
+        self.assertEqual(self.sia("--version"), (runs.EXIT_OK, "SIA 0.1.9\n"))
+        self.assertIn(f"SIA {kernels.VERSION}", self.sia("--version", SIA_HOME="")[1])  # the installer asks so which one is installed
 
     def test_a_command_that_sia_prints_names_the_home_only_where_it_would_mean_another_one(self):
         other = self.make("other")
