@@ -46,8 +46,10 @@ class OneRun(KernelTestCase):
         return [e for e in self.home.events() if e["event"] == "state_not_cleaned"]
 
     def assert_only_the_conversation_is_left(self, role: str) -> None:
-        [session] = {c["session"] for c in self.home.fake_calls() if c["role"] == role}
-        self.assertEqual(files(self.state(role)), [f"home/.claude/projects/fake/{session}.jsonl"])
+        """In the state folder of each call of that role: a program that broke off was started twice."""
+        sessions = dict.fromkeys(c["session"] for c in self.home.fake_calls() if c["role"] == role)
+        self.assertEqual([files(x) for x in sorted((self.home.path / "run" / "a-0001").glob(f"*-{role}"))],
+                         [[f"home/.claude/projects/fake/{x}.jsonl"] for x in sessions])
 
     def test_a_run_that_succeeded_keeps_its_conversations_and_loses_the_rest(self):
         self.run_sia(0, implementer={"run": [BULK]}, reviewer={"run": [BULK]})

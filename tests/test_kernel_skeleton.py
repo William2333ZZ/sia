@@ -457,6 +457,15 @@ class HungAndFailingAgents(KernelTestCase):
         history = json.loads((self.home.path / "kernel/state/attempts/a-0001.json").read_text())["history"]
         self.assertTrue(all(h["ok"] for h in history), "the Workflow hears of no error")
 
+    def test_what_a_program_wrote_before_it_broke_off_is_not_taken_for_the_next_try(self):
+        left = {".sia/question.md": "Which colour?", ".sia/result.json": '{"done": "all of it"}'}
+        self.home.write_config(behaviors={"implementer": {"turns": [{"error": True, "write_files": left}, {}]}})
+        r = self.home.sia("run", "add a command")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([e for e in self.home.events() if e["event"] == "question_asked"], [])
+        first = json.loads((self.home.path / "kernel/state/attempts/a-0001.json").read_text())["history"][0]
+        self.assertEqual((first["role"], first["result"]), ("implementer", None))
+
 
 # ====================================================================== acceptance 6: the delivery record
 

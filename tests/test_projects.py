@@ -320,9 +320,17 @@ class HandedBack(Case):
         self.assertEqual(sorted(self.files_on_main()), ["README.md"])
 
     def test_after_the_hand_back_the_fixed_candidate_lands(self):
+        self.handed_back_and_lands()
+
+    def test_a_program_that_breaks_off_before_and_after_the_hand_back_did_not_do_so_twice(self):
+        self.handed_back_and_lands({"error": True})
+
+    def handed_back_and_lands(self, *first: dict) -> None:
+        """first: what the program does before its work, on each side of the hand-back."""
         wrong = impl_writes({"app.txt": "x\n", ".github/workflows/ci.yml": "on: push\n"})
+        wrong["turns"] = [*first, *wrong["turns"]]
         wrong["when_prompt"] = {"not allowed in a delivery": {"turns": [
-            {"delete_files": [".github/workflows/ci.yml"], "commit": "take it out", "result": {"handoff": "review"}},
+            *first, {"delete_files": [".github/workflows/ci.yml"], "commit": "take it out", "result": {"handoff": "review"}},
             {"result": {"done": "done"}}]}}
         self.home.setup({1: wrong}, parallel=2)
         self.seed({"README.md": "front end\n"})

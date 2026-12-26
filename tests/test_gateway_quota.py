@@ -232,7 +232,7 @@ class OneCall(unittest.TestCase):
         self.k = supervisor.Kernel(home)
         self.adapter = agents.OpenCodeAdapter(agents.opencode_settings(opencode))
         self.a = {"id": "a-0001", "programs": {"implementer": "opencode", "reviewer": "opencode"},
-                  "spent_usd": "0", "calls": []}
+                  "spent_usd": "0", "calls": [], "workspace": str(self.d / "ws")}
         inst = launcher.Instance("implementer", self.d / "ws", self.d / "state", "opencode")
         self.cfg = types.SimpleNamespace(call_timeout_seconds=2400, limits=types.SimpleNamespace(per_attempt_seconds=HOUR))
         self.clock, self.sent, self.heard, self.gateways = Clock(), [], [], []
