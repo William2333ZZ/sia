@@ -22,6 +22,8 @@ On `master` since 0.2.0:
 - `sia service install`, picking and the keeper work with one seat too.
 - What a Run does gives way to your own programs. When you and SIA both want the computer, you come first, and with nothing else to
   do a Run is as fast as before.
+- `sia start` asks at its end whether SIA shall keep running in the background. After a yes, an Order that you approve needs
+  no further command.
 - `sia service start` starts SIA again after `sia stop`, also where the guard is installed. It answers once SIA works, or
   says why it does not. SIA's page has a button for it. A login that you repaired counts at the next start. Before, SIA
   could refuse for up to five minutes with what its last check had found.

@@ -39,7 +39,8 @@ anything:
    word, which uses a little of your plan.
 5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
    once in the sandbox. SIA works on its own copy and never writes in your folder.
-6. It prints the commands for your first Order. It runs none of them.
+6. It asks whether SIA shall keep running in the background, and does what `sia service start` does on a yes. Then it prints
+   the commands for your first Order. It runs none of them.
 
 Answer `n` to stop. It then prints the command that goes on from there and skips what is done.
 

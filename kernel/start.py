@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 from kernel import agents, console, desks, desktop, doctor, kernels, launcher, limits, login_check, model_login, onboard
-from kernel import project_tree, projects, questions, runs, supply
+from kernel import project_tree, projects, questions, runs, service, supply
 from kernel.questions import Stopped, agree, ask, positive, say
 from kernel.supervisor import Kernel
 
@@ -321,22 +321,38 @@ class Guide:
         use = "These two lines make `sia` a command in this terminal. To keep it, add them" if home and alias else \
               "This line makes `sia` a command in this terminal. To keep it, add it" if alias else \
               "This line tells `sia` in this terminal which home to use. To keep it, add it"
-        say("", "6. Your first Order", f"  SIA is ready for {p.name}. The rest is yours: this command runs none of it.", "",
-            *([f"  {use} to your shell's start-up", "  file:", *home, *alias, ""] if home or alias else []),
+        say("", "6. Your first Order", f"  SIA is ready for {p.name}. Nothing runs before you approve it.", "")
+        then, run, after = ("file it and approve it", [], ["  SIA takes it at once, and each one that you approve later."]) \
+            if self.background(k) else ("file it, approve it and run it", ["    sia serve --until-idle"], [
+                "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
+                "  `sia service start` has the system do that."])
+        say(*([f"  {use} to your shell's start-up", "  file:", *home, *alias, ""] if home or alias else []),
             "  Write the Order in a file, order.md, in the folder where you type these commands: one thing to change,",
-            "  where it is, and what counts as done. SIA works from this text alone. Then file it, approve it and run it:",
+            f"  where it is, and what counts as done. SIA works from this text alone. Then {then}:",
             f'    sia order add --project {p.name} --title "<the change in one line>" --body-file order.md',
-            f"    sia approve {number}",
-            "    sia serve --until-idle", "",
-            "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
-            "  `sia service start` has the system do that.", "",
-            "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at",
-            f"  {_caps(k.config.raw())}. `sia status` says how it went, and `sia changes {number}` what it changed.",
-            "  Then bring the result into your folder:",
+            f"    sia approve {number}", *run, "", *after, "",
+            f"  Approval locks the text. The Run uses your plan and stops at {_caps(k.config.raw())}.",
+            f"  `sia status` says how it goes, and `sia changes {number}` what it changed. Then bring it into your folder:",
             f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "")
         say(*(["  To watch all this in your browser, click SIA among your apps."] if self.app() else [
             "  To watch all this in your browser, type this in a second terminal and leave it running. It needs Node.js:",
             f"    {doctor.sia(self.home, 'open')}"]))
+
+    def background(self, k: Kernel) -> bool:
+        """Whether SIA takes an approved Order without another command. Where it does not run, the person is asked whether the
+        system shall keep it running; a no leaves everything as it is."""
+        if k.run_lock_held():
+            return True
+        try:
+            if not os.isatty(0) or not ask("  Keep SIA running in the background? It takes each Order that you approve, also after this "
+                                           "computer starts again, until `sia stop`. [y/n, Enter for y] ", questions.yes, "y", no=""):
+                return False
+            code, text = service.command(k, "start")
+        except KeyboardInterrupt:
+            say("")
+            return False
+        say(*(f"  {line}" for line in text.splitlines()), "")
+        return code == runs.EXIT_OK
 
     def app(self) -> bool:
         """Whether a click opens the page of this home, once the person who has no app was asked for one. All else is done by

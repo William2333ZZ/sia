@@ -152,7 +152,8 @@ from there. This is what they do:
    stations work from this text and the project alone.
 2. `sia approve` approves it. Nothing runs before that. You can still
    [change your mind](docs/operator-guide.md#change-your-mind): `sia order drop` stops the work and closes the Order.
-3. `sia serve --until-idle` does the work. `sia status` says how it went, and `sia changes` what it changed.
+3. `sia serve --until-idle` does the work. `sia start` leaves this line out when you let it keep SIA running in the
+   background: then SIA takes the Order by itself. `sia status` says how it went, and `sia changes` what it changed.
 4. `git pull` brings the merged change from SIA's copy into your folder.
 
 Each of them finds `~/sia-home` by itself, in every terminal. If you named another folder for SIA, `sia start` first prints

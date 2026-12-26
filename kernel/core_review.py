@@ -279,12 +279,12 @@ CHECKLIST = {
     },
     "kernel/start.py": {
         "prevents": "`sia start` changes nothing without an answer typed at a terminal: it picks no cap, overwrites no "
-                    "home, handles no password, approves and runs no Order, and turns nothing on.",
+                    "home, handles no password, approves and runs no Order, and turns nothing on but the background service, on a yes.",
         "asks": ("Does each step still use the code of its own command (doctor.make_home, model_login.sign_in, "
                  "onboard.look and connect), with no config written or login stored here?",
                  "Does it still ask with no default for each cap that can bind, and connect only the plan the person saw "
                  "and agreed to?",
-                 "With no terminal, or on n, can anything still be left half done?",
+                 "With no terminal, or on n, can anything still be left half done, or the background service be started?",
                  "Is a folder still taken for a home only when it holds a Kernel config, so that no login lands in a "
                  "clone of SIA?"),
         "tests": ("tests.test_start", "tests.test_onboard", "tests.test_doctor"),
