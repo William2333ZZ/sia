@@ -325,7 +325,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/decision.py", "triage"): "L2 -> L5, local import (cycle): from_config",
     ("kernel/desks.py", "project_tree"): "L2 -> L4, local import (cycle): Desk.gh",
     ("kernel/desks.py", "projects"):
-        "L2 -> L4, local import (cycle): Desk.project_of, _registered, label_of_project and 2 more",
+        "L2 -> L4, local import (cycle): Desk.project_of, _registered, label_of_project and 3 more",
     ("kernel/desks.py", "workflow_host"): "L2 -> L3, local import (cycle): Desk.gh",
     ("kernel/keeper.py", "kernels"): "L5 -> L5, same layer: kernels_draining",
     ("kernel/keeper.py", "parallel"): "L5 -> L5, local import (cycle): perform",
@@ -401,6 +401,7 @@ LOCAL_IMPORTS = {
     ("kernel/desks.py", "Desk.project_of", "projects"): "projects -> desks",
     ("kernel/desks.py", "label_of_project", "projects"): "projects -> desks",
     ("kernel/desks.py", "may_write", "projects"): "projects -> desks",
+    ("kernel/desks.py", "wrong_projects", "projects"): "projects -> desks",
     ("kernel/desks.py", "_registered", "projects"): "projects -> desks",
     ("kernel/desks.py", "project_problem", "projects"): "projects -> desks",
     ("kernel/keeper.py", "perform", "parallel"): "parallel -> keeper",

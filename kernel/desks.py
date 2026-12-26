@@ -273,6 +273,14 @@ def every(k) -> list[Desk]:
     return [sia(k), *own_queues(k)]
 
 
+def wrong_projects(k) -> str:
+    """What is wrong with the list of projects in force, which gives no project at all then, and where to put it right; "" when
+    nothing is."""
+    from kernel import projects
+    wrong = projects.registry(k.config.raw())[1]
+    return f"{projects.written_wrong(wrong)}. Correct it in {k.config.real}" if wrong else ""
+
+
 def for_dispatch(k, name: str, repo: str) -> Desk:
     """For the dispatcher looking at Orders: no repeated retries when unreachable, so one project repository cannot
     hold up all dispatch (it looks again a little later)."""
@@ -318,6 +326,8 @@ def named(k, name: str) -> Desk:
         return sia(k)
     desk = next((d for d in own_queues(k) if d.name == name), None)
     if desk is None:
+        if wrong := wrong_projects(k):
+            raise ConfigError(f"SIA cannot look for the queue {name}, because {wrong}.")
         raise ConfigError(f"No queue is named {name}. Register the project first (`sia project add`), then open it with `sia project queue {name} own`.")
     return desk
 

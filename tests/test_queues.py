@@ -321,6 +321,24 @@ class ProjectsInTrouble(Case):
         self.serve()
         self.assertIn((("front", 1), "succeeded"), self.places())
 
+    def test_while_the_list_of_projects_is_wrong_a_command_on_an_order_says_what_is_wrong_with_it(self):
+        self.own({})
+        n, f = self.project_gh().create_issue("The home page", "Acceptance: there is app.txt."), self.home.kernel / "config.json"
+        good = f.read_text()
+        raw = json.loads(good)
+        f.write_text(json.dumps({**raw, "projects": {**raw["projects"], "other": {"repo": "nonsense"}}}))
+        for command in (("approve",), ("order", "hold")):
+            with self.subTest(command):
+                said = self.home.sia(*command, f"front#{n}")
+                self.assertEqual(said.returncode, 2, said.stdout + said.stderr)
+                self.assertIn('Project other\'s repo must be written as "owner/repo"', said.stdout)
+                self.assertIn("kernel/config.json", said.stdout)
+                self.assertNotIn("Register", said.stdout, "it is registered")
+        self.assertEqual(self.front_items(), {})
+        f.write_text(good)
+        self.assertEqual(self.home.sia("approve", f"front#{n}").returncode, 0)
+        self.assertIn("No queue is named nobody. Register the project first", self.home.sia("approve", "nobody#1").stdout)
+
     def test_a_blocker_in_another_repository_is_not_dispatched(self):
         self.own({1: writes(1)})
         n = self.front_item()

@@ -128,7 +128,12 @@ def word(k, name: str, repo: str) -> bool | None:
 def wrong_list(k) -> str:
     """What is wrong with the list of projects in the real file; "" when nothing is, or that file cannot be read."""
     wrong = k.config.still(lambda raw: registry(raw)[1])
-    return f"projects in the Kernel config is written wrong ({wrong})" if wrong else ""
+    return written_wrong(wrong) if wrong else ""
+
+
+def written_wrong(why: str) -> str:
+    """How a refusal says that the list of projects cannot be used. why: the second of what registry gives."""
+    return f"projects in the Kernel config is written wrong ({why})"
 
 
 def _entry(raw: dict, name: str) -> dict | None:
@@ -166,7 +171,7 @@ def not_dispatchable(k, item: dict) -> str:
         return ""
     reg, problem = registry(k.config.raw())
     if problem:
-        return f"projects in the Kernel config is written wrong ({problem}), so no project Order is dispatched"
+        return f"{written_wrong(problem)}, so no project Order is dispatched"
     if name not in reg:
         return f"The project it points to, {brief(name, 40)}, is not registered (register it with `sia project add`)"
     return line_problem(k, name)
