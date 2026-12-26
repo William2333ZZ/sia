@@ -94,6 +94,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - SIA's page also lists the git worktrees that you made yourself, once SIA knows your own folder of the project. That is the
   folder you connect. For a repository on GitHub, add `--folder ~/code/my-app` to `sia project onboard`, or say it at any
   time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.
+- A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
+  `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
 - The check command runs without a shell, so no `&&` or pipes; put more than one step in a script. It sees only the
   files that git holds: no `node_modules`, no virtual environment, no program from your home folder. The merge
   happens only when it exits 0.
@@ -106,7 +108,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
-| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now, for a program |
+| `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; what goes on at the stations now and which projects SIA takes no Orders for, for a program |
 | `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
@@ -118,7 +120,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
 | `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
-| `project onboard`, `add`, `list`, `queue`, `goal`, `line`, `folder` | Register and configure projects |
+| `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder` | Register and configure projects |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
@@ -385,8 +387,10 @@ you stopped it.
 ## Config
 
 `$SIA_HOME/kernel/config.json` is one JSON object. While `sia serve` runs it rereads the file; if the new file
-is wrong it keeps the old one and records `config_reload_failed`. The exact rules are in `kernel/limits.py` and
-the modules it names.
+is wrong it keeps the old one and records `config_reload_failed`. A file that is right can still leave SIA unable to
+start a Run, for example when it names a program that is not set up here, or allows a public repository while agents can
+read the keychain. `sia status` then says why, and SIA goes on by itself once that is put right. The exact rules are in
+`kernel/limits.py` and the modules it names.
 
 | Key | Default | What it sets |
 |---|---|---|
@@ -405,7 +409,7 @@ the modules it names.
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
-| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md) |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it |
@@ -557,8 +561,22 @@ there as a pull request into a `sia-live` branch.
 - Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
   every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
 - A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
-  put text in front of the AI. A project's repository must be private; the Kernel stops before it writes to a
-  public one.
+  put text in front of the AI.
+- A project's repository is private, or you have said for it that everyone may read what SIA writes there: its branches and
+  commits, its pull requests, and, where the Orders are issues there, the Orders that SIA writes or changes, its questions,
+  your answers and its reasons. Say it with `sia project public <name> yes` and take it back with `no`. A `no` counts at
+  once, also while another setting in the Kernel config is wrong. The word stands there as `"public": "<owner>/<repo>"` at
+  the project and counts for the repository that it names, so when you change `repo`, say it again. It also needs
+  `sia claude-login` where Claude Code works on a Mac, and what other people write there still does not count.
+- Without that word SIA writes nothing in a public repository. It approves no Order for it and starts none, and
+  `sia status` says so. When the repository turns public while a Run is at work, SIA stops at its next push, pull request
+  or merge, because each of them asks GitHub first. For issues SIA keeps what GitHub said for one minute, so an issue, a
+  comment or a label can still go out there in that minute.
+- While SIA cannot read the Kernel config, or an entry in its list of projects is wrong, it writes nothing in a public
+  repository. A Run that comes to its delivery then waits, says what is wrong there, and goes on by itself once you put that
+  right.
+- Before you say it, read a pull request that SIA made. It names your private Orders repository, the check command and the
+  Run. It also holds what the agents wrote, and that can name a path of your computer. SIA takes none of that out.
 - The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
   account that can reach only SIA's repositories limits what a mistake can touch.
 
@@ -593,7 +611,9 @@ sia switch-kernel --back
 sia --version
 ```
 
-A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again.
+A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again. The Kernel of
+0.2.0 ignores a project's `public`, so there you need not remove it. It writes nothing in a public repository, and a Run
+for one stops at its first write.
 
 Two more things have versions of their own:
 

@@ -1075,13 +1075,13 @@ DISPATCHER_SAYS = "The dispatcher's alert:\n\n"
 def _pass_on(k, dm, text: str) -> None:
     """Tell the decision maker a stretch of ALERT.md, each entry under the heading of the process that wrote it.
     The file does not say who wrote an entry, so the dispatcher's own are known by what they begin with: the only
-    alert it writes is the unread Kernel config. Anything else, a cut-off piece included, counts as the guard's.
-    Neighbours from the same writer go out as one message."""
+    alerts it writes are the two of a Kernel config that it does not take in (UNREAD and NO_RUN of config.Config).
+    Anything else, a cut-off piece included, counts as the guard's. Neighbours from the same writer go out as one message."""
     batches = []
     for entry in re.split(r"(?m)^(?=## )", text):
         if not entry.strip():
             continue
-        own = entry.startswith("## ") and entry.partition("\n\n")[2].startswith(k.config.UNREAD)
+        own = entry.startswith("## ") and entry.partition("\n\n")[2].startswith((k.config.UNREAD, k.config.NO_RUN))
         says = DISPATCHER_SAYS if own else GUARD_SAYS
         if batches and batches[-1][0] == says:
             batches[-1][1] += entry

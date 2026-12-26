@@ -8,6 +8,7 @@ soon as it checks. A command typed on the command line always reads the real one
 `k.config` is the config of one home:
 - `file`: the file in force, decided afresh on every read;
 - `raw()`: that file as a dict, {} when it does not read as a JSON object; section parsers take this;
+- `still(said)`: whether the real file, too, says what only the person may allow (a repository that everyone may read);
 - `checked()`: the limits and settings, ConfigError when they are wrong;
 - `live(fallback)`: the same for a Run already going, which keeps `fallback` while the file is broken;
 - `startable(k)`: everything a Run needs checked before it starts, and the models, program env, tools and
@@ -54,6 +55,7 @@ def reads_keychain(kernel_dir: Path) -> bool:
 
 class Config:
     UNREAD = "The Kernel config cannot be read; dispatch stays on the old config"  # the alert and the head of `sia status` say the same
+    NO_RUN = "SIA starts no Run now"  # they say this of a config that reads well (limits.NoRunMayStart)
 
     def __init__(self, kernel_dir: Path) -> None:
         self.real = kernel_dir / "config.json"
@@ -96,6 +98,16 @@ class Config:
             return {}
         return raw if isinstance(raw, dict) else {}
 
+    def still(self, said) -> bool | None:
+        """For what the file in force says and only the person may allow, that everyone reads something: whether the real file says
+        it too, as said(config) finds it. What they took back there is taken back, though something else in it is wrong and the last
+        good one is in force. None: the real one does not read as a JSON object now, so nobody can tell."""
+        try:
+            real = json.loads(self.real.read_text())
+        except (OSError, ValueError):
+            return None
+        return said(real) if isinstance(real, dict) else None
+
     def checked(self) -> limits.KernelConfig:
         return limits.load(self.file)
 
@@ -118,9 +130,9 @@ class Config:
     def startable(self, k) -> tuple[limits.KernelConfig, agents.Adapter]:
         cfg, team = check(self.file)
         if why := survivors.blind(k.home):
-            raise limits.ConfigError(why)
+            raise limits.NoRunMayStart(why)
         if why := k.keychain_exposed:  # the owner's whole GitHub login in reach of a public repo (ADR-0036)
-            raise limits.ConfigError(why)
+            raise limits.NoRunMayStart(why)
         agents.use_models(agents.checked_models(self.raw().get("models")))
         launcher.use_program_env(launcher.checked_program_env(self.raw().get("program_env")))
         launcher.use_tools(launcher.checked_tools(self.raw().get("tools")))  # before unready, which asks where they are
@@ -128,12 +140,12 @@ class Config:
             launcher.require_sandbox()
             k.sandbox_read  # a wrong setting is reported before work starts
             if why := launcher.linux_problem(team.programs, self.raw().get("linux")):  # an opt-in for experimental
-                raise limits.ConfigError(why)
-        if any(not supply.program(p).fake for p in team.programs):
-            launcher.verify_plugin_copies()  # a changed skill copy is refused in plain words before work starts (PluginCopyChanged is a ConfigError)
+                raise limits.NoRunMayStart(why)
         for p in sorted(team.programs):  # each program's own set-up and stored login, as its adapter reads them
             if unready := team.adapters[p].unready(k):
-                raise limits.ConfigError(f"SIA did not start: {unready.why}. {unready.fix}")
+                raise limits.NoRunMayStart(f"SIA did not start: {unready.why}. {unready.fix}")
+        if any(not supply.program(p).fake for p in team.programs):  # reads 300 files, so it comes after what can last for days
+            launcher.verify_plugin_copies()  # a changed skill copy is refused in plain words before work starts (PluginCopyChanged)
         launcher.use_network(self.network(required=any(not supply.program(p).fake for p in team.programs)))
         return cfg, team
 
@@ -166,20 +178,23 @@ class Config:
     def drop_last_good(self) -> None:
         self.last_good.unlink(missing_ok=True)
 
-    def note_unread(self, reason: str) -> None:
+    def note_unread(self, head: str, reason: str) -> None:
+        """head: UNREAD or NO_RUN."""
         self.unread.parent.mkdir(parents=True, exist_ok=True)
-        filelock.replace_text(self.unread, json.dumps({"reason": reason}, ensure_ascii=False))
+        filelock.replace_text(self.unread, json.dumps({"head": head, "reason": reason}, ensure_ascii=False))
 
     def note_read(self) -> None:
         self.unread.unlink(missing_ok=True)
 
-    def why_unread(self) -> str:
-        """Why the dispatcher cannot read the real config now. Empty if it can, or if no dispatcher has recorded one."""
+    def why_unread(self) -> tuple[str, str]:
+        """Why the dispatcher does not take in the real config now, as (UNREAD or NO_RUN, the reason). Both empty if it does, or
+        if no dispatcher has recorded one."""
         try:
             data = json.loads(self.unread.read_text())
         except (OSError, ValueError):
-            return ""
-        return str(data.get("reason") or "") if isinstance(data, dict) else ""
+            return "", ""
+        why = str(data.get("reason") or "") if isinstance(data, dict) else ""
+        return (str(data.get("head") or self.UNREAD), why) if why else ("", "")
 
     @contextlib.contextmanager
     def rewrite(self):

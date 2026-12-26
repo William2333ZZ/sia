@@ -188,23 +188,24 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 68 of the 82 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
+# Size now: 69 of the 82 .py files under kernel/ are in the base (including 9 of the credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only kernel/cli.py imports it; guard class, ADR-0031) and
-# console.py, doctor.py, demo.py, start.py, questions.py, status.py, changes.py, tidy.py and model_login.py (only kernel/cli.py reaches them;
+# console.py, doctor.py, demo.py, start.py, status.py, changes.py, tidy.py and model_login.py (only kernel/cli.py reaches them;
 # listed with the gate, as the entry is, and model_login.py with the credentials).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
     "kernel/core_review.py", "kernel/ownership.py", "kernel/boundaries.py", "kernel/cli.py", "kernel/__main__.py",
     "kernel/__init__.py", "bin/", "install.sh", ".gitattributes", "kernel/archived/", ".github/",
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
-    "kernel/demo.py", "kernel/start.py", "kernel/questions.py",  # sia demo, sia start and its questions: the same
+    "kernel/demo.py", "kernel/start.py",  # sia demo and sia start: the same
     "kernel/status.py", "kernel/changes.py",  # sia status and sia changes: the same
     "kernel/tidy.py",  # sia tidy: deletes copies by the Runs' records and the record of their end; the same
     "kernel/console.py",  # sia open: runs a downloaded program outside every sandbox
     # Reached through imports:
     "kernel/doing.py",  # what a program's output tells: agents.py reads it
+    "kernel/questions.py",  # what a person is asked with at a terminal: onboard.py asks with it
     "kernel/agents.py", "kernel/candidate_checks.py", "kernel/decision.py", "kernel/desks.py", "kernel/filelock.py",
     "kernel/gates.py", "kernel/inbox.py", "kernel/keeper.py", "kernel/kernels.py", "kernel/limits.py",
     "kernel/merge.py", "kernel/order_drafts.py", "kernel/parallel.py", "kernel/picking.py", "kernel/plan_usage.py",

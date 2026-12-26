@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import desks, github_channel, project_queues, project_tree, projects, triage
+from kernel import claude_login, desks, github_channel, project_queues, project_tree, projects, status, triage
 from kernel.supervisor import Kernel
 from tests import test_triage
 from tests.test_orchestration import REPO
@@ -241,10 +241,12 @@ class TheRepositoryMustBePrivate(Case):
                             {"result": {"suggest_label": {"issue": 1, "label": "needs-info", "note": "缺图"}}},
                             {"result": {"file_issue": {"title": "后续", "body": "验收：改好。"}}},
                             {"result": {"done": True}}]}
-        self.own({1: writes(1)}, reviewers={1: review})
+        self.own({1: writes(1, ask="Which colour?")}, reviewers={1: review}, decision=CLI)
         self.front_item()
-        before = self.project_gh().get_issue(1)
+        self.serve(expect=3)
         self.change(private=False)
+        before = self.project_gh().get_issue(1)
+        self.home.sia("answer", "1", "Blue")
         self.serve(expect=3)  # the Run stops before delivering: no branch, PR or merge on a public repo
         (a,) = self.home.attempts()
         self.assertEqual(a["status"], "stopped", a["reason"])
@@ -254,7 +256,7 @@ class TheRepositoryMustBePrivate(Case):
                          ("open", before["comments"], before["labels"]))
         self.assertEqual(len(self.project_gh().list_issues()), 1, "the follow-up was not filed")
         self.assertEqual(self.project_gh()._load().get("prs", {}), {}, "no branch pushed, no PR opened")
-        self.assertEqual([x["op"] for x in self.todo()], ["comment", "add_label"])
+        self.assertEqual([x["op"] for x in self.todo()], ["comment", "comment", "add_label"], "the answer, and the label with its note")
         self.change(private=True)
         r = self.home.sia("resume", timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -263,6 +265,34 @@ class TheRepositoryMustBePrivate(Case):
         after = self.project_gh().get_issue(1)
         self.assertEqual((after["state"], self.todo()), ("closed", []))
         self.assertIn("needs-info", after["labels"])
+
+    def test_an_approved_one_waits_until_the_person_says_that_everyone_may_read_it(self):
+        self.own({1: writes(1), 2: writes(2)})
+        n = self.front_item()
+        self.change(private=False)
+        self.item("SIA's own")
+        self.assertIn("SIA may not write in front's repository since", self.serve().stdout)
+        self.assertEqual(self.places(), [(("sia", 1), "succeeded")])
+        self.assertIn("sia project public front yes", status.screen(Kernel(self.home.path), 100))
+        self.assertIn("it cannot start. SIA may not write in someone/sia-front now", status.one(Kernel(self.home.path), f"front#{n}")[1])
+
+        claude_login.save_token(self.home.kernel, b"made up")  # next to a public repo no agent may read the keychain
+        self.assertEqual(self.home.sia("project", "public", "front", "yes").returncode, 0)
+        self.serve()
+        self.assertIn((("front", n), "succeeded"), self.places())
+        done = self.project_gh().get_issue(n)
+        self.assertEqual((done["state"], self.todo()), ("closed", []))
+        self.assertIn("SIA finished this Order", done["comments"][-1])
+
+    def test_with_the_persons_word_a_public_one_is_opened_and_approved_into(self):
+        self.own({})
+        self.assertEqual(self.home.sia("project", "queue", "front", "sia").returncode, 0)
+        self.change(private=False)
+        self.assertIn("say so with `sia project public front yes`", self.home.sia("project", "queue", "front", "own").stdout)
+        self.assertEqual(self.home.sia("project", "public", "front", "yes").returncode, 0)
+        r = self.home.sia("project", "queue", "front", "own")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.front_item()
 
     def test_the_answer_is_only_used_for_a_minute(self):
         self.own({})
@@ -290,6 +320,24 @@ class ProjectsInTrouble(Case):
             self.project_gh().fail_next(op, 0)
         self.serve()
         self.assertIn((("front", 1), "succeeded"), self.places())
+
+    def test_while_the_list_of_projects_is_wrong_a_command_on_an_order_says_what_is_wrong_with_it(self):
+        self.own({})
+        n, f = self.project_gh().create_issue("The home page", "Acceptance: there is app.txt."), self.home.kernel / "config.json"
+        good = f.read_text()
+        raw = json.loads(good)
+        f.write_text(json.dumps({**raw, "projects": {**raw["projects"], "other": {"repo": "nonsense"}}}))
+        for command in (("approve",), ("order", "hold")):
+            with self.subTest(command):
+                said = self.home.sia(*command, f"front#{n}")
+                self.assertEqual(said.returncode, 2, said.stdout + said.stderr)
+                self.assertIn('Project other\'s repo must be written as "owner/repo"', said.stdout)
+                self.assertIn("kernel/config.json", said.stdout)
+                self.assertNotIn("Register", said.stdout, "it is registered")
+        self.assertEqual(self.front_items(), {})
+        f.write_text(good)
+        self.assertEqual(self.home.sia("approve", f"front#{n}").returncode, 0)
+        self.assertIn("No queue is named nobody. Register the project first", self.home.sia("approve", "nobody#1").stdout)
 
     def test_a_blocker_in_another_repository_is_not_dispatched(self):
         self.own({1: writes(1)})

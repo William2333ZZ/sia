@@ -35,7 +35,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from kernel import claude_login, egress, supply
-from kernel.limits import ConfigError
+from kernel.limits import ConfigError, NoRunMayStart
 
 SYSTEM = sys.platform
 HOME = Path(os.path.realpath(Path.home()))
@@ -91,7 +91,7 @@ SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
 PLUGIN_COPY_IGNORED = (".DS_Store",)
 
 
-class PluginCopyChanged(ConfigError):
+class PluginCopyChanged(NoRunMayStart):
     """The plugin copy the Kernel holds does not match its registered digest; str() is a plain explanation for people."""
 
 
@@ -1799,7 +1799,7 @@ def require_sandbox() -> None:
     if BWRAP in _sandbox_started:
         return
     if why := sandbox_problem():
-        raise ConfigError(f"SIA did not start: it runs AI only in the sandbox, and {why}.\n{sandbox_fix()}")
+        raise NoRunMayStart(f"SIA did not start: it runs AI only in the sandbox, and {why}.\n{sandbox_fix()}")
     _sandbox_started.add(BWRAP)
 
 

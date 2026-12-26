@@ -59,8 +59,8 @@ The first version traded this exposure for a simpler Kernel.
 The owner decided on 2026-12-15 that a home whose seats do not include Claude Code reads no keychain at all: its
 instances get neither the keychain nor the `gh` login, and its project Runs need no Claude login.
 While agents can read the keychain, no project Run starts, and no Run starts while GitHub reports SIA's queue
-repository public or `github.public` is set. When GitHub does not answer and nothing declares it public, Runs
-go ahead.
+repository public, `github.public` is set, or `public` at a project names its repository. When GitHub does not answer
+and nothing declares it public, Runs go ahead.
 Enforced by `launcher.reads_keychain`, `config.reads_keychain`, `supply.needs_keychain`, `desks.keychain_exposed`,
 `project_flow.keychain_problem`, `tests/test_claude_login.py`, `tests/test_trusted_authors.py`,
 `tests/test_projects.py` and `tests/test_mcode.py`.
@@ -187,11 +187,20 @@ Enforced by `kernel/picking.py`, `kernel/order_drafts.py` and `tests/test_pickin
 
 A project is registered in `projects.<name>` (`repo`, `branch`, `check`) by `sia project add` or
 `sia project onboard`. The Kernel runs only that check command, then pushes `sia/<Run>` and merges into the
-target branch. Project repositories must be private.
+target branch. A project repository is private, or the person has said for it that everyone may read what SIA
+writes there: `"public": "<owner>/<repo>"` in `projects.<name>`, set by `sia project public <name> yes` or by
+`sia project onboard`, which asks or takes `--public`. The word names the repository it was said for and counts for no
+other, also not when somebody changes `repo` by hand, and no agent, Line, Order or label can set it. Without it SIA
+writes nothing in a public repository, approves no Order for it and starts none. A word that is taken back in the
+Kernel config counts no more at once, also while another setting there is wrong and SIA goes by the config from
+before. While that file cannot be read, or its list of projects is wrong, nobody can tell whether the word still stands:
+SIA writes nothing in a public repository and tries again. `github.public` counts in the same way.
+What SIA writes shows the owner's reasons and the text of Orders, so to publish it is the owner's decision.
 One Run loop should deliver to any repository, not only to SIA.
 The check command comes from the Kernel config, never from the repository; changes to `.github/`, links that
 leave the tree and submodules are refused.
-Enforced by `kernel/projects.py`, `kernel/project_tree.py`, `kernel/project_flow.py` and `tests/test_projects.py`.
+Enforced by `desks.may_write`, `config.Config.still`, `kernel/projects.py`, `kernel/project_tree.py`,
+`kernel/project_flow.py` and `tests/test_projects.py`.
 
 ## ADR-0026, ADR-0032. The keeper
 
@@ -259,9 +268,10 @@ Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself
 
-While `sia serve` runs, a Run stopped by a crash, by the service manager, by GitHub not answering, or by an agent
-program's model service not being there resumes by itself, at most `self_resume.max_per_run` (3) times, with growing
-waits.
+While `sia serve` runs, a Run stopped by a crash, by the service manager, by GitHub not answering, by a Kernel config
+that does not show whether everyone may read a project (ADR-0025), or by an agent program's model service not being there
+resumes by itself, at most `self_resume.max_per_run` (3) times, with growing waits. For GitHub and for that config the
+Kernel looks first, and uses no try while the answer is missing.
 The model service was not there (`agents.Unavailable`) when a call failed and upstream answered the program's last
 request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last try to
 reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use, a 4xx)
@@ -305,7 +315,8 @@ Enforced by `kernel/agents.py` (`refusal_until`) and `tests/test_gateway_quota.p
 
 On GitHub only the repository's owner and the logins in `github.trusted_authors` count. The Kernel drops every
 other author's issues, comments and pull requests in `kernel/github_channel.py`. SIA's own queue may be public
-only with `"github": {"public": true}`; a project's queue stays private.
+only with `"github": {"public": true}`, and a project's queue only with the word of ADR-0025. That word lets SIA
+write there. It lets no other author in.
 On a public repository anyone can write text in front of SIA.
 No GitHub call goes around the channel.
 Enforced by `tests/test_trusted_authors.py` and `tests/test_boundaries.py`.

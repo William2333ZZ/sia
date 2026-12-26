@@ -20,8 +20,8 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
     """The next Order that can be done: approved, locked, still open, and every Order blocking it is closed; one the
     person put first wins (the latest of them), then the lowest number.
     taken: Orders a Run is already doing (or that stopped halfway); not taken again (ADR-0016).
-    seated(project name or None): whether that Agency has a free seat now; skipped if not (ADR-0027). Not given:
-    not checked."""
+    seated(project name or None): whether an Order for that project can start now: its Agency has a free seat, and SIA may
+    write in its repository (ADR-0027); skipped if not. Not given: not checked."""
     k, gh, store = desk.k, desk.gh, desk.items
     items = store.load()
     issues = gh.list_issues()

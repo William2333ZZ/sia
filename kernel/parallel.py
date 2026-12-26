@@ -176,7 +176,7 @@ class Pool:
     resident: bool  # stays running: does not stop when the queue is empty, waits for new approvals
     cfg: Any
     conf: InUse
-    queues: project_queues.Queues  # projects' own queues (ADR-0027)
+    queues: project_queues.Queues  # the projects: their own queues, and whether SIA may write there (ADR-0027)
     keeping: keeper.Watch  # the keeper (ADR-0026): when off, each round only asks once and does nothing
     resumer: resuming.Resumer  # Runs stopped because the Kernel process was gone, the system ended it, or GitHub was unreachable (ADR-0033)
     adopted: dict[str, int]
@@ -541,7 +541,7 @@ class Pool:
         taken = desks.on(desk, doing)
         seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if self.team.assigned else None
         try:
-            item = order_queue.take_next(desk, taken, seated)
+            item = order_queue.take_next(desk, taken, lambda p: (seated is None or seated(p)) and self.queues.takes(p))
         except limits.ConfigError as e:
             # Still no GitHub after a few retries (#39): work in progress finishes as usual; try again a little later.
             # A resident dispatcher keeps trying and tells the decision maker once only after two failures in a row (a
@@ -615,7 +615,8 @@ class InUse:
     starts read that one, and the real one again as soon as it is fixed (k.config.file decides at each read)."""
 
     def __init__(self, k, cfg) -> None:
-        self.k, self.bad = k, ""  # bad: what is wrong with the real one now
+        self.k, self.bad = k, ""  # bad: what is wrong with the real one now, or why no Run may start with it (outside)
+        self.outside = False  # limits.NoRunMayStart: it can go away while the file stays as it is, so each round looks again
         self.cfg, self.team = cfg, agents.from_config(cfg.agent)
         k.config.drop_last_good()  # left by the last dispatcher when it exited by accident
         k.config.note_read()
@@ -648,21 +649,23 @@ class InUse:
 
     def refresh(self, dm) -> None:
         stamp = _stamp(self.k.config.real)
-        if stamp == self.stamp:
+        if stamp == self.stamp and not self.outside:
             return
         k = self.k
         try:
             _, text, cfg, team = self._read()
         except Exception as e:  # noqa: BLE001 -- whatever the config is changed to, it must not bring dispatch down
-            self.stamp, was, self.bad = stamp, self.bad, str(e) or type(e).__name__
+            self.outside = isinstance(e, limits.NoRunMayStart)
+            self.stamp, was, self.bad = stamp, self.bad, (limits.refusal_reason(e) if self.outside else str(e)) or type(e).__name__
             if self.bad == was:  # the same reason: until it recovers, one record and one alert only (#802)
                 return
             k.record.event("config_reload_failed", None, reason=self.bad[:300])
-            self._note(k.config.note_unread, self.bad)
-            kernel_flow.alert(k, dm, f"{k.config.UNREAD}: the dispatcher goes on with the config from before the change, "
-                                     f"and reads it in by itself once it is fixed. Reason: {self.bad}")
+            head, then = (k.config.NO_RUN, "it starts them again by itself once this is put right") if self.outside else (
+                k.config.UNREAD, "the dispatcher goes on with the config from before the change, and reads it in by itself once it is fixed")
+            self._note(k.config.note_unread, head, self.bad)
+            kernel_flow.alert(k, dm, f"{head}: {then}. Reason: {self.bad}")
         else:
-            self.stamp, self.bad, self.cfg, self.team = stamp, "", cfg, team
+            self.stamp, self.bad, self.outside, self.cfg, self.team = stamp, "", False, cfg, team
             self._keep(text)
             self._note(k.config.note_read)
             k.record.event("config_reloaded", None, parallel=cfg.parallel_attempts)

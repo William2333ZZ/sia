@@ -359,7 +359,8 @@ class SkillCopyCheck(unittest.TestCase):
             "limits": {"per_attempt_usd": 1, "per_attempt_minutes": 1, "total_usd": 1},
             "agent": {"adapter": "claude-code"}, "linux": {"experimental": ["claude-code"]}}))
         held = launcher.PLUGINS["mattpocock-skills"]
-        with unittest.mock.patch.dict(launcher.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}):
+        with unittest.mock.patch.dict(launcher.PLUGINS, {held.name: dataclasses.replace(held, sha256="0" * 64)}), \
+                unittest.mock.patch.object(agents.ClaudeCodeAdapter, "unready", return_value=None):  # set up on this machine or not
             k = supervisor.Kernel(home)
             code, text = k.run("随便")
             self.assertEqual(code, runs.EXIT_REFUSED)

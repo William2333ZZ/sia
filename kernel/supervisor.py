@@ -213,6 +213,12 @@ class Kernel:
                                            "repository) or `... sia` (in SIA's repository).")
             ok, text = projects.set_queue(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "public":
+            if not name or repo not in ("yes", "no"):
+                return runs.EXIT_REFUSED, ("Not changed: write `sia project public <name> yes` (everyone may read what SIA writes in the "
+                                           "project's repository) or `... no` (SIA writes there only while it is private).")
+            ok, text = projects.set_public(self, name, repo == "yes")
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "goal":
             if not (name and (repo or "").strip()):
                 return runs.EXIT_REFUSED, "Not changed: write `sia project goal <name> \"what this project should become\"`."
@@ -537,8 +543,8 @@ class Kernel:
 
     def status(self) -> tuple[int, str]:
         code, text = self._status()
-        why = self.config.why_unread()  # the dispatcher cannot read the config: said first, not in the middle of other status (#802)
-        return code, (f"{self.config.UNREAD}. Reason: {why}\n\n" if why else "") + text + f"\n\n{kernels.about()}"
+        head, why = self.config.why_unread()  # the dispatcher does not take in the config: said first, not in the middle of other status (#802)
+        return code, (f"{head}. Reason: {why}\n\n" if why else "") + text + f"\n\n{kernels.about()}"
 
     def _status(self) -> tuple[int, str]:
         self.runs.recover()
@@ -551,7 +557,7 @@ class Kernel:
             return runs.EXIT_OK, "\n\n".join(x for x in (
                 "No Runs yet.", queue, self._gates_text(), candidate_checks.remote_status(self)) if x).strip()
         # Written now from the Run states (not read from summary.md): a summary an older Kernel wrote lacks the "old way, too high" note (#35).
-        text = summary_text(attempts)
+        text = summary_text(resuming.shown(self, attempts))
         plan = plan_usage.status_line(self.kernel_dir)  # how much of each program's plan is used now (#38, only shown to a person)
         head = "\n".join(x for x in (queue, self._gates_text(), *(desks.todo_text(d) for d in desks.every(self)), plan,
                                      candidate_checks.remote_status(self),

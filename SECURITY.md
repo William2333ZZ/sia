@@ -64,11 +64,11 @@ These are classes of risk that remain. Each is a known trade, not an oversight.
   and act as you. Close the tab of a page that has ended.
 - **Logins in reach.** Without `sia claude-login`, agents on macOS read your login keychain when a seat uses
   Claude Code, which also holds the `gh` token, so they can push, merge and do anything else your GitHub account
-  can. SIA then refuses Runs for projects, and for its own queue when GitHub reports it public or `github.public`
-  is set. If GitHub does not answer and `github.public` is unset, Runs go ahead. With a stored login, agents still
-  hold that Claude token, because they need it to work, and on Linux it is handed into the sandbox. A home whose
-  seats do not include Claude Code reads no keychain at all: nothing of yours is in reach there, and nothing is
-  refused for it.
+  can. SIA then refuses Runs for projects, and every Run when GitHub reports its own queue public, `github.public`
+  is set, or you said that a project may be public. If GitHub does not answer and you said neither, Runs go ahead.
+  With a stored login, agents still hold that Claude token, because they need it to work, and on Linux it is handed
+  into the sandbox. A home whose seats do not include Claude Code reads no keychain at all: nothing of yours is in
+  reach there, and nothing is refused for it.
 - **A sandbox that allows by default.** The macOS profile starts from "allow" and denies listed categories.
   Categories it does not list, such as hardware devices and shared memory, stay open. A bug in the operating
   system's sandbox is out of scope.
