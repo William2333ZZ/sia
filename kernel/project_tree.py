@@ -354,6 +354,9 @@ def history(k, p: Project, src: Path, head: str, tip: str) -> str:
         for said, ask in (("one", ("--is-ancestor", tip, head)), ("one", ("--is-ancestor", head, tip)), ("parted", (head, tip))):
             if git(both, "merge-base", *ask, ok=(0, 1, 128))[0] == 0:
                 return said
+        # An older git (2.34) takes a commit that it cannot read for the end of the history; this stops there. That head is
+        # not there at all, as in a partial clone, is no fault.
+        git(both, "rev-list", "--quiet", "--ignore-missing", head, tip)
     return ""
 
 
