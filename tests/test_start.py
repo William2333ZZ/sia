@@ -316,7 +316,7 @@ class FromNothing(Case):
         self.assertEqual((code, list(self.raw()["projects"])), (runs.EXIT_OK, ["my-app"]), out)
         said = " ".join(out.split())
         self.assertIn("On Linux you allow that once the project is connected, with `sia project packages <name> yes`", said)
-        offer = "If they install packages, let them: `sia project packages my-app yes`."
+        offer = "If they install packages, let them: sia project packages my-app yes"
         self.assertEqual(said.count(offer), 1, out)
         self.assertLess(said.index("To register another command:"), said.index(offer))
 

@@ -42,7 +42,7 @@ for host in sys.argv[1:]:
 sys.exit(closed)
 """
 OPEN, REFUSED, NONE = "HTTP/1.1 200 Connection established", "HTTP/1.1 403 Forbidden", "no network"
-OFFER = "If they install packages, let them: `sia project packages front yes`."
+OFFER, REASON = "If they install packages, let them:\n    sia project packages front yes", "If they install packages, let them: `sia project packages front yes`."
 
 
 class Case(ProjectCase):
@@ -238,7 +238,7 @@ class TheTests(Case):
         self.home_with(OURS)
         self.assertTrue(self.tried().endswith("\n" + OFFER))
         said = self.home.sia("project", "try", "front").stdout
-        self.assertEqual((said.splitlines()[-1], said.count(OFFER)), (OFFER, 1))
+        self.assertEqual((said.rstrip().endswith("\n" + OFFER), said.count(OFFER)), (True, 1), said)
         self.assertIn(", or give another command: ", said)
         (seen,) = json.loads(self.home.sia("status", "--json").stdout)["tests_to_pass"]
         self.assertEqual(seen["notes"], [OFFER], "SIA's page shows it, also when it is loaded again")
@@ -246,14 +246,14 @@ class TheTests(Case):
     def test_what_they_asked_for_and_did_not_get_is_named_with_the_command_that_allows_it(self):
         self.home_with(OURS, "pypi.org", OTHER)
         self.packages("yes")
-        said = self.tried().splitlines()[-1]
-        self.assertEqual(said, f"The tests asked for {OURS} and {OTHER}, which SIA refused. `sia project packages front yes {OURS} {OTHER}` "
-                               "allows them.")
-        self.packages(*said.split("`")[1].split()[4:])
+        *_, says, command = self.tried().splitlines()
+        self.assertEqual((says, command), (f"The tests asked for {OURS} and {OTHER}, which SIA refused. To allow them:",
+                                           f"    sia project packages front yes {OURS} {OTHER}"))
+        self.packages(*command.split()[4:])
         self.tried(passes=True)
         self.register(check=f"python3 ask.py {OURS} registry.example.org")
-        self.assertEqual(self.tried().splitlines()[-1], "The tests asked for registry.example.org, which SIA refused. `sia project packages "
-                                                        "front yes registry.example.org` allows it.")
+        self.assertEqual(self.tried().splitlines()[-2:], ["The tests asked for registry.example.org, which SIA refused. To allow it:",
+                                                          "    sia project packages front yes registry.example.org"])
 
     def test_tests_that_fail_for_another_reason_say_nothing_of_packages(self):
         self.home_with()
@@ -261,7 +261,7 @@ class TheTests(Case):
         self.register(check="test -f app.txt")
         self.assertNotIn("sia project packages", self.tried())
         with mock.patch.object(launcher, "SYSTEM", "darwin"):
-            self.assertEqual(projects.about_packages(Kernel(self.home.path), "front", ()), "", "on macOS nothing is closed to them")
+            self.assertEqual(projects.about_packages(Kernel(self.home.path), "front", ()), (), "on macOS nothing is closed to them")
 
     def test_the_check_of_a_run_reaches_them_too(self):
         a = self.run_of(OURS, word=("yes", OURS))
@@ -274,15 +274,15 @@ class TheTests(Case):
     def test_a_run_whose_check_fails_without_the_word_ends_with_it(self):
         a = self.run_of(OURS)
         self.assertEqual(a["status"], "failed")
-        self.assertTrue(a["reason"].endswith(". " + OFFER), a["reason"])
+        self.assertTrue(a["reason"].endswith(". " + REASON), a["reason"])
         self.assertEqual(a["reason"].count("sia project packages"), 1)
         self.assertNotIn("sia project packages", a["merge_note"], "the agent cannot allow it")
 
     def test_a_run_whose_check_asked_for_another_host_names_it(self):
         a = self.run_of(OURS, word=("yes",))
         self.assertEqual(a["status"], "failed")
-        self.assertTrue(a["reason"].endswith(f"The tests asked for {OURS}, which SIA refused. `sia project packages front yes {OURS}` allows "
-                                             "it."), a["reason"])
+        self.assertTrue(a["reason"].endswith(f"The tests asked for {OURS}, which SIA refused. To allow it: `sia project packages front yes {OURS}`."),
+                        a["reason"])
 
     def test_tests_that_have_no_end_say_it_too(self):
         """An installer that waits for a network it does not have can outlast them."""
@@ -294,7 +294,7 @@ class TheTests(Case):
         self.file_for()
         self.serve()
         (a,) = self.home.attempts()
-        self.assertRegex(a["reason"], r"^The project's check \(`sleep 77`\) ran 1 seconds and had not finished.+ " + re.escape(OFFER) + "$")
+        self.assertRegex(a["reason"], r"^The project's check \(`sleep 77`\) ran 1 seconds and had not finished.+ " + re.escape(REASON) + "$")
 
 
 class TheAgents(Case):

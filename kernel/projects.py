@@ -251,18 +251,18 @@ def _hosts(entry: dict | None) -> tuple[str, ...]:
     return tuple(x for x in said if isinstance(x, str) and egress.NAME.fullmatch(x)) if isinstance(said, list) else ()
 
 
-def about_packages(k, name: str, refused: tuple[str, ...]) -> str:
-    """What the person can do when the tests of this project failed and packages may be why; "" when that is not so. refused: the
-    hosts that the tests asked for and SIA refused. Whether they install any nobody can tell without the word: a program that
-    finds no network asks for no host."""
+def about_packages(k, name: str, refused: tuple[str, ...]) -> tuple[str, ...]:
+    """(What the person can do, the command for it) when the tests of this project failed and packages may be why; empty when that
+    is not so. refused: the hosts that the tests asked for and SIA refused. Whether they install any nobody can tell without the
+    word: a program that finds no network asks for no host."""
     if launcher.SYSTEM != "linux":
-        return ""
+        return ()
     if not packages(k, name):
-        return f"If they install packages, let them: `sia project packages {name} yes`."
+        return "If they install packages, let them", f"sia project packages {name} yes"
     if refused:
-        return (f"The tests asked for {' and '.join(refused)}, which SIA refused. `sia project packages {name} yes {' '.join(refused)}` "
-                f"allows {'them' if refused[1:] else 'it'}.")
-    return ""
+        return (f"The tests asked for {' and '.join(refused)}, which SIA refused. To allow {'them' if refused[1:] else 'it'}",
+                f"sia project packages {name} yes {' '.join(refused)}")
+    return ()
 
 
 def packages_said(k) -> str:

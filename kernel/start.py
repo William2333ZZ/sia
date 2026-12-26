@@ -249,7 +249,7 @@ class Guide:
         if not passed:
             say("  SIA merges nothing into its copy until this passes there. Once you have committed a repair in your folder, this",
                 "  takes it and tries again:", f"  {doctor.sia(self.home, 'start', str(self.folder))}",
-                "  To register another command:", f"  {self.alone}", *([f"  {to_do}"] if to_do else []))
+                "  To register another command:", f"  {self.alone}", *([f"  {to_do}".replace("\n", "\n  ")] if to_do else []))
 
     def init_line(self, home: Path) -> str:
         """The command that only makes this home; "" where none can be made."""

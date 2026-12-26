@@ -426,7 +426,7 @@ def _tried(k, p, repo: Path, commit: str, seconds: float) -> tuple[bool | None, 
             line_packages.put_line(k, {"line": {"name": line, "number": line_packages.line_current(k, line)}}, folder.parent)
     ran: dict = {}
     code, out = sandbox_run.try_once(k, p.check, lay_out, seconds, projects.packages(k, p.name), ran)
-    besides = projects.about_packages(k, p.name, ran["refused_hosts"])
+    besides = ":\n    ".join(projects.about_packages(k, p.name, ran["refused_hosts"]))
     if code is None:
         return None, f"It was not done after {seconds:g} seconds, and a Run gives it no more.", besides
     last = _last_lines(out)
