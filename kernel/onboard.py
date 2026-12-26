@@ -251,8 +251,9 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     seats_step = _seats(k, raw, candidate, plan, seats)
     label = [] if local or plan.p.own_queue else [_label(k, plan)]
     about = [Step(_what_sia_does(plan), note=True)] if before is None else []
-    plan.steps = [*about, reach, *_public_step(k, plan), *_seed_step(k, plan, refs, same, start), *install[1:],
-                  _register(plan, before), _queue(plan, before), _line_step(k, plan), seats_step,
+    # A home that keeps its own Orders has the project's repo beside them, and no labels.
+    plan.steps = [*about, *([] if local else [reach]), *_public_step(k, plan), *_seed_step(k, plan, refs, same, start), *install[1:],
+                  _register(plan, before), *([] if local else [_queue(plan, before)]), _line_step(k, plan), seats_step,
                   *_folder_step(k, plan, seed, folder), *label]
     plan.first_order = _first_order(raw, plan.p, local, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)

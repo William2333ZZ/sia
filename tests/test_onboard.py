@@ -828,6 +828,7 @@ class LocalQueue(Case):
                          {"name": "front", "repo": "local/front", "connected": False, "needs": "", "says": "", "command": ""})
         self.assertEqual({tuple(s) for s in plan["steps"]}, {("text", "change", "undo", "note")})
         self.assertTrue([s for s in plan["steps"] if s["change"] and s["undo"]] and [s for s in plan["steps"] if s["note"]])
+        self.assertNotRegex(" ".join(s["text"] for s in plan["steps"]), "can be reached|with the label", "there is no GitHub")
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.data(str(work), "--check", CHECK), {**plan, "connected": True})
         self.assertEqual(self.raw()["projects"]["front"]["repo"], "local/front")
