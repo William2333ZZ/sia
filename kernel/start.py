@@ -322,10 +322,15 @@ class Guide:
               "This line makes `sia` a command in this terminal. To keep it, add it" if alias else \
               "This line tells `sia` in this terminal which home to use. To keep it, add it"
         say("", "6. Your first Order", f"  SIA is ready for {p.name}. Nothing runs before you approve it.", "")
-        then, run, after = ("file it and approve it", [], ["  SIA takes it at once, and each one that you approve later."]) \
-            if self.background(k) else ("file it, approve it and run it", ["    sia serve --until-idle"], [
+        then, run, after = "file it and approve it", [], ["  SIA takes it at once, and each one that you approve later."]
+        if self.background(k):
+            pass
+        elif k.run_lock_held():  # a second one would not start
+            after = ["  SIA runs already and takes it, as long as it stays up. `sia service start` has the system keep it running."]
+        else:
+            then, run, after = "file it, approve it and run it", ["    sia serve --until-idle"], [
                 "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
-                "  `sia service start` has the system do that."])
+                "  `sia service start` has the system do that."]
         say(*([f"  {use} to your shell's start-up", "  file:", *home, *alias, ""] if home or alias else []),
             "  Write the Order in a file, order.md, in the folder where you type these commands: one thing to change,",
             f"  where it is, and what counts as done. SIA works from this text alone. Then {then}:",
@@ -339,18 +344,22 @@ class Guide:
             f"    {doctor.sia(self.home, 'open')}"]))
 
     def background(self, k: Kernel) -> bool:
-        """Whether SIA takes an approved Order without another command. Where it does not run, the person is asked whether the
-        system shall keep it running; a no leaves everything as it is."""
-        if k.run_lock_held():
+        """Whether SIA takes an approved Order without another command. Where the system does not keep it running yet, the person is
+        asked whether it shall; a no leaves everything as it is. SIA in a terminal of theirs ends with that, or before."""
+        if service.resident(k):
             return True
         try:
-            if not os.isatty(0) or not ask("  Keep SIA running in the background? It takes each Order that you approve, also after this "
-                                           "computer starts again, until `sia stop`. [y/n, Enter for y] ", questions.yes, "y", no=""):
+            if not os.isatty(0) or not ask("  Keep SIA running in the background? It takes each Order that you approve, and is back when you "
+                                           "log in after a restart. `sia stop` ends it. [y/n, Enter for y] ", questions.yes, "y", no=""):
                 return False
-            code, text = service.command(k, "start")
         except KeyboardInterrupt:
             say("")
             return False
+        try:
+            code, text = service.command(k, "start")
+        except KeyboardInterrupt:
+            say("", "  SIA may be starting in the background now. `sia service status` says so, and `sia stop` stops it.", "")
+            return service.resident(k)
         say(*(f"  {line}" for line in text.splitlines()), "")
         return code == runs.EXIT_OK
 

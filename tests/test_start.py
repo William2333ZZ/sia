@@ -13,7 +13,9 @@ python3 -m unittest tests.test_start -v
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
+import io
 import json
 import os
 import re
@@ -27,8 +29,9 @@ import time
 import tracemalloc
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from kernel import demo, doctor, runs, sandbox_run
+from kernel import demo, doctor, runs, sandbox_run, service, start
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
 from tests.model_service import KEY, MODEL
@@ -67,11 +70,14 @@ home = Path(os.environ["HOME"]) / "sia-home"
 job, config, pid = service.unit(home), home / "kernel" / "config.json", home / "job.pid"
 if {{"bootstrap", "enable"}} & {{*sys.argv}}:
     assert job.file.read_text() == service.render(job)
+    (home.parent / "config.was").write_text(config.read_text())
     config.write_text(json.dumps({{**json.loads(config.read_text()), "agent": {{**demo.AGENT, "adapter": "fake"}}}}))
     pid.write_text(str(subprocess.Popen(job.argv, env={{"HOME": os.environ["HOME"], **dict(job.env)}}, start_new_session=True,
                                         stdin=subprocess.DEVNULL, stdout=open(job.log, "w"), stderr=subprocess.STDOUT).pid))
 elif {{"print", "show"}} & {{*sys.argv}}:
-    sys.exit(113)  # no such job yet
+    if not pid.exists() or os.system(f"kill -0 {{pid.read_text()}} 2> /dev/null"):
+        sys.exit(113)  # no such job yet
+    print("state = running\\nLoadState=loaded\\nActiveState=active")
 """
 WHERE, MINUTES, A_RUN, A_DAY = "Where?", "Minutes", "tokens a Run may use", "tokens a day"
 SERVICE, NAMED, SECRET = "The service's base URL", "The model's name", "The API key, or"
@@ -352,6 +358,17 @@ class Background(Case):
                 time.sleep(0.1)
         said = subprocess.run([sys.executable, "app.py", "--version"], cwd=self.app, capture_output=True, text=True)
         self.assertEqual(said.stdout, "1.0\n", self.sia("status").stdout)
+        (self.home / "kernel" / "config.json").write_text((self.person / "config.was").read_text())
+        code, out = self.start("start", str(self.app), BACKGROUND="1")
+        self.assertEqual((code, KEEP in out, "sia serve" in out), (runs.EXIT_OK, False, False), "the system keeps it running already")
+
+    def test_ctrl_c_while_sia_starts_leaves_no_doubt_about_what_runs(self):
+        for runs_now in (True, False):
+            with mock.patch.object(start, "ask", return_value=True), mock.patch.object(start.os, "isatty", return_value=True), \
+                    mock.patch.object(service, "resident", side_effect=[False, runs_now]), \
+                    mock.patch.object(service, "command", side_effect=KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(start.Guide.background(None, None), runs_now)
+            self.assertIn("SIA may be starting in the background now. `sia service status` says so, and `sia stop` stops it.", out.getvalue())
 
     def test_a_no_or_a_manager_that_does_not_take_it_leaves_the_command_for_a_terminal(self):
         answers = self.answered(*HOME, TEST, CONNECT)
@@ -369,8 +386,9 @@ class Background(Case):
         self.assertIn("sia serve --until-idle", out)
         with open(self.home / "kernel" / "supervisor.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            code, out = self.start("start", str(self.app), BACKGROUND="1")
-        self.assertEqual((code, KEEP in out, "sia serve" in out), (runs.EXIT_OK, False, False), "it runs already")
+            code, out = self.start("start", str(self.app), answers=[(KEEP, "n")], BACKGROUND="1")
+        self.assertEqual((code, "sia serve" in out), (runs.EXIT_OK, False), "a second one would not start")
+        self.assertIn("  SIA runs already and takes it, as long as it stays up. `sia service start` has the system keep it running.", out)
 
 
 class CarryingOn(Case):
