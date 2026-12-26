@@ -204,8 +204,9 @@ CHECKLIST = {
                   "tests.test_finding_programs"),
     },
     "kernel/egress.py": {
-        "prevents": "A program with a way out of the Linux sandbox reaches only its own hosts (supply.Program.egress), "
-                    "by name, over TLS on port 443, and nothing on this machine or a local network (ADR-0039).",
+        "prevents": "A start with a way out of the Linux sandbox reaches only the hosts it lists (its program's own, and "
+                    "those a person named for its project's packages), by name, over TLS on port 443, and nothing on this "
+                    "machine or a local network (ADR-0039, ADR-0047).",
         "asks": ("Does the relay still answer only CONNECT <host>:443 for a listed name, compared exactly, with no "
                  "address, other port, other method or trailing dot let through?",
                  "Does it still resolve the name itself and refuse it when any address is not public (loopback, "
@@ -666,11 +667,13 @@ CHECKLIST = {
                  "under sia/, and is a check command still a list of arguments?",
                  "Do the checks before dispatch (not_dispatchable, target_of) still accept only registered "
                  "projects, and only the project recorded at lock time?",
-                 "Do the commands that change the registry (add, set_goal, set_queue, set_line, set_public) still change only "
+                 "Do the commands that change the registry (add, set_goal, set_queue, set_line, set_public, set_packages) still change only "
                  "this one setting of this one project?",
                  "Can anything but the person's own command set public, does it still count only for the repo that it names, and does add "
-                 "still drop it for another repo?"),
-        "tests": ("tests.test_projects",),
+                 "still drop it for another repo?",
+                 "Can anything but the person's own command name a host for packages, is each one the name of a host and no address, "
+                 "and is the list read anew from the real config, so that a no counts for the next program that starts?"),
+        "tests": ("tests.test_projects", "tests.test_packages"),
     },
     "kernel/line_packages.py": {
         "prevents": "Installing a Line package copies only regular files, caps their size, and goes by fingerprint; "

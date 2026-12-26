@@ -1788,7 +1788,7 @@ code = subprocess.Popen(command, stdin=subprocess.DEVNULL).wait()
 sys.stdout.flush()
 os._exit(code if code >= 0 else 128 - code)
 """
-# The same boot in front of a program with a way out of the Linux sandbox (launcher.Launch.egress, ADR-0039): the port
+# The same boot in front of a program with a way out of the Linux sandbox (launcher.Launch, ADR-0039): the port
 # is its proxy and the socket the Kernel's egress relay (kernel/egress.py), not the model gateway. Its program keeps
 # its standard input (the prompt) and the descriptors the Kernel handed over (a login token's pipe), which the boot
 # above gives OpenCode none of; the boot's own sockets are never inherited (Python makes them non-inheritable).
@@ -1799,13 +1799,24 @@ if EGRESS_BOOT == GATEWAY_BOOT:
 
 
 def through_egress(inst: launcher.Instance, launch: launcher.Launch) -> launcher.Launch:
-    """On Linux, launch behind EGRESS_BOOT with its way out (launcher.serving_egress opens the program's hosts alone);
+    """On Linux, launch behind EGRESS_BOOT with its way out (launcher.serving_egress opens the program's own hosts);
     elsewhere launch as it is (on macOS the sandbox's own network rules apply)."""
     if launcher.SYSTEM != "linux":
         return launch
-    boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / launcher.EGRESS_SOCKET),
-            str(launcher.EGRESS_PORT))
-    return dataclasses.replace(launch, argv=(*boot, *launch.argv), egress=True)
+    return dataclasses.replace(launch, argv=(*_egress_boot(inst), *launch.argv), egress=True)
+
+
+def with_packages(inst: launcher.Instance, launch: launcher.Launch, hosts: tuple[str, ...]) -> launcher.Launch:
+    """launch with a way out to hosts too, which projects.packages names (none off Linux). It stands behind one EGRESS_BOOT: its own
+    way out's, or one more in front of whatever it starts with, which can be the boot of a model gateway."""
+    if not hosts:
+        return launch
+    boot = () if launch.egress else _egress_boot(inst)
+    return dataclasses.replace(launch, argv=(*boot, *launch.argv), packages=hosts)
+
+
+def _egress_boot(inst: launcher.Instance) -> tuple[str, ...]:
+    return (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT))
 PATHS = ("/responses", "/chat/completions")
 CAPS = {"per_call": "per call", "per_run": "per Run", "per_day": "per day"}
 MAX_HEADERS = 32 * 1024

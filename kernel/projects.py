@@ -40,7 +40,8 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from kernel import config, desks, filelock, line_packages, login_check, project_queues, project_tree, runs, sandbox_run
+from kernel import (config, desks, egress, filelock, launcher, line_packages, login_check, project_queues, project_tree, runs,
+                    sandbox_run)
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -55,6 +56,11 @@ BRANCH_PART_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 MAX_CHECK_ARGS = 20
 MAX_CHECK_ARG = 500
 MAX_GOAL = 4000
+# Where npm, Yarn, pip, Cargo, Go, RubyGems and Composer get packages. Go and Composer are sent on to hosts where everybody can
+# keep files too (storage.googleapis.com, codeload.github.com): a person names those themselves (ADR-0047).
+USUAL_PACKAGES = ("registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "index.crates.io",
+                  "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "index.rubygems.org",
+                  "repo.packagist.org")
 
 
 # ====================================================================== the registry
@@ -201,6 +207,10 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
         if "public" in p and not (isinstance(p["public"], str) and REPO_RE.fullmatch(p["public"])):
             return {}, (f"Project {name}'s public must name the repository in which everyone may read what SIA writes, as "
                         f"\"public\": \"{p['repo']}\"; leave it out when nobody else may")
+        if "packages" in p and p["packages"] != list(_hosts(p)):
+            return {}, (f"Project {name}'s packages must be a list of host names in lower case, such as [\"registry.example.com\"]; " +
+                        (f"`sia project packages {name} no` takes it out, and then `sia project packages {name} yes` writes it anew"
+                         if launcher.SYSTEM == "linux" else "leave it out, because on macOS it changes nothing"))
         if p.get("line") is not None and not (isinstance(p["line"], str) and line_packages.NAME_RE.fullmatch(p["line"])):
             return {}, f"Project {name}'s line must be a Line's name (lowercase letters, digits and hyphens)"
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
@@ -224,6 +234,104 @@ def word(k, name: str, repo: str) -> bool | None:
         entry = _entry(raw, name)
         return None if registry(raw)[1] and (entry is None or "public" in entry) else everyone_reads(entry, repo)
     return k.config.still(said) and said(k.config.raw())
+
+
+def packages(k, name: str) -> tuple[str, ...]:
+    """The hosts that the tests of this project and the agents that work on it reach to install packages, read anew for each
+    program that starts: those the person named, by the real file (config.Config.still) and by the config in force. None
+    while nobody can read the real file, and none on macOS, where every program reaches the internet already (ADR-0047)."""
+    return _open(k, name, k.config.raw())
+
+
+def _open(k, name: str, raw: dict) -> tuple[str, ...]:
+    """packages for a program that goes by this config."""
+    if launcher.SYSTEM != "linux":
+        return ()
+    now = _allowed(k, name) or ()
+    return tuple(host for host in _hosts(_entry(raw, name)) if host in now)
+
+
+def _runs_reach(k, name: str) -> tuple[str, ...]:
+    """packages for the Runs of a SIA at work, whoever asks."""
+    return _open(k, name, k.config.raw(k.config.for_runs))
+
+
+def _allowed(k, name: str) -> tuple[str, ...] | None:
+    """The hosts that the person named, by the real file; None while nobody can read that."""
+    return k.config.still(lambda raw: _hosts(_entry(raw, name)))
+
+
+def _hosts(entry: dict | None) -> tuple[str, ...]:
+    """The host names in what a registration (the config's own form of it) says of packages. An address is no name."""
+    said = (entry or {}).get("packages")
+    return tuple(x for x in said if isinstance(x, str) and egress.NAME.fullmatch(x)) if isinstance(said, list) else ()
+
+
+# What a person hears of a host that they allowed and that the tests of a project did not reach all the same.
+NOT_REACHED = {
+    egress.OTHER_PORT: "The tests asked for {} on another port than 443, and only port 443 is open.",
+    egress.LOCAL: "{} has an address on this computer or in its local network, which stays closed.",
+    egress.UNKNOWN: "No address was found for {}.",
+    egress.PROXY: "The proxy of this computer did not connect to {}.",
+    egress.SILENT: "{} did not answer.",
+}
+
+
+def about_packages(k, name: str, missed: dict[str, str] | None) -> list[tuple[str, tuple[str, ...]]]:
+    """What the person hears of packages when the tests of this project ran and did not pass, each with the words after `sia` of the
+    command that goes with it, if there is one. It is made anew for each reader, because it goes by what the Runs reach now. missed: the
+    hosts that the tests asked for and did not reach, with the reasons (egress.Relay.missed); None when they passed or did not
+    run. Whether they install anything nobody can tell without the word: a program that finds no network asks for no host."""
+    if missed is None or launcher.SYSTEM != "linux":
+        return []
+    out = [(NOT_REACHED[why].format(host), ()) for host, why in missed.items() if why in NOT_REACHED]
+    allowed = _allowed(k, name)
+    closed = [host for host in closed_hosts(k, name, missed) if missed[host] == egress.UNLISTED]
+    new = [host for host in closed if host not in (allowed or ())]
+    allow = ("project", "packages", name, "yes", *new)
+    # A reason can stand in a public repository, so the setting that is wrong is named by `sia doctor` alone.
+    if allowed is None:
+        out.append(("The Kernel config cannot be read, so nobody can tell what you allowed for packages. This says what is wrong:", ("doctor",)))
+    elif new:
+        out.append((f"The tests asked for {_and(new)}, which {'are' if new[1:] else 'is'} closed for this project. "
+                    f"Allow {'them' if new[1:] else 'it'} with:", allow))
+    elif not allowed:
+        out.append(("If the tests install packages, allow that with:", allow))
+    elif closed or not _runs_reach(k, name):
+        out.append((f"You allowed {_and(closed) or f'packages for {name}'}, but SIA does not go by that yet: another setting in the "
+                    "Kernel config is wrong, and until it is right SIA goes by the config from before. This names it:", ("doctor",)))
+    return out
+
+
+def closed_hosts(k, name: str, missed: dict[str, str] | None) -> list[str]:
+    """The hosts among those (about_packages) that no agent can open: the person has not allowed them, or they are in the local network."""
+    there = _runs_reach(k, name)
+    return [host for host, why in (missed or {}).items() if why == egress.LOCAL or why == egress.UNLISTED and host not in there]
+
+
+def fails_without(k, p: project_tree.Project, missed: dict[str, str] | None) -> list[str]:
+    """The closed_hosts among those that can be why the tests of p failed. When they passed last, they may have asked in vain too, such as
+    a tool that reports its use: they do without that one."""
+    without = (tests_said(k, p) or {}).get("without", ())
+    return [host for host in closed_hosts(k, p.name, missed) if host not in without]
+
+
+def _and(names: list[str]) -> str:
+    return ", ".join(names[:-1]) + (" and " if names[1:] else "") + "".join(names[-1:])
+
+
+def packages_notes(k, name: str, missed: dict[str, str] | None) -> list[str]:
+    """about_packages as SIA's page takes it: a line that begins with four spaces is a command."""
+    return [says + (f"\n    sia {' '.join(command)}" if command else "") for says, command in about_packages(k, name, missed)]
+
+
+def packages_said(k) -> str:
+    """For `sia status`: the projects whose Runs install packages, and how to end that; "" for none."""
+    names = [name for name in registered(k) if _runs_reach(k, name)]
+    if not names:
+        return ""
+    return (f"{_and(names)} may install packages from the internet. "
+            f"To take that back: `sia project packages {'<name>' if names[1:] else names[0]} no`.")
 
 
 def wrong_list(k) -> str:
@@ -337,24 +445,25 @@ def _tests_file(k, name: str) -> Path:
     return k.kernel_dir / "state" / "projects" / name / "tests.json"
 
 
-def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "", notes: tuple[str, ...] = ()) -> None:
-    """Keeps what p's test command said of the project as it is, until it passes: in a try or on a Run's change. passed: None when
-    nobody knows, says "" when nobody has tried it yet. notes: what SIA said besides, such as why a repair did not reach it."""
-    file = _tests_file(k, p.name)
-    if not passed:
-        file.parent.mkdir(parents=True, exist_ok=True)
-        filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "notes": list(notes),
-                                                "at": time.time()}, ensure_ascii=False))
-    elif tests_said(k, p):
-        file.unlink(missing_ok=True)
+def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "", notes: tuple[str, ...] = (),
+                missed: dict[str, str] | None = None) -> None:
+    """Keeps what p's test command said of the project last: in a try, or that it passed on a Run's change. passed: None when nobody
+    knows, says "" when nobody has tried it yet. notes: what SIA said besides, such as why a repair did not reach it.
+    missed: the hosts that they asked for in vain (about_packages); those of the last pass stay as "without" (fails_without)."""
+    file, before = _tests_file(k, p.name), tests_said(k, p) or {}
+    file.parent.mkdir(parents=True, exist_ok=True)
+    filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "notes": list(notes), "missed": missed,
+                                            "without": list(missed or ()) if passed else before.get("without", []), "at": time.time()},
+                                           ensure_ascii=False))
 
 
 def tests_to_pass(k) -> list[dict]:
     """The connected projects whose tests SIA has not seen pass, so that it can merge nothing for them: {"name", "passed", "says",
-    "notes", "at"}, as tests_found kept it. A project from before this was kept is not among them, nor one whose test command is
-    another now."""
-    return [{"name": p.name, **{key: said[key] for key in ("passed", "says", "notes", "at")}}
-            for p in registered(k).values() if (said := tests_said(k, p))]
+    "notes", "at"}, as tests_found kept it, with what there is to say of packages now among the notes. A project from before this
+    was kept is not among them, nor one whose test command is another now."""
+    return [{"name": p.name, **{key: said[key] for key in ("passed", "says")},
+             "notes": [*said["notes"], *packages_notes(k, p.name, said.get("missed"))], "at": said["at"]}
+            for p in registered(k).values() if (said := tests_said(k, p)) and not said["passed"]]
 
 
 def tests_said(k, p: project_tree.Project) -> dict | None:
@@ -391,7 +500,7 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
         with k.config.rewrite() as raw:
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
             before = projects.get(name) if isinstance(projects.get(name), dict) else {}
-            stay = ("queue", "goal", "line", *(["folder", "public"] if str(before.get("repo")).lower() == repo.lower() else []))
+            stay = ("queue", "goal", "line", *(["folder", "public", "packages"] if str(before.get("repo")).lower() == repo.lower() else []))
             projects[name] = {"repo": repo, "branch": branch, "check": argv, **{key: before[key] for key in stay if key in before}}
             _, problem = registry({"projects": projects})
             if problem:
@@ -476,6 +585,41 @@ def set_public(k, name: str, public: bool) -> tuple[bool, str]:
         return True, (f"SIA writes in {name}'s repository only while it is private" + (" again. What it wrote there already stays." if was else ", as before."))
     return True, "\n".join([f"Everyone may read what SIA writes in {repo}: {WHAT_IT_WRITES}. To take that back: `sia project public {name} no`.",
                             *([why] if (why := stands_still(k)) else [])])
+
+
+def set_packages(k, name: str, allow: bool, more: tuple[str, ...] = ()) -> tuple[bool, str]:
+    """The decision maker's `sia project packages <name> yes [<host> ...]|no`: whether the tests of this project and the agents
+    that work on it may install packages on Linux (packages). A yes names the usual registries, unless it only adds a host to
+    those named before. A no is taken whatever else is wrong in the config, as long as this project's entry is there."""
+    if launcher.SYSTEM != "linux":
+        return allow, ("Nothing changed: on macOS the tests and the agents of every project reach the internet already, so they can "
+                       "install packages. SIA cannot close that for one project.")
+    if wrong := next((x for x in more if not egress.NAME.fullmatch(x)), None):
+        return False, (f"Nothing changed: {brief(wrong, 80)} is not the name of a host. Write the name alone and in lower case, such as "
+                       "registry.example.com.")
+    try:
+        with k.config.rewrite() as raw:
+            entry = _entry(raw, name)
+            if allow or entry is None:
+                _registered_in(raw, name)
+            was = _hosts(entry)
+            entry.pop("packages", None)
+            if allow:
+                entry["packages"] = [*dict.fromkeys((*was, *(() if was and more else USUAL_PACKAGES), *more))]
+            hosts = entry.get("packages", [])
+    except config.Unchanged as e:
+        return False, f"Nothing changed: {e}."
+    k.record.event("project_packages_set", None, project=name, hosts=hosts)
+    who = f"The tests of {name}, and the agents that work on it,"
+    if not allow:
+        return True, f"{who} reach no host for packages from now on. A program that runs now keeps its way out until it ends."
+    if wrong := k.config.trouble():
+        who = (f"Allowed, but no Run goes by this change yet: another setting in the Kernel config is wrong. Put this right: {wrong}\n"
+               f"Once that is right, t{who[1:]}")
+    return True, (f"{who} may install packages. They reach these hosts, over HTTPS: {', '.join(hosts)}.\n"
+                  "Nothing else is open: no other host, and neither this computer nor its local network. The tests and the agents can also "
+                  "send what they read to these hosts.\n"
+                  f"To take that back: `sia project packages {name} no`. To run the tests now: `sia project try {name}`.")
 
 
 def stands_still(k) -> str:
@@ -564,7 +708,8 @@ def remove(k, name: str) -> tuple[bool, str]:
         return False, f"Nothing changed: {e}."
     k.record.event("project_removed", None, project=name)
     return True, (f"SIA works on {name} no more. Nothing was deleted: SIA's copy of it, its Orders and what its Runs made stay. Connecting "
-                  "it again goes on from there, and asks for its test command. A goal or a Line of its own you then give it anew.")
+                  "it again goes on from there, and asks for its test command. Give it again then what else it had: a goal, a Line of its "
+                  "own, and on Linux its packages.")
 
 
 def own_queue_problem(k, p: project_tree.Project) -> str:
@@ -656,6 +801,7 @@ def list_text(k) -> str:
         f"- {p.name}: branch {p.branch} of {p.repo}, check command `{p.check_text}`, Order label {LABEL_PREFIX}{p.name}; goal: "
         + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
         + ("; everyone may read what SIA writes there" if p.public else "")
+        + (f"; installs packages from {', '.join(hosts)}" if (hosts := packages(k, p.name)) else "")
         + "; your own folder: " + (folder_of(raw["projects"][p.name]) or "not known (`sia project folder`)") + _local_repo(k, p)
         for p in reg.values())
 
@@ -693,6 +839,7 @@ def status_line(k) -> str:
     lost = orphans(k)
     down = [x for d in desks.of_projects(k) if (x := project_queues.trouble_text(d))]
     down += [x + "." for x in (line_problem(k), *(line_problem(k, p.name) for p in reg.values() if p.line)) if x]
+    down += [x for x in (packages_said(k),) if x]
     if not reg and not problem and not blocked and not lost:
         return "\n".join(down)
     line = (f"projects in the Kernel config is written wrong: {problem}." if problem else

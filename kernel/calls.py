@@ -109,6 +109,7 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
                cfg: limits.KernelConfig, time_left, resume: dict | None = None,
                station: dict | None = None
                ) -> tuple[str, agents.CallOutcome, float, Path]:
+    from kernel import projects
     if not isinstance(team, agents.Team):
         team = agents.Team.single(team)
     k.programs(a, team)
@@ -128,8 +129,9 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
                    resume=resume["session"] if resume else None, **(station or {}))
     started = time.monotonic()
     prompt = _for_reviewer(a, role, _with_answers(a, prompt), cfg)
+    hosts = projects.packages(k, a["project"]["name"]) if a.get("project") else ()
     try:
-        ending, result = call(k, a, adapter, inst, prompt, budget, cfg, time_left, resume["session"] if resume else None)
+        ending, result = call(k, a, adapter, inst, prompt, budget, cfg, time_left, resume["session"] if resume else None, hosts=hosts)
     except limits.ConfigError as e:  # e.g. a skill copy changed during the Run, or the model gateway would not start
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
     return ending, result, time.monotonic() - started, inst.state_dir
@@ -161,7 +163,8 @@ def closed_guide(k, inst: launcher.Instance, launch: launcher.Launch, program: s
 
 
 def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: str, budget: Decimal,
-         cfg: limits.KernelConfig, time_left, resume: str | None = None, label: str = "") -> tuple[str, agents.CallOutcome]:
+         cfg: limits.KernelConfig, time_left, resume: str | None = None, label: str = "",
+         hosts: tuple[str, ...] = ()) -> tuple[str, agents.CallOutcome]:
     """Run one agent call in the sandbox and say how it ended: (ending, outcome).
 
     The adapter describes the start (adapter.launch) of the prompt with {pstack} filled in (with_paths); the Kernel
@@ -169,7 +172,8 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     hands over the secret it names, serves the model gateway when it relays, runs it, saves back a login the program
     refreshed into a file of its own (launcher.adopt_login), and has the adapter read what it printed: its standard
     output and the tail of its standard error (adapter.outcome). A guide the prompt names and the sandbox closes is
-    recorded (closed_guide); the call goes on.
+    recorded (closed_guide); the call goes on. hosts: where it may install packages from (projects.packages), which only a call at a
+    station of a project's Run gets.
 
     ending is ok or error when the program ended by itself; stopped, time_limit or timeout when the Kernel ended it;
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
@@ -184,6 +188,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     except limits.ConfigError as e:
         raise NotStarted(str(e)) from e
     launch = dataclasses.replace(launch, agent=True, stdin=launch.stdin and with_paths(launch.stdin, inst))
+    launch = agents.with_packages(inst, launch, hosts)
     launcher.prepare_state(inst, (k.kernel_dir,), launch)
     if closed := closed_guide(k, inst, launch, adapter.name):  # said, not stopped: the agent still has its Order
         k.record.event("pstack_unreadable", a["id"], role=inst.role, program=inst.program, why=closed)

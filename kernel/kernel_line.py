@@ -97,7 +97,7 @@ FROZEN = (
     "kernel/zone_copy.py",  # copies the work copy into the Kernel's hands
     "kernel/agents.py",
     "kernel/supply.py",  # the agent programs and the supplier each belongs to
-    "kernel/egress.py",  # the Linux sandbox's way out: a program's own hosts on 443, nothing else (ADR-0039)
+    "kernel/egress.py",  # the Linux sandbox's way out: the hosts a start lists, on 443, nothing else (ADR-0039)
     "kernel/own_commands.py",
     "kernel/workflow_host.py",
     "kernel/review_copy.py",  # the workspace baseline and the review copy: what the reviewer reads is what is stored

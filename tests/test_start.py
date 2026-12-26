@@ -33,13 +33,14 @@ from unittest import mock
 
 from kernel import demo, doctor, runs, sandbox_run, service, start
 from kernel.supervisor import Kernel
-from tests import at_terminal, model_service
+from tests import at_terminal, linux_pretend, model_service
 from tests.model_service import KEY, MODEL
 
 REPO = Path(__file__).resolve().parent.parent
 TOKEN = "sk-ant-oat01-" + "a-made-up-token-" * 3
 # bin/sia, with the sandbox taking a script in a temp folder for an installed program, no call to a real model or to gh.
 SIA = (sys.executable, "-c", model_service.PLAIN_HTTP + f"""import os, sys; sys.path.insert(0, {str(REPO)!r})
+exec(os.environ.get("FIRST", ""))  # what pretend_linux has each process run
 from kernel import cli, console, github_channel, launcher, login_check, start
 github_channel.gh_account = lambda: (launcher.Found("gh", "gh", "/usr/bin/true", ()), "someone", "")
 launcher.unreadable_in_sandbox = lambda found: ""
@@ -307,6 +308,21 @@ class FromNothing(Case):
         subprocess.run([*SIA, *(w.replace("<test command>", "python3 -m unittest") for w in change)], env=self.env,
                        check=True, capture_output=True)
         self.assertEqual(self.raw()["projects"]["my-app"]["check"], ["python3", "-m", "unittest"])
+
+    def test_on_linux_tests_that_fail_end_with_the_word_for_packages(self):
+        first = (linux_pretend.pretend_linux(self) / "entry.py").read_text().partition(linux_pretend.MARK)[0]
+        home = self.person / "h"
+        code, out = self.start("start", str(self.app), answers=[
+            (WHERE, str(home)), *self.answered(*HOME[1:]), (TEST, "test -d node_modules"), (CONNECT, "y")], FIRST=first)
+        self.assertEqual((code, list(self.raw(home)["projects"])), (runs.EXIT_OK, ["my-app"]), out)
+        said = " ".join(out.split())
+        self.assertIn("On Linux you allow that once the project is connected, with `sia project packages <name> yes`", said)
+        self.assertEqual(said.count("If the tests install packages, allow that with:"), 1, out)
+        self.assertLess(said.index("To register another command:"), said.index("If the tests install packages"))
+        allow = self.printed(out, "If the tests install packages, allow that with")
+        self.assertEqual(allow, ["--home", str(home), "project", "packages", "my-app", "yes"])
+        code, out = self.start(*allow, FIRST=first)
+        self.assertEqual((code, bool(self.raw(home)["projects"]["my-app"]["packages"])), (runs.EXIT_OK, True), out)
 
     def test_a_test_command_is_judged_as_a_run_judges_it_and_its_output_takes_no_room(self):
         k = Kernel(doctor.make_home(self.home, None, 60, None).parent.parent)

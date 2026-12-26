@@ -38,7 +38,8 @@ class Program:
     a_run_gb: int = 0  # what a Run of ten calls keeps on the disk until it ends, beside its workspace
     whose: str = ""  # said next to that, when the name alone would lead a person to another program
     # Linux: the hosts its instances may reach through the Kernel's egress relay (kernel/egress.py, ADR-0039), by name,
-    # over TLS on port 443 only. The one list of them: nothing else opens a way out of the Linux sandbox. Empty: none.
+    # over TLS on port 443 only. The one list for a program; what a person names for a project's packages is apart
+    # (projects.packages). Empty: none.
     egress: tuple[str, ...] = ()
 
 
