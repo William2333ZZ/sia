@@ -1,7 +1,7 @@
 """Which Order is next (protected Kernel).
 
 `take_next` picks the next approved and locked Order its source allows, and `settle_item` settles an Order after its
-Run. The serve loops that use them are kernel/dispatch.py (serial) and kernel/parallel.py (the pool).
+Run. The serve loop that uses them is kernel/parallel.py.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from kernel.records import attempt_text, brief
 def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
     """The next Order that can be done: approved, locked, still open, and every Order blocking it is closed; one the
     person put first wins (the latest of them), then the lowest number.
-    taken: Orders a Run is already doing (or that stopped halfway); not taken again (in parallel, ADR-0016).
+    taken: Orders a Run is already doing (or that stopped halfway); not taken again (ADR-0016).
     seated(project name or None): whether that Agency has a free seat now; skipped if not (ADR-0027). Not given:
     not checked."""
     k, gh, store = desk.k, desk.gh, desk.items
@@ -202,13 +202,13 @@ def github_down(k, e: Exception) -> str:
             "Everything in progress has finished or stopped cleanly. Run `sia serve` again when the network is back.")
 
 
-def settle_item(k, a: dict, text: str) -> str:
+def settle_item(k, a: dict, text: str) -> None:
     """An Order's Run has an outcome: on success close the issue; on failure label it sia-failed, withdraw the approval
-    and report to the decision maker. A Run that stopped halfway is left alone (`sia resume` comes back here when it
-    is done). Returns the words to add to the report."""
+    and report to the decision maker. A Run that stopped halfway is left alone (it comes back here when it is done).
+    text: the Run's own report."""
     item = desks.order_of(a)
     if not item or not (runs.is_succeeded(a) or runs.is_failed(a)):
-        return ""
+        return
     n, desk = item["number"], desks.of_run(k, a)
     shown = desk.show(n)
     if runs.is_succeeded(a):
@@ -220,14 +220,13 @@ def settle_item(k, a: dict, text: str) -> str:
             desk.items.set_approved(n, False)
             k.record.event("settle_failed", a["id"], **desk.ref(n), error=brief(str(e), 300))
             desks.todo_add(desk, {"op": "close", **desk.ref(n), "attempt": a["id"]}, e)
-            return (f"\n{shown} is done, but GitHub could not close it yet (approval withdrawn; "
-                    f"SIA will close it by itself): {e}")
+            return
         desk.items.over(n)  # not only at the next look: the person can open it again and say yes before that
-        return f"\nClosed {shown}."
+        return
     if not desk.items.fail(n, a["id"]):
-        said = f"{shown} was not done. You approved it again since then, so SIA takes it once more."
-        workflow_host.decision_maker(k).report(f"{said}\n\n{text}")
-        return f"\n{said}"
+        workflow_host.decision_maker(k).report(
+            f"{shown} was not done. You approved it again since then, so SIA takes it once more.\n\n{text}")
+        return
     try:
         desk.gh.add_label(n, order_ops.FAILED_LABEL)
         labelled = ""
@@ -237,4 +236,3 @@ def settle_item(k, a: dict, text: str) -> str:
         labelled = f" (GitHub could not add the {order_ops.FAILED_LABEL} label yet; SIA will add it by itself)"
     workflow_host.decision_maker(k).report(
         f"{shown} was not done. Its approval is withdrawn; you decide whether to approve it again.{labelled}\n\n{text}")
-    return f"\n{shown} was not done. Its approval is withdrawn.{labelled}"

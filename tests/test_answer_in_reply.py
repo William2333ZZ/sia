@@ -27,7 +27,7 @@ class InARun(Case):
         script["turns"][-1] = {"say": json.dumps(DONE)}
         self.home.config(script)
         self.home.file_and_approve()
-        ran = self.home.sia("serve")
+        ran = self.home.sia("serve", "--until-idle")
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"], ran.stdout + ran.stderr)
         self.assertEqual([e["role"] for e in self.home.events("result_in_reply")], ["implementer"])
 
@@ -36,7 +36,7 @@ class InARun(Case):
         script["turns"] = [{"say": '{"status": "working"}'}] * 12
         self.home.config(script)
         self.home.file_and_approve()
-        self.home.sia("serve")
+        self.home.sia("serve", "--until-idle")
         self.assertEqual([a["status"] for a in self.home.attempts()], ["failed"])
         self.assertEqual(len(self.home.events("call_finished")), 2)
 

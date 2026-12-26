@@ -104,7 +104,7 @@ class AQuestion(unittest.TestCase):
         first = {"ask": "Which greeting?", "result": {"skill": "implement"}, "run": [BULK]}
         home.config(implementer=implementer_ok(extra_first=[first]), decision={"kind": "cli"})
         home.file_and_approve()
-        self.assertEqual(home.sia("serve").returncode, 3)
+        self.assertEqual(home.sia("serve", "--until-idle").returncode, 3)
         [folder] = (home.path / "run" / "a-0001").glob("*-implementer")
         self.assertIn("home/.grok/runtime/program", files(folder))
         self.assertIn("tmp/scratch", files(folder))

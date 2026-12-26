@@ -19,7 +19,7 @@ import os
 import time
 import uuid
 
-from kernel import agents, desks, filelock, gates, runs
+from kernel import agents, desks, filelock, runs
 from kernel.limits import ConfigError
 
 SIA = "sia"
@@ -47,9 +47,9 @@ def check(cfg, team: agents.Team) -> None:
                               "Write a project name (lowercase letters, digits and hyphens), or sia.")
     if not team.assigned:
         return
-    if cfg.parallel_attempts <= 1 or len(team.slots) != cfg.parallel_attempts:
+    if len(team.slots) != cfg.parallel_attempts:
         raise ConfigError(f"SIA did not start: some slots in the Kernel config's agent.slots name an agency, so the slots must "
-                          f"match exactly. There are {len(team.slots)}; parallel_attempts is {cfg.parallel_attempts} (it must be more than 1).")
+                          f"match exactly. There are {len(team.slots)}; parallel_attempts is {cfg.parallel_attempts}.")
     if not team.slots_of(SIA):
         raise ConfigError("SIA did not start: every slot in the Kernel config's agent.slots is given to a project. "
                           "Leave at least one for SIA itself (no agency).")
@@ -153,8 +153,8 @@ class Counted:
             return True
         busy = {a["slot"] for a in self.k.runs.current(also=self.live) if "slot" in a
                 and (runs.is_running(a) or a["id"] in self.live)}
-        usable, _ = gates.blocked_slots(self.team, busy, self.cfg.parallel_attempts, closed)
-        return bool(usable)
+        spent = {p for p, g in closed.items() if g.kind == "quota"}
+        return any(i not in busy and self.team.works(i, closed, spent) for i in range(self.cfg.parallel_attempts))
 
     def has_own_seats(self, agency: str) -> bool:
         return False

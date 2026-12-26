@@ -339,6 +339,25 @@ class WaitingDoesNotBlockOthers(Case):
         self.assertIn("sia/asked.py", files)
         self.assertIn("sia/slow.py", files)
 
+    def test_with_one_place_the_next_order_is_done_and_the_answer_is_taken_while_sia_works(self):
+        self.home.setup({1: impl_writes({"sia/asked.py": "A = 1\n"}, ask="Add comments?"), 2: impl_writes({"sia/next.py": "B = 1\n"})},
+                        parallel=None, decision={"kind": "cli"})
+        self.approve(2)
+        proc = self.home.background("serve")
+        self.addCleanup(proc.kill)
+        done = lambda n: self.home.gh.get_issue(n)["state"] == "closed"  # noqa: E731
+        self.home.wait_for(lambda: done(2))
+        self.assertEqual(self.home.attempts()[0]["status"], "waiting")
+        r = self.home.sia("answer", "1", "No need")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.home.wait_for(lambda: done(1))
+        self.assertEqual([(a["item"]["number"], a["status"], a["resumes"]) for a in self.home.attempts()],
+                         [(1, "succeeded", 1), (2, "succeeded", 0)])
+        self.assertEqual(self.home.events("resume_requested"), [], "nobody typed `sia resume`")
+        self.assertEqual(self.home.sia("stop").returncode, 0)
+        out, err = proc.communicate(timeout=60)
+        self.assertEqual(proc.returncode, 0, out + err)
+
 
 # ====================================================================== bottom line 6: one stop stops everything
 
@@ -393,7 +412,6 @@ class ParallelCount(Case):
         self.serve()
         started, ended = self.home.events("attempt_started"), self.home.events("attempt_ended")
         self.assertLessEqual(t(ended[0]), t(started[1]))
-        self.assertEqual(self.home.events("worker_started"), [])  # did not go through parallel dispatch
         self.assertEqual(limits.load(self.home.kernel / "config.json").parallel_attempts, 1)
 
     def test_a_wrong_parallel_count_is_refused_plainly(self):

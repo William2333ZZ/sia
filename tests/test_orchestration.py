@@ -141,7 +141,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.home.cleanup)
 
     def serve(self, expect: int = 0) -> subprocess.CompletedProcess:
-        r = self.home.sia("serve")
+        r = self.home.sia("serve", "--until-idle")
         self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
         return r
 

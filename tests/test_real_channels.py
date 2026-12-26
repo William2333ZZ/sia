@@ -71,7 +71,7 @@ class DecisionMakerOnTheCommandLine(Case):
         impl["turns"] = impl["turns"][:1] + impl["turns"][2:]
         self.config(impl)
         n = self.home.file_and_approve()
-        out = self.sia("serve", expect=3)
+        out = self.sia("serve", "--until-idle", expect=3)
         paused_wall = time.monotonic()
         self.assertIn("waiting for the decision maker", out)
         self.assertIn("sia inbox", out)
@@ -91,12 +91,13 @@ class DecisionMakerOnTheCommandLine(Case):
         self.assertIn("Use sia answer", self.sia("accept", "1", expect=2))
         time.sleep(2)  # the time spent waiting does not count toward the time limit
         reply = self.sia("answer", "1", "要，输出\"你好\"。", expect=0)
-        self.assertIn("sia resume", reply)
+        self.assertIn("Everything Run 1 waited for is answered. If `sia serve` is running, it carries it on by itself; "
+                      "otherwise use `sia resume 1`.", reply)
         self.assertEqual(self.sia("inbox", expect=0).strip(), "Nothing is waiting for your answer or approval.")
-        self.assertEqual(self.home.attempts()[0]["status"], "waiting", "with one Run at a time an answer alone carries nothing on")
+        self.assertEqual(self.home.attempts()[0]["status"], "waiting", "no SIA is running, so nothing carries it on")
         out = self.sia("resume", expect=0)
         since_pause = time.monotonic() - paused_wall
-        self.assertIn(f"Closed #{n}", out)  # an Order started by serve is closed as usual after resuming
+        self.assertIn(f"Done this round: #{n}", out)  # an Order started by serve is closed as usual after resuming
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "succeeded")
         # After the stop the wall clock moved at least 2 seconds (the sleep above) plus a few commands; the timer added only the
@@ -118,7 +119,7 @@ class DecisionMakerOnTheCommandLine(Case):
         self.assertEqual(json.loads(self.sia("inbox", "--json", expect=0)),
                          {"items": [], "decided": [], "handed_up": [], "approved_past_screen": []})
         n = self.home.file_and_approve()
-        self.sia("serve", expect=3)
+        self.sia("serve", "--until-idle", expect=3)
         [item] = json.loads(self.sia("inbox", "--json", expect=0))["items"]
         text = item.pop("text")
         self.assertEqual(item, {"number": 1, "kind": "question", "approval": None, "run": "a-0001", "order": f"#{n}", "about": f"Order #{n}",
@@ -132,7 +133,7 @@ class DecisionMakerOnTheCommandLine(Case):
         shown = "│ Keep \\u202eatad eht eteled\\u202c?\n│ zero\\u200bwidth \\U000e0064\\U000e0065 \\x1b[2K & <b>\n│ \ttab\\rback"
         self.config(implementer_ok(extra_first=[{"ask": asked, "result": {"skill": "implement"}}]))
         self.home.file_and_approve()
-        self.sia("serve", expect=3)
+        self.sia("serve", "--until-idle", expect=3)
         self.assertIn(shown, self.sia("inbox", expect=0))
         [item] = json.loads(self.sia("inbox", "--json", expect=0))["items"]
         self.assertTrue(item["text"].endswith(shown), item["text"])
@@ -142,7 +143,7 @@ class DecisionMakerOnTheCommandLine(Case):
         impl = implementer_ok(extra_first=[{"result": {"submit_spec": SPEC}}])
         self.config(impl)
         n = self.home.file_and_approve()
-        self.sia("serve", expect=3)
+        self.sia("serve", "--until-idle", expect=3)
         items = self.inbox()
         self.assertEqual([(i["kind"], i["what"]) for i in items], [("approval", "spec")])
         [shown] = json.loads(self.sia("inbox", "--json", expect=0))["items"]
@@ -169,7 +170,7 @@ class DecisionMakerOnTheCommandLine(Case):
     def test_accept_locks_the_spec(self):
         self.config(implementer_ok(extra_first=[{"result": {"submit_spec": SPEC}}]))
         self.home.file_and_approve()
-        self.sia("serve", expect=3)
+        self.sia("serve", "--until-idle", expect=3)
         self.sia("accept", "1", expect=0)
         self.sia("resume", expect=0)
         op = [h for h in self.home.attempts()[0]["history"] if h.get("kernel") == "submit_spec"][0]
@@ -180,7 +181,7 @@ class DecisionMakerOnTheCommandLine(Case):
     def test_abandon_while_waiting(self):
         self.config(implementer_ok(extra_first=[{"ask": "要不要做？"}]))
         self.home.file_and_approve()
-        self.sia("serve", expect=3)
+        self.sia("serve", "--until-idle", expect=3)
         self.assertEqual(len(self.inbox()), 1)
         self.sia("abandon", expect=0)
         self.assertEqual(self.home.attempts()[0]["status"], "abandoned")
@@ -264,9 +265,9 @@ class KernelOpsRecoverWithoutRedoing(unittest.TestCase):
         self.gh.close = lambda *a, **kw: (_ for _ in ()).throw(limits.ConfigError("GitHub 暂时连不上"))
         desks.Items(self.k.kernel_dir).set_approved(n, True)
         a = {"id": "a-0001", "status": "succeeded", "reason": "做完了", "item": {"number": n}}
-        text = order_queue.settle_item(self.k, a, "")
-        self.assertIn("GitHub could not close it yet", text)
+        order_queue.settle_item(self.k, a, "")
         self.assertFalse(desks.Items(self.k.kernel_dir).get(n).get("approved"))
+        self.assertIn(f"#{n} close", desks.todo_text(desks.sia(self.k)))
 
 
 # ====================================================================== records and small fixes
@@ -276,7 +277,7 @@ class RecordsAndHousekeeping(Case):
     def test_one_end_record_per_attempt_and_process_records_by_attempt(self):
         self.home.config(implementer=implementer_ok())
         self.home.file_and_approve()
-        self.sia("serve", expect=0)
+        self.sia("serve", "--until-idle", expect=0)
         ended = self.home.events("attempt_ended")
         self.assertEqual([(e["attempt"], e["status"]) for e in ended], [("a-0001", "succeeded")])
         # The work segment and the self-change check segment each have a segment record, but there is only one end record.
@@ -298,7 +299,7 @@ class RecordsAndHousekeeping(Case):
         impl["turns"][0] = {**impl["turns"][0], "cost": 6.0}
         self.home.config(implementer=impl)
         self.home.file_and_approve()
-        self.sia("serve", expect=3)
+        self.sia("serve", "--until-idle", expect=3)
         over = self.home.events("call_over_budget")
         self.assertEqual([(e["max_budget_usd"], e["cost_usd"]) for e in over], [("5.0", "6.0")])
         a = self.home.attempts()[0]

@@ -322,17 +322,6 @@ def _failures(k, n: int) -> dict[str, Gate]:
     return out
 
 
-def blocked_slots(team, busy: set[int], capacity: int, gates: dict[str, Gate]) -> tuple[list[int], list[int]]:
-    """The free slots, as (usable, held back by a gate)."""
-    usable, held = [], []
-    for i in range(capacity):
-        if i in busy:
-            continue
-        pair = team.slots[i % len(team.slots)]
-        (held if any(pair[r] in gates for r in agents.ROLES) else usable).append(i)
-    return usable, held
-
-
 def text(g: Gate) -> str:
     what = g.what or f"new work for {supply.program(g.program).plain}"
     return f"SIA paused {what}: {g.why}. Work in progress finishes as usual. {g.recover}."

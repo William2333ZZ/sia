@@ -617,8 +617,6 @@ class BackToTheKernelBefore(Case):
                     if i["status"] == "open"]
             for number in left:
                 self.home.sia("answer", str(number), "蓝色")
-            if left and parallel is None:
-                self.home.sia("resume", timeout=300)
         done = {at for at, st in self.places() if st == "succeeded"}
         self.assertEqual(done, {("sia", 1), ("front", 1), ("front", 2)})
 

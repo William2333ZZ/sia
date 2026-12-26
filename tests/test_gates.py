@@ -115,7 +115,7 @@ class FailureStreak(Case):
         self.assertIn("error", by_item[one]["reason"])
         # While closed: new approvals are not dispatched, and `sia status` says which gate, the numbers behind it, and how to reopen.
         three = self.home.file_and_approve(title="third", body="Acceptance: the third.")
-        self.serve()
+        self.serve(expect=3)
         self.assertEqual(len(self.home.attempts()), 2)
         status = self.home.sia("status", "--all").stdout
         self.assertIn("SIA paused new work for fake Claude", status)
@@ -258,14 +258,14 @@ class ModelServiceDown(Case):
         self.assertEqual(self.streak(1), {})
 
 
-class OneAtATime(Case):
-    def test_serial_serve_stops_after_the_streak_too(self):
+class OnePlace(Case):
+    def test_a_streak_ends_serve_until_idle_with_what_stopped_it(self):
         self.home.setup({1: FAILS, 2: FAILS, 3: impl_writes({"sia/z.py": "Z = 1\n"})}, parallel=None)
         self.config(pause_after_failures=2)
         self.approve(3)
-        r = self.home.sia("serve", timeout=300)
-        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("the last 2 Runs", r.stdout)
+        out = self.serve(expect=3).stdout
+        self.assertIn("the last 2 Runs", out)
+        self.assertNotIn("No approved work is left", out)
         self.assertEqual(len(self.home.attempts()), 2)
 
 

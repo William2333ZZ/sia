@@ -58,11 +58,17 @@ class ApproveWhileServing(Case):
 
 
 class ResidentQueue(Case):
-    """In parallel mode serve stays like a task queue: it does not exit when the queue is empty, waits for new approvals, and `sia stop` stops it."""
+    """serve stays like a task queue: it does not exit when the queue is empty, waits for new approvals, and `sia stop` stops it."""
 
     def test_idle_serve_waits_for_new_approvals_and_stops_on_request(self):
+        self.stays_until_stopped(2)
+
+    def test_so_it_does_in_a_home_with_one_place(self):
+        self.stays_until_stopped(None)
+
+    def stays_until_stopped(self, parallel: int | None) -> None:
         self.home.setup({1: impl_writes({"sia/one.py": "A = 1\n"}), 2: impl_writes({"sia/two.py": "B = 2\n"})},
-                        parallel=2)
+                        parallel=parallel)
         self.approve(1)
         proc = self.home.background("serve")
         self.addCleanup(proc.kill)
@@ -71,7 +77,7 @@ class ResidentQueue(Case):
         self.assertIsNone(proc.poll(), "the queue is empty; serve must not exit")
         self.assertEqual(len(self.home.events("idle_waiting")), 1)  # idle is reported once, not again and again
         status = self.home.sia("status", "--all").stdout
-        self.assertIn("Slots: 0 busy of 2. No Orders are queued.", status)
+        self.assertIn(f"Slots: 0 busy of {parallel or 1}. No Orders are queued.", status)
         self.assertIn("Nothing is running: picking is off, so only an Order you approve starts work.", status)
 
         file = self.home.kernel / "config.json"  # something agents need is gone: the dispatcher now starts nothing
@@ -106,14 +112,6 @@ class ResidentQueue(Case):
         self.assertNotIn("Nothing is running", status)
         self.assertEqual(self.home.sia("stop").returncode, 0)
         proc.communicate(timeout=60)
-
-    def test_sequential_serve_still_stops_when_nothing_is_left(self):
-        self.home.setup({1: impl_writes({"sia/one.py": "A = 1\n"})}, parallel=None)
-        self.approve(1)
-        r = self.home.sia("serve", timeout=300)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("Done this round: #1", r.stdout)
-        self.assertNotIn("Slots", self.home.sia("status", "--all").stdout)
 
 
 class DispatcherRestart(Case):

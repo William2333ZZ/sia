@@ -100,7 +100,7 @@ class AmendInTheSameRun(OrchCase):
     def run_amend(self, implementer: dict) -> dict:
         self.home.config(implementer=implementer, decision={"approvals": [{"approve": True, "note": SAID}]})
         self.n = self.home.file_and_approve()
-        self.home.sia("serve")
+        self.home.sia("serve", "--until-idle")
         return self.home.attempts()[0]
 
     def test_the_note_reaches_the_instance_that_asked_and_the_relocked_body(self):
@@ -136,7 +136,7 @@ class KernelReachIsFlagged(OrchCase):
                               {"result": {"done": True}}]}
         self.home.config(implementer=implementer_ok(), reviewer=reviewer)
         self.home.file_and_approve()
-        self.home.sia("serve")
+        self.home.sia("serve", "--until-idle")
         issue = self.home.gh.get_issue(2)
         self.assertEqual(issue["body"], body)  # only a note; the Order is not changed
         self.assertTrue(any("Kernel note: the body asks to change protected paths (kernel/supervisor.py)" in c for c in issue["comments"]))
@@ -151,7 +151,7 @@ class KernelReachIsFlagged(OrchCase):
                               {"result": {"done": True}}]}
         self.home.config(implementer=implementer_ok(), reviewer=reviewer)
         self.home.file_and_approve()
-        self.home.sia("serve")
+        self.home.sia("serve", "--until-idle")
         self.assertEqual(self.home.events("kernel_reach_flagged"), [])
         self.assertEqual(self.home.gh.get_issue(2)["comments"], [])
 

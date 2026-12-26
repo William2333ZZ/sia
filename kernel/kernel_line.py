@@ -104,7 +104,7 @@ FROZEN = (
     "kernel/order_ops.py",  # orchestrator ops that write Orders, and approve_and_lock
     "kernel/order_queue.py",  # which Order is next, settling it
     "kernel/order_moves.py",  # what the person does with one Order: it stops its Run, and closes and reopens it
-    "kernel/dispatch.py",  # the serial serve loop and what both serve loops decide alike
+    "kernel/dispatch.py",  # which Runs hold their Order, and an Order's way into a Run
     "kernel/ops.py",  # the orchestrator-op registry
     "kernel/desks.py",
     "kernel/project_queues.py",
@@ -213,7 +213,7 @@ CORE_GATE = (
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/order_moves.py",
     "kernel/order_changes.py",  # what a change does to an Order: inbox imports it
-    "kernel/dispatch.py",  # the serial serve loop and the decisions both serve loops share
+    "kernel/dispatch.py",  # an Order's way into a Run: parallel imports it
     "kernel/config.py", "kernel/sandbox_run.py", "kernel/calls.py",  # Kernel redesign owners that supervisor imports
     "kernel/step.py",  # the step loop the three lines drive a segment with
     "kernel/landing.py",  # the outcomes and the settling the three lines share

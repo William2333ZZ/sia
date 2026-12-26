@@ -99,8 +99,7 @@ def _drop(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
             return runs.EXIT_REFUSED, f"{shown} is not dropped: {run} ended before it could be stopped, and {shown} is done. {_ending(a)}"
         if runs.is_pending(a):
             reason = f"The decision maker dropped {shown}{f': {why}' if why else ''}."
-            said = (f" {run} is given up, and its workspace is kept.{k.give_up(a, reason, reason)}"
-                    + (" `sia serve` ends when a Run is stopped: start it again for the next Order." if _one_at_a_time(k) else ""))
+            said = f" {run} is given up, and its workspace is kept.{k.give_up(a, reason, reason)}"
     said += _settle_inbox(desk, n)
     try:
         desks.close(desk, n, f"The decision maker dropped this Order{f': {why}' if why else ''}. SIA does not do it.", None,
@@ -139,9 +138,7 @@ def _hold(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
         resuming.withdraw(k, a["id"])
         k.runs.end_segment(a, runs.Paused.stopped())
     return runs.EXIT_OK, (f"{run} is kept part-way. SIA does not go on with {shown} until you say so: "
-                          f"`sia resume {a['number']}` goes on, `sia order drop {arg}` gives it up."
-                          + (" Until then SIA starts nothing else, because it does one Run at a time."
-                             if _one_at_a_time(k) else ""))
+                          f"`sia resume {a['number']}` goes on, `sia order drop {arg}` gives it up.")
 
 
 def _back(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]:
@@ -182,13 +179,6 @@ def _settle_inbox(desk: desks.Desk, n: int) -> str:
     except decision.Damaged as e:
         return f"\n{e}"
     return picking.settled_text(gone)
-
-
-def _one_at_a_time(k) -> bool:
-    try:
-        return k.config.checked().parallel_attempts == 1
-    except ConfigError:
-        return False
 
 
 # ====================================================================== the table

@@ -43,7 +43,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.home.cleanup)
 
     def serve(self, expect: int = 0) -> subprocess.CompletedProcess:
-        r = self.home.sia("serve", timeout=300)
+        r = self.home.sia("serve", "--until-idle", timeout=300)
         self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stdout + r.stderr)
         return r
@@ -176,6 +176,16 @@ class QuotaFallback(Case):
         self.assertEqual(b["programs"], {"implementer": "fake", "reviewer": "fake"})  # work goes on, on the other program
         notes = self.home.events("programs_assigned")[-1]["notes"]
         self.assertIn("is paused from new work; this Run uses fake Claude there instead", notes[0])
+
+    def test_only_a_slot_that_names_both_programs_goes_on_with_one(self):
+        both_codex = {"implementer": "fake-codex", "reviewer": "fake-codex"}
+        team, a = agents.from_config({"slots": [both_codex, CROSS[0]], "behaviors": {}}), {}
+        spent = {"fake-codex"}
+        self.assertEqual([team.works(i, spent, spent) for i in (0, 1)], [False, True])
+        self.assertFalse(team.works(1, {"fake", *spent}, spent))
+        self.assertFalse(team.works(1, spent, set()), "its Runs failed: a person reads why first")
+        team.assign(a, set(), spent)
+        self.assertEqual(a, {"slot": 1, "programs": {"implementer": "fake", "reviewer": "fake"}})
 
 
 # ====================================================================== command line, reading results, login files

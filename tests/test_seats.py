@@ -195,7 +195,7 @@ class GatesPerAgency(Case):
 class BadConfig(Case):
     def test_wrong_seats_are_refused_in_plain_words(self):
         self.home.setup({}, parallel=2)
-        for slots, parallel, said in (([FAKE, FRONT], 3, "must match exactly"), ([FRONT], 1, "must match exactly"),
+        for slots, parallel, said in (([FAKE, FRONT], 3, "must match exactly"), ([FRONT], 1, "Leave at least one for SIA"),
                                       ([FRONT, FRONT], 2, "Leave at least one for SIA"),
                                       ([FAKE, {**FAKE, "agency": 3}], 2, "a list of slots")):
             self.seats(*slots, parallel_attempts=parallel)

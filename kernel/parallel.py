@@ -1,18 +1,17 @@
-"""Several Runs at once (protected Kernel, ADR-0016; locked Order #25).
-
-Used only when parallel_attempts in the Kernel config is more than 1. Left out or 1, `sia serve` and `sia resume`
-work one Run at a time as before (kernel/dispatch.serve, kernel/supervisor.Kernel.resume), and no line here runs.
+"""The serve loop (protected Kernel, ADR-0016; locked Order #25): the one behind `sia serve` and `sia resume` in every home.
 
 - The dispatching process (`sia serve` / `sia resume`) holds the run lock and runs no Run itself: it opens a separate
-  supervisor process for each Run (worker_main below), at most parallel_attempts at once, then waits for them to end
-  and dispatches new ones.
+  supervisor process for each Run (worker_main below), at most parallel_attempts at once, 1 or more, then waits for them
+  to end and dispatches new ones.
+- A dispatcher starts a Run of an older Kernel from that Kernel's own code (WORKER_BOOT). So the name of this module and
+  worker_main with its arguments are an interface between Kernels: they stay as they are.
 - Each Run is still one implementer plus one reviewer on one Order; an Order with a Run in progress (or stopped
   part-way) is not dispatched again.
 - While one Run waits for the decision maker, the others go on; once answered, the dispatcher carries that Run on (the
   same Run, the same session).
 - Whether and when a Run stopped because the Kernel process was gone, the system ended it, or GitHub could not be
   reached carries on by itself is decided only by kernel/resuming.decide (ADR-0033); this code follows it. Runs
-  waiting for plan usage, a seat or a login are carried on by their own loops below, as before. Whatever a Run waited
+  waiting for plan usage, a seat or a login are carried on by their own loops below. Whatever a Run waited
   for, a supervisor that dies before it takes the Run over makes it a crash (_never_taken_over), which decide caps.
 - One stop stops everything: every supervisor watches the same stop switch, and the dispatcher clears the switch only
   after they have all stopped.
@@ -34,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kernel import (agents, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
+from kernel import (agents, decision, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
                     login_check, order_queue, picking, project_queues, publish, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text, brief
 
@@ -53,7 +52,7 @@ GITHUB_RETRY_SECONDS = 30
 # ---------------------------------------------------------------- a Run's supervisor process
 
 def worker_main(home: str, attempt_id: str, action: str) -> int:
-    """Drive a Run until it has an outcome or stops; once an Order's Run has an outcome, close it or mark it failed the way serve does."""
+    """Drive a Run until it has an outcome or stops; once an Order's Run has an outcome, close it or mark it failed."""
     from kernel.supervisor import Kernel
     k = Kernel(Path(home))
     k.worker = True
@@ -69,7 +68,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
     if action == "resume":
         k.runs.resumed(a)
     code, text = landing.drive(k, a, cfg, adapter)
-    dispatch.settle(k, a, text)
+    order_queue.settle_item(k, k.runs.get(attempt_id), text)
     return code
 
 
@@ -93,7 +92,7 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
 def serve(k, until_idle: bool = False) -> tuple[int, str]:
     """Dispatch. The approved Orders are the queue: whichever slot frees up takes the next one. When the queue is empty
     and all slots are free, it stays and waits for new approvals (`sia stop` or Ctrl-C stops it); with until_idle it
-    stops and reports as before (#39)."""
+    stops and reports (#39)."""
     target = kernels.should_reexec(k)
     if target is not None:  # the decision maker switched Kernels: the dispatcher starts straight from the current one (#88)
         kernels.reexec(k, target, "serve_start")
@@ -102,7 +101,7 @@ def serve(k, until_idle: bool = False) -> tuple[int, str]:
         desk, dm = desks.sia(k), workflow_host.decision_maker(k)
         _ = desk.gh  # a wrong config is refused here
         k.lock()
-        k.preflight(cfg)
+        k.preflight()
     except (limits.ConfigError, runs.Refused) as e:
         k.record.event("start_refused", None, request="serve", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
@@ -149,7 +148,8 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
     """Resume Runs stopped part-way: with a number, only that Run; without one, every Run that can resume (at most
     parallel_attempts at once). The caller holds the run lock."""
     try:
-        dm = workflow_host.decision_maker(k)
+        # `sia run` works in a home that names no decision maker, so carrying its Run on does too: only a question needs one.
+        dm = workflow_host.decision_maker(k) if k.config.raw().get("decision_maker") else decision.CommandLineDecisionMaker(k.kernel_dir)
         ready = _to_resume(k, dm, number)
     except (limits.ConfigError, runs.Refused) as e:
         return runs.EXIT_REFUSED, str(e)
@@ -164,7 +164,7 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
 
 @dataclass
 class Pool:
-    """The parallel serve loop's state. Each pass of `run` (`tick`) takes the steps below in this order: reap the
+    """The serve loop's state. Each pass of `run` (`tick`) takes the steps below in this order: reap the
     workers that ended, stop, switch the Kernel, carry on paused Runs, start new ones, then the keeper and idling.
     desk None: `sia resume`, which carries on only the Runs in `resume` and takes no new Order."""
     k: Any
@@ -195,6 +195,7 @@ class Pool:
     asked_new: tuple = ()  # switch_first: (the Kernel asked, the config's stamp then, whether it reads that config)
     unsure: tuple = ()  # switch_first: (the Kernel, the stamp, asks in a row that gave no answer, not asked before)
     asking: tuple = ()  # switch_first: the ask still open: ((the Kernel, the stamp), its check process, when to give up)
+    shut: list[gates.Gate] = field(default_factory=list)  # the gates that kept this round from taking any Order
     held: int = 0  # when dispatching by seat: how many Runs held a seat last round
 
     @classmethod
@@ -221,7 +222,8 @@ class Pool:
         if self.github_error and not self.workers and not self.adopted and not self.stopping:
             code, text = _report(self.k, self.dm, self.touched, serving=False, stopped=False)
             return runs.EXIT_PAUSED, (self.github_error + "\n" + text).rstrip()
-        return _report(self.k, self.dm, self.touched, serving=self.desk is not None, stopped=self.stopping)
+        return _report(self.k, self.dm, self.touched, serving=self.desk is not None, stopped=self.stopping,
+                       shut=self.shut if not self.stopping and dispatch.in_line(self.k) else [])
 
     def tick(self) -> bool:
         """One pass of the loop. False: the pool is done."""
@@ -236,7 +238,8 @@ class Pool:
         look = self.look_around()
         login_ok, can_spawn = self.check_login(look)
         self.resume_requested()
-        closed, can_start = self.resume_paused(can_spawn) if self.desk is not None else (None, False)
+        closed, can_start = self.resume_paused(can_spawn) if self.desk is not None else ({}, False)
+        self.shut = [] if can_start else [g for g in closed.values() if g.program != gates.PICKING]
         started = self.start_new(look and login_ok and can_start, closed)
         if started is None:
             return False
@@ -290,7 +293,7 @@ class Pool:
         k, dm, conf = self.k, self.dm, self.conf
         if self.desk is not None and self.switch_first():
             return True
-        # The Kernel config changed (slots, parallel count, limits): reread it before dispatching new Runs; Runs already going are not touched (#88).
+        # The Kernel config changed (slots, places, limits): reread it before dispatching new Runs; Runs already going are not touched (#88).
         conf.refresh(dm)
         self.cfg, self.team = conf.cfg, conf.team
         # Kernel switch (#88): while draining, dispatch nothing new; when fully drained, swap in; if the current Kernel
@@ -815,7 +818,7 @@ def _idle_report(k, dm, touched: list[str]) -> None:
     k.record.event("idle_waiting", None, **order_queue.settled(done, failed))
 
 
-def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[int, str]:
+def _report(k, dm, touched: list[str], serving: bool, stopped: bool, shut: list[gates.Gate] = ()) -> tuple[int, str]:
     k.record.write_summary(k.runs.all())
     mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
     pending = [a for a in k.runs.all() if runs.is_pending(a)]
@@ -827,7 +830,7 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
     elif stopped:
         lines.append("Stopped: SIA has stopped, and no Run is stopped part-way.")
     elif serving:
-        lines.append(dispatch.nothing_to_do(k))
+        lines.append(dispatch.nothing_to_do(k, shut))
     if done:
         lines.append("Done this round: " + order_queue.names(done))
     if failed:
@@ -837,9 +840,9 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool) -> tuple[in
                      + ". For those waiting for the decision maker, read and answer with `sia inbox`; then `sia resume` (or "
                        "`sia resume <number>`) carries them on, or `sia abandon <number>` abandons one.")
     report = "\n".join(lines + [""] + [attempt_text(a) for a in mine]).rstrip()
-    if serving and not stopped and not pending:
+    if serving and not stopped and not pending and not shut:
         dm.report(report)
         k.record.event("idle", None, **order_queue.settled(done, failed))
-    if pending:
+    if pending or shut:
         return runs.EXIT_PAUSED, report
     return (runs.EXIT_FAILED if any(runs.is_failed(a) for a in mine) and not serving else runs.EXIT_OK), report
