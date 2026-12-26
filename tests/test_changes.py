@@ -137,6 +137,19 @@ class Shown(Case):
             "run.sh": ("changed", 0, 0, "old mode 100644\nnew mode 100755"),
             "z.txt": ("new", 1, 0, "@@ -0,0 +1 @@\n+z")})
 
+    def test_a_file_that_is_not_text_and_became_a_program_or_a_link(self):
+        """Its bytes are not shown, but this is."""
+        png = b"\x89PNG\0\1"
+        got = self.files({"app.txt": "a\n", "logo.png": png, "tool": png, "was": png, "same": png},
+                         {"app.txt": "a\n", "logo.png": None, "tool": png + b"2", "new-tool": png, "was": png + b"2", "same": png}, programs=("tool", "new-tool"))
+        self.assertEqual({name: (f["how"], f["plus"], f["minus"], f["diff"]) for name, f in got.items()}, {
+            "logo.png": ("changed", None, None, "new file mode 120000\n@@ -0,0 +1 @@\n+app.txt\n\\ No newline at end of file"),
+            "new-tool": ("new", None, None, "new file mode 100755"), "tool": ("changed", None, None, "old mode 100644\nnew mode 100755"),
+            "was": ("changed", None, None, None)})
+        said = self.text()
+        self.assertIn("  changed  tool      not text\n  changed  was       not text\n\n=== logo.png ===\n", said)
+        self.assertTrue(said.endswith("\n\n=== tool ===\nold mode 100644\nnew mode 100755"), said)
+
     def test_no_line_and_no_name_acts_on_a_terminal(self):
         name = f"a\nb\t{EVIL}\"\\ \u4e2d.txt"
         lines = f"@@ -1 +1 @@\n{EVIL}\r\ndiff --git a/x b/x\n\ttab \u4e2d\n"
@@ -149,16 +162,20 @@ class Shown(Case):
         self.assertEqual(len(self.text().split("\n")), 10, "a name stays on its line")
 
     def test_gitattributes_hides_nothing_and_starts_nothing(self):
-        ran = self.home.path / "ran"
-        rules = "*.txt -diff\n*.py diff=evil\n"
-        self.files({"app.txt": "a\n"}, {"app.txt": "b\n"})  # makes the Kernel's copy
-        repo = self.home.kernel / "state" / "projects" / "my-app" / "mirror.git"
-        for key, value in (("command", f"touch {ran}"), ("textconv", f"touch {ran}; cat")):
-            project_tree.git(repo, "config", f"diff.evil.{key}", value)
-        got = self.files({".gitattributes": rules, "app.txt": "a\n", "app.py": "a\n"}, {".gitattributes": rules, "app.txt": "b\n", "app.py": "b\n"}, n=6)
-        self.assertEqual({f["diff"] for f in got.values()}, {"@@ -1 +1 @@\n-a\n+b"})
-        self.assertEqual(sorted(got), ["app.py", "app.txt"])
-        self.assertFalse(ran.exists())
+        """git 2.43 to 2.45 reads the project's own rules here, and any git those in the Kernel's copy."""
+        ran, rules = self.home.path / "ran", "*.txt -diff\n*.py diff=evil\n"
+        files = lambda line: {".gitattributes": rules, "app.txt": line, "app.py": line}  # noqa: E731
+        self.files(files("a\n"), files("b\n"))
+        repo = project_tree.mirror_at(self.k, "my-app")
+        for key, value in (("diff.evil.command", f"touch {ran}"), ("diff.evil.textconv", f"touch {ran}; cat"), ("attr.tree", self.k.runs.all()[-1]["project"]["head"])):
+            project_tree.git(repo, "config", key, value)
+        for in_the_copy in "", "*.py diff=evil\n":
+            with self.subTest(in_the_copy=in_the_copy):
+                (repo / "info").mkdir(exist_ok=True)
+                (repo / "info" / "attributes").write_text(in_the_copy)
+                said = json.loads(changes.command(self.k, "5", True)[1])
+                self.assertEqual({f["path"]: f["diff"] for f in said["files"]}, dict.fromkeys(("app.py", "app.txt"), "@@ -1 +1 @@\n-a\n+b"))
+                self.assertFalse(ran.exists())
 
     def test_what_is_long_is_cut_at_the_end_of_a_line_and_counted_whole(self):
         lines = 2 * changes.LINES
@@ -194,11 +211,20 @@ class WhichRun(Case):
         self.delivered({}, {"app.txt": "a\n"}, merged=False)
         self.run_on(5, status="running")
         self.assertEqual(shown(), "a-0004", "it was delivered")
+        self.delivered({}, {"app.txt": "a\n"})
+        self.assertEqual(shown(), "a-0007", "of two that were, the last one")
         self.assertEqual(json.loads(changes.command(self.k, "a-0002", True)[1])["run"], "a-0002", "a Run is always itself")
 
     def test_a_number_is_a_run_when_no_run_worked_on_such_an_order(self):
         self.delivered({}, {"app.txt": "a\n"}, n=9)
         self.assertEqual(self.text("1"), self.text("9"))
+
+    def test_an_order_that_waits_in_line_is_not_taken_for_the_run_of_that_number(self):
+        self.delivered({}, {"app.txt": "a\n"}, n=9)
+        self.approve(1)
+        self.assertEqual(self.text("1"), "#1 “Fix the parser”: you approved it, and it waits in line, next.\n\n"
+                                         "Run 1 is about something else: `sia changes a-0001`")
+        self.assertTrue(self.text("a-0001").startswith("#9 “Fix the parser”: 1 file changed"))
 
     def test_an_order_in_a_projects_own_queue(self):
         a = self.delivered({}, {"app.txt": "a\n"}, n=9)
@@ -225,7 +251,7 @@ class NothingToShow(Case):
                 ("Run 2 failed, so nothing was delivered. `sia status a-0002` says why.", {"status": "failed"}),
                 ("Run 3 was given up, so nothing was delivered.", {"status": "abandoned"}),
                 ("Run 4 ended without a change.", {"status": "succeeded", "phase": "done"}),
-                ("SIA's own copy of my-app does not have the commit of Run 5 any more. Its pull request may still show it: "
+                ("SIA's own copy of my-app does not have what Run 5 changed any more. Its pull request may still show it: "
                  "https://github.com/someone/my-app/pull/7", {"status": "succeeded", "phase": "done", "kind": projects.KIND, "project": gone}),
                 ("Run 6 made a change to SIA's Kernel. Its pull request shows it: https://github.com/someone/sia/pull/12",
                  {"status": "succeeded", "phase": "done", "kind": "kernel", "kernel_line": line}),
@@ -235,13 +261,15 @@ class NothingToShow(Case):
                 self.config(github={"kind": "fake", "repo": "someone/sia"})
                 a = self.run_on(30, **fields)
                 self.assertEqual(self.why(a["id"]), f"#30 “Fix the parser”: {says}")
+        self.assertFalse(project_tree.project_dir(self.k, "my-app").exists(), "it only reads")
 
-    def install(self, name: str) -> version_flow.versions.VersionStore:
+    def install(self, name: str, text: str = "b\n", mode: int = 0o644) -> version_flow.versions.VersionStore:
         """A version of SIA's own part that changes this file, made by a Run on #5."""
         a, store, new = self.run_on(5, status="succeeded", phase="done"), version_flow.store(self.k), self.home.path / "new" / name
         store.bootstrap(lambda tree: (tree / "a.txt").write_text("a\n"))
         new.parent.mkdir(parents=True)
-        new.write_text("b\n")
+        new.write_text(text)
+        new.chmod(mode)
         store.install(store.stage(a["id"], self.home.path / "new"), "note", "0", a["id"], 1)
         return store
 
@@ -251,6 +279,11 @@ class NothingToShow(Case):
             code, said = changes.command(self.k, "5", as_json)
             self.assertEqual(code, runs.EXIT_FAILED)
             self.assertRegex(json.loads(said)["why"] if as_json else said, r"git update-index failed: .*\.GIT/con\\u202efig")
+
+    def test_a_file_of_sias_own_part_that_only_became_a_program(self):
+        self.install("a.txt", "a\n", 0o755)
+        self.assertEqual(self.text(), "#5 “Fix the parser”: 1 file changed, 0 lines added and 0 removed, in Run 1.\n\n  changed  a.txt  +0 -0\n\n"
+                                      "=== a.txt ===\nold mode 100644\nnew mode 100755")
 
     def test_a_version_whose_files_are_gone(self):
         store = self.install("a.txt")

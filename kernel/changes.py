@@ -42,9 +42,9 @@ class Nothing(Exception):
 class File:
     path: str
     how: str           # "new", "changed" or "deleted"
-    plus: int | None   # lines that came in. None, as minus and diff are then: the file is not text
+    plus: int | None   # lines that came in. None, as minus is then: the file is not text
     minus: int | None
-    diff: str | None   # as git writes it, from its first @@
+    diff: str | None   # what _MODE finds, and then the lines as git writes them, from the first @@. None: not text, and no such line
     cut: bool          # the diff goes on
 
 
@@ -70,12 +70,15 @@ def _run(k, which: str) -> dict:
     """The Run that `sia status` tells about. But of an Order it is the last one that delivered it, else the last one whose
     finished change waits for the person, and only then the last one."""
     attempts, at = k.runs.all(), desks.parse(which) if desks.TARGET.fullmatch(which) else None
-    on_it = [a for a in attempts if a["id"] == which or at and desks.where(a) == at] or \
-        [a for a in attempts if at == (desks.SIA, a["number"])]
-    if not on_it:
+    if on_it := [a for a in attempts if a["id"] == which or at and desks.where(a) == at]:
+        return max(on_it, key=lambda a: (_stands(k, a), a["number"]))
+    same_number = next((a for a in attempts if at == (desks.SIA, a["number"])), None)
+    if same_number is None:
         code, why = status.one(k, which)
         raise Nothing(why, code)
-    return max(on_it, key=lambda a: (_stands(k, a), a["number"]))
+    if order := status.of_order(k, at):
+        raise Nothing(f"{order}\n\nRun {at[1]} is about something else: `sia changes {same_number['id']}`")
+    return same_number
 
 
 def _stands(k, a: dict) -> int:
@@ -83,7 +86,7 @@ def _stands(k, a: dict) -> int:
     if at := a.get("project") or a.get("kernel_line"):
         if at.get("merged") or at.get("installed"):
             return DELIVERED
-        return WAITS if at.get("pr") and (runs.is_succeeded(a) or runs.is_waiting(a)) else 0
+        return WAITS if at.get("pr") and runs.is_succeeded(a) else 0
     return DELIVERED if version_flow.version_of(k, a) else 0
 
 
@@ -101,18 +104,19 @@ def _compared(k, a: dict) -> bytes:
     if kernel:
         raise _nothing(a, f"{run} changed SIA's Kernel, and no pull request shows the change.")
     if project:
-        for repo in (project_tree.mirror(k, project_tree.project(a)), project_tree.local_copy(k, project["name"])):
+        for repo in (project_tree.mirror_at(k, project["name"]), project_tree.local_copy(k, project["name"])):
             if (said := _said(repo, f"{project['head']}^", project["head"])) is not None:
                 return said
         local = (k.config.raw().get("github") or {}).get("kind") == "local"
-        raise _nothing(a, f"SIA's own copy of {project['name']} does not have the commit of {run} any more." + (
+        raise _nothing(a, f"SIA's own copy of {project['name']} does not have what {run} changed any more." + (
             "" if local else f" Its pull request may still show it: {_address(project['repo'], project['pr'])}"))
     store, number = version_flow.store(k), version_flow.version_of(k, a)
     old, new = store.tree(store.meta(number)["parent"]), store.tree(number)
     if not (old.is_dir() and new.is_dir()):
         raise _nothing(a, f"The files of version {number}, or of the one before it, are not in this home any more.")
     was, now = merge.files(old), merge.files(new)
-    changed = merge.changed(was, now)
+    changed = merge.changed(was, now) | {x for x in was.keys() & now.keys()
+                                         if project_tree.is_program(old / x) != project_tree.is_program(new / x)}
     with tempfile.TemporaryDirectory(prefix="sia-changes-") as tmp:
         repo = Path(tmp)
         project_tree.git(repo, "init", "-q", "--bare")
@@ -146,11 +150,11 @@ def _files(said: bytes) -> Iterator[File]:
     for i in range(n):
         how, (plus, minus, path) = fields[2 * i][-1], fields[2 * n + i].split("\t", 2)
         # A file that became a link has two parts: the old one goes, and the new one comes.
-        diff, cut = _first_lines("\n".join(_hunks(next(parts)) for _ in range(2 if how == "T" else 1)), min(CHARS, left))
+        diff, cut = _first_lines("\n".join(filter(None, (_hunks(next(parts)) for _ in range(2 if how == "T" else 1)))), min(CHARS, left))
         left -= len(diff)
         yield File(kernel_line.visible(project_tree.show(path)).replace("\n", "\\n").replace("\t", "\\t"),
                    {"A": "new", "D": "deleted"}.get(how, "changed"),
-                   *((None, None, None, False) if plus == "-" else (int(plus), int(minus), diff, cut)))
+                   *((None, None, diff or None, cut) if plus == "-" else (int(plus), int(minus), diff, cut)))
 
 
 def _hunks(part: bytes) -> str:
@@ -189,6 +193,6 @@ def _text(k, a: dict, files: list[File]) -> str:
 
 
 def _counts(f: File) -> str:
-    if f.diff is None:
+    if f.plus is None:
         return "not text"
     return " ".join(x for x in ("" if f.how == "deleted" else f"+{f.plus}", "" if f.how == "new" else f"-{f.minus}") if x)

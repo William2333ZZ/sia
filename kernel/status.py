@@ -661,6 +661,14 @@ def for_a_program(k) -> str:
         for a in k.runs.all() if runs.in_work(a)]}, ensure_ascii=False)
 
 
+def of_order(k, at: tuple[str, int]) -> str:
+    """Where an Order stands that no Run worked on yet; "" when this machine has no record of it that it can read."""
+    try:
+        return _stands(_Home(k), at)
+    except UNREADABLE:
+        return ""
+
+
 def _stands(home: _Home, at: tuple[str, int]) -> str:
     """Where an Order stands that no Run worked on yet; "" when this machine has no record of it."""
     desk, rec, order = desks.named(home.k, at[0]), home.orders.get(at, {}), _show(at)

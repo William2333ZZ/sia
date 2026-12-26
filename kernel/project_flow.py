@@ -322,6 +322,8 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             if problem:
                 return landing.Rejected(f"The tree merged with {p.branch} {problem}")
         if final == head_tree:
+            if pr.get("pr"):
+                pr["merged"] = True  # this Run's own pull request brought them in, and its process ended before it said so
             return _done(a, f"{p.branch} already has this Run's changes. There is nothing to merge.")
         with tempfile.TemporaryDirectory(prefix="sia-project-land-") as tmp:
             project_tree.export(repo, final, Path(tmp) / "final")

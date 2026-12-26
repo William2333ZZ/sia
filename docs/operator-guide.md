@@ -291,9 +291,10 @@ More: `sia status <Order or Run>` tells about one, `sia status --all` about ever
   {"path": "src/app.py", "how": "changed", "plus": 3, "minus": 5, "diff": "@@ -1,9 +1,7 @@\n import re\n...", "cut": false}]}
 ```
 
-- `how` is `new`, `changed` or `deleted`. `plus`, `minus` and `diff` are null for a file that is not text.
+- `how` is `new`, `changed` or `deleted`. `plus` and `minus` are null for a file that is not text.
 - `diff` starts at its first `@@`. When a file became a program or a link, or is no longer one, a line such as `new mode 100755`
-  stands before that. `cut` is true when the diff goes on. `more` counts the files that are left out.
+  stands before that, also for a file that is not text. For any other such file `diff` is null. `cut` is true when the diff goes on.
+  `more` counts the files that are left out.
 - `why` is there only when there is nothing to show, and says why. `files` is empty then. `run` and `order` are null when no Run
   worked on it, and `order` also when the Run has no Order.
 
