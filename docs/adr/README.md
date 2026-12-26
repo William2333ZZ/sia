@@ -623,8 +623,10 @@ turned it down, or the program ended with an error. How it ended decides that, n
 But what was in it goes behind the rest and into smaller requests, so one thing that the model cannot handle keeps the
 advice from no other. All that were in such a request rest, for one interval, and twice as long after each further one in a
 row, a day at most. So with an interval of half an hour a day without the service costs six requests, however much waits,
-and one more for each thing that is new. The next answer ends all that. A plan limit, a token cap, a login or a stop counts
-nothing. When the request about chores and Orders gets no answer at all, the advice is asked for all the same.
+and one more for each thing that is new. The next answer ends all that. An answer to the request about chores and Orders
+shows that the service is back, so it ends the rest. How often each thing was in a request without an answer still counts,
+because the model may not be able to handle one of them. A plan limit, a token cap, a login or a stop counts nothing. When
+the request about chores and Orders gets no answer at all, the advice is asked for all the same.
 Advice changes nothing: no setting, no mode and nothing in `keeper.allow` makes an answer of it. It is kept with the title and
 a digest of the text it is about, so it does not show beside a text that SIA knows to be another one. But `sia inbox` does
 not ask GitHub. When somebody edits an Order there, the old advice goes only at the keeper's next look: after up to

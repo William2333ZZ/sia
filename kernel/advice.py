@@ -330,9 +330,20 @@ def _no_answer(k, asked: list[Thing], began: float, interval: float) -> None:
 
 def _answers_again(k) -> None:
     """An answer came, so the service works: the row of requests without any is over, and nothing rests."""
+    _change_silent(k, silent=0, rests=0.0)
+
+
+def rests_no_more(k) -> None:
+    """The model answered the request about chores and Orders, so the service is back, and nothing rests. The row stays: one of
+    the things in it may be what the model cannot handle, and it is to block no other again."""
+    _change_silent(k, rests=0.0)
+
+
+def _change_silent(k, **change) -> None:
+    """Change this in each record of a thing that was in a request without any answer."""
     if any(_number(rec, "silent") for rec in keeper.advices(k, "unanswered").values()):
-        keeper.keep_advices(k, lambda kept: {name: {**rec, "silent": 0, "rests": 0.0} if _number(rec, "silent") else rec
-                                         for name, rec in kept.items()}, "unanswered")
+        keeper.keep_advices(k, lambda kept: {name: {**rec, **change} if _number(rec, "silent") else rec
+                                             for name, rec in kept.items()}, "unanswered")
 
 
 # ====================================================================== what the keeper is given

@@ -951,6 +951,22 @@ class WhenNoAnswerComesAtAll(HoursGoBy):
         self.adviser = advises()
         self.assertEqual((self.goes_by(24), self.given()), ([], {}))
 
+    def test_an_answer_about_chores_or_orders_ends_the_rest(self):
+        """It is the same service. How often each was in a request without an answer still counts: one of them may be the reason."""
+        self.keep("on", orders="advise", interval_minutes=30)
+        for what, answer in (("a verdict", lambda body: says([verdict(max(map(int, self.home.issues())))])(body)), ("not of use", says("I will not."))):
+            with self.subTest(what):
+                names = self.more(*(f"{what} {n}." for n in range(3)))
+                self.adviser = self.endpoint = self.SILENCE["HTTP 500"]
+                self.assertEqual([asked for _, asked in self.goes_by(4)], [names, names, names[:1], names[1:2]])
+                self.gh.create_issue(f"Shout {what}", NAME[1])
+                self.assertEqual(self.goes_by(1), [], "the service is still away")
+                self.adviser, self.endpoint = advises(), answer
+                self.gh.create_issue(f"Whisper {what}", NAME[1])
+                self.assertEqual([asked for _, asked in self.goes_by(1)], [names[2:], names[:2]])
+                self.assertLessEqual(set(names), set(self.given()))
+                self.goes_by(24)
+
     def test_it_rests_for_a_day_at_most(self):
         self.specs("The plan.")
         self.adviser = self.SILENCE["time-out"]

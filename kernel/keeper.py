@@ -839,7 +839,7 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
         running = _load(k).get("running") or {}
     if running.get("round") != round_id:
         return 1  # the state has no such round (the dispatcher died before recording it): do nothing
-    finished, outcome, may_ask = functools.cache(lambda: finished_lately(k)), "ok", True
+    finished, outcome, may_ask, extra = functools.cache(lambda: finished_lately(k)), "ok", True, {}
     if not running.get("advising"):
         try:
             info = json.loads(given)
@@ -853,6 +853,8 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
         except Exception:
             return 1
     try:
+        if extra.get("answered"):
+            advice.rests_no_more(k)
         if may_ask:
             advice.give(k, round_id, running["started_at"], finished)
         _end_round(k, round_id, outcome, "", {})
@@ -915,7 +917,7 @@ def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | No
         ending, result = calls.call(k, a, team.adapters[name], inst, prompt(s, bool(orders)), cfg.limits.per_attempt_usd, cfg,
                                     lambda: limit - (time.monotonic() - started))
     extra.update(seconds=round(time.monotonic() - started, 2), tokens=result.tokens, session=result.session_id,
-                 model=result.model or None, **result.seen())
+                 model=result.model or None, answered=ending == "ok", **result.seen())
     words = brief(f"{result.output}: {result.error}" if model and result.error else result.output, 200)
     if ending == "stopped":
         return "stopped", "It was stopped", extra
