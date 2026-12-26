@@ -168,7 +168,7 @@ def _order_title(rec: dict) -> str:
     return inbox.quoted((rec.get("lock") or {}).get("title") or "")
 
 
-def _about(a: dict) -> str:
+def about(a: dict) -> str:
     return " ".join(x for x in (desks.show(a), _title(a)) if x)
 
 
@@ -192,11 +192,11 @@ def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row
     k = home.k
     by_id = {a["id"]: a for a in home.attempts}
     for p in kernel_approval.pending(kernel_gate.state_dir(k)):
-        yield Row("sia kernel-pending", f"Use this change to the Kernel? {_about(by_id[p['run']]) if p['run'] in by_id else p['run']}")
+        yield Row("sia kernel-pending", f"Use this change to the Kernel? {about(by_id[p['run']]) if p['run'] in by_id else p['run']}")
     for a, v in home.paused:
         if v.by_itself or runs.is_waiting(a):  # what it waits for is above
             continue
-        yield Row(f"sia resume {a['number']}", f"Run {a['number']} {_stopped(a, v)}: {_about(a)}")
+        yield Row(f"sia resume {a['number']}", f"Run {a['number']} {_stopped(a, v)}: {about(a)}")
     settled_there = {(desks.SIA, picking.order_asked(i)) for i in home.inbox.open_items()}  # `sia accept` is above
     for at, title, failed in _without_yes(home):
         command = f"sia approve {_show(at).lstrip('#')}"
@@ -659,6 +659,14 @@ def for_a_program(k) -> str:
             "steps": d.steps, "going": [vars(s) for s in d.going], "last": [vars(s) for s in d.last], "since": d.since,
             "todo": [{"text": text, "state": state} for text, state in d.todo]}}
         for a in k.runs.all() if runs.in_work(a)]}, ensure_ascii=False)
+
+
+def of_order(k, at: tuple[str, int]) -> str:
+    """Where an Order stands that no Run worked on yet; "" when this machine has no record of it that it can read."""
+    try:
+        return _stands(_Home(k), at)
+    except UNREADABLE:
+        return ""
 
 
 def _stands(home: _Home, at: tuple[str, int]) -> str:

@@ -178,8 +178,13 @@ def public_reason(p: Project) -> str:
             "Make the repo private again and run `sia resume` to go on with the delivery; to give up the delivery, run `sia abandon <number>`")
 
 
+def mirror_at(k, name: str) -> Path:
+    """Where the Kernel's mirror of a project is, once there is one (mirror)."""
+    return project_dir(k, name) / "mirror.git"
+
+
 def mirror(k, p: Project) -> Path:
-    repo = project_dir(k, p.name) / "mirror.git"
+    repo = mirror_at(k, p.name)
     if not (repo / "HEAD").exists():
         repo.mkdir(parents=True, exist_ok=True)
         git(repo, "init", "-q", "--bare")
@@ -620,10 +625,26 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
                            stdin=os.fsencode(os.readlink(copy / path))).strip()
                 info.append(f"120000 {sha}\t{path}")
             else:
-                mode = "100755" if os.lstat(copy / path).st_mode & 0o111 else "100644"
+                mode = "100755" if is_program(copy / path) else "100644"
                 info.append(f"{mode} {shas[path]}\t{path}")
         if info:
             git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(info) + "\0")
+        return git(repo, "write-tree", index=index).strip()
+
+
+def is_program(file: Path) -> bool:
+    """Whether git would keep that this file can be run."""
+    return bool(os.lstat(file).st_mode & 0o111)
+
+
+def put(repo: Path, root: Path, paths: list[str]) -> str:
+    """Store these plain files of the directory root, which is the Kernel's own, as they are in a tree of repo; return its id.
+    A name that git does not take, such as .GIT, is a ConfigError: with --index-info git would leave that file out without a word."""
+    shas = _hash_files(repo, root, paths)
+    rows = [f"{'100755' if is_program(root / x) else '100644'},{shas[x]},{x}" for x in paths]
+    with tempfile.TemporaryDirectory(prefix="sia-tree-") as tmp:
+        index = Path(tmp) / "index"
+        git(repo, "update-index", "--add", *(x for row in rows for x in ("--cacheinfo", row)), index=index)
         return git(repo, "write-tree", index=index).strip()
 
 

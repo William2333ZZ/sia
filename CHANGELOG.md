@@ -85,6 +85,9 @@ On `master` since 0.2.0:
 - `sia status` says what goes on at a station right now, such as "now runs a command, for 5 min" or "now thinks". `sia status 12` lists
   the last steps with their files, and the list that the program keeps of what it has to do. This works for Cursor and Claude Code.
   No text of a command is shown, because one may hold a secret. `sia status --json` gives the same to a program.
+- `sia changes 12` shows what a finished Order changed: each file, how many lines came in and went out, and the lines. It works for
+  SIA's own part and for a project, with GitHub and without, also while the change waits for you to merge it. Before, SIA gave
+  a note and a version number, or sent you to GitHub. `sia changes 12 --json` gives the same to a program.
 - Keys of Google and Slack are taken out of what a program said, like the others that SIA knows by their form.
 - One line installs SIA and puts `sia` on your `PATH`: see the README. It needs no `sudo` and no clone. The commands that
   SIA prints then start with `sia`. Run the line again to update. After that `sia switch-kernel`, which now needs no
