@@ -264,6 +264,16 @@ class TheRepositoryMustBePrivate(Case):
         self.assertEqual((after["state"], self.todo()), ("closed", []))
         self.assertIn("needs-info", after["labels"])
 
+    def test_with_the_persons_word_a_public_one_is_opened_and_approved_into(self):
+        self.own({})
+        self.assertEqual(self.home.sia("project", "queue", "front", "sia").returncode, 0)
+        self.change(private=False)
+        self.assertIn("say so with `sia project public front yes`", self.home.sia("project", "queue", "front", "own").stdout)
+        self.assertEqual(self.home.sia("project", "public", "front", "yes").returncode, 0)
+        r = self.home.sia("project", "queue", "front", "own")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.front_item()
+
     def test_the_answer_is_only_used_for_a_minute(self):
         self.own({})
         d = desks.named(Kernel(self.home.path), "front")

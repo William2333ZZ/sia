@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 from unittest import mock
 
-from kernel import desks, github_channel, limits, order_queue, picking
+from kernel import desks, github_channel, limits, order_ops, order_queue, picking, project_tree, projects
 from kernel.github_channel import FakeGitHub, GhGitHub
 from kernel.supervisor import Kernel
 from tests import test_picking
@@ -105,6 +105,23 @@ class RealChannel(unittest.TestCase):
         self.assertNotIn("comments", seen["get_pr"])
         log = [json.loads(x) for x in Path(str(self.gh_path) + ".log").read_text().splitlines()]
         self.assertFalse([a for a in log if "--comments" in a or (a[:2] == ["pr", "view"] and "comments" in a[4])])
+
+    def test_a_project_that_everyone_may_read_still_takes_nothing_from_a_stranger(self):
+        """This made-up GitHub says that the repo is public. The person's word lets SIA write there, and nobody else in."""
+        raw = {"github": {"kind": "gh", "repo": "own/sia"}, "projects": {"front": {"repo": "own/r", "check": ["true"], "public": True}}}
+        k = SimpleNamespace(kernel_dir=self.gh_path.parent, config=SimpleNamespace(raw=lambda: raw))
+        made_up = mock.patch.object(github_channel.launcher, "find", lambda name: SimpleNamespace(path=str(self.gh_path)))
+        made_up.start()
+        self.addCleanup(made_up.stop)
+        gh, desk = project_tree.channel(k, projects.registered(k)["front"]), desks.Desk(k, name="front", repo="own/r")
+        gh.must_be_private()  # does not raise: SIA may write
+        self.assertEqual((desk.why_not_writable(), gh.visibility()["private"]), ("", False))
+        self.assertEqual(gh.find_pr("sia/a-0001"), 12, "the Kernel's own: not the fork's, not the stranger's")
+        self.assertEqual([i["number"] for i in desk.gh.list_issues()], [1])
+        self.assertEqual([desk.gh.get_issue(n) for n in (2, 3, 4)], [None, None, None])
+        nothing_untrusted(self, json.dumps([gh.get_pr(12), desk.gh.get_issue(1), desk.gh.list_issues()]), "a public project")
+        self.assertEqual(order_ops.why_not_approvable(desk, 2, desk.gh.get_issue(2)).split(" (")[0],
+                         "front#2 does not exist, or was not opened by a trusted account")
 
     def test_the_allowlist_adds_accounts_by_login_in_any_case(self):
         gh = self.channel("friend")
@@ -252,6 +269,25 @@ class KeychainNextToAPublicRepo(ParallelCase):
                         k.config.startable(k)
         self.home.gh._write({**self.home.gh._load(), "fail": {}, "private": True})
 
+    def test_a_project_that_may_be_public_by_the_persons_word_counts_like_sias_own(self):
+        self.home.setup({}, parallel=2)
+        k, f = Kernel(self.home.path), self.home.kernel / "config.json"
+        base = json.loads(f.read_text())
+        project = {"repo": "own/front", "branch": "main", "check": ["true"]}
+        with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock) as keychain:
+            for kc, public, kind, refused in ((True, True, "fake", True), (True, False, "fake", False), (False, True, "fake", False),
+                                              (True, True, "local", False)):  # without GitHub nothing is public
+                with self.subTest(keychain=kc, public=public, kind=kind):
+                    keychain.return_value = kc
+                    f.write_text(json.dumps({**base, "github": {"kind": kind}, "projects": {"front": {**project, "public": public}}}))
+                    if refused:
+                        with self.assertRaisesRegex(limits.ConfigError, "public: true for the project front.*claude-login"):
+                            k.config.startable(k)
+                        self.assertIn("SIA starts no Run while its agents can read this computer's keychain",
+                                      projects.set_public(k, "front", True)[1], "said together with the word")
+                    else:
+                        k.config.startable(k)
+
 
 class MissingAuthor(unittest.TestCase):
     def test_an_issue_or_comment_with_no_author_is_untrusted(self):
@@ -267,13 +303,14 @@ class MissingAuthor(unittest.TestCase):
 # ====================================================================== every desk's channel
 
 class EveryDesk(unittest.TestCase):
-    """SIA's queue, a project's own queue and the goal repo: the channel each desk hands out shows only trusted work."""
+    """SIA's queue, a project's own queue and the goal repo: the channel each desk hands out shows only trusted work. The
+    project's is public, as the person said it may be."""
 
     def test_each_desk_sees_only_what_trusted_accounts_wrote(self):
         root = Path(tempfile.mkdtemp(prefix="sia-trust-desks-"))
         self.addCleanup(shutil.rmtree, root, True)
         raw = {"github": {"kind": "fake"}, "projects": {"front": {"repo": "own/front", "branch": "main", "check": ["true"],
-                                                                  "queue": "own"}}}
+                                                                  "queue": "own", "public": True}}}
         k = SimpleNamespace(kernel_dir=root, config=SimpleNamespace(raw=lambda: raw))
         stores = {"sia": root / "state" / "fake-github.json",
                   "front": root / "state" / "projects" / "front" / "fake-github.json",

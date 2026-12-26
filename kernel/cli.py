@@ -190,15 +190,16 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
                  "onboard <owner/repo or directory> connects one in one step: it checks the repository, registers it, sets its queue "
                  "and seats, installs its Line, makes the labels, and says how to open the first Order. Running it again changes "
                  "nothing. Each of the others does one thing: add registers a project, and list shows them. queue <name> own puts its "
-                 "Orders in its own repository (ADR-0027). goal <name> \"<goal>\" says what it should become, and SIA goes by that when "
-                 "it judges the Orders. line <name> <Line> sends its Orders through that installed Line, and through the home's when "
-                 "no Line is named. folder <name> <directory> says which one is your own checkout, so that SIA's page lists your git "
+                 "Orders in its own repository (ADR-0027). public <name> yes says that everyone may read what SIA writes in its "
+                 "repository, and no takes that back: without it SIA writes only in a private one. goal <name> \"<goal>\" says what "
+                 "it should become, and SIA goes by that when it judges the Orders. line <name> <Line> sends its Orders through that "
+                 "installed Line, and through the home's when no Line is named. folder <name> <directory> says which one is your own checkout, so that SIA's page lists your git "
                  "worktrees, and no directory forgets it")
-    sp.add_argument("action", choices=("add", "list", "queue", "goal", "line", "folder", "onboard"))
+    sp.add_argument("action", choices=("add", "list", "queue", "public", "goal", "line", "folder", "onboard"))
     sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
                                             "for onboard, owner/repo, or a directory for a local queue")
     sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name; "
-                                            "for folder, your own checkout")
+                                            "for folder, your own checkout; for public, yes or no")
     sp.add_argument("--check", default="", help="the check command, for example \"npm test\" (the Kernel runs only this; it reads none from the repo)")
     sp.add_argument("--branch", default=None, help="the branch to deliver to (default main)")
     sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard: the project name (default from the repo name; "

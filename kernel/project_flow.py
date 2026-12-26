@@ -290,7 +290,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             if head is None:
                 head = _initial_commit(k, p, gh, repo)
         except desks.NotPrivate:
-            return landing.Parked(runs.Paused.stopped(project_tree.public_reason(p)))
+            return landing.Parked(runs.Paused.stopped(project_tree.public_reason(k, a)))
         except project_tree.NoBranch as e:
             return landing.Rejected(f"Project repo {p.repo}: {e}")
         except ConfigError as e:
@@ -388,7 +388,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         try:
             number = _deliver(k, a, p, gh, repo, head, final, merge)
         except desks.NotPrivate:
-            return landing.Parked(runs.Paused.stopped(project_tree.public_reason(p)))
+            return landing.Parked(runs.Paused.stopped(project_tree.public_reason(k, a)))
         except ConfigError as e:
             return landing.Parked(runs.Paused.for_github(f"The delivery to the project repo {p.repo} failed: {brief(str(e), 200)}. "
                                                          "Run `sia resume` to go on with the delivery"))

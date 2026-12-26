@@ -32,9 +32,9 @@ from kernel.limits import ConfigError
 from kernel.records import brief, exactly_now, now
 
 SIA = "sia"
-PRIVATE_FOR_SECONDS = 60  # how long the answer "the project repository is private" may be used at most
+PRIVATE_FOR_SECONDS = 60  # how long what GitHub said of a repository, private or public, may be used at most
 _TAGGED = {"issue": "ref", "parent": "parent_ref", "into": "into_ref", "issues": "refs"}
-_private: dict[tuple[str, str], tuple[float, str]] = {}
+_private: dict[tuple[str, str, str], tuple[float, bool]] = {}
 
 
 def queue_dir(k, name: str) -> Path:
@@ -43,7 +43,36 @@ def queue_dir(k, name: str) -> Path:
 
 
 class NotPrivate(ConfigError):
-    """The project repository is public now, or this cannot be found out: the Kernel writes nothing on its Orders."""
+    """The Kernel may not write in this repository now (may_write), or cannot find out whether it may: it writes nothing
+    there. public: it is the first, so only the person's word or a private repository ends it."""
+
+    def __init__(self, why: str, public: bool = False) -> None:
+        super().__init__(why)
+        self.public = public
+
+
+def _registered(k) -> dict:
+    from kernel import projects
+    return projects.registered(k)
+
+
+def registration(k, name: str, repo: str):
+    """The project registered under this name, when it is this repository; else None. What the person said of a repository
+    never counts for another one that got its name."""
+    p = _registered(k).get(name)
+    return p if p is not None and p.repo.lower() == repo.lower() else None
+
+
+def may_write(p, private: bool) -> bool:
+    """The one rule for a project's repository, for its code and its Orders alike (ADR-0010, ADR-0036): SIA writes there when
+    it is private, or when the person said that everyone may read what SIA writes there ("public": true in its
+    registration). p: that registration, None for none. private: what GitHub says now."""
+    return private or (p is not None and p.public)
+
+
+def the_word(p) -> str:
+    """How the person says that, for a sentence that a refusal ends with; "" for a repository of no project."""
+    return f". If everyone may read what SIA writes there, say so with `sia project public {p.name} yes`" if p is not None else ""
 
 
 class Desk:
@@ -106,32 +135,44 @@ class Desk:
         from kernel import projects
         return projects.label_of(labels) if self.is_sia else self.name
 
-    # ---- a project repository must be private; SIA's repository may be public only if the Kernel config says so (ADR-0036)
+    # ---- a repository must be private, or the Kernel config says that it may be public (ADR-0036)
 
-    def why_not_writable(self) -> str:
-        """Why the Kernel cannot write on this repository's Orders now; an empty string if it can.
-        SIA's own repo may be public, but only when the Kernel config says so (github.public: true): what the Kernel
-        writes there is then published, and only trusted accounts' issues and comments count (github_channel)."""
+    def private(self) -> bool:
+        """What GitHub says of this repository. Only that is kept for a minute: what the person says counts at once."""
         key = (str(self.k.kernel_dir), self.name, self.repo)
-        at, why = _private.get(key, (0.0, ""))
-        if at and time.monotonic() - at < PRIVATE_FOR_SECONDS:
-            return why
+        at, private = _private.get(key, (0.0, False))
+        if not at or time.monotonic() - at >= PRIVATE_FOR_SECONDS:
+            private = self.gh.visibility()["private"]
+            _private[key] = (time.monotonic(), private)
+        return private
+
+    def check_writable(self) -> None:
+        """Raises NotPrivate while the Kernel may not write on this repository's Orders.
+        SIA's own repo may be public, but only when the Kernel config says so (github.public: true): what the Kernel
+        writes there is then published, and only trusted accounts' issues and comments count (github_channel).
+        A project's goes by may_write."""
         where = "SIA's repository" if self.is_sia else self.repo
         try:
-            private = self.gh.visibility()["private"]
+            private = self.private()
         except (ConfigError, KeyError, ValueError) as e:
             # not kept: asked again next time
-            return f"Cannot find out whether {where} is private ({str(e)[:150]}), so nothing is written on its Orders for now"
-        if private or (self.is_sia and _declared_public(self.k)):
-            why = ""
-        elif self.is_sia:
-            why = ("SIA's repository is public now, but the Kernel config does not say github.public: true. What the Kernel writes "
-                   "(reasons, replies) would be published, so no new Order is approved for now. If it should be public, add "
-                   "\"public\": true under github in the Kernel config (ADR-0036)")
-        else:
-            why = f"{self.repo} is a public repository. What the Kernel writes (reasons, replies) would be published, so nothing is written on its Orders"
-        _private[key] = (time.monotonic(), why)
-        return why
+            raise NotPrivate(f"Cannot find out whether {where} is private ({str(e)[:150]}), so SIA writes nothing there for now") from None
+        if self.is_sia:
+            if not (private or _declared_public(self.k)):
+                raise NotPrivate("SIA's repository is public now, but the Kernel config does not say github.public: true. What the Kernel writes "
+                                 "(reasons, replies) would be published, so no new Order is approved for now. If it should be public, add "
+                                 "\"public\": true under github in the Kernel config (ADR-0036)", public=True)
+        elif not may_write(p := registration(self.k, self.name, self.repo), private):
+            raise NotPrivate(f"{self.repo} is a public repository, so everyone could read what SIA writes there, and SIA writes nothing"
+                             + the_word(p), public=True)
+
+    def why_not_writable(self) -> str:
+        """Why the Kernel cannot write on this repository's Orders now; an empty string if it can."""
+        try:
+            self.check_writable()
+        except NotPrivate as e:
+            return str(e)
+        return ""
 
 
 def _declared_public(k) -> bool:
@@ -144,9 +185,10 @@ _visible: dict[tuple[str, str], tuple[float, bool]] = {}
 
 def keychain_exposed(k) -> str:
     """Why no Run may start now (config.startable): its agents would read the keychain, and so hold the owner's whole
-    GitHub login (ADR-0010), while SIA's own repo is public or declared public (github.public), where anyone can put
-    text in front of SIA (ADR-0036). "" when that is not so. While GitHub does not answer only the declaration
-    counts, so an outage does not stop work (ADR-0021); github.public is part of making the repo public."""
+    GitHub login (ADR-0010), while SIA's own repo or a project's is one where anyone can put text in front of SIA
+    (ADR-0036): SIA's when it is public or declared public (github.public), a project's when the person said that it may be.
+    "" when that is not so. While GitHub does not answer only the declarations count, so an outage does not stop work
+    (ADR-0021); github.public is part of making the repo public."""
     if not k.keychain:
         return ""
     gh = k.config.raw().get("github")
@@ -154,6 +196,8 @@ def keychain_exposed(k) -> str:
         return ""  # no GitHub at all, or the local queue: nothing is public
     if _declared_public(k):
         where = "the Kernel config says github.public: true"
+    elif said := [p.name for p in _registered(k).values() if p.public]:
+        where = f"the Kernel config says public: true for the project {said[0]}"
     else:
         key = (str(k.kernel_dir), str(gh.get("repo") or ""))
         at, private = _visible.get(key, (0.0, False))
@@ -176,7 +220,7 @@ def _exposed(k, where: str) -> str:
 
 
 class _PrivateOnly:
-    """A project repository's channel: checks that the repository is private before writing on an Order."""
+    """A project repository's channel: checks that the Kernel may write there (may_write) before it writes on an Order."""
 
     WRITES = ("create_issue", "edit_body", "add_label", "remove_label", "comment", "close", "reopen", "create_label")
 
@@ -189,9 +233,7 @@ class _PrivateOnly:
             return attr
 
         def write(*args, **kwargs):
-            why = self.desk.why_not_writable()
-            if why:
-                raise NotPrivate(why + ".")
+            self.desk.check_writable()
             return attr(*args, **kwargs)
         return write
 
@@ -205,8 +247,7 @@ def sia(k) -> Desk:
 
 def own_queues(k) -> list[Desk]:
     """Projects with their own queue ("queue": "own"), by name. A wrong registration gives none."""
-    from kernel import projects
-    return [Desk(k, name=p.name, repo=p.repo) for _, p in sorted(projects.registered(k).items()) if p.own_queue]
+    return [Desk(k, name=p.name, repo=p.repo) for _, p in sorted(_registered(k).items()) if p.own_queue]
 
 
 def every(k) -> list[Desk]:

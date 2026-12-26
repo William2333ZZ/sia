@@ -213,6 +213,12 @@ class Kernel:
                                            "repository) or `... sia` (in SIA's repository).")
             ok, text = projects.set_queue(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "public":
+            if not name or repo not in ("yes", "no"):
+                return runs.EXIT_REFUSED, ("Not changed: write `sia project public <name> yes` (everyone may read what SIA writes in the "
+                                           "project's repository) or `... no` (SIA writes there only while it is private).")
+            ok, text = projects.set_public(self, name, repo == "yes")
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "goal":
             if not (name and (repo or "").strip()):
                 return runs.EXIT_REFUSED, "Not changed: write `sia project goal <name> \"what this project should become\"`."

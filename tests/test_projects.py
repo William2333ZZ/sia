@@ -22,8 +22,10 @@ from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import config, desks, order_ops, project_flow, project_tree, projects, review_copy, runs, workflow_host
+from kernel import (claude_login, config, desks, order_ops, project_flow, project_tree, projects, review_copy, runs,
+                    workflow_host)
 from kernel.github_channel import FakeGitHub
+from kernel.supervisor import Kernel
 from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_says
 
 CHECK = "sh -c 'test -f app.txt'"
@@ -990,28 +992,132 @@ class Robust(Case):
         self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt", "other.txt"])
 
 
-class PrivateWhenDelivering(Case):
-    """The Kernel writes only to private project repos (ADR-0027), when it delivers too: a repo that is public when
-    the Kernel would push, open a PR or merge gets none of it, and the Run stops for a person."""
-
+class PublicCase(Case):
     def make_public(self, public: bool = True) -> None:
         gh = self.project_gh()
         gh._write({**gh._load(), "private": not public})
+
+    def say(self, word: str) -> str:
+        """`sia project public front <word>`, in a home whose agents do not read the keychain."""
+        claude_login.save_token(self.home.kernel, b"made up")
+        r = self.home.sia("project", "public", "front", word)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def config(self, change) -> None:
+        f = self.home.kernel / "config.json"
+        raw = json.loads(f.read_text())
+        change(raw)
+        f.write_text(json.dumps(raw))
+
+
+class PublicByThePersonsWord(PublicCase):
+    """SIA writes in a project's repo when it is private, or when the person said of this repo that everyone may read what SIA
+    writes there. One rule for its code and for its Orders (desks.may_write)."""
+
+    def writable(self) -> tuple[bool, bool]:
+        """Whether the Kernel may write (code, Orders) in someone/sia-front, the repo of front."""
+        k = Kernel(self.home.path)
+        try:
+            project_tree.channel(k, project_tree.Project("front", "someone/sia-front", "main", ("true",))).must_be_private()
+            code = True
+        except config.limits.ConfigError:
+            code = False
+        return code, not desks.Desk(k, name="front", repo="someone/sia-front").why_not_writable()
+
+    def test_it_counts_for_that_repo_alone_and_from_the_moment_it_is_said(self):
+        self.home.setup({}, parallel=2)
+        self.register()
+        self.make_public()
+        front = {"repo": "someone/sia-front", "branch": "main", "check": ["true"]}
+        yes, no = (True, True), (False, False)
+        for what, registered, github, may in (
+                ("nothing said", {"front": front}, {}, no),
+                ("said", {"front": {**front, "public": True}}, {"private": False}, yes),  # GitHub is asked anew
+                ("taken back: at once, though GitHub was asked less than a minute ago", {"front": front}, {}, no),
+                ("said, in other letters", {"front": {**front, "repo": "Someone/Sia-Front", "public": True}}, {}, yes),
+                ("said no", {"front": {**front, "public": False}}, {}, no),
+                ("said of the repo that has the name now", {"front": {**front, "repo": "someone/new", "public": True}}, {}, no),
+                ("said of a project on another branch of the repo",
+                 {"front": front, "dev": {**front, "branch": "dev", "public": True}}, {}, no),
+                ("said of a project that is gone", {}, {}, no),
+                ("written wrong", {"front": {**front, "public": "yes"}}, {}, no),
+                ("said, and GitHub does not answer", {"front": {**front, "public": True}}, {"fail": {"visibility": -1}}, no),
+                ("private", {"front": front}, {"private": True}, yes)):
+            with self.subTest(what):
+                if github:
+                    desks._private.clear()
+                    self.project_gh()._write({**self.project_gh()._load(), "fail": {}, **github})
+                self.config(lambda raw: raw.update(projects=registered))
+                self.assertEqual(self.writable(), may)
+
+    def test_the_command_says_it_and_takes_it_back(self):
+        self.home.setup({}, parallel=2)
+        self.register()
+        self.make_public()
+        said = self.say("yes")
+        self.assertIn("Everyone may read what SIA writes in someone/sia-front", said)
+        self.assertIn("To take that back: `sia project public front no`", said)
+        self.assertEqual(self.writable(), (True, True))
+        self.assertIn("everyone may read what SIA writes there", self.home.sia("project", "list").stdout)
+        self.assertIn("only while it is private again", self.say("no"))
+        self.assertEqual(self.writable(), (False, False))
+        self.assertNotIn("everyone may read", self.home.sia("project", "list").stdout)
+        self.assertEqual([(e["repo"], e["public"]) for e in self.home.events("project_public_set")],
+                         [("someone/sia-front", True), ("someone/sia-front", False)])
+        for wrong in (("front",), ("front", "maybe"), ("nobody", "yes")):
+            with self.subTest(wrong):
+                self.assertEqual(self.home.sia("project", "public", *wrong).returncode, 2)
+
+    def test_registering_again_keeps_it_for_the_same_repo_only(self):
+        self.home.setup({}, parallel=2)
+        self.register()
+        self.say("yes")
+        self.register()
+        self.assertTrue(projects.registered(Kernel(self.home.path))["front"].public)
+        for repo in ("someone/new", "someone/sia-front"):  # and it does not come back with the old repo
+            self.assertEqual(self.home.sia("project", "add", "front", repo, "--check", CHECK).returncode, 0)
+            self.assertFalse(projects.registered(Kernel(self.home.path))["front"].public)
+
+    def test_an_order_goes_all_the_way_on_a_public_repo(self):
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        self.register()
+        self.make_public()
+        self.say("yes")
+        self.file_for()
+        self.serve()
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(self.files_on_main()["app.txt"], "home page\n")
+        self.assertEqual([p["state"] for p in self.project_gh()._load()["prs"].values()], ["merged"])
+
+
+class PrivateWhenDelivering(PublicCase):
+    """The Kernel writes only to private project repos (ADR-0027), when it delivers too: a repo that is public when
+    the Kernel would push, open a PR or merge gets none of it, and the Run stops for a person."""
 
     def branches(self) -> list[str]:
         repo = self.remote()
         return git(repo, "--git-dir", str(repo), "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
 
-    def test_a_repo_that_turns_public_gets_no_push_and_no_pr_until_it_is_private_again(self):
-        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=2)
-        self.seed({"README.md": "front end\n"})
+    def turns_public_while_at_work(self) -> dict:
+        """The repo of an Order for front turns public while its Run waits for an answer. The Run then goes on until it stops."""
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"}, ask="Which colour?")}, parallel=2, decision={"kind": "cli"})
         self.register()
-        self.make_public()
         self.file_for()
+        self.serve(expect=3)
+        self.make_public()
+        self.home.sia("answer", "1", "Blue")
         self.home.sia("serve", "--until-idle", timeout=300)
         (a,) = self.home.attempts()
         self.assertEqual(a["status"], "stopped", a["reason"])
         self.assertIn("is public now", a["reason"])
+        return a
+
+    def test_a_repo_that_turns_public_gets_no_push_and_no_pr_until_it_is_private_again(self):
+        self.seed({"README.md": "front end\n"})
+        a = self.turns_public_while_at_work()
         self.assertEqual((self.project_gh()._load().get("prs", {}), self.branches()), ({}, ["main"]))
         # A person's stop: no stop_kind, so the next serve does not carry it on by itself (ADR-0033).
         self.assertNotIn("stop_kind", a)
@@ -1024,15 +1130,20 @@ class PrivateWhenDelivering(Case):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(self.files_on_main()["app.txt"], "home page\n")
 
-    def test_an_empty_public_repo_gets_no_first_commit(self):
-        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=2)
-        self.register()
-        self.remote()  # the repo is there and empty
-        self.make_public()
-        self.file_for()
-        self.home.sia("serve", "--until-idle", timeout=300)
+    def test_a_run_that_stopped_so_goes_on_with_the_command_that_its_reason_names(self):
+        self.seed({"README.md": "front end\n"})
+        a = self.turns_public_while_at_work()
+        self.assertIn("run `sia project public front yes`", a["reason"])
+        self.assertIn(f"then run `sia resume {a['number']}`", a["reason"])
+        self.say("yes")
+        self.assertEqual(self.home.sia("resume", str(a["number"]), timeout=300).returncode, 0)
         (a,) = self.home.attempts()
-        self.assertEqual(a["status"], "stopped", a["reason"])
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(self.files_on_main()["app.txt"], "home page\n")
+
+    def test_an_empty_public_repo_gets_no_first_commit(self):
+        self.remote()  # the repo is there and empty
+        self.turns_public_while_at_work()
         self.assertEqual(self.branches(), [])
 
     def test_each_change_to_its_code_or_prs_asks_again_first(self):

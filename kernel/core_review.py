@@ -329,16 +329,19 @@ CHECKLIST = {
     "kernel/desks.py": {
         "prevents": "An Order's number is only valid in its own repo; approval and lock records never cross to an Order with the same number in another repo; "
                     "an Order that is not approved and locked cannot start; finishing steps that failed on GitHub go on a to-do list and are done later. "
-                    "Nothing is approved on a public project repo, nor on a public SIA repo unless github.public says so.",
+                    "Nothing is approved for a project whose repo is public, unless the person said of this repo that everyone may read "
+                    "what SIA writes there (public in projects), nor on a public SIA repo unless github.public says so.",
         "asks": ("Does every place that takes an Order by number still go through the desk first? Has the place or "
                  "format of approval records changed?",
                  "Are the places that check approval and lock before a start (Items, lock_problem) still there, "
                  "with no condition loosened?",
                  "Does the to-do list (todo_add, catch_up) still redo only the kinds of writes it recorded?",
-                 "Does why_not_writable still ask GitHub whether the repo is private, for SIA's own desk too, and refuse "
+                 "Does check_writable still ask GitHub whether the repo is private, for SIA's own desk too, and refuse "
                  "when it cannot tell (ADR-0036)?",
-                 "Does keychain_exposed still refuse when SIA's repo reads as public or github.public is set?"),
-        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_review_copy_ignored",
+                 "Is may_write still the one rule for a project's code and Orders, and does the person's word still count only while "
+                 "the project of that name is registered with that same repo?",
+                 "Does keychain_exposed still refuse when SIA's repo reads as public, github.public is set, or a project may be public?"),
+        "tests": ("tests.test_desks", "tests.test_one_run_per_item", "tests.test_projects", "tests.test_review_copy_ignored",
                   "tests.test_trusted_authors"),
     },
     "kernel/github_channel.py": {
@@ -429,7 +432,7 @@ CHECKLIST = {
         "asks": ("Has config validation loosened?",
                  "When the real config is broken, is the last good one still the one in effect?",
                  "Is the config still rewritten under a lock and replaced whole?",
-                 "Does startable still refuse while agents would read the keychain next to a public SIA repo "
+                 "Does startable still refuse while agents would read the keychain next to a repo that is or may be public "
                  "(k.keychain_exposed, ADR-0036)?"),
         "tests": ("tests.test_kernel_skeleton", "tests.test_seats", "tests.test_survivors", "tests.test_trusted_authors",
                   "tests.test_network_setting"),
@@ -630,8 +633,9 @@ CHECKLIST = {
                  "under sia/, and is a check command still a list of arguments?",
                  "Do the checks before dispatch (not_dispatchable, target_of) still accept only registered "
                  "projects, and only the project recorded at lock time?",
-                 "Do the commands that change the registry (add, set_goal, set_queue, set_line) still change only "
-                 "this one setting of this one project?"),
+                 "Do the commands that change the registry (add, set_goal, set_queue, set_line, set_public) still change only "
+                 "this one setting of this one project?",
+                 "Can anything but the person's own command set public, and does add still drop it for another repo?"),
         "tests": ("tests.test_projects",),
     },
     "kernel/line_packages.py": {
@@ -654,7 +658,8 @@ CHECKLIST = {
                  "When a tree lands in a folder (export, _safe_rel, _place, collisions), could it write outside the "
                  "folder or follow a link?",
                  "Is the copy pushed and merged byte for byte the one the project checks ran on and the reviewer "
-                 "reviewed?"),
+                 "reviewed?",
+                 "Does each write to the project's repo still ask first whether SIA may write there (must_be_private)?"),
         "tests": ("tests.test_projects", "tests.test_old_git_merge", "tests.test_git_home"),
     },
     "kernel/project_flow.py": {
