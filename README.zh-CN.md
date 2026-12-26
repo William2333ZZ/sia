@@ -102,7 +102,7 @@ SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停�
 
 1. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。每一站只照这段文字和项目本身干活。
 2. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
-3. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果。
+3. `sia serve --until-idle` 开始干活，`sia status` 告诉你结果，`sia changes` 告诉你改了什么。
 4. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
 
 这些命令在哪个终端里都能自己找到 `~/sia-home`。如果你给 SIA 另外指定了文件夹，`sia start` 会先打印一行，告诉终端它在哪里。

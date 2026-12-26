@@ -331,7 +331,8 @@ class Guide:
             "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
             "  `sia service install` has the system do that.", "",
             "  Nothing runs before you approve, and approval locks the text. The Run uses your plan and stops at",
-            f"  {_caps(k.config.raw())}. `sia status` says how it went. Then bring the result into your folder:",
+            f"  {_caps(k.config.raw())}. `sia status` says how it went, and `sia changes {number}` what it changed.",
+            "  Then bring the result into your folder:",
             f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "",
             "  To watch all this in your browser, type this in a second terminal and leave it running. It needs Node.js:",
             f"    {doctor.sia(self.home, 'open')}")
