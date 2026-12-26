@@ -679,6 +679,14 @@ class Hazards(Case):
         self.assertEqual([(a["id"], a["status"]) for a in self.home.attempts()], [("a-0001", "succeeded")])
         self.assertEqual(len(list((self.home.path / "work").glob("a-0001-before-*/impl"))), 1, "nothing is deleted")
 
+    def test_no_run_takes_the_number_of_another_when_a_record_is_lost(self):
+        self.home.setup({}, parallel=2)
+        k = self.kernel()
+        for request in ("Add a flag", "Sort the names"):
+            k.runs.save(k.runs.create(request))
+        (k.state_dir / "a-0001.json").unlink()
+        self.assertEqual(k.runs.create("Read the config once")["id"], "a-0003")
+
     def test_a_worker_is_killed_once_its_run_is_over(self):
         """What is left, to close the Order or to mark it failed, the next dispatcher does. It does not do the Order again."""
         for work, ended in ((writes(1), ("closed", "completed")), (FAILS, ("open", None))):

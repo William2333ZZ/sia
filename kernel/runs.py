@@ -407,11 +407,15 @@ class RunStore:
                           f"`sia abandon {pending[0]['number']}`.")
         return pending[0]
 
+    def next_number(self) -> int:
+        """Above that of every Run with a record: when one is lost, no new Run may take the number of another."""
+        return max((a["number"] for a in self.all()), default=0) + 1
+
     def create(self, request: str, item: dict | None = None) -> dict:
         """A new Run record, numbered and its start recorded; not saved yet (landing.start prepares its workspace, then
         saves it). Called by one process only, so numbers do not repeat, but for one: when SIA was killed in between,
         this Run gets the same number, and the workspace from then is put aside."""
-        number = len(self.all()) + 1
+        number = self.next_number()
         attempt_id = f"a-{number:04d}"
         workspace = self.k.home / "work" / attempt_id
         if workspace.exists():
