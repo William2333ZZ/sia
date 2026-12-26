@@ -65,6 +65,11 @@ On `master` since 0.2.0:
   remembers whether it passed, and `sia status` names each project whose tests have not passed yet.
 - `sia project onboard <your folder>`, `sia project try <name>` and `sia start <your folder>` take the newer commits of
   your folder into SIA's copy. Before, you had to type two `git` commands.
+- On Linux a project whose tests install packages can be used: `sia project packages <name> yes` lets its tests, and
+  the agents that work on it, reach the hosts of npm, Yarn, PyPI, crates.io, Go, RubyGems and Packagist. Name another
+  host after `yes`, and take it all back with `no`. Nothing else is open, neither your computer nor its local network.
+  Before, nothing in the sandbox on Linux could install a package. When tests fail for want of that word, or asked for
+  another host, SIA says which command helps. On macOS programs reach the internet already.
 - On a Mac, a project's tests find the programs in `/usr/local/bin`, where Homebrew on Intel chips and the installer of
   Node.js put theirs.
 - `sia project remove <name>` takes a project off SIA again. It deletes nothing, and connecting the project again goes on from

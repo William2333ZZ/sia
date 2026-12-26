@@ -100,9 +100,10 @@ class Config:
         return raw if isinstance(raw, dict) else {}
 
     def still(self, said):
-        """For what the file in force says and only the person may allow, that everyone reads something or that a program reaches
-        a host: what the real file says of it, as said(config) finds it. What they took back there is taken back, though something else in it is wrong and the last
-        good one is in force. None: the real one does not read as a JSON object now, so nobody can tell."""
+        """For what the file in force says and only the person may allow, that everyone reads something or that a program reaches a
+        host: what the real file says of it, as said(config) finds it. What they took back there is taken back, though something
+        else in it is wrong and the last good one is in force. None: the real one does not read as a JSON object now, so nobody
+        can tell."""
         try:
             real = json.loads(self.real.read_text())
         except (OSError, ValueError):

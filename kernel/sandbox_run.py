@@ -3,9 +3,9 @@
 `run(k, a, inst, launch, ...)` starts one launch (launcher.Launch: an agent program's, or PLAIN for any other
 process) through launcher's sandbox arguments, with the secret it names handed over, copies its output into the
 Run's process record as it comes, ends its whole process group when it is stopped, out of time or past its timeout,
-clears what the instance left behind (k.clear) and returns (ending, stdout, exit code). A caller that passes keep gets the tail
-of its standard error in keep["stderr"], and the hosts it asked for in vain in keep["refused_hosts"]. An agent call that goes
-through the Kernel's model gateway (calls.call hands it in as relay) has it served here for the length of the call,
+clears what the instance left behind (k.clear) and returns (ending, stdout, exit code). A caller that passes keep gets the
+tail of its standard error in keep["stderr"], and the hosts it asked for in vain in keep["refused_hosts"]. An agent call that
+goes through the Kernel's model gateway (calls.call hands it in as relay) has it served here for the length of the call,
 and so has a launch with a way out of the Linux sandbox its egress relay (launcher.serving_egress, ADR-0039).
 """
 
@@ -243,9 +243,9 @@ def try_once(k, command: tuple[str, ...], put, timeout: float, hosts: tuple[str,
              keep: dict | None = None) -> tuple[int | None, str]:
     """A project's check command, run as a Run's checks run it (candidate_checks.run) and ended by the same code, but for
     no Run: no record, no stop switch, and nothing left behind. No keychain either: a project's Run starts only where agents
-    cannot read it. put(folder) lays the files out there. hosts: where it may install packages from (projects.packages); keep as in
-    run, without the standard error. Return (exit code, the end of what it printed); no code when it was
-    not done in timeout seconds. One at a time: the caller holds the lock (doctor.try_tests)."""
+    cannot read it. put(folder) lays the files out there. hosts: where it may install packages from (projects.packages); keep, when
+    given, gets keep["refused_hosts"] as in run. Return (exit code, the end of what it printed); no code when it was not done in
+    timeout seconds. One at a time: the caller holds the lock (doctor.try_tests)."""
     site = k.home / "run" / "try-once"
     shutil.rmtree(site, ignore_errors=True)
     inst = launcher.Instance("implementer", site / "ws", site / "state", keychain=False, read=k.sandbox_read)

@@ -56,8 +56,8 @@ BRANCH_PART_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 MAX_CHECK_ARGS = 20
 MAX_CHECK_ARG = 500
 MAX_GOAL = 4000
-# Where npm, Yarn, pip, Cargo, Go, RubyGems and Composer get packages. Go and Composer are sent on to hosts that keep anybody's
-# files too (storage.googleapis.com, codeload.github.com): a person names those themselves (ADR-0047).
+# Where npm, Yarn, pip, Cargo, Go, RubyGems and Composer get packages. Go and Composer are sent on to hosts where everybody can
+# keep files too (storage.googleapis.com, codeload.github.com): a person names those themselves (ADR-0047).
 USUAL_PACKAGES = ("registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "index.crates.io",
                   "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "index.rubygems.org",
                   "repo.packagist.org")
@@ -553,8 +553,8 @@ def set_packages(k, name: str, allow: bool, more: tuple[str, ...] = ()) -> tuple
     if not allow:
         return True, f"{who} reach no host for packages from now on. A program that runs now keeps its way out until it ends."
     return True, (f"{who} may install packages. They reach these hosts, over HTTPS: {', '.join(hosts)}.\n"
-                  "Nothing else is open: no other host, and neither this computer nor its local network. What they can read, they can also "
-                  "send to these hosts.\n"
+                  "Nothing else is open: no other host, and neither this computer nor its local network. The tests and the agents can also "
+                  "send what they read to these hosts.\n"
                   f"To take that back: `sia project packages {name} no`. To run the tests now: `sia project try {name}`.")
 
 

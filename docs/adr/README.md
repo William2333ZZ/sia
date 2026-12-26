@@ -359,7 +359,7 @@ Enforced by `tests/test_language.py`, `tests/test_english_contracts.py` and `tes
 
 Claude Code on Linux starts only with `"linux": {"experimental": ["claude-code"]}` in the Kernel config and
 `kernel.yama.ptrace_scope` 1 or more. Its only way out is `api.anthropic.com` on port 443, through the Kernel's
-relay. Codex does not run on Linux.
+relay, and in a Run for a project the package hosts of ADR-0047. Codex does not run on Linux.
 It has never run on a real Linux machine; `docs/linux/vm-test.sh` is the test that would prove it.
 The opt-in stays until that test passes on each target.
 Enforced by `launcher.linux_problem`, `kernel/egress.py`, `tests/test_egress.py` and
@@ -657,3 +657,28 @@ A home without a keeper asks no model. There is no setting to turn the advice of
 key that it does not know for a broken config, and the whole keeper would be off for whoever goes back to that Kernel.
 Enforced by `kernel/advice.py`, `kernel/keeper.py` (`round_main`, `Watch`), `kernel/order_ops.py` (`approve`),
 `kernel/inbox.py` (`text`, `records`) and `tests/test_advice.py`.
+
+## ADR-0047. On Linux a project reaches the package hosts that the person names
+
+`sia project packages <name> yes` lets the test command of a project, in `sia project try` and in the check of a Run, and
+the agents at the stations of its Runs reach the hosts in `projects.<name>.packages`. Without it nothing in the Linux sandbox
+gets a package, so a project whose tests install what they need could not be used at all.
+The way out is the relay of ADR-0039: `CONNECT <host>:443` for a listed name, never to this machine or its local network. It is
+no second network. The machine's own network, or one that a user-space program gives the sandbox (`pasta`, `slirp4netns`), would
+also reach the services of this machine and its local network, and a test could look for hosts that nobody named.
+A yes writes the hosts of npm, Yarn, PyPI, crates.io, Go, RubyGems and Packagist (`projects.USUAL_PACKAGES`) into the config, so
+the person sees each one there and can take one out. `yes <host>` adds a host. Only the name of a host is taken, no address.
+Two that installers are sent on to are not among them, because everybody can put a file there: `storage.googleapis.com`, where
+Go's proxy sends for some modules, and `codeload.github.com`, where most packages of Composer are. SIA names the hosts that the
+tests asked for in vain, ten at most, and the one command that allows them.
+The word is the person's alone. No Order, label, agent, Line or file of a project can set it, and a project gets none from another.
+It is read from the real config each time a program starts, so a `no` counts for the next one, also while another setting is wrong
+and SIA goes by the config from before. While that file cannot be read, nothing is open. A Run's record does not keep it.
+SIA's own checks, its own part's Runs, the orchestrator, the keeper and the triage agent get no such way out, and a project's
+tests do not get the address of any model.
+What an agent of the project can read, it can send to those hosts, because a registry also takes what somebody publishes. On macOS
+an agent reaches the whole internet already, so there the command changes nothing.
+SIA does not guess from a test command whether it installs packages. When the tests of a project without the word fail, the text
+ends with the command that gives it.
+Enforced by `projects.packages`, `projects.set_packages`, `launcher._checked`, `launcher.serving_egress`, `agents.with_packages`,
+`kernel/egress.py`, `tests/test_packages.py`, `tests/test_egress.py` and `tests/test_linux_isolation.py`.

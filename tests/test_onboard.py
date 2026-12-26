@@ -769,7 +769,8 @@ class Trying(Case):
         self.assertIn("sia project try front  SIA has not tried the tests of front yet. It merges nothing for it until they pass", self.held_up())
         self.tried(self.began())
         seen, = self.to_pass()
-        self.assertEqual((seen["passed"], seen["says"]), (False, f"It did not pass: exit code 1. {QUIET}"))
+        offer = "\nIf they install packages, let them: `sia project packages front yes`." if launcher.SYSTEM == "linux" else ""
+        self.assertEqual((seen["passed"], seen["says"]), (False, f"It did not pass: exit code 1. {QUIET}{offer}"))
         self.assertRegex(self.held_up(), r"The tests of front did not pass .+, so SIA merges nothing for it\. This tries them again")
         self.onboard(*FRONT[:-1], "test -f README.md")
         self.assertEqual([x["says"] for x in self.to_pass()], [""], "nobody has tried the new command yet")

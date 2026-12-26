@@ -277,9 +277,9 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
 WHAT_TESTS_IT = ("SIA tests each change with one command of yours, in a sandbox. It takes the change only when the command ends without "
                  "an error, with exit code 0. The command sees the files that git holds: no node_modules, no virtual environment, no "
                  "program in your home folder. " +
-                 ("The sandbox has no network, so what the tests need has to be installed on this computer, outside your home folder"
-                  if launcher.SYSTEM == "linux" else
-                  "A project that needs packages installs them first, such as with npm ci && npm test"))
+                 "A project that needs packages installs them first, such as with npm ci && npm test" +
+                 (". On Linux you allow that once the project is connected, with `sia project packages <name> yes`"
+                  if launcher.SYSTEM == "linux" else ""))
 
 
 def what_sia_does(branch: str) -> str:

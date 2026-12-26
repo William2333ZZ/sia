@@ -128,8 +128,9 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   SIA refuses a program that the sandbox does not have, a command such as `cd web` alone that tests nothing, and one
   with `;`, `|` or `&`, where a test that fails would not count. It cannot see everything: when the command passes and
   prints nothing, look once whether it runs your tests. The command sees only the files that git holds: no
-  `node_modules`, no virtual environment, no program from your home folder. On macOS it can install what it needs first,
-  as `npm ci && npm test` does. On Linux the sandbox has no network.
+  `node_modules`, no virtual environment, no program from your home folder. It can install what it needs first, as
+  `npm ci && npm test` does. On Linux that takes one word from you: `sia project packages my-app yes`. See [Packages
+  on Linux](#packages-on-linux).
 
 ## Commands
 
@@ -153,6 +154,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
 | `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder`, `remove` | Register and configure projects, or take one off again |
 | `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
+| `project packages <name> yes [<host> …]`, `… no` | On Linux, let a project's tests and agents install packages, or end that |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
 | `kernel-pending [Run]`, `approve-kernel`, `reject-kernel`, `reopen-kernel-line` | Kernel changes made by SIA. With a Run, such as `a-0137`, `kernel-pending` shows how each check on its candidate ended, also after the Run has ended |
@@ -480,7 +482,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
-| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github) |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it |
@@ -710,8 +712,8 @@ sia --version
 ```
 
 A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again. The Kernel of
-0.2.0 ignores a project's `public`, so there you need not remove it. It writes nothing in a public repository, and a Run
-for one stops at its first write.
+0.2.0 ignores a project's `public` and `packages`, so there you need not remove them. It writes nothing in a public
+repository, and a Run for one stops at its first write. On Linux nothing installs a package there.
 
 Two more things have versions of their own:
 
@@ -760,20 +762,50 @@ you ask for them.
 
 - Install bubblewrap (`sudo apt-get install bubblewrap`). `sia doctor` checks that the sandbox starts and
   prints the fix when it does not, such as an AppArmor profile on Ubuntu 24.04. Containers are not supported.
-- The sandbox has no network. List any read-only folder a Run needs, such as build tools, in `sandbox_read`.
+- The sandbox has no network. List any read-only folder a Run needs, such as build tools, in `sandbox_read`. For a
+  project whose tests install packages, see [Packages on Linux](#packages-on-linux).
 - Cursor is what `sia start` sets up, as on macOS, with the same `cursor` section (see "Cursor as the worker"). Its
   installer needs no Node.js and no account.
 - OpenCode runs with an `opencode` section in the config: the program's path, a model gateway's `https://`
   address, and a key file the Kernel reads outside the sandbox. The Kernel counts tokens against
   `opencode.limits` (`per_call`, `per_run`, `per_day`).
-- Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and
-  `kernel.yama.ptrace_scope` set to 1 or more. It reaches only `api.anthropic.com` through the Kernel's relay.
+- Claude Code needs `"linux": {"experimental": ["claude-code"]}`, `sia claude-login`, and `kernel.yama.ptrace_scope`
+  set to 1 or more. Through the Kernel's relay it reaches `api.anthropic.com` and the package hosts that you named for
+  a project, and nothing else.
 - Codex and MiniMax Code do not run on Linux.
 - SIA cannot change its own Kernel on Linux, because the sandbox that checks a finished change comes with macOS. Leave
   `kernel_line` off. An Order for such a change is refused before any work is done, and `sia status` says why when
   `kernel_line` is on.
 - `sia service start` writes a systemd user service. Run `loginctl enable-linger $USER` so it keeps running
   after you log out.
+
+### Packages on Linux
+
+When the tests of a project install packages, as `npm ci && npm test` does, allow it for that project:
+
+```bash
+sia project packages my-app yes
+sia project try my-app
+```
+
+- **Who gets it.** The project's test command, in `sia project try` and in each Run, and the agents that work on the
+  project. SIA's own checks and other projects do not.
+- **What is open.** The usual hosts of npm, Yarn, PyPI, crates.io, Go, RubyGems and Packagist, over HTTPS on port 443.
+  The command prints each one.
+- **What stays closed.** Every other host, this computer and its local network. A registry with an address in your
+  local network stays closed too, also when you name it.
+- **Another registry.** `sia project packages my-app yes registry.example.com` opens that host as well. When the tests
+  asked for a host that is closed, SIA names it with this command. Go gets some modules from `storage.googleapis.com`,
+  and Composer most packages from `api.github.com` and `codeload.github.com`. These are not open by themselves,
+  because everybody can keep files there.
+- **Fewer hosts.** The list is `projects.my-app.packages` in the [config](#config). Take out what you do not need.
+- **To end it.** `sia project packages my-app no`. It counts for each program that starts from then on.
+
+The sandbox tells programs of the way out by `HTTPS_PROXY`, which npm, Yarn, pnpm, pip, uv, Cargo, Go, Bundler and Composer
+read. A program that ignores it finds no network. Agents can send what they can read to an open host, because a registry
+also takes what somebody publishes: see [SECURITY.md](../SECURITY.md#what-it-does-not-stop).
+
+On macOS programs in the sandbox reach the internet already, so there the command changes nothing.
 
 ## Remove SIA
 
