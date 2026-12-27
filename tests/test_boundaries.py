@@ -49,7 +49,7 @@ PROCESS_STARTERS = {
                         "and launcher's sandbox; it takes no slot",
     "kernel/demo.py": "when a person runs `sia demo`: git on the sample project it just wrote, and bin/sia on the home it just "
                       "made, both in its own new folder",
-    "kernel/console.py": "when a person runs `sia open`: git for the one pinned commit of SIA console, and node on that commit "
+    "kernel/console.py": "when a person runs `sia open`: git for the one pinned commit of SIA console, and Python on that commit "
                          "or on the copy the person names (ADR-0044)",
     "kernel/desktop.py": "when a person runs `sia open --app`: what the app will run, as far as that goes without the page, to see that "
                          "it can; after a click, the system's own program that shows a notification",

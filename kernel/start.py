@@ -320,7 +320,7 @@ class Guide:
             f"  `sia status` says how it goes, and `sia changes {number}` what it changed. Then bring it into your folder:",
             f"    sia project bring {p.name}", "")
         say(*(["  To watch all this in your browser, click SIA among your apps."] if self.app() else [
-            "  To watch all this in your browser, type this in a second terminal and leave it running. It needs Node.js:",
+            "  To watch all this in your browser, type this in a second terminal and leave it running:",
             f"    {doctor.sia(self.home, 'open')}"]))
 
     def background(self, k: Kernel) -> bool:
@@ -350,7 +350,7 @@ class Guide:
             return False
         try:
             other = desktop.opens()
-            if other is None and os.isatty(0) and not console.no_node() and ask(
+            if other is None and os.isatty(0) and ask(
                     "  Put SIA among your apps, so that a click opens its page? The page comes from GitHub, and is kept in "
                     "~/.sia-open. [y/n, Enter for y] ", questions.yes, "y", no=""):
                 desktop.put(self.home)

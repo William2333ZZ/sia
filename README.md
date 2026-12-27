@@ -38,7 +38,7 @@ The demo makes a small sample project in a new temporary folder and asks you to 
 each station, the merged change, and the command that removes it all. A script answers in place of a model there. The
 sandboxes, the test run and the merge are real.
 
-If you have [Node.js](https://nodejs.org) 22 or newer, the demo offers to open the page above in your browser. That page is
+At its end the demo offers to open the page above in your browser. That page is
 [SIA console](https://github.com/William2333ZZ/sia-console). SIA downloads it from GitHub the first time and runs it on
 this computer only.
 
@@ -108,8 +108,7 @@ You can check each of these in the code.
 
 | To | You need |
 |---|---|
-| Run the demo | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
-| See it in your browser | Also Node.js 22 or newer |
+| Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
 | Get pull requests on GitHub | Also `gh`, logged in. For a public repository, SIA first asks whether everyone may read what it writes there. |

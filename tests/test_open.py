@@ -1,9 +1,9 @@
 """`sia open`: a person types it and sees their home in the browser. What runs is the one pinned commit of the page, whole,
 or their own copy when they name it; whatever is missing is said in one sentence with the fix.
 
-Each command runs as a person's does, bin/sia in a process of its own with a HOME of its own. Stand-ins: a `node` that runs
-the page's server/main.js, which is Python here; a git repository in a folder for the one on GitHub; and a browser that
-writes down the address. The page itself is tested in its own repository.
+Each command runs as a person's does, bin/sia in a process of its own with a HOME of its own. Stand-ins: a git repository in
+a folder for the one on GitHub, with a server/main.py that answers and no more; and a browser that writes down the address.
+The page itself is tested in its own repository.
 
 python3 -m unittest tests.test_open -v
 """
@@ -31,7 +31,8 @@ from tests import at_terminal
 
 REPO = Path(__file__).resolve().parent.parent
 PAGE = '''import http.server, json, os, secrets, signal, subprocess, sys, time
-said = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+from words import ENDS
+said = dict(zip(sys.argv[1::2], sys.argv[2::2]))
 class Answer(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -47,19 +48,11 @@ for name in (signal.SIGINT, signal.SIGTERM):
 signal.alarm(900)
 with open(os.environ["STARTED"], "a") as f:
     python = subprocess.run(["python3", "-c", "import sys; print(sys.version)"], capture_output=True, text=True).stdout.strip()
-    print(json.dumps({**said, "pid": os.getpid(), "program": sys.argv[1], "proxy": os.environ.get("HTTPS_PROXY"), "python": python}), file=f)
+    print(json.dumps({**said, "pid": os.getpid(), "program": sys.argv[0], "proxy": os.environ.get("HTTPS_PROXY"), "python": python}), file=f)
 time.sleep(float(os.environ.get("PAGE_STARTS_IN", 0)))
-print(f"SIA console: http://127.0.0.1:{s.server_port}/#key={secrets.token_urlsafe(32)}\\nCtrl+C stops the console.", flush=True)
+print(f"SIA console: http://127.0.0.1:{s.server_port}/#key={secrets.token_urlsafe(32)}\\n{ENDS}", flush=True)
 s.serve_forever()
 '''
-NODE = f"""#!{sys.executable}
-import os, sys
-if sys.argv[1:] == ["--version"]:
-    sys.exit(print(os.environ.get("NODE_SAYS", "v22.4.1")))
-exec(open(sys.argv[1]).read())
-"""
-
-
 # A browser notes its command line, and the link that it opens or that the file it opens leads to
 BROWSER = f"""#!{sys.executable}
 import os, re, sys, urllib.parse
@@ -82,14 +75,14 @@ class Case(unittest.TestCase):
         self.started, self.browsed = self.person / "started", self.person / "browsed"
         self.stands = self.person  # where the person types their commands
         self.bin.mkdir(parents=True)
-        self.program("node", NODE)
         self.program("browser", BROWSER)
         (self.person / "tmp").mkdir()
         self.env = {"HOME": str(self.person), "PATH": f"{self.bin}:{os.environ['PATH']}", "TMPDIR": str(self.person / "tmp"),
                     "BROWSER": str(self.bin / "browser"), "STARTED": str(self.started), "LANG": "en_US.UTF-8"}
         self.github = self.person / "github"
         (self.github / "server").mkdir(parents=True)
-        (self.github / "server" / "main.js").write_text(PAGE)
+        (self.github / "server" / "main.py").write_text(PAGE)
+        (self.github / "server" / "words.py").write_text('ENDS = "Ctrl+C stops the console."\n')
         (self.github / "server-notes.md").write_text("sorts between server and server/\n")
         (self.github / "run.sh").write_text("#!/bin/sh\n")
         (self.github / "run.sh").chmod(0o755)
@@ -101,15 +94,6 @@ class Case(unittest.TestCase):
     def program(self, name: str, text: str) -> None:
         (self.bin / name).write_text(text)
         (self.bin / name).chmod(0o755)
-
-    def path_without_node(self) -> str:
-        """Their PATH, without the Node.js that this computer may have."""
-        links = self.person / "links"  # these may lie beside it
-        links.mkdir()
-        for name, at in (("git", shutil.which("git")), ("python3", sys.executable)):
-            (links / name).symlink_to(at)
-        return os.pathsep.join([str(self.bin), str(links), *(
-            d for d in os.environ["PATH"].split(os.pathsep) if not (Path(d) / "node").exists())])
 
     def git(self, *args: str) -> str:
         return subprocess.run(["git", "-C", str(self.github), "-c", "user.name=t", "-c", "user.email=t@t", "-c",
@@ -366,14 +350,14 @@ exec "{shutil.which("git")}" "$@"
     def test_their_own_copy_runs_as_it_is_and_nothing_is_downloaded(self):
         own = self.person / "my console"
         shutil.copytree(self.github, own)
-        (own / "server" / "main.js").write_text(PAGE + "# mine\n")
+        (own / "server" / "main.py").write_text(PAGE + "# mine\n")
         shutil.rmtree(self.github)
         code, out = self.sia("open", "--console", str(own))
-        self.assertEqual((code, self.pages()[0]["program"]), (runs.EXIT_OK, str(own / "server" / "main.js")), out)
+        self.assertEqual((code, self.pages()[0]["program"]), (runs.EXIT_OK, str(own / "server" / "main.py")), out)
         self.assertNotIn("--ports", self.pages()[0], "an older copy does not know that word")
         code, out = self.sia("open", "--console", str(self.person))
         self.assertEqual((code, len(self.pages())), (runs.EXIT_REFUSED, 1), out)
-        self.assertIn("has no server/main.js", out)
+        self.assertIn("has no server/main.py", out)
 
 
 class WhatRuns(Case):
@@ -384,10 +368,10 @@ class WhatRuns(Case):
         files = Path(self.pages()[0]["program"]).parent.parent
         bad = "raise SystemExit('the changed page ran')\n"
         changes = {
-            "a file changed": lambda: (files / "server/main.js").write_text(bad),
+            "a file changed": lambda: (files / "server/main.py").write_text(bad),
             "a file more": lambda: (files / "server/extra.js").write_text(bad),
             "a file less": lambda: (files / "run.sh").unlink(),
-            "a link in place of a file": lambda: ((files / "run.sh").unlink(), (files / "run.sh").symlink_to("server/main.js")),
+            "a link in place of a file": lambda: ((files / "run.sh").unlink(), (files / "run.sh").symlink_to("server/main.py")),
             "a mode changed": lambda: (files / "run.sh").chmod(0o644),
             "another commit's text": lambda: (files.parent / "commit").write_bytes(b"tree " + b"0" * 40 + b"\n"),
             "nothing left": lambda: shutil.rmtree(files),
@@ -399,13 +383,13 @@ class WhatRuns(Case):
                 code, out = self.sia("open")
                 self.assertEqual((code, len(self.pages())), (runs.EXIT_OK, before + 1), out)
                 self.assertIn("damaged", out)
-                self.assertEqual((files / "server/main.js").read_text(), PAGE)
+                self.assertEqual((files / "server/main.py").read_text(), PAGE)
                 self.assertFalse((files / "server/extra.js").exists())
         (files / ".DS_Store").write_text("Finder was here")
         shutil.rmtree(self.github)
         code, out = self.sia("open")
         self.assertEqual(code, runs.EXIT_OK, out)
-        (files / "server/main.js").write_text(bad)
+        (files / "server/main.py").write_text(bad)
         before = len(self.pages())
         code, out = self.sia("open")
         self.assertEqual((code, len(self.pages())), (runs.EXIT_REFUSED, before), out)
@@ -414,7 +398,7 @@ class WhatRuns(Case):
     def test_a_download_that_is_not_the_pinned_page_is_neither_run_nor_kept(self):
         self.program("git", f"""#!/bin/sh
 "{shutil.which("git")}" "$@"; code=$?
-for word in "$@"; do case "$word" in --work-tree=*) echo changed >> "${{word#--work-tree=}}/server/main.js";; esac; done
+for word in "$@"; do case "$word" in --work-tree=*) echo changed >> "${{word#--work-tree=}}/server/main.py";; esac; done
 exit $code
 """)
         code, out = self.sia("open")
@@ -428,7 +412,7 @@ exit $code
     def test_their_git_settings_change_nothing_in_it(self):
         """Neither the person's nor the computer's, which a git of theirs reads here from another place."""
         (self.person / "hooks").mkdir()
-        (self.person / "hooks" / "post-checkout").write_text("#!/bin/sh\necho hook >> server/main.js\n")
+        (self.person / "hooks" / "post-checkout").write_text("#!/bin/sh\necho hook >> server/main.py\n")
         (self.person / "hooks" / "post-checkout").chmod(0o755)
         settings = f'[core]\n\tautocrlf = true\n\thooksPath = "{self.person / "hooks"}"\n'
         (self.person / ".gitconfig").write_text(settings)
@@ -470,14 +454,6 @@ class WhatIsMissing(Case):
         self.assertRegex(out, fix)
         self.assertEqual(self.opened(), [])
         return out
-
-    def test_no_node_or_an_old_one(self):
-        self.refused(fix=r"v20\.9\.0.*install Node\.js 22 or newer from https://nodejs\.org", NODE_SAYS="v20.9.0")
-        self.program("node", "no program\n" * 3)
-        self.refused(fix=r"names no version.*install Node\.js 22 or newer")
-        (self.bin / "node").unlink()
-        self.refused(fix=r"does not have: install Node\.js 22 or newer from https://nodejs\.org", PATH=self.path_without_node())
-        self.assertFalse((self.kept / self.commit).exists(), "it downloaded a page that cannot run")
 
     def test_no_network(self):
         shutil.rmtree(self.github)
@@ -592,10 +568,8 @@ class AtTheEndOfTheDemo(Case):
         self.assertIn("could not be downloaded", out)
         self.assertEqual(self.pages(), [])
 
-    def test_a_script_is_not_asked_even_in_a_terminal_and_nor_is_a_person_without_node(self):
+    def test_a_script_is_not_asked_even_in_a_terminal(self):
         _, out = self.demo("--yes")
-        self.assertNotIn("Open it now?", out)
-        _, out = self.demo(answers=[("Approve Order #1?", "y")], NODE_SAYS="v18.0.0")
         self.assertNotIn("Open it now?", out)
         self.assertFalse(self.kept.exists())
 

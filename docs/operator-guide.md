@@ -172,7 +172,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 |---|---|
 | `start [--agent claude-code] [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
-| `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
+| `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
 | `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; for a program: what goes on at the stations now, which projects SIA takes no Orders for, and whose tests have not passed yet |
 | `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
@@ -220,8 +220,8 @@ a day it may say that it cannot connect. Click SIA again then.
 
 The app opens the one home that the command names, and it keeps the proxy and the `PATH` of the terminal where you typed it,
 without the folders of the project where you stood. So run it again, in a terminal where `sia open` works, after you move
-SIA or the home, or when a click no longer finds Node.js or Python. If a version manager chooses those for you, set a
-version for every folder. To take SIA away from your apps, delete the app.
+SIA or the home, or when a click no longer finds Python. If a version manager chooses that for you, set a version for
+every folder. To take SIA away from your apps, delete the app.
 
 Each item in `sia inbox` starts with what is asked and about which thing: "Approve this Order? #12 “Add a --name flag”".
 Below it: why you are asked, what a yes and a no do, and then the whole of what was asked. What AI wrote stands

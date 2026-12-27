@@ -567,7 +567,7 @@ Code there can do all that the person can, so who chooses it matters:
   files are whole, is decided at each click, as for every start.
 - A folder of that `PATH` that lies in the project where the person stands stays out of the app. An agent can change what
   such a folder holds later, and that would run at a click, as the person.
-- A click runs in the folder `/`, and there a version manager may choose another Node.js or Python than in a project. So
+- A click runs in the folder `/`, and there a version manager may choose another Python than in a project. So
   `sia open --app` first runs what the app will run, as it will run it, and writes no app when that fails.
 - A click ends with the page or with one sentence. Whoever clicked can end nothing by hand, so the click does it. It ends
   what holds the lock of its home's page when that is not usable after the time its step takes: 5 seconds for a page that is
@@ -585,7 +585,7 @@ Code there can do all that the person can, so who chooses it matters:
 - What such a page prints, its link too, goes to a file in `~/.sia-open` that only the person can read, new at each start.
 
 `--console <folder>` runs a copy the person names, unchecked: their own program, their own choice, for that one time.
-What the pin does not hold: a mistake in the pinned commit, a Node.js or git on the person's `PATH` that is not what it
+What the pin does not hold: a mistake in the pinned commit, a Python or git on the person's `PATH` that is not what it
 says, or another program of theirs that changes a file between the check and the start.
 What the key does not hold: whoever is given the link. And on an address that is not one of the ten, an agent of a Run can
 listen once the page has ended: a tab that is still open there and loads again shows that agent's page.
