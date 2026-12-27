@@ -391,10 +391,36 @@ def _edited(k, t: Thing, verdicts: list[dict]) -> bool:
     return bool(then) and not then & {t.digest, keeper.item_digest({**t.source, "labels": []})}  # a new label is no new text
 
 
+def _project(k, item: dict) -> tuple[str, str] | None:
+    """The outside project that the Run asking is one of, and its goal as the Run recorded it ("" when nobody wrote one
+    down); None when the Run is SIA's own."""
+    attempt = item.get("attempt")
+    if not isinstance(attempt, str) or not re.fullmatch(r"a-[0-9]{1,9}", attempt):
+        return None
+    try:
+        run = k.runs.get(attempt)
+    except (OSError, ValueError):
+        return None
+    project = run.get("project") if isinstance(run, dict) else None
+    if not isinstance(project, dict) or not isinstance(project.get("name"), str):
+        return None
+    name = wiped(keeper.clean(project["name"], 80)).strip()
+    if not name:
+        return None
+    goal = project.get("goal")
+    return name, goal if isinstance(goal, str) and goal.strip() else ""
+
+
 def _item(k, s: keeper.Settings, t: Thing, title: str, below: str, issues: list[dict], taken: set[str]) -> Thing:
     """An item of the inbox, with its title and all that is printed below it."""
     item, n, words = t.source, picking.order_asked(t.source), s.screen == "words"
     lines, whole = _quoted([("What the person reads about it:", below)])
+    if project := _project(k, item):
+        # In a quote block of its own, so the goal never cuts into what the Order's own text is given.
+        source = f"It comes from a Run of the outside project {project[0]}. "
+        head = _quoted([(source + "What its owner wants from it:", project[1])])[0] if project[1] else (
+            source + "Nobody wrote down what its owner wants from it.", "")
+        lines = (*head, *lines)
     order = next((i for i in issues if i["number"] == (n or item.get("issue"))), {"number": n, "title": "", "body": "", "labels": []})
     by_kernel = item["what"] == picking.DONE_BY_WHAT  # what an agent wrote of it is the title alone (picking._done_ask)
     text = {"title": item.get("title") or "", "body": "" if by_kernel else item["content"]}

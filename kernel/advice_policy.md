@@ -3,7 +3,9 @@
 Each thing in waiting.md waits for the owner's yes or no, and says what a yes does. Say what you would answer in the
 owner's place. The owner still decides.
 
-- yes: what a yes does serves SIA's goal now, is worth what it costs, and can be undone.
+- yes: what a yes does serves the goal now, is worth what it costs, and can be undone. For a thing that comes from a
+  Run of an outside project, that goal is the project's goal, named and quoted with the thing in waiting.md (or that
+  line says nobody wrote one down); for every other thing, it is SIA's own goal.
 - no: it would start work on a matter that is finished already or that another Order has. Look in the list of Orders,
   orders.md, and name the number. Two things that contradict each other cannot both be a yes.
 - no: it is off the goal, or weakens a check, a limit or a rule.
