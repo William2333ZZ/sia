@@ -1,18 +1,15 @@
-"""按现场里的 Line 包走（工作项 #667，Part of ADR-0030）。属于 SIA 可改部分。
+"""Reads the Line that the Kernel laid into a project's Run (ADR-0030), and makes it ready for workflow.py.
 
-内核可以把一条写在别处的 Line 放进每次项目 Run 的现场：编排输入最外层带
-{"line": {"name": "…", "dir": "<绝对路径，只读>"}}（只在有 project 时出现）。dir 里一定有 definition.json，
-可能有 definition.roles.json、stations/*.json、tools/。这里把包读成一份能直接交给 sia/workflow.py 跑的定义：
+The input then holds {"line": {"name": ..., "dir": <an absolute path, read-only>}}. `docs/build-your-own-line.md` on
+SIA's `master` branch describes the files of that folder. What is decided here:
 
-- 定义取 dir/definition.json，它的 name 必须等于 line.name；同名角色文件取 dir/definition.roles.json；
-- 站：先找 dir/stations/，再找 sia/stations/，同名的用包里的；
-- 身份和站分开：内核只认两个沙箱身份（SEATS）。每个智能体节点的身份（seat）是：写了 seat 就用它；
-  没写时 role 本来就是这两个之一就用它；否则引用审查类站（站的 reviews 为真）的是 reviewer，其余是 implementer。
-  交给内核的 role 是 seat，station 是节点 id；原来的 role 只用来从角色文件取提示词。闸门的 role 同样换成 seat；
-- 节点 id 要合内核对 station 的写法（小写字母或数字开头，可含连字符，最长 40），且不能撞上编排自己用的步骤名；
-- 现场里 dir/tools/ 的脚本清单一并带出，写进每一站的提示词。
+- A station of the package wins over one of SIA's own with the same name.
+- The Kernel knows two seats, "implementer" and "reviewer". A node sits on the seat that it names, else on its role
+  where that is a seat, else on "reviewer" where its station reviews, else on "implementer". The Kernel gets the seat
+  as the role and the node's id as the station. The role of the definition only finds the prompt.
 
-读不了、不合格、name 对不上都抛 DefinitionError（orchestrate 报错、退出码 2），不改走默认 Line。
+A package that cannot be read, breaks a rule or has another name is a DefinitionError. SIA never falls back to the
+default Line.
 """
 
 from __future__ import annotations
@@ -27,7 +24,7 @@ from sia.definition import SEATS, DefinitionError
 
 IMPLEMENTER, REVIEWER = SEATS
 STATION_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
-# 编排自己用的步骤名：节点 id 不能撞上，否则历史里分不清
+# step names the orchestration uses itself: a node id must not clash, or the history cannot tell them apart
 RESERVED_IDS = frozenset({"work", "fix", "amend", "submit-spec", "submit-tickets", "open-pr", "wrapup-followup", "wrapup-op"})
 RESERVED_PREFIXES = ("wrapup-", "skill-")
 
@@ -36,11 +33,11 @@ RESERVED_PREFIXES = ("wrapup-", "skill-")
 class LinePackage:
     name: str
     dir: str
-    defn: definition.Definition  # 节点的 role 已换成 seat
-    library: dict  # 站库：包里的站叠在 sia/stations/ 上
-    role_of: dict  # 节点 id -> 原来的 role（角色文件里的角色名）
-    role_prompts: dict  # 角色名 -> 角色文件里的提示词
-    tools: tuple  # dir/tools/ 里的脚本，相对 tools/ 的路径
+    defn: definition.Definition  # the nodes' role is already the seat
+    library: dict  # the station library: the package's stations over sia/stations/
+    role_of: dict  # node id -> its original role (the role name in the role file)
+    role_prompts: dict  # role name -> its prompt from the role file
+    tools: tuple  # scripts in dir/tools/, as paths relative to tools/
 
 
 def seat_of(node) -> str:

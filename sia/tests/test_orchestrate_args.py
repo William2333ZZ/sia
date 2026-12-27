@@ -23,7 +23,7 @@ class PositionalArg(unittest.TestCase):
         r = run("typo.json")
         self.assertEqual(r.returncode, 2)
         self.assertIn("typo.json", r.stderr)
-        self.assertIn("不认识的位置参数", r.stderr)
+        self.assertIn("is no folder", r.stderr)
         self.assertEqual(r.stdout, "")
 
     def test_existing_file_is_rejected(self):

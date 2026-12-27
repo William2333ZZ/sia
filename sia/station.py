@@ -1,27 +1,13 @@
-"""Station 定义：格式与读取（工作项 #142）。属于 SIA 可改部分。
+"""A Station: one JSON file in `stations/`, made so that more than one Line can use it.
 
-一站是一份独立、可跨 Line 复用的 JSON 数据文件，放在 sia/stations/，文件里一个对象：
+parse_station checks one file and names the first fault in a StationError. What the checks do not say:
 
-- name：站名，库里唯一，Line 的节点按它引用（必填）。
-- purpose：这一站干什么（必填）。
-- criteria：合格标准，非空字符串列表（必填）。
-  这里的 criteria 只是**通用层**：任何 Line 复用都成立的要求。只对某条 Line 成立的要求不写在这里，
-  写在那条 Line 定义里引用这一站的节点的 criteria 字段（见 sia/definition.py）；合起来用 definition.effective_criteria。
-- runner："agent"（由智能体做）或 "kernel"（由内核做，如检查、换上；Line 里写在 after 里）。
-- reviews：是不是审查类的站（可省略，默认否）。审查类的站不能审它自己：见 sia/definition.py 的校验。
-- agents：位置。runner 为 agent 时恰好一个 {"role": 角色名, "skills": [可请求的技能]}；
-  一站多个 Agent 合作留给以后的项，现在多于一个就拒绝。runner 为 kernel 时必须为空。
-  这里的 role 和 skills 是默认的位置：Line 的节点可以换成自己的角色，换了以后技能以那条 Line 的角色文件为准。
-  技能的唯一来源是角色文件；站里写的一份只对用默认角色的 Line 成立，由测试钉住一致。
-- inputs / outputs：进出，非空字符串列表，是产物的“种类”名，不是某条 Line 里的产物名。
-  相邻两站要对得上：后一站的每个 input 必须出现在前面相邻站的 outputs 里（见 sia/definition.py）。
-  Line 自己提供的入口只有 "request"。要原样往后传的东西，要在 outputs 里再写一遍。
-- environment：环境**需求**，{"reads": [...], "writes": [...], "tools": [...]}，各项可省略。
-  只是声明。按它配置隔离要改内核，不在 SIA 可改部分里做。待决定方安排的内核变更：让内核读取站的
-  environment（reads / writes / tools），按它给每一站配置读写范围和可用工具；原因是现在隔离是内核里固定的一套，
-  站里声明的需求没有任何东西去执行。
-
-读取时一次校验：缺字段、多余字段、类型不对、重名都拒绝，报 StationError。
+- `criteria` hold in every Line that uses the station. What one Line asks on top stands in the `criteria` of its node.
+- `inputs` and `outputs` are kinds of things, not the names of one Line's artifacts. A station may take in only what the
+  stations right before it put out, and the first one only "request" (definition.py checks it). So a station that
+  passes something on lists it in its own `outputs` again.
+- A node without a `role` takes the one in `agents`.
+- SIA acts neither on `environment` nor on the `skills` in `agents`. They tell a reader what the station needs.
 """
 
 from __future__ import annotations
@@ -49,7 +35,7 @@ class Station:
     inputs: tuple
     outputs: tuple
     reviews: bool = False
-    role: str = ""      # runner 为 agent 时的那一个 Agent 的角色
+    role: str = ""      # the one agent's role when runner is agent
     skills: tuple = ()
     reads: tuple = ()
     writes: tuple = ()
@@ -116,7 +102,7 @@ def parse_station(raw, source: str | None = None) -> Station:
 
 
 def load_dir(path) -> dict:
-    """读一个目录里的全部 *.json，返回 {站名: Station}；站名重复报错。"""
+    """Reads every *.json in a folder and returns {name: Station}; a repeated name is an error."""
     lib: dict[str, Station] = {}
     for p in sorted(Path(path).glob("*.json")):
         source = f"stations/{p.name}"

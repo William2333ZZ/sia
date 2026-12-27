@@ -1,10 +1,8 @@
-"""编排方案的入口：由内核在沙箱里运行（任务单 #12 的协议，#14 扩充）。
+"""The orchestration's entry point. The Kernel runs it in the sandbox.
 
-从标准输入读内核给的 {"mode", "request", "item", "history"}，向标准输出写一行下一步：
-{"next": {...}}、{"kernel": {...}} 或 {"done": {...}}。怎么决定见 sia/workflow.py。
-
-输入里有 "line"（内核放进现场的 Line 包，见 sia/linepackage.py）时一律按它走；没有就用默认 Line。
-Line 包读不了或不合格在这里报错、退出码 2，不往下走。命令行只允许内核启动时带上的代码目录那一个位置参数。
+It reads {"mode", "request", "item", "history", ...} from standard input and writes one line: {"next": ...},
+{"kernel": ...} or {"done": ...}. workflow.py decides which. An argument that it does not know, or a Line that cannot
+be used, ends it with the reason on standard error and exit code 2.
 """
 
 import json
@@ -15,14 +13,14 @@ from sia import definition, workflow
 
 
 def _check_args(args: list[str]) -> None:
-    """只允许内核用 -c 启动时带上的那个代码目录；其余位置参数、选项一律报错。"""
+    """Allows only the code folder the Kernel passes when it starts with -c; any other argument is an error."""
     if args and not args[0].startswith("--"):
-        # 内核用 -c 启动时 argv[1] 是 SIA 代码目录：只跳过确实存在的目录，其余位置参数一律报错
+        # started with -c, argv[1] is SIA's code folder: skip it only when it is a folder; any other argument is an error
         if not Path(args[0]).is_dir():
-            raise definition.DefinitionError(f"不认识的位置参数“{args[0]}”")
+            raise definition.DefinitionError(f'"{args[0]}" is no folder. The only argument is the folder of SIA\'s code.')
         args = args[1:]
     if args:
-        raise definition.DefinitionError(f"不认识的参数“{args[0]}”：编排方案不再从命令行取 Line，按现场里的 Line 包或默认 Line 走")
+        raise definition.DefinitionError(f'unknown argument "{args[0]}": the Line comes with the input, not from the command line.')
 
 
 def main(argv: list[str], stdin, stdout, stderr) -> int:
