@@ -336,6 +336,32 @@ class DeliverableSurvivesDone(unittest.TestCase):
         self.assertIn(self.DELIVERY, out["next"]["prompt"])
 
 
+class DeliverableMustBeHandedOver(unittest.TestCase):
+    """deliverable 指名的站写 done 却没交产物：再问一次，问过 MAX_IDLE_TURNS 轮仍不交就按不通过收尾。"""
+
+    def test_deliver_writes_done_then_hands_over_the_artifact(self):
+        done, turns = replay({**HAPPY, "deliver": [{"done": "写完了"}, art(delivery=DELIVERY)]})
+        self.assertEqual(steps(turns), ["clarify", "design", "review", "deliver", "deliver"])
+        self.assertIn("delivery", turns[-1][2])  # 追问里写明缺的是哪项产物
+        self.assertTrue(done["ok"])
+        self.assertIn(DELIVERY, done["summary"])
+
+    def test_deliver_only_ever_writes_done_ends_as_not_passed(self):
+        done, turns = replay({**HAPPY, "deliver": [{"done": "写完了"}]})
+        self.assertFalse(done["ok"])
+        self.assertEqual(steps(turns).count("deliver"), 1 + workflow.MAX_IDLE_TURNS)
+        self.assertIn("deliver", done["summary"])
+        self.assertIn("delivery", done["summary"])
+        self.assertNotIn("写完了", done["summary"])
+
+    def test_design_writing_done_without_its_artifact_still_goes_on(self):
+        done, turns = replay({**HAPPY, "design": [{"done": "方案在心里"}]})
+        self.assertEqual(steps(turns), ["clarify", "design", "review", "deliver"])
+        self.assertIn("只写了 done、没有交", turns[2][2])
+        self.assertTrue(done["ok"])
+        self.assertIn(DELIVERY, done["summary"])
+
+
 class DefaultLineIsUntouched(unittest.TestCase):
     def test_default_line_has_no_roles_and_no_deliverable_suffix(self):
         self.assertEqual(workflow.DEFAULT_DEFINITION.roles, ())
