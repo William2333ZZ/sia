@@ -130,7 +130,7 @@ NOTE = {
     "label": "change note", "lang": "en",
     "sections": ["What changed", "What ran", "What did not run", "Returns"],
     "aliases": {"改了什么": "What changed", "跑了什么": "What ran", "没跑什么": "What did not run", "退回几次": "Returns"},
-    "number_section": "Returns", "skipped_section": "What did not run", "forbid_cost": True,
+    "number_section": "Returns", "forbid_cost": True,
     "prompt": REVIEWER_TAIL.splitlines()[-1],
 }
 
