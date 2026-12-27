@@ -32,6 +32,9 @@ On `master` since 0.2.0:
   in, it says that something may still be at work.
 - In a home with the guard, `sia status` says of a Run that `sia stop` ended that you stopped it. Before, it named the guard's
   emergency stop. A Run that had crashed before goes on by itself once SIA is started again.
+- After a restart of the computer SIA ends no program of yours that has the number of one of its own by now, and a Run that the
+  restart cut off goes on by itself also when its number belongs to another program. SIA writes down when each of its programs
+  began, and asks the system for it before it sends one a signal. This holds for Runs that begin on this version.
 - The guard finds the programs of a home whose path has Chinese letters or accents also from its scheduled job.
 - The guard in your home is a copy, and no update of SIA renews it. For these repairs, install it again
   (docs/operator-guide.md, "Keep it running").
@@ -96,11 +99,12 @@ On `master` since 0.2.0:
 - `sia project remove <name>` takes a project off SIA again. It deletes nothing, and connecting the project again goes on from
   there.
 - `sia open` shows a home in your browser with one command. You see what waits for you and answer it there, what is in work,
-  what comes next, and each Line with its stations: which issue is at which one, and what came off. An issue in work says what
-  goes on at its station right now, and a finished one shows what it changed, line by line. Each station has a colour
-  of its own, and what waits for you is amber. SIA downloads the page the first time, checks that it is the one this SIA was
-  made for, and runs it on this computer only. The page answers only who has the link that the command prints, which is new
-  at each start. It needs no more than SIA itself does.
+  what comes next, and each Line with its stations: which issue is at which one, and what came off. An issue in work says
+  what goes on at its station right now, and a finished one shows what it changed, line by line. Each station has a colour
+  of its own, and what waits for you is amber. You also connect a project there, try its tests, give it a goal, and bring
+  what SIA finished into your folder. SIA downloads the page the first time, checks that it is the one this SIA was made
+  for, and runs it on this computer only. The page answers only who has the link that the command prints, which is new at
+  each start. It needs no more than SIA itself does.
 - When you are logged in to the computer that SIA runs on from another one, `sia open` prints the one line that brings the page
   to the browser there, through your own ssh. The page is still open to nobody else.
 - `sia open --app` puts SIA among your apps, on macOS and on a Linux desktop, and `sia start` offers it at its end. A click
@@ -176,7 +180,9 @@ On `master` since 0.2.0:
   that do. Where it names Homebrew, it says what to use on Linux.
 - A word of more than 255 characters after one of SIA's own commands no longer ends it with an error. An older Python, such as the
   3.10 of Ubuntu 22.04, stopped at it.
-- A new home starts from version 311 of SIA's own part. Before, it started from the first one. So a project's own Line
+- What you want from a project, in your own words, is read at each station that works on it (`sia project goal`, or "Give It a
+  Goal…" on the page). Before, only SIA's first opinion of an issue went by it.
+- A new home starts from version 324 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
   newest version.
 - When Review sends an issue back, it says why in one plain sentence. The page shows it under the issue, and the station reads the whole

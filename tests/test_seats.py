@@ -16,10 +16,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, project_flow, seats
+from kernel import agents, processes, project_flow, seats
 from kernel.limits import ConfigError
 from tests import test_picking, test_projects
 from tests.test_orchestration import REPO
+from tests.test_processes import BEFORE, BEFORE_IN_WORDS, in_words
 from tests.test_parallel import impl_writes
 
 FAKE = {"implementer": "fake", "reviewer": "fake"}
@@ -606,7 +607,7 @@ class Choosing(unittest.TestCase):
 
     def test_a_run_whose_worker_is_still_coming_is_not_started_again(self):
         coming = self.run_(1, "waiting", slot=1, project="front", seat_holder={
-            "token": "t", "dispatcher": {"pid": 1, "born": "another dispatcher"}, "at": time.time(), "worker": None})
+            "token": "t", "dispatcher": {"pid": 1, "began": {"1": "0.000000"}}, "at": time.time(), "worker": None})
         r = self.room([FAKE, FRONT, FRONT], coming)
         self.assertIsNone(r.resume_seat(coming), "even with a free seat, the same Run must not be started twice")
         self.assertEqual(r.new_seat("front", {}), 2)
@@ -621,20 +622,22 @@ class Choosing(unittest.TestCase):
         self.assertIsNone(r.new_seat("front", {}))
 
     def test_who_is_still_sitting(self):
-        from kernel import keeper
-        now, me = time.time(), {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}
+        now, me = time.time(), processes.name({}, "pid", os.getpid())
+        namesake = {**me, "began": {str(os.getpid()): "0.000000"}}
 
         def a(**h):
             return self.run_(1, "stopped", slot=0, seat_holder={
-                "token": "t", "dispatcher": {"pid": 1, "born": "another"}, "at": now, "worker": None, **h})
+                "token": "t", "dispatcher": {"pid": 1, "began": {"1": "0.000000"}}, "at": now, "worker": None, **h})
         self.assertTrue(seats.occupied(a(), set()), "another dispatcher just started it; the supervisor may be on its way")
         self.assertFalse(seats.occupied(a(at=now - 60), set()), "waited too long")
         self.assertFalse(seats.occupied(a(dispatcher=me), set()), "I started it, and it has exited")
         self.assertTrue(seats.occupied(a(dispatcher=me), {"a-0001"}))
-        self.assertTrue(seats.occupied(a(dispatcher={**me, "born": "another time"}), set()),
+        self.assertTrue(seats.occupied(a(dispatcher=namesake), set()),
                         "same id as mine but not me: the system gave the earlier dispatcher's id to me")
         self.assertTrue(seats.occupied(a(at=0, worker=me), set()))
-        self.assertFalse(seats.occupied(a(worker={**me, "born": "another time"}), set()), "the system reused the process id")
+        self.assertFalse(seats.occupied(a(worker=namesake), set()), "the system reused the process id")
+        for born, sits in ((in_words(os.getpid()), True), (BEFORE_IN_WORDS, False)):  # as the Kernel of an older Run writes it
+            self.assertEqual(seats.occupied(a(at=0, worker={"pid": os.getpid(), "born": born}), set()), sits, born)
 
     def test_wrong_configurations(self):
         cfg = SimpleNamespace(parallel_attempts=2)
@@ -669,15 +672,16 @@ class SittingDown(unittest.TestCase):
         self.assertEqual(self.saved[0]["seat_holder"]["dispatcher"]["pid"], os.getpid())
 
     def test_the_run_was_just_taken_over(self):
-        from kernel import keeper
-        self.runs[0]["seat_holder"] = {"token": "t", "dispatcher": {"pid": 1, "born": "x"}, "at": 0, "worker": {
-            "pid": os.getpid(), "born": keeper.born_at(os.getpid())}}
+        self.runs[0]["seat_holder"] = {"token": "t", "dispatcher": {"pid": 1, "began": {"1": "0.000000"}}, "at": 0,
+                                       "worker": processes.name({}, "pid", os.getpid())}
         self.assertFalse(self.sits())
         self.assertEqual(self.saved, [])
 
     def test_the_run_just_started_running(self):
-        self.runs[0].update(status="running", supervisor_pid=1)
-        self.assertFalse(self.sits())
+        for who in ({"supervisor_pid": 1}, {"supervisor_pid": os.getpid(), "began": {str(os.getpid()): BEFORE}}):
+            with self.subTest(who):
+                self.runs[0].update(status="running", **who)
+                self.assertFalse(self.sits())
 
     def test_the_seat_was_just_taken_by_another_run(self):
         self.runs[1]["status"] = "running"

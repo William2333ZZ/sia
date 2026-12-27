@@ -99,6 +99,10 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   it took from your folder first, or why it took nothing, and on Linux what there is to say about
   [packages](#packages-on-linux). It exits with 0 when the command passed, with 1 when it did
   not or nobody knows, and with 2 for a project that is not registered.
+- `sia project goal my-app "<what you want from it>"` says what the project should become, and for whom. SIA reads it
+  before it works on an Order of the project, and for its first opinion of a new one. A goal alone starts no work. But
+  where you let SIA decide on the follow-up Orders of projects too (`decision_maker.triage` under [Config](#config)), it
+  does so only in a project with a goal. A goal has at most 4000 characters, and a new one takes its place.
 - `sia project remove my-app` takes a project off SIA again. It deletes nothing: SIA's copy, the Orders and what the
   Runs made stay, and connecting the project again goes on from there. You then give its test command anew, and what
   else it had: a goal, a Line of its own, and on Linux its [packages](#packages-on-linux). It refuses while an Order of
@@ -206,6 +210,10 @@ first time it downloads the commit that this SIA names, into `~/.sia-open`; afte
 every file each time, and gets a damaged copy again. A home has one page at a time: a second `sia open` opens the one
 that is up. `--console` runs a copy of your own instead, as it is, with no check. The page keeps your chat in
 `~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home.
+
+On the page you see all work, answer what waits for you, and write new Orders. You also connect a project there, try its
+tests, give it a goal, bring what SIA finished into your folder, and stop SIA and start it again. The yes to a new Order,
+limits, logins and who may read a repository stay in the terminal.
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
 Each start makes a new link, and the old one opens nothing. The address stays the same, one that no agent can listen on. So
@@ -546,7 +554,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
-| `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it |
+| `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it. `{"labels": "on", "questions": "on", "projects": "off"}` sets each alone; `projects` is for the follow-up Orders of a project with a queue of its own |
 
 ## Let SIA pick its own work
 

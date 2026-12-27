@@ -44,6 +44,7 @@ PROCESS_STARTERS = {
     "kernel/own_commands.py": "runs SIA's own commands with launcher's sandbox arguments (ADR-0015)",
     "kernel/parallel.py": "in parallel, opens a supervisor process of the Kernel's own for each Run (ADR-0016), which starts "
                           "instances through launcher",
+    "kernel/processes.py": "ps, which says since when a process runs, for a record that an older Kernel wrote",
     "kernel/keeper.py": "opens a process of the Kernel's own for each round of the keeper (ADR-0026), which starts instances "
                         "through calls.call "
                         "and launcher's sandbox; it takes no slot",
@@ -259,6 +260,7 @@ LAYERS = {
     "egress": (0, ()),  # not in the table: the Linux sandbox's way out (ADR-0039); standard library only
     "boundaries": (0, (PEERS,)), "survivors": (0, (PEERS,)), "zone_copy": (0, (PEERS,)), "merge": (0, (PEERS,)),
     "ownership": (0, (PEERS,)), "versions": (0, (PEERS,)), "plan_usage": (0, (PEERS,)),
+    "processes": (0, ()),  # not in the table: which process a recorded number stands for
     "kernel_line": (0, (PEERS,)),  # not in the table: the Kernel Line's lists; zone_copy and versions read them
     "fake_agent": (0, ()),  # not in the table: the test agent program, run as a process
     # 1: the Run record and the config in force
@@ -375,7 +377,6 @@ LAYER_EXCEPTIONS = {
         "L3 -> L3, same layer: op_run_checks, op_remote_check, build_review_copy",
     ("kernel/runs.py", "desks"): "L1 -> L2, upward: RunStore.create",
     ("kernel/runs.py", "resuming"): "L1 -> L5, local import (cycle): RunStore.end_segment",
-    ("kernel/seats.py", "keeper"): "L2 -> L5, local import (cycle): _me, _alive",
     ("kernel/seats.py", "line_packages"): "L2 -> L4, local import (cycle): check",
     ("kernel/service.py", "kernels"): "L5 -> L5, same layer: unit",
     ("kernel/sia_switch.py", "kernels"): "L5 -> L5, same layer: _repo_of, _forward",
@@ -439,8 +440,6 @@ LOCAL_IMPORTS = {
     ("kernel/records.py", "summary_text", "runs"): "runs -> records",
     ("kernel/review_copy.py", "op_run_checks", "project_flow"): "project_flow -> review_copy",
     ("kernel/runs.py", "RunStore.end_segment", "resuming"): "resuming -> runs",
-    ("kernel/seats.py", "_alive", "keeper"): "keeper -> projects -> config -> seats",
-    ("kernel/seats.py", "_me", "keeper"): "keeper -> projects -> config -> seats",
     ("kernel/seats.py", "check", "line_packages"): "line_packages -> config -> seats",
     ("kernel/workflow_host.py", "_ask", "triage"): "triage -> workflow_host",
     ("kernel/workflow_host.py", "ask_orchestrator", "picking"): "picking -> workflow_host",

@@ -794,7 +794,7 @@ class Hazards(Case):
         started = time.monotonic()
         self.assertIn("Run 1 is kept part-way", self.order("hold", 1))
         self.assertLess(time.monotonic() - started, 12)
-        self.home.wait_for(lambda: not runs.pid_alive(a["supervisor_pid"]))  # the dispatcher takes note of its end
+        self.home.wait_for(lambda: not runs.driven(a))  # the dispatcher takes note of its end
         self.assertEqual(self.home.attempts()[0]["stop_kind"], "person")
         self.home.wait_for(lambda: self.ended(2) == ("closed", "completed"))
         self.assertIsNone(serve.poll())
