@@ -7,6 +7,7 @@
 import re
 
 from sia import target
+from sia.han import IDEOGRAPH_RANGES as _HAN
 
 # 收尾材料的节名和模板属于“对象说明”（sia/target.py）：这里的常量是 SIA 自己那一份；
 # 外部项目的“交付说明”用同一套解析和检查，只是把对象说明里的 note 传进来。
@@ -85,5 +86,5 @@ def problems(text, note=None):
 # USD 12；数字也认中文数字（十块钱、五美元）。裸的“3 块”是量词（“分成 3 块”），不算；“花了 3 秒”这类耗时不算。
 _NUM = r"(?:\d|[零〇一二两三四五六七八九十百千万])"
 _COST = re.compile(
-    rf"[$￥¥]\s*\d|{_NUM}\s*(?:美元|美金|USD|dollars?|bucks?|块钱|刀(?![\u4e00-\u9fff]))|"
-    rf"{_NUM}\s*元(?:钱|整)?(?![\u4e00-\u9fff])|(?:美元|USD)\s*\d", re.I)
+    rf"[$￥¥]\s*\d|{_NUM}\s*(?:美元|美金|USD|dollars?|bucks?|块钱|刀(?![{_HAN}]))|"
+    rf"{_NUM}\s*元(?:钱|整)?(?![{_HAN}])|(?:美元|USD)\s*\d", re.I)

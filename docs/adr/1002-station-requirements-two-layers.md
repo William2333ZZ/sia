@@ -1,18 +1,16 @@
-# Station 的要求分两层：通用的在 Station，Line 加的在 Line
+# Station requirements have two layers: general ones on the Station, the Line's own on the Line
 
-状态：采用（#190，一并做 #185、#188）
+Status: accepted (#190, with #185 and #188).
 
-## 背景
+A Station is reused by several Lines, but the `criteria` of `review` and `implement` contained sentences that only fit the default Line, which changes software, such as "put the rest in followups" and "use amend or ask the decision maker". A Line such as `product-delivery` that reused `review` showed and carried those sentences too.
 
-Station 被多条 Line 复用，但 review、implement 的 criteria 里带着只适用于默认 Line（改软件）的话
-（“其余发现记进 followups”“用 amend 或向决定方提问”等），product-delivery 复用 review 时也显示、带上了这些话。
+## Decision
 
-## 决定
-
-- Station 的 `criteria` 只写通用层，任何 Line 复用都成立。
-- Line 节点可写 `criteria`：只对这条 Line 成立的要求，只能写在引用了 Station 的智能体节点上，写错报 `DefinitionError`。
-- 合起来的结果用 `definition.effective_criteria`（通用层在前、Line 加的在后，并标明来源）。`sia lines` 分两行显示；
-  非默认 Line 的节点提示词带上合起来的合格标准。默认 Line 的角色说明（`ROLE_BRIEF`、审查提示词）不变，不另加。
-- 默认 Line 专有的要求曾写在默认定义的节点上；默认 Line 现在只用 Station 的通用层。
-- 顺带：`role.load` 接住坏编码；默认 Line 缺动手方节点时明说原因；after 各站“拿到什么”只在 `definition.after_flow` 算一份，
-  `parse` 和 `sia lines` 共用。
+- A Station's `criteria` holds only the general layer: requirements that hold for every Line that reuses the Station.
+- A Line node may write `criteria` for requirements that hold only for that Line. It may do so only on an agent node that names a Station. Writing it on any other node raises `DefinitionError`.
+- `definition.effective_criteria` joins the two layers: the Station's general requirements first, then the Line's additions, each marked with its source. A non-default Line's node prompts carry the combined criteria.
+- The default Line adds no criteria of its own. Its definition nodes carry no `criteria`, and its prompts are the short kickoffs from `sia/kickoff.py`, which do not add the combined criteria either.
+- `sia lines <name>` shows only the Line's additions, under the station as `This Line also asks:`. It does not list the Station's general requirements.
+- `role.load` turns a file with bad encoding into a `RoleError`.
+- `definition.after_flow` is the one place that works out what each station in `after` receives and what it lacks. `definition.parse` uses it, so `sia lines` reports its errors through loading the package. `sia lines` itself lists the Kernel stations `Check` and `Deliver` from the Station library.
+- When the default Line has no implementer node, `sia lines` leaves out the send-back sentence for its review station and does not name the reason.

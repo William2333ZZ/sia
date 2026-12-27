@@ -4,10 +4,11 @@ import re
 import unittest
 from pathlib import Path
 
+from sia.han import CJK
+
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs" / "target.md"
 
-CJK = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
 FENCED = re.compile(r"```.*?```", re.DOTALL)
 CODE_SPAN = re.compile(r"`[^`]*`", re.DOTALL)
 
