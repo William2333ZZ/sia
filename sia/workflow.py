@@ -565,13 +565,11 @@ def _walk(defn, h: list[dict], item: dict | None):
     # 节点 -> 第一次记下判定的那一轮在 h 里的下标：给出判定的那一轮不算空转（#700 第 2 条）。
     # 只在这一站从“没有判定”变成“判定已记下”时记；之后重复写同一个判定不更新，空转计数不会重新开始
     st["verdict_at"] = {}
-    asked: dict = {}  # Deliverable 节点写了 done 却没交全产物：节点 -> 还缺的产物名
     for i, e in enumerate(h):
         newly, cur = None, _current(defn, done)
         st["awaiting"] = st["retry"] = st["note"] = None
         st["by_done"] = False
         st["skill_verdict"] = False
-        st["deliverable_missing"] = None
         if cur and cur.kind == "agent" and _data_review(defn, cur) and e.get("role") == cur.role \
                 and e.get("ok") and not e.get("kernel"):
             r = e.get("result") if isinstance(e.get("result"), dict) else {}
@@ -626,7 +624,6 @@ def _walk(defn, h: list[dict], item: dict | None):
                         verdicts.pop(k, None)  # 被退回范围里其它评审站残留的“通过”不带进复审（#159）
                         notes.pop(k, None)
                         kept.pop(k, None)
-                        asked.pop(k, None)
                         st["note_ok_at"].pop(k, None)
                         st["verdict_at"].pop(k, None)
                     newly = cur
@@ -687,20 +684,12 @@ def _walk(defn, h: list[dict], item: dict | None):
             elif given is None and "give_up" not in r:
                 given = held.get(cur.id)
                 if given is None and "done" in r and not (st["gate_refused"] or st["gate_failed"]):
-                    if defn.deliverable and cur.id == defn.deliverable:
-                        got = r.get("artifacts") if isinstance(r.get("artifacts"), dict) else {}
-                        asked[cur.id] = [k for k in cur.produces if not got.get(k)]
-                    else:
-                        given, st["by_done"] = {}, True  # done 只表示本节点做完（没交产物就当没有产物）
-            if "give_up" in r or given is not None:
-                asked.pop(cur.id, None)
+                    given, st["by_done"] = {}, True  # done 只表示本节点做完（没交产物就当没有产物）
             if given is not None:
                 held.pop(cur.id, None)
                 newly, arts[cur.id] = cur, given
         if newly:
             done.add(newly.id)
-        if defn.deliverable and cur and cur.id == defn.deliverable and cur.id in asked and cur.id not in done:
-            st["deliverable_missing"] = asked[cur.id]
         if any(_sia_gate(defn, n) and e.get("step") == n.id for n in defn.nodes):
             done = set()
     return done, newly, arts, st
@@ -897,16 +886,6 @@ def _advance(defn, h, item, request) -> dict | None:
         # 无参数闸门（review_copy）一直被内核拒绝：既不是空转也没经过审查，不封顶会无限循环（#106）
         return _finish(defn, False, f"闸门 {gr.id} 连续 {st['refusals']} 次被内核拒绝，审查副本一直生成不了：{h[-1].get('output', '')}",
                        h[-1].get("role"))
-    missing = st.get("deliverable_missing")
-    if missing:
-        n = next(x for x in defn.nodes if x.id == defn.deliverable)
-        names = ", ".join(missing)
-        if _stalled(h, n):
-            return _finish(defn, False,
-                           f'The Line did not pass: station "{n.id}" did not hand over its artifacts ({names}).',
-                           h[-1].get("role"))
-        return _next(n.role, n.id,
-                     f'Station "{n.id}" wrote done without handing over its artifacts; please hand over: {names}.', True)
     if st["awaiting"]:
         n = st["awaiting"]
         last = h[-1].get("result") if isinstance(h[-1].get("result"), dict) else {}
