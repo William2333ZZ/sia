@@ -215,6 +215,11 @@ On the page you see all work, answer what waits for you, and write new Orders. Y
 tests, give it a goal, bring what SIA finished into your folder, and stop SIA and start it again. The yes to a new Order,
 limits, logins and who may read a repository stay in the terminal.
 
+SIA can call you, so that you need not look. Choose Tell Me When Something Waits in SIA's menu on the page, and let your browser
+show notices when it asks. While the page is open in a tab that you do not see, a notice then tells you what SIA needs, about
+a minute after it came up. What was done on GitHub alone can take ten minutes. A click on the notice opens the issue, and one notice
+stands for all that came since you were there. The same line in the menu turns it off.
+
 The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
 Each start makes a new link, and the old one opens nothing. The address stays the same, one that no agent can listen on. So
 a tab that you left open works again once you open the new link. `--port` takes another port, and is less safe:
