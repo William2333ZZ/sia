@@ -5,9 +5,9 @@ runs is written here and nowhere else (ADR-0044): one commit of one repository, 
 one folder that no agent can write. No setting, home, Order, Line or part of SIA's own can name another; only the person
 can, with --console, for that one time.
 
-The page answers only who has its link: a key that each start makes anew, on an address that each start makes anew. The
-link goes to the terminal, to the browser and to one file that no agent can read, never to a command line: on macOS an
-agent can read those of every program.
+The page answers only who has its link, which holds a key that each start makes anew. Its address stays the same: no agent
+can take one of the ports kept for it (launcher.PAGE_PORTS). The link goes to the terminal, to the browser and to one file
+that no agent can read, never to a command line: on macOS an agent can read those of every program.
 
 One page serves a home at a time. It holds a lock for as long as it lives and its link is in the locked file, so a second
 `sia open` finds it there. A page is never looked for by its port: an agent may listen on one and pose as it.
@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 from kernel import config, doctor, kernels, launcher, runs
 
 URL = "https://github.com/William2333ZZ/sia-console.git"
-COMMIT = "40eb525a0d61b8407eaf582038f70c8a44fde0fc"  # docs/operator-guide.md, Releases, says when to move it
+COMMIT = "cd86f84c0016777938870023c307ff505e3e572a"  # docs/operator-guide.md, Releases, says when to move it
 FOLDER = launcher.HOME / ".sia-open"  # the page as downloaded, and for each home the lock of its page
 DOWNLOAD_SECONDS = 60
 UNUSED_MINUTES = 24 * 60  # a page that a click opened ends after so long without a tab: browsers put one to sleep that nobody looks at

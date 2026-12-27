@@ -93,9 +93,9 @@ REWORDED = {
         (r"选活缺的只是“谁来提”。所以自举清单里内核一侧的未满足条件（如 [^（）]*）不再只写",
          "所以验收清单里内核一侧的未满足条件不只写")),
     "docs/order-format.md": (
-        (r"工作项 #\d+（#\d+ 的第 1 步）。", ""),
-        (r"，案例见 [^\n]*?，研究依据见 \[order-intake\.md\]\([^)]*\)", ""),
-        (r"是 #\d+ 的后续步骤", "是后续步骤")),
+        (r"Work item #\d+ \(step 1 of #\d+\)\. ", ""),
+        (r"; cases are in \[[^\n]*?\]\([^)]*\); the research behind it is in \[order-intake\.md\]\([^)]*\)", ""),
+        (r"are later steps of #\d+\.", "are later steps.")),
     "docs/adr/1001-*.md": ((r"，#\d+ 的原始场景待决定方确认", ""),),
     "docs/adr/1003-*.md": ((r"记在\s*\[docs/research/second-line\.md\]\([^)]*\)，由内核变更申请承接", "由内核变更申请承接"),),
     "docs/adr/1005-*.md": ((r"工作项 #\d+。Kernel 从 seed-launch-\d+ 起给", "Kernel 给"),),
