@@ -790,7 +790,10 @@ A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges 
 0.2.0 ignores a project's `public` and `packages`, so there you need not remove them. It writes nothing in a public
 repository, and a Run for one stops at its first write. On Linux nothing installs a package there.
 
-Two more things have versions of their own:
+Two more things have versions of their own. SIA's own part, with the instructions for each station, follows the Kernel by itself
+for as long as nobody changed it in your home: the first Run after a switch starts with the one that came with that Kernel. (The
+Kernels of 0.1.0 and 0.2.0 do not know this: after you go back to one of them, the newer one stays in use.) Once a Run or you
+changed it, it stays as it is until you type the command below. `sia versions` lists them.
 
 | To change | Run | Note |
 |---|---|---|

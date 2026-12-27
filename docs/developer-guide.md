@@ -21,7 +21,8 @@ and ran. `kernel/seed.json` names that version and lists its files.
 - Never edit those files on `master`. A test compares them with the list. Change SIA's own part with an Order, then take
   the new version.
 - `bin/seed take` copies the newest version from the `sia-live` branch. `bin/seed check` compares a commit's copy with it.
-- A home that already has versions keeps them. The seed is read once, when a home has none.
+- A home in which nobody changed SIA's own part takes the seed of its Kernel at the first Run after a switch. Once a Run or
+  `sia switch-sia` made the version in use, no seed replaces it.
 - `bin/seed` takes out what is about the owner of the home that made the version. `LEFT_OUT` names files and tests, and
   `REWORDED` changes sentences. When a version no longer says one of these, the command stops and names it. When a
   version says something new about its owner, `tests/test_seed_project.py` finds only some of it, so read the diff of

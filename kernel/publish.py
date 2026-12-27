@@ -119,10 +119,21 @@ def installed(k, a: dict, number: int, send: bool = True) -> None:
     from kernel import version_flow
     subject = f"Version {number}: {brief(a.get('change_note') or a['request'], 60)}"
     body = f"The SIA Kernel swapped in version {number} (Run {a['number']}, {a['id']})."
-    # A Run queued before publishing started (for example one being checked during a Kernel upgrade) has no PR:
-    # the main branch still follows the current version.
+    if not a.get("published"):
+        # A Run queued before publishing started (for example one being checked during a Kernel upgrade) has no PR:
+        # the main branch still follows the current version.
+        body += " Publishing had not started when this Run was queued, so it has no PR."
     _enqueue(k, a, {"op": "install" if a.get("published") else "live", "attempt": a["id"], "version": number,
                     "subject": subject, "body": body}, version_flow.store(k).tree(number), send=send)
+
+
+def came_with_the_kernel(k, number: int, tree: Path) -> None:
+    """Version number is no Run's, so it has no PR. The main branch follows it too, once there is one. Flush after leaving
+    the version-swap lock."""
+    p = _Paths(k)
+    if _load(p.ledger, {}).get("started") or _load(p.outbox, []):
+        _enqueue(k, None, {"op": "live", "version": number, "subject": f"Version {number}: it came with another Kernel",
+                           "body": "Nobody had changed SIA's own part in this home, so it follows the Kernel."}, tree, send=False)
 
 
 def closed(k, a: dict, reason: str) -> None:
@@ -390,8 +401,7 @@ class _Publisher:
 
     def _op_live(self, op: dict) -> None:
         self._align_kernel()
-        self._set_live(op["tree"], f"{op['subject']}\n\n{op['body']} Publishing had not started when this Run was "
-                                   "queued, so it has no PR.")
+        self._set_live(op["tree"], f"{op['subject']}\n\n{op['body']}")
         self.ledger.setdefault("versions", {})[str(op["version"])] = {"commit": self.live}
 
     def _op_close(self, op: dict) -> None:
