@@ -527,6 +527,21 @@ class HeldUp(MadeUp):
         subprocess.run([sys.executable, *renews.split()[1:]], check=True, capture_output=True)
         self.assertEqual(self.held_up(), "")
 
+    def test_a_stopped_guard_is_said_unless_the_command_that_starts_sia_starts_it_too(self):
+        mark = self.home.kernel / "guard" / "stopped"
+        mark.parent.mkdir()
+        with mock.patch.object(Path, "home", return_value=self.home.path / "person"):
+            job = service.unit(self.k.home).file
+            job.parent.mkdir(parents=True)
+            for by, installed, said in (("sia stop", True, False), ("sia stop", False, True), ("guard stop", True, True)):
+                with self.subTest(by=by, installed=installed):
+                    mark.write_text(json.dumps({"by": by}))
+                    job.write_text("") if installed else job.unlink(missing_ok=True)
+                    self.assertEqual("the guard" in self.held_up(), said, self.held_up())
+            mark.write_text(json.dumps({"by": "sia stop"}))
+            self.running()
+            self.assertRegex(self.held_up(), r"^the guard +It is stopped\. To have it watch SIA again: ", "started by hand, SIA works without its guard")
+
     def test_an_order_that_the_person_holds(self):
         self.approve(5, 6)
         self.run_on(5, status="stopped", stop_kind="person", reason=runs.STOPPED_REASON)
