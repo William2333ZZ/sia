@@ -699,6 +699,16 @@ CHECKLIST = {
                  "Does each write to the project's repo still ask first whether SIA may write there (must_be_private)?"),
         "tests": ("tests.test_projects", "tests.test_old_git_merge", "tests.test_git_home"),
     },
+    "kernel/own_folder.py": {
+        "prevents": "SIA writes in a person's own folder of a project only at that person's command, and then only takes it forward: nothing "
+                    "there is lost, and no program that an agent wrote runs.",
+        "asks": ("Is `sia project bring` still the only way into that folder, and does each other one only read there?",
+                 "Can a step there drop a commit, a change or a file of the person's, or go anywhere but forward?",
+                 "Can a hook, or another program that came with the project's files, run as the person (project_tree.forward)?",
+                 "Does SIA's copy go by no other folder and branch than the person's own of this project?",
+                 "Is all finished work that is not in that folder still named: as waiting, as set aside with the reason, or as left out?"),
+        "tests": ("tests.test_own_folder", "tests.test_onboard"),
+    },
     "kernel/project_flow.py": {
         "prevents": "Pushes, PRs and merges for outside projects happen only for registered projects and only with "
                     "checked candidates; a project Run does not start while an instance can read the GitHub login.",

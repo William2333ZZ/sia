@@ -67,7 +67,7 @@ def put(home: Path) -> int:
 
 def tried(home: Path) -> int:
     """What `sia open --app` runs as the app will be run (_app): a click that stops before it needs the page."""
-    return runs.EXIT_SAID if console.told(lambda: console.check(home)) else runs.EXIT_OK
+    return console.told(lambda: console.check(home))
 
 
 def opens() -> Path | None:
@@ -76,8 +76,8 @@ def opens() -> Path | None:
 
 
 def here() -> bool:
-    """Whether the person sits at this computer. Over ssh a click would open the page where they are not."""
-    return not os.environ.get("SSH_CONNECTION")
+    """Whether the person's browser is on this computer. Else a click would open the page where they are not."""
+    return not console.way_there()
 
 
 def hint(home: Path) -> str:
@@ -185,7 +185,7 @@ def _env() -> tuple[tuple[str, str], ...]:
 
 
 def _app(at: Path, home: Path) -> App:
-    """The app for this home, tried as a click runs it: which version of a program runs can depend on the folder. A Python is
+    """The app for this home, tried as a click runs it: which version of Python runs can depend on the folder. A Python is
     named by name alone, and only when `python3`, which bin/sia asks for, will not do: the path of one is gone after an update
     of Homebrew's."""
     env, entry, said = _env(), str(kernels.entry()), []
@@ -198,9 +198,6 @@ def _app(at: Path, home: Path) -> App:
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
         if p.returncode == runs.EXIT_OK:
             return app
-        if p.returncode == runs.EXIT_SAID:
-            raise console.Refused(f"A click could not open the page. {there} SIA says: {p.stdout.strip()} If a version manager such as "
-                                  "asdf or nodenv chooses your Node.js, set the version for every folder instead.")
         said += (p.stderr.strip() or "nothing").splitlines()[:1]
     raise console.Refused(f"A click could not start SIA. {there} python3 says: {said[0]}. Put a Python "
                           f"{'.'.join(map(str, doctor.MINIMUM_PYTHON))} or newer first in PATH as python3, or, if a version manager such as "

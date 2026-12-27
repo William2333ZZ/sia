@@ -9,7 +9,7 @@ release gives a new home an old one unless you name that version.
 In a throwaway folder with an empty HOME, it runs the shell blocks of FOLLOWED, line by line in one bash: install SIA,
 `sia demo`, `sia start` on a scratch git repository in ~/code/my-app, with a person's answers typed in a
 terminal, and the commands that `sia start` prints for the first Order: add it, approve it, serve it to a finished Run,
-pull the result. Then it upgrades to a second release and goes back, and sets up the home again by hand. It changes only
+bring the result into the folder. Then it upgrades to a second release and goes back, and sets up the home again by hand. It changes only
 what deviations() lists, and says so in the transcript. Needs Python 3.10+, git, bash, openssl and a C compiler (cc), and
 the network only for the seed; no agent login, no plan usage. Not part of the unit tests: run it by hand before a release
 (docs/operator-guide.md, Releases).
@@ -83,7 +83,7 @@ def deviations(t: Path, old: str, new: str) -> list[tuple[re.Pattern, object, st
          "first the agents become the test suite's fake one (kernel/fake_agent.py), and order.md is written"),
         (re.compile(r"^sia serve --until-idle$"), lambda run: f"{run}\nsia status --all | grep '^- Result: done$' >/dev/null",
          "then the Run must be done"),
-        (re.compile(r"^git -C \S+ pull "),
+        (re.compile(r"^sia project bring "),
          lambda run: f"{run}\ntest \"$(cd ~/code/my-app && python3 app.py --version)\" = 1.0",
          "then the change must be in ~/code/my-app"),
         (re.compile(r"^sia switch-kernel$"), lambda run: f"{run}\nWANT={new}", f"then SIA {new} is expected"),

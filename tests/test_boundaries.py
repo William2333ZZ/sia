@@ -49,7 +49,7 @@ PROCESS_STARTERS = {
                         "and launcher's sandbox; it takes no slot",
     "kernel/demo.py": "when a person runs `sia demo`: git on the sample project it just wrote, and bin/sia on the home it just "
                       "made, both in its own new folder",
-    "kernel/console.py": "when a person runs `sia open`: git for the one pinned commit of SIA console, and node on that commit "
+    "kernel/console.py": "when a person runs `sia open`: git for the one pinned commit of SIA console, and Python on that commit "
                          "or on the copy the person names (ADR-0044)",
     "kernel/desktop.py": "when a person runs `sia open --app`: what the app will run, as far as that goes without the page, to see that "
                          "it can; after a click, the system's own program that shows a notification",
@@ -288,7 +288,8 @@ LAYERS = {
     "kernel_gate": (4, ("kernel_approval",)), "kernel_box": (4, ()),
     "kernel_checks": (4, ("kernel_box", "roundtrip_check")), "kernel_pr": (4, ("publish", "github_channel")),
     "projects": (4, ("config", "desks")), "line_packages": (4, ()), "project_tree": (4, ("github_channel",)),
-    "project_flow": (4, ("landing", "projects", "project_tree", "line_packages")),
+    "own_folder": (4, ("projects", "project_tree")),
+    "project_flow": (4, ("landing", "projects", "project_tree", "line_packages", "own_folder")),
     "self_check": (4, ()),  # not in the table: the SIA Line's self check; it imports calls, version_flow names it
     "model_login": (4, ()),  # not in the table: the model a gateway program works with; it imports calls
     # 5: dispatching Orders, and what runs beside it

@@ -38,7 +38,7 @@ The demo makes a small sample project in a new temporary folder and asks you to 
 each station, the merged change, and the command that removes it all. A script answers in place of a model there. The
 sandboxes, the test run and the merge are real.
 
-If you have [Node.js](https://nodejs.org) 22 or newer, the demo offers to open the page above in your browser. That page is
+At its end the demo offers to open the page above in your browser. That page is
 [SIA console](https://github.com/William2333ZZ/sia-console). SIA downloads it from GitHub the first time and runs it on
 this computer only.
 
@@ -108,12 +108,11 @@ You can check each of these in the code.
 
 | To | You need |
 |---|---|
-| Run the demo | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
-| See it in your browser | Also Node.js 22 or newer |
+| Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
 | Get pull requests on GitHub | Also `gh`, logged in. For a public repository, SIA first asks whether everyone may read what it writes there. |
-| Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. Claude Code on Linux is an experiment that you turn on yourself. |
+| Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. On a server, `sia open` says how to see the page in the browser on your own computer. Claude Code on Linux is an experiment that you turn on yourself. |
 
 **Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
 grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it. If you do not have the right one,
@@ -142,7 +141,7 @@ sia start ~/code/my-app
    your bill. SIA then asks the model for one word, and stores nothing until it answers.
 4. Which command tests your project. SIA tries it once.
 
-SIA works on its own copy and never writes in your folder. Answer `n` to stop, and it prints the command that goes on from
+SIA works on its own copy and writes in your folder only when you say so. Answer `n` to stop, and it prints the command that goes on from
 there. The [operator guide](docs/operator-guide.md#what-sia-start-does) lists each step.
 
 At its end, `sia start` prints the commands for your first Order, with your own folder and numbers in them. Copy them
@@ -154,7 +153,7 @@ from there. This is what they do:
    [change your mind](docs/operator-guide.md#change-your-mind): `sia order drop` stops the work and closes the Order.
 3. `sia serve --until-idle` does the work. `sia start` leaves this line out when you let it keep SIA running in the
    background: then SIA takes the Order by itself. `sia status` says how it went, and `sia changes` what it changed.
-4. `git pull` brings the merged change from SIA's copy into your folder.
+4. `sia project bring` brings the finished change from SIA's copy into your folder.
 
 Each of them finds `~/sia-home` by itself, in every terminal. If you named another folder for SIA, `sia start` first prints
 a line that tells the terminal where it is.
@@ -264,8 +263,9 @@ mostly written by Claude Code, and Runs that failed are not counted. Another mod
 
 ### Can it break my project?
 
-SIA never writes in your folder. The change waits in SIA's copy until you pull it, or in a pull request until you merge
-it. Only if you turn on [`merge_projects`](docs/operator-guide.md#config) does SIA merge pull requests by itself.
+Not by itself. A finished change waits in SIA's copy until you bring it in with `sia project bring`, which adds commits
+to your folder and takes none away, or in a pull request until you merge it. Only if you turn on
+[`merge_projects`](docs/operator-guide.md#config) does SIA merge pull requests by itself.
 
 ### Where does my code go?
 

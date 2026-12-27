@@ -201,7 +201,7 @@ def _play(root: Path, yes: bool) -> bool:
         f"The project:  {app}",
         f"SIA's record: {home / 'kernel' / 'records' / 'summary.md'} (the token counts in it are made up)",
         f"Remove it:    {_removal(root)}", "",
-        f"To see it in your browser, which takes Node.js {console.OLDEST_NODE} or newer:", f"  {doctor.sia(home, 'open')}", "",
+        "To see it in your browser:", f"  {doctor.sia(home, 'open')}", "",
         f"For work on your own project you need {supply.program(supply.FIRST).plain} and a model for it. This sets both up, "
         "one question at a time:",
         f"  {doctor.sia(None, 'start')}")
@@ -223,7 +223,7 @@ def _approved() -> bool:
 
 def _offer_page(home: Path) -> None:
     """Show the finished demo in the browser, if somebody at a terminal says yes. The demo is done, whatever comes of it."""
-    if not sys.stdin.isatty() or console.no_node():
+    if not sys.stdin.isatty():
         return
     say("")
     try:

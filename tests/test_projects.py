@@ -594,7 +594,7 @@ class GitLayer(unittest.TestCase):
             os.rename(impl / "tmp", impl / new)
         copy = review_copy.build_review_copy(k, a)
         seen = git(copy, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--no-commit-id", "HEAD")
-        pushed = project_tree._changed(self.repo, base, project_tree.stage(self.repo, impl, base))
+        pushed = project_tree.changed(self.repo, base, project_tree.stage(self.repo, impl, base))
         self.assertEqual(pushed, {"Makefile", "makefile", "Dir/x", "dir/x", nfc, nfd})
         self.assertEqual({x for x in seen.split("\0") if x}, pushed)
         self.assertEqual(git(copy, "status", "--porcelain"), "", "git status must not be a mess when the reviewer looks at it either")

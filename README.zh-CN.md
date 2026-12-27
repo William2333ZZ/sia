@@ -31,7 +31,7 @@ sia demo
 
 演示会在一个新的临时文件夹里建一个小项目，请你批准一条请求。接着你会看到它依次通过每个工位，看到合并后的改动，还有一条能把这些全部删掉的命令。演示里没有调用模型，由脚本给出固定结果。沙箱、测试和合并都是真的。
 
-如果装了 [Node.js](https://nodejs.org) 22 或更新的版本，演示还会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
+演示结束时会问你要不要在浏览器里打开上面那个网页。这个网页是 [SIA console](https://github.com/William2333ZZ/sia-console)，第一次打开时从 GitHub 下载，只在这台电脑上运行。
 
 想先读代码再运行，就把它克隆下来：`git clone --depth 1 https://github.com/William2333ZZ/sia.git`。在克隆下来的文件夹里，`sh install.sh` 安装的就是这一份，`bin/sia demo` 则什么都不用装就能跑。
 
@@ -70,12 +70,11 @@ sia demo
 
 | 想做的事 | 需要 |
 |---|---|
-| 跑演示 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
-| 在浏览器里看 | 再加 Node.js 22 或更新的版本 |
+| 跑演示，并在浏览器里看 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
 | 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目得是 git 仓库，并且有一条能测试它的命令。请留出 6 GB 的空闲磁盘空间。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
 | 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。如果仓库是公开的，SIA 会先问你：它在那里写的内容，是不是谁都可以看。 |
-| 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 26 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，凡是能在那里运行的测试全部通过了。在同一台机器上，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。在 Linux 上用 Claude Code 是一项要你自己打开的实验。 |
+| 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 26 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，凡是能在那里运行的测试全部通过了。在同一台机器上，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。SIA 装在服务器上时，`sia open` 会告诉你怎样在自己电脑的浏览器里看它的页面。在 Linux 上用 Claude Code 是一项要你自己打开的实验。 |
 
 **Cursor** 负责干活，用的是 SIA 自带的 pstack 指南。这个程序来自 x.ai，自称 grok。cursor.com 安装的 Cursor 程序是另外一个，SIA 用不了。如果你还没装对的那个，`sia start` 会给出安装它的那一行命令。不需要 Cursor 账号。它每次启动都会把自己解压一遍，磁盘空间就是留给它的。
 
@@ -96,14 +95,14 @@ sia start ~/code/my-app
 3. 一次 Run 最多用多少百万 token，一天最多用多少。如果按 token 付费，真正管住账单的是每天的上限。随后 SIA 会让模型回答一个词，得到回答之后才保存这些设置。
 4. 用哪条命令测试你的项目。SIA 会试跑一次。
 
-SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停就回答 `n`，它会给出一条命令，下次从停下的地方接着来。每一步的说明见[操作手册](docs/operator-guide.md#what-sia-start-does)。
+SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写东西。想停就回答 `n`，它会给出一条命令，下次从停下的地方接着来。每一步的说明见[操作手册](docs/operator-guide.md#what-sia-start-does)。
 
 最后，`sia start` 会打印出提交第一条 Order 要用的命令，里面已经填好了你的文件夹和编号，照着复制就行。它们做的事是：
 
 1. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。每一站只照这段文字和项目本身干活。
 2. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
 3. `sia serve --until-idle` 开始干活。如果你让 `sia start` 把 SIA 留在后台一直运行，它就不打印这一行，SIA 会自己接这条 Order。`sia status` 告诉你结果，`sia changes` 告诉你改了什么。
-4. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
+4. `sia project bring` 把做好的改动从 SIA 的副本拿到你的文件夹里。
 
 这些命令在哪个终端里都能自己找到 `~/sia-home`。如果你给 SIA 另外指定了文件夹，`sia start` 会先打印一行，告诉终端它在哪里。
 
@@ -183,7 +182,7 @@ SIA 免费，要付钱的是模型。用 Cursor 时，你的模型服务按它�
 
 ### 它会弄坏我的项目吗？
 
-SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，等你自己拉过来；或者放在 pull request 里，等你合并。只有你打开了 [`merge_projects`](docs/operator-guide.md#config)，SIA 才会自己合并 pull request。
+SIA 不会自己去改你的文件夹。做好的改动先放在 SIA 的副本里，等你用 `sia project bring` 拿过来，这一步只往你的文件夹里加提交，不会去掉任何东西；或者放在 pull request 里，等你合并。只有你打开了 [`merge_projects`](docs/operator-guide.md#config)，SIA 才会自己合并 pull request。
 
 ### 我的代码会发到哪里？
 

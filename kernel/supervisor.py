@@ -43,9 +43,8 @@ from typing import Callable
 
 from kernel import (advice, agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
-from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, model_login, onboard, order_moves, picking,
-                    project_flow, projects, questions,
-                    resuming, runs, sandbox_run, survivors, triage)
+from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, model_login, onboard, order_moves, own_folder,
+                    picking, project_flow, projects, questions, resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, brief, exactly_now, summary_text
@@ -252,8 +251,11 @@ class Kernel:
         if action == "remove":
             if not name:
                 return runs.EXIT_REFUSED, "Not changed: write `sia project remove <name>`. `sia project list` shows the names."
+            left = own_folder.left_behind(self, name)
             ok, text = projects.remove(self, name)
-            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text + (
+                f"\n{left} finished, and not in your folder. SIA keeps that in its own copy of the project. To have it, connect the folder "
+                "again." if ok and left else "")
         if not (name and repo and check.strip()):
             return runs.EXIT_REFUSED, "Not registered: write `sia project add <name> <owner/repo> --check \"<command>\"`."
         ok, text = projects.add(self, name, repo, check, branch)

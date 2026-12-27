@@ -38,7 +38,7 @@ anything:
 4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. The last check asks the model for one
    word, which uses a little of your plan.
 5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
-   once in the sandbox. SIA works on its own copy and never writes in your folder.
+   once in the sandbox. SIA works on its own copy and writes in your folder only when you say so.
 6. It asks whether SIA shall keep running in the background, and does what `sia service start` does on a yes. Then it prints
    the commands for your first Order. It runs none of them.
 
@@ -111,19 +111,51 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   0 when there is a plan or the project is connected, with 2 when something is missing or it cannot be done, and with 1
   when connecting failed part-way.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
-  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`. SIA works on the branch that your folder is
-  on when you connect it, or on the one that you name with `--branch`, and starts from its last commit, with the history
-  that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`) that lacks
-  files of older commits it takes the last commit alone. That copy does not follow your folder by itself. `sia project
-  onboard <your folder>`, `sia project try my-app` and `sia start <your folder>` take what is new on that branch into
-  it, and nothing from another branch. As long as SIA added no work to the copy, that holds for a commit that you
-  changed afterwards too (`git commit --amend`, `git rebase`). When the copy has work that your folder lacks, they print
-  the `git` commands that bring the two together. A second folder with the same name whose history parted from the copy
-  can be the same project or another one: `sia start` asks, and `sia project onboard` refuses and says how to go on in
-  both cases.
+  repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`. SIA works on the branch that your folder
+  is on when you connect it, or on the one that you name with `--branch`, and starts from its last commit, with the
+  history that your folder has: a shallow clone (`git clone --depth 1`) will do. From a partial clone (`--filter`)
+  that lacks files of older commits it takes the last commit alone. Before each Run of the project, and again before
+  its work is merged, the copy goes to the last commit of that branch in your folder, and takes nothing from another
+  branch. Finished work that your folder lacks stays on top. SIA does not go on from a commit that you changed or took
+  out (`git commit --amend`, `git rebase`, `git reset`), but its copy keeps the old one: a key that was ever committed
+  has to be changed. `sia project onboard <your folder>`, `sia project try my-app` and `sia start <your folder>` do
+  all that at once. When it cannot be done, because your folder is away for example, the Run starts from the copy as
+  it is, and its last words say why.
+- `sia project bring my-app` brings what SIA finished into your folder. `sia status` names the finished Orders that
+  are not there yet. In SIA's copy they are on top of your last commit, so your folder only goes forward: `git merge
+  --ff-only`, by your own settings of git, without hooks. Each Order is one commit there, which `git revert` takes
+  back. The branch goes forward wherever you have it open, also in a git worktree. When that worktree is not at its
+  place, because its disk is away for example, nothing comes until it is back. What you did not commit stays as it is,
+  also what git ignores.
+- When you changed or removed lines that a finished Order changed too, its work does not fit your folder any more. SIA
+  sets it aside, goes on from your commits, and brings in the rest. `sia status` and `sia project bring` name it and
+  say in which files. Take over by hand what you want of it, which `sia changes 12` shows, or file the Order anew, so
+  that SIA works from your files as they are now. After that, leave the old one out.
+- An Order that SIA built on one that you left out does not fit without that one either. Then SIA names the one that is
+  missing, and `sia project offer` for that one brings both back.
+- When a file of yours that is in no commit is where finished work has one too, nothing comes, and SIA says what to
+  commit or move. It also names the Orders that put something there: without them the others can come in.
+- After `sia project leave-out my-app 12` SIA offers this Order no more. Nothing changes in your folder, and what else
+  is finished still waits. Nor does SIA offer what you changed or took out of your folder after it was there. `sia
+  project offer my-app 12` has it offer that one again, also when a commit of yours took it out.
+- SIA ran your tests on each change with the files that it had then. When your folder went on since, or you left
+  something out, run them once more after `sia project bring`. The next Run tests all of it together.
+- With `--json`, `sia project bring` prints `{"brought": true, "says": "…", "runs": ["a-0012"], "stuck": []}`. In
+  `stuck` is what does not fit, `{"run", "files", "builds_on", "command"}`: `builds_on` are the Runs that you left out
+  and that it needs, and the command leaves it out too. It exits with 0 when work came in or none was waiting, with 1
+  when none of it could come in, and with 2 for a name it does not know, or a project on GitHub. `sia project leave-out` and `offer` print the same, and `runs` has what is left out now, or waits again.
+  leave-out exits with 1 when one of them has come into your folder before, and offer when one does not fit. `sia
+  status --json` has the same for each project in `to_bring_in`: `runs` for what waits, `along` for what is there once
+  that is, because one of `runs` made the same change, `left_out` for what SIA offers no more, and `branch` where the
+  branch that it comes into is open in no folder of yours, so that you do not see it there.
+- SIA does not know a second folder of a project as yours, for example another clone of it: it can be the same project, or
+  another one made from the same template. `sia start` asks, and `sia project onboard` refuses once and says how to go on in
+  both cases. The folder that you connected last is yours from then on. SIA takes commits from there, and brings its work
+  there. `sia project folder my-app <folder>` says the same without connecting it again, for example after you moved it.
 - SIA's page also lists the git worktrees that you made yourself, once SIA knows your own folder of the project. That is the
   folder you connect. For a repository on GitHub, add `--folder ~/code/my-app` to `sia project onboard`, or say it at any
-  time with `sia project folder my-app ~/code/my-app`; without a folder, that command makes SIA forget it. Nothing else uses it.
+  time with `sia project folder my-app ~/code/my-app`; nothing else uses it there. Without a folder, that command makes SIA
+  forget it.
 - A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
   `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
 - Write the check command as in a terminal, such as `cd web && npm test`. The merge happens only when it exits with 0.
@@ -140,7 +172,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 |---|---|
 | `start [--agent claude-code] [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
-| `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page. It needs Node.js 22 or newer |
+| `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
 | `status <Order or Run>`, `status --all`, `status --json` | One Order (`12`, `my-app#3`) or one Run (`a-0012`), with its last steps while it is at work; the whole record: every Run, the queue, programs, projects and plan usage; for a program: what goes on at the stations now, which projects SIA takes no Orders for, and whose tests have not passed yet |
 | `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
@@ -156,6 +188,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
 | `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder`, `remove` | Register and configure projects, or take one off again |
 | `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
+| `project bring <name> [--json]` | Bring what SIA finished into your own folder, in a home without GitHub |
+| `project leave-out <name> <Order> … [--json]`, `project offer …` | Have SIA offer finished Orders no more that you do not want in your folder, or offer them again |
 | `project packages <name> yes [<host> …]`, `… no` | On Linux, let a project's tests and agents install packages, or end that |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
@@ -175,8 +209,32 @@ that is up. `--console` runs a copy of your own instead, as it is, with no check
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
 Each start makes a new link, and the old one opens nothing. The address stays the same, one that no agent can listen on. So
-a tab that you left open works again once you open the new link. `--port` takes another port, for a tunnel perhaps, and is
-less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+a tab that you left open works again once you open the new link. `--port` takes another port, and is less safe:
+[SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+
+The page listens on `127.0.0.1` only, so nobody else in the network reaches it. When you are logged in from another
+computer, such as to a server, `sia open` starts no browser. It prints a line to type in a new terminal on your own computer:
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:<port>:127.0.0.1:<port> LOGIN
+```
+
+While that runs, the link opens the page in the browser there. The port stays the same, so the line does too. In place of
+LOGIN put all that you type after `ssh` to log in:
+
+- `user@address`, or a name from the ssh settings of your own computer.
+- `-p` and `-i` too, if you use them. Write the full path of the key, because a new terminal may start in another folder.
+
+If you log in to a server A first and from there to B, where SIA runs, type the line twice: on your own computer with the
+login of A, and on A with the login of B. Let both run.
+
+If ssh says that the address is in use already, another program on that computer has the port, perhaps the page of a SIA
+there. Then stop the page on the server with Ctrl+C, and open it with `sia open --port 50999`, or another number.
+
+A VS Code that is itself connected to the server (Remote-SSH) forwards the port by itself and needs only the link. A VS Code
+on your own computer in whose terminal you typed `ssh` does not. After `sudo -i` on a Mac, or in a tmux session that began
+at the server's own screen, `sia open` cannot tell that you are somewhere else: type the line from here then. In WSL without
+a screen, open the link in your browser on Windows.
 
 `sia open --app` puts SIA among your apps: `~/Applications/SIA.app` on macOS, `sia.desktop` in
 `~/.local/share/applications` on Linux. Click it, and the page opens without a terminal. When it cannot open, a dialog says
@@ -186,8 +244,8 @@ a day it may say that it cannot connect. Click SIA again then.
 
 The app opens the one home that the command names, and it keeps the proxy and the `PATH` of the terminal where you typed it,
 without the folders of the project where you stood. So run it again, in a terminal where `sia open` works, after you move
-SIA or the home, or when a click no longer finds Node.js or Python. If a version manager chooses those for you, set a
-version for every folder. To take SIA away from your apps, delete the app.
+SIA or the home, or when a click no longer finds Python. If a version manager chooses that for you, set a version for
+every folder. To take SIA away from your apps, delete the app.
 
 Each item in `sia inbox` starts with what is asked and about which thing: "Approve this Order? #12 “Add a --name flag”".
 Below it: why you are asked, what a yes and a no do, and then the whole of what was asked. What AI wrote stands
@@ -475,7 +533,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `parallel_attempts` | 1 | How many Runs at once, 1 or more |
 | `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
 | `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
-| `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops. Until you merge it, the project's next Order starts without it, so two Orders that change the same file conflict. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, never in your folder |
+| `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops. Until you merge it, the project's next Order starts without it, so two Orders that change the same file conflict. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, and `sia project bring` brings it into your folder |
 | `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
 | `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `cursor`, `gh` |
 | `call_timeout_seconds` | 1800 | One call of a program |
