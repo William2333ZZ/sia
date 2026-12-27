@@ -27,7 +27,7 @@ class TwoLayers(unittest.TestCase):
             {"id": "b", "kind": "agent", "station": "review", "needs": ["a"], "produces": ["review"]}]})
         node = next(n for n in other.nodes if n.station == "review")
         p = workflow._enter(other, node, None, "需求", [], {})["next"]["prompt"]
-        self.assertIn("Each acceptance criterion is met", p)
+        self.assertIn("验收条件都满足", p)
         self.assertEqual(specific_in(p), [])
 
     def test_line_additions_reach_the_prompt_of_other_lines(self):
@@ -36,7 +36,7 @@ class TwoLayers(unittest.TestCase):
         d = definition.parse(obj)
         p = workflow._enter(d, d.nodes[0], None, "需求", [], {})["next"]["prompt"]
         self.assertIn("只对这条 Line 成立的话", p)
-        self.assertIn("The goal, what is part of it and what is not are clear", p)
+        self.assertIn("目标、范围、业务边界明确", p)
 
     def test_default_line_agents_prompt_is_not_extended(self):
         d = workflow.DEFAULT_DEFINITION

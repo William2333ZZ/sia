@@ -1,10 +1,10 @@
 {
   "name": "delivery-summary",
   "purpose": "Checks what was made against the review verdict and sums up what was actually delivered.",
-  "criteria": ["It says truthfully what the review found, what is still open and what the limits are", "It lists everything that is delivered"],
+  "criteria": ["如实写出验收结论、待确认问题和已知限制", "列出交付物清单"],
   "runner": "agent",
-  "agents": [{"role": "summarizer", "skills": []}],
+  "agents": [{"role": "交付汇总", "skills": []}],
   "inputs": ["work_product", "verdict"],
   "outputs": ["delivery"],
-  "environment": {"reads": ["the documents"], "writes": ["the documents"], "tools": []}
+  "environment": {"reads": ["工作区文档"], "writes": ["工作区文档"], "tools": []}
 }

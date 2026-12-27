@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 
 from sia import definition, station, workflow
-from sia.han import CJK
 
 DEFS = Path(__file__).resolve().parents[1] / "definitions"
 
@@ -58,12 +57,6 @@ class Library(unittest.TestCase):
     def test_every_shipped_file_loads_and_names_match_files(self):
         for p in station.STATIONS_DIR.glob("*.json"):
             self.assertEqual(json.loads(p.read_text(encoding="utf-8"))["name"], p.stem)
-
-    def test_no_shipped_station_file_holds_chinese_text(self):
-        for p in sorted(station.STATIONS_DIR.iterdir()):
-            if p.is_file():
-                with self.subTest(file=p.name):
-                    self.assertIsNone(CJK.search(p.read_text(encoding="utf-8")), p.name)
 
 
 class Lines(unittest.TestCase):

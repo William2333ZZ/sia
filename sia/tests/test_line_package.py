@@ -313,7 +313,7 @@ class Prompts(Base):
         self.assertTrue(p.startswith(CR))
         self.assertEqual((out["next"]["role"], out["next"]["station"], out["next"]["continue"]),
                          ("reviewer", "check-it", False))
-        for s in ("copy/", "验收：能转译。", "这一站的合格标准", "Each acceptance criterion is met", "change-note.md", "## 做了什么",
+        for s in ("copy/", "验收：能转译。", "这一站的合格标准", "验收条件都满足", "change-note.md", "## 做了什么",
                   "## 怎么试", "## 没做什么", REVIEWER_PREAMBLE, "审查员的话"):
             self.assertIn(s, p)
         self.assertIn('Write .sia/result.json: {"verdict": "pass" | "fail", "report": "<the full review>", '

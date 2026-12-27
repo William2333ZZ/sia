@@ -70,6 +70,13 @@ REVIEWER_LESSONS = ("The Kernel put ./lessons.md (the running version's) in the 
 RE_REVIEW = ("Your earlier fail reports:\n[1]\nReason 1: the empty list still crashes.\n"
              "Check each first (fixed or not, with evidence), then what the fixes changed. "
              "What else you find now goes in followups, unless it is a reason 1 or 2.\n")
+RE_REVIEW_LAST = ("Your earlier fail reports:\n[1]\nReason 1: the empty list still crashes.\n[2]\n"
+                  "Reason 1: the empty list still crashes.\n"
+                  "Check each first (fixed or not, with evidence), then what the fixes changed.\n")
+REVIEWER_LAST = ("This is the last look: a fail ends the work and throws the whole change away. So fail only when an "
+                 "earlier finding is still there, for a reason 2, when a criterion is not met at all, or when what is "
+                 "left can do harm. When all that is left are single cases in which a criterion is not met, pass: put "
+                 "them first in followups, each with the command that shows it, and say so under What changed.")
 REVIEWER_REPRO = ("The builder's repro: " + json.dumps(REPRO, ensure_ascii=False)
                   + ". Rerun the check on start and on HEAD.\n")
 SOURCES = "Under What changed, list which source issues this closes, fully or in part."
@@ -219,8 +226,7 @@ class ReReviewScope(unittest.TestCase):
     def test_the_first_sentence_stands_only_where_there_are_earlier_reports(self):
         first_look = [handoff(), COPY]
         re_look = [handoff(), COPY, FAIL, handoff(step="fix"), COPY]
-        third_look = re_look + [FAIL, handoff(step="fix"), COPY]
-        cases = ((ORDER, first_look, False), (ORDER, re_look, True), (ORDER, third_look, True),
+        cases = ((ORDER, first_look, False), (ORDER, re_look, True),
                  (BUG, [handoff(REPRO), COPY], False),
                  (BUG, [handoff(REPRO), COPY, FAIL, handoff(step="fix"), COPY], True))
         for item, h, expected in cases:
@@ -237,6 +243,34 @@ class ReReviewScope(unittest.TestCase):
             b = decide(*h)["next"]["prompt"]
             self.assertNotIn(self.FIRST, b)
             self.assertNotIn(self.SECOND, b)
+
+
+class LastLook(unittest.TestCase):
+    """After Review has returned the change MAX_RETURNS times, the third review ends with REVIEWER_LAST."""
+
+    SENTENCE = "What else you find now goes in followups, unless it is a reason 1 or 2."
+
+    def test_the_third_review_ends_with_the_last_look_text_for_sia_and_a_project(self):
+        self.assertEqual(kickoff.REVIEWER_LAST, REVIEWER_LAST)
+        re_look = [handoff(), COPY, FAIL, handoff(step="fix"), COPY]
+        third_look = re_look + [FAIL, handoff(step="fix"), COPY]
+        sia = prompt(*third_look)
+        self.assertEqual(sia, REVIEWER.replace("@@OPTIONAL@@", RE_REVIEW_LAST) + "\n" + REVIEWER_LAST)
+        self.assertTrue(sia.endswith("\n" + REVIEWER_LAST))
+        self.assertNotIn(self.SENTENCE, sia)
+        project = prompt(*third_look, project=PROJECT)
+        self.assertEqual(project, REVIEWER.replace(REVIEWER_LESSONS, "")
+                         .replace("@@OPTIONAL@@", PROJECT_REVIEWER + RE_REVIEW_LAST) + "\n" + REVIEWER_LAST)
+        self.assertTrue(project.endswith("\n" + REVIEWER_LAST))
+        self.assertNotIn(self.SENTENCE, project)
+
+    def test_the_first_and_second_reviews_say_nothing_of_a_last_look(self):
+        re_look = [handoff(), COPY, FAIL, handoff(step="fix"), COPY]
+        for h in ([handoff(), COPY], re_look):
+            for extra in ({}, {"project": PROJECT}):
+                p = prompt(*h, **extra)
+                self.assertNotIn(REVIEWER_LAST, p)
+                self.assertNotIn("last look", p)
 
 
 class ProjectRules(unittest.TestCase):

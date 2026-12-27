@@ -1,10 +1,10 @@
 {
   "name": "implement",
   "purpose": "Makes the change in a sandbox, on its own copy.",
-  "criteria": ["The change meets each acceptance criterion of the Order"],
+  "criteria": ["改动满足工作项的验收条件"],
   "runner": "agent",
   "agents": [{"role": "implementer", "skills": ["grill-with-docs", "to-spec", "to-tickets", "implement", "tdd", "diagnosing-bugs", "pr"]}],
   "inputs": ["request"],
   "outputs": ["work_product"],
-  "environment": {"reads": ["the repository", "docs/agents/lessons.md"], "writes": ["the repository", ".sia/"], "tools": ["git", "python3"]}
+  "environment": {"reads": ["实现区", "docs/agents/lessons.md"], "writes": ["实现区", ".sia/"], "tools": ["git", "python3"]}
 }

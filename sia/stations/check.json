@@ -1,9 +1,9 @@
 {
   "name": "check",
   "purpose": "Runs the checks on exactly what will be delivered. What does not pass goes back to be repaired, or ends there.",
-  "criteria": ["Each check passes", "There is at least one check, and none runs out of time"],
+  "criteria": ["全部检查通过", "至少有一项检查，没有超时"],
   "runner": "kernel",
   "inputs": ["work_product"],
   "outputs": ["work_product", "check_report"],
-  "environment": {"reads": ["the candidate"], "writes": [], "tools": ["python3 -m unittest discover -s sia -t ."]}
+  "environment": {"reads": ["候选版本"], "writes": [], "tools": ["python3 -m unittest discover -s sia -t ."]}
 }

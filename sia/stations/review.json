@@ -1,11 +1,11 @@
 {
   "name": "review",
   "purpose": "Reads the finished change without the notes from before. It cannot edit it.",
-  "criteria": ["Each acceptance criterion is met", "A fail names each problem and where it is"],
+  "criteria": ["验收条件都满足", "不通过时结论写明具体问题和位置"],
   "runner": "agent",
   "reviews": true,
   "agents": [{"role": "reviewer", "skills": ["code-review", "triage", "retro"]}],
   "inputs": ["work_product"],
   "outputs": ["work_product", "verdict"],
-  "environment": {"reads": ["the work to review"], "writes": [".sia/"], "tools": []}
+  "environment": {"reads": ["待审的成果"], "writes": [".sia/"], "tools": []}
 }

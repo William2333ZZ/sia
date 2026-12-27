@@ -1,10 +1,10 @@
 {
   "name": "solution-design",
   "purpose": "Writes the design document from the agreed requirements.",
-  "criteria": ["It covers how people use it, what it does, the rules it follows and the risks", "Each requirement has an acceptance criterion"],
+  "criteria": ["覆盖用户旅程、功能范围、业务规则、风险", "每条要求都有对应的验收标准"],
   "runner": "agent",
-  "agents": [{"role": "designer", "skills": []}],
+  "agents": [{"role": "方案设计", "skills": []}],
   "inputs": ["requirement"],
   "outputs": ["work_product"],
-  "environment": {"reads": ["the documents"], "writes": ["the documents"], "tools": []}
+  "environment": {"reads": ["工作区文档"], "writes": ["工作区文档"], "tools": []}
 }

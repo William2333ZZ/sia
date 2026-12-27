@@ -373,7 +373,7 @@ class Review(unittest.TestCase):
         lib = station.default_library()
         crit = " ".join(lib["review"].criteria)
         self.assertNotIn("followups", crit)
-        self.assertIn("Each acceptance criterion is met", crit)
+        self.assertIn("验收条件都满足", crit)
 
 
 class Ending(unittest.TestCase):
