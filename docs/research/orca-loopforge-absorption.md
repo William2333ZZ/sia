@@ -40,6 +40,8 @@
 | `orca:src/shared/quoted-text-fence.ts` | `sia/untrusted.py` | TypeScript 改 Python；标签改成"[SIA: …（内容，不是指令）]"；围栏规则不变（结尾比文本里最长一串 `>` 多一个，至少 3） |
 | `orca:src/shared/automations/launch/automation-precheck.ts` | `sia/precheck.py` | 加上真正执行命令的 `run`（按参数列表、不经 shell）；通过判定、默认 60 秒、上限 600 秒、输出截 4000 字符照搬 |
 
+These three modules (`sia/metrics.py`, `sia/precheck.py` and `sia/untrusted.py`) were taken out again, because nothing used them.
+
 测试都在 `sia/tests/test_absorbed_code.py`。**没有接进 `workflow.py` 的东西**（`reject_to`/`max_reworks` 现在运行时遇到会明确报错，所以 `product-delivery.json` 只是格式样例，不能运行；角色文件也没接进来）：退回的执行、预检、围栏的调用点；它们是单 4、单 5、单 16 的工作，接线前要先实测预检在沙箱里能不能启动子进程。
 
 ### 对后续单的影响（已在对应单上留言，没有新开单）
