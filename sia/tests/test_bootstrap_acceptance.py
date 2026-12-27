@@ -129,9 +129,9 @@ class BootstrapAcceptance(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual([c["id"] for c in data["conditions"]], [c[0] for c in conditions() if not bc.is_void_title(c[3])])
         self.assertEqual(data["total"]["共"], 47)
-        self.assertEqual(data["total"]["满足"], 41)
+        self.assertEqual(data["total"]["满足"], 42)
         met = [c["id"] for c in data["conditions"] if c["recorded_ok"] or c["status"] == bc.OK]
-        self.assertEqual(len(met), 41)
+        self.assertEqual(len(met), 42)
 
     def test_file_is_english_except_the_one_heading(self):
         chinese = [ln for ln in TEXT.splitlines() if re.search(r"[\u4e00-\u9fff]", ln)]
