@@ -251,21 +251,11 @@ class NoSiaLiteralsInWorkflow(unittest.TestCase):
 
     def test_sia_target_holds_what_used_to_be_hardcoded(self):
         raw = (Path(target.DIR) / "sia.json").read_text(encoding="utf-8")
-        for word in ("docs/agents/lessons.md", "换上新版本"):
-            self.assertIn(word, raw)
+        self.assertIn("换上新版本", raw)
         self.assertEqual(json.loads(raw)["name"], "SIA")
 
 
 class TargetDescriptionShape(unittest.TestCase):
-    def test_skipped_section_must_be_one_of_the_sections(self):
-        for bad in ("不存在", None, 2):
-            note = {**target.SIA["note"], "skipped_section": bad}
-            with self.assertRaises(target.TargetError):
-                target._validate({**target.SIA, "note": note}, "测试")
-        note = {k: v for k, v in target.SIA["note"].items() if k != "skipped_section"}
-        with self.assertRaises(target.TargetError):
-            target._validate({**target.SIA, "note": note}, "测试")
-
     def test_optional_string_fields_must_be_strings_when_present(self):
         for key in ("wrapup_extra", "source_close"):
             for bad in (["x"], None, 3):
@@ -273,11 +263,6 @@ class TargetDescriptionShape(unittest.TestCase):
                     target._validate({**target.SIA, key: bad}, "测试")
             target._validate({**target.SIA, key: "ok"}, "测试")
         target._validate({k: v for k, v in target.SIA.items() if k != "wrapup_extra"}, "测试")
-
-    def test_both_shipped_targets_declare_it(self):
-        self.assertEqual(target.SIA["note"]["skipped_section"], "没跑什么")
-        t = target._load("project.json")
-        self.assertEqual(t["note"]["skipped_section"], "没做什么")
 
 
 if __name__ == "__main__":

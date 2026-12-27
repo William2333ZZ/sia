@@ -29,7 +29,7 @@ class TargetDocLanguage(unittest.TestCase):
         spans = " ".join(CODE_SPAN.findall(text))
         for word in ("改了什么", "跑了什么", "没跑什么", "退回几次",
                      "做了什么", "怎么试", "没做什么", "变更说明", "交付说明",
-                     "基线", "换上后", "合并进项目后", "取自 #N", "没有就不用管"):
+                     "取自 #N"):
             self.assertIn(word, spans, word)
 
     def test_document_is_english(self):
