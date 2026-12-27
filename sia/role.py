@@ -1,14 +1,10 @@
-"""角色定义：格式与读取（工作项 #85；吸收清单单 2 的 L2）。属于 SIA 可改部分。
+"""A role: the prompt that a node of a Line gets, found by its name.
 
-角色是一个 JSON 对象：{"name", "description", "prompt", "skills", "artifacts"}。改写自 LoopForge
-internal/domain/agent.go 的 AgentDefinition，只取 SIA 用得上的几项：
-- name：角色名，流程定义里节点的 role 按它取（必填）；
-- prompt：这个角色的整段说明（必填），工作领域、任务、产物、限制写在一起；
-- description：一句话，给人看；
-- skills：这个角色可以请求的技能名列表（技能分工表由各角色的 skills 推出，不另放一处）；
-- artifacts：目前没有任何代码读取这个字段，只为读得进带 artifacts 的角色文件而保留；
-  这份从 LoopForge 吸收的原文而保留；在 default.roles.json 里写它不会有任何作用。
-一个角色文件是 {"roles": [角色, ...]}。读取时一次校验：重复名、缺字段、多余字段都拒绝，报 RoleError。
+A role file is {"roles": [{"name", "prompt", "description", "skills", "artifacts"}, ...]}, and only `name` and `prompt`
+are required. parse names the first fault in a RoleError. `skills` are those that the role may ask for. SIA does
+nothing with `artifacts`. It is allowed so that older files still load.
+
+The shape comes from LoopForge's AgentDefinition (internal/domain/agent.go).
 """
 
 from __future__ import annotations
@@ -41,7 +37,7 @@ def _names(raw: dict, key: str, place: str, source: str) -> tuple:
 
 
 def parse(obj, source: str = "definition.roles.json") -> dict:
-    """返回 {角色名: Role}。"""
+    """Returns {role name: Role}."""
     if not isinstance(obj, dict) or not isinstance(obj.get("roles"), list) or not obj["roles"]:
         raise RoleError(f'{source}: a role file must be an object with a non-empty "roles" list.')
     roles: dict[str, Role] = {}
@@ -73,13 +69,13 @@ def load(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, ValueError) as e:  # ValueError 含 JSONDecodeError 和 UnicodeDecodeError
+    except (OSError, ValueError) as e:  # ValueError covers JSONDecodeError and UnicodeDecodeError
         raise RoleError(f"{p.name}: cannot read this role file: {e}") from e
     return parse(data, source=p.name)
 
 
 def skill_roles(roles: dict, source: str = "definition.roles.json") -> dict:
-    """技能分工表：由各角色的 skills 推出 {技能: 角色名}；同一技能出现在两个角色里就报错。"""
+    """The skill table: {skill: role name} derived from each role's skills; a skill in two roles is an error."""
     out: dict[str, str] = {}
     for name, r in roles.items():
         for skill in r.skills:
@@ -90,5 +86,5 @@ def skill_roles(roles: dict, source: str = "definition.roles.json") -> dict:
 
 
 def missing_roles(defn, roles: dict) -> list:
-    """流程定义里用到、角色文件里没有的角色名（排序、去重）。"""
+    """Role names the definition uses that the role file lacks (sorted, unique)."""
     return sorted({n.role for n in defn.nodes if n.kind == "agent"} - set(roles))

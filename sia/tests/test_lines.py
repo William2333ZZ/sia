@@ -4,9 +4,9 @@ import json
 import re
 import unittest
 
+from sia.han import CJK
 from sia.tests.test_commands import VERSIONS, run_entry
 
-CJK = re.compile(r"[\u3000-\u9fff]")
 FORBIDDEN = re.compile(r"\b(?:agents?|roles?|skills?)\b", re.I)
 
 

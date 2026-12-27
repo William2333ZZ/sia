@@ -58,6 +58,8 @@ The example below is a Line that ports one page at a time: plan, build, review a
 - `produces` names what the node hands on. The agent writes `.sia/result.json` as
   `{"artifacts": {"<name>": "<text>"}}`, and that text goes into later prompts, so hand on file paths, not
   files. A node without `produces` writes `{"done": "<one sentence>"}`.
+- `deliverable` names the last node whose artifact is what the Line is for. The Run does not pass without it, and its text
+  stands in the Run's result, cut at 500 characters. So write a longer document into a file of the project.
 - `criteria` adds pass criteria to the Station's own; `brief` adds text after the role's prompt.
 - A review node is one whose Station has `"reviews": true`. It must have `reject_to`, a node before it, and
   `max_reworks`, at least 1. Its agent writes `{"verdict": "pass" or "fail", "report": "<text>"}`, and a fail

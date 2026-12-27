@@ -188,9 +188,11 @@ On `master` since 0.2.0:
   3.10 of Ubuntu 22.04, stopped at it.
 - What you want from a project, in your own words, is read at each station that works on it (`sia project goal`, or "Give It a
   Goal…" on the page). Before, only SIA's first opinion of an issue went by it.
-- A new home starts from version 324 of SIA's own part. Before, it started from the first one. So a project's own Line
+- A new home starts from version 329 of SIA's own part. Before, it started from the first one. So a project's own Line
   runs its Stations in a new home, and SIA can pick its own work there once you turn it on. Each release now takes the
   newest version.
+- A Line of your own passes only with the document that its `deliverable` names. Before, it could pass without it, or lose it when
+  another station finished last.
 - When Review sends an issue back, it says why in one plain sentence. The page shows it under the issue, and the station reads the whole
   report as before.
 - A condition of SIA's goal that is no longer wanted can be marked `Void:` in its title. Before, only a Chinese word did that.

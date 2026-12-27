@@ -1,20 +1,14 @@
-# 收尾和闸门参数写在 Line 的定义里
+# Wrapup and gate parameters are written in the Line definition
 
-状态：采用
+Status: accepted.
 
-## 背景
+A review verdict and a return were already driven by the definition. Wrapup and gates were not. Who wraps up after a pass and what they may ask for was still hard-coded in `sia/workflow.py`, and a gate could only do an operation with no parameters. That blocked cases such as a verdict followed by a missing parameter, or one role that judges and then continues at an ordinary station.
 
-审查判定和退回已由定义驱动，但收尾（谁在通过后收尾、能请求什么）仍写死在 `sia/workflow.py` 里，
-闸门也只能做不要参数的操作，导致“判定后补交参数”“同一角色先判定再在普通站续做”这类相接情形反复卡住审查。
+## Decision
 
-## 决定
-
-- 定义顶层可写 `wrapup: {node, role, requests, skills}`：哪一站通过后收尾、由谁做、可请求 `skill / file_issue / suggest_label` 中的哪些。
-  `skills` 限定收尾里可请求的技能名（读定义时核对技能存在）；不写则默认只有把关方的技能，写 `[]` 即不许请求技能；名单外的技能请求被拒。
-  写了就不能跳过（动手方自报 done、按不通过收尾都要先收尾）；声明的站没通过就报 done，按不通过收尾。
-  默认 Line 也声明了同样的字段，但它仍走原有的收尾代码（行为不变），只读取其中的角色和可请求项。
-- 闸门可写 `params: {参数名: "节点.产物" 或其列表}`，值取自上游节点声明的产物；读取时校验来源在上游且产物已声明。
-  本版新增 `open_pr`。带参数的闸门被内核拒绝时不撤销上游已通过的成果，交回请求方后重试，有次数上限。
-- 评审站被退回时，同一退回范围内其它评审站记下的“通过”判定一并清掉。这一行是防御性的：
-  在当前代码里没有找到能让它起作用的历史。
-- 人工闸门（要人点头的站）需要内核配合，不在本项。
+- A Line definition may declare `wrapup`: `{node, role, requests, skills}`. It names the node whose pass starts the wrapup, who does the wrapup, and which of `skill`, `file_issue` and `suggest_label` may be requested. `role` defaults to the node's role; `requests` defaults to all three. `skills` lists the skills the wrapup may request. When the definition is read, the skill names are checked against the known skills. When `skills` is omitted only the reviewer's skills are allowed; `[]` allows no skill; a request for a skill outside the list is refused.
+- A Line that declares `wrapup` cannot skip it. A builder's own `done`, a fail, an idle stop and a `give_up` all go through wrapup first. If the declared node has not passed when the builder reports `done`, the wrapup ends as a fail. The default Line declares the same fields, but it still runs its original wrapup code; it reads only the role and the allowed requests from them.
+- A gate may declare `params`, each a `"node.artifact"` reference or a list of them. The value comes from an artifact that an upstream node declared. Reading the definition checks that the source is upstream and that the artifact is declared. `open_pr` is a gate operation whose parameters are `title` and `body`.
+- When the Kernel refuses a gate that has parameters, work already passed upstream is kept. The refusal goes back to the role that asked for the gate, which may change the request and retry. When the number of failures is more than `MAX_RETURNS` (2), the Line ends as not passed.
+- When a review station sends work back, the recorded `pass` verdicts of the other review stations in the returned range are cleared along with the rest of that range. The code clears them on every return, and tests with two review stations cover it.
+- A gate that needs a person's yes needs Kernel support and is not part of this decision.
