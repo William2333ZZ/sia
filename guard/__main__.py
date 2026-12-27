@@ -129,17 +129,30 @@ def _lock_held(path: Path) -> bool:
 PS_ALL = ("/bin/ps", "-eo") if sys.platform == "linux" else ("/bin/ps", "-axo")
 
 
-def _ps(p: Paths) -> list[tuple[int, str]]:
-    """Every process: [(process id, command line)]. A command line holds the home as somebody typed it, and a Mac's disk takes
-    /users/me/SIA for /Users/me/sia. Here it is written as p.home, the text that logic.py looks for."""
-    def ours(m: re.Match) -> str:
+def _as_here(p: Paths, text: str) -> str:
+    """A command line or a folder, with this home written as p.home, the text that logic.py looks for. It holds the home as
+    somebody typed it or as the disk has it, and a Mac's disk takes /users/me/SIA for /Users/me/sia."""
+    def here(m: re.Match) -> str:
         try:
             return str(p.home) if os.path.samefile(m[0], p.home) else m[0]
         except OSError:
             return m[0]
+    return re.sub(re.escape(str(p.home)), here, text, flags=re.IGNORECASE)
+
+
+def _ps(p: Paths) -> list[tuple[int, str]]:
+    """Every process: [(process id, command line)]."""
     r = subprocess.run([*PS_ALL, "pid=,command="], capture_output=True, text=True)
-    typed = re.compile(re.escape(str(p.home)), re.IGNORECASE)
-    return [(pid, typed.sub(ours, command)) for pid, command in logic.parse_ps(r.stdout.splitlines())]
+    return [(pid, _as_here(p, command)) for pid, command in logic.parse_ps(r.stdout.splitlines())]
+
+
+def _folders(p: Paths) -> dict[int, str]:
+    """{process id: the folder it works in}, for each process of this user. Empty if it cannot be found out."""
+    try:
+        r = subprocess.run([LSOF, "-a", "-d", "cwd", "-Fn", "-u", str(os.getuid())], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return {pid: _as_here(p, folder) for pid, folder in logic.parse_folders(r.stdout.splitlines()).items()}
 
 
 def _pgids() -> dict[int, int]:
@@ -409,7 +422,7 @@ def cmd_stop(p: Paths) -> int:
         pass
     by_lock: list[int] = []
     try:
-        t = logic.stop_targets(_attempts(p) + _keeper_round(p), _ps(p), str(p.home), os.getpid(), _pgids())
+        t = logic.stop_targets(_attempts(p) + _keeper_round(p), _ps(p), str(p.home), os.getpid(), _pgids(), _folders(p))
         end_processes(t["pids"], t["pgids"])
         deadline = time.monotonic() + TERM_WAIT_SECONDS
         while time.monotonic() < deadline and any(_alive(x) for x in (*t["pids"], *t["pgids"])):
@@ -443,8 +456,8 @@ def cmd_stop(p: Paths) -> int:
                  "from now on start `sia serve` with `--home <the home's absolute real path>`.\n")
     if t["unsure"]:
         text += (f"\n**Left alone**: process groups {t['unsure']}. The state file records them as agent process groups, "
-                 "but their leaders are gone and no process in them has this home on its command line, so they may "
-                 "belong to someone else now. A person checks with `ps -axo pid,pgid,command`.\n")
+                 "but their leaders are gone and no process in them has this home on its command line or works in it, so they "
+                 "may belong to someone else now. A person checks with `ps -axo pid,pgid,command`.\n")
     text += (" Left the \"stopped\" mark: from now on the guard rolls nothing back and restarts nothing until someone runs resume." if marked
              else " Note: the \"stopped\" mark was not written, so the guard's next check may restart dispatch. Check " + str(p.stopped) + ".")
     if not locked:

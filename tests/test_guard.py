@@ -349,6 +349,15 @@ class Targets(unittest.TestCase):
         t = logic.stop_targets(attempts, rows, "/h", self_pid=104, pgid_of=groups)
         self.assertEqual((t["pids"], t["pgids"], t["unsure"]), ([101, 102], [150], [160]))
 
+    def test_an_agent_is_known_by_the_folder_it_works_in_too(self):
+        # On a Mac sandbox-exec becomes the agent's program, so its rules with the work folder are on no command line.
+        rows = logic.parse_ps(["  105 cursor -p", "  106 cursor -p", "  201 node helper", "  107 /usr/bin/python3 /h/kernel/guard tick --home /h", "  108 zsh"])
+        attempts = [{"id": f"a-{n}", "status": "running", "agent_pgid": g} for n, g in enumerate((105, 106, 150, 107))]
+        works_in = logic.parse_folders(["p105", "fcwd", "n/h/work/a-0001/impl", "p106", "n/h2/work/a-0001/impl", "p201", "n/h/work/a-0003/impl/sub",
+                                        "p107", "n/h", "p108", "n/h/work", "junk", "n"])
+        t = logic.stop_targets(attempts, rows, "/h", self_pid=1, pgid_of={105: 105, 106: 106, 201: 150, 107: 107, 108: 108}, works_in=works_in)
+        self.assertEqual(t, {"pids": [], "pgids": [105, 150], "unsure": []}, "not another home's, not the guard's, and no terminal that is open there")
+
     def test_dispatchers_are_the_serve_processes_of_this_home(self):
         self.assertEqual(logic.dispatcher_pids(logic.parse_ps(self.PS), "/h", self_pid=104), [101])
 
@@ -742,6 +751,20 @@ class Shell(unittest.TestCase):
         r = self.home.guard("stop")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual([p.poll() is not None for p in (dispatcher, worker, agent)], [same] * 3, r.stdout)
+
+    def test_hard_stop_ends_an_agent_that_outlived_its_run(self):
+        # The Run's process is gone, and nothing on the agent's command line says whose it is.
+        work = self.home.path / "work" / "a-0001" / "impl"
+        work.mkdir(parents=True)
+        sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
+        agent, other = subprocess.Popen(sleeper, cwd=work, start_new_session=True), subprocess.Popen(sleeper, start_new_session=True)
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in (agent, other)])
+        self.home.attempt(1, supervisor_pid=None, agent_pgid=agent.pid)
+        self.home.attempt(2, supervisor_pid=None, agent_pgid=other.pid)  # that number is somebody else's by now
+        time.sleep(0.5)
+        r = self.home.guard("stop")
+        self.assertEqual((r.returncode, agent.poll() is None, other.poll() is None), (0, False, True), r.stdout + r.stderr)
+        self.assertIn(f"agent process groups [{agent.pid}]", r.stdout)
 
     def test_a_keeper_record_that_is_broken_or_names_someone_else_ends_nobody(self):
         sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]

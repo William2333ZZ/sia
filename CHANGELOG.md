@@ -26,7 +26,11 @@ On `master` since 0.2.0:
 - `sia service install`, picking and the keeper work with one seat too.
 - On a Mac SIA starts again after `sia stop` also when you type its home with other capital letters than at the installation.
   Before, it stayed down with "Bootstrap failed: 5: Input/output error". The guard's stop and its rollback find the programs of
-  such a home too, once you install the guard again. It is a copy in your home, and no update of SIA renews it.
+  such a home too.
+- On a Mac the guard's stop ends an agent also when the SIA process that watched it had died. Before, it said that no process of
+  this home was running, and the agent worked on until the next `sia` command.
+- The guard in your home is a copy, and no update of SIA renews it. For these two repairs, install it again
+  (docs/operator-guide.md, "Keep it running").
 - A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
   who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.
 - What a Run does gives way to your own programs. When you and SIA both want the computer, you come first, and with nothing else to
