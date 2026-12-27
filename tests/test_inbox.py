@@ -757,6 +757,20 @@ class HandedUp(Case):
             self.assertEqual(whole, f"│ {' '.join(words.split())}")
             keeper._update(self.k, lambda st: st.update(escalations=[], next_escalation=1))
 
+    def test_a_program_reads_which_order_it_is_about_and_why_it_was_left(self):
+        def read(text: str, key: str, by: str) -> dict:
+            keeper._update(self.k, lambda st: st.update(escalations=[], next_escalation=1))
+            keeper.escalate(self.k, text, key, "k-0001", by=by)
+            [up] = json.loads(self.k.inbox(as_json=True)[1])["handed_up"]
+            return {name: up[name] for name in ("by", "order", "why")}
+        self.assertEqual(read('#5 "A" is yours to decide: Which  word\nis "right"?', "order:5", keeper.KIND),
+                         {"by": "keeper", "order": "#5", "why": 'Which word is "right"?'})
+        self.assertEqual(read('#5 "A" is yours to decide: Only a person may decide: #5 is an Order that changes the Kernel', "order:5", "kernel"),
+                         {"by": "kernel", "order": "#5", "why": inbox.CHANGES_KERNEL_PLAIN})
+        self.assertEqual(read("Words of another Kernel.", "order:5", "kernel"), {"by": "kernel", "order": "#5", "why": ""})
+        words = '#5 "A" is yours to decide: It is small.'
+        self.assertEqual(read(words, f"agent:{words}", keeper.KIND), {"by": "keeper", "order": None, "why": ""}, "the keeper wrote that, and the Kernel left it nothing")
+
     def test_an_order_that_changes_the_kernel_says_what_a_yes_leads_to(self):
         with mock.patch.object(launcher, "SYSTEM", "darwin"):
             text = self.handed('#5 "A" is yours to decide: Only a person may decide: #5 is an Order that changes the Kernel', "order:5", "kernel")

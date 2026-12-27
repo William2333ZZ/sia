@@ -337,7 +337,6 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             kind, failure = _checks(k, a, cfg, Path(tmp) / "final", ran)
             what, remote = f"the project's check (`{p.check_text}`)", False
             if kind == "finished" and not failure and not k.stop_requested():
-                projects.tests_found(k, p, True, missed=ran.get("missed"))
                 far = candidate_checks.run_required(k, a, p.name, Path(tmp) / "final")
                 if far.kind == "stopped":
                     kind = "stopped"
@@ -402,6 +401,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         except ConfigError as e:
             return landing.Parked(runs.Paused.for_github(f"The delivery to the project repo {p.repo} failed: {brief(str(e), 200)}. "
                                                          "Run `sia resume` to go on with the delivery"))
+        projects.tests_found(k, p, True, missed=ran.get("missed"), tree=final)  # not right after the check: a branch that moved never gets those files
         if not merge:
             return _done(a, f"Opened PR #{number} into branch {p.branch} of the project repo {p.repo}, for you to "
                             "review and merge (merge_projects is false in the Kernel config).")
