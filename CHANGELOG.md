@@ -89,6 +89,8 @@ On `master` since 0.2.0:
   its own copy first. Each Order is one commit there. Work that does not fit any more, because you changed the same
   lines since, is set aside and named, and holds up nothing. `sia project leave-out my-app 12` leaves it out, and `sia
   project offer my-app 12` takes that back. When a later Order was built on that one, SIA says so.
+- When finished work came into your folder and your tests have not passed with that work and your newest commits together,
+  `sia project bring <name>` says so and names the command that tries them.
 - A project whose folder you moved goes on from there. After you gave the folder another name too, or when you connect a second
   folder of a project, SIA asks once whether it is the same project.
 - On Linux a project whose tests install packages can be used: `sia project packages <name> yes` lets its tests, and

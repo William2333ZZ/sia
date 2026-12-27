@@ -12,6 +12,7 @@ gateway; `sia doctor --no-login-check` leaves it out).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -392,9 +393,8 @@ def _existing(path: Path) -> Path:
 def try_tests(k, p, notes: tuple[str, ...] = ()) -> tuple[bool | None, str, dict[str, str] | None]:
     """The project's test command, tried once on the last commit of its branch, laid out as for a Run's checks. It uses no plan.
     (Whether it passed, None when nobody knows; its last lines, or why not; what projects.about_packages takes.) What it found is
-    kept, with what SIA said before (notes; projects.tests_found)."""
+    kept, with what SIA said before (notes; projects.tests_found), if it is still about what the project is (_as_tried)."""
     seconds, problem = candidate_checks.timeout_from(k.config.raw())
-    before = projects.tests_said(k, p)
     try:
         if problem:
             raise limits.ConfigError(problem)
@@ -402,16 +402,27 @@ def try_tests(k, p, notes: tuple[str, ...] = ()) -> tuple[bool | None, str, dict
             repo, commit = _last_commit(k, p)
             if commit is None:
                 raise limits.ConfigError(f"{p.name} has no commit yet, so there is nothing to test")
-            passed, says, missed = _tried(k, p, repo, commit, seconds)
+            tree = project_tree.tree_of(repo, commit)
+            passed, says, missed = _tried(k, p, repo, commit, tree, seconds)
+            if _as_tried(k, p, tree):
+                projects.tests_found(k, p, passed, says, notes, missed, tree)
     except (project_tree.BadTree, project_tree.NoBranch, limits.ConfigError, OSError, ValueError) as e:
         return None, f"Nobody knows yet whether it passes: {str(e).rstrip('.')}.", None
-    if projects.tests_said(k, p) == before:  # else SIA took other commits meanwhile, or the project got another command
-        projects.tests_found(k, p, passed, says, notes, missed)
     return passed, says, None if passed else missed
 
 
-def _tried(k, p, repo: Path, commit: str, seconds: float) -> tuple[bool | None, str, dict[str, str] | None]:
-    tree = project_tree.tree_of(repo, commit)
+def _as_tried(k, p, tree: str) -> bool:
+    """Whether p still has the test command of a try that ran on this git tree, and the branch still has those files. What a Run or
+    another try found meanwhile says nothing of that. While GitHub cannot be asked, the branch counts as it was."""
+    now = projects.registered(k).get(p.name)
+    if now is None or now.check != p.check:
+        return False
+    with contextlib.suppress(limits.ConfigError):
+        return project_tree.tree_of(*_last_commit(k, now)) == tree
+    return True
+
+
+def _tried(k, p, repo: Path, commit: str, tree: str, seconds: float) -> tuple[bool | None, str, dict[str, str] | None]:
     if why := project_tree.tree_problems(repo, tree):  # each of its Orders would end at once (project_flow)
         return None, f"SIA cannot work on this project as it is: it {why}.", None
     try:

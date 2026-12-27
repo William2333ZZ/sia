@@ -9,20 +9,23 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import own_folder, project_flow, project_tree, projects
+from kernel import landing, own_folder, project_flow, project_tree, projects
 from kernel.supervisor import Kernel
 from tests.test_onboard import LocalHome
 from tests.test_parallel import impl_writes
 from tests.test_projects import CHECK, git
 
 A, B = "one\ntwo\nthree\n", "one\nTWO\nthree\n"
+UNTESTED = "\nSIA has not seen your tests pass with all of this together. To try them:\n    sia project try front"
 
 
 class Case(LocalHome):
@@ -47,13 +50,11 @@ class Case(LocalHome):
         git(folder, "commit", "-q", "-m", message)
         return git(folder, "rev-parse", "HEAD").strip()
 
-    def finished(self, files: dict) -> str:
-        """What a Run leaves behind when it delivered these files, None for one that it took away (project_flow._deliver). Its name."""
-        n = len(self.k.runs.all()) + 1
+    def made(self, files: dict) -> tuple[str, str]:
+        """The last commit in SIA's copy, and the git tree of a Run that changed these files there, None for one that it took away."""
         repo = project_tree.mirror(self.k, self.p)
-        gh = project_tree.channel(self.k, self.p)
-        head = project_tree.fetch(self.k, self.p, gh)
-        tree = self.home.path / f"tree-{n}"
+        head = project_tree.fetch(self.k, self.p, project_tree.channel(self.k, self.p))
+        tree = Path(tempfile.mkdtemp(dir=self.home.path)) / "tree"
         project_tree.export(repo, project_tree.tree_of(repo, head), tree)
         for name, text in files.items():
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
@@ -63,10 +64,17 @@ class Case(LocalHome):
             (tree / name).unlink()
             with contextlib.suppress(OSError):  # git keeps no empty folder
                 (tree / name).parent.rmdir()
+        return head, project_tree.stage(repo, tree, project_tree.tree_of(repo, head))
+
+    def finished(self, files: dict) -> str:
+        """What a Run leaves behind when it delivered these files (made). Its name."""
+        n = len(self.k.runs.all()) + 1
+        head, final = self.made(files)
         a = {"id": f"a-{n:04d}", "number": n, "kind": projects.KIND, "status": "succeeded", "phase": "done", "reason": "Done", "history": [], "calls": [],
              "item": {"number": n, "title": f"Order {n}", "body": "", "labels": []}, "project": {"name": "front", "repo": self.p.repo}}
         self.k.state_dir.mkdir(parents=True, exist_ok=True)
-        project_flow._deliver(self.k, a, self.p, gh, repo, head, project_tree.stage(repo, tree, project_tree.tree_of(repo, head)), True)
+        project_flow._deliver(self.k, a, self.p, project_tree.channel(self.k, self.p), project_tree.mirror(self.k, self.p), head, final, True)
+        projects.tests_found(self.k, self.p, True, tree=final)
         return a["id"]
 
     def write_config(self, change) -> None:
@@ -184,7 +192,7 @@ class ComingIn(Case):
         self.assertEqual(self.take_newer(), "")
         self.assertEqual(self.files(self.copy), ["README.md", "app.txt", "by-sia.txt"])
         self.assertEqual([e["gone"] for e in self.events("project_newer_taken")], [0, 1])
-        self.assertEqual(self.bring(), f"#1 is in {work} now.")
+        self.assertEqual(self.bring(), f"#1 is in {work} now.{UNTESTED}")
         self.assertEqual((self.files(work), self.history(work)[:2]), (["README.md", "app.txt", "by-sia.txt"], ["SIA Kernel: SIA: Order 1 (a-0001)", "t: mine"]))
         self.assertNotIn("key.txt", git(work, "log", "--name-only", "--format=", "main"), "not in its history either")
         git(work, "reset", "-q", "--hard", start)
@@ -200,7 +208,7 @@ class ComingIn(Case):
         git(work, "commit", "-q", "--amend", "-m", "without it")
         self.assertEqual(self.take_newer(), "")
         self.assertEqual((self.files(self.copy), self.history(self.copy)[1]), (["README.md", "app.txt", "by-sia.txt", "own.txt"], "t: without it"))
-        self.assertEqual(self.bring(), f"#1 is in {work} now.")
+        self.assertEqual(self.bring(), f"#1 is in {work} now.{UNTESTED}")
         self.assertEqual(self.at(work), self.at(self.copy))
 
     def test_a_file_that_you_took_away_stays_away_whoever_merged_what(self):
@@ -215,7 +223,7 @@ class ComingIn(Case):
         self.finished({"more.txt": "SIA\n"})
         self.take_newer()
         self.write(work, {"own.txt": "mine again\n"})
-        self.assertEqual(self.bring(), f"#2 is in {work} now.")
+        self.assertEqual(self.bring(), f"#2 is in {work} now.{UNTESTED}")
         self.assertEqual(self.files(work), ["README.md", "app.txt", "by-sia.txt", "more.txt", "own.txt"])
 
     def test_another_history_of_the_same_folder_is_followed_too(self):
@@ -328,6 +336,69 @@ class ComingIn(Case):
         self.take_newer()
         self.assertEqual((self.to_pass(), self.passed()), ([], ["front"]))
 
+    def test_a_pass_on_files_that_the_branch_never_got_says_nothing_of_it(self):
+        """The branch can move while the check of a Run goes on. SIA merges with that and checks again."""
+        work = self.connected()
+        head, tree = self.made({"1.txt": "SIA\n"})
+        a = {"id": "a-0001", "number": 1, "kind": projects.KIND, "history": [], "merge_rounds": landing.MAX_HAND_BACKS, "project": {
+            "name": "front", "repo": self.p.repo, "branch": "main", "check": list(self.p.check), "base_commit": head, "candidate_tree": tree}}
+        said = iter(["", "They do not pass together."])
+
+        def checks(*_):
+            failure = next(said)
+            self.write(work, {"own.txt": f"mine {failure}\n"})
+            self.take_newer()
+            return "finished", failure
+        with mock.patch.object(project_flow, "_checks", checks):
+            self.assertIsInstance(project_flow._land(self.k, a, self.k.config.checked()), landing.Rejected)
+        self.assertEqual([x["passed"] for x in self.to_pass()], [None])
+
+
+class Tested(Case):
+    """The check of a Run saw its change on the commits that SIA knew then. Two changes that fit line by line can still break each other."""
+
+    def untested(self) -> bool:
+        return json.loads(self.bring("front", "--json"))["untested"]
+
+    def test_work_that_comes_beside_newer_commits_of_yours_is_said_to_be_untested(self):
+        work = self.connected()
+        self.finished({"1.txt": "SIA\n"})
+        self.assertEqual(self.bring(), f"#1 is in {work} now.", "a Run tested just this")
+        self.finished({"2.txt": "SIA\n"})
+        self.write(work, {"own.txt": "mine\n"})
+        self.assertEqual(self.bring(), f"#2 is in {work} now.{UNTESTED}")
+        self.finished({"3.txt": "SIA\n", "app.txt": B})
+        self.finished({"4.txt": "SIA\n"})
+        self.write(work, {"app.txt": "one\n2\nthree\n"})
+        self.assertRegex(self.bring(), rf"^#4 is in {re.escape(str(work))} now\.\n#3 does not fit your folder any more: [^\0]*\n    sia project leave-out front 3{re.escape(UNTESTED)}$")
+
+    def test_a_try_before_it_comes_tests_both_together(self):
+        work = self.connected()
+        self.finished({"1.txt": "SIA\n"})
+        self.write(work, {"own.txt": "mine\n"})
+        self.assertEqual(self.home.sia("project", "try", "front").returncode, 0)
+        self.assertEqual(self.bring(), f"#1 is in {work} now.")
+
+    def test_a_program_hears_it_too(self):
+        work = self.connected()
+        self.finished({"1.txt": "SIA\n"})
+        self.assertFalse(self.untested())
+        self.finished({"2.txt": "SIA\n"})
+        self.write(work, {"own.txt": "mine\n"})
+        self.assertTrue(self.untested())
+        self.assertFalse(self.untested(), "nothing came")
+
+    def test_only_a_pass_on_just_these_files_counts(self):
+        self.connected()
+        self.finished({"1.txt": "SIA\n"})
+        projects.tests_found(self.k, self.p, False, "it failed", tree=project_tree.tree_of(self.copy, "main"))
+        self.assertTrue(self.untested(), "a try after the Run did not pass")
+        self.finished({"2.txt": "SIA\n"})
+        file = self.home.kernel / "state/projects/front/tests.json"
+        file.write_text(json.dumps({key: said for key, said in json.loads(file.read_text()).items() if key != "tree"}))
+        self.assertEqual(self.passed(), ["front"], "what an older SIA kept is still read")
+        self.assertTrue(self.untested(), "it did not keep on what they ran")
+
 
 class ComingHome(Case):
     """What SIA finished, once the person says so."""
@@ -355,7 +426,7 @@ class ComingHome(Case):
         rest = self.finished({"more.txt": "SIA\n"})
         self.write(work, {"by-sia.txt": "SIA\n", "own.txt": "mine\n"})
         self.assertEqual(self.waiting(), [rest])
-        self.assertEqual(self.bring(), f"#2 is in {work} now.")
+        self.assertEqual(self.bring(), f"#2 is in {work} now.{UNTESTED}")
         self.assertEqual(self.history(work)[:2], ["SIA Kernel: SIA: Order 2 (a-0002)", "t: mine"])
 
     def test_what_came_in_before_git_had_to_stop_is_gone_on_from(self):
@@ -522,7 +593,7 @@ class Offered(Case):
         self.assertEqual((self.waiting(), self.stuck()), ([], [(run, ["app.txt"])]))
         self.write(work, {"app.txt": A, "own.txt": "mine\n"})
         self.assertEqual((self.waiting(), self.stuck()), ([run], []))
-        self.assertEqual(self.bring(), f"#1 is in {work} now.")
+        self.assertEqual(self.bring(), f"#1 is in {work} now.{UNTESTED}")
         self.assertEqual(((work / "app.txt").read_text(), self.to_bring_in()), (B, []))
 
     def test_work_that_does_not_fit_holds_up_no_other(self):
@@ -619,7 +690,7 @@ class Offered(Case):
         self.assertEqual(stands(), ([new], [], [], [old]))
         self.assertIn("#1 waits for you again", self.offer("1"))
         self.assertRegex(self.home.sia("status").stdout, r"\n  sia project bring front +#2, #1\n")
-        self.assertEqual(self.bring(), f"#2 is in {work} now. With that, #1 is there too, as its change is the same.")
+        self.assertEqual(self.bring(), f"#2 is in {work} now. With that, #1 is there too, as its change is the same.{UNTESTED}")
         self.assertEqual(((work / "app.txt").read_text(), self.to_bring_in()), (B, []))
         self.take_newer()
         self.write(work, {"app.txt": "one\n3\nthree\n"})
@@ -652,7 +723,7 @@ class Offered(Case):
         self.assertEqual((self.waiting(), under()), ([last], {third: [first, second]}))
         fact = "#3 builds on #1 and #2, which are not in your folder, and does not fit without them"
         self.assertEqual(self.bring(), f"#5 is in {work} now.\n{fact}. `sia project offer front 1 2` has SIA offer #1 and #2 again. `sia changes 3` shows what SIA did. "
-                         "Take over by hand what you want of it, or ask SIA for it anew. Then leave it out:\n    sia project leave-out front 3")
+                         "Take over by hand what you want of it, or ask SIA for it anew. Then leave it out:\n    sia project leave-out front 3" + UNTESTED)
         self.assertIn("sia project leave-out front 3 #3 “Order 3” builds on #1 and #2, which are not in your folder. This leaves it out, and `sia changes 3` shows it ",
                       " ".join(self.home.sia("status").stdout.split()))
         self.assertEqual(self.offer("1", "2"), "#1 and #2 wait for you again. To bring in what waits:\n    sia project bring front")
@@ -704,7 +775,7 @@ class Offered(Case):
         self.assertIn("SIA changed app.txt, which your last commit has and your folder has no more. ", told["says"])
         self.assertTrue(told["says"].endswith(" and do this again. Without #3 the others can come in."), told["says"])
         self.leave_out("3")
-        self.assertEqual(self.bring(), f"#1 and #2 are in {work} now.")
+        self.assertEqual(self.bring(), f"#1 and #2 are in {work} now.{UNTESTED}")
         git(work, "checkout", "-q", "HEAD", "--", "app.txt")
         self.offer("3")
         (work / "app.txt").write_text("not committed\n")
@@ -856,7 +927,7 @@ class InTheFolder(Case):
         self.assertEqual(self.to_bring_in(), [])
         self.onboard(str(clone), "--name", "front", "--same")
         self.assertEqual(self.waiting(), [run])
-        self.assertEqual(self.bring(), f"#1 is in {clone} now.")
+        self.assertEqual(self.bring(), f"#1 is in {clone} now.{UNTESTED}")
         self.assertEqual(self.files(clone), ["README.md", "app.txt", "by-sia.txt"])
         self.onboard(str(work), "--name", "front", "--same")
         self.assertEqual(self.to_bring_in(), [])
@@ -1016,7 +1087,7 @@ class InTheFolder(Case):
                 self.assertEqual(self.bring(expect=1), f"Nothing changed in your folder. A merge in {work}, or something like it, is not over. `git status` there says how to "
                                                        "finish it and how to end it. Do one of the two, and then this again.")
                 git(work, *ends)
-        self.assertEqual(self.bring(), f"#1 is in {work} now.")
+        self.assertEqual(self.bring(), f"#1 is in {work} now.{UNTESTED}")
 
     def test_nor_while_a_conflict_is_only_half_settled(self):
         work = self.connected()
@@ -1040,7 +1111,7 @@ class InTheFolder(Case):
         git(work, "add", "app.txt")
         self.assertIn(says, self.bring(expect=1), "it is settled, and there is no commit of it")
         git(work, "cherry-pick", "--abort")
-        self.assertEqual(self.bring(), f"#1 is in {work} now.")
+        self.assertEqual(self.bring(), f"#1 is in {work} now.{UNTESTED}")
 
     def test_a_repository_without_files_of_its_own_gets_it_in_its_branch(self):
         work = self.connected()
@@ -1185,18 +1256,19 @@ class InTheFolder(Case):
         run = self.finished({"by-sia.txt": "SIA\n"})
         self.assertEqual(json.loads(self.home.sia("status", "--json").stdout)["to_bring_in"], self.to_bring_in())
         self.assertEqual(json.loads(self.bring("front", "--json")),
-                         {"brought": True, "says": f"#1 is in {work} now.", "runs": [run], "stuck": []})
+                         {"brought": True, "says": f"#1 is in {work} now.", "runs": [run], "stuck": [], "untested": False})
         self.assertEqual(json.loads(self.bring("front", "--json"))["brought"], False)
         stuck = {"run": self.finished({"app.txt": B}), "files": ["app.txt"], "builds_on": [], "command": "sia project leave-out front 2"}
         self.write(work, {"app.txt": "one\n2\nthree\n"})
         self.assertEqual(json.loads(self.bring("front", "--json", expect=1)),
-                         {"brought": False, "says": "Nothing changed in your folder.", "runs": [], "stuck": [stuck]})
+                         {"brought": False, "says": "Nothing changed in your folder.", "runs": [], "stuck": [stuck], "untested": False})
         more = self.finished({"more.txt": "SIA\n"})
-        self.assertEqual(json.loads(self.bring("front", "--json")), {"brought": True, "says": f"#3 is in {work} now.", "runs": [more], "stuck": [stuck]})
+        self.assertEqual(json.loads(self.bring("front", "--json")),
+                         {"brought": True, "says": f"#3 is in {work} now.", "runs": [more], "stuck": [stuck], "untested": False})
         self.assertEqual(json.loads(self.leave_out("2", "--json")),
-                         {"brought": False, "says": "#2 is left out. SIA does not offer it any more.", "runs": [stuck["run"]], "stuck": []})
-        self.assertEqual(json.loads(self.leave_out("1", "--json", expect=1)), {"brought": False, "says": "#1 has come into your folder before.", "runs": [], "stuck": []})
-        self.assertEqual(json.loads(self.offer("2", "--json", expect=1)), {"brought": False, "says": "", "runs": [], "stuck": [stuck]})
+                         {"brought": False, "says": "#2 is left out. SIA does not offer it any more.", "runs": [stuck["run"]], "stuck": [], "untested": False})
+        self.assertEqual(json.loads(self.leave_out("1", "--json", expect=1)), {"brought": False, "says": "#1 has come into your folder before.", "runs": [], "stuck": [], "untested": False})
+        self.assertEqual(json.loads(self.offer("2", "--json", expect=1)), {"brought": False, "says": "", "runs": [], "stuck": [stuck], "untested": False})
         for args, says in ((("bring",), "Name the project whose finished work you want in your folder: `sia project bring <name>`."),
                            (("offer",), "Name the project, and the finished Orders of it that SIA is to offer again: `sia project offer <name> <Order>`."),
                            (("bring", "shop"), "SIA has no project named shop."), (("leave-out", "shop", "1"), "SIA has no project named shop."),

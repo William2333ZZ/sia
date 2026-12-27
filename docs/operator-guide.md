@@ -143,11 +143,14 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   is finished still waits. Nor does SIA offer what you changed or took out of your folder after it was there. `sia
   project offer my-app 12` has it offer that one again, also when a commit of yours took it out.
 - SIA ran your tests on each change with the files that it had then. When your folder went on since, or you left
-  something out, run them once more after `sia project bring`. The next Run tests all of it together.
-- With `--json`, `sia project bring` prints `{"brought": true, "says": "…", "runs": ["a-0012"], "stuck": []}`. In
-  `stuck` is what does not fit, `{"run", "files", "builds_on", "command"}`: `builds_on` are the Runs that you left out
-  and that it needs, and the command leaves it out too. It exits with 0 when work came in or none was waiting, with 1
-  when none of it could come in, and with 2 for a name it does not know, or a project on GitHub. `sia project leave-out` and `offer` print the same, and `runs` has what is left out now, or waits again.
+  something out, nobody has tested what is there now, and two changes that fit can still break each other. Then `sia
+  project bring` says so at its end and names `sia project try my-app`, which tests all of it together. SIA's page does
+  that by itself after "Bring It In".
+- With `--json`, `sia project bring` prints `{"brought": true, "says": "…", "runs": ["a-0012"], "stuck": [], "untested":
+  false}`. In `stuck` is what does not fit, `{"run", "files", "builds_on", "command"}`: `builds_on` are the Runs that you
+  left out and that it needs, and the command leaves it out too. `untested` is true when work came and your tests have not
+  passed on the files that are there now. It exits with 0 when work came in or none was waiting, with 1 when none of it
+  could come in, and with 2 for a name it does not know, or a project on GitHub. `sia project leave-out` and `offer` print the same, and `runs` has what is left out now, or waits again.
   leave-out exits with 1 when one of them has come into your folder before, and offer when one does not fit. `sia
   status --json` has the same for each project in `to_bring_in`: `runs` for what waits, `along` for what is there once
   that is, because one of `runs` made the same change, `left_out` for what SIA offers no more, and `branch` where the
