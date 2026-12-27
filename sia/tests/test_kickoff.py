@@ -23,11 +23,15 @@ PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
            "check": ["npm", "test"], "check_text": "npm test", "empty": False}
 EMPTY_PROJECT = {**PROJECT, "empty": True}
 # #852: the lines a project's Order adds, after </order> for the builder and at @@OPTIONAL@@ for the reviewer.
-PROJECT_BUILDER = ("Check command: npm test\n"
+# #1265: the goal sentence comes first in both.
+PROJECT_GOAL = "Read ../goal.md first if it exists: the owner's goal. The Order decides; the goal settles what the Order leaves open.\n"
+PROJECT_BUILDER = (PROJECT_GOAL +
+                   "Check command: npm test\n"
                    "The change must pass it. Do not weaken the scripts or settings it runs to get a pass.\n"
                    "Do not change files under .github/; such a change is handed back.\n")
 BUILDER_EMPTY = "The repository is empty and has no commits: first build the smallest skeleton that makes the check command run.\n"
-PROJECT_REVIEWER = ("Check command: npm test\n"
+PROJECT_REVIEWER = (PROJECT_GOAL +
+                    "Check command: npm test\n"
                     "A change to the scripts or settings it runs, or to .github/, is a change to the check: "
                     "review it as one and name it in the report.\n")
 REPRO = {"check": "python3 -m unittest sia.tests.test_x", "before": "FAIL: test_x\nFAILED (errors=1)", "after": "OK"}
@@ -787,6 +791,30 @@ class ReviewRootLessons(unittest.TestCase):
             self.assertEqual((impl / "docs" / "agents" / "lessons.md").read_text(encoding="utf-8"),
                              "builder's edited lessons\n")
             self.assertFalse((review / "copy" / "docs" / "agents" / "lessons.md").exists())
+
+
+class GoalSentence(unittest.TestCase):
+    """Order #1265: a project's Run gets the owner's goal at ../goal.md; SIA's own Orders do not."""
+
+    def test_a_projects_order_names_goal_md_in_the_first_builder_and_reviewer_instruction(self):
+        for p in (prompt(project=PROJECT), prompt(project=EMPTY_PROJECT),
+                  prompt(handoff(), COPY, project=PROJECT), prompt(handoff(), COPY, project=EMPTY_PROJECT)):
+            self.assertIn("../goal.md", p)
+        self.assertEqual(kickoff.GOAL, "Read ../goal.md first if it exists: the owner's goal. "
+                                       "The Order decides; the goal settles what the Order leaves open.")
+        for p in (prompt(project=PROJECT), prompt(handoff(), COPY, project=PROJECT)):
+            self.assertIn(kickoff.GOAL, p)
+
+    def test_an_order_on_sia_itself_names_no_goal_md(self):
+        for p in (prompt(), prompt(handoff(), COPY), prompt(item=BUG), prompt(handoff(REPRO), COPY, item=BUG),
+                  prompt(item={**ORDER, "labels": ["kernel-line"]})):
+            self.assertNotIn("../goal.md", p)
+            self.assertNotIn(kickoff.GOAL, p)
+
+    def test_the_goal_adds_no_acceptance_criterion_to_review(self):
+        p = prompt(handoff(), COPY, project=PROJECT)
+        self.assertIn("Fail only for (1) an acceptance criterion not met or (2) the change breaking behaviour "
+                      "that worked before; label each reason 1 or 2.", p)
 
 
 if __name__ == "__main__":
