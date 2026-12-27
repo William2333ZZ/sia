@@ -17,9 +17,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from guard import logic
 
@@ -298,7 +300,8 @@ class Targets(unittest.TestCase):
           "  103 /usr/bin/python3 /x/bin/sia --home /other serve",
           "  104 /usr/bin/python3 /h/kernel/guard stop --home /h",
           "  105 /usr/bin/sandbox-exec -p (allow file-read* (subpath \"/h/work/a-0001\")) claude",
-          "  106 vim /h2/notes"]
+          "  106 vim /h2/notes",
+          "  109 /usr/bin/python3 /backup/h/kernel/kernels/k1/bin/sia --home /backup/h serve"]
 
     def test_only_processes_of_this_home_and_never_the_guard_itself(self):
         rows = logic.parse_ps(self.PS)
@@ -348,6 +351,15 @@ class Targets(unittest.TestCase):
                     {"id": "a-0002", "status": "running", "supervisor_pid": 106, "agent_pgid": 160}]
         t = logic.stop_targets(attempts, rows, "/h", self_pid=104, pgid_of=groups)
         self.assertEqual((t["pids"], t["pgids"], t["unsure"]), ([101, 102], [150], [160]))
+
+    def test_an_agent_is_known_by_the_folder_it_works_in_too(self):
+        # On a Mac sandbox-exec becomes the agent's program, so its rules with the work folder are on no command line.
+        rows = logic.parse_ps(["  105 cursor -p", "  106 cursor -p", "  201 node helper", "  107 /usr/bin/python3 /h/kernel/guard tick --home /h", "  108 zsh"])
+        attempts = [{"id": f"a-{n}", "status": "running", "agent_pgid": g} for n, g in enumerate((105, 106, 150, 107))]
+        works_in = logic.parse_folders(["p105", "fcwd", "n/h/work/a-0001/impl", "p106", "n/h2/work/a-0001/impl", "p201", "n/h/work/a-0003/impl/sub",
+                                        "p107", "n/h", "p108", "n/h/work", "junk", "n"])
+        t = logic.stop_targets(attempts, rows, "/h", self_pid=1, pgid_of={105: 105, 106: 106, 201: 150, 107: 107, 108: 108}, works_in=works_in)
+        self.assertEqual(t, {"pids": [], "pgids": [105, 150], "unsure": []}, "not another home's, not the guard's, and no terminal that is open there")
 
     def test_dispatchers_are_the_serve_processes_of_this_home(self):
         self.assertEqual(logic.dispatcher_pids(logic.parse_ps(self.PS), "/h", self_pid=104), [101])
@@ -728,6 +740,52 @@ class Shell(unittest.TestCase):
         self.assertIsNone(bystander.poll())
         self.assertIn("6", r.stdout)
 
+    def test_a_home_that_was_typed_in_other_letters_is_this_one_where_the_disk_says_so(self):
+        # A Mac's disk takes /users/me/SIA for /Users/me/sia. On Linux that is another folder, so its processes are somebody else's.
+        other = self.home.path.with_name(self.home.path.name.upper())
+        same = other.exists()
+        sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
+        dispatcher = subprocess.Popen([*sleeper, "bin/sia", "--home", str(other), "serve"])
+        worker = subprocess.Popen([*sleeper, str(other), "a-0001", "run"])
+        agent = subprocess.Popen([*sleeper, str(other / "work")], start_new_session=True)
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in (dispatcher, worker, agent)])
+        self.home.attempt(1, supervisor_pid=worker.pid, agent_pgid=agent.pid)
+        time.sleep(0.5)
+        r = self.home.guard("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([p.poll() is not None for p in (dispatcher, worker, agent)], [same] * 3, r.stdout)
+
+    def test_a_home_with_other_signs_in_its_path_is_found_from_a_job_without_a_language(self):
+        from guard import __main__ as shell
+        home = self.home.path / "cafe\u0301 (1)"  # the letter and its accent, each a sign of its own
+        home.mkdir()
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", str(home)], cwd=home)
+        self.addCleanup(lambda: (proc.kill(), proc.wait()))
+        time.sleep(0.3)
+        here = shell.Paths(home)
+        with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "LANG" and not k.startswith("LC_")}, clear=True):
+            self.assertIn(str(here.home), dict(shell._ps(here))[proc.pid])
+            self.assertEqual(shell._folders(here).get(proc.pid), str(here.home))
+        for name in (home.name.upper(), unicodedata.normalize("NFC", home.name)):
+            other = shell.Paths(home.with_name(name))
+            if other.home.exists():  # a Mac's disk
+                for typed, on_disk in ((other, here), (here, other)):
+                    self.assertEqual(shell._as_here(typed, f"sia --home {on_disk.home} serve"), f"sia --home {typed.home} serve")
+
+    def test_hard_stop_ends_an_agent_that_outlived_its_run(self):
+        # The Run's process is gone, and nothing on the agent's command line says whose it is.
+        work = self.home.path / "work" / "a-0001" / "impl"
+        work.mkdir(parents=True)
+        sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
+        agent, other = subprocess.Popen(sleeper, cwd=work, start_new_session=True), subprocess.Popen(sleeper, start_new_session=True)
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in (agent, other)])
+        self.home.attempt(1, supervisor_pid=None, agent_pgid=agent.pid)
+        self.home.attempt(2, supervisor_pid=None, agent_pgid=other.pid)  # that number is somebody else's by now
+        time.sleep(0.5)
+        r = self.home.guard("stop")
+        self.assertEqual((r.returncode, agent.poll() is None, other.poll() is None), (0, False, True), r.stdout + r.stderr)
+        self.assertIn(f"agent process groups [{agent.pid}]", r.stdout)
+
     def test_a_keeper_record_that_is_broken_or_names_someone_else_ends_nobody(self):
         sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
         bystander = subprocess.Popen(sleeper, start_new_session=True)
@@ -769,6 +827,12 @@ class Shell(unittest.TestCase):
         self.assertIn("Not fully stopped", "".join(self.said))
         self.assertIn("supervisor.lock", "".join(self.said))
         self.assertTrue((self.home.kernel / "guard" / "stopped").exists())
+
+    def test_hard_stop_says_so_when_it_cannot_see_where_programs_work(self):
+        shell = self.load_shell()
+        for shell.LSOF in ("/nonexistent/lsof", "/usr/bin/true"):  # none is there, or it prints nothing
+            self.assertEqual(shell.cmd_stop(shell.Paths(self.home.path)), 1)
+            self.assertIn("may still be at work", self.said.pop())
 
     def test_a_state_file_of_the_wrong_shape_alerts_instead_of_crashing_every_minute(self):
         self.seed()

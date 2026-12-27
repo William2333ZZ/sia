@@ -36,11 +36,13 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -82,7 +84,7 @@ class Paths:
         self.own_lock = self.dir / "guard.lock"
         self.dispatcher_log = self.dir / "dispatcher.log"
         self.crash = self.dir / "last-crash"  # the last "the guard itself failed" message: one alert per error
-        self.last_stop = self.dir / "last-stop.json"  # when the last stop was: left by resume when it lifts the mark; the keeper reads it
+        self.last_stop = self.dir / "last-stop.json"  # the last hard stop, and when resume lifted its mark: the Kernel reads from it which Runs that stop ended
         self.restarted = None  # the dispatcher restarted in this check
         self.stopped = self.dir / "stopped"  # the mark a hard stop leaves: while it is there, the guard rolls nothing back and restarts nothing
 
@@ -128,9 +130,41 @@ def _lock_held(path: Path) -> bool:
 PS_ALL = ("/bin/ps", "-eo") if sys.platform == "linux" else ("/bin/ps", "-axo")
 
 
-def _ps() -> list[tuple[int, str]]:
-    r = subprocess.run([*PS_ALL, "pid=,command="], capture_output=True, text=True)
-    return logic.parse_ps(r.stdout.splitlines())
+def _as_here(p: Paths, text: str) -> str:
+    """A command line or a folder, with this home written as p.home, the text that logic.py looks for. It holds the home as
+    somebody typed it or as the disk has it. A Mac's disk takes /users/me/SIA for /Users/me/sia, and a letter with its accent
+    for the two signs that some programs write. On Linux those are other folders."""
+    if sys.platform == "linux":
+        return text
+
+    def here(m: re.Match) -> str:
+        try:
+            return str(p.home) if os.path.samefile(m[0], p.home) else m[0]
+        except OSError:
+            return m[0]
+    home, text = (unicodedata.normalize("NFC", x) for x in (str(p.home), text))
+    return re.sub(re.escape(home), here, text, flags=re.IGNORECASE)
+
+
+def _told(argv: list[str], timeout: float | None = None) -> list[str]:
+    """The lines that ps or lsof prints. Where no language is set, as for a scheduled job, they spell a letter such as an e with
+    an accent, or a Chinese one, as a code. So one is set for them."""
+    env = {**os.environ, "LC_ALL": "C.UTF-8" if sys.platform == "linux" else "en_US.UTF-8"}
+    return subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", env=env, timeout=timeout).stdout.splitlines()
+
+
+def _ps(p: Paths) -> list[tuple[int, str]]:
+    """Every process: [(process id, command line)]."""
+    return [(pid, _as_here(p, command)) for pid, command in logic.parse_ps(_told([*PS_ALL, "pid=,command="]))]
+
+
+def _folders(p: Paths) -> dict[int, str] | None:
+    """{process id: the folder it works in}, for each process of this user, so this one too. None if it cannot be found out."""
+    try:
+        lines = _told([LSOF, "-a", "-d", "cwd", "-Fn", "-u", str(os.getuid())], 5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {pid: _as_here(p, folder) for pid, folder in logic.parse_folders(lines).items()} or None
 
 
 def _pgids() -> dict[int, int]:
@@ -184,7 +218,7 @@ def observe(p: Paths, now: float) -> dict:
     cur = _json(p.current, {})
     current = cur.get("current") if isinstance(cur, dict) else None
     stored = sorted(d.name for d in p.store.iterdir() if (d / "bin" / "sia").is_file()) if p.store.is_dir() else []
-    alive = _lock_held(p.run_lock) or bool(logic.dispatcher_pids(_ps(), str(p.home), os.getpid()))
+    alive = _lock_held(p.run_lock) or bool(logic.dispatcher_pids(_ps(p), str(p.home), os.getpid()))
     try:
         beat = now - p.heartbeat.stat().st_mtime
     except OSError:
@@ -270,7 +304,7 @@ def apply_restart(p: Paths, kernel: str) -> bool:
     """End the dispatcher still running (it may run the broken Kernel) and restart dispatch from the Kernel kernel. Runs
     in progress are untouched: the new dispatcher takes them over. Right after the start, look at the "stopped" mark
     once more: if someone stopped everything in that short gap, end the one just started and return False."""
-    end_processes(logic.dispatcher_pids(_ps(), str(p.home), os.getpid()), [])
+    end_processes(logic.dispatcher_pids(_ps(p), str(p.home), os.getpid()), [])
     p.dir.mkdir(parents=True, exist_ok=True)
     with open(p.dispatcher_log, "a") as log:
         proc = subprocess.Popen([sys.executable, str(p.store / kernel / "bin" / "sia"), "--home", str(p.home), "serve"],
@@ -400,7 +434,8 @@ def cmd_stop(p: Paths) -> int:
         pass
     by_lock: list[int] = []
     try:
-        t = logic.stop_targets(_attempts(p) + _keeper_round(p), _ps(), str(p.home), os.getpid(), _pgids())
+        works_in = _folders(p)
+        t = logic.stop_targets(_attempts(p) + _keeper_round(p), _ps(p), str(p.home), os.getpid(), _pgids(), works_in)
         end_processes(t["pids"], t["pgids"])
         deadline = time.monotonic() + TERM_WAIT_SECONDS
         while time.monotonic() < deadline and any(_alive(x) for x in (*t["pids"], *t["pgids"])):
@@ -409,7 +444,7 @@ def cmd_stop(p: Paths) -> int:
         # environment variable for the home has no home on its command line. So also look at the lock: if someone
         # still holds it, a dispatcher or supervisor is alive. End it if it can be found; if not, say plainly the stop is incomplete.
         if _lock_held(p.run_lock):
-            by_lock = _lock_holders(p.run_lock, _ps())
+            by_lock = _lock_holders(p.run_lock, _ps(p))
             end_processes(by_lock, [])
             deadline = time.monotonic() + TERM_WAIT_SECONDS
             while time.monotonic() < deadline and _lock_held(p.run_lock):
@@ -424,7 +459,7 @@ def cmd_stop(p: Paths) -> int:
     n = len(pids) + len(t["pgids"])
     text = (f"Hard stop: ended {n} processes or process groups of this home (processes {pids}, agent process groups {t['pgids']}). "
             "Every Run's workspace is kept; the next sia command records them as \"stopped\", and they can be resumed." if n
-            else "Hard stop: no process of this home was running.")
+            else "Hard stop: it found no process of this home.")
     if by_lock:
         text += f" Of them, {by_lock} were found by the lock they held (their command line has no home)."
     if still:
@@ -434,8 +469,11 @@ def cmd_stop(p: Paths) -> int:
                  "from now on start `sia serve` with `--home <the home's absolute real path>`.\n")
     if t["unsure"]:
         text += (f"\n**Left alone**: process groups {t['unsure']}. The state file records them as agent process groups, "
-                 "but their leaders are gone and no process in them has this home on its command line, so they may "
-                 "belong to someone else now. A person checks with `ps -axo pid,pgid,command`.\n")
+                 "but their leaders are gone and no process in them has this home on its command line or works in it, so they "
+                 "may belong to someone else now. A person checks with `ps -axo pid,pgid,command`.\n")
+    if works_in is None:
+        text += (f"\n**Perhaps not all**: {LSOF} did not say in which folder each program works, so an agent whose Run's process had "
+                 "died before may still be at work. A person looks for it with `ps -axo pid,pgid,command`.\n")
     text += (" Left the \"stopped\" mark: from now on the guard rolls nothing back and restarts nothing until someone runs resume." if marked
              else " Note: the \"stopped\" mark was not written, so the guard's next check may restart dispatch. Check " + str(p.stopped) + ".")
     if not locked:
@@ -444,7 +482,7 @@ def cmd_stop(p: Paths) -> int:
         _say(p, text)
     except OSError:
         print(text, flush=True)
-    return 1 if still or t["unsure"] else 0
+    return 1 if still or t["unsure"] or works_in is None else 0
 
 
 def _lock_holders(lock: Path, rows: list[tuple[int, str]]) -> list[int]:
@@ -465,9 +503,10 @@ def cmd_resume(p: Paths) -> int:
     with open(p.own_lock, "a") as own:
         fcntl.flock(own, fcntl.LOCK_EX)
         was = p.stopped.exists()
-        if was:  # leave "when the last stop was": Runs started before it were stopped by a person, and the keeper does not resume them for one
-            mark = _json(p.stopped, None)
-            _write(p.last_stop, {"at": mark.get("at") if isinstance(mark, dict) else None, "resumed_at": _now_text()})
+        mark = _json(p.stopped, None)
+        mark = mark if isinstance(mark, dict) else {}
+        if was and mark.get("by") != "sia stop":  # that one ends its Runs itself, and hides no hard stop that came before it
+            _write(p.last_stop, {"at": mark.get("at"), "resumed_at": _now_text()})
         p.stopped.unlink(missing_ok=True)
     _say(p, "Lifted the \"stopped\" mark; the guard is back." if was else "There was no \"stopped\" mark.")
     return 0

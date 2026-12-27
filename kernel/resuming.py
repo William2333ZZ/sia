@@ -180,8 +180,8 @@ def decide(a: dict, now: Now) -> Verdict:
     if not s.enabled:
         return Verdict("person", kind, f"{plain}; self-resume is off (self_resume.enabled is false in the Kernel config), waiting for your `sia resume`")
     if now.halted:
-        return Verdict("later", kind, f"{plain}; the guard is in its \"stopped\" state (someone used the emergency stop). "
-                                      "It does not carry on by itself until that is lifted")
+        return Verdict("later", kind, f"{plain}; someone stopped all of SIA (`sia stop` or `guard stop`). It does not carry on by itself until "
+                                      "that is lifted")
     # A Run its model service stopped goes on past the failure gate: such stops close it, and only a success opens it.
     closed = now.closed - now.failing if kind in ("model", "model_gone") else now.closed
     held = sorted(p for p in (a.get("programs") or {}).values() if p in closed)
@@ -241,12 +241,13 @@ def guard_halted(k) -> bool:
 
 
 def ended_by_guard(k, a: dict) -> bool:
-    """Did the guard's hard stop end this Run? Asked when the Kernel records the Run as stopped (k.runs.end_segment),
-    so the answer is a fact of that moment, not a comparison of when the Run started: yes while the mark is there.
+    """Did the guard's hard stop end this Run? Asked when the Kernel records the Run as stopped
+    (k.runs.end_segment), so the answer is a fact of that moment, not a comparison of when the Run started: yes while its mark is
+    there. The same mark of a `sia stop` does not count: that ends the Runs itself.
     Also yes when the guard had to kill the Run's processes outright and nobody recorded the stop before
     `guard resume`: then the Run's record was last written before that resume, because nothing writes a Run's record
     while the guard holds everything stopped. An unreadable resume time counts as "just now" (a person decides)."""
-    if guard_halted(k):
+    if guard_halted(k) and not k.stopped_by_sia():
         return True
     try:
         text = (k.kernel_dir / "guard" / "last-stop.json").read_text(encoding="utf-8")
@@ -257,8 +258,8 @@ def ended_by_guard(k, a: dict) -> bool:
         data = json.loads(text)
     except ValueError:
         data = None
-    resumed = when(data.get("resumed_at") if isinstance(data, dict) else None)
-    return written <= resumed + 1  # guard times have one-second resolution
+    last = data if isinstance(data, dict) else {}
+    return written <= when(last.get("resumed_at")) + 1  # guard times have one-second resolution
 
 
 class History(Follower):
