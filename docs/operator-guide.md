@@ -215,6 +215,11 @@ On the page you see all work, answer what waits for you, and write new Orders. Y
 tests, give it a goal, bring what SIA finished into your folder, and stop SIA and start it again. The yes to a new Order,
 limits, logins and who may read a repository stay in the terminal.
 
+SIA can call you, so that you need not look. Choose Tell Me When Something Waits in SIA's menu on the page, and let your browser
+show notices when it asks. While the page is open in a tab that you do not see, a notice then tells you what SIA needs, about
+a minute after it came up. What was done on GitHub alone can take ten minutes. A click on the notice opens the issue, and one notice
+stands for all that came since you were there. The same line in the menu turns it off.
+
 The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
 Each start makes a new link, and the old one opens nothing. The address stays the same, one that no agent can listen on. So
 a tab that you left open works again once you open the new link. `--port` takes another port, and is less safe:
@@ -488,7 +493,8 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   python3 ~/sia-home/kernel/guard launchd --home ~/sia-home
   ```
 
-  The guard in your home is a copy, so type the first command again after each update of SIA.
+  The guard in your home is a copy, and no update renews it. When it is not the one that came with your SIA, `sia switch-kernel` and
+  `sia status` say so and print the command that renews it.
   In a clone that is not installed, the first path is the clone's own `guard` folder. The second command only prints a
   launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load it with `launchctl`. On Linux, `systemd` in
   place of `launchd` prints a user service and timer.

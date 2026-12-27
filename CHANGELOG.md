@@ -36,8 +36,8 @@ On `master` since 0.2.0:
   restart cut off goes on by itself also when its number belongs to another program. SIA writes down when each of its programs
   began, and asks the system for it before it sends one a signal. This holds for Runs that begin on this version.
 - The guard finds the programs of a home whose path has Chinese letters or accents also from its scheduled job.
-- The guard in your home is a copy, and no update of SIA renews it. For these repairs, install it again
-  (docs/operator-guide.md, "Keep it running").
+- The guard in your home is a copy, and no update of SIA renews it. For these repairs, renew it once. `sia switch-kernel` and
+  `sia status` say now when it is not the one that came with your SIA, and print the command. Before, nothing did.
 - A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
   who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.
 - What a Run does gives way to your own programs. When you and SIA both want the computer, you come first, and with nothing else to
@@ -107,6 +107,9 @@ On `master` since 0.2.0:
   each start. It needs no more than SIA itself does.
 - When you are logged in to the computer that SIA runs on from another one, `sia open` prints the one line that brings the page
   to the browser there, through your own ssh. The page is still open to nobody else.
+- SIA's page can tell you when something waits for you, while it is open in a tab that you do not see. Choose "Tell Me When
+  Something Waits" in its menu: from then on your browser shows a notice for what is new, and a click on it opens the issue. The
+  number in the title of such a tab is right now too. Before, it stood still.
 - `sia open --app` puts SIA among your apps, on macOS and on a Linux desktop, and `sia start` offers it at its end. A click
   opens the page without a terminal, and the page ends by itself after a day in which no tab asked it for anything. When it
   cannot open, a dialog says why.

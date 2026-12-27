@@ -12,8 +12,10 @@ import fcntl
 import json
 import os
 import pty
+import re
 import struct
 import subprocess
+import sys
 import termios
 import time
 import unittest
@@ -26,7 +28,7 @@ from kernel import desks, doctor, gates, github_channel, keeper, login_check, or
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests.test_gates import FAILS
-from tests.test_orchestration import LIMITS, SIA
+from tests.test_orchestration import LIMITS, REPO, SIA
 from tests.test_parallel import Case as ParallelCase
 from tests.test_parallel import impl_writes
 
@@ -508,6 +510,37 @@ class HeldUp(MadeUp):
             job.parent.mkdir(parents=True)
             job.write_text("")
             self.assertRegex(self.held_up(), r"^sia service start +SIA is not running\. This starts it$")
+
+    def test_a_guard_from_another_version_is_said_with_the_command_that_renews_it(self):
+        self.running()
+        renews = f"python3 {REPO / 'guard'} install --home {self.k.home}"
+        subprocess.run([sys.executable, *renews.split()[1:]], check=True, capture_output=True)
+        self.assertEqual(self.held_up(), "")
+        for name, was in ((f.name, f.read_bytes()) for f in sorted((self.home.kernel / "guard").glob("*.py"))):
+            (self.home.kernel / "guard" / name).write_bytes(was + b"\n")
+            self.assertIn("the guard", self.held_up())
+            self.assertIn(renews, re.sub(r"\s+", " ", self.held_up()), name)
+            (self.home.kernel / "guard" / name).write_bytes(was)
+            self.assertEqual(self.held_up(), "")
+        (self.home.kernel / "guard" / "logic.py").unlink()
+        self.assertIn(renews, re.sub(r"\s+", " ", self.held_up()))
+        subprocess.run([sys.executable, *renews.split()[1:]], check=True, capture_output=True)
+        self.assertEqual(self.held_up(), "")
+
+    def test_a_stopped_guard_is_said_unless_the_command_that_starts_sia_starts_it_too(self):
+        mark = self.home.kernel / "guard" / "stopped"
+        mark.parent.mkdir()
+        with mock.patch.object(Path, "home", return_value=self.home.path / "person"):
+            job = service.unit(self.k.home).file
+            job.parent.mkdir(parents=True)
+            for by, installed, said in (("sia stop", True, False), ("sia stop", False, True), ("guard stop", True, True)):
+                with self.subTest(by=by, installed=installed):
+                    mark.write_text(json.dumps({"by": by}))
+                    job.write_text("") if installed else job.unlink(missing_ok=True)
+                    self.assertEqual("the guard" in self.held_up(), said, self.held_up())
+            mark.write_text(json.dumps({"by": "sia stop"}))
+            self.running()
+            self.assertRegex(self.held_up(), r"^the guard +It is stopped\. To have it watch SIA again: ", "started by hand, SIA works without its guard")
 
     def test_an_order_that_the_person_holds(self):
         self.approve(5, 6)
