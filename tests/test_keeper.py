@@ -1020,7 +1020,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(self.verdicts(), [(1, "person", "done")])
         self.assertIn("Too long", self.why_of(1))
         self.assertEqual(self.home.approved(), set())
-        self.assertIn("did not decide this one. It is longer than the 20000 characters that the keeper can see.\n", self.sia_ok("inbox"))
+        self.assertIn("did not decide this one. It is longer than the 20000 characters that SIA can see.\n", self.sia_ok("inbox"))
 
     def test_a_draft_that_is_too_long_only_because_it_stands_there_twice_is_judged(self):
         """The request has the Order twice, the second time for SIA's programs (order_drafts.body)."""
