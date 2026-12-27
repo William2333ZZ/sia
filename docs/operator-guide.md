@@ -335,7 +335,9 @@ quote marks (“ ”); only `triage` and `why` hold nothing else and have none.
   - `marked` is true: each line in `text` that AI wrote starts with "│ ". Without it, as from an older Kernel, "│ " in
     a text means nothing, because AI can write it too.
 - `decided`: what SIA decided by itself, the latest 10.
-- `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above.
+- `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above. `order` names the Order that
+  waits for your yes or no, such as `#12`, and `why` says why it was left to you, in the keeper's own words when `by` is `keeper`.
+  About anything else `order` is null and `why` is empty.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
 - `advice`: what SIA would answer, one for each thing that waits and has it. `item` is the number in `items`, or `order`
   names an Order without a yes that is no item, such as `#12`; the other one is null. `answer` is `yes` or `no`, `why`

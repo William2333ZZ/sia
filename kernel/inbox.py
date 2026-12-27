@@ -270,7 +270,9 @@ def _decided(r: dict) -> dict:
 
 def _handed_up(x: dict, here: Home) -> dict:
     title, *below = matter(x, here)
-    return {"number": _counted(x["number"]), "at": _words(x.get("at") or ""), "by": keeper.KIND if x.get("by") == keeper.KIND else "kernel",
+    by_keeper, order, left = x.get("by") == keeper.KIND, keeper.order_of(x), _left(x)
+    return {"number": _counted(x["number"]), "at": _words(x.get("at") or ""), "by": keeper.KIND if by_keeper else "kernel",
+            "order": f"#{order}" if order else None, "why": "" if not left else _words(left[2]) if by_keeper else _reason(left[2]),
             "command": _settles(x), "title": title, "below": below}
 
 
@@ -318,7 +320,7 @@ def _lost_decision(r) -> dict:
 
 def _lost_matter(x) -> dict:
     name, whole = _lost("Matter", x)
-    return {"number": _number_of(x), "at": "", "by": "kernel", "command": _settles(x), "title": Line(name), "below": whole}
+    return {"number": _number_of(x), "at": "", "by": "kernel", "order": None, "why": "", "command": _settles(x), "title": Line(name), "below": whole}
 
 
 def _lost_approval(e) -> dict:
@@ -386,11 +388,17 @@ def _past_screen_printed(past: list[dict], total: int) -> list[list[Line]]:
     return [lines]
 
 
+def _left(x: dict) -> tuple[str, str, str] | None:
+    """Of a matter about an Order: its number, its title, and why it was left to a person."""
+    m = _HANDED_ORDER.fullmatch(_one_line(x["text"])) if x["key"].startswith("order:") else None
+    return m.groups() if m else None
+
+
 def matter(x: dict, here: Home = Home()) -> list[Line]:
     """One matter that the keeper, or the Kernel, handed up for a person to look at (keeper.escalate). Its title comes first."""
     words, by_keeper = _one_line(x["text"]), x.get("by") == keeper.KIND
-    if x["key"].startswith("order:") and (m := _HANDED_ORDER.fullmatch(words)):
-        n, name, why = m.groups()
+    if left := _left(x):
+        n, name, why = left
         changes_kernel = not by_keeper and bool(_CHANGES_KERNEL.search(why))
         return [Line(f"Approve this Order? {_named(f'#{n}', name)}"),
                 *([Line(f"Why you are asked: {JUDGE} leaves this one to you. Its reason:"), *theirs(why)] if by_keeper else
