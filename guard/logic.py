@@ -213,8 +213,8 @@ def parse_ps(lines: list[str]) -> list[tuple[int, str]]:
 
 
 def _of_home(command: str, home: str) -> bool:
-    """Whether the command line holds this home (itself, or a path under it). /h does not count for /h2."""
-    return re.search(re.escape(home) + r"(?![\w.-])", command) is not None
+    """Whether the command line holds this home (itself, or a path under it). /h does not count for /h2, nor for /backup/h."""
+    return re.search(r"(?<![\w./-])" + re.escape(home) + r"(?![\w.-])", command) is not None
 
 
 GUARD_COMMANDS = ("tick", "stop", "resume", "status", "install", "launchd", "systemd")

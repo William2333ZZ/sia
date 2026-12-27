@@ -28,8 +28,12 @@ On `master` since 0.2.0:
   Before, it stayed down with "Bootstrap failed: 5: Input/output error". The guard's stop and its rollback find the programs of
   such a home too.
 - On a Mac the guard's stop ends an agent also when the SIA process that watched it had died. Before, it said that no process of
-  this home was running, and the agent worked on until the next `sia` command.
-- The guard in your home is a copy, and no update of SIA renews it. For these two repairs, install it again
+  this home was running, and the agent worked on until the next `sia` command. Where it cannot see which folder a program works
+  in, it says that something may still be at work.
+- In a home with the guard, `sia status` says of a Run that `sia stop` ended that you stopped it. Before, it named the guard's
+  emergency stop. A Run that had crashed before goes on by itself once SIA is started again.
+- The guard finds the programs of a home whose path has Chinese letters or accents also from its scheduled job.
+- The guard in your home is a copy, and no update of SIA renews it. For these repairs, install it again
   (docs/operator-guide.md, "Keep it running").
 - A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
   who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.

@@ -221,7 +221,7 @@ class Install(Case):
         self.assertTrue(said.startswith("SIA works, started by hand, and the service does not take over: "), said)
 
     def test_start_lifts_what_sia_stop_left_before_the_job_starts(self):
-        """With the real guard, whose own command lifts its mark and notes when the stop was."""
+        """With the real guard, whose own command lifts its mark."""
         guard = self.home / "kernel" / "guard"
         shutil.copytree(REPO / "guard", guard)
         subprocess.run([*SIA, "--home", str(self.home), "stop"], capture_output=True, timeout=60)
@@ -238,7 +238,7 @@ class Install(Case):
         begins = lambda: (left.extend(f for f in stops if f.exists()), self.works())  # noqa: E731
         code, said = self.service("start", Manager(print=ABSENT), begins=begins)
         self.assertEqual((code, said.splitlines()[0], left), (0, "SIA works in the background now.", []))
-        self.assertIn("resumed_at", json.loads((guard / "last-stop.json").read_text()))
+        self.assertFalse((guard / "last-stop.json").exists(), "that note is about an emergency stop")
 
     def test_a_guard_that_does_not_go_on_keeps_sia_stopped(self):
         mine, guards, m = self.mark("service"), self.mark("guard", by="sia stop"), Manager(print=ABSENT)

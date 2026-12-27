@@ -17,9 +17,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from guard import logic
 
@@ -298,7 +300,8 @@ class Targets(unittest.TestCase):
           "  103 /usr/bin/python3 /x/bin/sia --home /other serve",
           "  104 /usr/bin/python3 /h/kernel/guard stop --home /h",
           "  105 /usr/bin/sandbox-exec -p (allow file-read* (subpath \"/h/work/a-0001\")) claude",
-          "  106 vim /h2/notes"]
+          "  106 vim /h2/notes",
+          "  109 /usr/bin/python3 /backup/h/kernel/kernels/k1/bin/sia --home /backup/h serve"]
 
     def test_only_processes_of_this_home_and_never_the_guard_itself(self):
         rows = logic.parse_ps(self.PS)
@@ -752,6 +755,23 @@ class Shell(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual([p.poll() is not None for p in (dispatcher, worker, agent)], [same] * 3, r.stdout)
 
+    def test_a_home_with_other_signs_in_its_path_is_found_from_a_job_without_a_language(self):
+        from guard import __main__ as shell
+        home = self.home.path / "cafe\u0301 (1)"  # the letter and its accent, each a sign of its own
+        home.mkdir()
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", str(home)], cwd=home)
+        self.addCleanup(lambda: (proc.kill(), proc.wait()))
+        time.sleep(0.3)
+        here = shell.Paths(home)
+        with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "LANG" and not k.startswith("LC_")}, clear=True):
+            self.assertIn(str(here.home), dict(shell._ps(here))[proc.pid])
+            self.assertEqual(shell._folders(here).get(proc.pid), str(here.home))
+        for name in (home.name.upper(), unicodedata.normalize("NFC", home.name)):
+            other = shell.Paths(home.with_name(name))
+            if other.home.exists():  # a Mac's disk
+                for typed, on_disk in ((other, here), (here, other)):
+                    self.assertEqual(shell._as_here(typed, f"sia --home {on_disk.home} serve"), f"sia --home {typed.home} serve")
+
     def test_hard_stop_ends_an_agent_that_outlived_its_run(self):
         # The Run's process is gone, and nothing on the agent's command line says whose it is.
         work = self.home.path / "work" / "a-0001" / "impl"
@@ -807,6 +827,12 @@ class Shell(unittest.TestCase):
         self.assertIn("Not fully stopped", "".join(self.said))
         self.assertIn("supervisor.lock", "".join(self.said))
         self.assertTrue((self.home.kernel / "guard" / "stopped").exists())
+
+    def test_hard_stop_says_so_when_it_cannot_see_where_programs_work(self):
+        shell = self.load_shell()
+        for shell.LSOF in ("/nonexistent/lsof", "/usr/bin/true"):  # none is there, or it prints nothing
+            self.assertEqual(shell.cmd_stop(shell.Paths(self.home.path)), 1)
+            self.assertIn("may still be at work", self.said.pop())
 
     def test_a_state_file_of_the_wrong_shape_alerts_instead_of_crashing_every_minute(self):
         self.seed()

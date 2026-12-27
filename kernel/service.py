@@ -385,7 +385,7 @@ def _start(k, u: Unit, kind: str, anew: bool, run, asked: int | None) -> tuple[i
         return EXIT_FAILED, "SIA did not start: it is still stopping. What it does at this moment has to end first, so try again in a moment."
     state, detail = now
     by_hand, works, before = state != "running" and k.run_lock_held(), _works(k), follow(k, _Starts).count
-    if kernels.stopped_by_sia(k.home):  # by the guard's own command: it also notes when the stop was, for the keeper
+    if kernels.stopped_by_sia(k.home):  # by the guard's own command, the only one that lifts its mark
         guard = k.kernel_dir / "guard"
         if failed := _apply(run, [[sys.executable, str(guard), "resume", "--home", str(k.home)]]):
             return EXIT_FAILED, "SIA did not start, because the guard's \"stopped\" mark is still there: " + failed

@@ -289,6 +289,12 @@ class GuardStop(Case):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.run_()["status"], "succeeded")
 
+    def test_a_sia_stop_does_not_hide_an_emergency_stop_that_came_before_it(self):
+        self.interrupted("crash")  # its process is gone, and nobody has recorded why
+        self.guard_resume(self.halt())
+        self.home.sia("stop")
+        self.assertEqual((self.run_()["status"], self.run_().get("stop_kind")), ("stopped", "guard"))
+
     def test_a_run_that_had_crashed_before_a_sia_stop_carries_on_by_itself_with_a_guard_too(self):
         self.interrupted("crash")
         self.guard()
@@ -652,9 +658,11 @@ class EndedByGuard(unittest.TestCase):
             text = datetime.fromtimestamp(resumed).astimezone().isoformat(timespec="seconds")
             last.write_text(json.dumps({"at": "2001-01-01T00:00:00+00:00", "resumed_at": text}))
             self.assertEqual(resuming.ended_by_guard(k, a), want, text)
-        for junk in ("{broken", "[1]", json.dumps({"resumed_at": 7})):
+        for junk in ("{broken", "[1]", json.dumps({"resumed_at": 7}), json.dumps({"by": "guard stop"})):
             last.write_text(junk)  # unreadable: counts as just now, a person decides
             self.assertTrue(resuming.ended_by_guard(k, a), junk)
+        (d / "guard" / "stopped").write_text(json.dumps({"by": "sia stop"}))
+        self.assertTrue(resuming.ended_by_guard(k, a), "a later `sia stop` does not hide it")
 
 
 if __name__ == "__main__":
