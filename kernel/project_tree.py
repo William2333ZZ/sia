@@ -779,22 +779,28 @@ def _merge_trees_old_git(repo: Path, base: str, ours: str, theirs: str) -> tuple
                 head, path = row.split("\t", 1)
                 mode, sha, n = head.split()
                 stages.setdefault(path, {})[int(n)] = (mode, sha)
-        taken = {x for x in git(repo, "ls-files", "-z", index=index).split("\0") if x}
+        settled = {x for x in git(repo, "ls-files", "-z", index=index).split("\0") if x} - stages.keys()
+        kept: dict[str, tuple[str, str]] = {}
         for path, at in stages.items():
-            mine, yours = at.get(2), at.get(3)
+            was, mine, yours = at.get(1), at.get(2), at.get(3)
             keep = mine or yours
-            if mine and yours and mine[0].startswith("100") and yours[0].startswith("100"):
-                clean, sha = _merge_blobs(repo, Path(tmp), at.get(1), mine, yours)
-                was = at[1][0] if 1 in at else mine[0]
-                keep = (yours[0] if mine[0] == was else mine[0], sha)
+            if was in (mine, yours):  # read-tree leaves these as well, where a file takes the place of a folder or the other way round
+                keep = yours if mine == was else mine
+            elif mine and yours and mine[0].startswith("100") and yours[0].startswith("100"):
+                clean, sha = _merge_blobs(repo, Path(tmp), was, mine, yours)
+                keep = (yours[0] if was is None or mine[0] == was[0] else mine[0], sha)
                 if not clean:
                     conflicts.append(path)
             else:
                 conflicts.append(path)
-            parts = path.split("/")
-            blocked = any(x.startswith(path + "/") for x in taken) or \
-                any("/".join(parts[:i]) in taken - set(stages) for i in range(1, len(parts)))
-            rows = f"0 {'0' * 40}\t{path}\0" + (f"{keep[0]} {keep[1]} 0\t{path}\0" if keep and not blocked else "")
+            if keep:
+                kept[path] = keep
+        for path in stages:
+            parts, keep = path.split("/"), kept.get(path)
+            if keep and (any(x.startswith(path + "/") for x in settled | kept.keys()) or any("/".join(parts[:i]) in settled for i in range(1, len(parts)))):
+                conflicts += [path] * (path not in conflicts)
+                keep = None
+            rows = f"0 {'0' * 40}\t{path}\0" + (f"{keep[0]} {keep[1]} 0\t{path}\0" if keep else "")
             git(repo, "update-index", "-z", "--index-info", stdin=rows, index=index)
         return git(repo, "write-tree", index=index).strip(), sorted(conflicts)
 
