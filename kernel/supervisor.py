@@ -44,7 +44,7 @@ from typing import Callable
 from kernel import (advice, agents, config, decision, inbox, login_check, desks, gates, landing, launcher, limits,
                     publish, seats, supply, workflow_host, order_ops, order_queue, plan_usage)
 from kernel import (calls, candidate_checks, keeper, kernel_gate, kernels, line_packages, model_login, onboard, order_moves, own_folder,
-                    picking, project_flow, projects, questions, resuming, runs, sandbox_run, survivors, triage)
+                    picking, processes, project_flow, projects, questions, resuming, runs, sandbox_run, survivors, triage)
 from kernel import parallel as pool
 from kernel.records import now as records_now
 from kernel.records import Record, attempt_text, brief, exactly_now, summary_text
@@ -67,7 +67,7 @@ class Kernel:
         self.stop_switch = self.kernel_dir / "state" / "stop"
         self.runs_dir = self.kernel_dir / "runs"
         self.record = Record(self.kernel_dir)
-        self.runs = runs.RunStore(self, landing.interrupted, calls.clean_ended, seats.perhaps_seated)
+        self.runs = runs.RunStore(self, landing.interrupted, calls.clean_ended, seats.promised)
         self.signalled = False
         self.driving: tuple[desks.Desk, int] | None = None  # the Order of the Run this process drives
         # `sia serve` has each Run driven by its own supervisor process (kernel/parallel.py, ADR-0016). Such a process
@@ -80,9 +80,9 @@ class Kernel:
             self.stop_switch.unlink(missing_ok=True)
 
     def kill_run(self, a: dict) -> None:
-        sandbox_run.kill_group(a.get("agent_pgid"), signal.SIGKILL)
-        if a.get("workspace"):
-            self.clear(a, Path(a["workspace"]))
+        processes.end(a, "agent_pgid", group=True)
+        for place in sorted({a.get("workspace"), (a.get("check") or {}).get("workspace")} - {None, ""}):
+            self.clear(a, Path(place))  # finds the rest of the group too, when the one that led it is over
 
     def clear(self, a: dict, attempt_dir: Path) -> None:
         """End the processes this workspace's instance left (that started their own session, out of reach of the
@@ -535,12 +535,9 @@ class Kernel:
             if not going(a):
                 continue
             self.kill_run(a)
-            if runs.pid_alive(a.get("supervisor_pid")) and a.get("supervisor_pid") != a.get("starter_pid"):
+            if a.get("supervisor_pid") != a.get("starter_pid"):
                 # starter_pid: the dispatcher has just made this Run and the supervisor has not taken over; it holds the run lock and must not be killed.
-                try:
-                    os.kill(a["supervisor_pid"], signal.SIGKILL)  # the supervisor is not a process group leader: end it by process
-                except ProcessLookupError:
-                    pass
+                processes.end(a, "supervisor_pid")  # by itself: it leads no process group
             # A person's stop reason: written in Chinese while a Kernel older than ADR-0038 can be rolled back to (resuming.PERSON_STOP).
             self.runs.end_segment(a, runs.Paused.stopped("决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"))
         return False

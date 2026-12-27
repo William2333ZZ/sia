@@ -226,6 +226,16 @@ CHECKLIST = {
                  "Do stop, kill and search again still go on until none is left, with any left reported as it is?"),
         "tests": ("tests.test_survivors",),
     },
+    "kernel/processes.py": {
+        "prevents": "SIA ends no program that has the number of one of its own by now. No Run at work counts as cut off, and none that was cut "
+                    "off counts as at work.",
+        "asks": ("Is a signal still sent only when the system says that the process with this number began when the record says so?",
+                 "While the system does not say, does a process still count as there, and is it still left alone?",
+                 "Does one still count as there when whoever asks may not signal it, as in the sandbox of another program?",
+                 "Does the start still read the same in every language and time zone, and after the clock was put right?",
+                 "Is a record that an older Kernel wrote still read in its own words? A Run goes on with the Kernel it began on."),
+        "tests": ("tests.test_processes",),
+    },
     "kernel/zone_copy.py": {
         "prevents": "When the Kernel copies the work copy, nothing outside the area comes with it, not even if a path is swapped for a link during the copy.",
         "asks": ("Is each step of a path still opened down from an already open folder, following no symlink?",

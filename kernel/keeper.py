@@ -98,7 +98,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from kernel import (agents, calls, desks, filelock, gates, kernel_flow, kernels, launcher, login_check, order_drafts,
-                    order_ops, picking, plan_usage, projects, resuming, runs, step, supply, workflow_host)
+                    order_ops, picking, plan_usage, processes, projects, resuming, runs, step, supply, workflow_host)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, KeyTwice, attempt_text, brief, duration, follow, now, once, run_heading
 
@@ -553,61 +553,6 @@ def _asks(k) -> str:
 
 # ====================================================================== the end in the dispatch loop
 
-def _alive(pid) -> bool:
-    if not pid:
-        return False
-    try:
-        os.waitpid(pid, os.WNOHANG)  # reap it if it is our child, so it does not look alive after it exits
-    except (ChildProcessError, OSError):
-        pass
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except (PermissionError, OverflowError, TypeError, ValueError):
-        return isinstance(pid, int)
-    return True
-
-
-def born_at(pid) -> str:
-    """When this process started (ps's own words). Process numbers are reused: the number plus the start time tells whether it is the same one."""
-    try:
-        return subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, text=True,
-                              timeout=5).stdout.strip()
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        return ""
-
-
-def same_process(pid, born, unsure: bool = False) -> bool:
-    """Whether pid is still the process recorded. unsure: the answer when ps does not say since when the one there runs:
-    it can be too slow or fail to start."""
-    if not (isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and born):
-        return False
-    since = born_at(pid)
-    return since == born if since else unsure
-
-
-def _kill_group(pgid, born=None) -> None:
-    """End the instance's process group. If its start time was recorded, check it first: a number reused by another process is left alone."""
-    if pgid and (born is None or same_process(pgid, born)):
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-
-
-def _signal(running: dict, sig) -> bool:
-    """Signal this round's process. Before every send, check again that it is the one recorded (number plus start
-    time): a number reused by another process gets nothing. Returns whether it was sent."""
-    if not same_process(running.get("pid"), running.get("born")):
-        return False
-    try:
-        os.kill(running["pid"], sig)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return True
-
-
 GONE = "This round's process exited unexpectedly (details in worker.log in the process record)"
 LEFT_OVER = "This round's record was left by an earlier dispatcher and its process is gone. The Kernel cleared the record"
 
@@ -632,7 +577,7 @@ class Watch:
         self.was_busy = False    # a Run was working on the last pass
         self.in_flight = False   # a round was running on the last pass
         self.pid = None          # that round's process (to reap after it exits)
-        self.known = None        # the round whose identity was checked: (round, pid). ps is asked once per round
+        self.known = None        # the round whose process was there when this dispatcher looked
         self.waits = (), False   # what waited when the Orders were last read from GitHub (_waiting)
         self.waits_at = None     # when that was (monotonic); None means not looked yet
 
@@ -670,20 +615,14 @@ class Watch:
 
     def _gone(self, running: dict) -> str:
         """Whether the process of the round recorded in the state is gone: why in plain words if gone, "" if still there."""
-        pid, mark = running.get("pid"), (running.get("round"), running.get("pid"), running.get("born"))
-        if not isinstance(pid, int) or isinstance(pid, bool) or not running.get("born"):
-            return LEFT_OVER  # no process recorded: only a broken record, or one from an older version, looks like this
-        if not _alive(pid):
-            return GONE if self.known == mark or self.pid == pid else LEFT_OVER
-        if self.known != mark:  # the number is alive: check it is the one recorded (numbers are reused)
-            if born_at(pid) != running["born"]:
-                return LEFT_OVER
-            self.known = mark
-        return ""
+        if running.keys() & {"began", "born"} and processes.there(running, "pid"):  # one that says neither is broken: its number stands for nobody
+            self.known = running.get("round")
+            return ""
+        return GONE if self.known and self.known == running.get("round") else LEFT_OVER
 
     def _tick(self, cfg, busy) -> str:
         k = self.k
-        if self.pid and not _alive(self.pid):
+        if self.pid and processes.over(self.pid):
             self.pid = None
         # The config first: when off, a round left in the state (running, or a stale record) is dealt with first, so the dispatcher never waits on it.
         raw = k.config.raw()
@@ -699,9 +638,9 @@ class Watch:
             age = time.time() - float(running.get("started_at") or 0)
             if not why and age > limit:
                 # The round's own time limit did not hold it (the Kernel's side is stuck): the dispatcher ends it, so it does not hang on.
-                _kill_group(running.get("agent_pgid"), running.get("agent_born"))
+                processes.end(running, "agent_pgid", group=True)
                 why = (f"This round ran {duration(age)}, past the time the Kernel gives a round ({duration(limit)}). The Kernel ended it"
-                       if _signal(running, signal.SIGKILL) else LEFT_OVER)
+                       if processes.end(running, "pid") else LEFT_OVER)
             if not why:
                 self.in_flight, self.pid = True, running["pid"]
                 return "running"
@@ -778,13 +717,13 @@ class Watch:
             with open(log_dir / "worker.log", "w") as log:
                 proc = subprocess.Popen([sys.executable, "-I", "-c", BOOT, str(REPO), str(k.home), round_id, given],
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-            born = born_at(proc.pid)
             if setup != st.get("setup", ""):
                 st.update(ANEW, setup=setup)
             st.update(next=n + 1, last_advised=time.time(), **({"last_started": time.time()} if chores else {}),
                       running={"round": round_id, "started": now(), "started_at": time.time(), "things": seen.things,
-                               "pid": proc.pid, "born": born, "advising": not chores})
-            self.in_flight, self.pid, self.known = True, proc.pid, (round_id, proc.pid, born)
+                               "advising": not chores})
+            processes.name(st["running"], "pid", proc.pid)
+            self.in_flight, self.pid, self.known = True, proc.pid, round_id
 
     def _wind_down(self) -> str:
         k = self.k
@@ -798,10 +737,10 @@ class Watch:
         sent = True
         if not self.asked_to_stop:
             self.asked_to_stop = time.monotonic()
-            sent = _signal(running, signal.SIGTERM)  # its supervisor treats it as a stop: ends the instance, records it, exits
+            sent = processes.end(running, "pid", signal.SIGTERM)  # its supervisor treats it as a stop: ends the instance, records it, exits
         elif time.monotonic() - self.asked_to_stop > STOP_GRACE_SECONDS:
-            _kill_group(running.get("agent_pgid"), running.get("agent_born"))
-            sent = _signal(running, signal.SIGKILL)
+            processes.end(running, "agent_pgid", group=True)
+            sent = processes.end(running, "pid")
         if not sent:  # checked before sending: no longer the process recorded. Clear the record so it does not get stuck here
             self.known = None
             _crashed(k, running, LEFT_OVER)
@@ -815,7 +754,7 @@ def kernels_draining(k) -> bool:
 
 def _crashed(k, running: dict, why: str = GONE, stopped: bool = False) -> None:
     """This round's process is gone without winding down: end any instance it may have left, record it as broken (or stopped)."""
-    _kill_group(running.get("agent_pgid"), running.get("agent_born"))
+    processes.end(running, "agent_pgid", group=True)
     _end_round(k, running.get("round"), "stopped" if stopped else "failed", why, {})
 
 
@@ -835,9 +774,9 @@ def round_main(home: str, round_id: str, given: str = "{}") -> int:
                 return super().save(a)
 
             def change(st: dict) -> None:
-                if (st.get("running") or {}).get("round") == a["id"]:
-                    st["running"].update(agent_pgid=a.get("agent_pgid"),
-                                         agent_born=born_at(a["agent_pgid"]) if a.get("agent_pgid") else None)
+                running = st.get("running") or {}
+                if running.get("round") == a["id"]:
+                    processes.name(running, "agent_pgid", a.get("agent_pgid"))
             _update(self.k, change)
 
     k = Kernel(Path(home))

@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from kernel import filelock, kernels, landing, ownership, publish, runs, version_flow
+from kernel import filelock, kernels, landing, ownership, processes, publish, runs, version_flow
 from kernel.records import COST_BASIS, now
 
 REFUSED = "SIA was not switched: "
@@ -127,11 +127,12 @@ def _forward(k, cfg, adapter, ref: str, repo: Path) -> tuple[int, str]:
     a = {
         "id": attempt_id, "number": number, "request": request, "status": "running", "reason": "",
         "spent_usd": "0", "cost_basis": COST_BASIS, "active_seconds": 0.0, "resumes": 0, "calls": [],
-        "session_totals": {}, "history": [], "supervisor_pid": os.getpid(), "agent_pgid": None, "item": None,
+        "session_totals": {}, "history": [], "agent_pgid": None, "item": None,
         "workspace": str(k.home / "work" / attempt_id), "log_dir": str(k.runs_dir / attempt_id),
         "kind": "switch-sia", "phase": "verify", "base_version": base, "work_calls": 0,
         "code_dir": str(tree / "sia"), "change_note": note,
     }
+    processes.name(a, "supervisor_pid", os.getpid())
     workspace = a["workspace"]
     k.record.event("attempt_started", attempt_id, request=request, workspace=workspace, item=None)
     k.runs.save(a)

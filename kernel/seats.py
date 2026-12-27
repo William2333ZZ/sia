@@ -19,7 +19,7 @@ import os
 import time
 import uuid
 
-from kernel import agents, desks, filelock, runs
+from kernel import agents, desks, filelock, processes, runs
 from kernel.limits import ConfigError
 
 SIA = "sia"
@@ -75,7 +75,7 @@ def claim(k, attempt_id: str) -> bool:
     with filelock.hold(_lock(k)):
         a = k.runs.get(attempt_id)
         holder = a.get("seat_holder") or {}
-        late = not _alive(holder.get("dispatcher")) and time.time() - holder.get("at", 0) >= TAKEOVER_SECONDS
+        late = not _there(holder.get("dispatcher")) and time.time() - holder.get("at", 0) >= TAKEOVER_SECONDS
         if holder.get("token") != token or late:
             k.record.event("seat_lost", attempt_id, slot=a.get("slot"))
             return False
@@ -87,7 +87,7 @@ def claim(k, attempt_id: str) -> bool:
 def claimed_by(a: dict) -> int | None:
     """The process id of the live supervisor that took this Run's seat."""
     worker = (a.get("seat_holder") or {}).get("worker")
-    return worker["pid"] if _alive(worker) else None
+    return worker["pid"] if _there(worker) else None
 
 
 def occupied(a: dict, live: set[str]) -> bool:
@@ -104,22 +104,13 @@ def promised(a: dict) -> bool:
         and 0 <= time.time() - holder.get("at", 0) < TAKEOVER_SECONDS and holder.get("dispatcher") != _me()
 
 
-def perhaps_seated(a: dict) -> bool:
-    """promised(a), or nobody can tell just now whether its supervisor is still there. A Run without one is put to rest
-    and not asked about again (runs.RunStore.current), so one ps that gives no answer must not do that."""
-    return promised(a) or _alive((a.get("seat_holder") or {}).get("worker"), unsure=True)
-
-
 def _me() -> dict:
-    """This process. The system reuses process ids, so only the id plus its start time tells it is the same one
-    (a restart for a Kernel switch keeps the start time)."""
-    from kernel import keeper
-    return {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}
+    """This process. A restart for a Kernel switch leaves it the same one."""
+    return processes.name({}, "pid", os.getpid())
 
 
-def _alive(who, unsure: bool = False) -> bool:
-    from kernel import keeper
-    return isinstance(who, dict) and keeper.same_process(who.get("pid"), who.get("born"), unsure)
+def _there(who) -> bool:
+    return isinstance(who, dict) and processes.there(who, "pid")
 
 
 def _lock(k):
@@ -208,7 +199,7 @@ class Assigned:
         with filelock.hold(_lock(self.k)):
             everyone = self.k.runs.current(also={attempt_id, *self.live})
             a = next(x for x in everyone if x["id"] == attempt_id)
-            running_elsewhere = runs.is_running(a) and a.get("supervisor_pid") != os.getpid()
+            running_elsewhere = runs.is_running(a) and not runs.driven_here(a)
             if running_elsewhere or a["id"] in self.live or promised(a):
                 return False, None  # a supervisor works on this Run already (or is about to)
             if any(x.get("slot") == seat and occupied(x, self.live) for x in everyone if x["id"] != attempt_id):
