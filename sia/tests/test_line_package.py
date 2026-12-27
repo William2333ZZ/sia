@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from sia import definition, linepackage, orchestrate, workflow
+from sia.han import CJK
 
 PROJECT = {"name": "demo", "repo": "o/demo", "branch": "main", "check": ["true"], "check_text": "true", "empty": False}
 ITEM = {"number": 7, "title": "做点事", "body": "验收：能转译。"}
@@ -145,7 +146,7 @@ class Reading(Base):
                 reason = str(cm.exception)
                 self.assertTrue(reason.startswith(file_name + ": "), reason)
                 self.assertIn(place, reason)
-                self.assertIsNone(re.search(r"[\u3000-\u9fff]", reason), reason)
+                self.assertIsNone(CJK.search(reason), reason)
 
     def test_unreadable_or_bad_packages_are_errors(self):
         for case in ("missing_dir", "no_definition", "bad_json", "wrong_name", "relative", "no_project", "bad_station",

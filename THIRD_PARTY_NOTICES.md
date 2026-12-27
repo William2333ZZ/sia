@@ -96,7 +96,7 @@ The files here that come from LoopForge are in this table.
 | `internal/engine/workflow_graph.go`, function `validateNode` | `sia/definition.py`, the duplicate artifact name check |
 | `internal/domain/workflow_reject_test.go`, `internal/engine/workflow_validate_split_test.go` | `sia/tests/test_absorbed_code.py` |
 | `internal/domain/agent.go`, type `AgentDefinition` | `sia/role.py` |
-| `internal/evolution/replay.go`, `internal/evolution/sop_metrics.go`, `docs/token-pricing.md` | `sia/metrics.py` |
+| `internal/evolution/replay.go`, `internal/evolution/sop_metrics.go`, `docs/token-pricing.md` | `sia/metrics.py`, until version 327 |
 | `migrations/seed/001_public_catalog.sql`, the `generic-product-delivery` workflow and its four roles | `sia/definitions/product-delivery.json`, `sia/definitions/product-delivery.roles.json`, until version 298 |
 | The role prompts in `migrations/seed/001_public_catalog.sql` | Some sentences in `sia/definitions/hardware-review.roles.json`, until version 298 |
 | Excerpts from the files above and from other LoopForge files | `docs/research/orca-loopforge-absorption.md` |
@@ -168,8 +168,8 @@ The files here that come from Orca are in this table.
 
 | Orca file | File here |
 | --- | --- |
-| `src/shared/quoted-text-fence.ts` | `sia/untrusted.py` |
-| `src/shared/automations/launch/automation-precheck.ts` | `sia/precheck.py` |
+| `src/shared/quoted-text-fence.ts` | `sia/untrusted.py`, until version 327 |
+| `src/shared/automations/launch/automation-precheck.ts` | `sia/precheck.py`, until version 327 |
 | Excerpts from Orca's source files and its `AGENTS.md` | `docs/research/orca-loopforge-absorption.md` |
 
 ```text

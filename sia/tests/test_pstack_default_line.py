@@ -617,9 +617,9 @@ class OtherStationsUnchanged(unittest.TestCase):
 
     def test_decision_record_exists_and_names_the_choice(self):
         doc = (TOP / "docs" / "adr" / "1005-pstack-in-default-line.md").read_text(encoding="utf-8")
-        for part in ("disable-model-invocation", "读技能文件", "斜杠命令", "poteto-agent", "~/.cursor/plugins",
-                     workflow.PSTACK_SUBAGENT_MODEL, "Codex", "OpenCode", f"`{workflow.BUGFIX_LABEL}`", "类型：修毛病",
-                     "Type: fix"):
+        for part in ("disable-model-invocation", "read the skill files", "slash command", "poteto-agent",
+                     "~/.cursor/plugins", workflow.PSTACK_SUBAGENT_MODEL, "Codex", "OpenCode",
+                     f"`{workflow.BUGFIX_LABEL}`", "类型：修毛病", "Type: fix"):
             self.assertIn(part, doc)
 
     def test_triage_labels_names_the_english_line_beside_the_chinese_one(self):

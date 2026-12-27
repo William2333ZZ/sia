@@ -299,6 +299,69 @@ class DeliverableIsExplicit(unittest.TestCase):
         self.assertEqual(workflow._deliverable(d, {"review": {"verdict": "pass"}}), "")
 
 
+class DeliverableSurvivesDone(unittest.TestCase):
+    """最后一个节点写 done 结束的 Line，Deliverable 的文字跟着 done 的话一起交出。"""
+
+    PARALLEL = {
+        "name": "parallel-delivery",
+        "deliverable": "deliver",
+        "nodes": [
+            {"id": "deliver", "kind": "agent", "role": "writer", "produces": ["document"]},
+            {"id": "finish", "kind": "agent", "role": "checker"},
+        ],
+    }
+    DONE = "DONE-SENTINEL"
+    DELIVERY = "DELIVERY-SENTINEL"
+
+    def history(self):
+        return [
+            {"role": "writer", "step": "deliver", "ok": True,
+             "result": {"artifacts": {"document": self.DELIVERY}}},
+            {"role": "checker", "step": "finish", "ok": True,
+             "result": {"done": self.DONE}},
+        ]
+
+    def test_end_summary_starts_with_done_and_holds_the_deliverable(self):
+        out = workflow.decide({"request": "r", "history": self.history()}, definition.parse(self.PARALLEL))
+        summary = out["done"]["summary"]
+        self.assertTrue(out["done"]["ok"])
+        self.assertTrue(summary.startswith(self.DONE))
+        self.assertIn(self.DELIVERY, summary)
+
+    def test_wrapup_instruction_holds_done_and_the_deliverable(self):
+        obj = {**self.PARALLEL, "wrapup": {"node": "finish", "role": "finisher"}}
+        out = workflow.decide({"request": "r", "history": self.history()}, definition.parse(obj))
+        self.assertEqual((out["next"]["role"], out["next"]["step"]), ("finisher", "wrapup:ok"))
+        self.assertIn(self.DONE, out["next"]["prompt"])
+        self.assertIn(self.DELIVERY, out["next"]["prompt"])
+
+
+class DeliverableMustBeHandedOver(unittest.TestCase):
+    """deliverable 指名的站写 done 却没交产物：再问一次，问过 MAX_IDLE_TURNS 轮仍不交就按不通过收尾。"""
+
+    def test_deliver_writes_done_then_hands_over_the_artifact(self):
+        done, turns = replay({**HAPPY, "deliver": [{"done": "写完了"}, art(delivery=DELIVERY)]})
+        self.assertEqual(steps(turns), ["clarify", "design", "review", "deliver", "deliver"])
+        self.assertIn("delivery", turns[-1][2])  # 追问里写明缺的是哪项产物
+        self.assertTrue(done["ok"])
+        self.assertIn(DELIVERY, done["summary"])
+
+    def test_deliver_only_ever_writes_done_ends_as_not_passed(self):
+        done, turns = replay({**HAPPY, "deliver": [{"done": "写完了"}]})
+        self.assertFalse(done["ok"])
+        self.assertEqual(steps(turns).count("deliver"), 1 + workflow.MAX_IDLE_TURNS)
+        self.assertIn("deliver", done["summary"])
+        self.assertIn("delivery", done["summary"])
+        self.assertNotIn("写完了", done["summary"])
+
+    def test_design_writing_done_without_its_artifact_still_goes_on(self):
+        done, turns = replay({**HAPPY, "design": [{"done": "方案在心里"}]})
+        self.assertEqual(steps(turns), ["clarify", "design", "review", "deliver"])
+        self.assertIn("只写了 done、没有交", turns[2][2])
+        self.assertTrue(done["ok"])
+        self.assertIn(DELIVERY, done["summary"])
+
+
 class DefaultLineIsUntouched(unittest.TestCase):
     def test_default_line_has_no_roles_and_no_deliverable_suffix(self):
         self.assertEqual(workflow.DEFAULT_DEFINITION.roles, ())
