@@ -1,68 +1,87 @@
-# 对象说明：软件开发 Line 在给谁干活
+# Target descriptions: who the software Line works for
 
-软件开发 Line 的提示词里有很多“因对象而异”的话：仓库是什么、开工前先读哪些文件、检查命令是什么、
-把关方交什么收尾材料、收尾时要不要提改进 SIA 的后续单。这些话集中放在一份**对象说明**里，
-编排代码（`sia/workflow.py`）不写死，一律从对象说明取。
+Many sentences in the prompts of the software development Line depend on the target: which repository it is, what to read before starting, what command checks the work, what closing note the reviewer writes, and whether a follow-up should improve SIA. These sentences live in a target description. `sia/workflow.py` does not hard-code them; it takes them from the description.
 
-## 用哪一份
+## Which description is used
 
-- 编排输入里**没有** `project` 键（SIA 自改的 Run）：用 SIA 自己的那一份，`sia/targets/sia.json`。提示词与此前逐字相同。
-- 编排输入里有 `project` 键（内核把工作项派到登记的外部项目上，ADR-0025）：用 `sia/targets/project.json` 这份模板，
-  由 `project` 的各字段生成。键存在但值为 null、缺字段、类型不对，都不当成 SIA：这一项按失败收尾并说明缺了什么。
+- If the orchestration input has no `project` key (SIA's own Runs), SIA uses its own description, `sia/targets/sia.json`. Prompts stay as they were.
+- If the input has a `project` key (the Kernel sends work to a registered external project; ADR-0025), SIA builds the description from the template `sia/targets/project.json` and the fields of `project`.
+- A present `project` key with value `null`, a missing field, or a wrong type is an error, not SIA. The Run ends as failed and says what is missing or wrong. `sia/target.py` raises `TargetError`; `sia/workflow.py` turns it into a failed ending.
 
-`project` 的形状由内核定死，SIA 一侧不加假设：
+`project` is fixed by the Kernel. `sia/target.py` checks its shape: `name`, `repo`, `branch` and `check_text` must be non-empty strings, `check` must be an array, and `empty` must be a boolean.
 
-| 键 | 类型 | 在对象说明里用在哪 |
-|---|---|---|
-| `name` | 字符串 | 动手方、把关方的开场；后续单标题前的“[项目名] ” |
-| `repo` | 字符串 | 开场里的 GitHub 仓库 |
-| `branch` | 字符串 | 开场里的目标分支 |
-| `check` | 字符串数组 | 只校验类型；检查由内核跑，提示词里不用 |
-| `check_text` | 字符串 | 原样写给动手方和把关方的“检查命令” |
-| `empty` | 布尔 | 真：告诉动手方这是空仓库，先建能让检查跑通的最小骨架；假：提示先读 AGENTS.md、CLAUDE.md、README（有就读，没有不用管） |
+| Key | Type | Where it is used in the description |
+| --- | --- | --- |
+| `name` | string | Project name. Fills `{name}` in the template: the openings for both roles, the work brief and the follow-up title prefix. |
+| `repo` | string | GitHub repository. Fills `{repo}` in the openings and the work brief. |
+| `branch` | string | Target branch. Fills `{branch}` in the openings. |
+| `check` | array | Only checked as an array; its items are not checked. The Kernel runs the check, and no prompt shows this array. |
+| `check_text` | string | The check command on one line. Written verbatim to the builder and the reviewer, and fills `{check_text}` in the openings and the work brief. |
+| `empty` | boolean | Selects the hint for `{first_hint}`. True uses `first_order`: the repository is empty and has no commits, so the first Order builds the smallest skeleton and content that makes the check run. False uses `not_first_order`: look at the repository root for `AGENTS.md`, `CLAUDE.md` and `README`, read them if present and ignore them if absent. |
 
-## 字段
+The generated description also carries the checked `project` object under the key `project`. `sia/workflow.py` passes it to `sia/kickoff.py`, which reads `name`, `repo`, `branch`, `check_text` and `empty` directly for the default Line kickoffs and the Line preamble.
 
-| 字段 | 含义 |
-|---|---|
-| `name` | 对象的名字 |
-| `intro.implementer` / `intro.reviewer` | 两个角色说明的开场：这是谁的仓库、实现区是什么 |
-| `read_first.implementer` | 动手方开工前先读什么、检查命令是什么、编码规矩在哪、有哪些不许做的事 |
-| `read_first.reviewer` | 把关方开工前先读什么（SIA：运行版本的教训；项目：检查命令和“改了检查用的脚本要当成改了检查来审”） |
-| `pass_rule` / `regress_rule` | 把关方判 pass 的补充条件、“结果出错”里含哪类退化 |
-| `work_brief` | 这项工作要交付什么；`@@REQUEST@@` 是需求文字的位置 |
-| `review_range` | 审查的是哪一段改动 |
-| `followup_prefix` | 自动合并的后续单标题前缀：SIA 为空，项目为“[项目名] ” |
-| `not_adopted` | 不通过收尾时追加的提醒：审查副本里的 HEAD 是没被采用的候选 |
-| `after_land` | 填进把关方 prompt 里“只把……真的会出错”那一句的时间点：SIA 填“换上后”，项目填“合并进项目后” |
-| `pass_next` | 把关方审查通过后发给动手方的整句提示：SIA 是“把关方审查通过。怎么收尾由你决定（例如用 pr 技能写 PR 描述、开 PR），完成后写 {"done": "结论"}。”；项目写明交付由内核做（推到项目仓库并合并，交付说明放进 PR 正文），不要自己开 PR 或推送，仍要求写 {"done": "结论"} |
-| `wrapup_extra` | 只有项目那份有：默认 Line 的收尾提示（wrapup:ok / wrapup:fail）末尾追加的提醒，file_issue 的单建在 SIA 仓库，问题出在 SIA 的 Line 本身时才用 file_issue，标题以“[SIA]”开头并在正文第一句写明；SIA 那份没有，SIA 的收尾提示不变 |
-| `note` | 把关方的收尾材料：`label`（SIA 叫“变更说明”，项目叫“交付说明”）、`sections`（节名）、`template`、`prompt`（怎么交）、`number_section`（要求写数字的节，可为 null）、`skipped_section`（写“没跑/没做”的节，必须在 `sections` 里；提示词让把关方把被拒命令写进这一节）、`forbid_cost`（是否禁止写花费） |
-| `source_close` | 只有 SIA 那份有：用在审查提示里，任务单写明“取自 #N”时要求在变更说明里列出做成后可以关掉的来源单；项目那份没有，项目 Run 的审查提示不带 |
-| `lessons_doc` | 只有 SIA 那份有：教训文档的路径 |
+## Fields
 
-字符串里 `@@COPY@@` 换成审查副本目录名；项目模板里 `{name}`、`{repo}`、`{branch}`、`{check_text}`、`{first_hint}` 一次性替换。
+The default Line now uses the short English kickoffs in `sia/kickoff.py`, which build their own openings, reading rules and closing note. The fields below that feed `workflow.brief()` are still part of every target description and are checked by `sia/target.py`; `workflow.brief()` fills the role briefs from them, and other Lines use the description's fields listed here.
 
-## 收尾材料
+| Field | What it is for |
+| --- | --- |
+| `name` | Name of the target: `SIA` in SIA's file; `{name}` in the project template. It is required but no prompt reads it directly. |
+| `intro.implementer` / `intro.reviewer` | Opening of each role's brief: whose repository it is and what the implementation area is. `workflow.brief()` fills `@@INTRO@@` at the start of the role prompt. |
+| `read_first.implementer` | What the builder reads before starting. SIA: read `docs/agents/lessons.md`. Project: `{first_hint}`, the check command, the warning that changing scripts or settings the check runs weakens it, the rules against changing `.github/`, adding symlinks out of the repository or submodules, and putting new dependencies in the project's own dependency list. |
+| `read_first.reviewer` | What the reviewer reads before starting. SIA: read the running version's lessons with `git show <commit>:docs/agents/lessons.md`, not the copy's `HEAD`. Project: the start point, `{first_hint}`, the check command, the rule to treat changes to check scripts, check settings, `.github/`, symlinks and submodules as changes to the check, and the follow-up rules. |
+| `pass_rule` | Extra condition for the reviewer to pass. `workflow.brief()` fills `@@PASS_RULE@@`. SIA: not worse after the swap than the running version. Project: no working project behavior broken and the check not weakened. |
+| `regress_rule` | What counts as "the result goes wrong" in the reviewer's fail rule. `workflow.brief()` fills `@@REGRESS_RULE@@`. |
+| `work_brief` | Text on what the work must deliver. `sia/target.py` requires the placeholder `@@REQUEST@@`, the place for the request text. No current prompt reads this field. |
+| `review_range` | The part of the change the reviewer reviews. Used in a Line package's review prompt: "Review the repository in `copy/`: ...". SIA: the change from the commit described as `基线` to `HEAD`. Project: all changes in this Run, starting at the commit described as `基线`; if not found, everything in the repository. |
+| `followup_prefix` | Prefix added to the title of the issue made from automatic follow-ups. SIA: empty. Project: `[{name}] `. |
+| `not_adopted` | Reminder added when wrap-up ends as failed: the change was not adopted, the review copy's `HEAD` is the unadopted candidate, and issues must reproduce the problem on the baseline. SIA uses `换上` and `基线`; the project file uses `交付` and `起点提交`. On the default Line, `sia/kickoff.py` supplies its own short version instead. |
+| `after_land` | Time phrase put into the reviewer prompt's rule about what would really go wrong. `workflow.brief()` fills `@@AFTER_LAND@@`. SIA: `换上后`. Project: `合并进项目后`. |
+| `pass_next` | Required string in both files. No current prompt reads it: the message after a pass comes from `sia/kickoff.py`. |
+| `wrapup_extra` | Optional; only the project file has it. Appended to the wrap-up prompt of a project Run that uses its own Line (the default Line's short wrap-up does not use it): issues filed in project Runs with `file_issue` are created in SIA's repository with the project's label and count as the project's follow-ups; use `file_issue` only when the problem is in SIA's Line itself, with a title starting `[SIA]` and the first sentence saying so. |
+| `source_close` | Optional; only SIA's file has it. Placed before the closing-note prompt in a Line package's review prompt: if the Order says `取自 #N`, list in the `改了什么` section the source Orders that can be closed when this Order is done. Only list them; the decision maker closes them. The default Line has its own source-issue line in `sia/kickoff.py`. |
+| `lessons_doc` | Optional; only SIA's file has it. Path to the lessons document: `docs/agents/lessons.md`. `sia/target.py` does not check it; `sia/workflow.py` reads it as `LESSONS_DOC`. |
+| `note` | The closing note the reviewer writes. It is an object with the fields below. |
 
-字段名始终是 `change_note`（内核读这个键）；节名和模板由对象说明决定，解析和检查是同一套（`sia/change_note.py`）。
+### `note`
 
-- SIA：变更说明，四节“改了什么 / 跑了什么 / 没跑什么 / 退回几次”。
-- 项目：交付说明，三节“做了什么 / 怎么试 / 没做什么”，给需求方看的大白话；内核会把它放进项目仓库的 PR 正文。
+| Field | What it is for |
+| --- | --- |
+| `label` | Name of the note in messages: `变更说明` in SIA's file; `交付说明` in the project file. |
+| `sections` | Non-empty list of section names. SIA: `改了什么`, `跑了什么`, `没跑什么`, `退回几次`. Project: `做了什么`, `怎么试`, `没做什么`. |
+| `aliases` | Optional object mapping other heading spellings to section names; heading matching ignores case. SIA's file maps `What changed`, `What ran`, `What did not run` and `Returns` to its Chinese sections. The project file has no aliases. |
+| `template` | Template shown to the reviewer. `sia/change_note.py` rejects a section that still copies the template text. |
+| `prompt` | How the reviewer delivers the note: write `change-note.md` in the review area root and put the same text in the `change_note` field of `.sia/result.json`. |
+| `number_section` | Section that must start with a number, or `null`. SIA: `退回几次`. Project: `null`. |
+| `skipped_section` | Section for checks or work that were not done. It must be one of `sections`. The tool rule tells the reviewer to write rejected commands here. SIA: `没跑什么`. Project: `没做什么`. |
+| `forbid_cost` | Boolean. True forbids writing what anything cost in the note: SIA `true`; project `false`. |
 
-## 项目 Run 里的分工
+Two more keys exist only in `project.json`: `first_order` and `not_first_order`. `sia/target.py` chooses one from `empty` and puts it into `{first_hint}` followed by a newline; it removes both keys before the final check.
 
-- 动手方：不许改 `.github/` 下的文件，不许加指向仓库外的符号链接和子模块（内核会交回）；新依赖写进项目自己的依赖清单。
-- 把关方：被告知检查命令。检查命令会执行仓库里的脚本，候选改了检查会用到的脚本或配置（`package.json` 的 test 脚本、测试配置、CI 配置），
-  要当成改了检查来审，写明改了什么、会不会让检查变松。
-- 后续单：照常用 followups，标题前自动加“[项目名] ”；不提“改进 SIA 自己”的后续单，除非问题确实出在 SIA 的 Line 本身。项目 Run 里提的单（followups 合并单和 `file_issue`）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续；只有问题确实出在 SIA 的 Line 本身时才用 `file_issue` 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。
+`@@COPY@@` in any string is replaced with the review copy directory name (`copy`). In the project template, `{name}`, `{repo}`, `{branch}`, `{check_text}` and `{first_hint}` are replaced once; braces in the values are not replaced again. `@@REQUEST@@` is only required in `work_brief`; `sia/target.py` does not replace it.
 
-## 已知的缺口（没有假设内核会给）
+## Closing note
 
-- 项目 Run 的审查副本里有没有带 `start` 标签的提交，`project` 键没有说。提示词写的是“有就以它为起点，找不到就把仓库里的全部内容当作这次的改动”，空仓库的第一单也适用。
-- 不通过收尾时，项目里提新 issue 以“起点提交”为准，同样不依赖提交名。
-- 非空仓库的项目 Run，编排看不到项目仓库里有哪些文件，`project` 键里也没有这个信息。所以提示词（`sia/targets/project.json` 的 `not_first_order`）一律写“开工前先看仓库根目录有没有 AGENTS.md、CLAUDE.md、README，有就先读；没有就不用管”，做不到“没有就不提”。这是决定方接受的现状，内核不为此加字段。
+The key is always `change_note` (the Kernel reads this key). Section names, template and prompt come from the target description; `sia/change_note.py` parses and checks the note in the same way for both.
 
-## 加一份新的对象说明
+- SIA: `变更说明`, with four sections `改了什么`, `跑了什么`, `没跑什么`, `退回几次`.
+- Project: `交付说明`, with three sections `做了什么`, `怎么试`, `没做什么`, in plain words for the Requester. The Kernel puts it in the project repository's PR body.
 
-目前只有 SIA 和“由 `project` 生成”两种。要加别的，加一个数据文件，字段和上面一致，并在 `sia/target.py` 里决定它何时被选中；`sia/tests/test_target.py` 里有这些字段的检查。
+On the default Line, `sia/kickoff.py` asks for its own short English change note (`What changed`, `What ran`, `What did not run`, `Returns`); other Lines take the note from the target description.
+
+## What holds in a project Run
+
+- Builder: do not change files under `.github/`; do not add symlinks pointing outside the repository or submodules (the Kernel hands such changes back); put new dependencies in the project's own dependency list.
+- Reviewer: is told the check command. The check runs scripts in the repository. If the candidate changed scripts or settings the check uses (for example a `package.json` test script, test settings or CI settings), review it as a change to the check and say what changed and whether it weakens the check. Changes under `.github/`, symlinks out of the repository and submodules must also be named.
+- Follow-ups: follow-ups work as usual, and the combined issue title gets the `[{name}] ` prefix. Do not file follow-ups to improve SIA itself unless the problem is in SIA's Line itself. Issues from follow-ups and `file_issue` in a project Run are created in SIA's repository, carry the project's label and count as the project's follow-ups. Use `file_issue` only when the problem is in SIA's Line itself; such an issue has a title starting `[SIA]` and its first sentence says the problem is in SIA's Line itself.
+
+## Known gaps
+
+- Whether the review copy of a project Run has a commit tagged `start` is not in the `project` key. The project template says to start from the commit described as `基线`, and if no such commit is found to treat everything in the repository as the change; this also applies to the first Order of an empty repository. The default Line's short review prompt in `sia/kickoff.py` uses the tag `start`: the change from tag `start` to `HEAD`, or everything in the repository when the copy has no commit named `start` (an empty project repository). The `project` key does not carry which of these applies.
+- On a failed wrap-up, new issues in a project Run reproduce the problem on the start commit (`起点提交`), so they do not depend on a commit name.
+- In a project Run on a non-empty repository, the orchestration cannot see which files the project repository has, and the `project` key does not carry that information. The prompt (`not_first_order` in `sia/targets/project.json`) therefore always says: `开工前先看仓库根目录有没有 AGENTS.md、CLAUDE.md、README，有就先读；没有就不用管。` It cannot leave out the files that are absent. The decision maker accepted this; the Kernel will not add a field for it.
+
+## Adding a description
+
+There are two descriptions now: SIA's own and the one built from `project`. To add another, add a data file with the same fields and decide in `sia/target.py` when it is selected (`target.for_input`). `sia/target.py` checks the fields when a description is loaded and lists the bad ones in `TargetError`; tests such as `sia/tests/test_target.py` cover the fields and the generated prompts.

@@ -160,11 +160,11 @@ class DocExamples(unittest.TestCase):
 
     def test_order_format_examples(self):
         text = (ROOT / "docs" / "order-format.md").read_text(encoding="utf-8")
-        body = self.section(text, "### `title` 和 `why` 的例子", "`order.load(路径)`")
-        good_title = self.section(body, "好的 `title`", "坏的 `title`")
-        bad_title = self.section(body, "坏的 `title`", "好的 `why`")
-        good_why = self.section(body, "好的 `why`", "坏的 `why`")
-        bad_why = self.section(body, "坏的 `why`", None)
+        body = self.section(text, "### `title` and `why` examples", "`order.load(path)`")
+        good_title = self.section(body, "Good `title`", "Bad `title`")
+        bad_title = self.section(body, "Bad `title`", "Good `why`")
+        good_why = self.section(body, "Good `why`", "Bad `why`")
+        bad_why = self.section(body, "Bad `why`", None)
 
         titles = self.bullets(good_title)
         self.assertGreaterEqual(len(titles), 2)

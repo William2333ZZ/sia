@@ -56,6 +56,10 @@ BUILDER_CHECK = ("Check command: @@CHECK@@\n"
 BUILDER_GITHUB = "Do not change files under .github/; such a change is handed back."
 BUILDER_EMPTY = ("The repository is empty and has no commits: "
                  "first build the smallest skeleton that makes the check command run.")
+# Order #1265: a project's Run gets the project's goal at ../goal.md when the owner set one. The sentence holds
+# when the file is absent too. The Order decides; the goal adds no acceptance criterion (reviewer rules stay as they are).
+GOAL = ("Read ../goal.md first if it exists: the owner's goal. "
+        "The Order decides; the goal settles what the Order leaves open.")
 BUILDER_HANDOFF = ('When the change is ready, write .sia/result.json {"handoff": "review"}. '
                    "A reviewer judges it against the Order; a fail comes back to you with its report.")
 # #897: what a Kernel Line builder cannot learn from the Kernel's replies at handoff. The static gate's rules are not
@@ -221,7 +225,7 @@ def builder(item: dict | None, request: str = "", bugfix: bool = False, remote_c
     goal = BUILDER_GOAL.replace("@@START@@", BUILDER_NO_START if empty else BUILDER_START)
     lines = [BUILDER_HEAD, goal.replace("@@WHAT@@", _what(item)[0]), _order_block(item, request)]
     if project:
-        lines += [BUILDER_CHECK.replace("@@CHECK@@", project["check_text"]), BUILDER_GITHUB]
+        lines += [GOAL, BUILDER_CHECK.replace("@@CHECK@@", project["check_text"]), BUILDER_GITHUB]
     if empty:
         lines.append(BUILDER_EMPTY)
     lines.append(BUILDER_HANDOFF)
@@ -249,7 +253,7 @@ def reviewer(item: dict | None, request: str = "", copy: str = "copy", prior_rep
         listed = "\n".join(f"[{i}]\n{text}" for i, text in enumerate(prior_reports, 1))
         lines.append(f"Your earlier fail reports:\n{listed}\n"
                      "Check each first (fixed or not, with evidence), then what the fixes changed. "
-                     "What else you find now goes in followups, unless it is a reason 2.")
+                     "What else you find now goes in followups, unless it is a reason 1 or 2.")
     if repro is not None:
         lines.append(f"The builder's repro: {repro}. Rerun the check on start and on HEAD.")
     lines.append(REVIEWER_TAIL)
@@ -257,7 +261,7 @@ def reviewer(item: dict | None, request: str = "", copy: str = "copy", prior_rep
         lines.append(REVIEWER_SOURCES)
     lines = [line.replace("@@COPY@@", copy) for line in lines]
     if project:  # put in after the copy's name is filled, so the command stays verbatim
-        lines.insert(3, REVIEWER_CHECK.replace("@@CHECK@@", project["check_text"]))
+        lines.insert(3, GOAL + "\n" + REVIEWER_CHECK.replace("@@CHECK@@", project["check_text"]))
     return "\n".join(lines)
 
 
@@ -272,7 +276,7 @@ def line_preamble(project: dict, reviews: bool, copy: str, tools=()) -> str:
         "@@START@@", BUILDER_NO_START if project["empty"] else BUILDER_START)
     for key in ("name", "repo", "branch"):
         who = who.replace(f"@@{key.upper()}@@", project[key])
-    lines = [who]
+    lines = [who, GOAL]
     if reviews:
         lines.append(REVIEWER_CHECK.replace("@@COPY@@", copy).replace("@@CHECK@@", project["check_text"]))
     else:

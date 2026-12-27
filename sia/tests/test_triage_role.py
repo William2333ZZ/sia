@@ -412,11 +412,29 @@ class PriorityLine(unittest.TestCase):
         for banned in ("#424", "#431", "#403", "#421", "#415", "0024", "#491"):
             self.assertNotIn(banned, examples)
 
-    def test_triage_labels_has_priority_section(self):
+    def test_triage_labels_priority_section_is_english(self):
         t = (Path(__file__).resolve().parents[2] / "docs" / "agents" / "triage-labels.md").read_text(encoding="utf-8")
-        self.assertIn("## 优先级标签", t)
-        for s in ("`p0`", "`p1`", "`p2`", "没标的按 `p2` 算", "一张单只带一个", "优先级由决定方定"):
+        self.assertIn("## Priority labels", t)
+        for s in ("`p0`", "`p1`", "`p2`", "counts as `p2`", "one priority label",
+                  "decision maker sets the priority", "Triage may suggest one"):
             self.assertIn(s, t)
+        for s in ("## 优先级标签", "没标的按 `p2` 算", "优先级由决定方定"):
+            self.assertNotIn(s, t)
+
+    def test_triage_labels_fault_section_is_english_and_keeps_both_markers(self):
+        t = (Path(__file__).resolve().parents[2] / "docs" / "agents" / "triage-labels.md").read_text(encoding="utf-8")
+        self.assertIn("## Issues about a fault", t)
+        for s in ("`bug`", "类型：修毛病", "Type: fix", "line of its own",
+                  "fails because of the fault", "failure before the fix", "pass after it"):
+            self.assertIn(s, t)
+        for s in ("## 修毛病的单", "大小写不论", "缺了把关方不放行"):
+            self.assertNotIn(s, t)
+
+    def test_triage_labels_top_table_kept_with_two_columns(self):
+        t = (Path(__file__).resolve().parents[2] / "docs" / "agents" / "triage-labels.md").read_text(encoding="utf-8")
+        self.assertIn("| Label in mattpocock/skills | Label in our tracker | Meaning", t)
+        for label in ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"):
+            self.assertIn(f"| `{label}`", t)
 
 
 class ProtectedOnlyEscalates(unittest.TestCase):
