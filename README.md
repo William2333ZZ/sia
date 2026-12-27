@@ -60,7 +60,7 @@ them.
   waits for your answer.
 - An Order goes back to Implement when Review or your tests say no, or when it clashes with newer work. Review can send it
   back at most twice in a row, and the Kernel at most twice in a Run. After that the Run ends as failed, and nothing is
-  delivered.
+  delivered. When Review's last look finds only single cases left, the change passes, and they become a follow-up Order.
 - For a project on GitHub, the last step opens a pull request and leaves the merge to you.
 - A project can have a Line of its own, for example with a plan before the build. See
   [Build a Line for your project](docs/build-your-own-line.md).

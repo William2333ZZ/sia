@@ -5,7 +5,7 @@ import unittest
 
 from sia import definition, workflow
 
-CLARIFY, DESIGN, REVIEW, DELIVER = "需求定型", "方案设计", "独立评审", "交付汇总"
+CLARIFY, DESIGN, REVIEW, DELIVER = "clarifier", "designer", "独立评审", "summarizer"
 
 PD_OBJ = {"name": "方案评审", "nodes": [
     {"id": "clarify", "kind": "agent", "station": "requirement-clarify", "role": CLARIFY,
@@ -125,14 +125,14 @@ class SameRoleJudgesThenContinues(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.d = definition.parse({"nodes": [
-            {"id": "design", "kind": "agent", "station": "implement", "role": "方案设计", "produces": ["design"]},
+            {"id": "design", "kind": "agent", "station": "implement", "role": "designer", "produces": ["design"]},
             {"id": "review", "kind": "agent", "station": "review", "needs": ["design"], "produces": ["review"],
              "reject_to": "design", "max_reworks": 1},
             {"id": "deliver", "kind": "agent", "station": "delivery-summary", "role": "reviewer", "needs": ["review"],
              "produces": ["delivery"]}]})
 
     def base(self):
-        return [entry("方案设计", "design", {"artifacts": {"design": "d"}})]
+        return [entry("designer", "design", {"artifacts": {"design": "d"}})]
 
     def test_the_same_role_continues_at_an_ordinary_station(self):
         h = self.base() + [entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}})]
@@ -156,8 +156,8 @@ class SameRoleJudgesThenContinues(unittest.TestCase):
 
     def test_fail_then_rework_then_the_same_role_judges_again(self):
         h = self.base() + [entry("reviewer", "review", {"verdict": "fail", "report": "问题"})]
-        self.assertEqual(nxt(decide(self.d, *h)), ("方案设计", "design"))
-        h.append(entry("方案设计", "design", {"artifacts": {"design": "d2"}}))
+        self.assertEqual(nxt(decide(self.d, *h)), ("designer", "design"))
+        h.append(entry("designer", "design", {"artifacts": {"design": "d2"}}))
         self.assertEqual(nxt(decide(self.d, *h)), ("reviewer", "review"))
         h.append(entry("reviewer", "review", {"verdict": "fail", "report": "又不行"}))
         self.assertFalse(decide(self.d, *h)["done"]["ok"])

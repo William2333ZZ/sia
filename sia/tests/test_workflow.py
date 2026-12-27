@@ -373,7 +373,7 @@ class Review(unittest.TestCase):
         lib = station.default_library()
         crit = " ".join(lib["review"].criteria)
         self.assertNotIn("followups", crit)
-        self.assertIn("验收条件都满足", crit)
+        self.assertIn("Each acceptance criterion is met", crit)
 
 
 class Ending(unittest.TestCase):
@@ -660,6 +660,15 @@ class WrapupSummary(unittest.TestCase):
     def test_a_failed_wrapup_quotes_the_why_of_the_last_verdict_as_it_is(self):
         h = [call(REV, {"verdict": "fail", "report": "r", "why": "The list still crashes."}, step="review"),
              call(IMPL, {"give_up": "cannot"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
+        self.assertEqual(decide(*h)["done"], {"ok": False,
+                                              "summary": "Review did not pass the change: The list still crashes."})
+
+    def test_a_failed_wrapup_that_filed_a_follow_up_still_quotes_the_last_why(self):
+        h = [call(REV, {"verdict": "fail", "report": "r", "why": "The list still crashes."}, step="review"),
+             call(IMPL, {"give_up": "cannot"}, step="fix"),
+             call(REV, {"file_issue": {"title": "t", "body": "b"}}, step="wrapup:fail"),
+             {**kernel("file_issue"), "step": "wrapup-op"},
+             call(REV, {"done": True}, step="work")]
         self.assertEqual(decide(*h)["done"], {"ok": False,
                                               "summary": "Review did not pass the change: The list still crashes."})
 

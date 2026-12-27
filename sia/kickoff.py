@@ -117,6 +117,12 @@ Write .sia/result.json: {"verdict": "pass" | "fail", "report": "...", "followups
 """ + VERDICT_WHY + """
 On pass, write change-note.md here with exactly: ## What changed (first line one plain sentence), ## What ran, ## What did not run (never empty), ## Returns (a number). No costs."""
 REVIEWER_SOURCES = "Under What changed, list which source issues this closes, fully or in part."
+# The review after the last return (workflow.MAX_RETURNS returns used): a fail ends the Run, so single cases go first
+# in followups instead of failing the whole change.
+REVIEWER_LAST = ("This is the last look: a fail ends the work and throws the whole change away. So fail only when an "
+                 "earlier finding is still there, for a reason 2, when a criterion is not met at all, or when what is "
+                 "left can do harm. When all that is left are single cases in which a criterion is not met, pass: put "
+                 "them first in followups, each with the command that shows it, and say so under What changed.")
 
 # The change note the reviewer kickoff asks for, in the shape of a target's "note" (sia/target.py).
 # aliases: the Chinese section names used before #828 are still read as these sections.
@@ -241,10 +247,11 @@ def builder(item: dict | None, request: str = "", bugfix: bool = False, remote_c
 
 
 def reviewer(item: dict | None, request: str = "", copy: str = "copy", prior_reports=(), repro: str | None = None,
-             project: dict | None = None, kernel_line: bool = False) -> str:
+             project: dict | None = None, kernel_line: bool = False, last: bool = False) -> str:
     """repro: the bug-fix line's middle, already rendered; None when the Order is not a bug fix.
     project: the project settings of the orchestration input (sia/target.py); None for SIA's own Orders.
-    kernel_line: the Order changes the Kernel and runs on SIA's own target; its review omits SIA lessons references."""
+    kernel_line: the Order changes the Kernel and runs on SIA's own target; its review omits SIA lessons references.
+    last: this review comes after Review sent the change back the most times allowed (kickoff.REVIEWER_LAST)."""
     goal = REVIEWER_GOAL.replace("@@RANGE@@", REVIEWER_RANGE_EMPTY if project and project["empty"] else REVIEWER_RANGE)
     lines = [REVIEWER_HEAD, goal.replace("@@WHAT@@", _what(item)[1]), _order_block(item, request)]
     if not (project or kernel_line):
@@ -252,8 +259,8 @@ def reviewer(item: dict | None, request: str = "", copy: str = "copy", prior_rep
     if prior_reports:
         listed = "\n".join(f"[{i}]\n{text}" for i, text in enumerate(prior_reports, 1))
         lines.append(f"Your earlier fail reports:\n{listed}\n"
-                     "Check each first (fixed or not, with evidence), then what the fixes changed. "
-                     "What else you find now goes in followups, unless it is a reason 1 or 2.")
+                     "Check each first (fixed or not, with evidence), then what the fixes changed."
+                     + ("" if last else " What else you find now goes in followups, unless it is a reason 1 or 2."))
     if repro is not None:
         lines.append(f"The builder's repro: {repro}. Rerun the check on start and on HEAD.")
     lines.append(REVIEWER_TAIL)
@@ -262,6 +269,8 @@ def reviewer(item: dict | None, request: str = "", copy: str = "copy", prior_rep
     lines = [line.replace("@@COPY@@", copy) for line in lines]
     if project:  # put in after the copy's name is filled, so the command stays verbatim
         lines.insert(3, GOAL + "\n" + REVIEWER_CHECK.replace("@@CHECK@@", project["check_text"]))
+    if last:
+        lines.append(REVIEWER_LAST)
     return "\n".join(lines)
 
 

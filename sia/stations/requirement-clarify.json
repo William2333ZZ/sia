@@ -1,10 +1,10 @@
 {
   "name": "requirement-clarify",
   "purpose": "Turns the request into requirements that can be checked.",
-  "criteria": ["目标、范围、业务边界明确", "验收标准可检查", "信息不足处列出假设和待确认项"],
+  "criteria": ["The goal, what is part of it and what is not are clear", "Each acceptance criterion can be checked", "What is not known is listed, as an assumption or as an open question"],
   "runner": "agent",
-  "agents": [{"role": "需求定型", "skills": []}],
+  "agents": [{"role": "clarifier", "skills": []}],
   "inputs": ["request"],
   "outputs": ["requirement"],
-  "environment": {"reads": ["工作区文档"], "writes": ["工作区文档"], "tools": []}
+  "environment": {"reads": ["the documents"], "writes": ["the documents"], "tools": []}
 }

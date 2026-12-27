@@ -404,15 +404,17 @@ def _prior_reports(h: list[dict]) -> list[str]:
 
 
 def _review_prompt(item: dict | None, request: str, h: list[dict] | None = None) -> str:
-    # 第一次审查的提示词固定；复审只多附把关方自己此前的不通过结论，不带动手方的任何说明，也不提第几次。
+    # 第一次审查的提示词固定；复审只多附把关方自己此前的不通过结论，不带动手方的任何说明，也不说第几次；
+    # 退回满 MAX_RETURNS 次后的那次审查附上“最后一次”那一段（kickoff.REVIEWER_LAST）。
     repro = None
     if is_bugfix(item):
         given = _repro(h or [])
         missing = [k for k, label in REPRO_PARTS if label in _repro_missing(given)]
         repro = kickoff.repro_text(given, missing, _clip)
     kernel_line = _tgt() is target.SIA and is_kernel_line(item)
-    return kickoff.reviewer(item, request, REVIEW_COPY, _prior_reports(h or []), repro, _tgt().get("project"),
-                            kernel_line)
+    prior = _prior_reports(h or [])
+    return kickoff.reviewer(item, request, REVIEW_COPY, prior, repro, _tgt().get("project"),
+                            kernel_line, last=len(prior) >= MAX_RETURNS)
 
 
 WRAPUP = """\
@@ -1337,8 +1339,9 @@ def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn) -> dict:
 
 
 def _last_verdict(h: list[dict]) -> dict:
-    """最近一次审查结论（_conclusion）的结果；还没有结论时为空。"""
-    for e in reversed(h):
+    """最近一次审查结论（_conclusion）的结果；进了收尾之后把关方的回复不算，还没有结论时为空。"""
+    start = _wrapup_start(h)
+    for e in reversed(h if start is None else h[:start]):
         if _conclusion(e):
             res = e.get("result")
             return res if isinstance(res, dict) else {}

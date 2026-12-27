@@ -37,7 +37,7 @@ from kernel import ownership  # noqa: E402
 LEFT_OUT = {
     "the owner's research, triage trials, Orders and rehearsals": (
         "docs/research/*", "sia/tests/triage_bench/*", "sia/tests/test_triage_bench_*", "sia/tests/test_triage_rehearsal*",
-        "sia/tests/test_workflow_backlog_doc.py", "sia/tests/order_cases/*",
+        "sia/tests/order_cases/*",
         "sia/tests/test_order.py::RealCases", "sia/tests/test_order_picking.py::Rehearsal",
         "sia/tests/test_order_picking.py::Rehearsal2", "sia/tests/test_order_picking.py::test_rehearsal_2_record_corrections"),
     "how the owner decided, and the tests that quote it": (
@@ -104,7 +104,6 @@ REWORDED = {
         (r" \([^()\n]*(?<!`)#(?!9\d{3})\d{2,}[^()\n]*\)", ""),
         (r"(?<!`)#(?!9\d{3})(\d{3,})\b", r"#9\1")),
     "sia/tests/test_triage_role.py": ((r"#(162|520)\b", r"#9\1"),),
-    "sia/tests/test_kernel_doc_citations.py": ((r"\(len\(files\), 150\)", "(len(files), 50)"),),
     "sia/tests/test_decision_policy.py": (
         (r'(?m)^ +self\.assertIn\("#214", rules\["L"\]\)\n +case1 = .*\n +self\.assertIn\("#190".*\n', ""),
         (r', "docs/research"\)', ")")),
