@@ -63,6 +63,7 @@ with open(os.environ["HOME"] + "/browsed", "a") as f:
     print(at, *sys.argv[1:], sep="\\t", file=f)
 """
 LINK = r"http://127\.0\.0\.1:\d+/#key=[\w-]{43}"
+SSH = "198.51.100.7 50123 10.0.0.4 22"  # SSH_CONNECTION as on a server in a cloud: the last address is known only inside it
 
 
 class Case(unittest.TestCase):
@@ -78,7 +79,8 @@ class Case(unittest.TestCase):
         self.program("browser", BROWSER)
         (self.person / "tmp").mkdir()
         self.env = {"HOME": str(self.person), "PATH": f"{self.bin}:{os.environ['PATH']}", "TMPDIR": str(self.person / "tmp"),
-                    "BROWSER": str(self.bin / "browser"), "STARTED": str(self.started), "LANG": "en_US.UTF-8"}
+                    "BROWSER": str(self.bin / "browser"), "STARTED": str(self.started), "LANG": "en_US.UTF-8",
+                    "DISPLAY": ":0"}  # they sit at a desktop
         self.github = self.person / "github"
         (self.github / "server").mkdir(parents=True)
         (self.github / "server" / "main.py").write_text(PAGE)
@@ -103,7 +105,8 @@ class Case(unittest.TestCase):
         """bin/sia with those words, its page pinned to the stand-in's."""
         return [sys.executable, "-c", f"""import os, signal, sys; sys.path.insert(0, {str(REPO)!r})
 signal.signal(signal.SIGINT, signal.default_int_handler)  # as in a terminal, also where the tests run in the background
-from kernel import cli, console
+from kernel import cli, console, launcher
+launcher.SYSTEM, console.platform.release = os.environ.get("SYSTEM", launcher.SYSTEM), lambda: os.environ.get("RELEASE", "")
 console.URL, console.COMMIT = {self.page_at!r}, {self.commit!r}
 console.DOWNLOAD_SECONDS = float(os.environ.get("GIT_MAY_TAKE", 60))
 # When BROWSER fails, webbrowser goes on to the real one of whoever runs these tests
@@ -358,6 +361,74 @@ exec "{shutil.which("git")}" "$@"
         code, out = self.sia("open", "--console", str(self.person))
         self.assertEqual((code, len(self.pages())), (runs.EXIT_REFUSED, 1), out)
         self.assertIn("has no server/main.py", out)
+
+
+class FromAnotherComputer(Case):
+    """The person is logged in from the computer that their browser is on."""
+
+    def says_the_way(self, out: str) -> str:
+        """The link in out, after checking that the way to it stands before it, and that no address is made up."""
+        link = re.search(LINK, out)[0]
+        port = urlsplit(link).port
+        self.assertIn(f"\n    ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:{port}:127.0.0.1:{port} LOGIN\n", out)
+        self.assertLess(out.index("ssh -N"), out.index(link))
+        self.assertLessEqual(max(map(len, out[:out.index(link)].splitlines()[1:])), 79, "a terminal breaks longer lines")
+        for address in SSH.split()[::2]:
+            self.assertNotIn(address, out)
+        return link
+
+    def test_it_says_how_to_get_there_and_starts_no_browser_here(self):
+        sudo = {"SYSTEM": "linux", "RELEASE": "5.15.0-91-generic"}  # which takes SSH_CONNECTION away
+        for env in ({"SSH_CONNECTION": SSH}, {"SSH_CONNECTION": SSH, "DISPLAY": "localhost:10.0"},
+                    {**sudo, "DISPLAY": ""}, {**sudo, "DISPLAY": "localhost:10.0"}):
+            for argv in (("open",), ("open", "--no-browser")):
+                with self.subTest(env=env, argv=argv):
+                    code, out = self.sia(*argv, **env)
+                    self.assertEqual(code, runs.EXIT_OK, out)
+                    self.says_the_way(out)
+        _, out = self.sia("open")
+        self.assertNotIn("ssh", out)
+        self.until(self.browsed.exists)
+        self.assertEqual(self.opened(), [re.search(LINK, out)[0]], "a browser was started for somebody who is not here")
+
+    def test_a_page_that_is_up_already_is_found_from_there_too(self):
+        link = self.link(self.background("open", "--no-browser"))
+        code, out = self.sia("open", answers=(), SSH_CONNECTION=SSH)
+        self.assertEqual((code, self.says_the_way(out)), (runs.EXIT_OK, link), out)
+
+    def test_in_wsl_without_a_screen_the_browser_is_on_windows(self):
+        wsl = {"SYSTEM": "linux", "RELEASE": "5.15.167.4-microsoft-standard-WSL2", "DISPLAY": ""}
+        code, out = self.sia("open", **wsl)
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertRegex(out, r"\nOpen the link below in your browser on Windows\.\n(.*\n)*.*" + LINK)
+        self.assertNotIn("ssh", out)
+        _, out = self.sia("open", SSH_CONNECTION=SSH, **wsl)
+        self.says_the_way(out)
+
+    def test_a_linux_desktop_opens_its_browser(self):
+        for env in ({"DISPLAY": ":0"}, {"DISPLAY": "", "WAYLAND_DISPLAY": "wayland-0"}):
+            with self.subTest(env):
+                self.browsed.unlink(missing_ok=True)
+                _, out = self.sia("open", SYSTEM="linux", **env)
+                self.assertNotIn("ssh", out)
+                self.until(self.browsed.exists)
+                self.assertEqual(self.opened(), [re.search(LINK, out)[0]])
+
+    def test_ssh_takes_the_line_with_whatever_they_log_in_with(self):
+        if not shutil.which("ssh"):
+            self.skipTest("no ssh here")
+        key = self.person / "key.pem"
+        key.touch()
+        _, out = self.sia("open", SSH_CONNECTION=SSH)
+        line = re.search(r"ssh -N .* -L 127\.0\.0\.1:(\d+):.* LOGIN", out)
+        for login, there in (("-J me@a.invalid me@b.invalid", {"hostname b.invalid", "proxyjump me@a.invalid"}),
+                             ("me@server.invalid", {"user me", "hostname server.invalid", "port 22"}), ("my-server", {"hostname my-server"}),
+                             ("-p 2222 -i key.pem me@server.invalid", {"user me", "port 2222", "identityfile key.pem"})):
+            with self.subTest(login):
+                words = line[0].replace("LOGIN", login).split()[1:]
+                said = subprocess.run(["ssh", "-G", "-F", "/dev/null", *words], cwd=self.person, capture_output=True,
+                                      text=True).stdout.splitlines()
+                self.assertLessEqual({*there, f"localforward [127.0.0.1]:{line[1]} [127.0.0.1]:{line[1]}", "exitonforwardfailure yes"}, set(said))
 
 
 class WhatRuns(Case):

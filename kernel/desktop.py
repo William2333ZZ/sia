@@ -76,8 +76,8 @@ def opens() -> Path | None:
 
 
 def here() -> bool:
-    """Whether the person sits at this computer. Over ssh a click would open the page where they are not."""
-    return not os.environ.get("SSH_CONNECTION")
+    """Whether the person's browser is on this computer. Else a click would open the page where they are not."""
+    return not console.way_there()
 
 
 def hint(home: Path) -> str:

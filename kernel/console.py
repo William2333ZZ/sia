@@ -24,6 +24,7 @@ import fcntl
 import hashlib
 import http.client
 import os
+import platform
 import re
 import select
 import shutil
@@ -64,6 +65,27 @@ NO_ROOM = f"There is no room left on this disk for SIA's page, which goes to {FO
 NO_GIT = f"SIA gets its page with git, which {{}}: {doctor.INSTALL_GIT} Then run this again."
 NO_BROWSER = "SIA's page is up, but no browser opened to show it: open your browser, then click SIA again."
 STUCK = "SIA's page is held up by something that does not end: restart this computer, then run this again."
+# The link opens whatever has that port on the person's own computer. So ssh ends when it cannot have it, and the first
+# 127.0.0.1 is there because without it ssh on a Mac is content with ::1
+WAY_THERE = """
+To see the page in the browser on your own computer:
+
+  1. There, open a new terminal and type this line. In place of LOGIN put all
+     that you type after `ssh` to log in here, such as user@address.
+
+    ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:{port}:127.0.0.1:{port} LOGIN
+
+     It may ask for your password. Then it shows nothing, and you let it run.
+     If it says that the address is in use already, stop this page with Ctrl+C
+     and open it with `sia open --port 50999`.
+     If you log in over a computer in between, type the line on both, each
+     time with the login of the next one.
+
+  2. There, open the link below in the browser.
+
+A VS Code that is itself connected to this computer needs only step 2.
+"""
+ON_WINDOWS = "\nOpen the link below in your browser on Windows.\n"
 
 
 class Refused(Exception):
@@ -80,8 +102,8 @@ def say(*lines: str) -> None:
 def options(p: argparse.ArgumentParser) -> None:
     p.add_argument("folder", nargs="?", metavar="HOME", help=f"the SIA home (without it SIA_HOME, else {doctor.USUAL_HOME})")
     p.add_argument("--home", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
-    p.add_argument("--port", default="0", help="give the page this port, for a tunnel perhaps. Without it the page has one that no "
-                                               "program of a Run can listen on, which is safer: SECURITY.md says why")
+    p.add_argument("--port", default="0", help="give the page this port. Without it the page keeps one of its own that no program of a "
+                                               "Run can listen on, which is safer: SECURITY.md says why")
     p.add_argument("--no-browser", action="store_true", help="leave the browser closed; the link is printed either way")
     p.add_argument("--console", metavar="FOLDER", help="run the copy of SIA console in this folder of yours, unchecked, "
                                                       "instead of the one SIA downloads")
@@ -111,9 +133,8 @@ def run(home: Path, port: str = "0", own: str | None = None, browser: bool = Tru
                 process, link = _answering(up)
                 ends = ("A click opened it, and it ends after a day in which no tab asked it for anything. To stop it now"
                         if _clicked(held.name, process) else "Ctrl+C in the terminal where it runs stops it, and so does")
+                _lead(link, held.name, browser)
                 say(f"The page of this home is open already: {link}", f"{ends}: kill {process}", *([hint] if hint else []))
-                if browser:
-                    _show(link, held.name)
                 return runs.EXIT_OK
             argv = _command(home, port, own)
             if hint:
@@ -313,6 +334,26 @@ def _answers(link: str) -> bool:
         page.close()
 
 
+def way_there() -> str:
+    """What to say to a person whose browser is on another computer, with a gap for the port; "" when it is on this one.
+    SSH_CONNECTION says that they logged in from another one. `sudo -i` takes it away, but a Linux that can show no window of
+    its own has no browser either: a DISPLAY that names a host is another computer's screen. WSL without a screen is
+    Windows' own, which reaches the link."""
+    if os.environ.get("SSH_CONNECTION"):
+        return WAY_THERE
+    if launcher.SYSTEM != "linux" or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY", "").startswith((":", "unix")):
+        return ""
+    return ON_WINDOWS if "microsoft" in platform.release().lower() else WAY_THERE
+
+
+def _lead(link: str, file: str, browser: bool) -> None:
+    """Bring the person to link, which is said next: in the browser here, or with the way to it from where their browser is."""
+    if way := way_there():
+        say(way.format(port=urlsplit(link).port))
+    elif browser:
+        _show(link, file)
+
+
 def _show(link: str, file: str, seconds: float = 0) -> bool:
     """Open the browser on link, which file leads to. False when that failed within so many seconds. It waits no longer: some
     browsers stay until they are closed. On macOS an agent can read every command line, so the link is in none. Elsewhere it
@@ -472,8 +513,7 @@ def _serve(argv: list[str], held, browser: bool) -> int:
             if link is None and (link := LINK.search(line)) and p.poll() is None:  # else a click ended it, and has the lock now
                 with open(held.name, "a") as file:
                     file.write(LEADS % link[0])
-                if browser:
-                    _show(link[0], held.name)
+                _lead(link[0], held.name, browser)
             say(line.rstrip("\n"))
     finally:
         p.terminate()

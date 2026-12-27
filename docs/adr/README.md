@@ -548,6 +548,11 @@ Code there can do all that the person can, so who chooses it matters:
 - A home's page holds a lock on a file in that folder, which has its link, for as long as it lives. A second `sia open`
   goes by that, never by who answers on a port. A page somebody started by hand has no such lock, so another starts
   beside it, on another port.
+- A person who is logged in from another computer reaches the page through the port forwarding of their own ssh, so it
+  never has to listen to the network. The Kernel does not know how they log in: `SSH_CONNECTION` names an address inside the
+  server's own network, and nothing names the port, the key file or the name in their ssh settings. A guessed address would
+  look right and fail, so the printed line has a gap for what the person knows. No browser is started then, because it would
+  come up where they are not.
 - The page listens on 127.0.0.1 only. It keeps the chat for each home apart. For a home in the temporary folder, such
   as the demo's, `sia open` has it kept beside that home, so removing the demo removes that too. The copy of the page
   and the small lock file stay in `~/.sia-open`.
