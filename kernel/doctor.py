@@ -496,7 +496,8 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
         return code, json.dumps({"passed": passed, "says": says, "notes": [*(s.text for s in notes), *besides]}, ensure_ascii=False)
     if passed is False:
         repair = (f"Push a repair to {p.repo} and write this again" if not local else
-                  f"Commit a repair in {mine} and write this again" if mine else "Commit a repair in your folder and connect that again")
+                  f"Commit a repair on the branch {project_tree.branch_there(k, name) or p.branch} of {mine} and write this again" if mine else
+                  "Commit a repair in your folder and connect that again")
         says += (f"\nSIA takes no change until it passes. {repair}, or give another command: "
                  f"`sia project onboard {shlex.quote(mine or p.repo)} --check \"<command>\"`")
     return code, "\n".join((f"It passed. {says}" if passed else says, *besides))

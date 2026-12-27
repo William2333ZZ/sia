@@ -52,6 +52,10 @@ LIST_LIMIT = 1000
 # gh issue list reads only the first 100 comments of each issue, the oldest; gh issue view reads them all.
 LIST_COMMENTS = 100
 
+# As whom SIA commits: what it delivers to a project comes into the person's own folder with this name.
+IDENTITY = {"GIT_AUTHOR_NAME": "SIA Kernel", "GIT_AUTHOR_EMAIL": "sia-kernel@localhost",
+            "GIT_COMMITTER_NAME": "SIA Kernel", "GIT_COMMITTER_EMAIL": "sia-kernel@localhost"}
+
 
 class CommentLost(ConfigError):
     """close() closed the issue, or close_pr() the pull request, then could not leave the comment after it. It is
@@ -129,8 +133,8 @@ class GitHubChannel(Protocol):
     def pr_comment(self, number: int, body: str) -> None: ...
 
     def merge_pr(self, number: int, head_sha: str, subject: str, body: str) -> None:
-        """Merge the PR into its target branch with a merge commit; not merged when the PR's branch head is not
-        head_sha."""
+        """Merge the PR into its target branch, on GitHub with a merge commit; not merged when the PR's branch head is
+        not head_sha."""
 
     def close_pr(self, number: int, comment: str) -> None:
         """Close the PR, then leave the comment: a close that fails leaves no comment."""
@@ -457,11 +461,13 @@ class FakeGitHub:
         if subprocess.run(["git", "--git-dir", repo, "merge-base", "--is-ancestor", base, head]).returncode:
             raise ConfigError(f"GitHub operation did not succeed (fake GitHub, merge_pr): PR #{number} does not merge "
                               f"into {pr['base']}")
-        merged = _git(Path(repo), "commit-tree", f"{head}^{{tree}}", "-p", base, "-p", head,
-                      "-m", f"{subject}\n\n{body}", env=_FAKE_IDENTITY).strip()
+        merged = self._merged(repo, base, head, f"{subject}\n\n{body}")
         _git(Path(repo), "update-ref", f"refs/heads/{pr['base']}", merged, base)
         pr.update(state="merged", merge_commit=merged)
         self._write(data)
+
+    def _merged(self, repo: str, base: str, head: str, message: str) -> str:
+        return _git(Path(repo), "commit-tree", f"{head}^{{tree}}", "-p", base, "-p", head, "-m", message, env=IDENTITY).strip()
 
     @_fallible("close_pr")
     def _close_pr(self, number):
@@ -502,9 +508,10 @@ class LocalGitHub(FakeGitHub):
     def _write_fails(self, data: dict, op: str) -> None:
         pass
 
-
-_FAKE_IDENTITY = {"GIT_AUTHOR_NAME": "fake-github", "GIT_AUTHOR_EMAIL": "fake-github@localhost",
-                  "GIT_COMMITTER_NAME": "fake-github", "GIT_COMMITTER_EMAIL": "fake-github@localhost"}
+    def _merged(self, repo: str, base: str, head: str, message: str) -> str:
+        """No merge commit: finished work is one commit on top of that branch, and comes into a person's own branch as that. One `git
+        revert` takes it back."""
+        return head
 
 
 def _git(repo: Path, *args: str, env: dict | None = None) -> str:

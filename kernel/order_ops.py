@@ -106,6 +106,8 @@ def _approve_and_lock(k, gh, n: int, *args, **kw) -> None:
 
 def order_problem(desk: desks.Desk, n: int, issue: dict | None) -> str:
     """What about Order n itself, as fetched now, keeps it from being approved; "" when nothing does."""
+    if issue is None and _without_github(desk.k):
+        return f"there is no {desk.show(n)}. `sia order list` shows the Orders."
     if issue is None:
         return (f"{desk.show(n)} does not exist, or was not opened by a trusted account"
                 " (only the repository owner and the accounts in the Kernel config's github.trusted_authors count, ADR-0036).")
@@ -114,6 +116,11 @@ def order_problem(desk: desks.Desk, n: int, issue: dict | None) -> str:
                 f"{desk.show(n)} is closed. `sia order back {desk.show(n).lstrip('#')}` opens it again.")
     why = desks.wrong_queue(desk, issue)
     return f"{desk.show(n)}: {why}." if why else ""
+
+
+def _without_github(k) -> bool:
+    """This home keeps its own Orders, and only the person files them there."""
+    return (k.config.raw().get("github") or {}).get("kind") == "local"
 
 
 def take_label_off(desk: desks.Desk, n: int) -> None:
@@ -182,7 +189,8 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
         issue = desk.gh.get_issue(n)
         if why_not := why_not_approvable(desk, n, issue) or _run_in_the_way(desk, n, note):
             return False, f"Not approved: {why_not}" + (
-                "" if issue else " To do what someone else asked, open an Order of your own that says it clearly, and approve that one.")
+                "" if issue or _without_github(k) else
+                " To do what someone else asked, open an Order of your own that says it clearly, and approve that one.")
         chosen.append((desk, n, issue))
     from kernel import advice
     if changed := [desk.show(n) for desk, n, issue in chosen if desk.is_sia and advice.outdated(k, n, issue)]:
@@ -198,7 +206,9 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
             lines.append(f"Not approved: {e}.")
             continue
         take_label_off(desk, n)
-        lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" in {desk.repo}."))
+        waits = desks.project_problem(k, {"project": desk.project_of(issue.get("labels"))})
+        lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" in {desk.repo}.")
+                     + (f" It cannot start now: {waits[:1].lower()}{waits[1:]}." if waits else ""))
     return ok, "\n".join(lines)
 
 

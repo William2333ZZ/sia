@@ -207,8 +207,7 @@ class Guide:
         if self.folder is None and there:
             self.project = list(there.values())[-1]
             return say(f"  Already on SIA: {', '.join(there)}",
-                       "  Orders start from SIA's copy of a project, which does not follow your folder. To see whether it is",
-                       f"  behind, or to connect another project: {doctor.sia(self.home, 'start')} <its folder>")
+                       f"  To connect another project: {doctor.sia(self.home, 'start')} <its folder>")
         if self.folder is None:
             self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x))), k))
         try:
@@ -217,15 +216,15 @@ class Guide:
             raise Stopped(runs.EXIT_REFUSED, f"Nothing changed: {str(e).rstrip('.')}.") from None
         self.project, self.alone = plan.p, self.by_hand(plan.p.name)
         notes = [f"  {onboard.told(s, True)}".replace("\n", "\n  ") for s in plan.steps if s.note and s.text != self.told]
-        changes = [f"  {onboard.told(s, True)}" for s in plan.steps if s.change]
+        changes, asks = [f"  {onboard.told(s, True)}" for s in plan.steps if s.change], any(s.change and not s.by_itself for s in plan.steps)
         if plan.connected:
             say(f"  Already on SIA, as {plan.p.name}: {self.folder}", *notes)
-            if changes and not (sys.stdin and sys.stdin.isatty()):  # not needed to go on, so nothing stops here
+            if asks and not (sys.stdin and sys.stdin.isatty()):  # not needed to go on, so nothing stops here
                 say("  SIA did not do this yet, as nobody can be asked here:", *(f"  - {s.text}" for s in plan.steps if s.change),
                     "  This does it:", f"  {doctor.sia(self.home, 'project', 'onboard', str(self.folder))}")
                 changes = []
             say(*changes)
-            if changes and not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
+            if changes and asks and not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
                 changes = []
         else:
             say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:", *changes, *notes)
@@ -294,8 +293,6 @@ class Guide:
         k, p = Kernel(self.home), self.project
         desk = desks.named(k, p.name) if p.own_queue else desks.sia(k)
         number = "<the number it gave>" if desk.gh.list_issues() else desk.show(1).lstrip("#")
-        copy = project_tree.local_copy(k, p.name)
-        into = shlex.quote(str(self.folder)) if self.folder else "<your project folder>"
         home = [] if doctor.needs_no_name(self.home) else [f"    export SIA_HOME={shlex.quote(str(self.home))}"]
         alias = [] if doctor.sia() == "sia" else [f"    alias sia={shlex.quote(doctor.sia())}"]
         use = "These two lines make `sia` a command in this terminal. To keep it, add them" if home and alias else \
@@ -321,7 +318,7 @@ class Guide:
             f"    sia approve {number}", *run, "", *after, "",
             f"  Approval locks the text. The Run uses your plan and stops at {_caps(k.config.raw())}.",
             f"  `sia status` says how it goes, and `sia changes {number}` what it changed. Then bring it into your folder:",
-            f"    git -C {into} pull --no-rebase --no-edit {shlex.quote(str(copy))} {p.branch}", "")
+            f"    sia project bring {p.name}", "")
         say(*(["  To watch all this in your browser, click SIA among your apps."] if self.app() else [
             "  To watch all this in your browser, type this in a second terminal and leave it running. It needs Node.js:",
             f"    {doctor.sia(self.home, 'open')}"]))

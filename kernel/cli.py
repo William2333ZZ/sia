@@ -13,7 +13,7 @@ import os
 import sys
 from pathlib import Path
 
-from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, publish, tidy, version_flow
+from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, own_folder, publish, tidy, version_flow
 from kernel import changes, console, demo, desktop, doctor, model_login, runs, service, sia_switch, start, status, supply
 from kernel.supervisor import Kernel
 
@@ -129,8 +129,10 @@ def _named(form: str) -> str:
     return " ".join(words[:2]) if words[0] == "order" else words[0]
 
 
-# The options of `sia project` that another action than onboard, which takes all of them, takes too.
-PROJECT_OPTIONS = {"add": ("check", "branch"), "try": ("json",)}
+# The options of `sia project` that each action takes.
+PROJECT_OPTIONS = {"onboard": ("check", "branch", "queue", "seats", "line", "folder", "same", "public", "dry_run", "json", "as_name"),
+                   "add": ("check", "branch"), "try": ("json",), "bring": ("json",), "leave-out": ("json",),
+                   "offer": ("json",)}
 # What onboard's say of a project that is connected already.
 CONNECTED = {"folder": "folder <name> <your folder>", "public": "public <name> yes", "queue": "queue <name> own", "line": "line <name> <Line>"}
 
@@ -141,14 +143,13 @@ def _not_with(args, more: list[str], argv: list[str]) -> str:
     apart = [args.repo] * (args.action == "onboard" and args.repo is not None) + more
     if apart := " ".join(sorted(apart, key=argv.index)) if args.check else "":
         return f"{apart} stands apart from the test command. Put the whole command in quotes, such as --check \"{args.check} {apart}\"."
-    if args.repo is not None and args.action in ("onboard", "try", "remove", "list"):
+    if args.repo is not None and args.action in ("onboard", "try", "bring", "remove", "list"):
         return f"`sia project {args.action}` does nothing with {args.repo}."
-    if args.action == "onboard":
-        return ""
-    for name in ("check", "branch", "queue", "seats", "line", "folder", "same", "public", "dry_run", "json", "as_name"):
+    for name in dict.fromkeys(name for takes in PROJECT_OPTIONS.values() for name in takes):
         if getattr(args, name) not in ("", None, False) and name not in PROJECT_OPTIONS.get(args.action, ()):
             option = "--" + {"as_name": "name", "dry_run": "dry-run"}.get(name, name)
-            goes_with = " or ".join(f"`sia project {x}`" for x in ("onboard", *(x for x, takes in PROJECT_OPTIONS.items() if name in takes)))
+            takes_it = [f"`sia project {x}`" for x, takes in PROJECT_OPTIONS.items() if name in takes]
+            goes_with = " or ".join(filter(None, (", ".join(takes_it[:-1]), takes_it[-1])))
             return f"{option} goes with {goes_with}." + (
                 f" For a project that is connected already, write `sia project {CONNECTED[name]}`." if name in CONNECTED else "")
     return ""
@@ -215,22 +216,24 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     sp = command("project", "Connect a project, or change how SIA works on it",
                  "onboard <owner/repo or directory> connects one in one step: it checks the repository, registers it, sets its queue "
                  "and seats, installs its Line, makes the labels, and says how to open the first Order. Running it again changes "
-                 "nothing. try <name> runs its test command once, as a Run does, and says whether it passes. remove <name> takes one off "
-                 "again and deletes nothing. "
+                 "nothing. try <name> runs its test command once, as a Run does, and says whether it passes. bring <name> brings what SIA finished "
+                 "into your own folder, in a home without GitHub. leave-out <name> <Order> has SIA offer that one no more, and "
+                 "offer <name> <Order> has it offer that one again. remove <name> takes a project off again and deletes nothing. "
                  "Each of the others does one thing: add registers a project, and list shows them. queue <name> own puts its "
                  "Orders in its own repository (ADR-0027). public <name> yes says that everyone may read what SIA writes in its "
                  "repository, and no takes that back: without it SIA writes only in a private one. packages <name> yes lets its tests, "
                  "and the agents that work on it, install packages on Linux, where nothing in the sandbox reaches the internet by "
                  "itself. A host after yes is open too, and no takes it all back. goal <name> \"<goal>\" says what "
                  "it should become, and SIA goes by that when it judges the Orders. line <name> <Line> sends its Orders through that "
-                 "installed Line, and through the home's when no Line is named. folder <name> <directory> says which one is your own checkout, so that SIA's page lists your git "
-                 "worktrees, and no directory forgets it")
-    sp.add_argument("action", choices=("add", "list", "queue", "public", "packages", "goal", "line", "folder", "onboard", "try", "remove"))
+                 "installed Line, and through the home's when no Line is named. folder <name> <directory> says which one is your own "
+                 "checkout, so that SIA's page lists your git worktrees, and no directory forgets it")
+    sp.add_argument("action", choices=("add", "list", "queue", "public", "packages", "goal", "line", "folder", "onboard", "try", "bring",
+                                       "leave-out", "offer", "remove"))
     sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
                                             "for onboard, owner/repo, or a directory for a local queue")
     sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name; "
                                             "for folder, your own checkout; for public, yes or no; for packages, no, or yes and the hosts "
-                                            "beside the usual registries")
+                                            "beside the usual registries; for leave-out and offer, finished Orders")
     sp.add_argument("--check", default="", help="the check command, for example \"npm test\" (the Kernel runs only this; it reads none from the repo)")
     sp.add_argument("--branch", default=None, help="the branch to deliver to (default: the repository's own default branch)")
     sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard: the project name (default from the repo name; "
@@ -245,7 +248,7 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     sp.add_argument("--public", action="store_true", help="onboard: everyone may read what SIA writes in this public repository; "
                                                           "without it onboard asks, or refuses where it cannot ask")
     sp.add_argument("--dry-run", action="store_true", help="onboard: only say what it would do; change nothing")
-    sp.add_argument("--json", action="store_true", help="onboard, try: the answer for a program. onboard then asks nothing")
+    sp.add_argument("--json", action="store_true", help="onboard, try, bring, leave-out, offer: the answer for a program. onboard then asks nothing")
     ln = command("line", "Install a Line, list them, or undo an install",
                  "install <directory> takes the directory with line/ inside. back <name> goes back to the package before (ADR-0030)")
     ln.add_argument("action", choices=("install", "list", "back"))
@@ -379,7 +382,7 @@ def _main(argv: list[str]) -> int:
     if handed is not None:
         return handed
     args, more = p.parse_known_args(argv)
-    if more and not (args.cmd == "project" and (args.check or args.action == "packages")):
+    if more and not (args.cmd == "project" and (args.check or args.action in ("packages", "leave-out", "offer"))):
         p.error(f"unrecognized arguments: {' '.join(more)}")
     if args.cmd == "demo":  # reached only with --home: the home named is left alone
         print(demo.FORM, flush=True)
@@ -435,6 +438,8 @@ def _main(argv: list[str]) -> int:
                                       same=args.same, public=args.public, dry_run=args.dry_run, as_json=args.json)
     elif args.cmd == "project" and args.action == "try":
         code, report = doctor.try_command(kernel, args.name, args.json)
+    elif args.cmd == "project" and args.action in ("bring", "leave-out", "offer"):
+        code, report = own_folder.command(kernel, args.action, args.name, args.json, [x for x in (args.repo, *more) if x])
     elif args.cmd == "project":
         code, report = kernel.project(args.action, args.name, args.repo, args.check, args.branch, tuple(more))
     elif args.cmd == "line":

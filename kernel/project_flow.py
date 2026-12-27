@@ -11,13 +11,12 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
-import shlex
 import shutil
 import stat
 import tempfile
 from pathlib import Path
 
-from kernel import (agents, candidate_checks, desks, kernel_flow, landing, launcher, line_packages, project_tree,
+from kernel import (agents, candidate_checks, desks, kernel_flow, landing, launcher, line_packages, own_folder, project_tree,
                     projects, publish, review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief
@@ -196,6 +195,7 @@ def _checkout(k, a: dict) -> landing.Parked | landing.Done | None:
     p = project_tree.project(a)
     k.catch_stop_signals()
     k.runs.enter_running(a, keep_reason=True)
+    _take_newer(k, a, p)
     try:
         head = project_tree.fetch(k, p, project_tree.channel(k, p))
     except ConfigError as e:
@@ -225,6 +225,13 @@ def _checkout(k, a: dict) -> landing.Parked | landing.Done | None:
     return None
 
 
+def _take_newer(k, a: dict, p: project_tree.Project) -> None:
+    """What the person committed since comes into SIA's copy. Where it cannot, the Run goes on without it, and says so when it is done."""
+    a["project"].pop("without_newer", None)
+    if without := own_folder.take_newer(k, p, a["id"]):
+        a["project"]["without_newer"] = without
+
+
 def _after_review(k, a: dict) -> landing.Outcome | None:
     """After review: store the candidate as a tree, check the three things it must not hold, end straight away with no
     change, otherwise go on to the merge segment."""
@@ -252,9 +259,7 @@ def _after_review(k, a: dict) -> landing.Outcome | None:
         return landing.Rejected("The copy to push is not the one that passed Review: some of its content was not reviewed")
     if tree == base_tree:
         k.record.event("no_candidate", a["id"], project=p.name)
-        return landing.Done(runs.Finished.succeeded((a.get("reason") or "").rstrip("。.")
-                                                    + f". The work copy has no change from the project at the start, "
-                                                      f"so the project repo {p.repo} stays as it is."))
+        return _done(a, f"Nothing was changed, so {p.name} stays as it is.")
     a["change_note"] = review_copy.change_note(a)[:20000]
     a["project"]["candidate_tree"] = tree
     a["phase"] = "project_land"
@@ -282,6 +287,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
     for _ in range(MAX_MOVES):
         if k.stop_requested():  # stopped while waiting for the lock: do not swallow it
             return landing.Parked(runs.Paused.stopped())
+        _take_newer(k, a, p)
         try:
             gh = project_tree.channel(k, p)
             head = project_tree.fetch(k, p, gh)
@@ -400,8 +406,9 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             return _done(a, f"Opened PR #{number} into branch {p.branch} of the project repo {p.repo}, for you to "
                             "review and merge (merge_projects is false in the Kernel config).")
         if local:
-            return _done(a, f"Merged into branch {p.branch} of SIA's copy of the project; your own folder is as it was. "
-                            f"To bring the change in, run there: git pull {shlex.quote(gh.git_remote()[0])} {p.branch}")
+            without = f" It was made without your newest commits: {pr['without_newer']}." if pr.get("without_newer") else ""
+            return _done(a, f"Merged into branch {p.branch} of SIA's copy of the project.{without} `sia project bring {p.name}` brings it "
+                            "into your own folder.")
         return _done(a, f"Merged into branch {p.branch} of the project repo {p.repo} (PR #{number}).")
     return landing.Parked(runs.Paused.stopped(f"{p.branch} moved {MAX_MOVES} times in a row during the checks, so this was not "
                                               "merged. Run `sia resume` to try again"))

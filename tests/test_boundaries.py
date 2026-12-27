@@ -288,7 +288,8 @@ LAYERS = {
     "kernel_gate": (4, ("kernel_approval",)), "kernel_box": (4, ()),
     "kernel_checks": (4, ("kernel_box", "roundtrip_check")), "kernel_pr": (4, ("publish", "github_channel")),
     "projects": (4, ("config", "desks")), "line_packages": (4, ()), "project_tree": (4, ("github_channel",)),
-    "project_flow": (4, ("landing", "projects", "project_tree", "line_packages")),
+    "own_folder": (4, ("projects", "project_tree")),
+    "project_flow": (4, ("landing", "projects", "project_tree", "line_packages", "own_folder")),
     "self_check": (4, ()),  # not in the table: the SIA Line's self check; it imports calls, version_flow names it
     "model_login": (4, ()),  # not in the table: the model a gateway program works with; it imports calls
     # 5: dispatching Orders, and what runs beside it

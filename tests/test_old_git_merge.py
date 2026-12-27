@@ -74,6 +74,22 @@ class OldGit(unittest.TestCase):
             self.assertTrue(conflicts)
             self.assertTrue(self.show(got))
 
+    def test_a_folder_that_became_a_file_and_the_other_way_round(self):
+        """As long as the other side left it alone, whatever that side did beside it."""
+        folder, file = {"notes/a": "a\n", "notes/b": "b\n", "k": "k"}, {"notes": "one file\n", "k": "k"}
+        for base, ours, theirs in ((folder, file, {**folder, "note": "beside it\n"}), ({**folder, "note": "beside it\n"}, {**folder, "k": "K"}, file),
+                                   (file, folder, {**file, "k": "K", "notes.txt": "x\n"}), (folder, file, file)):
+            with self.subTest(base=base, ours=ours):
+                got, conflicts = self.merge(base, ours, theirs)
+                self.assertEqual(conflicts, [])
+                if project_tree._git_can_merge(self.repo):
+                    self.assertEqual((got, []), project_tree.merge_trees(self.repo, *map(self.tree, (base, ours, theirs))))
+        for theirs in ({**folder, "notes/c": "new\n"}, {**folder, "notes/a": "changed\n"}):
+            for sides in ((file, theirs), (theirs, file)):
+                got, conflicts = self.merge(folder, *sides)
+                self.assertTrue(conflicts)
+                self.assertTrue(self.show(got).keys() - {"k"}, "something is kept")
+
     def test_it_is_used_only_when_git_is_old(self):
         a, b = self.tree({"a": "1\n"}), self.tree({"a": "2\n"})
         with mock.patch.object(project_tree, "_git_can_merge", return_value=False), \

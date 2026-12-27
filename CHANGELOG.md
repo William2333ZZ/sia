@@ -74,8 +74,17 @@ On `master` since 0.2.0:
   on GitHub. With `--json`, `sia project onboard` says in data what it would do and what is missing.
 - `sia project try <name>` runs a project's test command once on the newest commits and shows its last lines. SIA
   remembers whether it passed, and `sia status` names each project whose tests have not passed yet.
-- `sia project onboard <your folder>`, `sia project try <name>` and `sia start <your folder>` take the newer commits of
-  your folder into SIA's copy. Before, you had to type two `git` commands.
+- In a home without GitHub, SIA takes the newer commits of your folder into its copy before each Run, and at once when
+  you connect the folder again or try its tests, and it does not go on from a commit that you changed or took out.
+  Before, it worked from old commits until you had typed two `git` commands.
+- `sia project bring <name>` brings what SIA finished into your folder, also when you went on working there meanwhile,
+  and `sia status` names what is finished and not in your folder yet. Before, it named a `git pull` that failed as
+  soon as you had committed something. Your folder only goes forward: SIA puts its work on top of your last commit in
+  its own copy first. Each Order is one commit there. Work that does not fit any more, because you changed the same
+  lines since, is set aside and named, and holds up nothing. `sia project leave-out my-app 12` leaves it out, and `sia
+  project offer my-app 12` takes that back. When a later Order was built on that one, SIA says so.
+- A project whose folder you moved goes on from there. After you gave the folder another name too, or when you connect a second
+  folder of a project, SIA asks once whether it is the same project.
 - On Linux a project whose tests install packages can be used: `sia project packages <name> yes` lets its tests, and
   the agents that work on it, reach the hosts of npm, Yarn, PyPI, crates.io, Go, RubyGems and Packagist. Name another
   host after `yes`, and take it all back with `no`. Nothing else is open, neither your computer nor its local network.

@@ -690,3 +690,49 @@ reason and the command. It is handed back when the tests had passed without that
 to which a tool reports its use. A check that failed without the word asked for no host, so it is handed back like any other.
 Enforced by `projects.packages`, `projects.set_packages`, `launcher._checked`, `launcher.serving_egress`, `agents.with_packages`,
 `kernel/egress.py`, `tests/test_packages.py`, `tests/test_egress.py` and `tests/test_linux_isolation.py`.
+
+## ADR-0048. SIA's branch is your branch, with the finished work on top that your folder never had
+
+In a home without GitHub, SIA works on a copy of its own, and nothing connected that copy with the person's folder. The person had to
+connect the folder again before SIA saw a newer commit, and to type a `git pull` from SIA's copy for finished work. SIA
+built on old commits without a word, and git refused that pull as soon as both sides had gone on.
+Now SIA's branch in that copy is the person's branch as it is, plus one commit for each finished Run that the folder never had.
+SIA makes no merge commit there, so one `git revert` takes a finished Run back.
+When the person's branch is at another commit than last time, forward or not, SIA's copy goes there too, and those commits
+are put on top anew, as `git rebase` does. This happens before each Run of a project and again before its work is merged, when
+the folder is connected again, when its tests are tried, and at `sia project bring`.
+A first version merged the two histories, and had to guess what it means that one side lacks a commit. A key that was amended
+away came back, `git reset` ended in a merge by hand, and after merges in both directions a deleted file came back. This rule leaves
+nothing to guess. What the folder had and has no more was thrown away, also work of SIA that had been there.
+Finished work that does not fit any more, because the person changed or removed the same lines, is set aside (`refs/sia/aside/`).
+SIA names it and goes on from the person's commits, so it holds up nothing, as a pull request with conflicts holds up nothing. It
+is tried again whenever the folder moves. The person takes over by hand what they want of it, and leaves it out
+(`sia project leave-out`), until they have SIA offer it again (`sia project offer`). Both were options of `bring` first. Whoever left out
+one of three then got the other two into their folder with the same command.
+Each finished Run is tried by itself. SIA first set aside with it all that was finished later. Whoever then left out what they
+were told to leave out lost work that fits. git cannot tell which Run needs another one. The project's tests can, at its next Run.
+Only where a change does not fit and would fit with one that the person left out, SIA says that it builds on that one. Nothing is
+wrong with their files then, and to have SIA offer the other one again is the whole way out.
+A second version kept SIA's copy where it was then, and gave the person the `git` command that merges the two. Every command of
+git that merges overwrites a file that git ignores and says nothing, and this one brought back a commit that the person had just
+thrown away. So SIA names no such command any more.
+SIA remembers which finished work it offers no more (`refs/sia/left/`): what the person left out, and what they changed or
+removed after it had come. Without that, SIA's silence would mean that it is in the folder. Which commit both had in common
+last is remembered for each folder and branch (`refs/sia/seen/`), as another folder never had what this one had.
+SIA's copy keeps the commits from before (`refs/sia/before/`), so `sia changes` still finds what a Run made. A key that was ever
+committed stays there too, and has to be changed, as after any push.
+A Run goes on from the copy as it is when the folder is away, and says so in its last words: a disk that is not plugged in is no
+reason to stop.
+Finished work goes into the folder only by `sia project bring`, a person's command. The folder only goes forward. What is in no
+commit is not overwritten, also what git ignores or what is only staged, as nobody else has it. While a rebase of that branch
+stands still, nothing comes: at its end git writes the branch without looking at what came meanwhile. Nor does it when the git
+worktree that has the branch open is not at its place. That is no sign that it was deleted: its disk can be away, or it was moved,
+and then the branch would go on under it. git has to say that the worktree is there, with that branch open. A plain folder can
+stand in its place, and there git answers for the repository around it, which has another branch open. SIA tells the person no
+`git worktree prune` either, which forgets each worktree that is away, with the commits that only it has.
+No hook runs at that step: a hook can be a file of the project, which an agent wrote, and it would run as the person, outside the
+sandbox. Their other settings of git count, as a filter such as that of Git LFS makes the files there.
+The folder that was connected last is the person's own, and SIA goes by the branch that it was on then. A folder that SIA does not know
+is asked about once, even when it has nothing new: two projects made from one template share commits, and SIA would bring the
+work of one into the other.
+Enforced by `kernel/own_folder.py`, `project_tree.forward` and `tests/test_own_folder.py`.

@@ -96,14 +96,14 @@ sia start ~/code/my-app
 3. 一次 Run 最多用多少百万 token，一天最多用多少。如果按 token 付费，真正管住账单的是每天的上限。随后 SIA 会让模型回答一个词，得到回答之后才保存这些设置。
 4. 用哪条命令测试你的项目。SIA 会试跑一次。
 
-SIA 在自己的副本上干活，从不往你的文件夹里写东西。想停就回答 `n`，它会给出一条命令，下次从停下的地方接着来。每一步的说明见[操作手册](docs/operator-guide.md#what-sia-start-does)。
+SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写东西。想停就回答 `n`，它会给出一条命令，下次从停下的地方接着来。每一步的说明见[操作手册](docs/operator-guide.md#what-sia-start-does)。
 
 最后，`sia start` 会打印出提交第一条 Order 要用的命令，里面已经填好了你的文件夹和编号，照着复制就行。它们做的事是：
 
 1. `sia order add` 提交你写在 `order.md` 里的 Order：改什么、改哪里、怎样算做完。每一站只照这段文字和项目本身干活。
 2. `sia approve` 批准它。在这之前什么都不会运行。之后也可以[改主意](docs/operator-guide.md#change-your-mind)：`sia order drop` 会停下它的活，并关闭这条 Order。
 3. `sia serve --until-idle` 开始干活。如果你让 `sia start` 把 SIA 留在后台一直运行，它就不打印这一行，SIA 会自己接这条 Order。`sia status` 告诉你结果，`sia changes` 告诉你改了什么。
-4. `git pull` 把合并好的改动从 SIA 的副本拿到你的文件夹里。
+4. `sia project bring` 把做好的改动从 SIA 的副本拿到你的文件夹里。
 
 这些命令在哪个终端里都能自己找到 `~/sia-home`。如果你给 SIA 另外指定了文件夹，`sia start` 会先打印一行，告诉终端它在哪里。
 
@@ -183,7 +183,7 @@ SIA 免费，要付钱的是模型。用 Cursor 时，你的模型服务按它�
 
 ### 它会弄坏我的项目吗？
 
-SIA 从不往你的文件夹里写东西。改动先放在 SIA 的副本里，等你自己拉过来；或者放在 pull request 里，等你合并。只有你打开了 [`merge_projects`](docs/operator-guide.md#config)，SIA 才会自己合并 pull request。
+SIA 不会自己去改你的文件夹。做好的改动先放在 SIA 的副本里，等你用 `sia project bring` 拿过来，这一步只往你的文件夹里加提交，不会去掉任何东西；或者放在 pull request 里，等你合并。只有你打开了 [`merge_projects`](docs/operator-guide.md#config)，SIA 才会自己合并 pull request。
 
 ### 我的代码会发到哪里？
 

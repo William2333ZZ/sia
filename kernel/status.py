@@ -19,7 +19,7 @@ from datetime import datetime
 from functools import cached_property
 
 from kernel import (agents, candidate_checks, config, decision, desks, doing, gates, inbox, keeper, kernel_approval, kernel_gate, limits,
-                    order_ops, order_queue, picking, project_queues, projects, publish, resuming, runs, service, supply,
+                    order_ops, order_queue, own_folder, picking, project_queues, project_tree, projects, publish, resuming, runs, service, supply,
                     workflow_host)
 from kernel.records import attempt_text, brief
 
@@ -55,6 +55,7 @@ class Facts:
     line: Part      # the next one first
     trouble: Part   # what is held up, and what to do about it
     lately: Part    # the latest first
+    to_bring_in: Part  # finished, and not in the person's folder yet
     advice: str     # how to give SIA work
     allowed: str = ""  # what the person lets projects do that is closed otherwise, and how to end it
 
@@ -68,7 +69,8 @@ def screen(k, columns: int) -> str:
 def gather(k) -> Facts:
     k.runs.recover()
     home = _Home(k)
-    return Facts(*(_part(read, home) for read in (_waiting, _at_work, _line, _trouble, _lately)), _advice(home), projects.packages_said(k))
+    return Facts(*(_part(read, home) for read in (_waiting, _at_work, _line, _trouble, _lately, _to_bring_in)), _advice(home),
+                 projects.packages_said(k))
 
 
 def _part(read: Callable[[_Home], Iterator[Row]], home: _Home) -> Part:
@@ -334,6 +336,20 @@ def _lately(home: _Home) -> Iterator[Row]:
             x for x in (how, f"PR #{pr}" if pr and runs.is_succeeded(a) else "", _ago(at) if at else "") if x))
 
 
+def _to_bring_in(home: _Home) -> Iterator[Row]:
+    by_id = {a["id"]: a for a in home.attempts}
+    for seen in own_folder.to_bring_in(home.k):
+        if done := [by_id[run] for run in (*(seen["runs"] or ()), *seen["along"])]:
+            yield Row(seen["command"], about(done[0]) if len(done) == 1 else ", ".join(desks.show(a) or a["id"] for a in done))
+        elif seen["why"]:
+            yield Row(seen["name"], seen["why"])
+        for x in seen["stuck"]:
+            a, under = by_id[x["run"]], [by_id[run] for run in x["builds_on"]]
+            why = (f"builds on {' and '.join(desks.show(b) or b['id'] for b in under)}, which {'is' if len(under) == 1 else 'are'} not in your folder" if under else
+                   f"does not fit {project_tree.listed(x['files'])} in your folder any more")
+            yield Row(x["command"], f"{about(a)} {why}. This leaves it out, and `sia changes {(desks.show(a) or a['id']).lstrip('#')}` shows it")
+
+
 # ---------------------------------------------------------------- what is held up
 
 def _trouble(home: _Home) -> Iterator[Row]:
@@ -519,8 +535,9 @@ def text(facts: Facts, columns: int = 0) -> str:
     last = [*(_wrapped(facts.allowed, wide, 2) if facts.allowed else []),
             *_wrapped("More: `sia status <Order or Run>` tells about one, `sia status --all` about everything.", wide)]
     head = _wrapped(_sentence(facts), wide, 5)
-    parts = {title: _rows(part, wide, 3 if title == HELD_UP else 1) for title, part in (
-        (WAITS, facts.waiting), (AT_WORK, facts.at_work), (IN_LINE, facts.line), (HELD_UP, facts.trouble), (ENDED, facts.lately))}
+    parts = {title: _rows(part, wide, long) for title, part, long in (
+        (WAITS, facts.waiting, 1), (TO_BRING_IN, facts.to_bring_in, MOST), (AT_WORK, facts.at_work, 1), (IN_LINE, facts.line, 1),
+        (HELD_UP, facts.trouble, 3), (ENDED, facts.lately, 1))}
     parts = {title: rows for title, rows in parts.items() if rows}
     room = MOST - len(head) - len(last) - 1 - 2 * len(parts)
     shown = {title: parts[title][:most] for title, most in ((IN_LINE, NEXT), (ENDED, LATELY)) if title in parts}
@@ -534,6 +551,7 @@ def text(facts: Facts, columns: int = 0) -> str:
 
 
 WAITS, AT_WORK, IN_LINE = "Waits for you", "At work", "In line"
+TO_BRING_IN = "Finished, and not in your folder yet"
 HELD_UP, ENDED = "Held up, and what to do", "Lately"
 
 
@@ -567,7 +585,8 @@ def _sentence(facts: Facts) -> str:
 
 
 def _rows(part: Part, wide: int, most: int) -> list[list[str]]:
-    """Each row in lines. Commands and words stand in columns; a row's words take at most this many lines."""
+    """Each row in lines. Commands and words stand in columns; a row's words take at most this many lines. Where they hold the way out,
+    behind a path of any length, nothing is cut."""
     name_wide = max((_takes(r.name) for r in part.rows[:MOST]), default=0)
     note_wide = max((_takes(r.note) for r in part.rows[:MOST]), default=0)
     room = max(wide - name_wide - 4 - (note_wide + 2 if note_wide else 0), _takes("“…”"))
@@ -691,7 +710,8 @@ def for_a_program(k) -> str:
     tells nothing. Each project that SIA takes no Orders for now: since when, why, and the command that settles it
     (project_queues.settled_by). Each whose tests SIA has not seen pass (projects.tests_to_pass). And each program that gets no new
     work now, or whose login is on record as not working, with why and the command that changes it: "" when it changes by itself, null
-    when the config has to be changed."""
+    when the config has to be changed. Each project whose tests passed last time, and when, and each whose finished work is not in the
+    person's folder (own_folder.to_bring_in)."""
     k.runs.recover()  # as for a person: a Run whose process died is not at work
     log = _Log.read(k)
     try:
@@ -704,7 +724,8 @@ def for_a_program(k) -> str:
             "todo": [{"text": text, "state": state} for text, state in d.todo]}}
         for a in k.runs.all() if runs.in_work(a)], "closed_projects": [
         {"name": d.name, "repo": d.repo, "since": seen["since"], "why": seen.get("why"), "settled_by": project_queues.settled_by(d, seen)}
-        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))], "tests_to_pass": projects.tests_to_pass(k), "held_programs": [
+        for d in desks.of_projects(k) if (seen := project_queues.trouble(d))], "tests_to_pass": projects.tests_to_pass(k),
+        "tests_passed": projects.tests_passed(k), "to_bring_in": own_folder.to_bring_in(k), "held_programs": [
         {"name": g.program, "label": supply.program(g.program).plain, "kind": g.kind, "why": _begins(g.why), "until": g.until,
          "settled_by": _opens(g)} for g in shut]}, ensure_ascii=False)
 

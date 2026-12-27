@@ -42,7 +42,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from kernel import desks, filelock, launcher, ownership, supply
+from kernel import desks, filelock, github_channel, launcher, ownership, supply
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -51,9 +51,6 @@ DEFAULT_PREFIX = "sia/"
 RETRY_SECONDS = 300  # no automatic retry this long after a failed publish (mostly no connection); not for `sia publish`
 GIT_TIMEOUT_SECONDS = 120
 COMMENT_LIMIT = 60000  # GitHub's comment limit is 65536 characters; keep some margin
-
-IDENTITY = {"GIT_AUTHOR_NAME": "SIA Kernel", "GIT_AUTHOR_EMAIL": "sia-kernel@localhost",
-            "GIT_COMMITTER_NAME": "SIA Kernel", "GIT_COMMITTER_EMAIL": "sia-kernel@localhost"}
 
 BRANCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
@@ -511,7 +508,7 @@ def _try_hold(lock_file: Path):
 
 def git(repo: Path, *args: str, stdin: str | None = None, index: Path | None = None,
          work_tree: Path | None = None) -> str:
-    env = {**launcher.outside_env(), **IDENTITY, "GIT_TERMINAL_PROMPT": "0"}
+    env = {**launcher.outside_env(), **github_channel.IDENTITY, "GIT_TERMINAL_PROMPT": "0"}
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     cmd = ["git", "--git-dir", str(repo)] + (["--work-tree", str(work_tree)] if work_tree else []) + list(args)
