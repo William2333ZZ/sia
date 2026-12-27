@@ -15,7 +15,7 @@ import os
 import time
 from unittest import mock
 
-from kernel import decision, desks, dispatch, filelock, gates, keeper, parallel, runs, seats, workflow_host
+from kernel import decision, desks, dispatch, filelock, gates, keeper, parallel, processes, runs, seats, workflow_host
 from kernel.supervisor import Kernel
 from tests.test_parallel import Case as ParallelCase
 
@@ -107,13 +107,13 @@ class Runs(Case):
         self.doing()
         self.assertEqual(self.doing({"a-0002"}), ["a-0002"])
         a = self.other.runs.get("a-0003")  # done, but its supervisor still closes the Order
-        a["seat_holder"] = {"token": "t", "worker": {"pid": os.getpid(), "born": keeper.born_at(os.getpid())}}
+        a["seat_holder"] = {"token": "t", "worker": processes.name({}, "pid", os.getpid())}
         self.other.runs.save(a)
-        with mock.patch.object(keeper, "born_at", return_value=""):  # ps gave no answer this once
+        with mock.patch.object(processes, "began", return_value=None):  # the system does not say this once
             self.doing()
         for _ in range(2):
             self.assertEqual(seats.strays(self.k, set()), {"a-0003": os.getpid()})
-        a["seat_holder"]["worker"]["born"] = "Thu Jan  1 00:00:00 1970"  # its number is another process's by now
+        a["seat_holder"]["worker"]["began"] = {str(os.getpid()): "0.000000"}  # its number is another process's by now
         self.other.runs.save(a)
         self.assertEqual((seats.strays(self.k, set()), [x["id"] for x in self.k.runs.current()]), ({}, []))
 

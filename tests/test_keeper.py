@@ -9,6 +9,7 @@ Rerun with one command: python3 -m unittest tests.test_keeper -v
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import signal
@@ -19,12 +20,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, desks, gates, keeper, launcher, limits, order_ops, picking, resuming, runs
+from kernel import agents, desks, gates, keeper, launcher, limits, order_ops, picking, processes, resuming, runs
 from kernel.supervisor import Kernel
 from tests import test_picking
 from tests.test_gates import FAILS, Case as GatesCase, Died, a_run_fails, died, unpause_cut
 from tests.test_orchestration import REPO
 from tests.test_parallel import impl_writes
+from tests.test_processes import BEFORE, BEFORE_IN_WORDS, in_words
 
 
 def proposes(*actions, **behavior) -> dict:
@@ -682,8 +684,10 @@ class StaleRound(Case):
     def test_a_record_without_a_live_process_of_ours_is_cleared_whatever_the_config_says(self):
         self.paused({1: FAILS}, queued=0)
         stale = ({"round": "k-0001", "started": "x", "things": []},                      # the process was not recorded
-                 {"round": "k-0001", "pid": 1, "born": "Thu Jan  1 00:00:00 1970", "things": []},  # the number is someone else's
-                 {"round": "k-0001", "pid": 2 ** 22 + 12345, "born": "x", "things": []})  # the process is gone
+                 {"round": "k-0001", "pid": os.getpid(), "things": []},                  # it does not say since when
+                 {"round": "k-0001", "pid": os.getpid(), "born": BEFORE_IN_WORDS, "things": []},  # the number is someone else's
+                 {"round": "k-0001", "pid": os.getpid(), "began": {str(os.getpid()): BEFORE}, "things": []},
+                 {"round": "k-0001", "pid": 2 ** 22 + 12345, "began": {str(2 ** 22 + 12345): "0.000000"}, "things": []})  # the process is gone
         for mode in (None, "shadow"):
             for running in stale:
                 with self.subTest(mode=mode, running=running):
@@ -695,7 +699,7 @@ class StaleRound(Case):
                     self.assertEqual(self.rounds()[-1]["outcome"], "failed")
         # a serve that stops when done still exits with such a record.
         self.keep("on", proposes())
-        self.state(stale[1])
+        self.state(stale[3])
         self.serve()
         self.assertNotEqual((self.state().get("running") or {}).get("round"), "k-0001")
 
@@ -705,8 +709,7 @@ class StaleRound(Case):
         proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
         self.addCleanup(proc.kill)
         limit = float(self.cfg().limits.per_attempt_seconds) + keeper.ROUND_GRACE_SECONDS
-        record = {"round": "k-0001", "pid": proc.pid, "born": keeper.born_at(proc.pid), "things": [],
-                  "started_at": time.time()}
+        record = processes.name({"round": "k-0001", "things": [], "started_at": time.time()}, "pid", proc.pid)
         self.state(record)
         w = keeper.Watch(self.kernel())
         self.assertEqual(w.tick(self.cfg(), set()), "running", "within the time limit: wait for it as usual")
@@ -717,35 +720,50 @@ class StaleRound(Case):
         self.assertIn("past the time the Kernel gives a round", self.rounds()[-1]["why"])
         self.assertIsNone(self.state()["running"])
 
+    def test_a_process_that_died_under_this_dispatcher_is_told_apart_from_one_that_was_left_over(self):
+        self.paused({1: FAILS}, queued=0)
+        self.keep("on", proposes(), interval_minutes=1000)
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(proc.kill)
+        record = processes.name({"round": "k-0001", "things": [], "started_at": time.time()}, "pid", proc.pid)
+        self.state(record)
+        w = keeper.Watch(self.kernel())
+        self.assertEqual(w.tick(self.cfg(), set()), "running")
+        proc.kill()
+        proc.wait()
+        self.assertEqual((w.tick(self.cfg(), set()), self.rounds()[-1]["why"]), ("finished", keeper.GONE))
+        self.state(record)
+        self.assertEqual((keeper.Watch(self.kernel()).tick(self.cfg(), set()), self.rounds()[-1]["why"]), ("", keeper.LEFT_OVER))
+
     def test_a_process_that_is_not_the_recorded_one_is_never_signalled(self):
         self.paused({1: FAILS}, queued=0)
         self.keep("on", proposes(), interval_minutes=1000)
-        victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
-        self.addCleanup(victim.kill)
-        born = keeper.born_at(victim.pid)
-        ours = {"round": "k-0001", "pid": victim.pid, "born": born, "things": [], "started_at": time.time(),
-                "agent_pgid": victim.pid, "agent_born": "别的时刻"}
-        self.assertFalse(keeper._signal({**ours, "born": "别的时刻"}, signal.SIGKILL))
-        self.assertFalse(keeper._signal({"pid": 1, "born": keeper.born_at(1)}, signal.SIGKILL), "no permission does not raise either")
+        one, two = theirs = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True)
+                             for _ in range(2)]
+        for p in theirs:
+            self.addCleanup(p.kill)
+        base = {"round": "k-0001", "things": [], "started_at": time.time(), "pid": one.pid, "agent_pgid": two.pid}
+        ours, others = ({**base, "began": {str(one.pid): since, str(two.pid): BEFORE}} for since in (processes.began(one.pid), BEFORE))
+        older, older_others = ({**base, "born": since, "agent_born": BEFORE_IN_WORDS} for since in (in_words(one.pid), BEFORE_IN_WORDS))
         # Once the identity was checked, the number "changed hands" and the time is up: no signal, the record is still cleared.
-        for call in ("tick", "wind_down"):
-            with self.subTest(call):
-                self.state(ours)
+        for (first, then), call in itertools.product(((ours, others), (older, older_others)), ("tick", "wind_down")):
+            with self.subTest(call, first=first):
+                self.state(first)
                 w = keeper.Watch(self.kernel())
                 self.assertEqual(w.tick(self.cfg(), set()), "running")
-                self.state({**ours, "born": "别的时刻", "started_at": 0})
+                self.state({**then, "started_at": 0})
                 self.assertEqual(w.tick(self.cfg(), set()) if call == "tick" else w.wind_down(), "finished" if call == "tick" else "")
                 self.assertIsNone(self.state()["running"])
                 time.sleep(0.3)
-                self.assertIsNone(victim.poll(), "someone else's process must not be ended")
+                self.assertEqual([p.poll() for p in theirs], [None, None], "someone else's process must not be ended")
         # The identity was cached, and only at signal time it turns out to be someone else (same record, new process): no signal, cleared.
         self.state(ours)
         w = keeper.Watch(self.kernel())
         self.assertEqual(w.tick(self.cfg(), set()), "running")
-        with mock.patch.object(keeper, "born_at", lambda pid: "别的时刻"):
+        with mock.patch.object(processes, "began", lambda pid: "1.000000"):
             self.assertEqual(w.wind_down(), "")
         self.assertIsNone(self.state()["running"])
-        self.assertIsNone(victim.poll())
+        self.assertEqual([p.poll() for p in theirs], [None, None])
 
 
 # ====================================================================== a broken round affects neither dispatch nor other Runs
@@ -790,6 +808,9 @@ class Stop(Case):
         calls = self.home.path / "work" / "keeper" / "k-0001" / "review" / ".sia" / "fake-calls.jsonl"
         self.home.wait_for(calls.exists)
         pid = json.loads(calls.read_text().splitlines()[0])["pid"]
+        running = lambda: json.loads((self.home.kernel / "state" / "keeper.json").read_text())["running"]
+        self.home.wait_for(lambda: running().get("agent_pgid"))
+        self.assertTrue(all(running()["began"][str(running()[key])] for key in ("pid", "agent_pgid")), "it says when each began")
         started = time.monotonic()
         self.sia_ok("stop")
         proc.communicate(timeout=60)

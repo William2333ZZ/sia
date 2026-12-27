@@ -39,7 +39,7 @@ from pathlib import Path
 import os
 import time
 
-from kernel import (candidate_checks, filelock, kernels, landing, merge, ownership, projects, publish, review_copy,
+from kernel import (candidate_checks, filelock, kernels, landing, merge, ownership, processes, projects, publish, review_copy,
                     runs, sandbox_run, self_check, step, versions)
 from kernel.records import brief
 
@@ -227,7 +227,7 @@ def _landing_turn(kernel, a: dict):
     kernel/state/landing.json in order of arrival. A process ahead in the queue that exited by accident is dropped, so
     it cannot block the queue. Time in the queue does not count in the Run's run time."""
     line_file = kernel.kernel_dir / "state" / "landing.json"
-    me = {"attempt": a["id"], "pid": os.getpid()}
+    me = processes.name({"attempt": a["id"]}, "pid", os.getpid())
     # One that a merge handed back and that passed review again goes to the front (after the one going through now and
     # after other priority ones), so the same file cannot keep cutting in and it never catches up (lesson of a-0064).
     # Limits stay.
@@ -237,7 +237,7 @@ def _landing_turn(kernel, a: dict):
     def update(add: bool = False, leave: bool = False) -> list[dict]:
         with filelock.rewriting(line_file,
                                 lambda: json.loads(line_file.read_text()) if line_file.exists() else []) as line:
-            line[:] = [e for e in line if e == me or (e["attempt"] != a["id"] and runs.pid_alive(e["pid"]))]
+            line[:] = [e for e in line if e == me or (e["attempt"] != a["id"] and processes.there(e, "pid"))]
             if add and me not in line:
                 if me.get("priority") and line:
                     at = 1  # do not push in front of the one going through now
@@ -567,7 +567,7 @@ def _recover_interrupted(kernel) -> None:
     for a in kernel.runs.all():
         if (a.get("kind") != projects.KIND  # a project Run can resume: k.runs.recover treats it as paused
                 and a.get("phase") in ("work", "verify", "check") and runs.is_succeeded(a)
-                and not runs.pid_alive(a.get("supervisor_pid"))):
+                and not runs.driven(a)):
             a["phase"] = "done"
             why = ("This Run's work was done, but the Kernel exited by accident before it checked the candidate, so no new "
                    f"version was swapped in. The current version stays as it is: version {a['base_version']}.")

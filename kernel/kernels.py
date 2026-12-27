@@ -326,7 +326,7 @@ def _store_ref(k, repo: Path, ref: str) -> str:
 # ---------------------------------------------------------------- Switching
 
 def _running_runs(k) -> list[dict]:
-    return [a for a in k.runs.all() if runs.is_running(a) and runs.pid_alive(a.get("supervisor_pid"))]
+    return [a for a in k.runs.all() if runs.is_running(a) and runs.driven(a)]
 
 
 def _dispatcher_alive(k) -> bool:

@@ -8,6 +8,7 @@ Rerun with one command: python3 -m unittest tests.test_approve_while_serving -v
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -180,7 +181,8 @@ class LandingInLine(Case):
         self.home.setup({1: impl_writes({"sia/one.py": "A = 1\n"})}, parallel=2)
         line = self.home.kernel / "state" / "landing.json"
         line.parent.mkdir(parents=True, exist_ok=True)
-        line.write_text(json.dumps([{"attempt": "a-9999", "pid": dead.pid}]))
+        namesake = {"attempt": "a-9998", "pid": os.getpid(), "began": {str(os.getpid()): "0.000000"}}  # its number is another process's by now
+        line.write_text(json.dumps([{"attempt": "a-9999", "pid": dead.pid}, namesake]))
         self.approve(1)
         r = self.serve()
         self.assertIn("Done this round: #1", r.stdout)

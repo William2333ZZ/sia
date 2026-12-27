@@ -32,6 +32,9 @@ On `master` since 0.2.0:
   in, it says that something may still be at work.
 - In a home with the guard, `sia status` says of a Run that `sia stop` ended that you stopped it. Before, it named the guard's
   emergency stop. A Run that had crashed before goes on by itself once SIA is started again.
+- After a restart of the computer SIA ends no program of yours that has the number of one of its own by now, and a Run that the
+  restart cut off goes on by itself also when its number belongs to another program. SIA writes down when each of its programs
+  began, and asks the system for it before it sends one a signal. This holds for Runs that begin on this version.
 - The guard finds the programs of a home whose path has Chinese letters or accents also from its scheduled job.
 - The guard in your home is a copy, and no update of SIA renews it. For these repairs, install it again
   (docs/operator-guide.md, "Keep it running").

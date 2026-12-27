@@ -94,6 +94,7 @@ FROZEN = (
     # Sandbox and write isolation
     "kernel/launcher.py",
     "kernel/survivors.py",  # when a call ends, no process it left is still running
+    "kernel/processes.py",  # which process a recorded number stands for: only SIA's own is ended
     "kernel/zone_copy.py",  # copies the work copy into the Kernel's hands
     "kernel/agents.py",
     "kernel/supply.py",  # the agent programs and the supplier each belongs to
@@ -192,7 +193,7 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 72 of the 85 .py files under kernel/ are in the base (including the 10 credentials files below). The only
+# Size now: 73 of the 86 .py files under kernel/ are in the base (including the 10 credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only cli.py, start.py and status.py import it; guard class, ADR-0031) and
@@ -217,6 +218,7 @@ CORE_GATE = (
     "kernel/project_queues.py", "kernel/records.py", "kernel/resuming.py", "kernel/runs.py", "kernel/seats.py",
     "kernel/self_check.py", "kernel/supervisor.py", "kernel/triage.py", "kernel/version_flow.py", "kernel/versions.py",
     "kernel/survivors.py", "kernel/zone_copy.py",  # came in with #602 on 2026-12-10: kernel_flow / workflow_host import them
+    "kernel/processes.py",  # which process a recorded number stands for: runs imports it
     "kernel/workflow_host.py",
     "kernel/supply.py",  # the agent programs: agents, records and plan_usage import it
     "kernel/egress.py",  # the Linux sandbox's way out: launcher imports it

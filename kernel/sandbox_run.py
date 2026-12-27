@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from kernel import agents, launcher, survivors
+from kernel import agents, launcher, processes, survivors
 
 POLL_SECONDS = 0.1
 KILL_GRACE_SECONDS = 2
@@ -165,7 +165,7 @@ def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin
              for src, dst in ((proc.stdout, out), (proc.stderr, err))]
     for t in pumps:
         t.start()
-    a["agent_pgid"] = proc.pid
+    processes.name(a, "agent_pgid", proc.pid)
     k.runs.save(a)
     if stdin is not None and launcher.SYSTEM == "linux":
         pumps.append(threading.Thread(target=_feed, args=(proc.stdin, stdin.encode(), quit), daemon=True))
@@ -205,7 +205,7 @@ def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin
         t.join()  # once quit is set, at most one more polling interval
     for pipe in (proc.stdout, proc.stderr):
         pipe.close()
-    a["agent_pgid"] = None
+    processes.name(a, "agent_pgid", None)
     k.runs.save(a)
     return kind, proc.returncode
 

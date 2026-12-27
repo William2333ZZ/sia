@@ -8,7 +8,7 @@ recovering Runs whose process died, finding paused Runs, and the exit codes the 
 `k.runs` is the store of one home. It keeps the Kernel handle for what still lives there: the stop switch and
 signals that tell a service stop from a person's, the guard's mark, and the leftover-process cleanup recovery does.
 It is given `interrupted` (landing.interrupted): how a Run whose process died part-way through landing is paused;
-`ended` (calls.clean_ended): what is done once a Run has its result, last of all; and `seated` (seats.perhaps_seated):
+`ended` (calls.clean_ended): what is done once a Run has its result, last of all; and `seated` (seats.promised):
 whether a supervisor may sit, or be about to, in a Run's seat.
 
 Almost every Run in a home is over, and the dispatcher asks several times a second. So what it asks is `current` (all
@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from kernel import desks, filelock
+from kernel import desks, filelock, processes
 from kernel.records import COST_BASIS
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
@@ -159,16 +159,14 @@ def state_dir(kernel_dir: Path) -> Path:
     return kernel_dir / "state" / "attempts"
 
 
-def pid_alive(pid: int | None) -> bool:
-    if not pid:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+def driven(a: dict) -> bool:
+    """Whether the process that drives this Run is there."""
+    return processes.there(a, "supervisor_pid")
+
+
+def driven_here(a: dict) -> bool:
+    """Whether it is this one. After a restart this process can have the number of the one before."""
+    return a.get("supervisor_pid") == os.getpid() and driven(a)
 
 
 # What a Run's status says. Outside this module the Kernel asks these instead of comparing the status to a string
@@ -340,7 +338,7 @@ class RunStore:
         a["status"] = "running"
         if not keep_reason:
             a["reason"] = ""
-        a["supervisor_pid"] = os.getpid()
+        processes.name(a, "supervisor_pid", os.getpid())
         if in_line:
             a["in_line"] = True
         a.pop("starter_pid", None)
@@ -383,6 +381,8 @@ class RunStore:
             # The guard's hard stop ended it, whenever it started: a person's stop, decided now (ADR-0033).
             a["stop_kind"] = "guard"
         a.update(status=status, reason=reason, supervisor_pid=owner, agent_pgid=None)
+        if owner is None:
+            a.pop("began", None)
         self.save(a)
         kind = "attempt_paused" if paused else ("segment_ended" if more else "attempt_ended")
         cause = {"refused_by": ending.refused_by} if not paused and ending.refused_by else {}
@@ -399,10 +399,10 @@ class RunStore:
         A Run its Line says was interrupted part-way through landing is paused the Line's way (`interrupted`)."""
         for a in self.current():
             paused = self.interrupted(a)
-            if paused is not None and not pid_alive(a.get("supervisor_pid")):
+            if paused is not None and not driven(a):
                 # The Kernel process is gone: the dispatcher resumes it by itself (ADR-0033)
                 self.end_segment(a, paused)
-            elif a["status"] == "running" and not pid_alive(a.get("supervisor_pid")):
+            elif a["status"] == "running" and not driven(a):
                 self.k.kill_run(a)
                 self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended what was "
                                                    "still running and treated it as stopped."))
@@ -438,9 +438,10 @@ class RunStore:
         a = {"id": attempt_id, "number": number, "request": request, "status": "running",
              "reason": "", "spent_usd": "0", "cost_basis": COST_BASIS, "active_seconds": 0.0, "resumes": 0,
              "calls": [], "session_totals": {},
-             "history": [], "supervisor_pid": os.getpid(), "starter_pid": os.getpid(), "agent_pgid": None, "item": item,
+             "history": [], "starter_pid": os.getpid(), "agent_pgid": None, "item": item,
              **({"item": None, "order": item} if item and "desk" in item else {}),  # an Order from a project's own queue (ADR-0027)
              "workspace": str(workspace), "log_dir": str(self.k.runs_dir / attempt_id)}
+        processes.name(a, "supervisor_pid", os.getpid())
         self.k.record.event("attempt_started", a["id"], request=request, workspace=a["workspace"],
                             item=item["number"] if a["item"] else None,
                             **({"ref": desks.show(a)} if a.get("order") else {}))

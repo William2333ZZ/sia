@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from kernel import (agents, decision, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
-                    login_check, order_queue, picking, project_queues, publish, questions, resuming, runs, seats, workflow_host)
+                    login_check, order_queue, picking, processes, project_queues, publish, questions, resuming, runs, seats, workflow_host)
 from kernel.records import attempt_text, brief
 
 REPO = Path(__file__).resolve().parent.parent
@@ -286,8 +286,7 @@ class Pool:
             # Order (closes the issue), and letting go early would dispatch the same Order again.
             # after a Kernel switch restart, supervisors sent out before are still this process's children: reap them
             # when they exit, or they look alive for good
-            _reap(pid)
-            if not runs.pid_alive(pid):
+            if processes.over(pid):
                 del self.adopted[attempt_id]
                 self.next_look = 0.0
                 _never_taken_over(k, attempt_id)
@@ -751,7 +750,7 @@ def _never_taken_over(k, attempt_id: str, resumes: int | None = None) -> None:
     crash with the last thing it said, workspace kept. A new Run then still has this dispatcher's process id. A paused
     one still counts `resumes`, what it had when the supervisor was sent to it (None: it was not paused then)."""
     a = k.runs.get(attempt_id)
-    if not (a.get("supervisor_pid") == os.getpid() if runs.is_running(a)
+    if not (runs.driven_here(a) if runs.is_running(a)
             else runs.is_pending(a) and a["resumes"] == resumes):
         return
     # Written now, because resuming.ended_by_guard goes by when the record was last written: a Run paused since before
@@ -776,7 +775,7 @@ def _last_words(k, attempt_id: str) -> str:
 def _wait_for_a_seat(k, attempt_id: str) -> bool:
     """A new Run that did not sit down (the seat was just taken): stop and wait; it carries on by itself once there is a seat."""
     a = k.runs.get(attempt_id)
-    if runs.is_running(a) and a.get("supervisor_pid") == os.getpid():
+    if runs.is_running(a) and runs.driven_here(a):
         k.runs.end_segment(a, runs.Paused.for_seat())
     return False
 
@@ -814,13 +813,6 @@ def _stamp(path: Path):
         return st.st_mtime_ns, st.st_size
     except OSError:
         return None
-
-
-def _reap(pid: int) -> None:
-    try:
-        os.waitpid(pid, os.WNOHANG)
-    except (ChildProcessError, OSError):
-        pass
 
 
 def _taken_over(k, attempt_id: str, proc: subprocess.Popen) -> bool:
