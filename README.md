@@ -287,7 +287,7 @@ No. Run `sia service start`. SIA is then back after a crash, and when you log in
 
 ### How finished is it?
 
-It is young. The newest release is `v0.2.0`, and this page describes the code on `master`, which can be ahead of it.
+It is young. The newest release is `v0.3.0`, and this page describes the code on `master`, which can be ahead of it.
 Some messages, mostly from the part that SIA changes itself, are still in Chinese.
 
 ### How do I upgrade or remove it?
