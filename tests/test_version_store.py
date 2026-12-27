@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import shutil
 import tempfile
 import time
 import unittest
@@ -313,6 +314,63 @@ class CrashRecoveryTest(VersionTestCase):
 
 # ====================================================================== acceptance 5: every Run starts from a fresh
 # copy
+
+class FollowTest(VersionTestCase):
+    """The Kernel of a home was updated, and with it came another version of SIA's own part."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.code = self.home.path / "own-part"
+        shutil.copytree(ONE_PASS_ORCHESTRATOR, self.code)
+
+    def run_with(self, implementer: dict) -> None:
+        self.home.write_config(sia_code_dir=str(self.code), behaviors={"implementer": implementer, "reviewer": REVIEWER})
+        r = self.home.sia("run", "one more thing")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def update(self, text: str) -> None:
+        (self.code / "came.py").write_text(f"# {text}\n")
+
+    def came(self) -> str:
+        return (self.tree(self.current()) / "sia" / "came.py").read_text()
+
+    def test_a_home_that_never_changed_it_takes_the_one_that_came_with_the_kernel_once(self):
+        self.run_with({})
+        self.update("0.4.0")
+        self.run_with({})
+        self.assertEqual((self.current(), self.came()), (2, "# 0.4.0\n"))
+        self.assertEqual((self.home.workspace("a-0002") / "impl" / "sia" / "came.py").read_text(), "# 0.4.0\n")
+        self.assertEqual([e["version"] for e in self.home.events() if e["event"] == "seed_version_stored"], [1, 2])
+        self.run_with({})
+        self.assertEqual(self.current(), 2)
+        self.update("0.5.0")
+        self.run_with({})
+        self.assertEqual((self.current(), self.came()), (3, "# 0.5.0\n"))
+
+    def test_what_a_run_changed_there_stays(self):
+        self.run_with(GOOD_IMPL)
+        self.update("0.4.0")
+        self.run_with({})
+        self.assertEqual(self.current(), 2)
+        self.assertTrue((self.tree(2) / "sia" / "greet.py").exists())
+
+    def test_a_version_whose_record_cannot_be_read_stays_and_the_next_run_works(self):
+        self.run_with({})
+        (self.tree(1).parent / "meta.json").write_text("")  # what a power cut can leave
+        self.update("0.4.0")
+        self.run_with({})
+        self.assertEqual(self.current(), 1)
+
+    def test_who_went_back_to_an_older_one_keeps_it(self):
+        self.run_with({})
+        self.update("0.4.0")
+        self.run_with({})
+        self.assertEqual(self.home.sia("rollback", "1").returncode, 0)
+        self.run_with({})
+        self.update("0.5.0")
+        self.run_with({})
+        self.assertEqual(self.current(), 1)
+
 
 class FreshCopyTest(VersionTestCase):
     def test_every_attempt_starts_from_an_exact_fresh_copy_of_the_running_version(self):

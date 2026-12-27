@@ -35,6 +35,7 @@ _IGNORE = shutil.ignore_patterns(*ownership.NOISE)
 _VDIR = re.compile(r"^v-(\d{4,})$")
 
 SEED_NOTE = "Seed: the version of SIA's own part that came with this Kernel."
+CAME_NOTE = "It came with another Kernel. Nobody had changed SIA's own part in this home."
 
 
 class NotPlain(Exception):
@@ -117,11 +118,33 @@ class VersionStore:
             # written is the one it was swapping in.
             self.set_current(have[-1])
             return None
-        tree = self.dir / "v-0001.tmp" / "tree"
+        return self._commit(1, self._seed(1, build_seed), SEED_NOTE, "0", attempt=None, parent=None)
+
+    def follow(self, build_seed) -> int | None:
+        """A home in which nobody changed SIA's own part has the one that came with its Kernel. Once it has another Kernel, it
+        takes the one of that Kernel. Return the new version number. None: this Kernel brings the same one, a Run or
+        `sia switch-sia` made the version in use, a person went back to an older one, or its record cannot be read."""
+        current = self.current()
+        if self.numbers()[-1:] != [current] or not self._made_by_nobody(current):
+            return None
+        tree = self._seed(current + 1, build_seed)
+        if self.same_as(tree, current):
+            shutil.rmtree(tree.parent)
+            return None
+        return self._commit(current + 1, tree, CAME_NOTE, "0", attempt=None, parent=current)
+
+    def _made_by_nobody(self, number: int) -> bool:
+        try:
+            return self.meta(number)["attempt"] is None
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    def _seed(self, number: int, build_seed) -> Path:
+        tree = self.dir / f"v-{number:04d}.tmp" / "tree"
         shutil.rmtree(tree.parent, ignore_errors=True)
         tree.mkdir(parents=True)
         build_seed(tree)
-        return self._commit(1, tree, SEED_NOTE, "0", attempt=None, parent=None)
+        return tree
 
     def fresh_copy(self, dest: Path, number: int | None = None) -> None:
         """Copy version number (by default the current version) whole into dest (dest must not exist yet): a Run's work

@@ -36,6 +36,9 @@ On `master` since 0.2.0:
   restart cut off goes on by itself also when its number belongs to another program. SIA writes down when each of its programs
   began, and asks the system for it before it sends one a signal. This holds for Runs that begin on this version.
 - The guard finds the programs of a home whose path has Chinese letters or accents also from its scheduled job.
+- The instructions for each station follow an update by themselves in a home where nobody changed them, also in one that was set
+  up with 0.1.0 or 0.2.0. Before, such a home kept those of its first day until you typed `sia switch-sia` with a clone at hand.
+  What SIA or you changed there stays.
 - The guard in your home is a copy, and no update of SIA renews it. For these repairs, renew it once. `sia switch-kernel` and
   `sia status` say now when it is not the one that came with your SIA, and print the command. Before, nothing did.
 - A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,

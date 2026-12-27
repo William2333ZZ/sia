@@ -61,8 +61,8 @@ ADR_DIR = "docs/adr/"
 SIA_ADR_FIRST = 1001
 _ADR_NUMBER = re.compile(r"^(\d+)-")
 
-# The seed: SIA's own part as a new home starts with it (version 1). Used once, only when the version store is empty; after
-# that the version store is the truth. It is a copy of a version SIA made and ran, taken with bin/seed, which leaves out
+# The seed: SIA's own part as a new home starts with it (version 1), and as a home follows it for as long as nobody changed
+# that part there (versions.follow). It is a copy of a version SIA made and ran, taken with bin/seed, which leaves out
 # what is about that home's owner and writes this list: {"version", "commit", "files": {path: sha256}}. The seed plus the
 # Kernel list covers every file under version control in the repo (tests/test_seed_project checks).
 SEED = Path(__file__).resolve().parent / "seed.json"

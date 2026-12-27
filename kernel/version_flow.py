@@ -69,16 +69,25 @@ def store(kernel) -> versions.VersionStore:
     return versions.VersionStore(kernel.kernel_dir)
 
 
+def _installing(kernel):
+    """Whoever stores a version holds this lock."""
+    return filelock.hold(kernel.kernel_dir / "state" / "install.lock")
+
+
 def prepare(kernel, a: dict, cfg) -> None:
-    """Before a new Run starts: make sure the version store has a version, then copy the current version into the work
-    copy. Every Run starts here (landing.start). A project Run or a Kernel Line Run then has its Line replace the work
-    copy."""
+    """Before a new Run starts: make sure the version store has a version, and the one of this Kernel when nobody changed it
+    in this home. Then copy the current version into the work copy. Every Run starts here (landing.start). A project Run
+    or a Kernel Line Run then has its Line replace the work copy."""
     _recover_interrupted(kernel)
-    publish.flush(kernel)  # publish what could not reach GitHub before; a failed publish does not block the start
     st = store(kernel)
-    seed = st.bootstrap(lambda dest: ownership.build_seed(dest, cfg.sia_code_dir))
-    if seed:
-        kernel.record.event("seed_version_stored", None, version=seed, change_note=versions.SEED_NOTE)
+    def build(dest: Path) -> None:
+        ownership.build_seed(dest, cfg.sia_code_dir)
+    with _installing(kernel):  # another Run's version can come in at the same moment
+        seed = st.bootstrap(build) or st.follow(build)
+        if seed:
+            kernel.record.event("seed_version_stored", None, version=seed, change_note=st.meta(seed)["change_note"])
+            publish.came_with_the_kernel(kernel, seed, st.tree(seed))
+    publish.flush(kernel)  # publish what could not reach GitHub before; a failed publish does not block the start
     ws = Path(a["workspace"])
     base = st.current()
     st.fresh_copy(ws / "impl", base)
@@ -281,7 +290,7 @@ def _install_in_turn(kernel, a: dict, turn: ExitStack) -> landing.Outcome:
     candidate = staged / "tree"
     # The install lock is on the turn: a refusal found under it is settled before it is let go.
     installing = turn.enter_context(ExitStack())
-    installing.enter_context(filelock.hold(kernel.kernel_dir / "state" / "install.lock"))
+    installing.enter_context(_installing(kernel))
     current = st.current()
     if current != a["base_version"]:
         installing.close()

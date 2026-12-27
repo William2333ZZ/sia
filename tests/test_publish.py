@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -34,7 +35,7 @@ from kernel.config import Config
 from kernel.github_channel import GhGitHub
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
-from tests.test_kernel_skeleton import REPO, Home
+from tests.test_kernel_skeleton import ONE_PASS_ORCHESTRATOR, REPO, Home
 from tests.test_version_store import BRICKED_ORCHESTRATE, GOOD_IMPL, NOTE, REVIEWER
 
 # The candidate's own checks still pass; only the self-change check catches it (tests/test_version_store).
@@ -189,6 +190,26 @@ class PublishedAttempts(Case):
         self.assertTrue(log[0].startswith("Roll back to version 1 (version 2 was running)"), log)
         self.assertTrue(log[1].startswith("Start publishing: SIA's current version 2"), log)
         self.assert_live_is_version(1)
+
+    def test_a_version_that_came_with_the_kernel_reaches_the_live_branch_once_there_is_one(self):
+        code = self.home.path / "own-part"
+        shutil.copytree(ONE_PASS_ORCHESTRATOR, code)
+
+        def run(implementer: dict, came: str) -> None:
+            (code / "came.py").write_text(came)
+            self.home.write_config(sia_code_dir=str(code), github={"kind": "fake"},
+                                   behaviors={"implementer": implementer, "reviewer": REVIEWER})
+            self.home.sia("run", "one more thing")
+
+        run({}, "# 0.3.0\n")
+        run({}, "# 0.4.0\n")
+        self.assertEqual(self.home.version_files(2)["sia/came.py"], b"# 0.4.0\n")
+        self.assertFalse((self.home.path / "kernel/state/publish/ledger.json").exists(), "no Run changed it: nothing to mirror")
+        run(BRICKED, "# 0.4.0\n")  # this one starts the branch, and its change is refused
+        self.assert_live_is_version(2)
+        run({}, "# 0.5.0\n")
+        self.assert_live_is_version(3)
+        self.assertEqual(self.home.git("log", "-1", "--format=%s", "sia-live").strip(), "Version 3: it came with another Kernel")
 
     def test_master_is_never_written(self):
         self.home.configure(GOOD_IMPL)
