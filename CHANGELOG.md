@@ -107,6 +107,9 @@ On `master` since 0.2.0:
   each start. It needs no more than SIA itself does.
 - When you are logged in to the computer that SIA runs on from another one, `sia open` prints the one line that brings the page
   to the browser there, through your own ssh. The page is still open to nobody else.
+- SIA's page can tell you when something waits for you, while it is open in a tab that you do not see. Choose "Tell Me When
+  Something Waits" in its menu: from then on your browser shows a notice for what is new, and a click on it opens the issue. The
+  number in the title of such a tab is right now too. Before, it stood still.
 - `sia open --app` puts SIA among your apps, on macOS and on a Linux desktop, and `sia start` offers it at its end. A click
   opens the page without a terminal, and the page ends by itself after a day in which no tab asked it for anything. When it
   cannot open, a dialog says why.
