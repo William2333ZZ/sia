@@ -2,12 +2,9 @@
 
 import json
 import unittest
-from pathlib import Path
 
 from sia import definition, station, workflow
 from sia.han import CJK
-
-DEFS = Path(__file__).resolve().parents[1] / "definitions"
 
 
 def st(name, inputs, outputs, **kw):
@@ -34,11 +31,6 @@ class Library(unittest.TestCase):
         self.assertTrue(L["review"].reviews)
         self.assertEqual((L["check"].runner, L["install"].runner), ("kernel", "kernel"))
         self.assertIn("python3", " ".join(L["check"].tools))
-
-    def test_station_skills_match_role_skills(self):
-        L = station.default_library()
-        for name, role in (("implement", workflow.IMPLEMENTER), ("review", workflow.REVIEWER)):
-            self.assertEqual(set(L[name].skills), set(workflow.ROLES[role].skills), name)
 
     def test_bad_station_files_are_rejected(self):
         ok = {"name": "x", "purpose": "p", "criteria": ["c"], "runner": "agent",

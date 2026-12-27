@@ -23,7 +23,7 @@
 - reject_to / max_reworks：智能体节点审不过时指名退回到哪一步、最多退回几次（可省略，写 max_reworks 必须写 reject_to）。
   写了 reject_to 就必须写 max_reworks，且不小于 1；写了 max_reworks 必须写 reject_to。
   按现场里的 Line 包（sia/linepackage.py）走时更严：每个审查站（引用审查类 Station 的智能体节点）必须写 reject_to 和 max_reworks，
-  没写的包在入口就被拒（报错、退出码 2）；默认 Line 和 sia/definitions/ 里的定义仍可省略。
+  没写的包在入口就被拒（报错、退出码 2）；默认 Line 里的定义仍可省略。
   reject_to 必须是本节点的严格上游（沿 needs 能走到）。来源：LoopForge 的 rejectTo / maxReworks，见研究记录的来源表。
   只有引用审查类 Station 的节点才能写；运行时按它退回（sia/workflow.py）：判定为不通过时目标站及其下游回到待办，
   只给目标站记一次退回，超过 max_reworks 就收尾为不通过。审查节点在 result.json 里写
@@ -348,8 +348,7 @@ def _wrapup(raw, nodes: dict, source: str):
     if skills is not None and (not isinstance(skills, list) or not all(isinstance(k, str) and k for k in skills)):
         raise DefinitionError(f'{source}: "wrapup" needs "skills" to be a list of skill names.')
     if skills:
-        known = rolelib.skill_roles(rolelib.load(str(Path(__file__).parent / "definitions" / "default.roles.json")),
-                                    source="default.roles.json")
+        known = stationlib.skill_roles()
         bad = [k for k in skills if k not in known]
         if bad:
             raise DefinitionError(f'{source}: "wrapup" names skills that do not exist: {", ".join(bad)}; '

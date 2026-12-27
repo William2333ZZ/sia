@@ -368,10 +368,6 @@ class FixedPartSize(unittest.TestCase):
         self.assertLessEqual(len(fixed), 1900)
         self.assertLessEqual(len(fixed.replace(P, self.REAL_PATH)), 1900)
 
-    def test_they_are_shorter_than_the_instructions_they_replace(self):
-        self.assertLess(len(kickoff.builder(self.EMPTY)), len(workflow.ROLE_BRIEF[IMPL]) // 2)
-        self.assertLess(len(kickoff.reviewer(self.EMPTY)), len(workflow.ROLE_BRIEF[REV]) // 2)
-
 
 class ResumedTurns(unittest.TestCase):
     FIX_FIRST = (f"Each finding is one example. Follow {P}/skills/principle-fix-root-causes/SKILL.md: "
