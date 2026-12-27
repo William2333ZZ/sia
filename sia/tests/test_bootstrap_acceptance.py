@@ -12,6 +12,7 @@ from pathlib import Path
 
 from sia import bootstrap_check as bc
 from sia import order
+from sia.han import IDEOGRAPHS
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = (ROOT / "docs" / "bootstrap-acceptance.md").read_text(encoding="utf-8")
@@ -134,7 +135,7 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertEqual(len(met), 42)
 
     def test_file_is_english_except_the_one_heading(self):
-        chinese = [ln for ln in TEXT.splitlines() if re.search(r"[\u4e00-\u9fff]", ln)]
+        chinese = [ln for ln in TEXT.splitlines() if IDEOGRAPHS.search(ln)]
         self.assertEqual(chinese, ["## " + REAL_ONLY_HEADING])
         self.assertLess(len(TEXT.encode("utf-8")), 29000)
 

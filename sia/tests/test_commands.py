@@ -12,8 +12,9 @@ import sys
 import unittest
 from pathlib import Path
 
+from sia.han import CJK
+
 TOP = Path(__file__).resolve().parent.parent.parent
-CJK = re.compile(r"[\u3000-\u9fff]")
 
 VERSIONS = [{"version": 1, "installed_at": "2026-01-01T00:00:00+08:00", "summary": "seed version",
              "cost_usd": "0", "current": True}]
