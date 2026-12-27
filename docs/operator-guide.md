@@ -209,8 +209,32 @@ that is up. `--console` runs a copy of your own instead, as it is, with no check
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
 Each start makes a new link, and the old one opens nothing. The address stays the same, one that no agent can listen on. So
-a tab that you left open works again once you open the new link. `--port` takes another port, for a tunnel perhaps, and is
-less safe: [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+a tab that you left open works again once you open the new link. `--port` takes another port, and is less safe:
+[SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
+
+The page listens on `127.0.0.1` only, so nobody else in the network reaches it. When you are logged in from another
+computer, such as to a server, `sia open` starts no browser. It prints a line to type in a new terminal on your own computer:
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:<port>:127.0.0.1:<port> LOGIN
+```
+
+While that runs, the link opens the page in the browser there. The port stays the same, so the line does too. In place of
+LOGIN put all that you type after `ssh` to log in:
+
+- `user@address`, or a name from the ssh settings of your own computer.
+- `-p` and `-i` too, if you use them. Write the full path of the key, because a new terminal may start in another folder.
+
+If you log in to a server A first and from there to B, where SIA runs, type the line twice: on your own computer with the
+login of A, and on A with the login of B. Let both run.
+
+If ssh says that the address is in use already, another program on that computer has the port, perhaps the page of a SIA
+there. Then stop the page on the server with Ctrl+C, and open it with `sia open --port 50999`, or another number.
+
+A VS Code that is itself connected to the server (Remote-SSH) forwards the port by itself and needs only the link. A VS Code
+on your own computer in whose terminal you typed `ssh` does not. After `sudo -i` on a Mac, or in a tmux session that began
+at the server's own screen, `sia open` cannot tell that you are somewhere else: type the line from here then. In WSL without
+a screen, open the link in your browser on Windows.
 
 `sia open --app` puts SIA among your apps: `~/Applications/SIA.app` on macOS, `sia.desktop` in
 `~/.local/share/applications` on Linux. Click it, and the page opens without a terminal. When it cannot open, a dialog says

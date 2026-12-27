@@ -101,6 +101,8 @@ On `master` since 0.2.0:
   of its own, and what waits for you is amber. SIA downloads the page the first time, checks that it is the one this SIA was
   made for, and runs it on this computer only. The page answers only who has the link that the command prints, which is new
   at each start. It needs no more than SIA itself does.
+- When you are logged in to the computer that SIA runs on from another one, `sia open` prints the one line that brings the page
+  to the browser there, through your own ssh. The page is still open to nobody else.
 - `sia open --app` puts SIA among your apps, on macOS and on a Linux desktop, and `sia start` offers it at its end. A click
   opens the page without a terminal, and the page ends by itself after a day in which no tab asked it for anything. When it
   cannot open, a dialog says why.
