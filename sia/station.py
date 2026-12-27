@@ -7,7 +7,9 @@ parse_station checks one file and names the first fault in a StationError. What 
   stations right before it put out, and the first one only "request" (definition.py checks it). So a station that
   passes something on lists it in its own `outputs` again.
 - A node without a `role` takes the one in `agents`.
-- SIA acts neither on `environment` nor on the `skills` in `agents`. They tell a reader what the station needs.
+- SIA does not act on `environment`. It tells a reader what the station needs.
+- The `skills` of `implement` and `review` are the ones that a builder and a reviewer may ask for, on every Line
+  (skill_roles). SIA does not act on those of another station.
 """
 
 from __future__ import annotations
@@ -126,3 +128,9 @@ def default_library() -> dict:
     if _default is None:
         _default = load_dir(STATIONS_DIR)
     return _default
+
+
+def skill_roles() -> dict:
+    """Which role may ask for a skill: {skill: role}, as the stations `implement` and `review` name them."""
+    lib = default_library()
+    return {skill: lib[name].role for name in ("implement", "review") for skill in lib[name].skills}

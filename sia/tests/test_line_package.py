@@ -263,7 +263,8 @@ class Prompts(Base):
         self.assertIn("- 写清分析", p)
         self.assertTrue(p.endswith(
             'When this station is done, write .sia/result.json {"artifacts": {"analysis": "..."}}.\n'
-            'To start a skill write {"skill": "<name>", "args": "..."} (yours: ' + ", ".join(workflow.ROLES["implementer"].skills)
+            'To start a skill write {"skill": "<name>", "args": "..."} (yours: ' + ", ".join(
+                ("grill-with-docs", "to-spec", "to-tickets", "implement", "tdd", "diagnosing-bugs", "pr"))
             + "). To ask the decision-maker, write .sia/question.md and end the turn."), p)
 
     def test_a_station_without_artifacts_answers_done(self):

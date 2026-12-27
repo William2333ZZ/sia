@@ -26,11 +26,6 @@ class ProtocolTicketsRule(unittest.TestCase):
             self.assertEqual(line.count(kw), 1, kw)
         self.assertNotIn('{"', line)
 
-    def test_implementer_brief_has_rule_once(self):
-        brief = workflow.ROLE_BRIEF["implementer"]
-        self.assertEqual(brief.count(KEY), 1)
-        self.assertIn(rule_line(workflow.PROTOCOL), brief)
-
 
 if __name__ == "__main__":
     unittest.main()

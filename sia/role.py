@@ -1,8 +1,8 @@
 """A role: the prompt that a node of a Line gets, found by its name.
 
 A role file is {"roles": [{"name", "prompt", "description", "skills", "artifacts"}, ...]}, and only `name` and `prompt`
-are required. parse names the first fault in a RoleError. `skills` are those that the role may ask for. SIA does
-nothing with `artifacts`. It is allowed so that older files still load.
+are required. parse names the first fault in a RoleError. SIA does nothing with `skills` and `artifacts`. They are
+allowed so that older files still load.
 
 The shape comes from LoopForge's AgentDefinition (internal/domain/agent.go).
 """
@@ -72,17 +72,6 @@ def load(path: str) -> dict:
     except (OSError, ValueError) as e:  # ValueError covers JSONDecodeError and UnicodeDecodeError
         raise RoleError(f"{p.name}: cannot read this role file: {e}") from e
     return parse(data, source=p.name)
-
-
-def skill_roles(roles: dict, source: str = "definition.roles.json") -> dict:
-    """The skill table: {skill: role name} derived from each role's skills; a skill in two roles is an error."""
-    out: dict[str, str] = {}
-    for name, r in roles.items():
-        for skill in r.skills:
-            if skill in out:
-                raise RoleError(f'{source}: the skill "{skill}" is in both the role "{out[skill]}" and the role "{name}".')
-            out[skill] = name
-    return out
 
 
 def missing_roles(defn, roles: dict) -> list:

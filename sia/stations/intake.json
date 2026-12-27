@@ -12,5 +12,5 @@
   "agents": [{"role": "intake", "skills": ["grill-with-docs", "to-spec", "to-tickets"]}],
   "inputs": ["request"],
   "outputs": ["order", "request"],
-  "environment": {"reads": ["the documents", "GLOSSARY.md", "docs/", "sia/definitions/", "sia/stations/"], "writes": [".sia/"], "tools": ["python3"]}
+  "environment": {"reads": ["the documents", "GLOSSARY.md", "docs/", "sia/stations/"], "writes": [".sia/"], "tools": ["python3"]}
 }
