@@ -71,7 +71,6 @@ def judge(o):
 # {files: ((what the version says, what a new home gets), ...)}, applied in order.
 REWORDED = {
     "sia/workflow.py": ((r"；用户本人的方向：\n\"[^\"]*\"）", "）"),),
-    "sia/role.py": ((r"（决定方在 #\d+ 选了\"[^\"]*\"）", ""),),
     "docs/agents/issue-tracker.md": (
         (r"The repo is `William2333ZZ/sia`\. Pass `-R William2333ZZ/sia` to every",
          "The repository is the one this home's Orders live in, and your task names it. If it names none, run no `gh` command. "
@@ -96,9 +95,8 @@ REWORDED = {
         (r"Work item #\d+ \(step 1 of #\d+\)\. ", ""),
         (r"; cases are in \[[^\n]*?\]\([^)]*\); the research behind it is in \[order-intake\.md\]\([^)]*\)", ""),
         (r"are later steps of #\d+\.", "are later steps.")),
-    "docs/adr/1001-*.md": ((r"，#\d+ 的原始场景待决定方确认", ""),),
-    "docs/adr/1003-*.md": ((r"记在\s*\[docs/research/second-line\.md\]\([^)]*\)，由内核变更申请承接", "由内核变更申请承接"),),
-    "docs/adr/1005-*.md": ((r"工作项 #\d+。Kernel 从 seed-launch-\d+ 起给", "Kernel 给"),),
+    "docs/adr/1003-*.md": ((r"is listed in `docs/research/second-line\.md`", "belongs to a change of the Kernel"),),
+    "docs/adr/1005-*.md": ((r" from seed-launch-\d+", ""),),
     # Then, on every page: a note in brackets that names an Order goes; a number left in an example becomes a made-up one,
     # which starts with 9 and has four digits or more.
     "*.md": (
