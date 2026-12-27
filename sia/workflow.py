@@ -1127,12 +1127,14 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
                          _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok,
                                         en="pass, and the builder wrapped up" if ok else "the builder gave up"), True)
         if not legacy:  # 声明了收尾的 Line，动手方自己报 done 也不能跳过收尾
-            gst = _walk(defn, h, item)[3]
+            done_set, _n, arts, gst = _walk(defn, h, item)
             pending = gst["gate_failed"] or gst["gate_refused"]
             if ok and pending:  # 闸门被拒还没重试成功：事情并没有办成
                 return _finish(defn, False, f"不通过：闸门 {pending.id} 被内核拒绝后没有重试成功，动手方就报了 done：{summary}", role)
-            if ok and defn.wrapup and defn.wrapup.node not in _walk(defn, h, item)[0]:
+            if ok and defn.wrapup and defn.wrapup.node not in done_set:
                 return _finish(defn, False, f"不通过：{defn.wrapup.node} 还没有通过，动手方就报了 done：{summary}", role)
+            if ok:
+                summary += _deliverable(defn, arts)
             if defn.wrapup is None:  # 没有收尾时结束摘要保持原样（#183）
                 return _done(ok, summary)
             return _finish(defn, ok, "通过，动手方已收尾：" + summary if ok else "动手方放弃了：" + summary, role)
