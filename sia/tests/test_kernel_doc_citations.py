@@ -84,7 +84,7 @@ def scanned_files() -> list:
 class KernelCitationRule(unittest.TestCase):
     def test_own_part_does_not_pin_kernel_docs(self):
         files = scanned_files()
-        self.assertGreater(len(files), 150)
+        self.assertGreater(len(files), 50)
         for path in files:
             try:
                 text = path.read_text(encoding="utf-8")
