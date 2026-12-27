@@ -663,6 +663,15 @@ class WrapupSummary(unittest.TestCase):
         self.assertEqual(decide(*h)["done"], {"ok": False,
                                               "summary": "Review did not pass the change: The list still crashes."})
 
+    def test_a_failed_wrapup_that_filed_a_follow_up_still_quotes_the_last_why(self):
+        h = [call(REV, {"verdict": "fail", "report": "r", "why": "The list still crashes."}, step="review"),
+             call(IMPL, {"give_up": "cannot"}, step="fix"),
+             call(REV, {"file_issue": {"title": "t", "body": "b"}}, step="wrapup:fail"),
+             {**kernel("file_issue"), "step": "wrapup-op"},
+             call(REV, {"done": True}, step="work")]
+        self.assertEqual(decide(*h)["done"], {"ok": False,
+                                              "summary": "Review did not pass the change: The list still crashes."})
+
     def test_a_failed_wrapup_without_a_why_says_only_that_review_did_not_pass(self):
         h = [call(REV, {"verdict": "fail", "report": "r"}, step="review"),
              call(IMPL, {"give_up": "cannot"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]

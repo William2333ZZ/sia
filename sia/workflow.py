@@ -1338,8 +1338,9 @@ def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn) -> dict:
 
 
 def _last_verdict(h: list[dict]) -> dict:
-    """最近一次审查结论（_conclusion）的结果；还没有结论时为空。"""
-    for e in reversed(h):
+    """最近一次审查结论（_conclusion）的结果；进了收尾之后把关方的回复不算，还没有结论时为空。"""
+    start = _wrapup_start(h)
+    for e in reversed(h if start is None else h[:start]):
         if _conclusion(e):
             res = e.get("result")
             return res if isinstance(res, dict) else {}
