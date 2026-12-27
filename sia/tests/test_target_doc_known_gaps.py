@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class KnownGapsDoc(unittest.TestCase):
     def test_gap_section_states_not_first_order_limit(self):
         text = (ROOT / "docs/target.md").read_text(encoding="utf-8")
-        m = re.search(r"^## 已知的缺口.*?(?=^## |\Z)", text, re.S | re.M)
+        m = re.search(r"^## Known gaps.*?(?=^## |\Z)", text, re.S | re.M)
         self.assertIsNotNone(m)
         sec = m.group(0)
         self.assertIn("AGENTS.md", sec)
