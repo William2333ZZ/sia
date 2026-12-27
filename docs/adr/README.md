@@ -29,7 +29,8 @@ Enforced by `kernel/ownership.py` (`is_kernel`), `kernel/candidate_checks.py` (`
 Before a new version of SIA's own part is swapped in, it does one standard self-change task with its own
 orchestration: the self-change check.
 A version that breaks its own Run loop could never be fixed by a later Run.
-A version that changes only `docs/research/` skips the check (`version_flow.INERT_PREFIXES`); nothing else may.
+A version that changes only `docs/research/` skips the check (`version_flow.INERT_PREFIXES`), and so does the one that comes
+with a Kernel (ADR-0045); nothing else may.
 Enforced by `kernel/self_check.py`, `kernel/version_flow.py` and `tests/test_orchestration.py`.
 
 ## ADR-0006. Agents run in an OS sandbox
@@ -599,7 +600,7 @@ Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_make_way`,
 how it ends, `kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_desktop.py`,
 `tests/test_isolation.py`, `tests/test_kernel_scope_all.py` and `tests/test_release.py`.
 
-## ADR-0045. A new home starts from a version SIA made
+## ADR-0045. A new home starts from a version SIA made, and follows the Kernel until somebody changes it
 
 `master` carries a copy of one version of SIA's own part, the seed, and `kernel/seed.json` names the version and each
 file's sha256. `bin/seed take` writes both from the mirror branch, without what is about that home's owner: papers, goal,
@@ -609,11 +610,17 @@ Before this the seed was a first version kept by hand, and it stayed 288 version
 ignored and picking could not run. The first copy was exact, and it told a stranger's agents to look for their Orders in
 the maintainer's repository. A copy in the repository works offline and from any checkout, and a reviewer can
 read what changed; fetching the version during setup would do neither.
+A home in which nobody changed SIA's own part follows the seed of its Kernel: the first Run after `sia switch-kernel` stores it
+as the next version and starts from it. At first no seed reached a home that had versions, to protect what SIA had changed
+there. So a home that only works on its owner's projects kept the instructions of its first day, and each repair of them
+needed a command, a clone and knowledge of both. Now that protection holds where there is something to protect: the version in
+use stays when a Run or `sia switch-sia` made it, and when a person went back to an older one. No self-change check runs, as
+for a new home: `tests/clean_home.py` tries each seed with its Kernel before a release.
 A change may not edit the seed by hand, let a release go out with an old or partly copied one unless a person names that
-version, let text about one owner into it, or let the seed reach a home that has versions. The Kernel Line may not change
-the list (`WAY_BACK`).
-Enforced by `bin/seed`, `tests/clean_home.py`, `tests/test_seed_project.py`, `tests/test_seed_tool.py` and
-`tests/test_fresh_home.py`.
+version, let text about one owner into it, or let the seed replace a version that a Run made or a person chose. The Kernel Line
+may not change the list (`WAY_BACK`).
+Enforced by `bin/seed`, `VersionStore.follow` in `kernel/versions.py`, `tests/clean_home.py`, `tests/test_seed_project.py`,
+`tests/test_seed_tool.py`, `tests/test_fresh_home.py` and `tests/test_version_store.py`.
 
 ## ADR-0046. What waits for the owner says what SIA would answer
 
