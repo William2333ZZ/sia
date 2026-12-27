@@ -493,7 +493,8 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   python3 ~/sia-home/kernel/guard launchd --home ~/sia-home
   ```
 
-  The guard in your home is a copy, so type the first command again after each update of SIA.
+  The guard in your home is a copy, and no update renews it. When it is not the one that came with your SIA, `sia switch-kernel` and
+  `sia status` say so and print the command that renews it.
   In a clone that is not installed, the first path is the clone's own `guard` folder. The second command only prints a
   launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load it with `launchctl`. On Linux, `systemd` in
   place of `launchd` prints a user service and timer.

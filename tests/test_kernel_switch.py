@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -106,6 +107,21 @@ class Case(unittest.TestCase):
         out, _ = p.communicate(timeout=120)
         self.assertNotIn("Traceback", out)
         return out
+
+
+class TheGuardOfTheHome(Case):
+    def test_a_switch_that_brings_another_guard_prints_the_command_that_renews_the_one_in_the_home(self):
+        self.configure()
+        copy = self.home.kernel / "guard"
+        renews = lambda kernel: f"\n    python3 {self.home.kernel / 'kernels' / kernel / 'guard'} install --home {self.home.path}\n"
+        self.assertNotIn("guard install", self.switch("v1", "--repo", str(self.repo)).stdout, "this home has no guard")
+        subprocess.run([sys.executable, str(self.repo / "guard"), "install", "--home", str(self.home.path)], check=True, capture_output=True)
+        (copy / "logic.py").write_text("# of an older version\n")
+        said = self.switch("v2").stdout + "\n"
+        self.assertIn(renews(self.kernel_id("v2")), said)
+        subprocess.run([sys.executable, *renews(self.kernel_id("v2")).split()[1:]], check=True, capture_output=True)
+        self.assertEqual((copy / "logic.py").read_text(), (self.repo / "guard" / "logic.py").read_text())
+        self.assertNotIn("guard install", self.switch("--back").stdout, "both versions have the same one")
 
 
 class RollingSwitch(Case):

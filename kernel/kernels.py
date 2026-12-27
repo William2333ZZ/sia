@@ -16,10 +16,12 @@ that changes the format in a way an old one cannot read must add one,
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -372,6 +374,16 @@ def stopped_by_sia(home: Path) -> bool:
         return False
 
 
+def guard_renewal(k) -> str:
+    """The command that gives this home the guard that came with its current Kernel; "" when it has that one, or none. The guard in a
+    home is a copy that no switch touches, because it brings the old Kernel back when the new one fails."""
+    copy, its = k.kernel_dir / "guard", (path_of(k, current(k)) or RUNNING_ROOT) / "guard"
+    if not (copy / "__main__.py").exists():
+        return ""
+    _, other, missing = filecmp.cmpfiles(copy, its, [f.name for f in its.glob("*.py")])
+    return shlex.join(["python3", str(its), "install", "--home", str(k.home)]) if other or missing else ""
+
+
 def guard_mark_stopped(k) -> tuple[bool, str]:
     """Called before `sia stop` acts: if the guard is installed, leave the "stopped" mark it knows (the same one `guard stop` leaves).
     Otherwise, in a trial period, the guard would take "a person stopped it" for "the new Kernel crashed", roll back
@@ -509,6 +521,8 @@ def _switch(k, ref, back, repo, good=False, anyway=False) -> tuple[int, str]:
                      if guard_state(k) is not None else
                      "The guard is not in place: if the new Kernel goes wrong it is not rolled back by itself; "
                      "you must watch it yourself (how to install it: docs/operator-guide.md, Keep it running).")
+        if renews := guard_renewal(k):
+            lines += ["The guard in this home is not the one that came with this Kernel, and no switch renews it. To renew it:", f"    {renews}"]
         return 0, "\n".join(lines)
     st.update(pending={"target": target, "from": old, "since": time.time()})
     save_state(k, st)

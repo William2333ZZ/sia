@@ -36,8 +36,8 @@ On `master` since 0.2.0:
   restart cut off goes on by itself also when its number belongs to another program. SIA writes down when each of its programs
   began, and asks the system for it before it sends one a signal. This holds for Runs that begin on this version.
 - The guard finds the programs of a home whose path has Chinese letters or accents also from its scheduled job.
-- The guard in your home is a copy, and no update of SIA renews it. For these repairs, install it again
-  (docs/operator-guide.md, "Keep it running").
+- The guard in your home is a copy, and no update of SIA renews it. For these repairs, renew it once. `sia switch-kernel` and
+  `sia status` say now when it is not the one that came with your SIA, and print the command. Before, nothing did.
 - A pull request of SIA calls nobody by name. Programs write about code there, and `@media` is somebody's account on GitHub,
   who then got a message from yours. The text now has a full-width @ in front of a name. Code in it stays as it is.
 - What a Run does gives way to your own programs. When you and SIA both want the computer, you come first, and with nothing else to

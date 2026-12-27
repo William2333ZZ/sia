@@ -18,9 +18,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cached_property
 
-from kernel import (agents, candidate_checks, config, decision, desks, doing, gates, inbox, keeper, kernel_approval, kernel_gate, limits,
-                    order_ops, order_queue, own_folder, picking, project_queues, project_tree, projects, publish, resuming, runs, service, supply,
-                    workflow_host)
+from kernel import (agents, candidate_checks, config, decision, desks, doing, gates, inbox, keeper, kernel_approval, kernel_gate, kernels,
+                    limits, order_ops, order_queue, own_folder, picking, project_queues, project_tree, projects, publish, resuming, runs, service,
+                    supply, workflow_host)
 from kernel.records import attempt_text, brief
 
 MOST = 30       # lines in all: what fits on a screen
@@ -399,6 +399,8 @@ def _not_running(home: _Home) -> Iterator[Row]:
 def _guard(home: _Home) -> Iterator[Row]:
     if resuming.guard_halted(home.k):
         yield Row("the guard", f"It is stopped. To have it watch SIA again: `python3 {home.k.kernel_dir / 'guard'} resume --home {home.k.home}`")
+    if renews := kernels.guard_renewal(home.k):
+        yield Row("the guard", f"It is not the one that came with this Kernel. To renew it: `{renews}`")
 
 
 def _opens(g: gates.Gate) -> str | None:
