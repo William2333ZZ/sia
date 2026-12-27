@@ -103,8 +103,9 @@ On `master` since 0.2.0:
   Node.js put theirs.
 - `sia project remove <name>` takes a project off SIA again. It deletes nothing, and connecting the project again goes on from
   there.
-- `sia open` shows a home in your browser with one command. You see what waits for you and answer it there, what is in work,
-  what comes next, and each Line with its stations: which issue is at which one, and what came off. An issue in work says
+- `sia open` shows a home in your browser with one command. You ask for something new there and start it, and answer what waits
+  for you. You see what is in work, what comes next, and each Line with its stations: which issue is at which one, and what
+  came off. What you say to an issue can be undone for nine seconds. An issue in work says
   what goes on at its station right now, and a finished one shows what it changed, line by line. Each station has a colour
   of its own, and what waits for you is amber. You also connect a project there, try its tests, give it a goal, and bring
   what SIA finished into your folder. SIA downloads the page the first time, checks that it is the one this SIA was made

@@ -161,9 +161,10 @@ a line that tells the terminal where it is.
 To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes each Order you approve.
 `sia service start` has the system do that.
 
-The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run
-and answer its questions. If you let `sia start` put SIA among your apps, a click there does the same without a
-terminal. To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
+The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run,
+answer its questions, and ask for the next thing and start it. If you let `sia start` put SIA among your apps, a click
+there does the same without a terminal. To get a pull request instead, see
+[Orders on GitHub](docs/operator-guide.md#orders-on-github).
 
 ## Safety limits
 
@@ -177,7 +178,7 @@ terminal. To get a pull request instead, see [Orders on GitHub](docs/operator-gu
 - Only you can loosen a limit: by editing `~/sia-home/kernel/config.json` yourself, or by approving a change to the
   Kernel. The sandbox keeps that file out of reach, and nothing in an Order, a Line package or SIA's own code can change it.
 - SIA's page opens only with the link that `sia open` prints. The link is new at each start, and SIA keeps it from the
-  AI at work.
+  AI at work. An AI program that you let use your own browser can start work there as you.
 - On GitHub, SIA opens the pull request and stops. It merges by itself only if you set
   [`merge_projects`](docs/operator-guide.md#config).
 - Off until you turn them on in that file: picking its own work, deciding small matters for you (the keeper and triage), and
