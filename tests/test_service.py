@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
+import dataclasses
 import fcntl
 import io
 import json
@@ -25,7 +26,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import cli, doctor, runs, service
+from kernel import cli, doctor, resuming, runs, service
 from kernel.supervisor import DISPATCHES, Kernel
 
 REPO = Path(__file__).resolve().parent.parent
@@ -220,7 +221,7 @@ class Install(Case):
         self.assertTrue(said.startswith("SIA works, started by hand, and the service does not take over: "), said)
 
     def test_start_lifts_what_sia_stop_left_before_the_job_starts(self):
-        """With the real guard, whose own command lifts its mark and notes when the stop was."""
+        """With the real guard, whose own command lifts its mark."""
         guard = self.home / "kernel" / "guard"
         shutil.copytree(REPO / "guard", guard)
         subprocess.run([*SIA, "--home", str(self.home), "stop"], capture_output=True, timeout=60)
@@ -237,7 +238,7 @@ class Install(Case):
         begins = lambda: (left.extend(f for f in stops if f.exists()), self.works())  # noqa: E731
         code, said = self.service("start", Manager(print=ABSENT), begins=begins)
         self.assertEqual((code, said.splitlines()[0], left), (0, "SIA works in the background now.", []))
-        self.assertIn("resumed_at", json.loads((guard / "last-stop.json").read_text()))
+        self.assertFalse((guard / "last-stop.json").exists(), "that note is about an emergency stop")
 
     def test_a_guard_that_does_not_go_on_keeps_sia_stopped(self):
         mine, guards, m = self.mark("service"), self.mark("guard", by="sia stop"), Manager(print=ABSENT)
@@ -262,6 +263,39 @@ class Install(Case):
         self.over()
         self.service("install", Manager(print=LOADED))
         self.assertEqual(file.read_text(), service.render(self.job()))
+
+    def test_a_home_whose_path_is_typed_with_other_letters_has_the_job_that_it_was_installed_with(self):
+        """A Mac's disk does not tell capital letters from small ones, and launchd does."""
+        u = self.job()
+        self.service("start", Manager(print=ABSENT))
+        installed = u.name.upper()
+        u.file.write_text(service.render(dataclasses.replace(u, name=installed)))
+        for action in ("start", "install", "uninstall"):
+            with self.subTest(action):
+                self.over()
+                m = Manager(print=LOADED)
+                code, said = self.service(action, m)
+                self.assertEqual(code, 0, said)
+                self.assertEqual({a for c in m.calls for a in c if a.lower().endswith(u.name.lower())}, {f"gui/{os.getuid()}/{installed}"})
+        elsewhere = tuple(str(self.user) if x == str(self.home) else x for x in u.argv)
+        u.file.write_text(service.render(dataclasses.replace(u, name=installed, argv=elsewhere)))
+        self.assertEqual(self.job().name, u.name, "that is another home's job")
+
+    def test_one_home_is_one_job_on_a_disk_that_takes_capital_and_small_letters_for_the_same(self):
+        other = self.home.with_name(self.home.name.upper())
+        if not other.exists():
+            self.skipTest("this disk tells them apart")
+        self.service("start", Manager(print=ABSENT))
+        self.assertEqual(service.unit(other, system="darwin", user_home=self.user, environ=ENV).name, self.job().name)
+
+    def test_a_run_says_whether_the_person_or_the_guard_stopped_all_of_sia(self):
+        for by, kind, says in (("sia stop", "person", "You stopped it."), ("guard stop", "guard", "The guard's emergency stop ended it.")):
+            with self.subTest(by):
+                self.mark("guard", by=by)
+                a = {"id": "a-0001", "number": 1, "request": "#1 One", "status": "running", "spent_usd": "0", "active_seconds": 1, "calls": [],
+                     "resumes": 0, "workspace": "/w"}
+                self.kernel.runs.end_segment(a, runs.Paused.stopped())
+                self.assertEqual((a["stop_kind"], resuming.reason_text(a).startswith(says)), (kind, True), resuming.reason_text(a))
 
     def test_start_and_install_write_a_job_anew_that_cannot_run_any_more(self):
         """The Python or the SIA that it names is gone, after an update for example."""

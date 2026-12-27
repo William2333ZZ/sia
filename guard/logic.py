@@ -213,8 +213,8 @@ def parse_ps(lines: list[str]) -> list[tuple[int, str]]:
 
 
 def _of_home(command: str, home: str) -> bool:
-    """Whether the command line holds this home (itself, or a path under it). /h does not count for /h2."""
-    return re.search(re.escape(home) + r"(?![\w.-])", command) is not None
+    """Whether the command line holds this home (itself, or a path under it). /h does not count for /h2, nor for /backup/h."""
+    return re.search(r"(?<![\w./-])" + re.escape(home) + r"(?![\w.-])", command) is not None
 
 
 GUARD_COMMANDS = ("tick", "stop", "resume", "status", "install", "launchd", "systemd")
@@ -243,20 +243,35 @@ def parse_pgids(lines: list[str]) -> dict[int, int]:
     return out
 
 
+def parse_folders(lines: list[str]) -> dict[int, str]:
+    """The output of `lsof -a -d cwd -Fn`: {process id: the folder it works in}."""
+    out, pid = {}, 0
+    for line in lines:
+        if line[:1] == "p" and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line[:1] == "n" and pid:
+            out[pid] = line[1:]
+    return out
+
+
 def stop_targets(attempts: list[dict], rows: list[tuple[int, str]], home: str, self_pid: int,
-                 pgid_of: dict[int, int] | None = None) -> dict:
+                 pgid_of: dict[int, int] | None = None, works_in: dict[int, str] | None = None) -> dict:
     """Whom a hard stop ends: {"pids": [...], "pgids": [...]}.
 
-    Only processes whose command line holds this home (the dispatcher's and supervisors' command lines do; an agent's
-    sandbox rules hold its work folder). A process id recorded in a state file may belong to another program by now,
-    so one whose command line does not match is left alone. The guard's own processes are left alone.
+    Only processes whose command line holds this home (the dispatcher's and supervisors' do), and of an agent's also those
+    that work in a folder of this home (works_in: process id -> that folder): on a Mac the agent's program takes the place
+    of the one that sets up its sandbox, and its own command line need not say where it works. A process id recorded in a
+    state file may belong to another program by now, so one that is neither is left alone. The guard's own processes are
+    left alone.
 
-    Agent process groups (pgid_of: process id -> process group id): if the leader is there and its command line
-    matches, the whole group is ended. If the leader has exited: when the group still has processes and at least one
-    command line holds this home, the whole group is ended; if none matches, it is left alone and put in unsure for a
-    person to check (the group id was read from a state file and may belong to someone else by now). A leader id that
-    is there with a command line that does not match is someone else's and is left alone."""
+    Agent process groups (pgid_of: process id -> process group id): if the leader is there and is this home's, the whole
+    group is ended. If the leader has exited: when the group still has processes and at least one is this home's, the
+    whole group is ended; if none is, it is left alone and put in unsure for a person to check (the group id was read
+    from a state file and may belong to someone else by now). A leader that is there and not this home's is someone
+    else's and is left alone."""
     mine = {pid for pid, cmd in rows if pid != self_pid and not _is_guard(cmd) and _of_home(cmd, home)}
+    agents = mine | {pid for pid, cmd in rows if pid != self_pid and not _is_guard(cmd)
+                     and ((works_in or {}).get(pid, "") + "/").startswith(home + "/")}
     pids = {pid for pid, cmd in rows if pid in mine and "bin/sia" in cmd}
     everyone = {pid for pid, _ in rows}
     pgids, unsure = set(), set()
@@ -270,8 +285,8 @@ def stop_targets(attempts: list[dict], rows: list[tuple[int, str]], home: str, s
             if a.get(key) in mine:
                 pids.add(a[key])
         g = a.get("agent_pgid")
-        if g in mine:
+        if g in agents:
             pgids.add(g)
         elif isinstance(g, int) and not isinstance(g, bool) and g not in everyone and members.get(g):
-            (pgids if members[g] & mine else unsure).add(g)
+            (pgids if members[g] & agents else unsure).add(g)
     return {"pids": sorted(pids), "pgids": sorted(pgids - pids), "unsure": sorted(unsure - pgids)}
