@@ -17,6 +17,16 @@ CHANGE_WORDS = (
     "version", "candidate", "the check before the swap", "change note", "review copy",
     "follow-up", "triage",
 )
+PAGE_WORDS = {
+    "issue": "An Order.",
+    "project": "An Agency.",
+    "suggestion": "An Order that waits for a yes.",
+    "up next": "An Order that has its yes and has not started yet.",
+    "SIA itself": "The Agency that changes SIA.",
+}
+PAGE_SENTENCE = 'When SIA writes a sentence for somebody who reads the page, it says "issue".'
+PAGE_HEADING = "## Words of SIA's page"
+CHANGE_HEADING = "## Words of SIA's own change"
 # Chinese words the old glossary defined, or named in bold as names for a product word.
 OLD_CHINESE_WORDS = (
     "智能体", "需求方", "成品", "验收", "自举", "种子", "自举阶段", "版本", "运行版本",
@@ -34,6 +44,12 @@ def text():
 def entries():
     """Map each bold entry term to its definition text."""
     return dict(re.findall(r"^\*\*([^*\n]+)\*\*: ([^\n]+)$", text(), re.MULTILINE))
+
+
+def page_part():
+    """The part of the glossary between the product words and SIA's own change."""
+    body = text()
+    return body[body.index(PAGE_HEADING):body.index(CHANGE_HEADING)]
 
 
 def table():
@@ -112,6 +128,19 @@ class Glossary(unittest.TestCase):
         for word in OLD_CHINESE_WORDS:
             if word not in chinese_in_use():
                 self.assertNotIn(word, listed, f"{word} is no longer used, leave it out of the table")
+
+    def test_page_words_are_in_their_own_part_between_product_and_change_words(self):
+        body = text()
+        product = body.index("## Words of the product")
+        page = body.index(PAGE_HEADING)
+        change = body.index(CHANGE_HEADING)
+        self.assertLess(product, page)
+        self.assertLess(page, change)
+        part = page_part()
+        found = dict(re.findall(r"^\*\*([^*\n]+)\*\*: ([^\n]+)$", part, re.MULTILINE))
+        for word, meaning in PAGE_WORDS.items():
+            self.assertEqual(found.get(word), meaning, f"missing page word or meaning: {word}")
+        self.assertIn(PAGE_SENTENCE, part)
 
     def test_no_count_of_seats(self):
         self.assertNotRegex(text(), r"\d", "the glossary gives a number a setting can change")
