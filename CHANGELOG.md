@@ -1,5 +1,11 @@
 # Changelog
 
+On `master` since 0.3.0:
+
+- On the page a question begins with the title that its agent gave it, and nothing of it stands there twice. What SIA says beside
+  a question is written for you, without the letters of its own rules.
+- A press on the page waits out a short break of GitHub, for about 20 seconds, before it says that SIA was not reached.
+
 ## 0.3.0 (2026-12-28)
 
 See all work on one page in your browser, install SIA with one line, and run it on Linux.
