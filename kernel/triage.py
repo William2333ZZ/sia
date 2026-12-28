@@ -274,6 +274,7 @@ def _fields(text: str, name: str) -> list[str]:
     return [m.group(1) for m in re.finditer(rf"^\s*{FIELDS[name]}\s*[:：]\s*(.+?)\s*$", text, re.MULTILINE)]
 
 
+STOPS = ".\u3002"  # the full stops that an agent sets
 ESCALATE_RULES = {"L"}  # a rule that always sends the matter to a person (decision-policy.md, rule L)
 _RULE_WORD = r"(?:\u89c4\u5219|(?i:rules?))"  # the field's word in Chinese, or rule / rules
 _LIST_SEPARATORS = r"[,\uff0c\u3001;\uff1b]|\s+(?:and|or)\s+|\u548c|\u53ca"  # commas, semicolons, "and", in both
@@ -500,11 +501,17 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
             and not rec.get("human_only") and (not rec.get("project") or self.modes["projects"] == "on")
 
     def _note(self, rec: dict) -> str:
+        """The triage agent's words for the person who decides instead of it. The rules it went by are in the record."""
         p = rec.get("proposal")
         if not p:
             return f"{NO_OPINION}: {rec.get('problem', '')}"
-        why = f" (Kernel: {rec['human_only']})" if rec.get("human_only") else ""
-        return f"SIA would say: {p['decision_text']}; {p['rule']}; reason: {p['reason']}{why}"
+        if p["decision"] != "escalate":
+            says, why = f"SIA would say: {p['decision_text'].rstrip(STOPS)}.", p["reason"]
+        elif p.get("missing"):
+            says, why = f"SIA leaves this one to you. It would need this to decide: {p['missing'].rstrip(STOPS)}.", p["note"]
+        else:
+            says, why = "SIA leaves this one to you.", p["note"]
+        return f"{says} {why[:1].upper()}{why[1:]}" + (f" ({rec['human_only']})" if rec.get("human_only") else "")
 
     def ask(self, question: str, context: str, key: str, attempt: dict | None = None,
             screen: str = "", matter: str = "") -> str:
