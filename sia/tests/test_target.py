@@ -265,5 +265,35 @@ class TargetDescriptionShape(unittest.TestCase):
         target._validate({k: v for k, v in target.SIA.items() if k != "wrapup_extra"}, "测试")
 
 
+class TargetErrorTexts(unittest.TestCase):
+    def test_each_wrong_input_gives_its_english_text(self):
+        cases = [
+            (lambda: target._validate({k: v for k, v in target.SIA.items() if k != "review_range"}, "SIA"),
+             "the target description of SIA has missing or wrong fields (review_range)"),
+            (lambda: target._validate({**target.SIA, "wrapup_extra": 3, "note": "x"}, "SIA"),
+             "the target description of SIA has missing or wrong fields (wrapup_extra, note)"),
+            (lambda: target._validate({k: v for k, v in target._load("project.json").items() if k != "note"},
+                                       f"the project {PROJECT['name']}"),
+             "the target description of the project front has missing or wrong fields (note)"),
+            (lambda: target._validate({**target.SIA, "review_range": 3}, "SIA"),
+             "the target description of SIA has missing or wrong fields (review_range)"),
+            (lambda: target.from_project(None), "project must be an object"),
+            (lambda: target.from_project([PROJECT]), "project must be an object"),
+            (lambda: target.from_project({k: v for k, v in PROJECT.items() if k != "check_text"}),
+             "check_text of project is missing or wrong (it has to be text that is not empty)"),
+            (lambda: target.from_project({**PROJECT, "name": ""}),
+             "name of project is missing or wrong (it has to be text that is not empty)"),
+            (lambda: target.from_project({**PROJECT, "check": "npm test"}),
+             "check of project is missing or wrong (it has to be a list)"),
+            (lambda: target.from_project({**PROJECT, "empty": "false"}),
+             "empty of project is missing or wrong (it has to be true or false)"),
+        ]
+        for call, text in cases:
+            with self.subTest(text=text):
+                with self.assertRaises(target.TargetError) as cm:
+                    call()
+                self.assertEqual(str(cm.exception), text)
+
+
 if __name__ == "__main__":
     unittest.main()

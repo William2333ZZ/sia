@@ -1,11 +1,4 @@
-"""对象说明：软件开发 Line 此刻在给谁干活（工作项 #497）。属于 SIA 可改部分。
-
-提示词里所有“因对象而异”的话——审查范围是什么、收尾材料叫什么、后续单怎么提——都从一份对象说明里取，
-编排代码里不写死。字段见 docs/target.md。
-- SIA 自己的那一份是数据文件 targets/sia.json；编排输入里没有 `project` 键时用它。
-- 有 `project` 键（内核派到登记的外部项目上，ADR-0025）时，由 targets/project.json 这份模板和 `project` 的各字段生成。
-`project` 的形状由内核定死：name、repo、branch、check（argv）、check_text（同一条命令写成一行）、empty（布尔）。
-"""
+"""Target descriptions; see docs/target.md."""
 
 from __future__ import annotations
 
@@ -14,20 +7,20 @@ import re
 from pathlib import Path
 
 DIR = Path(__file__).parent / "targets"
-REVIEW_COPY = "copy"  # 把关区里审查副本的目录名
+REVIEW_COPY = "copy"  # Directory name of the review copy in the review area.
 
 _PROJECT_KEYS = {"name": str, "repo": str, "branch": str, "check": list, "check_text": str, "empty": bool}
 _NOTE_KEYS = {"label", "sections", "template", "prompt", "number_section", "forbid_cost"}
-_NOTE_OPTIONAL_KEYS = {"aliases"}  # #1062：别的标题写法 -> 小节名；可以没有，有就必须是字符串到字符串的对象
+_NOTE_OPTIONAL_KEYS = {"aliases"}
 _STR_KEYS = ("name", "review_range", "followup_prefix", "not_adopted")
-_OPTIONAL_STR_KEYS = ("wrapup_extra", "source_close")  # 可以没有；有就必须是字符串
+_OPTIONAL_STR_KEYS = ("wrapup_extra", "source_close")
 
 
 class TargetError(ValueError):
     pass
 
 
-def _validate(t: dict, where: str) -> dict:
+def _validate(t: dict, whose: str) -> dict:
     bad = [k for k in _STR_KEYS if not isinstance(t.get(k), str)]
     bad += [k for k in _OPTIONAL_STR_KEYS if k in t and not isinstance(t[k], str)]
     n = t.get("note")
@@ -41,12 +34,12 @@ def _validate(t: dict, where: str) -> dict:
             and (n["number_section"] in n["sections"] or n["number_section"] is None)):
         bad.append("note")
     if bad:
-        raise TargetError(f"{where}的对象说明不合格，有问题的字段：{'、'.join(bad)}")
+        raise TargetError(f"the target description of {whose} has missing or wrong fields ({', '.join(bad)})")
     return t
 
 
 def _sub(value, mapping: dict):
-    """一次性替换 {键}：值里即使带着 {…} 也不会被再替换一遍。"""
+    """Replace {key} once; substituted values are not expanded again."""
     if isinstance(value, str):
         return re.sub(r"\{(\w+)\}", lambda m: mapping.get(m.group(1), m.group(0)), value)
     if isinstance(value, list):
@@ -61,26 +54,23 @@ def _load(name: str) -> dict:
 
 
 def sia() -> dict:
-    """SIA 自己的那一份。"""
     return _validate(_load("sia.json"), "SIA")
 
 
 def from_project(project) -> dict:
-    """由编排输入里的 `project` 生成对象说明；字段不全或类型不对就报 TargetError。"""
     if not isinstance(project, dict):
-        raise TargetError("project 必须是对象")
-    words = {str: "非空文字", list: "数组", bool: "布尔"}
+        raise TargetError("project must be an object")
+    words = {str: "text that is not empty", list: "a list", bool: "true or false"}
     for k, typ in _PROJECT_KEYS.items():
         if not isinstance(project.get(k), typ) or (typ is str and not project[k].strip()):
-            raise TargetError(f"project 的 {k} 缺失或类型不对（需要{words[typ]}）")
+            raise TargetError(f"{k} of project is missing or wrong (it has to be {words[typ]})")
     raw = _load("project.json")
     t = _sub(raw, {"name": project["name"]})
     t["project"] = dict(project)
-    return _validate(t, f"项目 {project['name']} ")
+    return _validate(t, f"the project {project['name']}")
 
 
 def for_input(msg: dict) -> dict:
-    """编排输入对应的对象说明：没有 `project` 键用 SIA 那份（有键但为 null 也报错，不悄悄当成 SIA）。"""
     return from_project(msg["project"]) if "project" in msg else SIA
 
 
