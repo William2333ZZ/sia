@@ -67,11 +67,13 @@ class BootstrapCheck(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_unreadable_doc_exits_two(self):
-        _, code = bc.run(doc=self.dir / "没有.md", root=self.dir)
+        out, code = bc.run(doc=self.dir / "没有.md", root=self.dir)
         self.assertEqual(code, 2)
+        self.assertEqual(out, f"Cannot read the list of conditions {self.dir / '没有.md'}.")
         self.write("没有条件")
-        _, code = self.run_check({})
+        out, code = self.run_check({})
         self.assertEqual(code, 2)
+        self.assertEqual(out, f"The list {self.doc} holds no condition.")
 
     def test_json_output(self):
         self.write(DOC)
@@ -446,6 +448,7 @@ class RealEntry(unittest.TestCase):
         self.assertIn("B2.1：查不了——现场里没有", r.stdout)  # docs/ 不在现场
         self.assertNotIn("B2.1：不满足", r.stdout)
         self.assertNotIn("读不了", r.stdout)
+        self.assertNotIn("Cannot read", r.stdout)
 
     def test_named_files_make_b2_1_b3_1_checkable(self):
         r = self.call(["bootstrap-check", self.NAME], self._files())
@@ -459,6 +462,7 @@ class RealEntry(unittest.TestCase):
     def test_named_at_repo_root_satisfies_b2_1(self):
         r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "text": "规矩\n"}})
         self.assertNotIn("读不了", r.stdout, r.stdout)
+        self.assertNotIn("Cannot read", r.stdout, r.stdout)
         self.assertIn("B2.1：满足", r.stdout, r.stdout)
 
     def test_other_spellings_are_errors(self):
@@ -472,26 +476,30 @@ class RealEntry(unittest.TestCase):
             self.assertEqual(r.returncode, 2, word + r.stdout)
             self.assertNotIn("B2.1：满足", r.stdout, word)
             self.assertIn("--file=" + self.DP, r.stdout, word)
-            self.assertIn("请在仓库根目录运行", r.stdout, word)
+            self.assertIn("Run this at the top of the repository", r.stdout, word)
 
     def test_entry_path_must_equal_cwd_relative_path(self):
         r = self._named(["--file=" + self.DP], {self.DP: {"path": "/elsewhere/" + self.DP, "text": "规矩\n"}})
         self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("The path " + self.DP + " does not lead to the file from here.", r.stdout)
+        self.assertIn("Run this at the top of the repository", r.stdout)
         self.assertNotIn("B2.1：满足", r.stdout)
         r = self._named(["--file=" + self.DP], {self.DP: {"text": "规矩\n"}})  # 没有 path
         self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("The path " + self.DP + " does not lead to the file from here.", r.stdout)
 
     def test_sia_files_need_no_naming(self):
         rel = "sia/workflow.py"
         r = self._named(["--file=" + rel], {rel: {"path": "/repo/" + rel, "text": "x"}})
         self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("sia/ 下的文件现场里已经有，不用点名", r.stdout)
+        self.assertIn("--file=sia/workflow.py is not needed: the files in sia/ are there without it.", r.stdout)
 
     def test_manifest_with_absolute_path_or_in_subdir_is_an_error(self):
         absolute = "/repo/" + self.NAME
         r = self.call(["bootstrap-check", absolute], {absolute: {"path": absolute, "text": "- **B1.1 甲。** x\n"}})
         self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("请在仓库根目录运行", r.stdout)
+        self.assertIn("The path /repo/docs/bootstrap-acceptance.md does not lead to the list of conditions from here.", r.stdout)
+        self.assertIn("Run this at the top of the repository", r.stdout)
         up = "../" + self.NAME
         r = self.call(["bootstrap-check", up], {up: {"path": "/repo/" + self.NAME, "text": "- **B1.1 甲。** x\n"}},
                       "/repo/sub")
@@ -516,22 +524,23 @@ class RealEntry(unittest.TestCase):
     def test_named_file_unreadable_exits_two(self):
         r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "error": "太大"}})
         self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("读不了点名的文件", r.stdout)
+        self.assertIn("Cannot read the file " + self.DP, r.stdout)
 
     def test_unreadable_named_file_hint_has_reason_and_root_advice(self):
         r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "error": "太大"}})
-        self.assertIn("（太大）", r.stdout)
-        self.assertIn("请在仓库根目录运行", r.stdout)
+        self.assertIn("(太大)", r.stdout)
+        self.assertIn("Run this at the top of the repository", r.stdout)
         r = self._named(["--file=" + self.DP], {})  # 内核没给这个文件
         self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("读不了点名的文件", r.stdout)
-        self.assertIn("请在仓库根目录运行", r.stdout)
+        self.assertIn("Cannot read the file " + self.DP, r.stdout)
+        self.assertIn("(there is no such file)", r.stdout)
+        self.assertIn("Run this at the top of the repository", r.stdout)
 
     def test_unnormalized_cwd_is_normalized_before_comparing(self):
         for cwd in ("/repo/", "/repo/.", "/repo/sub/.."):
             r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "text": "规矩\n"}}, cwd)
-            self.assertNotIn("对不上", r.stdout, cwd)
             self.assertIn("B2.1：满足", r.stdout, cwd)
+            self.assertNotIn("does not lead", r.stdout, cwd)
 
     def test_subdir_cwd_with_file_flag_is_rejected_with_advice(self):
         cwd = "/repo/docs"
@@ -540,13 +549,15 @@ class RealEntry(unittest.TestCase):
                  self.DP: {"path": cwd + "/" + self.DP, "error": "没有这个文件"}}
         r = self.call(["bootstrap-check", "bootstrap-acceptance.md", "--file=" + self.DP], files, cwd)
         self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("请在仓库根目录运行", r.stdout)
+        self.assertIn("Run this at the top of the repository", r.stdout)
         self.assertIn("没有这个文件", r.stdout)
 
     def test_unused_named_file_is_an_error_with_right_spelling(self):
         r = self._named(["--file=README.md"], {"README.md": {"path": "/repo/README.md", "text": "x"}})
         self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("--file=README.md is not a file that a condition needs. These are: ", r.stdout)
         self.assertIn("--file=" + self.DP, r.stdout)
+        self.assertIn("Run this at the top of the repository", r.stdout)
 
     def test_extra_overrides_and_does_not_leak(self):
         text = "- **B2.1 甲。** x\n"
@@ -560,16 +571,16 @@ class RealEntry(unittest.TestCase):
                             (["bootstrap-check", "a.md"], {"a.md": {"path": "/a.md", "error": "太大"}})):
             r = self.call(argv, files)
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-            self.assertIn("用法：sia bootstrap-check", r.stdout)
+            self.assertIn("Usage: sia bootstrap-check", r.stdout)
 
     def test_unreadable_checklist_advises_running_from_repo_root(self):
         r = self.call(["bootstrap-check", "docs/bootstrap-acceptance.md"],
                       {"docs/bootstrap-acceptance.md": {"path": "/repo/docs/docs/bootstrap-acceptance.md",
                                                         "error": "没有这个文件"}}, "/repo/docs")
         self.assertEqual(r.returncode, 2, r.stdout)
-        self.assertIn("读不了验收清单", r.stdout)
+        self.assertIn("Cannot read the list of conditions docs/bootstrap-acceptance.md", r.stdout)
         self.assertIn("没有这个文件", r.stdout)
-        self.assertIn("请在仓库根目录运行", r.stdout)
+        self.assertIn("Run this at the top of the repository", r.stdout)
 
 
 if __name__ == "__main__":
