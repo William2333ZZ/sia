@@ -6,8 +6,8 @@ On `master` since 0.3.0:
   a question is written for you, without the letters of its own rules.
 - A press on the page waits out a short break of GitHub, for about 20 seconds, before it says that SIA was not reached.
 - The page shows at one glance that work goes on: where an issue is in work, its mark blinks softly, on the Lines, in the
-  last hours, in the lists and on its own page. When SIA stands still, nothing blinks. At a station, what is in work
-  stands first.
+  last hours, in the lists and on its own page. "Lines" in the navigation blinks with them, on every view. When SIA stands
+  still, nothing blinks. At a station, what is in work stands first.
 
 ## 0.3.0 (2026-12-28)
 
