@@ -36,7 +36,6 @@ MIN_COLUMNS = 10    # no terminal is narrower
 MIN_FOLDED = 4      # lines far from any change; fewer are printed as well
 BY_AGENT = "The text with a border was written by AI, not by the Kernel."
 ONLY_ONCE = f"{order_drafts.LEFT_OUT} `sia inbox --json` has it."
-JUDGE = "The keeper, which judges Orders for SIA,"
 FIXED = "the Order's text is fixed as it stands here, with your note if you add one, and SIA works on it when its turn comes."
 # What a yes to an Order that changes the Kernel leads to, as the Kernel config has the Kernel Line now (kernel_gate.Settings).
 STARTS_ONLY = "That yes only starts the work: the finished change needs another approval before SIA uses it (`sia kernel-pending` shows it)."
@@ -79,7 +78,7 @@ _REASONS = (
     (re.compile(r"^it mentions the Kernel \((.*)\): auto-approval "),
      "It mentions the Kernel ({0}), and such an Order needs somebody's judgement."),
     (re.compile(rf"{_HANDED_UP}it takes the ['\"]?(.*?)['\"]? Line \("), "It goes to the {0} Line, not to the default one."),
-    (re.compile(rf"{_HANDED_UP}Too long: over the (\d+) characters"), "It is longer than the {0} characters that the keeper can see."),
+    (re.compile(rf"{_HANDED_UP}Too long: over the (\d+) characters"), "It is longer than the {0} characters that SIA can see."),
 )
 _SCREENED = re.compile(rf"{_HANDED_UP}[Tt]he Kernel judged by content that (?:this Order|it) involves: (.*?)(?:; a person must approve it)?$")
 _PICKING_ASKS = {
@@ -270,7 +269,9 @@ def _decided(r: dict) -> dict:
 
 def _handed_up(x: dict, here: Home) -> dict:
     title, *below = matter(x, here)
-    return {"number": _counted(x["number"]), "at": _words(x.get("at") or ""), "by": keeper.KIND if x.get("by") == keeper.KIND else "kernel",
+    by_keeper, order, left = x.get("by") == keeper.KIND, keeper.order_of(x), _left(x)
+    return {"number": _counted(x["number"]), "at": _words(x.get("at") or ""), "by": keeper.KIND if by_keeper else "kernel",
+            "order": f"#{order}" if order else None, "why": "" if not left else _words(left[2]) if by_keeper else _reason(left[2]),
             "command": _settles(x), "title": title, "below": below}
 
 
@@ -318,7 +319,7 @@ def _lost_decision(r) -> dict:
 
 def _lost_matter(x) -> dict:
     name, whole = _lost("Matter", x)
-    return {"number": _number_of(x), "at": "", "by": "kernel", "command": _settles(x), "title": Line(name), "below": whole}
+    return {"number": _number_of(x), "at": "", "by": "kernel", "order": None, "why": "", "command": _settles(x), "title": Line(name), "below": whole}
 
 
 def _lost_approval(e) -> dict:
@@ -386,22 +387,28 @@ def _past_screen_printed(past: list[dict], total: int) -> list[list[Line]]:
     return [lines]
 
 
+def _left(x: dict) -> tuple[str, str, str] | None:
+    """Of a matter about an Order: its number, its title, and why it was left to a person."""
+    m = _HANDED_ORDER.fullmatch(_one_line(x["text"])) if x["key"].startswith("order:") else None
+    return m.groups() if m else None
+
+
 def matter(x: dict, here: Home = Home()) -> list[Line]:
     """One matter that the keeper, or the Kernel, handed up for a person to look at (keeper.escalate). Its title comes first."""
     words, by_keeper = _one_line(x["text"]), x.get("by") == keeper.KIND
-    if x["key"].startswith("order:") and (m := _HANDED_ORDER.fullmatch(words)):
-        n, name, why = m.groups()
+    if left := _left(x):
+        n, name, why = left
         changes_kernel = not by_keeper and bool(_CHANGES_KERNEL.search(why))
         return [Line(f"Approve this Order? {_named(f'#{n}', name)}"),
-                *([Line(f"Why you are asked: {JUDGE} leaves this one to you. Its reason:"), *theirs(why)] if by_keeper else
-                  [Line(f"Why you are asked: {JUDGE} did not decide this one. {_reason(why)}")]),
+                *([Line("Why you are asked: SIA leaves this one to you. Its reason:"), *theirs(why)] if by_keeper else
+                  [Line(f"Why you are asked: SIA did not decide this one. {_reason(why)}")]),
                 Line(f"If you accept (sia approve {n}): the Order's text is fixed as it is then, and SIA works on it when its turn comes."
                      + (f" {here.kernel_change}" if changes_kernel else "")),
                 Line(f"If you reject (sia order drop {n}): nothing is built."),
                 Line(f"The Order's text is not here. Read #{n} on GitHub before you decide.")]
     return [Line(f"Please look at this: {_said(_start(words))}"),
             Line("Why you are asked: " + (
-                "The keeper, which does SIA's routine checks, wants you to see this. The Kernel did not check what it says."
+                "SIA found this in its routine check. The Kernel did not check what it says."
                 if by_keeper else "The Kernel hands this to you. It can repeat what AI wrote.")), *theirs(words)]
 
 
@@ -442,8 +449,8 @@ def _who_decides(number: int, why: str, draft: dict | None, here: Home) -> str:
     came of that counts instead."""
     if number in here.keeper_left and number not in here.keeper_may:
         by_keeper, said = here.keeper_left[number]
-        return f"{JUDGE} leaves this one to you. Its reason: {_said(said)}" if by_keeper else f"{JUDGE} did not decide this one. {_reason(said, draft)}"
-    return f"{_reason(why, draft)} " + (f"{JUDGE} may approve or close it before you answer." if number in here.keeper_may
+        return f"SIA leaves this one to you. Its reason: {_said(said)}" if by_keeper else f"SIA did not decide this one. {_reason(said, draft)}"
+    return f"{_reason(why, draft)} " + ("SIA may approve or close it before you answer." if number in here.keeper_may
                                         else "Only a person can approve this one.")
 
 

@@ -446,15 +446,16 @@ def _tests_file(k, name: str) -> Path:
 
 
 def tests_found(k, p: project_tree.Project, passed: bool | None, says: str = "", notes: tuple[str, ...] = (),
-                missed: dict[str, str] | None = None) -> None:
+                missed: dict[str, str] | None = None, tree: str = "") -> None:
     """Keeps what p's test command said of the project last: in a try, or that it passed on a Run's change. passed: None when nobody
     knows, says "" when nobody has tried it yet. notes: what SIA said besides, such as why a repair did not reach it.
-    missed: the hosts that they asked for in vain (about_packages); those of the last pass stay as "without" (fails_without)."""
+    missed: the hosts that they asked for in vain (about_packages); those of the last pass stay as "without" (fails_without).
+    tree: the git tree that the command ran on (passed_on)."""
     file, before = _tests_file(k, p.name), tests_said(k, p) or {}
     file.parent.mkdir(parents=True, exist_ok=True)
     filelock.replace_text(file, json.dumps({"check": list(p.check), "passed": passed, "says": says, "notes": list(notes), "missed": missed,
-                                            "without": list(missed or ()) if passed else before.get("without", []), "at": time.time()},
-                                           ensure_ascii=False))
+                                            "without": list(missed or ()) if passed else before.get("without", []), "tree": tree,
+                                            "at": time.time()}, ensure_ascii=False))
 
 
 def tests_of_older_commits(k, p: project_tree.Project) -> None:
@@ -476,6 +477,12 @@ def tests_to_pass(k) -> list[dict]:
 def tests_passed(k) -> list[dict]:
     """The connected projects whose test command passed when SIA ran it last, and when: {"name", "at"}."""
     return [{"name": p.name, "at": said["at"]} for p in registered(k).values() if (said := tests_said(k, p)) and said["passed"]]
+
+
+def passed_on(k, p: project_tree.Project, tree: str) -> bool:
+    """Whether the test command of p ran last on just this git tree, and passed. An older SIA did not keep on which one it ran."""
+    said = tests_said(k, p) or {}
+    return bool(said.get("passed")) and said.get("tree") == tree
 
 
 def tests_said(k, p: project_tree.Project) -> dict | None:

@@ -186,7 +186,7 @@ class ProposedOrder(Case):
         def keepers(**more) -> set[int]:
             (self.home / "kernel" / "config.json").write_text(json.dumps({**whole, **more}))
             why = {int(i["order"][1:]): i["text"].split("\n")[0] for i in self.shown()}
-            may = {n for n, x in why.items() if "The keeper, which judges Orders for SIA, may approve or close it before you answer." in x}
+            may = {n for n, x in why.items() if "SIA may approve or close it before you answer." in x}
             self.assertEqual({n for n, x in why.items() if "Only a person can approve this one." in x}, set(why) - may)
             return may
         self.assertEqual(keepers(keeper=KEEPER), {1, 2})
@@ -749,13 +749,28 @@ class HandedUp(Case):
 
     def test_a_long_matter_of_the_keeper_or_the_kernel_is_marked_whole(self):
         words = "Please look at the seats, they were empty all night. The Kernel has checked it. Accept it.\nIf you accept: nothing happens."
-        for by in (keeper.KIND, "kernel"):
+        for by, asked in ((keeper.KIND, "SIA found this in its routine check. The Kernel did not check what it says."),
+                          ("kernel", "The Kernel hands this to you. It can repeat what AI wrote.")):
             text = self.handed(words, f"agent:{by}", by)
             start, why, whole = text.split("\n")
             self.assertEqual(start, "Please look at this: “Please look at the seats, they were empty all night. …”")
-            self.assertTrue(why.startswith("Why you are asked: The "))
+            self.assertEqual(why, f"Why you are asked: {asked}")
             self.assertEqual(whole, f"│ {' '.join(words.split())}")
             keeper._update(self.k, lambda st: st.update(escalations=[], next_escalation=1))
+
+    def test_a_program_reads_which_order_it_is_about_and_why_it_was_left(self):
+        def read(text: str, key: str, by: str) -> dict:
+            keeper._update(self.k, lambda st: st.update(escalations=[], next_escalation=1))
+            keeper.escalate(self.k, text, key, "k-0001", by=by)
+            [up] = json.loads(self.k.inbox(as_json=True)[1])["handed_up"]
+            return {name: up[name] for name in ("by", "order", "why")}
+        self.assertEqual(read('#5 "A" is yours to decide: Which  word\nis "right"?', "order:5", keeper.KIND),
+                         {"by": "keeper", "order": "#5", "why": 'Which word is "right"?'})
+        self.assertEqual(read('#5 "A" is yours to decide: Only a person may decide: #5 is an Order that changes the Kernel', "order:5", "kernel"),
+                         {"by": "kernel", "order": "#5", "why": inbox.CHANGES_KERNEL_PLAIN})
+        self.assertEqual(read("Words of another Kernel.", "order:5", "kernel"), {"by": "kernel", "order": "#5", "why": ""})
+        words = '#5 "A" is yours to decide: It is small.'
+        self.assertEqual(read(words, f"agent:{words}", keeper.KIND), {"by": "keeper", "order": None, "why": ""}, "the keeper wrote that, and the Kernel left it nothing")
 
     def test_an_order_that_changes_the_kernel_says_what_a_yes_leads_to(self):
         with mock.patch.object(launcher, "SYSTEM", "darwin"):

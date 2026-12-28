@@ -19,6 +19,7 @@ import shlex
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from kernel import desks, project_tree, projects, runs
 from kernel.limits import ConfigError
@@ -363,8 +364,9 @@ def command(k, action: str, name: str | None, as_json: bool, orders: Iterable[st
     `sia project leave-out <name> <Order> ... [--json]`: SIA offers these no more. Exit 1 when one of them was in the folder already.
     `sia project offer <name> <Order> ... [--json]`: SIA offers these again. Exit 1 when one of them does not fit the folder.
     Each exits with 2 for a project that has no such folder. The JSON has under runs those that came, were left out, or wait again, and says
-    apart what does not fit (to_bring_in)."""
-    p, done, stuck, more = projects.registered(k).get(name), [], (), ""
+    apart what does not fit (to_bring_in). untested: work came, and SIA has not seen the project's tests pass on the files that the last commit
+    of that branch has now, as when the person had newer commits there than the Run whose check passed. It is false when nothing came."""
+    p, done, stuck, more, untested = projects.registered(k).get(name), [], (), "", False
     which = {"bring": "", "leave-out": " that you do not want in your folder", "offer": " that SIA is to offer again"}[action]
     if p is None or not local(k):
         code, says = runs.EXIT_REFUSED, (
@@ -377,12 +379,15 @@ def command(k, action: str, name: str | None, as_json: bool, orders: Iterable[st
     else:
         try:
             named = list(dict.fromkeys(run for said in orders for run in _finished(k, p, said)))
-            code, done, says, stuck, more = _bring(k, p) if action == "bring" else (_leave_out if action == "leave-out" else _offer)(k, p, named)
+            code, done, says, stuck, more, untested = _bring(k, p) if action == "bring" else (_leave_out if action == "leave-out" else _offer)(k, p, named)
         except ConfigError as e:
             code, says = runs.EXIT_FAILED, _refusal(e, {"leave-out": "Nothing was left out.", "offer": "Nothing is offered again."}.get(action, ""))
     if as_json:
-        return code, json.dumps({"brought": action == "bring" and bool(done), "says": says, "runs": done, "stuck": _for_a_program(k, p, stuck)}, ensure_ascii=False)
-    return code, "\n".join(filter(None, (says + more, stuck and f"{not_fitting(k, stuck)}. {way_out(k, p, stuck)}")))
+        return code, json.dumps({"brought": action == "bring" and bool(done), "says": says, "runs": done, "stuck": _for_a_program(k, p, stuck),
+                                 "untested": untested}, ensure_ascii=False)
+    return code, "\n".join(filter(None, (says + more, stuck and f"{not_fitting(k, stuck)}. {way_out(k, p, stuck)}", untested and (
+        "SIA has not seen your tests pass with all of this together. To try them:\n"
+        f"    sia project try {p.name}"))))
 
 
 def _refusal(e: ConfigError, nothing: str = "") -> str:
@@ -390,7 +395,13 @@ def _refusal(e: ConfigError, nothing: str = "") -> str:
     return says if says.rpartition("\n")[2].startswith("    ") else says.rstrip(".") + "."  # a command to copy ends where its line does
 
 
-_Said = tuple[int, list[str], str, tuple[Stuck, ...], str]  # the exit code, the Runs, what to say, what does not fit, and what to say in a terminal after it
+class _Said(NamedTuple):
+    code: int                      # the exit code
+    runs: list[str]
+    says: str
+    stuck: tuple[Stuck, ...] = ()  # what does not fit
+    more: str = ""                 # what to say in a terminal after it
+    untested: bool = False         # as the JSON has it (command)
 
 
 # Each of the three raises ConfigError when SIA cannot take what the folder has now: then nothing changed.
@@ -400,21 +411,23 @@ def _bring(k, p: project_tree.Project) -> _Said:
     if met.how == "moved":
         met = meet(k, p, met.folder)
     if waits := list(met.waits.values()):
+        copy = project_tree.local_copy(k, p.name)
+        tested = projects.passed_on(k, p, project_tree.tree_of(copy, met.tip))
         try:
-            return runs.EXIT_OK, waits, _carry(k, p, met), met.stuck, ""
+            return _Said(runs.EXIT_OK, waits, _carry(k, p, met), met.stuck, untested=not tested)
         except ConfigError as e:
-            says, more, copy = _refusal(e), "", project_tree.local_copy(k, p.name)
+            says, more = _refusal(e), ""
             its = [run for commit, run in met.waits.items() if isinstance(e, project_tree.InTheWay) and e.of(copy, commit)]
             if 0 < len(its) < len(waits):
                 says += f" Without {_list(k, its)} the others can come in."
                 more = f" To leave {_it(its)} out:\n    {_named(k, f'sia project leave-out {p.name}', its)}"
-            return runs.EXIT_FAILED, [], says, met.stuck, more
+            return _Said(runs.EXIT_FAILED, [], says, met.stuck, more)
     if met.stuck:
-        return runs.EXIT_FAILED, [], "Nothing changed in your folder.", met.stuck, ""
+        return _Said(runs.EXIT_FAILED, [], "Nothing changed in your folder.", met.stuck)
     out, more = sorted(met.left.values()), ""
     if out:
         more = f" {_orders(k, out)} not there, as you left {_it(out)} out, or changed or removed there what {'it' if len(out) == 1 else 'they'} made."
-    return runs.EXIT_OK, [], f"There is nothing to bring in: no finished work waits for {met.folder.path}.", (), more + _to_offer(k, p, out)
+    return _Said(runs.EXIT_OK, [], f"There is nothing to bring in: no finished work waits for {met.folder.path}.", more=more + _to_offer(k, p, out))
 
 
 def _leave_out(k, p: project_tree.Project, orders: list[str]) -> _Said:
@@ -427,7 +440,7 @@ def _leave_out(k, p: project_tree.Project, orders: list[str]) -> _Said:
         says.append(f"{not_fitting(k, on_it)}.")
     if there:
         says.append(f"{_orders(k, there, 'has', 'have')} come into your folder before.")
-    return runs.EXIT_FAILED if there else runs.EXIT_OK, out, " ".join(says), (), _to_offer(k, p, out)
+    return _Said(runs.EXIT_FAILED if there else runs.EXIT_OK, out, " ".join(says), more=_to_offer(k, p, out))
 
 
 def _to_offer(k, p: project_tree.Project, out: Collection[str]) -> str:
@@ -449,7 +462,7 @@ def _offer(k, p: project_tree.Project, orders: list[str]) -> _Said:
     if waits:
         more += f" To bring in what waits:\n    sia project bring {p.name}"
     k.record.event("project_offered", None, project=p.name, runs=orders)
-    return runs.EXIT_FAILED if stuck else runs.EXIT_OK, waits, " ".join(says), tuple(x for x in stuck if x.commit in met.aside), more
+    return _Said(runs.EXIT_FAILED if stuck else runs.EXIT_OK, waits, " ".join(says), tuple(x for x in stuck if x.commit in met.aside), more)
 
 
 def _settled(k, p: project_tree.Project, without: Collection[str] = (), again: Collection[str] = ()) -> Meeting:

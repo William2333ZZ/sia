@@ -1120,19 +1120,45 @@ class LocalQueue(LocalHome):
         said = self.home.sia("project", "try", "front").stdout
         self.assertIn("Commit a repair in your folder and connect that again, or give another command: `sia project onboard local/front --check ", said)
 
+    def tries(self, passed: bool, meanwhile=lambda: None) -> list:
+        """What SIA knows of the tests of front once a try ended like this, when that happened while it went on: None for nothing."""
+        k = Kernel(self.home.path)
+
+        def tried(*_):
+            meanwhile()
+            return passed, "It is over.", None
+        with mock.patch.object(doctor, "_tried", tried):
+            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"])[:2], (passed, "It is over."))
+        return [*(x["passed"] for x in projects.tests_to_pass(k)), *(True for _ in projects.tests_passed(k))]
+
     def test_a_try_of_commits_that_are_not_the_newest_any_more_settles_nothing(self):
         work = self.workdir(self.local_home(), {"app.txt": "home page\n"})
         self.onboard(str(work), "--check", CHECK)
-        k = Kernel(self.home.path)
 
-        def meanwhile(*_):
+        def newer():
             (work / "app.txt").unlink()
             self.commit(work, "broken.txt")
             self.onboard(str(work))
-            return True, "2 tests passed", None
-        with mock.patch.object(doctor, "_tried", meanwhile):
-            self.assertEqual(doctor.try_tests(k, projects.registered(k)["front"])[:2], (True, "2 tests passed"))
-        self.assertEqual([(x["name"], x["passed"]) for x in projects.tests_to_pass(k)], [("front", None)])
+        self.assertEqual(self.tries(True, newer), [None])
+
+    def test_a_try_of_a_command_that_is_another_now_settles_nothing(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        self.assertEqual(self.tries(True, lambda: self.onboard(str(work), "--check", "test -f README.md")), [None])
+        self.assertEqual(self.tries(True, lambda: self.home.sia("project", "remove", "front")), [])
+
+    def test_a_try_that_failed_is_not_lost_when_other_files_passed_meanwhile(self):
+        """The change of a Run can pass on the commits from before, and so can a try that began earlier."""
+        self.onboard(str(self.local_home()), "--check", CHECK)
+        k = Kernel(self.home.path)
+        self.assertEqual(self.tries(False, lambda: projects.tests_found(k, projects.registered(k)["front"], True, tree="0" * 40)), [False])
+
+    def test_a_try_counts_when_github_does_not_answer_after_it(self):
+        self.onboard(str(self.local_home()), "--check", CHECK)
+        k = Kernel(self.home.path)
+        last = doctor._last_commit(k, projects.registered(k)["front"])
+        with mock.patch.object(doctor, "_last_commit", side_effect=[last, limits.ConfigError("no network")]):
+            self.assertEqual(self.tries(False), [False])
 
     def test_a_folder_that_was_taken_off_gets_its_name_back(self):
         work = self.local_home()

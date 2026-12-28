@@ -143,11 +143,14 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   is finished still waits. Nor does SIA offer what you changed or took out of your folder after it was there. `sia
   project offer my-app 12` has it offer that one again, also when a commit of yours took it out.
 - SIA ran your tests on each change with the files that it had then. When your folder went on since, or you left
-  something out, run them once more after `sia project bring`. The next Run tests all of it together.
-- With `--json`, `sia project bring` prints `{"brought": true, "says": "…", "runs": ["a-0012"], "stuck": []}`. In
-  `stuck` is what does not fit, `{"run", "files", "builds_on", "command"}`: `builds_on` are the Runs that you left out
-  and that it needs, and the command leaves it out too. It exits with 0 when work came in or none was waiting, with 1
-  when none of it could come in, and with 2 for a name it does not know, or a project on GitHub. `sia project leave-out` and `offer` print the same, and `runs` has what is left out now, or waits again.
+  something out, nobody has tested what is there now, and two changes that fit can still break each other. Then `sia
+  project bring` says so at its end and names `sia project try my-app`, which tests all of it together. SIA's page does
+  that by itself after "Bring It In".
+- With `--json`, `sia project bring` prints `{"brought": true, "says": "…", "runs": ["a-0012"], "stuck": [], "untested":
+  false}`. In `stuck` is what does not fit, `{"run", "files", "builds_on", "command"}`: `builds_on` are the Runs that you
+  left out and that it needs, and the command leaves it out too. `untested` is true when work came and your tests have not
+  passed on the files that are there now. It exits with 0 when work came in or none was waiting, with 1 when none of it
+  could come in, and with 2 for a name it does not know, or a project on GitHub. `sia project leave-out` and `offer` print the same, and `runs` has what is left out now, or waits again.
   leave-out exits with 1 when one of them has come into your folder before, and offer when one does not fit. `sia
   status --json` has the same for each project in `to_bring_in`: `runs` for what waits, `along` for what is there once
   that is, because one of `runs` made the same change, `left_out` for what SIA offers no more, and `branch` where the
@@ -211,16 +214,17 @@ every file each time, and gets a damaged copy again. A home has one page at a ti
 that is up. `--console` runs a copy of your own instead, as it is, with no check. The page keeps your chat in
 `~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home.
 
-On the page you see all work, answer what waits for you, and write new Orders. You also connect a project there, try its
-tests, give it a goal, bring what SIA finished into your folder, and stop SIA and start it again. The yes to a new Order,
-limits, logins and who may read a repository stay in the terminal.
+On the page you see all work, ask for something new, start it, and answer what waits for you. You also connect a project there,
+try its tests, give it a goal, bring what SIA finished into your folder, and stop SIA and start it again. Limits, logins, who
+may read a repository, and the last yes to a change of SIA's own Kernel stay in the terminal.
 
 SIA can call you, so that you need not look. Choose Tell Me When Something Waits in SIA's menu on the page, and let your browser
 show notices when it asks. While the page is open in a tab that you do not see, a notice then tells you what SIA needs, about
 a minute after it came up. What was done on GitHub alone can take ten minutes. A click on the notice opens the issue, and one notice
 stands for all that came since you were there. The same line in the menu turns it off.
 
-The link it prints is the key to the page: with it anybody on this computer can answer SIA as you, so give it to nobody.
+The link it prints is the key to the page: with it anybody on this computer can answer SIA and start work as you, so give it
+to nobody. A program that you let control your browser can do that too.
 Each start makes a new link, and the old one opens nothing. The address stays the same, one that no agent can listen on. So
 a tab that you left open works again once you open the new link. `--port` takes another port, and is less safe:
 [SECURITY.md](../SECURITY.md) says why. Ctrl+Z pauses only the command; the page goes on.
@@ -332,7 +336,9 @@ quote marks (“ ”); only `triage` and `why` hold nothing else and have none.
   - `marked` is true: each line in `text` that AI wrote starts with "│ ". Without it, as from an older Kernel, "│ " in
     a text means nothing, because AI can write it too.
 - `decided`: what SIA decided by itself, the latest 10.
-- `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above.
+- `handed_up`: what the keeper, or the Kernel, wants you to look at, with `text` and `marked` as above. `order` names the Order that
+  waits for your yes or no, such as `#12`, and `why` says why it was left to you, in the keeper's own words when `by` is `keeper`.
+  About anything else `order` is null and `why` is empty.
 - `approved_past_screen`: Orders the keeper approved although the word screen stopped them, the latest 10.
 - `advice`: what SIA would answer, one for each thing that waits and has it. `item` is the number in `items`, or `order`
   names an Order without a yes that is no item, such as `#12`; the other one is null. `answer` is `yes` or `no`, `why`
