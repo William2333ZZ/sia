@@ -827,10 +827,12 @@ To cut one:
    seed there is not the newest version or not whole. For an older one, add `--seed-version N`. Then it follows the
    README, [Upgrade](#upgrade) and [Set up by hand](#set-up-by-hand) in a throwaway home and fails at the first step that
    does not work as written. It needs the network and a C compiler (`cc`).
-5. Merge, then `git tag v<version>` on that commit and `git push origin v<version>`.
+5. Merge, then `git tag -a v<version> -m "SIA <version>"` on that commit and `git push origin v<version>`.
+6. Make its page on GitHub: `gh release create v<version> --verify-tag --latest --title "SIA <version>" --notes-file <file>`.
+   The file holds the words of the CHANGELOG entry, each item in one line, because GitHub keeps every line break there.
 
 Not set up, and each needs the maintainer's own account or decision: a package on PyPI (an account and a
-`pyproject.toml`), GitHub Releases pages, and CI that runs the clean-home check on macOS and Linux runners.
+`pyproject.toml`), and CI that runs the clean-home check on macOS and Linux runners.
 
 ## Linux
 
