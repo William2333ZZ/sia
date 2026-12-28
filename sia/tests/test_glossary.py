@@ -86,8 +86,21 @@ def chinese_in_use():
 
 
 class Glossary(unittest.TestCase):
-    def test_at_most_90_lines(self):
-        self.assertLessEqual(len(text().splitlines()), 90)
+    def test_at_most_70_lines_of_text(self):
+        lines = [line for line in text().splitlines() if line.strip()]
+        self.assertLessEqual(len(lines), 70)
+
+    def test_blank_lines_around_headings_and_entries(self):
+        lines = text().splitlines()
+        for i, line in enumerate(lines):
+            where = f"line {i + 1}: {line}"
+            if line.startswith("#"):
+                if i > 0:
+                    self.assertEqual(lines[i - 1], "", f"no empty line before heading at {where}")
+                self.assertTrue(i + 1 < len(lines) and lines[i + 1] == "", f"no empty line after heading at {where}")
+            if line.startswith("**"):
+                self.assertGreater(i, 0, f"entry on first line at {where}")
+                self.assertEqual(lines[i - 1], "", f"no empty line before entry at {where}")
 
     def test_agent_only_in_file_and_setting_names(self):
         for line in text().splitlines():

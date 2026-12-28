@@ -35,12 +35,19 @@ SIA is a software factory: an Order comes in, goes through the Stations of a Lin
 Implementer and reviewer are the names in the settings, for the program at Implement and the one at Review.
 
 ## Words of SIA's page
+
 **issue**: An Order.
+
 **project**: An Agency.
+
 **suggestion**: An Order that waits for a yes.
+
 **up next**: An Order that has its yes and has not started yet.
+
 **SIA itself**: The Agency that changes SIA.
+
 When SIA writes a sentence for somebody who reads the page, it says "issue".
+
 ## Words of SIA's own change
 
 **version**: A complete state of SIA's own part. A new version replaces the running version only after it passes every check outside it; an old version stays available to go back to.
