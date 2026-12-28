@@ -43,7 +43,7 @@ sia demo
 
 - 你一批准 Order，SIA 就锁定它的文字，各个工位照着做的就是你读过的那一份。
 - 工位遇到要你拿主意的事，会停下来问你。用 `sia inbox` 能看到它问什么、为什么问，这次 Run 会等你回答。
-- Review 不放行、测试没通过，或者和更新的代码冲突，Order 都会退回 Implement。Review 最多连续退回两次，Kernel 在一次 Run 里最多退回两次。再不过，这次 Run 就以失败结束，什么也不交付。
+- Review 不放行、测试没通过，或者和更新的代码冲突，Order 都会退回 Implement。Review 最多连续退回两次，Kernel 在一次 Run 里最多退回两次。再不过，这次 Run 就以失败结束，什么也不交付。最后一次审查时如果只剩个别情况没满足，改动照样放行，这些情况另立一条后续 Order。
 - 如果项目在 GitHub 上，最后一步是开一个 pull request，合不合并由你决定。
 - 项目可以有自己的 Line，比如动手之前先写计划。见[给你的项目做一条 Line](docs/build-your-own-line.md)。
 
@@ -108,14 +108,14 @@ SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写�
 
 想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service start` 把这件事交给系统。
 
-它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，也可以回答它的问题。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
+它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，回答它的问题，也可以提出下一件事并让它开始。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
 
 ## 安全限制
 
 - 干活的程序在操作系统的沙箱里运行。除了一小份列明的路径，它读不了你的个人文件夹，也只能往自己的文件夹里写。在 macOS 上它能上网，所以它读得到的东西，也就发得出去。沙箱拦得住什么、拦不住什么，见 [SECURITY.md](SECURITY.md)。
 - 每次 Run 到了你设的时间上限就停，每次调用程序最长 30 分钟，每个程序在一次 Run 里最多调用 80 次。用 Cursor 时，一次 Run 用的 token 到了你设的上限也会停；一天的 token 用完了，新的活就等到第二天。用 Claude Code 时，你设的是花费上限，单独一次调用可能先超过它，然后才被 Kernel 停下。连续 5 次 Run 失败之后，新的活会一直等到你运行 `sia unpause`。
 - 只有你能放宽限制：要么亲手改 `~/sia-home/kernel/config.json`，要么批准一次对 Kernel 的改动。沙箱里碰不到这个文件，Order、Line 包和 SIA 自己的代码里写什么都改不了它。
-- SIA 的网页只认 `sia open` 打印出来的链接。每次启动链接都会换新的，SIA 不会让干活的 AI 看到它。
+- SIA 的网页只认 `sia open` 打印出来的链接。每次启动链接都会换新的，SIA 不会让干活的 AI 看到它。如果你让别的 AI 程序操作你自己的浏览器，它也能在那个网页上替你开始工作。
 - 在 GitHub 上，SIA 开完 pull request 就停。只有你设置了 [`merge_projects`](docs/operator-guide.md#config)，它才会自己合并。
 - 下面这些都默认关闭，要你在那个文件里打开：让 SIA 自己找活干，替你决定小事（keeper 和 triage），以及让 SIA 修改 Kernel 本身。
 - `sia stop` 会停下所有 Run，做到一半的活都留着。`sia order hold` 只对一条 Order 这样做；`sia pause` 之后，SIA 做完手上的活，不再开始新的。
@@ -198,7 +198,7 @@ SIA 不会自己去改你的文件夹。做好的改动先放在 SIA 的副本�
 
 ### 它做到什么程度了？
 
-还很年轻。最新的发布版本是 `v0.2.0`，本页写的是 `master` 上的代码，可能比发布版本新。有些提示信息还是中文，大多来自 SIA 自己会修改的那部分，其余的都是英文。操作手册等其他文档目前只有英文版。
+还很年轻。最新的发布版本是 `v0.3.0`，本页写的是 `master` 上的代码，可能比发布版本新。有些提示信息还是中文，大多来自 SIA 自己会修改的那部分，其余的都是英文。操作手册等其他文档目前只有英文版。
 
 ### 怎么升级，怎么卸载？
 
