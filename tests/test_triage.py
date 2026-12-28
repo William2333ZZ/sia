@@ -93,7 +93,7 @@ class Shadow(Case):
         self.follow_up("shadow", answers())
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "waiting")  # the decision maker still decides
-        self.assertIn("\n│ SIA would say: 批准; 规则 A; reason: 范围小、验收清楚。", self.inbox())
+        self.assertIn("\n│ SIA would say: 批准. 范围小、验收清楚。\n", self.inbox())
         [item] = json.loads(self.home.sia("inbox", "--json").stdout)["items"]
         self.assertEqual(item["order"], "#2")
         self.assertIn(f"\n│ {item['triage']}\n", self.inbox())
@@ -124,7 +124,7 @@ class Shadow(Case):
         self.triage("shadow", answers(decision="add one short comment line", rules="规则 G", reason="a small thing"))
         self.approve(1)
         self.home.sia("serve", "--until-idle", timeout=300)
-        self.assertIn("\n│ SIA would say: add one short comment line; 规则 G", self.inbox())
+        self.assertIn("\n│ SIA would say: add one short comment line. A small thing\n", self.inbox())
         self.home.sia("answer", str(self.open_number()), "not needed")
         self.serve()
         self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
@@ -250,6 +250,7 @@ class MergeAndMissing(Case):
 
     def test_missing_material_is_counted_apart(self):
         self.follow_up("shadow", answers(decision="缺材料：#2 的验收条件", rules="规则 A", reason="the body does not say"))
+        self.assertRegex(self.inbox(), r"\n│ SIA leaves this one to you\. It would need this to decide: #2 [^.]+\. The body does not say\n")
         self.home.sia("reject", str(self.open_number()), "not now")
         stats = self.home.sia("triage").stdout
         self.assertIn("SIA left 0 to you, lacked something to decide 1", stats)  # the approval kind
@@ -264,11 +265,11 @@ class OnStillGoesToAPerson(Case):
         return self.inbox()
 
     def test_when_it_hands_over(self):
-        self.assertIn("SIA would say: 上交给人; 规则 L",
+        self.assertIn("\n│ SIA leaves this one to you. Unsure (a)\n",
                       self.held(answers(decision="上交给人", rules="规则 L", reason="unsure (a)")))
 
     def test_kernel_matters_by_the_title(self):
-        self.assertIn(" (Kernel: touches a Kernel change; a person decides this kind)", self.held(answers(), "后续：放宽内核的时长上限"))
+        self.assertIn(" (touches a Kernel change; a person decides this kind)", self.held(answers(), "后续：放宽内核的时长上限"))
 
     def test_kernel_files_named_in_the_suggestion(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}), 2: impl_writes({"sia/two.py": "Y = 1\n"})},
