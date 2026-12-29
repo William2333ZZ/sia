@@ -767,14 +767,13 @@ class AnExistingHome(Case):
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertIn("Already on SIA, as accents", out)
 
-    def test_a_home_whose_orders_are_on_github_is_told_the_command_for_a_repository(self):
+    def test_a_home_whose_orders_are_on_github_takes_the_folder_too(self):
         self.start(answers=[*self.answered(*HOME), (FOLDER, "n")])
         raw = self.raw()
         (self.home / "kernel/config.json").write_text(json.dumps({**raw, "github": {"kind": "fake"}}))
-        code, out = self.start("start", str(self.app))
-        self.assertEqual((code, self.asked(out)), (runs.EXIT_REFUSED, []), out)
-        self.assertIn("project onboard <owner>/<repo>", out)
-        self.assertIn(f"--folder {shlex.quote(str(self.app))}", out)
+        code, out = self.start("start", str(self.app), answers=self.answered(TEST, CONNECT))
+        self.assertEqual((code, self.raw()["projects"]["my-app"]["repo"]), (runs.EXIT_OK, "local/my-app"), out)
+        self.assertIn("sia approve my-app#1", out)
 
     def test_a_home_on_a_kernel_without_this_command_says_so(self):
         store = self.home / "kernel" / "kernels"
