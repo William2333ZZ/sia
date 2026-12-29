@@ -27,7 +27,9 @@ EMPTY_PROJECT = {**PROJECT, "empty": True}
 PROJECT_GOAL = "Read ../goal.md first if it exists: the owner's goal. The Order decides; the goal settles what the Order leaves open.\n"
 # #1325: the macOS web-page line, written out in full so a changed word fails.
 SEE_WEB_PAGE = ("To see a web page on macOS: npx -y playwright install chromium-headless-shell, then run it with "
-                "--no-sandbox --single-process --screenshot=<file> on a file:// address. Chrome and WebKit do not start here.")
+                "--no-sandbox --single-process --screenshot=<file> on a file:// address. "
+                "Playwright's launch() needs the same two args, and a new browser for each page. "
+                "Chrome and WebKit do not start here.")
 PROJECT_BUILDER = (PROJECT_GOAL +
                    "Check command: npm test\n"
                    "The change must pass it. Do not weaken the scripts or settings it runs to get a pass.\n"
@@ -903,6 +905,7 @@ class SeeWebPageOnMacOS(unittest.TestCase):
         self.assertEqual(SEE_WEB_PAGE,
                          "To see a web page on macOS: npx -y playwright install chromium-headless-shell, then run it with "
                          "--no-sandbox --single-process --screenshot=<file> on a file:// address. "
+                         "Playwright's launch() needs the same two args, and a new browser for each page. "
                          "Chrome and WebKit do not start here.")
 
     def test_default_line_builder_hears_it_right_after_builder_github(self):
