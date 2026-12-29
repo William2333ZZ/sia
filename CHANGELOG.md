@@ -13,6 +13,7 @@ On `master` since 0.3.0:
   you are at nothing there, and what you wrote stays. A page that is open during this update cannot do that yet: click SIA once
   more.
 - Loading the page again no longer loses SIA's last answer to a wish, nor the page of a wish that you just sent.
+- `sia status 12` calls an Order done only once its change is in. Before, it said so between Review and Check already.
 - `sia status` says when the guard has not looked for more than five minutes while SIA runs, with when it last looked and
   the command that prints its job again. `docs/operator-guide.md`, under Keep it running, says what to do with it. Each command
   that stands there under “Held up” is in one line now, so you can copy it.

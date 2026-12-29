@@ -1167,7 +1167,7 @@ def command(k, cmd: str, run: str | None, fingerprint: str | None, note: str) ->
         if a is None:
             return 2, f"{run} is not a Run that changes the Kernel, or its Run file cannot be read."
         live = runs.is_running(a) and runs.driven(a)
-        return 0, "\n\n".join((kernel_checks.one_line(f"Run {run}: {STATUS_PLAIN[a['status']]}. {a.get('reason') or ''}"),
+        return 0, "\n\n".join((kernel_checks.one_line(f"Run {run}: {runs.status_plain(a)}. {a.get('reason') or ''}"),
                                kernel_checks.record_text(a, not runs.unfinished(a), live), kernel_checks.lists_text()))
     if cmd == "kernel-pending":
         waiting = kernel_approval.pending(d)

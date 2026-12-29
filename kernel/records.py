@@ -315,7 +315,7 @@ def attempt_text(a: dict, stands: str = "", going: float = 0.0) -> str:
     """stands, going: at which station a Run at work is, and how many seconds ago it started or went on (0: not known). Its
     own record counts its time only when it stops."""
     from kernel import runs
-    result = "stopped, and goes on by itself while SIA runs" if a.get("goes_on") else STATUS_PLAIN[a["status"]]  # resuming.shown
+    result = "stopped, and goes on by itself while SIA runs" if a.get("goes_on") else runs.status_plain(a)  # resuming.shown
     lines = [run_heading(a),
              f"- Improvement asked for: {a['request']}",
              *([f"- Belongs to an external project: {a['project']['name']}" + (f" ({a['project']['repo']})" if a['project'].get('repo') else "")]
