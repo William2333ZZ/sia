@@ -353,7 +353,8 @@ def attempt_text(a: dict, stands: str = "", going: float = 0.0) -> str:
                          + (f", model {c['model']}" if c.get("model") else ""))
     elif not (runs.is_running(a) and a.get("agent_pgid")):  # a call is in the record once it is over
         lines.append("- No program has been called yet.")
-    lines.append(f"- Workspace kept at: {a['workspace']}")
+    if os.path.isdir(a["workspace"]):  # those of finished work are deleted in the end (tidy.py)
+        lines.append(f"- Workspace kept at: {a['workspace']}")
     if a.get("log_dir"):
         lines.append(f"- Process log (each run's full output, tool calls included) at: {a['log_dir']}")
     return "\n".join(lines)

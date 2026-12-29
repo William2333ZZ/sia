@@ -283,6 +283,7 @@ LAYERS = {
     "review_copy": (3, ("candidate_checks",)), "order_ops": (3, ("desks", "decision")),
     "step": (3, ("workflow_host", "ops", "calls", "gates", "seats", "runs")),
     "candidate_checks": (3, ()),  # not in the table: checks of a candidate tree; review_copy's row names it
+    "tidy": (3, ()),  # not in the table: deletes what old Runs left, by itself and as `sia tidy`
     # 4: the Lines
     "landing": (4, ("step", "runs")),
     "version_flow": (4, ("landing", "publish", "versions", "candidate_checks", "self_check")),
@@ -306,10 +307,9 @@ LAYERS = {
     "advice": (5, ("inbox", "keeper", "picking")),  # not in the table: what the keeper would answer to what stands there
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "desktop", "status", "changes", "tidy")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "desktop", "status", "changes")),
     "status": (6, ()),  # not in the table: what `sia status` shows
     "changes": (6, ("status",)),  # not in the table: what `sia changes` shows
-    "tidy": (6, ()),  # not in the table: what `sia tidy` deletes
     "doing": (2, ()),  # not in the table: what a program's output tells of its work, for status
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`

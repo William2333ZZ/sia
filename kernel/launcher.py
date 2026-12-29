@@ -1400,6 +1400,16 @@ def _unlink(dir_fd: int, name: str) -> None:
         os.unlink(name, dir_fd=dir_fd)
 
 
+def _open_to_empty(name: str, dir_fd: int) -> int:
+    """Open the directory dir_fd/name, which is to be removed. One that its owner may not write in lets go of nothing, and a
+    program can leave many of them (Go's module cache has no others): its owner may from here on."""
+    fd = os.open(name, _DIRECTORY, dir_fd=dir_fd)
+    with contextlib.suppress(OSError):
+        if os.fstat(fd).st_mode & stat.S_IRWXU != stat.S_IRWXU:
+            os.fchmod(fd, stat.S_IRWXU)
+    return fd
+
+
 def _remove_tree(dir_fd: int, name: str) -> None:
     """Remove the directory dir_fd/name and everything under it, following no link: each directory is opened from its
     parent's descriptor with O_NOFOLLOW, and a link is removed as itself. What shutil.rmtree(name, dir_fd=...) does from
@@ -1410,7 +1420,7 @@ def _remove_tree(dir_fd: int, name: str) -> None:
     walk holds only the directory it is in, and climbs back through ".." only after checking that it is the directory
     it came down from (device and inode); if the tree was moved meanwhile it stops with OSError. No recursion, so a
     deep tree an instance made exhausts neither the stack nor the descriptors."""
-    fd = os.open(name, _DIRECTORY, dir_fd=dir_fd)
+    fd = _open_to_empty(name, dir_fd)
     try:
         # one frame per level from the top: its name in its parent, its identity, its subdirectories still to remove
         stack = [(name, _identity(fd), _files_removed(fd))]
@@ -1418,7 +1428,7 @@ def _remove_tree(dir_fd: int, name: str) -> None:
             here, _, pending = stack[-1]
             if pending:
                 sub = pending.pop()
-                child = os.open(sub, _DIRECTORY, dir_fd=fd)
+                child = _open_to_empty(sub, fd)
                 os.close(fd)
                 fd = child
                 stack.append((sub, _identity(fd), _files_removed(fd)))

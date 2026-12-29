@@ -258,7 +258,7 @@ tests`. When nothing changed, it makes none. In every other folder it makes none
 | `serve [--until-idle]` | Work approved Orders and wait for more, until `stop`; with `--until-idle`, stop when nothing is left to do |
 | `run "<request>"` | One Run on SIA itself, without an Order |
 | `stop`, `resume [N]`, `abandon [N]` | Stop every Run, carry on stopped ones, or give one up; workspaces are kept |
-| `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
+| `tidy [--days N] [--yes]` | Delete the copies of Runs that succeeded and ended long ago. After 14 days SIA does it by itself; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
 | `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder`, `remove` | Register and configure projects, or take one off again |
 | `project first-commit <folder> [--json]` | Make the first commit of [a folder without one](#a-folder-without-a-commit) |
@@ -593,21 +593,23 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
 
 ### Tidy
 
-Each Run keeps its copies of the project. After a few hundred Runs they take gigabytes. `sia tidy` deletes those of Runs that
-succeeded and ended more than 14 days ago, or another number of days with `--days N`. For each such Run it deletes:
+Each Run keeps its copies of the project, and those of a few hundred Runs take gigabytes. So SIA deletes the copies of Runs that
+succeeded and ended more than 14 days ago. It looks for them by itself each time it has worked on a Run, and before it says that
+the disk is too full for new work. For each such Run it deletes:
 
 - `work/<Run>` and `work/<Run>-<something>`, its copies of the project. `work/<Run>-before-<time>` stays, because
   nobody can tell what is in it;
 - `run/<Run>`, the homes of its programs with their conversations;
 - `kernel/state/baselines/<Run>` and `kernel/state/baselines/<Run>-<something>`, what a check compares with.
 
-It says how many of these Runs still have copies and how much space they take, names the ten largest, and asks once. `--yes`
-deletes without asking. Ctrl+C ends it at any moment, and the next `sia tidy` deletes the rest.
-
 Everything else stays. That is the record and the logs, so `sia status`, the page and the keeper still know what was done; the
-copies of Runs that failed or were given up; and any folder that has no record, or is a link. A folder that cannot be deleted is
-named at the end with the reason. The command exits with 1 then, with 2 when there was no terminal to ask in, and with 3 when
-you stopped it.
+copies of Runs that failed or were given up; and any folder that has no record, or is a link. What you want to keep from one of
+these folders, copy to another place.
+
+`sia tidy --days N` does it at once and for another number of days, for example when that made too little room. It says how many of
+these Runs still have copies and how much space they take, names the ten largest, and asks once. `--yes` deletes without asking.
+Ctrl+C ends it at any moment, and the next time deletes the rest. A folder that cannot be deleted is named at the end with the
+reason. The command exits with 1 then, with 2 when there was no terminal to ask in, and with 3 when you stopped it.
 
 ## Where things are
 
