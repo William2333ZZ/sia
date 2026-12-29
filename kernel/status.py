@@ -11,6 +11,7 @@ An agent's words stand between “ and ”, as in the inbox.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 import unicodedata
@@ -583,24 +584,17 @@ HELD_UP, ENDED = "Held up, and what to do", "Lately"
 
 
 def _shared(parts: dict[str, list[list[str]]], room: int) -> dict[str, list[list[str]]]:
-    """The first rows of each part, as many as there is room for: each part gets one in turn. A first row taller than the room
-    that is left is cut to it rather than left out, so its warning still stands."""
+    """The first rows of each part, as many as there is room for: each part gets one in turn."""
     shown: dict[str, list[list[str]]] = {title: [] for title in parts}
     going = list(parts)
     while going:
         for title in list(going):
             left = parts[title][len(shown[title]):]
-            if not left:
+            if not left or len(left[0]) > room:
                 going.remove(title)
                 continue
-            row = left[0]
-            if len(row) > room:
-                if room < 1:
-                    going.remove(title)
-                    continue
-                row = row[:room]
-            shown[title].append(row)
-            room -= len(row)
+            shown[title].append(left[0])
+            room -= len(left[0])
     return shown
 
 
@@ -620,7 +614,7 @@ def _sentence(facts: Facts) -> str:
 
 def _rows(part: Part, wide: int, most: int, commands: bool = False) -> list[list[str]]:
     """Each row in lines. Commands and words stand in columns; a row's words take at most this many lines. A row in Held up
-    that holds a command gets up to COMMAND_LINES lines and is never split inside a word, so the command stays whole."""
+    that holds a command gets up to COMMAND_LINES lines, and that command stands in one of them."""
     name_wide = max((_takes(r.name) for r in part.rows[:MOST]), default=0)
     note_wide = max((_takes(r.note) for r in part.rows[:MOST]), default=0)
     room = max(wide - name_wide - 4 - (note_wide + 2 if note_wide else 0), _takes("“…”"))
@@ -663,28 +657,19 @@ def _fit(words: str, room: int) -> int:
 
 def _wrapped(words: str, room: int, most: int = MOST, whole: bool = False) -> list[str]:
     """In lines of this width, at most so many: what is left over is cut. A command between ` and ` stays in one line if it can.
-    whole: never split a word (a path or a command token) across lines; a word longer than the room stands on a line of its own."""
+    whole: always, also when the line is then wider than the screen. The terminal breaks it there, and it can still be copied."""
     lines: list[str] = []
     while (end := _fit(words, room)) < len(words):
         if len(lines) == most - 1:
             cut = words[:_fit(words, room - _takes("…”"))].rstrip()
             return [*lines, cut + "…" + "”" * (cut.count("“") > cut.count("”"))]
-        blanks = [i for i in range(1, end + 1) if words[i] == " "]
-        if whole:
-            even = [i for i in blanks if words.count("`", 0, i) % 2 == 0]
-            if even:
-                blank = max(even)
-            elif blanks:
-                blank = max(blanks)
-            else:
-                blank = next((i for i in range(end + 1, len(words)) if words[i] == " "), len(words))
-                if blank == len(words):
-                    return [*lines, words]
-        else:
-            blank = max((i for i in blanks if words.count("`", 0, i) % 2 == 0), default=max(blanks, default=0))
-        lines.append(words[:blank or end])
-        words = words[blank or end:].lstrip()
-    return [*lines, words]
+        command = {i for m in re.finditer("`[^`]*`", words) for i in range(*m.span())}
+        blanks = [i for i, c in enumerate(words) if i and c == " " and i not in command]
+        blank = max((i for i in blanks if i <= end), default=0) or (
+            min(blanks, default=len(words)) if whole else max(words.rfind(" ", 1, end + 1), 0) or end)
+        lines.append(words[:blank])
+        words = words[blank:].lstrip()
+    return [*lines, words] if words or not lines else lines
 
 
 def _clock(at: float) -> str:
