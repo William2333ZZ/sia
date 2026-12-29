@@ -48,7 +48,9 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
             if not _over(gh, issue["number"]):  # a listing can be older than the close
                 k.record.event("order_settled_late", left["id"], **desk.ref(issue["number"]))
                 settle_item(k, left, attempt_text(left))
-            continue
+                rec = store.get(issue["number"])
+            if rec.get("run") or not rec.get("approved"):  # else SIA tries it once more by itself
+                continue
         if source_holds(desk, issue["number"], rec, filed):
             continue
         item_project = (rec["lock"] or {}).get("project")  # only what the lock recorded; no key: a SIA self-change
@@ -202,10 +204,25 @@ def github_down(k, e: Exception) -> str:
             "Everything in progress has finished or stopped cleanly. Run `sia serve` again when the network is back.")
 
 
+def _once_more(desk: desks.Desk, a: dict) -> bool:
+    """Whether SIA tries the Order of this failed Run once more by itself (ADR-0052): Review has judged its change, and none before
+    it had got that far and failed. Not where a person has the next word: on the Kernel Line, when they have to do something first
+    (open a host to the tests, repair tests that never passed), or when the Order reads differently now."""
+    from kernel import projects, review_copy
+    k, project = desk.k, a.get("project") or {}
+    if (a.get("kind") not in (None, projects.KIND) or not review_copy.verdicts(a) or review_copy.failed_before(k, a)
+            or project.get("closed_hosts") or project.get("name") in [p["name"] for p in projects.tests_to_pass(k)]):
+        return False
+    try:
+        return not desks.lock_problem(desk, desks.order_of(a)["number"])
+    except ConfigError:  # GitHub does not answer now: the next Run looks at that before its first call
+        return True
+
+
 def settle_item(k, a: dict, text: str) -> None:
-    """An Order's Run has an outcome: on success close the issue; on failure label it sia-failed, withdraw the approval
-    and report to the decision maker. A Run that stopped halfway is left alone (it comes back here when it is done).
-    text: the Run's own report."""
+    """An Order's Run has an outcome: on success close the issue; on failure try it once more (_once_more), or else label it
+    sia-failed, withdraw the approval and report to the decision maker. A Run that stopped halfway is left alone (it comes back
+    here when it is done). text: the Run's own report."""
     item = desks.order_of(a)
     if not item or not (runs.is_succeeded(a) or runs.is_failed(a)):
         return
@@ -223,9 +240,15 @@ def settle_item(k, a: dict, text: str) -> None:
             return
         desk.items.over(n)  # not only at the next look: the person can open it again and say yes before that
         return
-    if not desk.items.fail(n, a["id"]):
+    if _once_more(desk, a) and desk.items.again(n, a["id"]):
+        k.record.event("order_tried_again", a["id"], **desk.ref(n))
         workflow_host.decision_maker(k).report(
-            f"{shown} was not done. You approved it again since then, so SIA takes it once more.\n\n{text}")
+            f"{shown} was not done. SIA tries it once more by itself.\n\n{text}")
+        return
+    if not desk.items.fail(n, a["id"]):
+        if desk.items.get(n).get("again") != a["id"]:  # else this Run was settled already
+            workflow_host.decision_maker(k).report(
+                f"{shown} was not done. You approved it again since then, so SIA takes it once more.\n\n{text}")
         return
     try:
         desk.gh.add_label(n, order_ops.FAILED_LABEL)

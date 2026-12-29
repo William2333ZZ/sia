@@ -460,10 +460,14 @@ More: `sia status <Order or Run>` tells about one, `sia status --all` about ever
 
 - On the left is the command that settles a thing, or the Order it is about. `wait` means that SIA goes on by itself.
 - `(3 of 4)` says that there are more than fit. A part that has nothing is left out, and one that SIA cannot read says so.
-- An Order that failed waits for you until you approve it again, hold it, drop it or close its issue. Approved again, it gets a
-  new Run, and that begins with the change of the one that failed and with what Review said of it last. When Review had not
-  judged the change yet, the new Run begins from nothing. It does so too when another change to SIA's own part came in while that
-  one was made, as it could take that out again.
+- An Order that fails after Review has judged its change is tried once more by itself. The new Run begins with that change and
+  with what Review said of it last, and you are not asked again what you answered already. `sia order hold` stops that.
+- When that fails too, the Order waits for you until you approve it again, hold it, drop it or close its issue. It waits after
+  the first failure when Review had not judged its change, or not again since the Kernel sent it back, when it changes the
+  Kernel, when you have to do something first, such as repair the project's tests, or when its text on GitHub is not the one
+  that you approved.
+- A Run that you approve after that begins with the last change that Review judged, too. Any Run begins from nothing when there is
+  none, and when another change to SIA's own part came in while that one was made, as it could take that out again.
 - It does not ask GitHub. Of the issues there it knows those that failed. One without a yes for another reason is not in it, while one
   of the local queue is. A failed one that you close on GitHub goes when SIA looks there again.
 
@@ -554,8 +558,9 @@ Order is closed and somebody opens it again on GitHub.
 If GitHub does not answer, SIA still keeps its hands off the Order. It says what is not done yet, and the same command
 again does the rest. `sia status` shows the Orders you hold, those you put first, and your pause. For a program that reads
 the records: `held` and `first` in the Order's entry in `items.json` hold the time, and so does `no`, your last hold, drop
-or back while you have not said yes since. `failed` there says that the Order's last Run did not do it. The label `sia-failed` on
-GitHub tells people the same. It can come late, and SIA never goes by it against your yes.
+or back while you have not said yes since. `failed` there says that the Order failed and waits for you. `again` names the Run
+that failed while SIA tries the Order once more by itself. The label `sia-failed` on GitHub tells people that it waits for you. It
+can come late, and SIA never goes by it against your yes.
 `kernel/state/paused.json` is there while your pause lasts.
 
 ## Keep it running

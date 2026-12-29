@@ -463,9 +463,12 @@ class Items:
       end of the Order takes it back.
     - "lock": the text that was approved, with its versions. approve and lock write it.
     - "source": the Run that proposed the Order (set_source).
-    - "run": the Run that the yes went to (begun), "" while it waits for one. It goes with the approval. So an approved Order
-      whose Run is over was left by a worker that was killed before it could close the Order or mark it failed
-      (order_queue.take_next), and a Run that fails ends no yes that is for another one (fail).
+    - "run": the Run that the yes went to (begun), "" while it waits for one, and also once SIA tries again by itself after a
+      Run that failed (again). It goes with the approval. So an approved Order whose Run is over was left by a worker that was
+      killed before it could settle the Order (order_queue.take_next), and a Run that fails ends no yes that is for another
+      one (fail).
+    - "again": the Run that failed at it and after which SIA tries it once more by itself (again), also while the next one works.
+      It goes with the approval, and another yes takes it out.
     - "failed": its last Run ended without doing it, and it waits for the person (fail; see_failed for one that an older
       Kernel gave up). A yes that counts takes it out, and so do the end of the Order (over) and wait_for_yes.
 
@@ -494,7 +497,8 @@ class Items:
                 for field in ("held", "no", "failed"):
                     rec.pop(field, None)
                 continue
-            rec.pop("run", None)  # it goes with the approval, whichever Kernel ended that
+            for field in ("run", "again"):  # they go with the approval, whichever Kernel ended that
+                rec.pop(field, None)
             if rec.get("held"):  # one from before `no` wrote only this
                 rec.setdefault("no", rec["held"])
         return data
@@ -542,7 +546,7 @@ class Items:
                 return None
             run = self.get(n).get("run", "")
             version = self._lock(n, title, body, reason, project)
-            self._change(n, approved=True, held=None, no=None, failed=None, run="" if failed(run) else run)
+            self._change(n, approved=True, held=None, no=None, failed=None, again=None, run="" if failed(run) else run)
             return version
 
     def _lock(self, n: int, title: str, body: str, reason: str, project=KEEP) -> int:
@@ -572,6 +576,7 @@ class Items:
         rec = {**data.get(str(n), {"approved": False, "lock": None}), **fields}
         if not rec.get("approved"):
             rec.pop("run", None)  # not only when it is read: an older Kernel would keep it under the next yes
+            rec.pop("again", None)
         data[str(n)] = {x: v for x, v in rec.items() if v is not None or x == "lock"}
         self._write(data)
 
@@ -579,11 +584,21 @@ class Items:
         self._set(n, approved=approved, **({"held": None, "no": None, "failed": None} if approved else {"first": None}))
 
     def begun(self, n: int, run: str) -> None:
-        """This Run does Order n now. The yes is for this Run alone: once it is over, no other starts on that yes."""
+        """This Run does Order n now. The yes is for this Run alone: once it is over, only `again` lets another start on that yes."""
         with filelock.hold(self.lock_file):
             rec = self.get(n)
             if rec.get("approved") and rec.get("run") != run:
                 self._change(n, run=run)
+
+    def again(self, n: int, run: str) -> bool:
+        """This Run on Order n ended without doing it, and SIA tries it once more by itself: the yes that it had is for the next Run.
+        False, and nothing changes, when that yes is over, or when the person has said yes again since."""
+        with filelock.hold(self.lock_file):
+            rec = self.get(n)
+            if not rec.get("approved") or rec.get("run", run) != run:
+                return False
+            self._change(n, run="", again=run)
+            return True
 
     def fail(self, n: int, run: str) -> bool:
         """This Run on Order n ended without doing it, so the yes that it had is over. The Order waits for the person, but for

@@ -130,10 +130,10 @@ class Looks(unittest.TestCase):
         for empty_rounds, shown in ((0, "picking-failed"), (2, "picking-empty")):
             self.setUp()
             self.looks(1)
-            self.runs[0]["picking"].update(qualified=1, results=[{"issue": 1}])
+            self.runs[0]["picking"].update(qualified=1, results=[{"issue": 1}, {"issue": 2}])
             self.assertEqual(self.looks(empty_rounds), empty_rounds)
-            for _ in range(2):
-                self.end(self.start(self.k, "Order 1", None, item={"number": 1}), "failed")
+            for n in (1, 2):
+                self.end(self.start(self.k, f"Order {n}", None, item={"number": n}), "failed")
             self.assertEqual(picking.gate(self.k).kind, shown)
             self.gh.add()
             self.assertEqual((self.looks(50), self.lifts()), (0, []), shown)

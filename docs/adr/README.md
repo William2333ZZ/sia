@@ -844,8 +844,8 @@ Enforced by `own_folder._save`, `project_tree.save`, `project_tree.mend` and `te
 
 ## ADR-0051. A new try begins with the change that failed
 
-An Order that failed runs again only on a person's yes, and then in a new Run. That one began from nothing, so it made the same change
-a second time, often one of which Review had found a single fault.
+An Order that failed is tried again in a new Run. That one began from nothing, so it made the same change a second time, often one of
+which Review had found a single fault.
 Now it gets what the failed Run left. In its workspace, `last-try/change.patch` is the whole change, and `last-try/review.md` is what
 Review said of it last. A note at the end of the Order's text tells both stations, as it does after a merge conflict (ADR-0016).
 The builder puts the change in, and the Kernel does not. So the builder can see that the whole way was wrong and take another. The files
@@ -858,6 +858,8 @@ The note has a heading of its own, and so has the one after a merge conflict now
 programs, which SIA shows to no station. Without a heading the note was a part of that section, and nobody read it.
 An agent wrote the change, so the Kernel reads it as it does for Review (`build_review_copy`), and what stays out of a review copy stays
 out of this.
+What the person answered to the questions of the failed Run goes along as long as the text of the Order is the same, so nobody is asked
+twice.
 It is a help and no condition. When the failed Run's folders are gone, or its change has more than 5 MB, the new Run begins from nothing,
 and the event `last_try_left_out` says why. Review judges the whole change anew, so nothing passes more easily.
 A change to SIA's own part is not handed on either when another version came in while it was made. It was brought onto that version, so it
@@ -865,4 +867,29 @@ can take out what came with it. The Kernel asks a Run about that before the swap
 Run begins after all of it, so nobody would ask, and what the first Run was refused for would go in. At first such changes were handed on.
 No comparison of the files tells the harmful ones afterwards. That takes what the Run had made before the other version came, and the Kernel
 deletes this when it refuses the Run.
+An Order is known by its number, and gets nothing of a Run that worked under another title. Numbers can begin anew, as when SIA's own queue
+moves to GitHub.
 Enforced by `review_copy.last_try`, `tests/test_last_try.py` and `tests/test_orchestration.py` (`ReturnForFixes`).
+
+## ADR-0052. SIA tries a failed Order once more by itself
+
+A Run that failed took the Order's yes with it, and the Order waited for a person. In one home 33 Orders of SIA's own part and of
+projects had failed after Review had judged their change. A person had 13 of them tried again, each with its text as it was, and 11 of
+those tries worked. The other 20 were never tried again. The person had added nothing but the yes, and since ADR-0051 a new Run begins
+with the change that failed.
+So the yes now stands for one more Run. The Order's text is the one that was approved, and Review judges the whole change anew. When the
+second Run fails too, the yes is over and the Order waits for the person.
+It happens once for an Order, also when it has another title by now. The records of the Runs say whether one has failed at it like that
+before, so there is no count that could be lost. After a Run that did the Order, one that was opened again begins anew. The Order's record
+names the Run after which SIA tries again (`again`), for all who tell where an Order stands.
+SIA does not try again by itself where the person has the next word:
+- An Order that changes the Kernel. The approver's no ends such a Run too (ADR-0023).
+- An Order for which they have to do something first: open a host that the tests asked for in vain, or repair a project whose tests SIA has
+  never seen pass. The next Run would end the same.
+- An Order whose title or text on GitHub is not the approved one any more, or that they held, dropped or closed.
+An Order whose Run failed before Review had judged its change waits at once. What does not work there can be the way to Review, and there is
+no change to begin with. Review's word on a plan, on a project's own Line, does not count.
+Each second Run counts for the failure-streak gate (ADR-0021), so a program that does not work still stops new work after five. With the
+Runs of that home the gate would have closed about three times instead of four, as most second Runs succeed and end such a streak.
+SIA's own picking stops after two Orders that failed (ADR-0024), so there an Order counts once it has failed for good.
+Enforced by `order_queue.settle_item`, `desks.Items.again` and `tests/test_once_more.py`.

@@ -26,10 +26,12 @@ On `master` since 0.3.0:
   Before, all of it stayed until the whole piece of work was done, also while that waited for your answer. So SIA asks for
   2 GB of free space now, no longer for 6. With less it starts nothing new, says so in `sia status`, and goes on by itself once
   there is more.
-- An Order that failed no longer begins from nothing when you approve it again. The new Run gets the whole change of the one that
+- An Order that failed no longer begins from nothing when it is tried again. The new Run gets the whole change of the one that
   failed and what Review said of it last, puts in what still fits, and repairs what stopped it. Review judges all of it anew. On
-  the page of an issue that did not work, SIA says that it kept the change.
+  the page of an issue that did not work, SIA says that it kept the change. What you answered to its questions goes along.
   When another change to SIA's own part came in while the failed one was made, the new Run begins from nothing.
+- SIA tries an Order that failed once more by itself, when Review had judged its change. Only when that fails too does it wait for
+  you. A change to the Kernel still waits at once, and so does an Order for which you have to do something first.
 - When SIA's own proposal ran into a merge conflict, SIA sent it back without a word of that, as the note about it stood in a part
   of the Order that no station reads. The note has a heading of its own now, and both stations get it.
 - SIA deletes the copies of finished work by itself two weeks after that work ended. Before, they stayed until you ran
