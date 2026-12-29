@@ -16,7 +16,8 @@ On `master` since 0.3.0:
   a browser that hung for example, and then ended with an error, so that SIA asked for all of the work again. Now a station is
   over when it says so, and what it left running ends with it.
 - SIA needs less of your disk while it works. For each call Cursor unpacks 380 MB, and that goes as soon as the call is over.
-  Before, all of it stayed until the whole piece of work was done, also while that waited for your answer.
+  Before, all of it stayed until the whole piece of work was done, also while that waited for your answer. So SIA asks for
+  2 GB of free space now, no longer for 6.
 - Any folder on your computer can be a project, also when SIA's own Orders are on GitHub. Nothing about it goes to GitHub, and
   what SIA finishes comes into that folder when you say so.
 - A folder without a git commit gets its first one from SIA when you say so. What can hold a secret, large files, links that lead

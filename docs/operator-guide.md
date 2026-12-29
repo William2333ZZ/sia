@@ -705,8 +705,8 @@ as a plugin it finds by itself).
 - **Where `x.ai` cannot be reached**, take the same script from its mirror:
   `curl -fsSL https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/install.sh | bash`. It tries `x.ai`
   first and goes to the mirror by itself. On a network that drops `x.ai` without an answer, that takes some minutes.
-- **Disk**: the program unpacks itself for each call, about 400 MB in the instance's home. SIA deletes that when the Run
-  ends, so a Run of ten calls holds about 4 GB until then. `sia doctor` notes less than 6 GB free where Cursor works, and fails under 2 GB.
+- **Disk**: the program unpacks itself for each call, about 400 MB in the instance's home. SIA deletes that when the call is
+  over. `sia doctor` fails under 2 GB free.
 - **`cursor` in the Kernel config** names the model endpoint, the key file, the model and three token limits, and may name
   a model per role: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key",
   "model": "model-a", "models": {"reviewer": "model-b"},

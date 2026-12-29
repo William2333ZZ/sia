@@ -29,7 +29,7 @@ from kernel import agents, candidate_checks, config, filelock, github_channel, k
 from kernel import login_check, model_login, onboard, own_folder, project_tree, projects, questions, sandbox_run, supply
 
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
-LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
+LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository, and what a program unpacks for its call
 ENTRY = launcher.KERNEL_CODE_DIR.parent / "bin" / "sia"
 INSTALL_GIT = "Install git: `xcode-select --install` on macOS, or your package manager's git."
 USUAL_HOME = "~/sia-home"  # where `sia start` makes a home when nobody names a place, and where a command that names none looks
@@ -110,7 +110,7 @@ def checks(k, login: bool = True) -> list[Check]:
     raw = k.config.raw() if k.config.real.is_file() else None
     programs = _programs(k, raw)
     found = [*machine(), *_gh(raw), *_home(k, raw, all(c.ok for c in programs[:1])), *_shell_proxy(), *programs[1:],
-             _disk(k.home, _real_programs(k, raw))]
+             _disk(k.home)]
     if raw is not None and programs[1:]:
         if not login:
             found.append(Check(None, "the program that does the work was not asked for a word (--no-login-check)"))
@@ -371,14 +371,11 @@ def shell_proxy_names() -> list[str]:
     return [n for n in SHELL_PROXY if os.environ.get(n)]
 
 
-def _disk(home: Path, programs: list[str]) -> Check:
+def _disk(home: Path) -> Check:
     free = shutil.disk_usage(_existing(home)).free
     says = f"{free / 1024 ** 3:.1f} GB free where the home is"
-    unpacked = max((supply.program(p).a_run_gb for p in programs), default=0)
-    least = LEAST_FREE_BYTES + unpacked * 1024 ** 3
-    if free < least:
-        return Check(False if free < LEAST_FREE_BYTES else None, says, f"Free at least {least // 1024 ** 3} GB: each Run copies a repository" + (
-            f", and the program that does the work unpacks itself for each call, about {unpacked} GB in ten calls." if unpacked else "."))
+    if free < LEAST_FREE_BYTES:
+        return Check(False, says, f"Free at least {LEAST_FREE_BYTES // 1024 ** 3} GB: each Run copies a repository.")
     return Check(True, says)
 
 

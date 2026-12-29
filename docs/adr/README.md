@@ -461,7 +461,7 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   with the gateway's address inside the sandbox and a key that is none. OpenCode's settings go in as an environment
   variable instead. After one call `GROK_HOME` holds the program's unpacked `runtime` too, and an
   instance's state 373 MB on macOS (grok 2.0.21) and 409 MB on Linux (2.0.25), measured 2026-12-25. The next call unpacks
-  it again, because the Kernel wipes the home first;
+  it again, because the Kernel clears all but the conversation when a call is over;
 - the Kernel's pstack copy reaches it as a plugin of its own, not as a flag: cursor-agent has no `--plugin-dir`, so before
   each call the Kernel stages that copy under `GROK_HOME/.grok/installed-plugins/<folder>/`, writes the `registry.json`
   that names the folder a local plugin, and enables it in the `config.toml` (`[plugins] enabled = ["pstack"]`). Claude
