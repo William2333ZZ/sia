@@ -371,7 +371,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
                            "the reviewer for a new review.",
                            content_dir=Path(a["workspace"]) / "impl")
                 return landing.Again()
-            if merged and again:
+            if merged and back:
                 _hand_back(k, a, head, f"Kernel note: a check failed after the merge. While you worked, other changes were merged "
                                        f"into {p.branch}. With both together, {what} did not pass:\n\n{failure}\n\n"
                                        + (output if remote else "") +
