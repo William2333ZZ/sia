@@ -676,14 +676,14 @@ MOST_NEW = 500_000_000  # bytes
 def save(folder: Path, may: Iterable[str], message: str) -> tuple[str, int]:
     """A commit of what a person changed in their folder since the last one: each file that is in that one, as it is now, and of the new ones
     those in may. (The commit, how many files changed in it), ("", 0) when nothing did. Their own git makes it, by its parts, which
-    sign nothing and start no other work of git. ConfigError when it cannot: then nothing changed."""
+    sign nothing and start no other work of git. ConfigError when it cannot: then no file and no branch changed."""
     run, at = functools.partial(_their_git, folder), functools.partial(os.path.join, os.fsencode(folder))
     _staged(folder)
     head = run("rev-parse", "HEAD").decode().strip()
     try:
         with tempfile.TemporaryDirectory(prefix="sia-save-") as tmp:
             index = str(Path(tmp) / "index")
-            with contextlib.suppress(FileNotFoundError):  # from theirs git knows the time of each file, and reads only those that changed since
+            with contextlib.suppress(FileNotFoundError):  # theirs tells git which files changed since, and which to leave alone
                 shutil.copy2(os.fsdecode(at(run("rev-parse", "--git-path", "index").removesuffix(b"\n"))), index)
             run("read-tree", "-i", "-m", head, index=index)
             had = set(run("ls-files", "-z", index=index).split(b"\0"))

@@ -1588,6 +1588,13 @@ class Saved(Case):
                 self.assertRegex(said, why)
                 self.assertEqual((self.at(work), self.at(self.copy)), (was, was))
 
+    def test_a_full_disk_holds_up_no_run(self):
+        work = self.connected()
+        self.put(work, {"app.txt": B})
+        with mock.patch.object(project_tree.shutil, "copy2", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            self.assertEqual(self.starts(), f"SIA cannot save what is in {work} ([Errno {errno.ENOSPC}] No space left on device)")
+        self.assertEqual((self.starts(), self.last(self.copy)["app.txt"]), ("", B))
+
     def test_very_much_that_is_new_is_not_saved(self):
         work = self.connected(files={"large.txt": "much of what was there\n" * 9})
         self.put(work, {"new.txt": "123456\n", "more.txt": "123456\n", "large.txt": "changed\n" * 90})
@@ -1621,6 +1628,16 @@ class Saved(Case):
         self.put(work, {"web/a.txt": "mine\n"})
         self.assertEqual((self.starts(), self.files(self.copy)), ("", ["README.md", "app.txt", "far/b.txt", "web/a.txt"]))
         self.assertEqual((self.last(self.copy)["web/a.txt"], self.left(work)), ("mine\n", []))
+
+    def test_a_file_that_you_told_git_to_leave_alone_stays_out(self):
+        """As one that holds a password only on this computer."""
+        work = self.connected(files={"a.ini": "none\n", "b.ini": "none\n"})
+        git(work, "update-index", "--skip-worktree", "a.ini")
+        git(work, "update-index", "--assume-unchanged", "b.ini")
+        for text in (B, "again\n"):
+            self.put(work, {"app.txt": text, "a.ini": "a secret\n", "b.ini": "a secret\n"})
+            self.assertEqual((self.starts(), self.left(work)), ("", []))
+            self.assertEqual(self.last(self.copy), {"README.md": "front end\n", "app.txt": text, "a.ini": "none\n", "b.ini": "none\n"})
 
     def test_a_change_in_the_moment_of_the_last_one_is_seen(self):
         """git knows a file by its size and time. Where both can be the same it goes by the time of its own index."""
