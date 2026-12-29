@@ -259,5 +259,6 @@ def _style(name: str, text: str) -> str:
     """What finds and runs the tests in this Python file; "" where neither of the two finds one."""
     if not re.search(r"^\s*(async )?def test", text, re.M):
         return ""
-    plain = re.search(r"^(async )?def test|^(import|from) pytest\b", text, re.M) or not re.search(r"\bunittest\b|TestCase", text)
-    return "unittest" if not plain and name.startswith("test") else "pytest" if re.fullmatch(r"test_.*|.*_test\.py", name) else ""
+    if name.startswith("test") and "TestCase" in text and not re.search(r"^(async )?def test|^(import|from) pytest\b", text, re.M):
+        return "unittest"
+    return "pytest" if re.fullmatch(r"test_.*|.*_test\.py", name) else ""

@@ -194,6 +194,9 @@ class TheFirstCommit(Case):
         self.assertEqual(self.on_disk(self.shop), before)
         subprocess.run(["sh", "-c", re.search("`(.+)`", said)[1]], check=True, capture_output=True)
         self.assertEqual(self.asked()["needs"], "check")
+        git(self.shop, "remote", "set-head", "origin", "work/master")
+        git(self.shop, "checkout", "-q", "--orphan", "anew")
+        self.assertIn("there are commits on work/master, origin/work/master. Open", self.first_commit(expect=2))
 
     def test_what_was_staged_before_goes_in_only_as_it_is_now(self):
         """On the branch that the person has open. A key staged by hand is the case that matters: git add -f, or before they wrote .gitignore."""
@@ -295,10 +298,13 @@ class WhatTestsIt(Case):
                             (".PHONY: test\ntest := unit\nsay test\nall:\n\techo test: no\ntest-all:\n", None)):
             with self.subTest(text):
                 self.assertEqual(self.found({"Makefile": text, "Cargo.toml": ""}), (check, "Makefile") if check else ("cargo test", "Cargo.toml"))
+        for file in ("makefile", "GNUmakefile"):
+            self.assertEqual(self.found({file: "test:\n\tgo\n"}), ("make test", file))
 
     ENV = "python3 -m venv .venv && .venv/bin/pip install -q {} && .venv/bin/python "
 
     def test_pytest(self):
+        case = "from unittest import TestCase\nclass B(TestCase):\n    def test_a(self): pass\n"
         for files, needs, where in (
                 ({"pyproject.toml": "[tool.pytest.ini_options]\n"}, "pytest", "pyproject.toml"), ({"setup.cfg": "[tool:pytest]\n"}, "pytest", "setup.cfg"),
                 ({"tox.ini": "[pytest]\n"}, "pytest", "tox.ini"), ({"pytest.ini": ""}, "pytest", "pytest.ini"), ({"conftest.py": ""}, "pytest", "conftest.py"),
@@ -308,7 +314,9 @@ class WhatTestsIt(Case):
                 ({"requirements.txt": "flask\n", "pytest.ini": ""}, "-r requirements.txt pytest", "pytest.ini"),
                 ({"pyproject.toml": "[project]\ndependencies = [\n  'flask'\n]\n[dependency-groups]\ndev = ['pytest']\n"}, ". pytest", "pyproject.toml"),
                 ({"pyproject.toml": "[project]\ndependencies = [ ]\n", "src/a.py": "", "test_b.py": "def test_b(): pass\n"}, ". pytest", "test_b.py"),
-                ({"pyproject.toml": "[project]\ndependencies = []\n", "test_b.py": "import pytest\nclass TestB:\n    def test_b(self): pass\n"}, "pytest", "test_b.py"),
+                ({"pyproject.toml": "[project]\ndependencies = []\n", "test_b.py": "class TestB:\n    def test_b(self): pass\n"}, "pytest", "test_b.py"),
+                ({"test_b.py": f"{case}def test_b(): pass\n"}, "pytest", "test_b.py"), ({"test_b.py": f"import pytest\n{case}"}, "pytest", "test_b.py"),
+                ({"b_test.py": case}, "pytest", "b_test.py"),
                 ({"setup.py": "", "tests/unit/b_test.py": "async def test_b(): pass\n"}, ". pytest", "tests/unit/b_test.py")):
             with self.subTest(files):
                 self.assertEqual(self.found({"test_a.py": "", **files}), (self.ENV.format(needs) + "-m pytest", where))
@@ -339,7 +347,7 @@ class WhatTestsIt(Case):
                 check, says = self.found(files)
                 ran = subprocess.run(["sh", "-ec", check], cwd=self.shop, capture_output=True, text=True)
                 self.assertEqual((says, [int(n) for n in re.findall(r"^Ran (\d+) test", ran.stderr, re.M)], ran.returncode), (where, count, 0), check + ran.stderr)
-        self.assertEqual(self.found({"test_a.py": one, "requirements.txt": "flask\n"}), (self.ENV.format("-r requirements.txt") + "-m unittest", "test_a.py"))
+        self.assertEqual(self.found({"test_a.py": one, "requirements.txt": "flask\n# pytest later\n"}), (self.ENV.format("-r requirements.txt") + "-m unittest", "test_a.py"))
         for file, text in (("test.py", "print('sent')\n"), ("a_test.py", "import unittest\n"), ("tests/data.py", one), ("testing.py", "def test_a(): pass\n")):
             self.assertIsNone(self.found({file: text}), "nothing finds a test there")
 

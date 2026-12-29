@@ -103,6 +103,8 @@ class BesideGitHub(Case):
         self.assertEqual([a["status"] for a in self.home.attempts()], ["waiting"])
         self.settings(lambda raw: raw.update(github=there))
         self.assertNotIn("home page", self.told_to_sias_own())
+        k, (a,) = Kernel(self.home.path), self.home.attempts()
+        self.assertIn("home page", workflow_host.triage_landscape(desks.of_run(k, a), a["id"])[0])  # what is said about it stays here too
         self.sia("answer", "1", "blue")
         self.sia("serve", "--until-idle", timeout=300)
         (a,) = self.home.attempts()
