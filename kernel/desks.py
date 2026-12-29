@@ -97,7 +97,7 @@ def is_here(repo: str) -> bool:
 class Desk:
     """gh is built on first use and raises ConfigError if it cannot be built; once built, this desk always uses the same
     one. The desk builds its channel and records itself and takes none from outside: to use a repository, take its desk.
-    old: SIA's own as it was on this computer, in a home whose Orders are on GitHub now."""
+    old: SIA's own as it is on this computer, or was before the home moved its Orders to GitHub."""
 
     def __init__(self, k, *, name: str = SIA, repo: str = "", retry: bool = True, old: bool = False) -> None:
         self.k, self.name, self.repo, self.retry, self.old = k, name, repo, retry, old
@@ -326,14 +326,14 @@ def goal(k, repo: str, retry: bool = True) -> Desk:
 def of_run(k, a: dict) -> Desk:
     """Which desk this Run's Order is on. Taken from what was recorded at the start, so later config changes or
     removed registrations do not touch its wrap-up."""
-    if not a.get("order") and _in_a_folder(a) and not sia(k).here:
+    if not a.get("order") and _in_a_folder(a):
         return Desk(k, old=True)
     return of_order(k, a.get("order") or {})
 
 
 def _in_a_folder(a: dict) -> bool:
-    """Whether this Run works on a project that is a folder on this computer. No Order of one is in a queue on GitHub, so when SIA's own is there,
-    a number that such a Run has from SIA's queue is from the time before, and names something else there."""
+    """Whether this Run works on a project that is a folder on this computer. No Order of one is in a queue on GitHub. So a number that such a Run has
+    from SIA's own queue is from the one on this computer, and where that is on GitHub now, it names something else there."""
     return is_here((a.get("project") or {}).get("repo") or "")
 
 

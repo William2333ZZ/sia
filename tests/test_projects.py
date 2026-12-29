@@ -663,13 +663,14 @@ class GitLayer(unittest.TestCase):
     # ---- 9: store in bulk, and do not copy ignored directories
     def test_staging_many_files_takes_few_git_calls_and_skips_ignored_directories(self):
         src = self.dir({**{f"d/f{i}": str(i) for i in range(300)}, '"quoted"': "q", "a\nb": "n", "-dash": "d",
-                        ":(top)x/y": "m", ".gitignore": "node_modules/\n", "d/node_modules/m.js": "m"})
-        os.chmod(src / "d" / "node_modules" / "m.js", 0)  # copying it would raise an error
+                        ":(top)x/y": "m", ".gitignore": "vendor/\n", "d/vendor/m.js": "m", "d/node_modules/m.js": "m"})
+        for closed in ("vendor", "node_modules"):  # the second one is named nowhere
+            os.chmod(src / "d" / closed / "m.js", 0)  # copying it would raise an error
         with mock.patch.object(project_tree.subprocess, "run", wraps=subprocess.run) as run:
             tree = project_tree.stage(self.repo, src)
         self.assertLess(run.call_count, 15)
         self.assertEqual(len(self.ls(tree)), 305)
-        self.assertFalse(any("node_modules" in p for p in self.ls(tree)))
+        self.assertFalse(any("m.js" in p for p in self.ls(tree)))
 
     # ---- 10: a hand-back that dies half way does not lose the implementer's changes
     def test_a_hand_back_that_dies_half_way_is_done_again(self):
