@@ -95,7 +95,7 @@ BAD_FORMAT = "bad_format"
 EXIT_OK = 0
 EXIT_UNREADABLE = 2
 EXIT_NOT_DISPATCHABLE = 3
-NOT_DISPATCHABLE_HEADER = "还不能派："
+NOT_DISPATCHABLE_HEADER = "It cannot be dispatched yet:"
 
 _REF = re.compile(r"#\d+")
 _NUM = r"[一二三四五六七八九十0-9]+"
@@ -217,8 +217,8 @@ class Judgement:
 
     def explain(self) -> str:
         if self.ok:
-            return "可以派。"
-        return NOT_DISPATCHABLE_HEADER + "；".join(r.text for r in self.reasons)
+            return "It can be dispatched."
+        return NOT_DISPATCHABLE_HEADER + " " + "; ".join(r.text for r in self.reasons)
 
 
 def _is_strs(v) -> bool:
@@ -230,74 +230,74 @@ def _is_text(v) -> bool:
 
 
 def check_format(obj) -> list:
-    """格式问题的列表：缺字段、多余字段、类型不对。空列表表示读得出来。"""
+    """The list of problems with the form: missing fields, unknown fields, wrong types. An empty list means it can be read."""
     if not isinstance(obj, dict):
-        return ["Order 必须是一个 JSON 对象"]
-    out = [f"缺字段 {k}" for k in FIELDS if k not in obj]
-    out += [f"不支持的字段 {k}" for k in sorted(set(obj) - set(FIELDS) - set(OPTIONAL_FIELDS))]
+        return ["An Order is one JSON object"]
+    out = [f"{k} is missing" for k in FIELDS if k not in obj]
+    out += [f"{k} is not a field of an Order" for k in sorted(set(obj) - set(FIELDS) - set(OPTIONAL_FIELDS))]
 
     def bad(k, why):
         out.append(f"{k} {why}")
     if "raw_request" in obj and not _is_text(obj["raw_request"]):
-        bad("raw_request", "必须是非空字符串（Requester 的原话）")
+        bad("raw_request", "must be text that is not empty: the requester's own words")
     if "deliverable" in obj and not isinstance(obj["deliverable"], str):
-        bad("deliverable", "必须是字符串")
+        bad("deliverable", "must be text")
     for k in ("out_of_scope", "acceptance"):
         if k in obj and not _is_strs(obj[k]):
-            bad(k, "必须是字符串列表")
+            bad(k, "must be a list of texts")
     if "status" in obj and obj["status"] not in STATUSES:
-        bad("status", f"必须是 {'、'.join(STATUSES)} 之一")
+        bad("status", f"must be one of {', '.join(STATUSES)}")
     if "source" in obj and obj["source"] not in SOURCES:
-        bad("source", f"必须是 {'、'.join(SOURCES)} 之一")
+        bad("source", f"must be one of {', '.join(SOURCES)}")
     if "serves" in obj and not (isinstance(obj["serves"], str) and _SERVES.fullmatch(obj["serves"].strip())):
-        bad("serves", "必须是验收清单里的条件编号，如 B2.3")
+        bad("serves", "must be the number of a condition in docs/bootstrap-acceptance.md, such as B2.3")
     if "labels" in obj and not (isinstance(obj["labels"], list) and all(x in LABELS for x in obj["labels"])):
-        bad("labels", f"必须是列表，只能写 {'、'.join(LABELS)}")
+        bad("labels", f"must be a list, and may hold only {', '.join(LABELS)}")
     for k in ("title", "why"):
         if k in obj and not isinstance(obj[k], str):
-            bad(k, "必须是字符串")
+            bad(k, "must be text")
     if "qa" in obj:
         qa = obj["qa"]
         if not isinstance(qa, list):
-            bad("qa", "必须是列表")
+            bad("qa", "must be a list")
         else:
             for i, q in enumerate(qa, 1):
                 if not isinstance(q, dict) or not _is_text(q.get("question")) or q.get("status") not in QA_STATUSES \
                         or not isinstance(q.get("answer", ""), str):
-                    bad(f"qa 第 {i} 条", f"必须有 question，status 取 {'、'.join(QA_STATUSES)}，answer 是字符串")
+                    bad(f"qa entry {i}", f"needs a question, one of the statuses {', '.join(QA_STATUSES)}, and an answer that is text")
                 elif q["status"] == "answered" and not _is_text(q.get("answer")):
-                    bad(f"qa 第 {i} 条", "标为已答却没有 answer")
+                    out.append(f"qa entry {i} is marked as answered and has no answer")
     if "line" in obj and obj["line"] is not None:
         ln = obj["line"]
         if not isinstance(ln, dict) or not isinstance(ln.get("name", ""), str) \
                 or not isinstance(ln.get("reason", ""), str):
-            bad("line", "必须是 null 或 {name, reason}")
+            bad("line", "must be null or {name, reason}")
     for k, need in (("depends_on", "ref"), ("references", "ref")):
         if k in obj:
             v = obj[k]
             if not isinstance(v, list) or not all(isinstance(x, dict) and _is_text(x.get(need)) for x in v):
-                bad(k, f"必须是列表，每项有 {need}")
+                bad(k, f"must be a list, and each entry needs a {need}")
     if isinstance(obj.get("depends_on"), list):
         for x in obj["depends_on"]:
             if isinstance(x, dict) and x.get("landed") not in (True, False, None):
-                bad("depends_on", "的 landed 必须是 true、false 或 null")
+                out.append("depends_on needs true, false or null for landed")
     if isinstance(obj.get("references"), list):
         for x in obj["references"]:
             if isinstance(x, dict) and not isinstance(x.get("content", ""), str):
-                bad("references", "的 content 必须是字符串")
+                out.append("references needs text for content")
     return out
 
 
 def load(path: str) -> dict:
-    """从文件读出 Order；读不了或格式不对就报 OrderError，并列出缺什么。"""
+    """Read an Order from a file; raise OrderError with the problems when it cannot be read or its form is wrong."""
     try:
         with open(path, encoding="utf-8") as f:
             obj = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        raise OrderError(f"读不了 Order 文件 {path}：{e}") from e
+        raise OrderError(f"Cannot read the Order file {path}: {e}") from e
     problems = check_format(obj)
     if problems:
-        raise OrderError("Order 格式有问题：" + "；".join(problems))
+        raise OrderError("The Order is written wrong: " + "; ".join(problems))
     return obj
 
 
@@ -367,7 +367,7 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
     reasons: list[Reason] = []
     problems = check_format(obj)
     if problems:
-        reasons.append(Reason(BAD_FORMAT, "Order 格式有问题：" + "；".join(problems)))
+        reasons.append(Reason(BAD_FORMAT, "The Order is written wrong: " + "; ".join(problems)))
     if not isinstance(obj, dict):
         return Judgement(False, tuple(reasons))
     known = known_lines() if lines is None else lines
@@ -488,17 +488,17 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
 
 
 def main(argv: list | None = None) -> int:
-    """命令行入口（须在仓库根目录运行）：python3 -m sia.order 草稿.json。可派退出 0，不能派退出 3（逐条列原因），读不了退出 2；退出 1 是 Python 自己没跑起来（如找不到模块）。"""
+    """Command line entry (run from the repository's top folder): python3 -m sia.order draft.json. Exit 0 when it can be dispatched, 3 when it cannot (each reason listed), 2 when the file cannot be read; exit 1 is Python failing to start (for example, module not found)."""
     import sys
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1:
-        print("用法（在仓库根目录）：python3 -m sia.order <Order 草稿.json>", file=sys.stderr)
+        print("Usage, in the repository's top folder: python3 -m sia.order <draft.json>", file=sys.stderr)
         return EXIT_UNREADABLE
     try:
         with open(args[0], encoding="utf-8") as f:
             obj = json.load(f)
     except (OSError, ValueError) as e:
-        print(f"读不了 Order 文件 {args[0]}：{e}", file=sys.stderr)
+        print(f"Cannot read the Order file {args[0]}: {e}", file=sys.stderr)
         return EXIT_UNREADABLE
     j = judge(obj)
     if j.ok:

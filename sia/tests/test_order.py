@@ -38,7 +38,7 @@ class Format(unittest.TestCase):
     def test_good_order_is_dispatchable(self):
         j = judge(GOOD)
         self.assertTrue(j.ok, j.explain())
-        self.assertEqual(j.explain(), "可以派。")
+        self.assertEqual(j.explain(), "It can be dispatched.")
 
     def test_missing_fields_are_reported_from_file(self):
         bad = {k: v for k, v in GOOD.items() if k not in ("acceptance", "line")}
@@ -47,8 +47,8 @@ class Format(unittest.TestCase):
             p.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
             with self.assertRaises(order.OrderError) as cm:
                 order.load(str(p))
-        self.assertIn("缺字段 acceptance", str(cm.exception))
-        self.assertIn("缺字段 line", str(cm.exception))
+        self.assertIn("acceptance is missing", str(cm.exception))
+        self.assertIn("line is missing", str(cm.exception))
         self.assertIn(order.BAD_FORMAT, judge(bad).codes())
 
     def test_unreadable_and_wrong_types(self):
@@ -59,8 +59,69 @@ class Format(unittest.TestCase):
                      ("qa", [{"question": "q", "status": "answered", "answer": ""}]),
                      ("depends_on", [{"ref": "#1", "landed": "yes"}])):
             self.assertTrue(order.check_format({**GOOD, k: v}), k)
-        self.assertEqual(order.check_format({**GOOD, "extra": 1}), ["不支持的字段 extra"])
+        self.assertEqual(order.check_format({**GOOD, "extra": 1}), ["extra is not a field of an Order"])
         self.assertEqual(order.check_format(GOOD), [])
+
+
+class FormatTexts(unittest.TestCase):
+    """Order #1318: the words about the form are in English; each row of the table holds over wrong drafts."""
+
+    def test_dispatchable_and_header_texts(self):
+        j = judge(GOOD)
+        self.assertEqual(j.explain(), "It can be dispatched.")
+        bad = judge({**GOOD, "acceptance": [], "line": None})
+        self.assertEqual(bad.explain(), "It cannot be dispatched yet: 验收条件缺失：没写怎么算做成; 没有合适的 Line：没选 Line（能力缺口要如实显示）")
+        self.assertEqual(order.NOT_DISPATCHABLE_HEADER, "It cannot be dispatched yet:")
+
+    def test_wrong_draft_texts(self):
+        cases = [
+            ([], "An Order is one JSON object"),
+            ({k: v for k, v in GOOD.items() if k != "status"}, "status is missing"),
+            ({**GOOD, "extra": 1}, "extra is not a field of an Order"),
+            ({**GOOD, "raw_request": ""}, "raw_request must be text that is not empty: the requester's own words"),
+            ({**GOOD, "deliverable": 5}, "deliverable must be text"),
+            ({**GOOD, "title": 5}, "title must be text"),
+            ({**GOOD, "why": 5}, "why must be text"),
+            ({**GOOD, "out_of_scope": "x"}, "out_of_scope must be a list of texts"),
+            ({**GOOD, "acceptance": "x"}, "acceptance must be a list of texts"),
+            ({**GOOD, "status": "done"}, "status must be one of draft, ready, blocked"),
+            ({**GOOD, "source": "robot"}, "source must be one of requester, picking"),
+            ({**GOOD, "serves": "三.2"}, "serves must be the number of a condition in docs/bootstrap-acceptance.md, such as B2.3"),
+            ({**GOOD, "labels": ["other"]}, "labels must be a list, and may hold only kernel-line"),
+            ({**GOOD, "qa": "x"}, "qa must be a list"),
+            ({**GOOD, "qa": [{"question": "q", "status": "bogus", "answer": ""}]},
+             "qa entry 1 needs a question, one of the statuses answered, inferred, pending, and an answer that is text"),
+            ({**GOOD, "qa": [{"question": "q", "status": "answered", "answer": ""}]},
+             "qa entry 1 is marked as answered and has no answer"),
+            ({**GOOD, "line": "default"}, "line must be null or {name, reason}"),
+            ({**GOOD, "depends_on": "x"}, "depends_on must be a list, and each entry needs a ref"),
+            ({**GOOD, "references": "x"}, "references must be a list, and each entry needs a ref"),
+            ({**GOOD, "depends_on": [{"ref": "#1", "landed": "yes"}]}, "depends_on needs true, false or null for landed"),
+            ({**GOOD, "references": [{"ref": "#1", "content": 5}]}, "references needs text for content"),
+        ]
+        for draft, text in cases:
+            self.assertIn(text, order.check_format(draft), draft)
+            j = judge(draft)
+            self.assertIn(order.BAD_FORMAT, j.codes(), draft)
+            self.assertIn("The Order is written wrong: " + text, j.explain(), draft)
+
+    def test_load_wrong_draft_text(self):
+        bad = {k: v for k, v in GOOD.items() if k != "status"}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "o.json"
+            p.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaises(order.OrderError) as cm:
+                order.load(str(p))
+        self.assertTrue(str(cm.exception).startswith("The Order is written wrong: "), str(cm.exception))
+        self.assertIn("status is missing", str(cm.exception))
+
+    def test_load_and_main_unreadable_text(self):
+        missing = "/不存在/o.json"
+        with self.assertRaises(order.OrderError) as cm:
+            order.load(missing)
+        self.assertTrue(str(cm.exception).startswith(f"Cannot read the Order file {missing}: "), str(cm.exception))
+        self.assertEqual(order.main([missing, "extra"]), order.EXIT_UNREADABLE)
+        self.assertEqual(order.main([missing]), order.EXIT_UNREADABLE)
 
 
 class NotDispatchable(unittest.TestCase):
@@ -150,7 +211,7 @@ class RealCases(unittest.TestCase):
         j = judge(o)
         self.assertFalse(j.ok)
         self.assertIn(order.PENDING_QUESTION, j.codes())
-        self.assertIn("还不能派", j.explain())
+        self.assertIn("It cannot be dispatched yet", j.explain())
         self.assertIn("建议，还是希望 SIA 已经能用上其中的能力", j.explain())
         self.assertIn(order.NO_ACCEPTANCE, j.codes())
         self.assertIn(order.NO_LINE, j.codes())
