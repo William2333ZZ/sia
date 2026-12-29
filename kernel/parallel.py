@@ -36,7 +36,8 @@ from pathlib import Path
 from typing import Any
 
 from kernel import (agents, decision, desks, dispatch, gates, keeper, kernel_flow, kernels, landing, limits,
-                    login_check, order_queue, picking, processes, project_queues, publish, questions, resuming, runs, seats, workflow_host)
+                    login_check, order_queue, picking, processes, project_queues, publish, questions, resuming, runs, seats, tidy,
+                    workflow_host)
 from kernel.records import attempt_text, brief
 
 REPO = Path(__file__).resolve().parent.parent
@@ -54,7 +55,8 @@ GITHUB_RETRY_SECONDS = 30
 # ---------------------------------------------------------------- a Run's supervisor process
 
 def worker_main(home: str, attempt_id: str, action: str) -> int:
-    """Drive a Run until it has an outcome or stops; once an Order's Run has an outcome, close it or mark it failed."""
+    """Drive a Run until it has an outcome or stops; once an Order's Run has an outcome, close it or mark it failed. Then
+    delete what old Runs left."""
     # A Run gives way to the person's own programs: all that it starts inherits this. os.nice(10) fails from the last place
     os.setpriority(os.PRIO_PROCESS, 0, os.getpriority(os.PRIO_PROCESS, 0) + 10)
     from kernel.supervisor import Kernel
@@ -73,6 +75,7 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
         k.runs.resumed(a)
     code, text = landing.drive(k, a, cfg, adapter)
     order_queue.settle_item(k, k.runs.get(attempt_id), text)
+    tidy.by_itself(k)
     return code
 
 
@@ -480,8 +483,10 @@ class Pool:
         """Whether a new worker would come up, and has room to work. Problems outside the config (a Codex login gone, a changed skill
         copy) are looked for here: it would surely fail to start, so nothing is dispatched, and the decision maker is told once."""
         why = self.conf.why_not_start()
-        if not why and (little := gates.little_room(self.k)):
-            why = f"{little} `sia tidy` deletes what old Runs left."
+        if not why and gates.little_room(self.k):
+            tidy.by_itself(self.k)  # nothing starts, so no Run ends whose process would do it
+            if little := gates.little_room(self.k):
+                why = f"{little} `sia tidy --days 1` deletes SIA's own copies of work that it finished more than a day ago."
         if why:
             self.next_look = time.monotonic() + login_check.RECHECK_SECONDS
             if not self.no_start:

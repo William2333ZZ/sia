@@ -378,7 +378,7 @@ def _pause(home: _Home) -> Iterator[Row]:
 
 def _room(home: _Home) -> Iterator[Row]:
     if little := gates.little_room(home.k):
-        yield Row("sia tidy", f"{little} This deletes what old Runs left")
+        yield Row("sia tidy --days 1", f"{little} This deletes SIA's own copies of work that it finished more than a day ago")
 
 
 def _not_running(home: _Home) -> Iterator[Row]:

@@ -780,16 +780,18 @@ CHECKLIST = {
         "tests": ("tests.test_status",),
     },
     "kernel/tidy.py": {
-        "prevents": "`sia tidy` deletes only the copies of Runs that succeeded, are over and ended more than N days ago, "
-                    "by their records; a folder without a record, a link and everything else stay, and a link inside a "
-                    "deleted folder is never followed.",
+        "prevents": "Only the copies of Runs that succeeded, are over and ended more than N days ago are deleted, by their "
+                    "records, whether `sia tidy` does it or SIA by itself. A folder without a record, a link and everything else "
+                    "stay, and a link inside a deleted folder is never followed.",
         "asks": ("Can any folder go that is not a work folder, a program home or a baseline of a Run that succeeded and "
                  "ended long ago? Can work/<Run>-before-<time> go, or a link, or a folder without a record?",
                  "Does it still use launcher._remove_tree and follow no link? Does anything other than the listed copies "
                  "get deleted (records, logs, other Runs)?",
+                 "By itself, does it delete only what `sia tidy --yes` would? Does it end at a stop before the next folder, and long "
+                 "before the guard gives up on the dispatcher? Can nothing that goes wrong there change the outcome of a Run?",
                  "With no terminal and no --yes, does it delete nothing and exit 2? Does it ask once, and delete only "
                  "after a y? Does a folder it cannot delete leave the others deleted and exit 1?"),
-        "tests": ("tests.added.test_tidy",),
+        "tests": ("tests.added.test_tidy", "tests.test_clean_ended", "tests.test_gates"),
     },
     "kernel/doing.py": {
         "prevents": "What `sia status` and SIA's page say of the work at a station comes from the program's own output and holds "

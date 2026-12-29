@@ -195,8 +195,8 @@ def _play(root: Path, yes: bool) -> bool:
     if left:
         _run(root, *sia, "status", "--all")  # it says in demo.log why the Run did not end in a merge
         raise Failed
-    _run(root, *git, "pull", "-q", "--ff-only", str(home / "kernel" / "state" / "projects" / APP / "local.git"), "main")
-    diff = subprocess.run([*git, "diff", "ORIG_HEAD", "HEAD"], env=_env(root), capture_output=True, text=True, check=True)
+    _run(root, *sia, "project", "bring", APP)
+    diff = subprocess.run([*git, "diff", "HEAD~1", "HEAD"], env=_env(root), capture_output=True, text=True, check=True)
     say("", f"The merged change, now in {app}:", "", diff.stdout,
         f"The project:  {app}",
         f"SIA's record: {home / 'kernel' / 'records' / 'summary.md'} (the token counts in it are made up)",

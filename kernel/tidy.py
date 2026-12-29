@@ -1,30 +1,38 @@
-"""`sia tidy`: delete the copies that Runs which succeeded and ended long ago keep (protected Kernel).
+"""Delete the copies that Runs which succeeded and ended long ago keep (protected Kernel).
 
 A Run that succeeded and is over keeps copies nothing reads again: `work/<Run>` and `work/<Run>-<something>`, the
 homes of its programs in `run/<Run>`, and its baselines in `kernel/state/baselines/<Run>` and
-`kernel/state/baselines/<Run>-<something>`. `sia tidy [--days N] [--yes]` goes by each Run's record and the
-`attempt_ended` event in the delivery record: more than N days old (14 without N), succeeded, and over
-(`runs.unfinished`). It says how many of those Runs still have copies and how much space they take, asks once,
-and deletes after a y. Records, logs and everything else stay, so `sia status`, the page and the keeper still
+`kernel/state/baselines/<Run>-<something>`. They go by themselves once the Run ended more than 14 days ago
+(`by_itself`): the process of each Run looks for them last of all, and so does the dispatcher when the disk is too full
+to start one. `sia tidy [--days N] [--yes]` does it at once, also for another number of days.
+Both go by each Run's record and the `attempt_ended` event in the delivery record: more than N days old, succeeded,
+and over (`runs.unfinished`). Records, logs and everything else stay, so `sia status`, the page and the keeper still
 know what they did. A folder without a record stays, and so does a link; inside a deleted folder a link goes as a
-link and is never followed (`launcher._remove_tree`). With no terminal and no --yes it says what it would delete,
-deletes nothing and ends with 2. A folder it cannot delete is named at the end with the reason; the others go
-and the command ends with 1.
+link and is never followed (`launcher._remove_tree`).
+The command says how many of those Runs still have copies and how much space they take, asks once, and deletes after
+a y. With no terminal and no --yes it says what it would delete, deletes nothing and ends with 2. A folder it cannot
+delete is named at the end with the reason; the others go and the command ends with 1.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import stat
 import sys
 import time
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from kernel import filelock, launcher, runs
+from kernel import launcher, runs
+from kernel.records import brief
 
 DEFAULT_DAYS = 14
+# By itself. Meanwhile the process of a Run holds its seat, or the dispatcher does nothing else: in the trial of a new Kernel
+# the guard takes ten minutes of that for a fault (guard/logic.py heartbeat_stale_seconds). The next look deletes the rest.
+AT_MOST_SECONDS = 60
 MOST_NAMED = 10  # Runs, the largest: a home has hundreds, and what is asked has to stay on the screen
 _OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
@@ -43,17 +51,18 @@ def _ended(k) -> dict[str, float]:
     if not f.is_file():
         return {}
     out = {}
-    for line in filelock.json_lines(f.read_text(encoding="utf-8", errors="replace")):
-        if '"attempt_ended"' not in line:
-            continue
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(e, dict) and e.get("event") == "attempt_ended" and isinstance(e.get("attempt"), str):
-            at = _moment(e.get("time"))
-            if at is not None:
-                out[e["attempt"]] = at
+    with open(f, encoding="utf-8", errors="replace") as lines:  # one at a time: the record only grows
+        for line in lines:
+            if '"attempt_ended"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and e.get("event") == "attempt_ended" and isinstance(e.get("attempt"), str):
+                at = _moment(e.get("time"))
+                if at is not None:
+                    out[e["attempt"]] = at
     return out
 
 
@@ -95,8 +104,8 @@ PARENTS = (("work", False, True), ("run", True, False), ("kernel/state/baselines
 
 
 def _select(k, days: float) -> tuple[list, list[str]]:
-    """(targets, problems): targets are (Run, [(folder, its path under the home, its bytes)]); problems are lines for
-    the parent folders that cannot be listed, so copies under them stay."""
+    """(targets, problems): targets are (Run, [(folder, its path under the home)]); problems are lines for the parent
+    folders that cannot be listed, so copies under them stay."""
     ended, since = _ended(k), time.time() - days * 86400
     eligible = {a["id"]: a for a in k.runs.all()
                 if runs.is_succeeded(a) and not runs.unfinished(a)
@@ -108,7 +117,7 @@ def _select(k, days: float) -> tuple[list, list[str]]:
     for rel, exact, before in PARENTS:
         entries, why = _entries(k.home / rel)
         if why:
-            problems.append(f"  {rel}: {why} (cannot be listed, so copies under it stay)")
+            problems.append(f"{rel}: {why} (cannot be listed, so copies under it stay)")
             continue
         for entry in entries:
             run_id = entry.name if exact else _match(entry.name, eligible, before)
@@ -117,7 +126,7 @@ def _select(k, days: float) -> tuple[list, list[str]]:
             try:
                 is_dir = entry.is_dir(follow_symlinks=False)
             except OSError as e:
-                problems.append(f"  {rel}/{entry.name}: {e.strerror or str(e)} (cannot be read, so it stays)")
+                problems.append(f"{rel}/{entry.name}: {e.strerror or str(e)} (cannot be read, so it stays)")
                 continue
             if is_dir:
                 found[run_id].append(Path(entry.path))
@@ -125,7 +134,7 @@ def _select(k, days: float) -> tuple[list, list[str]]:
     for run_id, a in eligible.items():
         folders = sorted(found[run_id])
         if folders:
-            targets.append((a, [(p, p.relative_to(k.home).as_posix(), _size(p)) for p in folders]))
+            targets.append((a, [(p, p.relative_to(k.home).as_posix()) for p in folders]))
     return sorted(targets, key=lambda x: x[0]["number"]), problems
 
 
@@ -179,33 +188,69 @@ def _remove(folder: Path) -> str | None:
     return ""
 
 
+@dataclass
+class _Gone:
+    """What was deleted so far, and what could not be."""
+    runs: set[str] = field(default_factory=set)
+    folders: int = 0
+    freed: int = 0
+    stayed: list[str] = field(default_factory=list)
+
+    def take(self, run_id: str, folder: Path, rel: str, size: int) -> None:
+        why = _remove(folder)
+        if why:
+            self.stayed.append(f"{rel}: {why}")
+        elif why is not None:
+            self.runs.add(run_id)
+            self.folders, self.freed = self.folders + 1, self.freed + size
+
+
+def by_itself(k) -> None:
+    """Delete what `sia tidy --yes` would. A stop or AT_MOST_SECONDS ends it before the next folder, and the next look deletes the
+    rest. Nothing is raised, as neither the outcome of a Run nor the dispatcher may depend on it: what went and what stayed is
+    recorded."""
+    gone = _Gone()
+    try:
+        targets, problems = _select(k, DEFAULT_DAYS)
+        gone.stayed += problems
+        until = time.monotonic() + AT_MOST_SECONDS
+        for run_id, folder, rel in ((a["id"], *x) for a, folders in targets for x in folders):
+            if k.stop_requested() or time.monotonic() > until:
+                break
+            gone.take(run_id, folder, rel, _size(folder))
+    except Exception as e:  # noqa: BLE001 -- whatever is wrong with an old Run must not change the outcome of this one
+        gone.stayed.append(repr(e))
+    if gone.folders or gone.stayed:
+        with contextlib.suppress(Exception):
+            k.record.event("old_copies_deleted", None, runs=len(gone.runs), folders=gone.folders, freed_bytes=gone.freed,
+                           stayed=[brief(x) for x in gone.stayed[:20]])
+
+
 def _delete(targets) -> tuple[int, str]:
     print("Deleting them. Ctrl+C stops it.", flush=True)
-    freed = done = 0
-    of, failed, stopped = set(), [], False
+    gone, stopped = _Gone(), False
     try:
         for a, folders in targets:
             for folder, rel, size in folders:
-                why = _remove(folder)
-                if why:
-                    failed.append(f"  {rel}: {why}")
-                elif why is not None:
-                    done, freed = done + 1, freed + size
-                    of.add(a["id"])
+                gone.take(a["id"], folder, rel, size)
     except KeyboardInterrupt:
         stopped = True
-    if done:
-        lines = [f"Deleted {done} folder{'' if done == 1 else 's'} for {len(of)} "
-                 f"Run{'' if len(of) == 1 else 's'}, freeing {_amount(freed)}."]
+    if gone.folders:
+        lines = [f"Deleted {gone.folders} folder{'' if gone.folders == 1 else 's'} for {len(gone.runs)} "
+                 f"Run{'' if len(gone.runs) == 1 else 's'}, freeing {_amount(gone.freed)}."]
     else:
         lines = ["Nothing was deleted."]
-    if failed:
-        lines += ["Could not delete these folders:", *failed]
+    if gone.stayed:
+        lines += ["Could not delete these folders:", *_listed(gone.stayed)]
     if stopped:
         return runs.EXIT_PAUSED, "\n".join(["", *lines, "It was stopped there. `sia tidy` deletes the rest."])
-    if failed:
+    if gone.stayed:
         return runs.EXIT_FAILED, "\n".join(lines)
     return runs.EXIT_OK, "\n".join(lines)
+
+
+def _listed(lines: list[str]) -> list[str]:
+    return [f"  {x}" for x in lines]
 
 
 def command(k, days: int = DEFAULT_DAYS, yes: bool = False) -> tuple[int, str]:
@@ -217,8 +262,9 @@ def command(k, days: int = DEFAULT_DAYS, yes: bool = False) -> tuple[int, str]:
     targets, problems = _select(k, days)
     if not targets:
         if problems:
-            return runs.EXIT_FAILED, "\n".join(["Could not look in these folders:", *problems])
+            return runs.EXIT_FAILED, "\n".join(["Could not look in these folders:", *_listed(problems)])
         return runs.EXIT_OK, "There is nothing to delete."
+    targets = [(a, [(p, rel, _size(p)) for p, rel in folders]) for a, folders in targets]
     total = sum(size for _, folders in targets for _, _, size in folders)
     count = sum(len(folders) for _, folders in targets)
     one = len(targets) == 1
@@ -248,7 +294,7 @@ def command(k, days: int = DEFAULT_DAYS, yes: bool = False) -> tuple[int, str]:
             else:
                 code, said = _delete(targets)
     if problems:
-        said += "\nCould not look in these folders:\n" + "\n".join(problems)
+        said += "\nCould not look in these folders:\n" + "\n".join(_listed(problems))
         if code == runs.EXIT_OK and not declined:
             code = runs.EXIT_FAILED
     return code, said

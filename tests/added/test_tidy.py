@@ -1,4 +1,4 @@
-"""`sia tidy` deletes the copies of Runs that succeeded and ended long ago, and keeps everything else.
+"""The copies of Runs that succeeded and ended long ago are deleted, by `sia tidy` and by SIA itself, and everything else stays.
 
 The copies are work/<Run> and work/<Run>-<something> (not work/<Run>-before-<time>), run/<Run> and
 kernel/state/baselines/<Run> and <Run>-<something>. Runs that failed, were given up, ended lately or are not over
@@ -281,6 +281,78 @@ class WhatStays(Case):
         self.assertIn("work", said)
         self.assertIn("Permission denied", said)
         self.assertTrue(self.exists(f"work/{run_id}"))
+
+
+class ByItself(Case):
+    """What the process of a Run does last of all (parallel.worker_main; through a real one: tests/test_clean_ended.py)."""
+
+    def recorded(self) -> list[dict]:
+        lines = (self.k.kernel_dir / "records" / "events.jsonl").read_text(encoding="utf-8").splitlines()
+        return [e for e in map(json.loads, lines) if e["event"] == "old_copies_deleted"]
+
+    def test_it_deletes_what_the_command_would_and_records_how_much(self):
+        old, lately = self.run_with(1, days=14.1), self.run_with(2, days=13.9)
+        failed = self.run_with(3, status="failed", days=30)
+        for run_id in (old, lately, failed):
+            self.copies(run_id)
+        tidy.by_itself(self.k)
+        for folder in ("work", "run", "kernel/state/baselines"):
+            self.assertFalse(self.exists(f"{folder}/{old}"), folder)
+            for run_id in (lately, failed):
+                self.assertTrue(self.exists(f"{folder}/{run_id}"), f"{folder}/{run_id}")
+        for kept in (f"work/{old}-before-123", f"kernel/runs/{old}", f"kernel/state/attempts/{old}.json"):
+            self.assertTrue(self.exists(kept), kept)
+        [event] = self.recorded()
+        self.assertEqual([event[x] for x in ("runs", "folders", "freed_bytes", "stayed")], [1, 5, 5, []])
+        tidy.by_itself(self.k)
+        self.assertEqual(self.recorded(), [event], "nothing was left to delete, so there is nothing to record")
+
+    def test_a_stop_ends_it_before_the_next_folder_and_the_next_time_deletes_the_rest(self):
+        first, second = self.run_with(1), self.run_with(2)
+        self.copy(f"work/{first}")
+        self.copy(f"work/{second}")
+        with mock.patch.object(Kernel, "stop_requested", side_effect=[False, True]):
+            tidy.by_itself(self.k)
+        self.assertEqual([self.exists(f"work/{x}") for x in (first, second)], [False, True])
+        tidy.by_itself(self.k)
+        self.assertFalse(self.exists(f"work/{second}"))
+
+    def test_it_does_not_hold_up_the_next_order_for_long(self):
+        run_id = self.run_with(1)
+        self.copy(f"work/{run_id}")
+        with mock.patch.object(tidy, "AT_MOST_SECONDS", -1):
+            tidy.by_itself(self.k)
+        self.assertTrue(self.exists(f"work/{run_id}"), "its time was up")
+
+    def test_what_cannot_be_deleted_is_recorded_and_the_others_go(self):
+        run_id = self.run_with(1)
+        self.copies(run_id)
+        for folder, mode in (("run", 0o500), ("kernel/state/baselines", 0)):
+            (self.home / folder).chmod(mode)
+            self.addCleanup((self.home / folder).chmod, 0o700)
+        tidy.by_itself(self.k)
+        [event] = self.recorded()
+        self.assertEqual((event["folders"], len(event["stayed"])), (2, 2))
+        self.assertRegex(event["stayed"][0], r"^kernel/state/baselines: Permission denied")
+        self.assertRegex(event["stayed"][1], rf"^run/{run_id}: .*Permission denied")
+        self.assertFalse(self.exists(f"work/{run_id}"))
+
+    def test_what_another_process_has_just_deleted_is_nothing_to_record(self):
+        self.copy(f"work/{self.run_with(1)}")
+        with mock.patch.object(tidy, "_remove", return_value=None):
+            tidy.by_itself(self.k)
+        self.assertEqual(self.recorded(), [])
+
+    def test_whatever_goes_wrong_is_recorded_and_not_raised(self):
+        run_id = self.run_with(1)
+        self.copies(run_id)
+        with mock.patch.object(self.k.runs, "all", side_effect=OSError("a broken record")):
+            tidy.by_itself(self.k)
+        self.assertEqual([e["stayed"] for e in self.recorded()], [["OSError('a broken record')"]])
+        self.assertTrue(self.exists(f"work/{run_id}"))
+        with mock.patch.object(self.k.record, "event", side_effect=OSError("no room")):
+            tidy.by_itself(self.k)
+        self.assertFalse(self.exists(f"work/{run_id}"))
 
 
 class TheCommandLine(Case):

@@ -240,7 +240,7 @@ class AtWork(MadeUp):
                 a = self.run_on(5, status="running", agent_pgid=2**30, resumes=resumes, active_seconds=90.0 * resumes)
                 self.k.record.event("call_started", a["id"], role="implementer")
                 self.assertRegex(status.one(self.k, a["id"])[1],
-                                 rf"\n- Result: in progress, at Implement\n- At work for \d+ s{said}\n- Workspace")
+                                 rf"\n- Result: in progress, at Implement\n- At work for \d+ s{said}\n")
 
 
 class InLine(MadeUp):
@@ -583,8 +583,9 @@ class HeldUp(MadeUp):
     def test_a_disk_that_is_nearly_full(self):
         self.running()
         with mock.patch.object(shutil, "disk_usage", return_value=SimpleNamespace(free=3 * 2 ** 29)):
-            self.assertEqual(re.sub(r"\s+", " ", self.held_up()), "sia tidy New work waits: only 1.5 GB are free on the disk, and SIA starts "
-                                                                  "nothing new under 2 GB. This deletes what old Runs left")
+            self.assertEqual(re.sub(r"\s+", " ", self.held_up()),
+                             "sia tidy --days 1 New work waits: only 1.5 GB are free on the disk, and SIA starts nothing new under 2 GB. This "
+                             "deletes SIA's own copies of work that it finished more than a day ago")
         self.assertEqual(self.held_up(), "")
 
     def test_an_order_that_the_person_holds(self):
