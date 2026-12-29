@@ -294,11 +294,11 @@ def _found(k, p: project_tree.Project, mine: project_tree.Folder | None) -> tupl
     whatever goes wrong here is no reason to refuse."""
     try:
         if mine:
-            names, read = (lambda x: project_tree.names_in(mine.path, mine.at, x)), (lambda x: project_tree.text_of(mine.path, mine.at, x))
+            files, read = project_tree.files_in(mine.path, mine.at), lambda x: project_tree.text_of(mine.path, mine.at, x)
         else:
             gh, ref = project_tree.channel(k, p), p.branch or project_tree.default_branch(k, p)
-            names, read = (lambda x: gh.names(x, ref)), (lambda x: gh.read_file(x, ref))
-        found = new_folder.found_check(names, read, lambda program: sandbox_run.has(k, program))
+            files, read = gh.files(ref), lambda x: gh.read_file(x, ref)
+        found = new_folder.found_check(files, read, lambda program: sandbox_run.has(k, program))
         if found:
             projects.test_command(k, found[0])
         return found

@@ -775,10 +775,9 @@ def mode_of(repo: Path, commit: str, path: str) -> str:
     return git(git_dir(repo), "ls-tree", "--full-tree", commit, "--", path, ok=(0, 128))[1].decode(errors="replace").partition(" ")[0]
 
 
-def names_in(repo: Path, commit: str, folder: str) -> list[str]:
-    """What that commit of a repository or a person's folder has in this folder, as GitHubChannel.names says it."""
-    said = git(git_dir(repo), "ls-tree", "-z", f"{commit}:{folder}", ok=(0, 128))[1]
-    return github_channel.in_tree(os.fsdecode(said))
+def files_in(repo: Path, commit: str) -> list[str]:
+    """The path of every file in that commit of a repository or a person's folder."""
+    return [path for *_, path in _entries(git_dir(repo), commit)]
 
 
 def text_of(repo: Path, commit: str, path: str) -> str | None:
