@@ -931,8 +931,8 @@ def _on_the_disk(folder: Path, paths: Iterable[str]) -> None:
             continue
         try:
             os.fsync(open_now)
-        except OSError:
-            if x in files:  # not every disk can be asked for that of a folder
+        except OSError as e:
+            if e.errno in (errno.EIO, errno.ENOSPC, errno.EDQUOT):  # it is not there. Else this disk cannot be asked for that, as some in a network
                 raise
         finally:
             os.close(open_now)

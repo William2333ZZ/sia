@@ -1957,6 +1957,16 @@ class Saved(Case):
                 there = [work / x for x in (".", "a", "a/new.txt", "app.txt", "w.big", "z.txt")]
                 self.assertEqual([x for x in there if x.exists() and x.stat().st_ino not in synced], [])
 
+    def test_a_disk_that_cannot_be_asked_for_that_holds_up_nothing_and_one_that_could_not_write_does(self):
+        work, _ = self.half("cat", {"app.txt": B})
+        for why, code, says in ((errno.EIO, 1, "SIA is not done with what it was bringing into"), (errno.EACCES, 0, f"#1 is in {work} now.")):
+            def fsync(file: int, why=why) -> None:
+                if (work / ".git/sia-coming/what").exists():
+                    raise OSError(why, os.strerror(why))
+            with self.subTest(says), mock.patch.object(project_tree.os, "fsync", fsync):
+                done, said = own_folder.command(self.k, "bring", "front", False, ())
+                self.assertEqual((done, says in said), (code, True), said)
+
     def test_where_sias_own_note_is_damaged_a_run_goes_on_and_you_hear_what_to_do(self):
         work = self.came({"app.txt": B})
         for text in ("", "\0" * 90):
