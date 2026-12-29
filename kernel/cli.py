@@ -192,8 +192,8 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     command("resume", "Go on with the Runs that were stopped", "With a number, only with that one").add_argument(
         "number", nargs="?", type=int, help="the Run number")
     command("abandon", "Give up a stopped Run. Its files stay").add_argument("number", nargs="?", type=int, help="the Run number")
-    ty = command("tidy", "Delete the copies that finished Runs keep", "Only of Runs that were delivered and ended long ago. It says how "
-                 "much space they take and asks once. Records and logs stay")
+    ty = command("tidy", "Delete the copies that finished Runs keep", "Only of Runs that were delivered and ended long ago. SIA does it by "
+                 f"itself after {tidy.DEFAULT_DAYS} days. This says how much space they take and asks once. Records and logs stay")
     ty.add_argument("--days", type=int, default=tidy.DEFAULT_DAYS, help=f"Runs that ended more than this many days ago (default {tidy.DEFAULT_DAYS})")
     ty.add_argument("--yes", action="store_true", help="delete without asking")
     which = "SIA's number, for example 541; for a project's own queue, write my-app#3"

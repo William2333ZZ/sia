@@ -1,6 +1,7 @@
 """When a call is over, its state folder keeps the agent's conversation and loses what the next call makes anew
 (calls.call_agent). A paused Run resumes a session from what is kept. When a Run has ended for good, the state folders of its
-Workflow and of a call that broke off are cleared too (calls.clean_ended).
+Workflow and of a call that broke off are cleared too (calls.clean_ended). And two weeks after a Run has succeeded, the process
+of the next Run deletes its copies (tidy.by_itself; more of that in tests/added/test_tidy.py).
 
 Fake agents only: no real agent program, no cost. The first two classes run `sia` in a temporary home and look at the
 files left; the last makes the state folders itself, to have one of every program.
@@ -14,6 +15,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -118,6 +120,28 @@ class AQuestion(unittest.TestCase):
         self.assertEqual(answered["resumed"], asked["session"])
         self.assertEqual(home.attempts()[0]["status"], "succeeded")
         self.assertEqual(files(folder), [f"home/.claude/projects/fake/{asked['session']}.jsonl"])
+
+
+class TwoWeeksLater(unittest.TestCase):
+    def test_the_process_of_the_next_run_deletes_the_copies_of_one_that_succeeded(self):
+        home = OrderHome()
+        self.addCleanup(home.cleanup)
+        home.config(implementer=implementer_ok())
+        home.file_and_approve()
+        self.assertEqual(home.sia("serve", "--until-idle").returncode, 0)
+        copies = [home.path / folder / "a-0001" for folder in ("work", "run", "kernel/state/baselines")]
+        self.assertEqual([x.is_dir() for x in copies], [True] * 3)
+        earlier = [{**e, "time": (datetime.fromisoformat(e["time"]) - timedelta(days=15)).isoformat()} for e in home.events()]
+        (home.kernel / "records" / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in earlier))
+        home.file_and_approve()
+        r = home.sia("serve", "--until-idle")
+        self.assertEqual((r.returncode, [a["status"] for a in home.attempts()]), (0, ["succeeded"] * 2), r.stdout + r.stderr)
+        self.assertEqual([x.exists() for x in copies], [False] * 3)
+        self.assertTrue((home.path / "work" / "a-0002").is_dir(), "it has only just ended")
+        self.assertTrue(list((home.kernel / "runs" / "a-0001").glob("*-implementer.out")), "the record stays")
+        self.assertEqual(["Workspace kept at" in home.sia("status", x).stdout for x in ("a-0001", "a-0002")], [False, True])
+        [event] = home.events("old_copies_deleted")
+        self.assertEqual((event["runs"], event["stayed"]), (1, []))
 
 
 class StateFolders(unittest.TestCase):

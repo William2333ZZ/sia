@@ -17,6 +17,7 @@ import tempfile
 import time
 import types
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -306,13 +307,30 @@ class OnePlace(Case):
         with mock.patch.object(shutil, "disk_usage", return_value=types.SimpleNamespace(free=2 ** 31 - 1)):
             said = parallel.serve(k, until_idle=True)
         self.assertEqual(said, (2, "New work waits: only 1.9 GB are free on the disk, and SIA starts nothing new under 2 GB. "
-                                   "`sia tidy` deletes what old Runs left."))
+                                   "`sia tidy --days 1` deletes SIA's own copies of work that it finished more than a day ago."))
         self.assertEqual(self.home.attempts(), [])
         with mock.patch.object(shutil, "disk_usage", side_effect=OSError):
             self.assertEqual(gates.little_room(k), "", "nobody can say how much is free")
         with mock.patch.object(shutil, "disk_usage", return_value=types.SimpleNamespace(free=2 ** 31)):
             self.assertEqual(parallel.serve(k, until_idle=True)[0], 0)
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
+
+
+    def test_before_it_says_so_it_deletes_the_copies_of_work_that_it_finished_long_ago(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=None)
+        k = self.kernel()
+        old = k.runs.create("finished a month ago")
+        k.runs.save({**old, "status": "succeeded", "phase": "done"})
+        ended = {"time": (datetime.now().astimezone() - timedelta(days=30)).isoformat(), "event": "attempt_ended", "attempt": old["id"]}
+        with open(k.record.events_file, "a", encoding="utf-8") as f:
+            f.write(json.dumps(ended) + "\n")
+        copies = Path(old["workspace"])
+        copies.mkdir(parents=True)
+        self.approve(1)
+        with mock.patch.object(shutil, "disk_usage", lambda _: types.SimpleNamespace(free=2 ** 31 - copies.exists())):
+            code, said = parallel.serve(k, until_idle=True)
+        self.assertEqual((code, [a["status"] for a in self.home.attempts()]), (0, ["succeeded"] * 2), said)
+        self.assertFalse(copies.exists())
 
 
 class QuotaHit(Case):
