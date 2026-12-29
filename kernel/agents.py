@@ -1254,7 +1254,9 @@ class McodeAdapter:
 # EGRESS_BOOT, the boot that keeps it (OpenCode's gives none).
 # -m selects the model table the Kernel writes in the instance's own GROK_HOME (its .grok); --max-turns caps the turns of
 # one call; --sandbox disabled and --permission-mode bypassPermissions leave the boundary to the Kernel's sandbox;
-# --no-memory, --no-auto-update and --disable-web-search keep it from reading memory, updating itself and searching the web.
+# --no-memory, --no-auto-update and --disable-web-search keep it from reading memory, updating itself and searching the web;
+# --no-wait-for-background ends the call with the agent's turn. Without it a command that the agent left running (a browser
+# that hangs) holds the call for ten minutes and then takes its result line with it. No turn of 799 ever went on after one.
 # The table -m names, the model cursor.model defaults to, and the most turns one call may take.
 CURSOR_MODEL, CURSOR_MODEL_NAME, CURSOR_MAX_TURNS = "minimax-m4", "MiniMax-M4", 200
 CURSOR_MODEL_MAX = 128  # the longest cursor.model may be
@@ -1394,9 +1396,6 @@ def cursor_problem(settings: Cursor, sia_home: Path) -> str:
 
 CURSOR_REPORT = "Error: "
 CURSOR_REPORT_MAX = 500  # characters of its report kept in the record
-# Its turn is over, and it has waited ten minutes for a command that the agent left running in the background. It stops that
-# command and ends with this and no result line. The turn was whole, so the call is too (a-0821: a browser that hung).
-CURSOR_LEFT_RUNNING = CURSOR_REPORT + "the wait for background work ran out "
 # How EGRESS_BOOT ends when it cannot listen on the call's port: cursor-agent never started.
 PORT_IN_USE = re.compile(r"OSError: \[Errno \d+\] Address already in use \(while attempting to bind on address "
                          r"\('127\.0\.0\.1', (\d+)\)\)\Z")
@@ -1437,19 +1436,15 @@ def cursor_failure(stderr: str, started: bool, exit_code: int) -> tuple[str, str
             f"Cursor gave no result (it exited with code {exit_code})."), "Read its full output in this Run's process log.", False
 
 
-def _spoken(ev: dict) -> str:
-    """What the agent says in an assistant event. "" when it only starts a tool there."""
-    content = ev["message"].get("content") if isinstance(ev.get("message"), dict) else None
-    return "\n".join(str(x.get("text") or "") for x in content
-                     if isinstance(x, dict) and x.get("type") == "text") if isinstance(content, list) else ""
-
-
 def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
     """cursor-agent's output: its result line, read as Claude Code's is. It reports neither dollars (total_cost_usd) nor the
     model (modelUsage): the cost is unknown (None) and the model name stays empty. Its usage (camelCase) is this call's tokens.
     With no result line, why it failed is on standard error (cursor_failure): words for the record, never a stop, which
-    only the gateway decides for a program that relays (ADR-0035). One such end is no failure: CURSOR_LEFT_RUNNING."""
-    out, usage, said = parse_claude_json(stdout, exit_code), {}, ""
+    only the gateway decides for a program that relays (ADR-0035)."""
+    out, usage = parse_claude_json(stdout, exit_code), {}
+    if out.session_total_usd is None:
+        why, fix, own = cursor_failure(stderr, bool(out.session_id), exit_code)
+        out = dataclasses.replace(out, output=why, fix=fix, own_cause=own)
     for line in filelock.json_lines(stdout):
         try:
             ev = json.loads(line)
@@ -1457,14 +1452,6 @@ def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome
             continue
         if isinstance(ev, dict) and ev.get("type") == "result" and isinstance(ev.get("usage"), dict):
             usage = ev["usage"]
-        elif isinstance(ev, dict) and ev.get("type") == "assistant":
-            said = _spoken(ev) or said
-    if out.session_total_usd is None:
-        if filelock.json_lines(stderr.strip())[-1].startswith(CURSOR_LEFT_RUNNING):
-            out = dataclasses.replace(out, ok=True, output=said)
-        else:
-            why, fix, own = cursor_failure(stderr, bool(out.session_id), exit_code)
-            out = dataclasses.replace(out, output=why, fix=fix, own_cause=own)
     found = (("input", usage.get("inputTokens")), ("cache_read", usage.get("cacheReadTokens")),
              ("cache_write", usage.get("cacheWriteTokens")), ("output", usage.get("outputTokens")))
     tokens = {key: int(n) for key, n in found if isinstance(n, (int, float)) and not isinstance(n, bool)}
@@ -1601,7 +1588,7 @@ def cursor_argv(resume_session: str | None = None) -> list[str]:
     launcher.verify_plugin_copies()
     return [str(launcher.program_file("cursor")), "-p", "--output-format", "stream-json", "-m", CURSOR_MODEL,
             "--max-turns", str(CURSOR_MAX_TURNS), "--permission-mode", "bypassPermissions", "--sandbox", "disabled",
-            "--no-memory", "--no-auto-update", "--disable-web-search",
+            "--no-memory", "--no-auto-update", "--disable-web-search", "--no-wait-for-background",
             *(("-r", launcher.checked_session_id(resume_session)) if resume_session else ())]
 
 
