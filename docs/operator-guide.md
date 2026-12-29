@@ -462,7 +462,8 @@ More: `sia status <Order or Run>` tells about one, `sia status --all` about ever
 - `(3 of 4)` says that there are more than fit. A part that has nothing is left out, and one that SIA cannot read says so.
 - An Order that failed waits for you until you approve it again, hold it, drop it or close its issue. Approved again, it gets a
   new Run, and that begins with the change of the one that failed and with what Review said of it last. When Review had not
-  judged the change yet, the new Run begins from nothing.
+  judged the change yet, the new Run begins from nothing. It does so too when another change to SIA's own part came in while that
+  one was made, as it could take that out again.
 - It does not ask GitHub. Of the issues there it knows those that failed. One without a yes for another reason is not in it, while one
   of the local queue is. A failed one that you close on GitHub goes when SIA looks there again.
 

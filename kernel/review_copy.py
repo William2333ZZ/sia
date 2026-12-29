@@ -103,8 +103,10 @@ MAX_LAST_CHANGE = 5_000_000  # bytes
 def last_try(k, a: dict) -> None:
     """Before the first call of a Run on an Order that failed before: put what the failed one made, and what Review said of it
     last, into LAST_TRY. a["last_try"] has the stations told so (workflow_host.orchestrator_input).
-    Only of a Run that Review judged: what any other left can be half a change. A Run that was sent back with its own change
-    (merge_note) is further than that. Without all this a Run starts from nothing, so no fault here ends it."""
+    Only of a Run that Review judged: what any other left can be half a change. Not of one that another version overtook
+    (`first_base`): its change was brought onto that version and can take out what came with it, and the check before the swap looks
+    only at what came in while a Run worked (version_flow), so nobody would ask the new one. A Run that was sent back with its own
+    change (merge_note) is further than that. Without all this a Run starts from nothing, so no fault here ends it."""
     order, into = _order(a), Path(a["workspace"]) / LAST_TRY
     if not order or a.get("phase", "work") != "work" or a.get("history") or a.get("merge_note"):
         return
@@ -115,6 +117,8 @@ def last_try(k, a: dict) -> None:
                     if _order(x) == order and (runs.is_succeeded(x) or runs.is_failed(x) and _verdicts(x))), None)
         if old is None or runs.is_succeeded(old):  # done since then, and opened once more
             return
+        if "first_base" in old:
+            raise ValueError(f"another version came in while {old['id']} worked, and its change can take out what that brought")
         into.mkdir()
         copy = build_review_copy(k, {**old, "phase": "work"}, in_place=False)
         try:

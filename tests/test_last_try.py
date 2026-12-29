@@ -139,6 +139,16 @@ class LastTry(unittest.TestCase):
         a = self.begins()
         self.assertEqual((self.left(a), a.get("last_try"), self.events), ([], None, []))
 
+    def test_a_change_that_another_version_overtook_is_left_out(self):
+        """It was brought onto that version, so it can take out what came with it. The new Run begins after that, and the check before the
+        swap asks a Run only about what came in while it worked."""
+        self.run_of(3, self.new_order, first_base=4)
+        a = self.begins()
+        self.assertEqual((self.left(a), a.get("last_try")), ([], None))
+        (kind, _, fields), = self.events
+        self.assertEqual(kind, "last_try_left_out")
+        self.assertIn("another version came in while a-0003 worked", fields["reason"])
+
     def test_a_run_of_a_project_leaves_out_what_its_change_leaves_out(self):
         def change(impl: Path) -> None:
             (impl / ".gitignore").write_text("*.log\n")

@@ -860,4 +860,9 @@ An agent wrote the change, so the Kernel reads it as it does for Review (`build_
 out of this.
 It is a help and no condition. When the failed Run's folders are gone, or its change has more than 5 MB, the new Run begins from nothing,
 and the event `last_try_left_out` says why. Review judges the whole change anew, so nothing passes more easily.
+A change to SIA's own part is not handed on either when another version came in while it was made. It was brought onto that version, so it
+can take out what came with it. The Kernel asks a Run about that before the swap, and looks only at what came in while it worked. The new
+Run begins after all of it, so nobody would ask, and what the first Run was refused for would go in. At first such changes were handed on.
+No comparison of the files tells the harmful ones afterwards. That takes what the Run had made before the other version came, and the Kernel
+deletes this when it refuses the Run.
 Enforced by `review_copy.last_try`, `tests/test_last_try.py` and `tests/test_orchestration.py` (`ReturnForFixes`).
