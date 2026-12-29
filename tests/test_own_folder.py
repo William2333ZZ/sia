@@ -1649,6 +1649,27 @@ class Saved(Case):
             self.assertIn("SIA took back what had come by then", own_folder.command(self.k, "bring", "front", False, ())[1])
         self.assertEqual((self.on_the_disk(work), self.left(work)), (before, []))
 
+    def test_a_name_that_changes_only_in_its_capitals_or_accents(self):
+        """On a disk of a Mac the new name is there already: it is the old file."""
+        texts = {"button.txt": "one\n", "Docs/a.md": "mine\n", "Notes.txt": "hello\n", "caf\u00e9.txt": "mine\n"}
+        comes = {"Button.txt": "one\n", "docs/a.md": "mine\n", "NOTES.txt": "SIA\n", "cafe\u0301.txt": "SIA\n"}
+        work, before = self.half("false", {**dict.fromkeys(texts), **comes}, texts, saves=False)
+        self.assertIn("SIA took back what had come by then", self.bring(expect=1))
+        self.assertEqual((self.on_the_disk(work), self.left(work)), (before, []))
+        git(work, "config", "filter.net.smudge", "cat")
+        self.put(work, {"Notes.txt": "typed\n"})
+        self.assertIn("SIA's work touches Notes.txt, and what you changed there is in no commit yet", self.bring(expect=1))
+        self.put(work, {"Notes.txt": "hello\n"})
+        probe = Path(tempfile.mkdtemp(dir=self.home.path))
+        (probe / "a").touch()
+        if not (probe / "A").exists():  # as most disks of a Linux: there it is another file
+            self.put(work, {"Button.txt": "typed\n"})
+            self.assertIn("Button.txt of yours is in no commit", self.bring(expect=1))
+            (work / "Button.txt").unlink()
+        self.assertEqual(self.bring(), f"#1 is in {work} now.")
+        there = {x: was[0].decode() for x, was in self.on_the_disk(work).items()}
+        self.assertEqual(({x: there.get(x) for x in comes}, len(there)), (comes, len(before)))
+
     @unittest.skipIf(os.geteuid() == 0, "root may read and write everything")
     def test_where_it_cannot_be_taken_back_that_is_said_until_it_can(self):
         """What can be put right is, all the same: also the file that git had taken away."""
@@ -1791,7 +1812,8 @@ class Saved(Case):
 
     def test_wherever_it_is_ended_the_next_one_leaves_all_of_it_or_nothing(self):
         """Before each change on the disk that SIA itself makes, also in the next one."""
-        work, _ = self.half("cat", {"app.txt": B, "a/new.txt": "SIA\n", "away.txt": None, "empty.txt": "SIA\n"}, {"away.txt": "mine\n", "empty.txt": ""})
+        work, _ = self.half("cat", {"app.txt": B, "a/new.txt": "SIA\n", "away.txt": None, "empty.txt": "SIA\n", "button.txt": None, "Button.txt": "mine\n"},
+                            {"away.txt": "mine\n", "empty.txt": "", "button.txt": "mine\n"})
         comes, copy = self.at(self.copy), self.home.path / "one of them"
         git(work, "fetch", "-q", str(self.copy), "main")
         for how in ("cat", "false"):  # git brings all of it, and it breaks off
@@ -1810,7 +1832,7 @@ class Saved(Case):
                 ended += second.now
                 there = {x: y[0] for x, y in self.on_the_disk(copy).items()}
                 if self.at(copy, "HEAD") == comes:
-                    self.assertEqual((there["app.txt"], "away.txt" in there), (B.encode(), False), (how, n))
+                    self.assertEqual((there["app.txt"], "away.txt" in there, there.get("Button.txt")), (B.encode(), False, b"mine\n"), (how, n))
                 else:
                     self.assertEqual(there, texts, (how, n))
                 self.assertEqual((self.left(copy), (copy / ".git/sia-coming").exists()), ([], False), (how, n))

@@ -748,6 +748,11 @@ def _into(folder: Path, entries: dict[bytes, bytes | None], index: str = "") -> 
                stdin=b"".join(b"%s\t%s\0" % (x or b"0 " + b"0" * 40, path) for path, x in entries.items()))
 
 
+def _one_file(a: bytes | Path, b: bytes | Path) -> bool:
+    """Whether the same file is at both paths."""
+    return os.path.lexists(a) and os.path.lexists(b) and os.path.samestat(os.lstat(a), os.lstat(b))
+
+
 def forward(folder: Path, commit: str) -> None:
     """A person's folder goes forward to this commit, which has all that the folder has. Their own git does it (_their_git), as a filter makes
     files there. What is in no commit stays as it is, also what they only staged or what git ignores, and a file that they took away
@@ -763,12 +768,15 @@ def forward(folder: Path, commit: str) -> None:
         index = str(Path(tmp) / "index")
         _into(folder, comes, index)
         already = comes.keys() - set(run("ls-files", "-m", "-z", index=index).split(b"\0"))  # as they are to come
+    # A disk of a Mac finds a file under its name in other capitals too. So where only these change, the old file stands at the path that comes
+    goes = {_normal(os.fsdecode(x)): at(x) for x in was.keys() - comes.keys()}
+    renamed = {x for x in comes.keys() - was.keys() if (old := goes.get(_normal(os.fsdecode(x)))) and _one_file(at(x), old)}
     changed = set(run("diff", "--name-only", "--no-renames", "-z", "HEAD").split(b"\0"))
     # A file can take the place of a whole folder. Then what is in that folder and in no commit is theirs, and not the folder
     folders = {x for x in comes.keys() - was.keys() if os.path.isdir(at(x)) and not os.path.islink(at(x))}
     new = {x for x in run("--literal-pathspecs", "ls-files", "-o", "-z", "--", *folders).split(b"\0") if x} if folders else set()
     own = {x for x in {*was, *comes} - folders if staged.get(x) not in (was.get(x), comes.get(x)) or
-           x not in already and (x not in was or x in changed) and os.path.lexists(at(x))}
+           x not in already | renamed and (x not in was or x in changed) and os.path.lexists(at(x))}
     new, edited, why = new | (own - was.keys()), own & was.keys(), []
     if new:
         why.append(f"{listed(map(os.fsdecode, sorted(new)))} of yours {'is' if len(new) == 1 else 'are'} in no commit, and SIA's work puts "
@@ -780,14 +788,15 @@ def forward(folder: Path, commit: str) -> None:
     if os.path.lexists(lock := f"{_in_their_git(folder, 'index')}.lock"):  # their index follows at the end only, and then it would be late to hear of it
         raise ConfigError(f"Another program works with git in {folder} now, or was ended while it did. Once none does any more, delete {lock} if it is still "
                           "there, and do this again")
-    paths = [x for x in {*was, *comes} - already if x not in was or os.path.lexists(at(x))]
+    paths = [x for x in {*was, *comes} - (already - renamed) if x not in was or os.path.lexists(at(x))]
     _bring(folder, {"from": head, "to": commit, "files": [*map(os.fsdecode, paths)]}, {n: at(x) for n, x in enumerate(paths) if x in was},
-           {x: comes[x] for x in already})
+           {x: comes[x] for x in already | renamed})
 
 
 def _bring(folder: Path, what: dict, old: dict[int, bytes], marked: dict[bytes, bytes]) -> None:
-    """git brings that in (COMING). old: the files that stand at these paths, by the number of each. marked: what is there already as it comes: git
-    would take it for a change of the person, which is in its way. ConfigError as from forward."""
+    """git brings that in (COMING). old: the files that stand at these paths, by the number of each. marked: where git finds something at a path that
+    comes, and would take it for a change of the person, which is in its way. It is there as it comes, or it is the old file of a name that only gets
+    other capitals: git takes that one away, and the new one is written after it (_follow). ConfigError as from forward."""
     coming, cannot = _in_their_git(folder, COMING), f"SIA cannot bring anything into {folder}"
     index = str(coming / "index")  # one of its own: git locks the index that it works on, and that lock stays when git is ended
     try:
@@ -908,20 +917,21 @@ def _written(folder: Path, path: str, entry: bytes) -> bool | None:
     return True if there == whole else False if whole.startswith(there) and len(there) % 4096 == 0 else None
 
 
-def _lacks_end(folder: Path, path: str, entry: bytes) -> bool:
-    """Whether this file is missing or was cut off (_written)."""
+def _lacks_end(folder: Path, path: str, entry: bytes, ended: bool) -> bool:
+    """Whether this file is missing, or, ended, was cut off (_written)."""
     try:
         size = os.lstat(folder / path).st_size
     except FileNotFoundError:
         return True
     except NotADirectoryError:  # the person has a file now where its folder was
         return False
-    return size % 4096 == 0 and _written(folder, path, entry) is False
+    return ended and size % 4096 == 0 and _written(folder, path, entry) is False
 
 
 def _follow(folder: Path, coming: Path, what: dict, was: dict[bytes, bytes], comes: dict[bytes, bytes], ended: bool) -> int:
-    """The person's own index has what git brought in, but where they staged something meanwhile. ended: and what the disk did not have yet when the
-    computer went off is written again. How many files that were."""
+    """The person's own index has what git brought in, but where they staged something meanwhile. And each file that is missing is written, as git
+    leaves out a new name that differs only in its capitals. ended: also one that was cut off, as the disk did not have all of it when the computer went
+    off. How many files that were."""
     run, now, away, done = functools.partial(_their_git, folder), _index(folder), set(), 0
     _into(folder, {x: comes.get(x) for x in {*was, *comes} if now.get(x) == was.get(x)})
     # What git leaves out of the folder, as after `git sparse-checkout`. Without that mark it would read as deleted
@@ -929,9 +939,9 @@ def _follow(folder: Path, coming: Path, what: dict, was: dict[bytes, bytes], com
         away = {x[2:] for x in run("ls-files", "-t", "-z", index=str(coming / "index")).split(b"\0") if x.startswith(b"S ") and x[2:] in comes}
     if away:
         run("update-index", "-z", "--skip-worktree", "--stdin", stdin=b"\0".join(away))
-    for path in sorted(what["files"] if ended else (), key=lambda path: not path.endswith(".gitattributes")):  # they say how git writes the others
+    for path in sorted(what["files"], key=lambda path: not path.endswith(".gitattributes")):  # these first: they say how git writes the others
         x = os.fsencode(path)
-        if x in comes and x not in away and now.get(x) in (was.get(x), comes[x]) and _lacks_end(folder, path, comes[x]):
+        if x in comes and x not in away and now.get(x) in (was.get(x), comes[x]) and _lacks_end(folder, path, comes[x], ended):
             (folder / path).unlink(missing_ok=True)
             run("checkout-index", "-z", "--stdin", stdin=x)
             done += 1
@@ -947,9 +957,8 @@ def _take_back(folder: Path, coming: Path, what: dict, comes: dict[bytes, bytes]
     def came(here: Path) -> bool:
         """Whether git put there what is there."""
         path, before = paths[here]
-        if os.path.lexists(here) and os.path.lexists(before) and os.path.samestat(os.lstat(here), os.lstat(before)):
-            return False
-        return (entry := comes.get(os.fsencode(path))) is not None and _written(folder, path, entry) is not None
+        entry = comes.get(os.fsencode(path))
+        return entry is not None and not _one_file(here, before) and _written(folder, path, entry) is not None
 
     def take_away(here: Path) -> bool:
         here.unlink()
