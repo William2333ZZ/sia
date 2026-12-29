@@ -244,8 +244,8 @@ def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
     except zone_copy.CopyFailed as e:
         shutil.rmtree(tmp, ignore_errors=True)
         raise workflow_host.OpError(f"The Kernel cannot take in the work copy: {e}") from None
-    # A project Run does not add -f: files in the work copy that .gitignore matches and the baseline lacks (__pycache__
-    # and the like) stay out of the candidate commit (the same as the tree project_tree.stage pushes). Paths the
+    # A project Run does not add -f: files in the work copy that .gitignore matches or a tool makes, and the baseline lacks,
+    # stay out of the candidate commit (the same as the tree project_tree.stage pushes). Paths the
     # baseline tracks stay tracked (ignored or not).
     # The index is stored again from empty: after a rename that changes only case, the old name is "still there" on
     # disk, and without clearing it nobody sees it is gone.
@@ -262,7 +262,7 @@ def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
                  input_=b"\0".join(kept) + b"\0")
     # A SIA Run: the version swapped in is copied whole, ignoring .gitignore (versions.stage), so the review copy
     # takes everything too (-f), and the reviewer sees every file to be installed.
-    _git(tmp, "add", "-A") if is_project else _git(tmp, "add", "-A", "-f")
+    _git(tmp, *project_tree.leaves_out(tmp / ".git" / "info" / "exclude"), "add", "-A") if is_project else _git(tmp, "add", "-A", "-f")
     _git(tmp, "commit", "-q", "--allow-empty", "-m", f"Order #{item['number']}" if item else "Order")
     return _place_review_copy(k, a) if in_place else tmp
 

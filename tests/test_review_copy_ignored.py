@@ -104,9 +104,9 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
         for name, data in {"tools/a.py": "x = 1\n", "kept.log": "t\n", "README.md": "hi\n", "d/one.txt": "1\n",
                            **(base or {})}.items():
             _write(impl / name, data)
-        base_tree = project_tree.stage(mirror, impl)  # stored once without .gitignore first: kept.log is tracked in the baseline
         _write(impl / ".gitignore", "__pycache__/\n*.log\nbuild/\n")
-        base_tree = project_tree.stage(mirror, impl, base_tree)
+        # The project has all of these, kept.log too, which its .gitignore names.
+        base_tree = project_tree.put(mirror, impl, [str(x.relative_to(impl)) for x in impl.rglob("*") if x.is_file()])
         k = types.SimpleNamespace(kernel_dir=root / "kernel")
         a = {"id": "a-0001", "workspace": str(root / "ws"), "item": {"number": 590}, "kind": projects.KIND}
         review_copy.ensure_workspace(k, a)
@@ -114,6 +114,7 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
         copy = review_copy.build_review_copy(k, a)
         self.assertEqual(_tree(copy / ".git", "HEAD~1"), _tree(mirror, base_tree))
         self.assertEqual(_tree(copy / ".git", "HEAD"), _tree(mirror, project_tree.stage(mirror, impl, base_tree)))
+        return copy
 
     def test_parent_directory_replaced_by_symlink(self):
         def mutate(impl):
@@ -145,6 +146,20 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
             _write(impl / ".config/git/attributes", _ATTRIBUTES)
             _plant_payloads(impl)
         self.check(mutate)
+
+    def test_what_a_tool_makes(self):
+        def mutate(impl):
+            _write(impl / "node_modules/dep/index.js", "new, and named nowhere\n")
+            _write(impl / "app/.venv/pyvenv.cfg", "new, and named nowhere\n")
+            _write(impl / "web/node_modules/own.js", "the project takes this one back\n")
+            _write(impl / "web/.gitignore", "!node_modules/\n")
+            _write(impl / ".next/kept.js", "changed\n")
+            _write(impl / ".next/new.js", "new, beside one that the project has\n")
+        copy = self.check(mutate, {".next/kept.js": "in the baseline\n"})
+        there = _files(copy)
+        self.assertEqual({x for x in there if "node_modules" in x or ".venv" in x or ".next" in x}, {"web/node_modules/own.js", ".next/kept.js"})
+        self.assertEqual(subprocess.run(["git", "-C", str(copy), "status", "--porcelain"], check=True, capture_output=True, text=True).stdout, "",
+                         "the reviewer's git status says the same")
 
     def test_tracked_file_replaced_by_directory(self):
         def mutate(impl):

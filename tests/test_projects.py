@@ -292,6 +292,14 @@ class Delivered(Case):
         self.serve()
         self.assertEqual(sorted(self.files_on_main()), [".gitignore", "app.txt"])
 
+    def test_what_the_check_installs_is_not_delivered_when_no_gitignore_names_it(self):
+        self.home.setup({1: impl_writes({"app.txt": "x\n", "node_modules/dep/index.js": "x\n", "web/.venv/pyvenv.cfg": "x\n"})}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        self.register()
+        self.file_for()
+        self.serve()
+        self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt"])
+
     def test_a_failing_check_delivers_nothing(self):
         self.home.setup({1: impl_writes({"other.txt": "x\n"})}, parallel=2)
         self.seed({"README.md": "front end\n"})
@@ -434,7 +442,7 @@ class GitLayer(unittest.TestCase):
         tree = self.tree({".gitattributes": "* filter=lfs\n", "a": "a\n", ".DS_Store": "x", "m.pyc": "x",
                           "x.keep": "k\n", ".sia/notes": "n", ".git/config": "c"})
         names = set(self.ls(tree))
-        self.assertTrue({".DS_Store", "m.pyc", "x.keep", "a"} <= names, names)
+        self.assertTrue({"m.pyc", "x.keep", "a"} <= names, names)
         self.assertFalse(any(n.startswith((".sia/", ".git/")) for n in names))
         self.assertFalse(marker.exists(), "filters from the global config must not run on instance content")
 
@@ -573,7 +581,7 @@ class GitLayer(unittest.TestCase):
                 before = after
         copy = review_copy.build_review_copy(k, a)
         pushed = set(self.ls(project_tree.stage(self.repo, impl)))
-        self.assertEqual(pushed, {"a.txt", "__pycache__/m.pyc", "x.pyc", "d/.DS_Store", "fake-calls.jsonl"})
+        self.assertEqual(pushed, {"a.txt", "x.pyc", "fake-calls.jsonl"})
         self.assertEqual({p for p in pushed if not (copy / p).is_file()}, set())
 
     # ==== third review round (probes review-projects3/p2.py, p3.py)

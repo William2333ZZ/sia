@@ -206,6 +206,8 @@ What SIA writes shows the owner's reasons and the text of Orders, so to publish 
 One Run loop should deliver to any repository, not only to SIA.
 The check command comes from the Kernel config, never from the repository; changes to `.github/`, links that
 leave the tree and submodules are refused.
+New files that `.gitignore` names are no part of a change. Nor is what a tool makes anew (`project_tree.MADE`), as the check command
+leaves thousands of such files, and not every project names them.
 Enforced by `desks.may_write`, `config.Config.still`, `kernel/projects.py`, `kernel/project_tree.py`,
 `kernel/project_flow.py` and `tests/test_projects.py`.
 
