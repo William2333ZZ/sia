@@ -150,7 +150,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   why. When the computer went off meanwhile, SIA does so before it next starts work on the project or brings something in, or
   finishes it when all of it had come. What you changed since then stays as you have it.
 - When a file of yours that is in no commit is where finished work has one too, nothing comes, and SIA says what to
-  commit or move. It also names the Orders that put something there: without them the others can come in.
+  commit or move. Nor does it when finished work changes what you locked in the Finder, and SIA says what to unlock. It also
+  names the Orders that put something there: without them the others can come in.
 - After `sia project leave-out my-app 12` SIA offers this Order no more. Nothing changes in your folder, and what else
   is finished still waits. Nor does SIA offer what you changed or took out of your folder after it was there. `sia
   project offer my-app 12` has it offer that one again, also when a commit of yours took it out.

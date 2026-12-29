@@ -20,8 +20,10 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
+import time
 import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -626,7 +628,7 @@ def is_lost(folder: Folder, path: Path) -> bool:
 
 
 class InTheWay(ConfigError):
-    """What the person has at these paths is in no commit, and what is to come would take its place."""
+    """What the person has at these paths is in no commit, or is locked, and what is to come would take its place."""
     def __init__(self, why: str, paths: Iterable[bytes]) -> None:
         super().__init__(why)
         self.paths = tuple(map(os.fsdecode, paths))
@@ -753,6 +755,11 @@ def _one_file(a: bytes | Path, b: bytes | Path) -> bool:
     return os.path.lexists(a) and os.path.lexists(b) and os.path.samestat(os.lstat(a), os.lstat(b))
 
 
+def _is_locked(path: bytes) -> bool:
+    """Whether the person locked this in the Finder. git can neither replace such a file nor write in such a folder."""
+    return os.path.lexists(path) and bool(getattr(os.lstat(path), "st_flags", 0) & stat.UF_IMMUTABLE)
+
+
 def forward(folder: Path, commit: str) -> None:
     """A person's folder goes forward to this commit, which has all that the folder has. Their own git does it (_their_git), as a filter makes
     files there. What is in no commit stays as it is, also what they only staged or what git ignores, and a file that they took away
@@ -789,6 +796,11 @@ def forward(folder: Path, commit: str) -> None:
         raise ConfigError(f"Another program works with git in {folder} now, or was ended while it did. Once none does any more, delete {lock} if it is still "
                           "there, and do this again")
     paths = [x for x in {*was, *comes} - (already - renamed) if x not in was or os.path.lexists(at(x))]
+    if locked := {x: it for x in paths for it in (at(x), os.path.dirname(at(x))) if _is_locked(it)}:
+        names = sorted({os.fsdecode(it).removeprefix(f"{folder}/") for it in locked.values()})
+        are, its = ("is", "it") if len(names) == 1 else ("are", "them")
+        raise InTheWay(f"{listed(names)} {are} locked, and SIA's work changes {its}. In the Finder, choose Get Info for {its}, take away the tick at Locked, "
+                       "and do this again", locked)
     _bring(folder, {"from": head, "to": commit, "files": [*map(os.fsdecode, paths)]}, {n: at(x) for n, x in enumerate(paths) if x in was},
            {x: comes[x] for x in already | renamed})
 
@@ -876,8 +888,11 @@ def _settle(folder: Path, coming: Path, ended: bool = False) -> int:
             else:
                 done = _take_back(folder, coming, what, comes)
             _on_the_disk(folder, what["files"])
-            said.unlink()  # before the files beside it: without one of them it would say that nothing stood there
-        shutil.rmtree(coming)
+        # In one step: with only some of its files it would say that nothing stood at the paths of the others. From here on it is rubbish, also what SIA
+        # may not delete, as where a file came with a rule of the person against that
+        coming.rename(coming.with_name(f"{COMING}-{time.time_ns()}"))
+        for rubbish in coming.parent.glob(f"{COMING}-*"):
+            shutil.rmtree(rubbish, ignore_errors=True)
     except ValueError:
         raise Halfway(f"SIA was cut off while it brought work into {folder}, and its note of what that was is damaged, so it cannot put that right by itself. "
                       f"Look whether your files are as you want them. The old ones are in {coming}, under numbers. Then move that folder to another place, "

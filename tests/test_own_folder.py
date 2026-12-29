@@ -14,6 +14,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1669,6 +1670,38 @@ class Saved(Case):
         self.assertEqual(self.bring(), f"#1 is in {work} now.")
         there = {x: was[0].decode() for x, was in self.on_the_disk(work).items()}
         self.assertEqual(({x: there.get(x) for x in comes}, len(there)), (comes, len(before)))
+
+    @unittest.skipUnless(hasattr(os, "chflags"), "only a Mac locks a file")
+    def test_what_is_locked_in_the_finder_is_named_and_the_work_comes_once_it_is_unlocked(self):
+        work = self.connected(files={"brief.txt": "mine\n", "docs/a.txt": "mine\n"})
+        self.finished({"brief.txt": "SIA\n", "docs/new.txt": "SIA\n"})
+        self.finished({"other.txt": "SIA\n"})
+        before = self.on_the_disk(work)
+        for x in ("brief.txt", "docs"):
+            with self.subTest(x):
+                os.chflags(work / x, stat.UF_IMMUTABLE)
+                self.addCleanup(lambda x=x: (work / x).exists() and os.chflags(work / x, 0))
+                said, now = self.bring(expect=1), (self.starts(), self.on_the_disk(work), self.left(work))
+                os.chflags(work / x, 0)
+                self.assertEqual(said, f"Nothing changed in your folder. {x} is locked, and SIA's work changes it. In the Finder, choose Get Info for it, take "
+                                       "away the tick at Locked, and do this again. Without #1 the others can come in. To leave it out:\n"
+                                       "    sia project leave-out front 1")
+                self.assertEqual(now, ("", before, []))
+        self.assertEqual((self.bring(), self.left(work)), (f"#1 and #2 are in {work} now.", []))
+
+    @unittest.skipUnless(sys.platform == "darwin", "only a Mac has such a rule for one file")
+    def test_what_sia_may_not_delete_holds_up_nothing(self):
+        work = self.connected(files={"brief.txt": "mine\n"})
+        self.finished({"brief.txt": "SIA\n", "app.txt": B})
+        before = self.on_the_disk(work)
+        subprocess.run(["chmod", "+a", "everyone deny delete", str(work / "brief.txt")], check=True)
+        self.addCleanup(subprocess.run, ["chmod", "-R", "-N", str(self.home.path)])
+        for _ in range(2):
+            self.assertRegex(self.bring(expect=1), r"^Nothing changed in your folder\. git says: .*brief\.txt.*\. SIA took back what had come by then\.")
+            self.assertEqual((self.starts(), self.on_the_disk(work), self.left(work)), ("", before, []))
+        subprocess.run(["chmod", "-N", str(work / "brief.txt")], check=True)
+        self.assertEqual((self.bring(), self.left(work)), (f"#1 is in {work} now.", []))
+        self.assertEqual([x.name for x in (work / ".git").glob("sia-*")], [], "it goes once SIA may delete it")
 
     @unittest.skipIf(os.geteuid() == 0, "root may read and write everything")
     def test_where_it_cannot_be_taken_back_that_is_said_until_it_can(self):
