@@ -11,7 +11,7 @@ from pathlib import Path
 from sia import definition, linepackage, orchestrate, workflow
 from sia.han import CJK
 
-PROJECT = {"name": "demo", "repo": "o/demo", "branch": "main", "check": ["true"], "check_text": "true", "empty": False}
+PROJECT = {"name": "demo", "repo": "o/demo", "branch": "main", "check": ["make"], "check_text": "make", "empty": False}
 ITEM = {"number": 7, "title": "做点事", "body": "验收：能转译。"}
 CR = "/mattpocock-skills:code-review"
 # #897: what SIA says before the Line's role prompt, written out in full so a changed word fails.
@@ -19,7 +19,7 @@ BUILDER_PREAMBLE = (
     'You are working on project "demo" (o/demo, branch main). '
     'The repo in your current folder is a copy of it (git; the start commit is "start").\n'
     "Read ../goal.md first if it exists: the owner's goal. The Order decides; the goal settles what the Order leaves open.\n"
-    "Check command: true\n"
+    "Check command: make\n"
     "The change must pass it. Do not weaken the scripts or settings it runs to get a pass.\n"
     "Do not change files under .github/; such a change is handed back.\n"
     "This Line's scripts, from your current folder: ../line/tools/a.sh, ../line/tools/sub/b.sh.\n"
@@ -27,7 +27,7 @@ BUILDER_PREAMBLE = (
 REVIEWER_PREAMBLE = (
     'You are reviewing a change to project "demo" (o/demo, branch main).\n'
     "Read ../goal.md first if it exists: the owner's goal. The Order decides; the goal settles what the Order leaves open.\n"
-    "Check command: true\n"
+    "Check command: make\n"
     "A change to the scripts or settings it runs, or to .github/, is a change to the check: "
     "review it as one and name it in the report.\n"
     "This Line's scripts, from your current folder: ../line/tools/a.sh, ../line/tools/sub/b.sh.\n"
