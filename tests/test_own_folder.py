@@ -1311,6 +1311,9 @@ class Ended:
     CHANGES = ("os.link", "os.mkdir", "os.remove", "os.rename", "os.rmdir", "shutil.copyfile", "shutil.rmtree")
     here: Ended | None = None
 
+    class Now(BaseException):
+        """Nothing in SIA gets hold of it."""
+
     def __init__(self, folder: Path, n: int) -> None:
         self.folder, self.n, self.now = str(folder), n, False
         if not hasattr(Ended, "hook"):  # nobody can take one back
@@ -1323,7 +1326,7 @@ class Ended:
             self.n -= 1
             if not self.n:
                 self.now = True
-                raise KeyboardInterrupt
+                raise Ended.Now
 
     def __enter__(self) -> Ended:
         Ended.here = self
@@ -1331,7 +1334,7 @@ class Ended:
 
     def __exit__(self, kind, *_) -> bool:
         Ended.here = None
-        return kind is KeyboardInterrupt
+        return kind is Ended.Now
 
 
 class Saved(Case):
@@ -1715,6 +1718,26 @@ class Saved(Case):
                 while "still coming in" in self.starts():
                     time.sleep(0.05)
                 self.assertEqual((self.left(work), git(work, "show", ":app.txt")), (["M  app.txt"], "staged\n"))
+
+    def came(self, comes: dict, files: dict | None = None, **how) -> Path:
+        """A folder into which this came, and SIA was ended before it did anything more."""
+        work, _ = self.half("cat", comes, files, **how)
+        with mock.patch.object(project_tree, "_settle", side_effect=Ended.Now), contextlib.suppress(Ended.Now):
+            own_folder.command(self.k, "bring", "front", False, ())
+        self.assertEqual(self.history(work)[0], "SIA Kernel: SIA: Order 1 (a-0001)")
+        return work
+
+    def test_a_commit_that_you_make_after_all_of_it_had_come_does_not_take_it_out(self):
+        for how, staged in ((("--", "own.txt"), []), (("-a",), ["A  a/new.txt"])):
+            with self.subTest(how):
+                self.setUp()
+                work = self.came({"app.txt": B, "a/new.txt": "SIA\n", "away.txt": None}, {"away.txt": "mine\n", "own.txt": "mine\n"}, saves=False)
+                there = self.on_the_disk(work)
+                self.put(work, {"own.txt": "typed\n"})
+                git(work, "commit", "-q", "-m", "by hand", *how)
+                self.assertEqual((self.starts(), self.left(work), self.history(work)[0]), ("", staged, "t: by hand"))
+                now = self.on_the_disk(work)
+                self.assertEqual({**now, "own.txt": 0}, {**there, "own.txt": 0})
 
     def test_wherever_it_is_ended_the_next_one_leaves_all_of_it_or_nothing(self):
         """Before each change on the disk that SIA itself makes, also in the next one."""

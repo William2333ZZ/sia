@@ -862,7 +862,7 @@ def _settle(folder: Path, coming: Path) -> int:
         if said.is_file():  # else git had not begun
             what = json.loads(said.read_text())
             was, comes = _between(folder, what["from"], what["to"])
-            if _their_git(folder, "rev-parse", "HEAD").decode().strip() == what["to"]:
+            if is_before(git_dir(folder), what["to"], "HEAD"):  # the person can have made a commit on top of it since
                 _follow(folder, was, comes, str(coming / "index"))
             else:
                 done = _take_back(folder, coming, what, comes)
