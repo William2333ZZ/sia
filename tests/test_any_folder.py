@@ -1,5 +1,4 @@
-"""A project that is a folder on this computer, in a home whose Orders are on GitHub: it goes the same way as in a home without GitHub, and
-nothing of it goes there.
+"""A person's folder as it is: a project also where SIA's own Orders are on GitHub, and nothing of it goes there; and one without tests.
 
 Fake agents in throwaway homes, real git, a fake GitHub. One command reruns it: python3 -m unittest tests.test_any_folder -v
 """
@@ -11,14 +10,14 @@ import unittest
 from pathlib import Path
 
 from tests.test_onboard import Case
-from tests.test_parallel import impl_writes
+from tests.test_parallel import impl_writes, reviewer_note
 from tests.test_projects import CHECK
 
 
 class BesideGitHub(Case):
-    def folder(self, implementers=None) -> Path:
+    def folder(self, implementers=None, reviewers=None) -> Path:
         """A project's folder with one commit. The home's own Orders are on GitHub."""
-        self.home.setup(implementers or {}, parallel=1)
+        self.home.setup(implementers or {}, reviewers, parallel=1)
         return self.workdir(self.home.path / "front", {"README.md": "front end\n"})
 
     def sia(self, *args: str, expect: int = 0, **how) -> str:
@@ -37,7 +36,9 @@ class BesideGitHub(Case):
         return self.sia("order", "add", *to, "--title", "make the home page", "--body-file", str(body), expect=expect)
 
     def test_an_order_goes_from_the_folder_into_the_folder_and_github_hears_nothing(self):
-        work, before = self.folder({1: impl_writes({"app.txt": "home page\n"})}), self.on_github()
+        review = reviewer_note(1)
+        review["turns"].insert(1, {"result": {"file_issue": {"title": "the footer is missing", "body": "Acceptance: there is a footer."}}})
+        work, before = self.folder({1: impl_writes({"app.txt": "home page\n"})}, {1: review}), self.on_github()
         said = self.onboard(str(work), "--check", CHECK)
         self.assertIn("Its Orders are kept on this computer, and not on GitHub. The first one is front#1", said)
         self.assertNotIn("can be reached", said)
@@ -53,6 +54,7 @@ class BesideGitHub(Case):
         self.assertIn("app.txt", self.sia("changes", "front#1"))
         self.sia("project", "bring", "front")
         self.assertEqual((work / "app.txt").read_text(), "home page\n")
+        self.assertIn("front#2  open  the footer is missing", self.sia("order", "list"))
         self.assertEqual(self.on_github(), before)
 
     def test_its_orders_never_go_to_the_queue_on_github(self):
@@ -87,6 +89,25 @@ class BesideGitHub(Case):
         for args in (("project", "onboard", "local/front", "--check", CHECK), ("project", "add", "front", "local/front", "--check", CHECK)):
             self.sia(*args, expect=2)
         self.assertEqual(self.raw().get("projects", {}), {})
+
+    def test_without_tests_sia_never_says_that_they_pass(self):
+        work = self.folder({1: impl_writes({"app.txt": "home page\n"})})
+        said = self.onboard(str(work), "--check", "true")
+        self.assertIn("takes each change that passes Review, as the project has no tests yet", said)
+        self.assertNotIn("sia project try", said)
+        self.assertIn("no tests yet", self.sia("project", "list"))
+        self.assertIn("front has no tests yet", self.sia("project", "try", "front", expect=1))
+        self.order("--project", "front")
+        self.sia("approve", "front#1")
+        self.sia("serve", "--until-idle", timeout=300)
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        (pr,) = json.loads((self.home.kernel / "state/projects/front/local-queue.json").read_text())["prs"].values()
+        self.assertIn("front has no tests yet, so nothing tested this change", pr["body"])
+        self.assertNotIn("sia project try", self.sia("status"))
+        said = json.loads(self.sia("status", "--json"))
+        self.assertEqual((said["tests_to_pass"], said["tests_passed"]), ([], []))
+        self.assertFalse(json.loads(self.sia("project", "bring", "front", "--json"))["untested"])
 
 
 if __name__ == "__main__":

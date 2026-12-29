@@ -332,7 +332,7 @@ def _lately(home: _Home) -> Iterator[Row]:
     for a in sorted(ended, key=lambda a: (home.log.ended.get(a["id"], 0.0), a["number"]), reverse=True)[:LATELY]:
         how = "done" if runs.is_succeeded(a) else "failed" if runs.is_failed(a) else "given up"
         project, at = a.get("project") or {}, home.log.ended.get(a["id"])
-        pr = "repo" in project and not project_tree.is_here(project["repo"]) and project.get("pr")
+        pr = "repo" in project and not desks.is_here(project["repo"]) and project.get("pr")
         yield Row(desks.show(a) or f"Run {a['number']}", _title(a), ", ".join(
             x for x in (how, f"PR #{pr}" if pr and runs.is_succeeded(a) else "", _ago(at) if at else "") if x))
 

@@ -44,13 +44,7 @@ def hides_a_failure(typed: str) -> str:
     return "" if found is None else "a second line" if found[0] == "\n" else found[0]
 
 
-HERE = "local/"  # how the repo of a project that is a folder on this computer begins
-
-
-def is_here(repo: str) -> bool:
-    """Whether a project with this repo is a folder on this computer. SIA keeps its own copy of it, its pull requests and, in a home whose
-    Orders are on GitHub, its Orders in the home, and nothing of it goes to GitHub."""
-    return repo.lower().startswith(HERE)
+NO_TESTS = ("true",)  # the check of a project that has no tests yet. An older SIA runs it, and it passes each time
 
 
 @dataclass(frozen=True)
@@ -71,7 +65,11 @@ class Project:
 
     @property
     def here(self) -> bool:
-        return is_here(self.repo)
+        return desks.is_here(self.repo)
+
+    @property
+    def has_tests(self) -> bool:
+        return self.check != NO_TESTS
 
     @property
     def check_text(self) -> str:
@@ -154,7 +152,7 @@ def project_dir(k, name: str) -> Path:
 
 
 def local_copy(k, name: str) -> Path:
-    """The Kernel's own repository of a project on the local queue: Orders start from it and merged results land in it."""
+    """The Kernel's own repository of a project that is a folder here: Orders start from it and merged results land in it."""
     return project_dir(k, name) / github_channel.LocalGitHub.REPO
 
 
@@ -322,7 +320,7 @@ SOURCE, BRANCH, SEEN, ASIDE, LEFT, BEFORE = "sia.source", "sia.branch", "refs/si
 
 
 def seed_branch(k, p: Project, folder: Folder, was: str = "", work: dict[str, str] | None = None, also: Iterable[str] = ()) -> None:
-    """A local queue's project whose files come from a directory on this machine: the commit there becomes p's branch in the
+    """A project whose files come from a directory on this machine: the commit there becomes p's branch in the
     Kernel's local repo, with the history that the directory has, or that commit alone when files of older ones are missing
     there. was: the commit that this branch is at; "" while it is not there. work: {commit: its ref}, what that branch has and the
     directory has not, which is put on top (put_on). also: what else changes with it, as git update-ref reads it. Anything else is a
@@ -468,7 +466,7 @@ GITHUB_URL = re.compile(r"(?:https://(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?githu
 
 def not_a_checkout(k, p: Project, named: str) -> str:
     """Why the folder a person named is not their own checkout of p, in plain words; "" when it is. On GitHub one of its remotes
-    has to be p's repo; a project on the local queue has to share commits with SIA's copy."""
+    has to be p's repo; a project that is a folder here has to share commits with SIA's copy."""
     if not named:  # as a path it would be the folder the command is typed in
         return "The folder is empty text, as a shell variable that is not set gives it"
     folder = Path(named).resolve()

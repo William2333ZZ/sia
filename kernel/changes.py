@@ -108,7 +108,7 @@ def _compared(k, a: dict) -> bytes:
             if (said := _said(repo, f"{project['head']}^", project["head"])) is not None:
                 return said
         raise _nothing(a, f"SIA's own copy of {project['name']} does not have what {run} changed any more." + (
-            "" if project_tree.is_here(project["repo"]) else f" Its pull request may still show it: {_address(project['repo'], project['pr'])}"))
+            "" if desks.is_here(project["repo"]) else f" Its pull request may still show it: {_address(project['repo'], project['pr'])}"))
     store, number = version_flow.store(k), version_flow.version_of(k, a)
     old, new = store.tree(store.meta(number)["parent"]), store.tree(number)
     if not (old.is_dir() and new.is_dir()):

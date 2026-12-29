@@ -2,6 +2,9 @@
 
 On `master` since 0.3.0:
 
+- Any folder on your computer can be a project, also when SIA's own Orders are on GitHub. Nothing about it goes to GitHub, and
+  what SIA finishes comes into that folder when you say so.
+- A project without tests can be connected with `--check true`. SIA then says that it has none yet, and not that they pass.
 - On the page a question begins with the title that its agent gave it, and nothing of it stands there twice. What SIA says beside
   a question is written for you, without the letters of its own rules.
 - A press on the page waits out a short break of GitHub, for about 20 seconds, before it says that SIA was not reached.

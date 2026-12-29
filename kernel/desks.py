@@ -85,6 +85,15 @@ def the_word(p) -> str:
     return f". If everyone may read what SIA writes there, say so with `sia project public {p.name} yes`" if p is not None else ""
 
 
+HERE = "local/"  # how the repo of a project that is a folder on this computer begins
+
+
+def is_here(repo: str) -> bool:
+    """Whether a project with this repo is a folder on this computer. Its Orders, its pull requests and SIA's copy of it are in the home, and
+    nothing about it goes to GitHub (ADR-0049)."""
+    return repo.lower().startswith(HERE)
+
+
 class Desk:
     """gh is built on first use and raises ConfigError if it cannot be built; once built, this desk always uses the same
     one. The desk builds its channel and records itself and takes none from outside: to use a repository, take its desk."""
@@ -99,8 +108,7 @@ class Desk:
     @property
     def here(self) -> bool:
         """Whether its Orders are kept on this computer, where only the person files them; else they are issues on GitHub."""
-        from kernel import project_tree
-        return (self.k.config.raw().get("github") or {}).get("kind") == "local" if self.is_sia else project_tree.is_here(self.repo)
+        return (self.k.config.raw().get("github") or {}).get("kind") == "local" if self.is_sia else is_here(self.repo)
 
     @cached_property
     def gh(self):

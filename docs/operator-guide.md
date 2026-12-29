@@ -85,9 +85,11 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   disk space, then has that program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
 - Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
   `/usr/bin/python3` that ships with macOS is too old.
-- `sia project onboard` takes your folder in a home that keeps its own Orders, as this one does. In a home whose Orders
-  are on GitHub it takes `<owner>/<repo>`, or the repository's address, and works on that repository's default branch
-  unless you give `--branch`. The folder has to be a git repository with a commit; for one without, it prints the line
+- `sia project onboard` takes your folder. Nothing about it goes to GitHub, also when SIA's own Orders are
+  [on GitHub](#orders-on-github): its Orders are kept in the home, as `my-app#1`, and what SIA finishes comes into the folder
+  with `sia project bring`. Where SIA's own Orders are on GitHub, you can connect a repository there as well. Give
+  `<owner>/<repo>` or the repository's address. SIA then works on its default branch, unless you give `--branch`, and
+  opens a pull request for each finished Order. The folder has to be a git repository with a commit; for one without, it prints the line
   that makes the first commit. The AI reads every file in that commit, so first name in a `.gitignore` what it should
   not read, such as `.env`.
 - `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy, with the
@@ -150,7 +152,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   false}`. In `stuck` is what does not fit, `{"run", "files", "builds_on", "command"}`: `builds_on` are the Runs that you
   left out and that it needs, and the command leaves it out too. `untested` is true when work came and your tests have not
   passed on the files that are there now. It exits with 0 when work came in or none was waiting, with 1 when none of it
-  could come in, and with 2 for a name it does not know, or a project on GitHub. `sia project leave-out` and `offer` print the same, and `runs` has what is left out now, or waits again.
+  could come in, and with 2 for a name it does not know, or a project that is a repository on GitHub. `sia project leave-out` and `offer` print the same, and `runs` has what is left out now, or waits again.
   leave-out exits with 1 when one of them has come into your folder before, and offer when one does not fit. `sia
   status --json` has the same for each project in `to_bring_in`: `runs` for what waits, `along` for what is there once
   that is, because one of `runs` made the same change, `left_out` for what SIA offers no more, and `branch` where the
@@ -172,6 +174,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   `node_modules`, no virtual environment, no program from your home folder. It can install what it needs first, as
   `npm ci && npm test` does. On Linux that takes one word from you: `sia project packages my-app yes`. See [Packages
   on Linux](#packages-on-linux).
+- While the project has no tests, give `--check true`. Then only Review looks at each change, and SIA says that the project
+  has no tests yet. Once it has some, connect it again with the command that runs them.
 
 ## Commands
 
@@ -185,7 +189,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `changes <Order or Run> [--json]` | [What a finished Order changed](#what-a-finished-order-changed): its files, and the lines in them |
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
-| `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The local queue |
+| `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The Orders that are kept on this computer |
 | `approve <N>... [--note "<text>"]` | Approve and lock Orders; `<project>#<N>` for a project's own queue. The note becomes part of the Order's text |
 | `order drop <N> ["<why>"]`, `order hold <N>`, `order back <N>`, `order first <N>` | [Change your mind](#change-your-mind) about one Order |
 | `serve [--until-idle]` | Work approved Orders and wait for more, until `stop`; with `--until-idle`, stop when nothing is left to do |
@@ -195,7 +199,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
 | `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder`, `remove` | Register and configure projects, or take one off again |
 | `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
-| `project bring <name> [--json]` | Bring what SIA finished into your own folder, in a home without GitHub |
+| `project bring <name> [--json]` | Bring what SIA finished into your own folder, when that is what you connected |
 | `project leave-out <name> <Order> … [--json]`, `project offer …` | Have SIA offer finished Orders no more that you do not want in your folder, or offer them again |
 | `project packages <name> yes [<host> …]`, `… no` | On Linux, let a project's tests and agents install packages, or end that |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
@@ -739,6 +743,7 @@ Create a private repository yourself, for example `gh repo create <owner>/sia-or
 and approve them by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part
 there as a pull request into a `sia-live` branch.
 
+- A project that is a folder on your computer has no part in this section: SIA writes nothing about it on GitHub.
 - Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
   every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
 - A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then

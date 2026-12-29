@@ -7,9 +7,9 @@ it changes nothing and says so. --dry-run stops after looking and says what it w
    what SIA writes there (the Kernel pushes branches and PRs, and on an own queue writes on its Orders): with --public, or as
    the answer to the one question this command asks at a terminal. The target branch is there, or the repo is empty and the
    first Order makes it.
-2. On a local queue (github.kind "local"), a directory given as the project: SIA's branch has the name of the branch that the
-   directory is on, or the one given, and starts from its commit in the Kernel's local repo for the project. Later that branch goes
-   where the directory's branch is (own_folder).
+2. A directory given as the project: SIA's branch has the name of the branch that the directory is on, or the one given, and starts
+   from its commit in the Kernel's local repo for the project. Later that branch goes where the directory's branch is (own_folder).
+   Its Orders and pull requests are kept in the home too, wherever SIA's own are (ADR-0049).
 3. A Line given as a package directory is installed (as `sia line install` does); one given by name must be installed.
 4. The registration (repo, branch, check, queue, Line, that word, the person's own folder) and the project's seats: one
    write of the Kernel config through k.config.rewrite(), refused unless the whole result still checks (registry;
@@ -208,12 +208,12 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         seed = Path(target).resolve()
         mine = start_of(k, seed)
         name = name or _name_of(k, reg, seed) or _moved(k, raw, reg, mine, same)
-        repo = f"{project_tree.HERE}{name or slug(seed.name)}"  # only a label: it follows the project's name
+        repo = f"{desks.HERE}{name or slug(seed.name)}"  # only a label: it follows the project's name
     elif not repo:
         if local:
             raise Refused(f"There is no folder {brief(target, 80)}" if target else "Name your project's folder")
         raise Refused(f"{brief(target, 80) or '(not written)'} is no repository on GitHub: write owner/repo, or its address")
-    elif (local or project_tree.is_here(repo)) and not any(p.repo.lower() == repo.lower() for p in reg.values()):
+    elif (local or desks.is_here(repo)) and not any(p.repo.lower() == repo.lower() for p in reg.values()):
         raise Refused(f"This SIA takes a project from a folder on this computer, and there is no folder {repo} here. For the "
                       f"repository {repo} on GitHub, name your own folder of it: `git clone https://github.com/{repo}.git` makes one")
     before = _registered(reg, repo, name, branch)
@@ -248,14 +248,14 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
             entry["branch"] = project_tree.default_branch(k, project_tree.Project(name, repo, "main", tuple(entry["check"])))
         except (ConfigError, OSError) as e:
             raise _unreachable(repo, e) from None
-    if project_tree.is_here(repo) and not local:
+    if desks.is_here(repo) and not local:
         if queue == "sia":
             raise Refused(projects.STAYS_HERE)
         queue = "own"
     if queue and (queue == "own" or "queue" in entry):
         entry["queue"] = queue
     if public:
-        if project_tree.is_here(repo):
+        if desks.is_here(repo):
             raise Refused(projects.NOBODY_READS)
         entry["public"] = repo
     install, entry_line = _line(k, name, line)
@@ -403,7 +403,7 @@ def start_of(k, folder: Path) -> project_tree.Folder:
 
 
 def _seed_step(k, plan: Plan, refs: dict, same: bool, mine: project_tree.Folder | None) -> list[Step]:
-    """A local queue's project given as a directory, mine: its commit becomes the target branch, while that is not there, or that branch
+    """A project given as a directory, mine: its commit becomes the target branch, while that is not there, or that branch
     goes where the directory's is (own_folder.meet)."""
     if mine is None:
         return []
@@ -505,7 +505,8 @@ def _register(plan: Plan, before) -> Step:
     undo = (f"Undo: `sia project remove {p.name}`" if before is None else
             f"Undo: connect it again with branch {before.branch} and check command `{before.check_text}`")
     on = "" if p.here else f"works on branch {p.branch} of {p.repo}, and "
-    return Step(f"SIA {on}tests each change with `{p.check_text}`", changed, undo)
+    how = f"tests each change with `{p.check_text}`" if p.has_tests else "takes each change that passes Review, as the project has no tests yet"
+    return Step(f"SIA {on}{how}", changed, undo)
 
 
 def _queue(plan: Plan, before) -> Step:
@@ -603,12 +604,14 @@ def _first_order(raw: dict, p: project_tree.Project, line: str | None, new_packa
         how = (f"open an issue in {sia_repo}" if sia_repo else "open an issue in SIA's repo") \
             + f" with the label {projects.LABEL_PREFIX}{p.name}, then `sia approve <number>`"
     return ["The first Order:",
-            f"- See first whether the check command passes: `sia project try {p.name}` runs it once, and uses none of your plan.",
+            *([f"- See first whether the check command passes: `sia project try {p.name}` runs it once, and uses none of your plan."]
+              if p.has_tests else []),
             f"- How to file it: {how}.",
             "- One Order does one thing (one page or one feature). The body says: which thing, and where it is in the "
             "source; the absolute paths and commit ids of reference material; "
             "acceptance items, one visible result each; what not to do. Every station works from the body that you approved, and from nothing said elsewhere.",
-            f"- The Kernel runs the check command `{p.check_text}` in the sandbox, and merges into {p.branch} of {p.repo} only when the exit code is 0"
+            (f"- The Kernel runs the check command `{p.check_text}` in the sandbox, and merges into {p.branch} of {p.repo} only when the exit code is 0"
+             if p.has_tests else f"- {p.name} has no tests yet, so a change that passes Review is merged into {p.branch} of {p.repo} untested")
             + (f"; this Order uses Line {line}." if line else "."),
             *(["- Whether the Line package is written right is checked only when a Run starts and reads it. To check it before the first Order, "
                "run the loading code once as section 7 of docs/build-your-own-line.md says."] if new_package else [])]

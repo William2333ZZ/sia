@@ -1,4 +1,4 @@
-"""What goes between SIA's copy of a project and the person's own folder of it, in a home without GitHub (ADR-0048).
+"""What goes between SIA's copy of a project and the person's own folder of it, when that folder is what they connected (ADR-0048).
 
 SIA works on a branch of a copy of its own (project_tree.local_copy). That branch is the person's own one, with the work on top that SIA
 finished and their folder never had. `meet` looks at both. When the person's branch is at another commit than last time, forward or not,
@@ -407,7 +407,7 @@ def _bring(k, p: project_tree.Project) -> _Said:
         copy = project_tree.local_copy(k, p.name)
         tested = projects.passed_on(k, p, project_tree.tree_of(copy, met.tip))
         try:
-            return _Said(runs.EXIT_OK, waits, _carry(k, p, met), met.stuck, untested=not tested)
+            return _Said(runs.EXIT_OK, waits, _carry(k, p, met), met.stuck, untested=p.has_tests and not tested)
         except ConfigError as e:
             says, more = _refusal(e), ""
             its = [run for commit, run in met.waits.items() if isinstance(e, project_tree.InTheWay) and e.of(copy, commit)]

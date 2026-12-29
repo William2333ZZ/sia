@@ -178,11 +178,6 @@ def name_problem(name) -> str:
     return "A project cannot be called sia (that name is SIA's own)" if name == "sia" else ""
 
 
-def _on_github(raw: dict) -> bool:
-    github = raw.get("github")
-    return isinstance(github, dict) and github.get("kind") in ("gh", "fake")
-
-
 def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
     """(The registered projects, the reason when the config is written wrong.) No projects written gives ({}, "").
     When it is wrong, none of it is used and no project Order is dispatched."""
@@ -207,7 +202,7 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
             return {}, f"Project {name}'s check must be the command's argument list, for example [\"npm\", \"test\"]"
         if p.get("queue", "sia") not in ("sia", "own"):
             return {}, f"Project {name}'s queue may be only \"own\" or \"sia\""
-        if p.get("queue") != "own" and project_tree.is_here(p["repo"]) and _on_github(raw):
+        if p.get("queue") != "own" and desks.is_here(p["repo"]) and isinstance(raw.get("github"), dict) and raw["github"].get("kind") != "local":
             return {}, f"Project {name}'s queue must be \"own\": it is a folder on this computer, and SIA's own queue is on GitHub"
         if not isinstance(p.get("goal", ""), str) or len(p.get("goal", "")) > MAX_GOAL:
             return {}, f"Project {name}'s goal must be a text of at most {MAX_GOAL} characters"
@@ -493,10 +488,10 @@ def passed_on(k, p: project_tree.Project, tree: str) -> bool:
 
 
 def tests_said(k, p: project_tree.Project) -> dict | None:
-    """What is kept about the test command that p has now."""
+    """What is kept about the test command that p has now. None too while it has no tests: that its check passed says nothing."""
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
         said = json.loads(_tests_file(k, p.name).read_text())
-        if said["check"] == list(p.check) and {"passed", "says", "notes", "at"} <= said.keys():
+        if p.has_tests and said["check"] == list(p.check) and {"passed", "says", "notes", "at"} <= said.keys():
             return said
     return None
 
@@ -514,7 +509,7 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
         argv = test_command(k, check)
     except (ValueError, ConfigError) as e:
         return False, f"Not registered: the check command cannot run. {str(e).rstrip('.')}."
-    here = project_tree.is_here(repo)
+    here = desks.is_here(repo)
     if here and not desks.sia(k).here:
         return False, "Not registered: a project that is a folder on this computer is connected with `sia project onboard <its folder>`."
     if not here and desks.sia(k).here:
@@ -605,7 +600,7 @@ def set_public(k, name: str, public: bool) -> tuple[bool, str]:
             entry = _entry(raw, name)
             if public or entry is None:
                 _registered_in(raw, name)
-            if public and project_tree.is_here(str(entry.get("repo"))):
+            if public and desks.is_here(str(entry.get("repo"))):
                 raise config.Unchanged(NOBODY_READS)
             repo, was = entry.get("repo"), entry.pop("public", None)
             if public:
@@ -689,7 +684,7 @@ def set_line(k, name: str, line: str | None) -> tuple[bool, str]:
 
 
 def folder_of(entry: dict) -> str | None:
-    """Where the person's own checkout of a project is on this machine, as its registration `entry` says. In a home without GitHub
+    """Where the person's own checkout of a project is on this machine, as its registration `entry` says. Of a project that is a folder
     own_folder takes their commits from there, and brings finished work in when they say so. SIA's page lists the git worktrees that
     they made there. registry() leaves it out: a wrong one stops nothing."""
     folder = entry.get("folder")
@@ -834,7 +829,7 @@ def list_text(k) -> str:
         return ("No outside project is registered yet. `sia project onboard <your folder or owner/repo> --check \"<command>\"` "
                 "connects one.")
     return "Registered outside projects:\n" + "\n".join(
-        f"- {p.name}: branch {p.branch} of {p.repo}, check command `{p.check_text}`, Order label {LABEL_PREFIX}{p.name}; goal: "
+        f"- {p.name}: branch {p.branch} of {p.repo}, {f'check command `{p.check_text}`' if p.has_tests else 'no tests yet'}, Order label {LABEL_PREFIX}{p.name}; goal: "
         + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
         + ("; everyone may read what SIA writes there" if p.public else "")
         + (f"; installs packages from {', '.join(hosts)}" if (hosts := packages(k, p.name)) else "")

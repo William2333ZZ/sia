@@ -748,3 +748,17 @@ The folder that was connected last is the person's own, and SIA goes by the bran
 is asked about once, even when it has nothing new: two projects made from one template share commits, and SIA would bring the
 work of one into the other.
 Enforced by `kernel/own_folder.py`, `project_tree.forward` and `tests/test_own_folder.py`.
+
+## ADR-0049. Any folder can be a project, wherever SIA's own Orders are
+
+Whether a project was a folder or a repository on GitHub followed from the home. One whose Orders are on GitHub took only
+repositories there, so a person with a folder first had to make a repository for it, and then to pull each finished change back.
+Now the project itself says it. The `repo` of a folder is `local/<name>` (`desks.is_here`). Its Orders, its pull requests
+and SIA's copy of it are in the home, in every home (`Project.here`, `Desk.here`).
+Nothing about it goes to GitHub. An Order for it among SIA's own ones there would tell everyone who reads them what is in the
+folder. So its queue is always its own, and a config that says otherwise counts as written wrong.
+A folder that is a clone of a repository on GitHub is a folder too: its finished work comes into it with `sia project bring`
+(ADR-0048). Who wants pull requests connects the repository.
+A project without tests is connected with the check `true`. An older SIA can run that too, and it passes each time. It says nothing
+about a change, so SIA says that the project has no tests yet, and nowhere that they pass (`Project.has_tests`).
+Enforced by `projects.registry`, `project_tree.channel` and `tests/test_any_folder.py`.

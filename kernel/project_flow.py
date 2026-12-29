@@ -472,7 +472,8 @@ def _body(k, a: dict, p: project_tree.Project, merge: bool) -> str:
              f"- The Order: {ref}",
              publish.by_ai(a),
              f"- Run {a['number']} ({a['id']}), started from {str(a['project'].get('first_base') or 'an empty repo')[:12]} on {p.branch}",
-             f"- Check command `{p.check_text}`: the Kernel ran it in the sandbox on the tree to merge, and it passed",
+             f"- Check command `{p.check_text}`: the Kernel ran it in the sandbox on the tree to merge, and it passed"
+             if p.has_tests else f"- {p.name} has no tests yet, so nothing tested this change",
              *(f"- {x}" for x in a["project"].get("remote_notes") or []),
              "- SIA's Kernel pushed and opened this PR" + (" and merged it" if merge else "; a person merges it")
              + "; the programs above cannot push to this repo."]

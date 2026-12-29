@@ -217,7 +217,7 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
                  "onboard <owner/repo or directory> connects one in one step: it checks the repository, registers it, sets its queue "
                  "and seats, installs its Line, makes the labels, and says how to open the first Order. Running it again changes "
                  "nothing. try <name> runs its test command once, as a Run does, and says whether it passes. bring <name> brings what SIA finished "
-                 "into your own folder, in a home without GitHub. leave-out <name> <Order> has SIA offer that one no more, and "
+                 "into your own folder, when that is what you connected. leave-out <name> <Order> has SIA offer that one no more, and "
                  "offer <name> <Order> has it offer that one again. remove <name> takes a project off again and deletes nothing. "
                  "Each of the others does one thing: add registers a project, and list shows them. queue <name> own puts its "
                  "Orders in its own repository (ADR-0027). public <name> yes says that everyone may read what SIA writes in its "
@@ -230,11 +230,11 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     sp.add_argument("action", choices=("add", "list", "queue", "public", "packages", "goal", "line", "folder", "onboard", "try", "bring",
                                        "leave-out", "offer", "remove"))
     sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
-                                            "for onboard, owner/repo, or a directory for a local queue")
+                                            "for onboard, your folder of the project, or owner/repo")
     sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name; "
                                             "for folder, your own checkout; for public, yes or no; for packages, no, or yes and the hosts "
                                             "beside the usual registries; for leave-out and offer, finished Orders")
-    sp.add_argument("--check", default="", help="the check command, for example \"npm test\" (the Kernel runs only this; it reads none from the repo)")
+    sp.add_argument("--check", default="", help="the check command, for example \"npm test\", or \"true\" while there are no tests (the Kernel runs only this; it reads none from the repo)")
     sp.add_argument("--branch", default=None, help="the branch to deliver to (default: the repository's own default branch)")
     sp.add_argument("--name", dest="as_name", metavar="NAME", help="onboard: the project name (default from the repo name; "
                                                                         "a registered project is found by its repo)")

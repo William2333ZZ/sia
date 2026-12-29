@@ -472,7 +472,7 @@ def _last_commit(k, p) -> tuple[Path, str | None]:
 
 def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
     """`sia project try <name> [--json]`: try_tests by itself, on the newest commits: what is on GitHub, or in the person's folder.
-    Exit 0 when it passed, 1 when it did not or when nobody knows, 2 for a project that is not registered."""
+    Exit 0 when it passed, 1 when it did not or when nobody knows, as for a project without tests, 2 for one that is not registered."""
     def stop(*_) -> None:  # as at Ctrl-C, and a second one does not cut the clean-up short
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(s, signal.SIG_IGN)
@@ -490,6 +490,9 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
     if p is None:
         code, passed, says = 2, None, (f"{wrong}." if wrong else f"SIA has no project named {name}." if name else
                                        "Name the project whose test command SIA should try: `sia project try <name>`.")
+    elif not p.has_tests:
+        code, passed, says = 1, None, (f"{name} has no tests yet. Once it has some, name the command that runs them: "
+                                       f"`sia project onboard {shlex.quote(p.repo)} --check \"<command>\"`.")
     else:
         mine = projects.folder_of(k.config.raw()["projects"][name]) if p.here else None
         try:
