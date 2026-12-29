@@ -322,7 +322,7 @@ WHAT_TESTS_IT = ("SIA tests each change with one command of yours, and takes the
 
 def what_sia_does(branch: str, saves: bool = False) -> str:
     """What a person should know before they connect a project: this branch of a repository on GitHub, or "" for a folder. saves: Project.saves."""
-    own = (f"SIA works on its own copy of the project, inside its home. {projects.SAVES}. It works from the newest version. "
+    own = ("SIA works on its own copy of the project, inside its home, and starts from the newest version of your folder. "
            "Your files change only when you say so, and only by finished work"
            if saves else
            "SIA works on its own copy of the project, inside its home. The copy starts from your last commit and takes your newer ones "
@@ -484,7 +484,7 @@ def _seed_step(k, plan: Plan, refs: dict, same: bool, mine: project_tree.Folder 
     met = plan.met = own_folder.meet(k, p, mine) if there else own_folder.Meeting(mine, "new")
     if met.how == "new":
         _fits(met)
-        return [Step(f"SIA makes its own copy of the project, from the last commit of {whose} ({at})", True,
+        return [Step(f"SIA makes its own copy of the project, from the last {'version' if p.saves else 'commit'} of {whose} ({at})", True,
                      f"Undo: by hand, delete that copy, {copy}"), *notes]
     if not met.how:
         raise NeedsName(f"There is a project {name} already, and {project_tree.unrelated(k, p, src)}",
@@ -633,7 +633,7 @@ def _folder_step(k, plan: Plan, seed: Path | None, named: str | None) -> list[St
         raise Refused(why)
     plan.entry["folder"] = str(now)
     plan.spare.append(Step(f"SIA remembers {now} as your own folder of it" + (
-        ", and takes your newer commits from there" if seed else ", so that its page lists your git worktrees"), str(now) != was,
+        ", so that its page lists your git worktrees" if not seed else "" if plan.p.saves else ", and takes your newer commits from there"), str(now) != was,
                            f"Undo: `sia project folder {plan.p.name}" + (f" {shlex.quote(was)}`" if was else "`")))
     return plan.spare[-1:]
 

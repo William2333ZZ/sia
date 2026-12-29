@@ -495,7 +495,7 @@ class AtATerminal(test_start.Case):
         code, out = self.start("start", str(folder), answers=[(self.FIRST, "y"), ("Enter if it has no tests yet", ""), (test_start.CONNECT, "y")])
         self.assertEqual((code, self.raw()["projects"]["shop"]["check"], self.raw()["projects"]["shop"]["saves"]), (runs.EXIT_OK, ["true"], True), out)
         said = " ".join(out.split())
-        told = f"{projects.SAVES}. It works from the newest version. Your files change only when you say so"
+        told = "starts from the newest version of your folder. Your files change only when you say so"
         self.assertEqual((said.count(told), said.index(told) < said.index("SIA tests each change with one command")), (1, True), "before the first question, and only there")
         self.assertIn("SIA makes these changes: - Will do: ", said)
         self.assertIn(f"- Will do: {projects.SAVES}. Undo: `sia project saves shop no`", said)

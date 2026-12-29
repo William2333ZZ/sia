@@ -962,8 +962,9 @@ class WhoSaves(LocalHome):
         plan = self.data(str(shop), "--check", "true", "--dry-run")
         step, = [s for s in plan["steps"] if s["text"] == projects.SAVES]
         self.assertEqual((step["change"], step["undo"]), (True, "Undo: `sia project saves shop no`"))
-        self.assertIn(f"{projects.SAVES}. It works from the newest version. Your files change only when you say so", plan["steps"][0]["text"])
-        self.assertNotIn("commit what it should have", json.dumps(plan))
+        self.assertIn("starts from the newest version of your folder. Your files change only when you say so", plan["steps"][0]["text"])
+        self.assertIn(f"from the last version of {shop} (", plan["steps"][1]["text"])
+        self.assertEqual(" ".join(s["text"] for s in plan["steps"]).count("commit"), 1, "only where it says what a version is")
         self.assertIn(f"- Done: {projects.SAVES}. Undo: `sia project saves shop no`\n", self.onboard(str(shop), "--check", "true"))
         self.assertTrue(self.there())
         self.by(shop, "Ann <ann@example.com>")
