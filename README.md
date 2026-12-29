@@ -8,8 +8,8 @@ as a change that is reviewed and tested. SIA runs your tests itself before anyth
 SIA is young. It runs on a Mac or on Linux, with nothing to host, and nothing starts before you approve it. Linux is still [experimental](#what-you-need).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/line-dark.webp">
-  <img src="docs/assets/line-light.webp" width="760" alt="SIA's page shows the Default Line. Of the last 20 Orders, 17 went straight through, and 3 needed another try. Below that is the last hour. Each station has a row: Implement, Review, Check, Deliver and Finished. Bars show the Orders that passed there. Three are on the Line now, and one of them waits at Review with a question.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/today-dark.webp">
+  <img src="docs/assets/today-light.webp" width="1040" alt="The first view of SIA's page. It begins with: SIA runs well. 2 issues are in work, and 1 thing waits for you. Below that is the last hour of the Default Line. Each station has a row: Implement, Review, Check, Deliver and Finished. Bars show the Orders that passed there. On the same clock stand the tokens that SIA wrote, how busy the processor was and how much of that was SIA, and the memory in use. Beside all this a question waits for an answer.">
 </picture>
 
 <sub>SIA's own page, with a made-up project and made-up work.</sub>
@@ -47,9 +47,10 @@ clone, `sh install.sh` installs that copy, and `bin/sia demo` works without inst
 
 ## How it works
 
-The picture above shows a Line at work. Each row is a station, and a bar is the time that an Order spent there. Each station
-does one thing. **Implement** makes the change, **Review** judges it, **Check** runs your tests, and **Deliver** merges the
-change or opens a pull request. One pass over the Line is a **Run**.
+The upper half of the picture above shows a Line at work. Each row is a station, and a bar is the time that an Order spent
+there. The lower half shows what the work used, in tokens and of the computer, on the same clock. Each station does one
+thing. **Implement** makes the change, **Review** judges it, **Check** runs your tests, and **Deliver** merges the change or
+opens a pull request. One pass over the Line is a **Run**.
 
 Nobody works there under a name or a role, and you lead no staff. At Implement and Review a coding program does the work,
 Cursor unless you choose another, each time in a sandbox. Check and Deliver are the Kernel's own, and nothing can skip

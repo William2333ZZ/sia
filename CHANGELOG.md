@@ -2,6 +2,9 @@
 
 On `master` since 0.3.0:
 
+- The page's first view shows the whole factory at once. On a screen of 1920 by 1080 you need not scroll: whether SIA runs well,
+  what waits for you, the last hour of each Line, and on the same clock the tokens that SIA writes and how hard the computer
+  works. A piece in work says what it uses right now, and the last twenty of a Line are marks beside its name.
 - With Cursor, a command that a station left running in the background no longer costs its work. Cursor waits ten minutes for
   such a command and then ends with an error. SIA took that for a station that had broken off and asked for all of its work
   again, although the result was there. Now it takes the result.
