@@ -223,8 +223,9 @@ work is merged into its copy, before `sia project bring` brings something in, an
 `git log` they are `Saved before SIA works on my-app#3`, `Saved before SIA's work comes in` and `Saved before SIA tries your
 tests`. When nothing changed, it makes none. In every other folder it makes none, and works from what you commit.
 
-- `sia project saves my-app yes` turns this on and `no` turns it off. `sia project list` shows where it is on. For a
-  folder that you connected with an older SIA it is off, until you say yes or connect the folder again.
+- `sia project saves my-app yes` turns this on and `no` turns it off, and so does a button on the project's page. `sia
+  project list` shows where it is on. For a folder that you connected with an older SIA it is off, until you say yes or
+  connect the folder again.
 - When you name another folder for the project, with `sia project folder` or by connecting it, and somebody else made commits
   there, it goes off, and SIA says so.
 - In go each change to a file that is in a commit already, also that you deleted it, and each new file that [the first
