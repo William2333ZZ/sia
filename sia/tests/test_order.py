@@ -310,7 +310,7 @@ class CliTest(unittest.TestCase):
 
 
 class SourceLanguage(unittest.TestCase):
-    """Order #1347 and #1349: no comment or docstring in sia/order.py or sia/bootstrap_check.py holds Chinese or a full-width sign."""
+    """Orders #1347, #1349 and #1352: no comment or docstring in these files holds Chinese or a full-width sign."""
 
     def test_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
         import ast
@@ -319,7 +319,8 @@ class SourceLanguage(unittest.TestCase):
         from sia.han import CJK
 
         found = []
-        for name in ("order.py", "bootstrap_check.py"):
+        names = ("order.py", "bootstrap_check.py", "tests/gen_decide_golden.py", "tests/test_decide_golden.py")
+        for name in names:
             source = (SIA / name).read_text(encoding="utf-8")
             for tok in tokenize.generate_tokens(io.StringIO(source).readline):
                 if tok.type == tokenize.COMMENT and CJK.search(tok.string):

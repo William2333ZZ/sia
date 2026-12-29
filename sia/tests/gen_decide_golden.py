@@ -1,11 +1,11 @@
-"""生成 decide 特征表（#63 / #80）：python3 -m sia.tests.gen_decide_golden
+"""Decide golden table (#63 / #80): python3 -m sia.tests.gen_decide_golden
 
-decide_golden.json 记录每个用例的路由（role/step/continue、内核 op 与字段、done）。
-提示词的协议键和关键内容由测试直接检查，独立的措辞改动可以各自合并。
+decide_golden.json records the route of each case (role/step/continue, kernel op and fields, done).
+Tests check the protocol keys and key prompt content directly, so independent wording edits can merge on their own.
 
-请求键不是自动从 PROTOCOL 生成的：REQUESTS / REVIEWER_REQUESTS 是手写的，
-test_decide_golden.py 把它们和 workflow.PROTOCOL / WRAPUP 里解析出的键对照；PROTOCOL 加新键而这里没跟上，测试会失败。
-历史用真实序列拼：请求 → 内核答复，审查循环含 review-copy；不通过后的 fix 轮、通过后的第一轮都直接写请求，不垫空轮。
+Request keys are not generated from PROTOCOL: REQUESTS / REVIEWER_REQUESTS are written by hand, and
+test_decide_golden.py compares them with the keys parsed from workflow.PROTOCOL / WRAPUP; a new key in PROTOCOL that is missing here fails the test.
+Histories follow a real sequence of steps, request then kernel reply, with review-copy in the review loop; a fix round after a fail and the first round after a pass both start with the request itself, with no idle turn in between.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ REGENERATE = "python3 -m sia.tests.gen_decide_golden"
 IMPL, REV = workflow.IMPLEMENTER, workflow.REVIEWER
 ITEM = {"number": 80, "title": "示例工作项", "body": "验收：示例"}
 
-# 动手方可写的请求键 -> 一个有代表性的结果；键集合必须等于 PROTOCOL 里的键
+# Implementer request keys -> one representative result; the key set must equal the keys in PROTOCOL
 REQUESTS = {
     "skill": {"skill": "tdd", "args": "先写测试"},
     "handoff": {"handoff": "review"},
@@ -34,10 +34,10 @@ REQUESTS = {
     "done": {"done": "做完了"},
     "give_up": {"give_up": "做不了"},
 }
-# 不对应 PROTOCOL 键的补充输入
+# Extra inputs that do not map to a PROTOCOL key
 IMPL_EXTRA = {"empty": {}, "bad_skill": {"skill": "nope"}, "wrong_role_skill": {"skill": "retro"}}
 
-# 把关方收尾阶段可写的请求键；键集合必须等于 WRAPUP 里的键
+# Reviewer request keys in the wrap-up stage; the key set must equal the keys in WRAPUP
 REVIEWER_REQUESTS = {
     "skill": {"skill": "retro", "args": "复盘"},
     "file_issue": {"file_issue": {"title": "问题", "body": "正文"}},
@@ -46,7 +46,7 @@ REVIEWER_REQUESTS = {
 }
 REVIEWER_EXTRA = {"empty": {}, "bad_skill": {"skill": "nope"}, "wrong_role_skill": {"skill": "tdd"}}
 
-# 内核操作：请求键 -> (op, step)
+# Kernel operations: request key -> (op, step)
 KERNEL_OPS = {
     "submit_spec": ("submit_spec", "submit-spec"),
     "submit_tickets": ("submit_tickets", "submit-tickets"),
@@ -75,13 +75,13 @@ def review(verdict, followups=None):
 
 
 def review_round(verdict, followups=None, step="work"):
-    """真实的一轮：动手方交审查 → review-copy → 把关方审查。step 是动手方这一轮的步骤名（fix 轮是 "fix"）。"""
+    """One real round: implementer hands off for review -> review-copy -> reviewer reviews. step is the name of the implementer's step this round ("fix" on a fix round)."""
     return [call(IMPL, {"handoff": "review"}, step=step), kernel("review_copy", "review-copy"),
             review(verdict, followups)]
 
 
 def failing_loop(n):
-    """n 次不通过：不通过后的 fix 轮直接写 handoff 再交审查（最后一次不通过后还没有 fix 轮）。"""
+    """n failed reviews: a fix round after a fail writes handoff directly and hands off for review (there is no fix round after the last fail yet)."""
     h = []
     for i in range(n):
         h += review_round("fail", step="work" if i == 0 else "fix")
@@ -89,7 +89,7 @@ def failing_loop(n):
 
 
 def impl_states():
-    """名字 -> (历史, 动手方下一轮的步骤名)。审查通过 / 不通过之后，下一轮就是请求本身，中间没有空轮。"""
+    """Name -> (history, name of the implementer's next step). After a review pass or fail the next turn is the request itself, with no idle turn in between."""
     return {
         "fresh": ([], "work"),
         "started": ([call(IMPL, {"skill": "tdd"}, step="skill:tdd")], "work"),
@@ -100,7 +100,7 @@ def impl_states():
 
 
 def wrapup_histories():
-    """收尾阶段的起点：名字 -> (历史, 判定)。"""
+    """Starting points of the wrap-up stage: name -> (history, verdict)."""
     out = {}
     for pend in (False, True):
         fu = FOLLOWUPS if pend else None
@@ -125,7 +125,7 @@ def decide(history, item=None):
     return workflow.decide({"mode": "work", "request": "加一条命令", "item": item, "history": history})
 
 
-# 审查阶段：把关方在 review 轮可以写的结果（pass 之外都是“没给通过”）
+# Review stage: results the reviewer can write in a review turn (anything other than pass gives no pass)
 REVIEW_WRITES = {
     "pass": {"verdict": "pass", "report": "结论-pass",
              "change_note": "## 改了什么\n一句话。\n## 跑了什么\n全部：通过。\n## 没跑什么\n无：都跑了。\n## 退回几次\n0\n"},
@@ -137,18 +137,18 @@ REVIEW_WRITES = {
     "wrong_role_skill": REVIEWER_EXTRA["wrong_role_skill"],
     "prefixed_skill": {"skill": f"{workflow.PLUGIN}:code-review"},
 }
-# 请求技能的写法；它们之后的把关方记录步骤取 _skill_request 实际给出的 step
+# Writes that request a skill; the reviewer record after them takes the step that _skill_request actually returns
 REVIEW_SKILL_WRITES = ("skill", "bad_skill", "wrong_role_skill", "prefixed_skill")
-# 请求技能之后，把关方的下一条记录
+# The reviewer's next record after a skill request
 REVIEW_NEXT = {**{k: REVIEW_WRITES[k] for k in ("pass", "fail", "empty")}, "skill_again": REVIEW_WRITES["skill"]}
 IMPL_FINAL = {"done": {"done": "做完了"}, "handoff": {"handoff": "review"}}
-# 只请求技能的审查轮不是审查结论：不计入退回次数，靠连续请求上限兜底（#86）
+# A turn that only requests a skill is not a review verdict: it does not count as a return, and the cap on consecutive skill requests covers it (#86)
 NO_PASS_WRITES = tuple(k for k in REVIEW_WRITES if k != "pass" and k not in REVIEW_SKILL_WRITES)
 LOOP_WRITES = tuple(k for k in REVIEW_WRITES if k not in REVIEW_SKILL_WRITES)
 
 
 def review_starts():
-    """审查阶段的起点：（历史，已被退回的次数）。历史停在 review-copy 之后，轮到把关方。"""
+    """Starting points of the review stage: (history, times returned so far). The history stops after review-copy, with the reviewer to move."""
     out = {}
     for n, name in ((0, "first"), (1, "after1"), (workflow.MAX_RETURNS, "at_cap")):
         base = failing_loop(n) + [call(IMPL, {"handoff": "review"}, step="work" if n == 0 else "fix"),
@@ -158,12 +158,12 @@ def review_starts():
 
 
 def skill_step(res):
-    """_skill_request 对这个请求实际给出的 step。"""
+    """The step _skill_request actually returns for this request."""
     return workflow._skill_request(REV, res)["next"]["step"]
 
 
 def impl_record(history, res):
-    """动手方接在把关方记录后的一条：步骤名取 decide 此时派给动手方的 step（没派给动手方就用 work）。"""
+    """An implementer record after a reviewer record: its step is the step decide assigns to the implementer now (work if not assigned to the implementer)."""
     out = decide(history, ITEM)
     n = out.get("next")
     step = n["step"] if n and n["role"] == IMPL else "work"
@@ -191,7 +191,7 @@ def review_cases():
 
 
 def combos(requests, extra):
-    """单个、补充输入、以及全部两两组合（合并成一个结果）。"""
+    """Single requests, extra inputs, and every pair of requests combined into one result."""
     out = {**requests, **extra}
     for a, b in itertools.combinations(requests, 2):
         out[f"{a}+{b}"] = {**requests[a], **requests[b]}
@@ -206,30 +206,30 @@ def cases():
         for iname, item in (("noitem", None), ("item", ITEM)):
             for rname, res in combos(REQUESTS, IMPL_EXTRA).items():
                 cs[f"impl/{sname}/{iname}/{rname}"] = (base + [call(IMPL, res, step=step)], item)
-    # 审查之后只空一轮：再空一轮才撞上空转上限
+    # Only one idle turn after a review: a second idle turn hits the idle cap
     for sname in ("reviewed", "review_failed"):
         base, step = impl_states()[sname]
         cs[f"impl/{sname}/idle2"] = (base + [call(IMPL, {}, step=step), call(IMPL, {})], None)
     cs["impl/failed"] = ([call(IMPL, ok=False, output="报错")], None)
     cs["impl/idle2"] = ([call(IMPL, {}), call(IMPL, {})], None)
-    # 内核答复：前一轮是触发它的真实请求
+    # Kernel reply: the preceding turn is the real request that triggered it
     for sname, (base, rstep) in impl_states().items():
         for key, (op, step) in KERNEL_OPS.items():
             for ok in (True, False):
                 cs[f"kernel/{sname}/{key}/ok={ok}"] = (
                     base + [call(IMPL, REQUESTS[key], step=rstep), kernel(op, step, ok)], ITEM)
-    # review-copy 失败后动手方再交审查：恢复路径要走通（重新请求 review_copy），而不是被说成“没写下一步”
+    # After review-copy fails the implementer hands off again: the recovery path must work (requests review_copy again), not be reported as missing a next step
     for sname, (base, rstep) in impl_states().items():
         cs[f"kernel/{sname}/handoff/ok=False/retry"] = (
             base + [call(IMPL, REQUESTS["handoff"], step=rstep), kernel("review_copy", "review-copy", False),
                     call(IMPL, REQUESTS["handoff"])], ITEM)
-    # review-copy 连续失败：到上限前交回动手方，超过上限按不通过收尾（#106）
+    # Consecutive review-copy failures: before the cap it goes back to the implementer, past the cap it ends as a fail (#106)
     for n in range(1, workflow.MAX_RETURNS + 2):
         h = []
         for _ in range(n):
             h += [call(IMPL, REQUESTS["handoff"]), kernel("review_copy", "review-copy", False)]
         cs[f"kernel/handoff/ok=False/x{n}"] = (h, ITEM)
-    # 被拒计数的两种形状（#467 第 3 条）：办成后清零；退回一轮后重新计数再封顶
+    # Two shapes of the refusal count (#467 item 3): it resets after a success; after a returned round it counts again up to the cap
     refused = [call(IMPL, REQUESTS["handoff"]), kernel("review_copy", "review-copy", False)]
     cs["kernel/handoff/refused_count_resets_after_ok"] = (
         refused * workflow.MAX_RETURNS + review_round("fail") + [call(IMPL, REQUESTS["handoff"], step="fix"),
@@ -237,7 +237,7 @@ def cases():
     cs["kernel/handoff/refused_x3_after_fail_caps"] = (
         review_round("fail") + [call(IMPL, REQUESTS["handoff"], step="fix"),
                                 kernel("review_copy", "review-copy", False)] + refused * workflow.MAX_RETURNS, ITEM)
-    # review_copy 被拒后动手方直接 done：不算通过（#467 第 2 条）；再办成、审查通过后 done 仍按通过收尾
+    # After review_copy is refused, the implementer writing done directly is not a pass (#467 item 2); done after it succeeds and the review passes still ends as a pass
     cs["impl/review_copy_refused/done"] = (refused + [call(IMPL, REQUESTS["done"])], ITEM)
     for n in range(1, workflow.MAX_RETURNS + 2):
         cs[f"verdict/fail{n}"] = (failing_loop(n), ITEM)
@@ -245,7 +245,7 @@ def cases():
     cs["verdict/pass+fu"] = (review_round("pass", FOLLOWUPS), ITEM)
     cs["verdict/pass_after_fail"] = (failing_loop(1) + review_round("pass", step="fix"), ITEM)
     cs.update(review_cases())
-    # 收尾阶段：每种起点 × 全部请求组合
+    # Wrap-up stage: every start x every request combination
     for wname, (base, verdict) in wrapup_histories().items():
         step = f"wrapup:{verdict}"
         cs[f"wrapup/{wname}/enter"] = (base, ITEM)
@@ -257,7 +257,7 @@ def cases():
             for ok in (True, False):
                 cs[f"wrapup/{wname}/kernel/{op}:{st}/ok={ok}"] = (
                     base + [call(REV, req, step=step), kernel(op, st, ok)], ITEM)
-        # followups 只提一次：提过之后（内核答复回来、把关方再写请求）不会再提
+        # followups are filed only once: after they are filed (kernel replies, reviewer writes again) they are not filed again
         if wname == "ok+fu":
             for ok in (True, False):
                 for rname in ("done", "file_issue"):
