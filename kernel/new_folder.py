@@ -11,7 +11,7 @@ import os
 import re
 import shlex
 import tempfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -37,9 +37,12 @@ class _Rule(NamedTuple):
     why: str
 
 
-# Why something stays out, of one and of more. In this order they are told.
-WHY = {"secret": ("it can hold a secret", "they can hold secrets"), "large": ("it is larger than 50 MB", "they are larger than 50 MB"),
-       "made": ("a tool makes it anew", "tools make them anew")}
+# Why something stays out, of one and of more, and what to do when {} is to go in all the same. In this order they are told.
+WHY = {"secret": ("it can hold a secret", "they can hold secrets", "the AI may read {}, give it another name"),
+       "large": ("it is larger than 50 MB", "they are larger than 50 MB", "the project needs {}, make it smaller"),
+       "link": ("it is a link that leads out of its folder", "they are links that lead out of their folders",
+                "the project needs {}, put a copy of what it leads to in its place"),
+       "made": ("a tool makes it anew", "tools make them anew", "")}
 _SECRET = [_Rule(x, "secret") for x in (
     "*.env\n!example.env\n!sample.env\n!template.env", ".env", ".env.*\n!.env.example\n!.env.sample\n!.env.template", ".envrc", "*.pem", "*.key", "*.ppk",
     "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "credentials*.json", "service-account*.json",
@@ -68,13 +71,26 @@ class Holds:
     def told(self) -> str:
         """For a person at a terminal who is to say yes."""
         said = [f"The first commit would have {_files(self.paths)}"]
-        for why, (one, more) in WHY.items():
+        for why, (one, more, _) in WHY.items():
             if names := [x.path for x in self.out if x.why == why]:
                 said.append(f"SIA leaves out {_named(names)}, as {more if names[1:] else one}")
         if self.out:
             it = "them" if self.out[1:] else "it"
             said.append(f"Git leaves {it} out later too, as SIA names {it} in .gitignore")
         return f"{'. '.join(said)}. SIA goes by the names of files. If another one holds something that the AI should not read, name it in .gitignore first."
+
+    def left_out(self, there: Collection[str]) -> str:
+        """For a Run that works without them. there: the files of the last commit, which go in as they are now, whatever they are called. Nobody misses
+        what a tool makes anew."""
+        said = []
+        if own := [x for x in self.paths if x.endswith("/")]:
+            said.append(f"New files in {_named(own)} stay out, as {'these are git repositories' if own[1:] else 'it is a git repository'} of "
+                        f"{'their' if own[1:] else 'its'} own. If they belong to the project, move the hidden folder .git out of there")
+        for why, (one, more, wish) in WHY.items():
+            if wish and (names := [x.path for x in self.out if x.why == why and x.path not in there]):
+                said.append(f"{_named(names)} {'stay' if names[1:] else 'stays'} out, as {more if names[1:] else one}. "
+                            f"If {wish.format('one of them' if names[1:] else 'it')}")
+        return ". ".join(said)
 
     def made(self, folder: Path) -> str:
         """For anybody, once that commit is there."""
@@ -115,7 +131,9 @@ def look(folder: Path) -> Holds:
             made = (x.rpartition("/")[::2] for x in (*goes, *stays))
             all_rules = [*_SECRET, *(_Rule(x, "made") for x in project_tree.rules_for(project_tree.MADE, folder, goes)),
                          *(_Rule(f"{project_tree.exactly(at)}/", "made") for at, name in made if at and name in _MADE_BY_A_TOOL),
-                         *(_Rule(project_tree.exactly(x), "large") for x in goes if os.lstat(folder / x).st_size > LARGE)]
+                         *(_Rule(project_tree.exactly(x), "large") for x in goes if os.lstat(folder / x).st_size > LARGE),
+                         *(_Rule(project_tree.exactly(x), "link") for x in goes
+                           if os.path.islink(folder / x) and project_tree.leads_out(os.readlink(folder / x)))]
             if all_rules != first:
                 goes, stays = _parted(repo, folder, all_rules)
             out = sorted((Out(path, rule.why) for path, rule in stays.items() if rule), key=lambda x: [*WHY].index(x.why))
@@ -147,7 +165,8 @@ def _parted(repo: Path, folder: Path, rules: Iterable[_Rule]) -> tuple[list[str]
 
 def _ignore(rules: tuple[str, ...]) -> bytes:
     """What .gitignore gets."""
-    return os.fsencode("\n".join(("# SIA left these out of the first commit: secrets, large files, and what a tool makes anew", *rules, "")))
+    first = "# SIA left these out of the first commit: secrets, large files, links that lead out of their folder, and what a tool makes anew"
+    return os.fsencode("\n".join((first, *rules, "")))
 
 
 def make(folder: Path, holds: Holds) -> None:

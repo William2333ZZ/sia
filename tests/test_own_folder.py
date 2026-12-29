@@ -13,13 +13,18 @@ import os
 import re
 import shlex
 import shutil
+import signal
+import stat
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import landing, own_folder, project_flow, project_tree, projects
+from kernel import landing, launcher, limits, own_folder, project_flow, project_tree, projects, publish
 from kernel.supervisor import Kernel
 from tests.test_onboard import LocalHome
 from tests.test_parallel import impl_writes
@@ -78,6 +83,11 @@ class Case(LocalHome):
         projects.tests_found(self.k, self.p, True, tree=final)
         return a["id"]
 
+    def on_the_disk(self, folder: Path) -> dict[str, tuple]:
+        """Each file of the person's there: what is in it, how it may be used and when it was changed last."""
+        return {str(x.relative_to(folder)): (os.readlink(x) if x.is_symlink() else x.read_bytes(), x.lstat().st_mode, x.lstat().st_mtime_ns)
+                for x in folder.rglob("*") if (x.is_symlink() or x.is_file()) and ".git" not in x.relative_to(folder).parts}
+
     def write_config(self, change) -> None:
         file = self.home.kernel / "config.json"
         raw = json.loads(file.read_text())
@@ -132,7 +142,7 @@ class Case(LocalHome):
         return git(repo, "rev-parse", what).strip()
 
     def take_newer(self) -> str:
-        return own_folder.take_newer(self.k, self.p, "a-0009")
+        return own_folder.take_newer(self.k, self.p, "a-0009").newer
 
     def events(self, kind: str) -> list[dict]:
         return [e for e in map(json.loads, (self.home.kernel / "records/events.jsonl").read_text().splitlines()) if e["event"] == kind]
@@ -430,19 +440,19 @@ class ComingHome(Case):
         self.assertEqual(self.bring(), f"#2 is in {work} now.{UNTESTED}")
         self.assertEqual(self.history(work)[:2], ["SIA Kernel: SIA: Order 2 (a-0002)", "t: mine"])
 
-    def test_what_came_in_before_git_had_to_stop_is_gone_on_from(self):
+    def test_what_came_in_before_git_had_to_stop_is_taken_back(self):
         """As when a disk gets full, or in a folder that a container made."""
         work = self.connected(files={"shut/a.txt": "a\n", "away.txt": "old\n"})
-        self.finished({"app.txt": B, "new.txt": "SIA\n", "shut/a.txt": "SIA\n", "away.txt": None})
-        was = self.at(work)
+        self.finished({"app.txt": B, "new/one.txt": "SIA\n", "shut/a.txt": "SIA\n", "away.txt": None})
+        was, before = self.at(work), self.on_the_disk(work)
         (work / "shut").chmod(0o555)
         try:
             said = self.bring(expect=1)
         finally:
             (work / "shut").chmod(0o755)
-        self.assertRegex(said, r"^git says: .*shut/a\.txt.*\. By then it had brought in app\.txt, new\.txt\. What stood there before is in your last commit\. "
-                               r"Do this again once git can go on, and the rest comes in\.$")
-        self.assertEqual((self.at(work), (work / "app.txt").read_text()), (was, B))
+        self.assertRegex(said, r"^Nothing changed in your folder\. git says: .*shut/a\.txt.*\. SIA took back what had come by then\. "
+                               r"Once that is put right, do this again\.$")
+        self.assertEqual((self.on_the_disk(work), (work / "new").exists(), self.at(work), git(work, "status", "--porcelain")), (before, False, was, ""))
         self.assertEqual(self.bring(), f"#1 is in {work} now.")
         self.assertEqual((self.at(work), git(work, "status", "--porcelain"), (work / "shut/a.txt").read_text()), (self.at(self.copy), "", "SIA\n"))
 
@@ -1294,7 +1304,883 @@ class InTheFolder(Case):
         self.assertEqual(self.bring("front", expect=2), "What SIA finishes for front comes as a pull request to someone/sia-front, not into a folder.")
         k = Kernel(self.home.path)
         with mock.patch.object(own_folder, "meet", side_effect=AssertionError):
-            self.assertEqual((own_folder.to_bring_in(k), own_folder.take_newer(k, projects.registered(k)["front"], "a-0001")), ([], ""))
+            self.assertEqual((own_folder.to_bring_in(k), own_folder.take_newer(k, projects.registered(k)["front"], "a-0001").newer), ([], ""))
+
+
+class Ended:
+    """While this holds, SIA is ended before the nth change that it makes on the disk in this folder. now: it was."""
+    CHANGES = ("os.link", "os.mkdir", "os.remove", "os.rename", "os.rmdir", "shutil.copyfile", "shutil.rmtree")
+    here: Ended | None = None
+
+    class Now(BaseException):
+        """Nothing in SIA gets hold of it."""
+
+    def __init__(self, folder: Path, n: int) -> None:
+        self.folder, self.n, self.now = str(folder), n, False
+        if not hasattr(Ended, "hook"):  # nobody can take one back
+            Ended.hook = staticmethod(lambda what, about: Ended.here and what in Ended.CHANGES and Ended.here.count(about))
+            sys.addaudithook(Ended.hook)
+
+    def count(self, about: tuple) -> None:
+        paths = [os.fsdecode(x) for x in about if isinstance(x, (str, bytes, os.PathLike))]
+        if any(self.folder in x or not os.path.isabs(x) for x in paths):  # shutil.rmtree names what is in a folder without that one
+            self.n -= 1
+            if not self.n:
+                self.now = True
+                raise Ended.Now
+
+    def __enter__(self) -> Ended:
+        Ended.here = self
+        return self
+
+    def __exit__(self, kind, *_) -> bool:
+        Ended.here = None
+        return kind is Ended.Now
+
+
+class Saved(Case):
+    """A person who makes no commits: SIA makes them, before a Run goes on from the folder and before finished work comes in."""
+
+    LONG = "".join(f"line {n}\n" for n in range(1, 21))
+
+    def setUp(self):
+        super().setUp()
+        home = self.home.path / "person"  # with git settings of its own
+        home.mkdir()
+        for patched in (mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": ""}), mock.patch.object(launcher, "HOME", home)):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def connected(self, *args, saves: bool = True, **how) -> Path:
+        work = super().connected(*args, **how)
+        self.write_config(lambda raw: raw["projects"]["front"].update(saves=saves))
+        return work
+
+    def put(self, folder: Path, files: dict) -> None:
+        """What a person does in their editor. None takes a file away."""
+        for name, text in files.items():
+            if text is None:
+                (folder / name).unlink()
+                continue
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text)
+
+    def starts(self) -> str:
+        """A Run starts. Why it goes on without what is new there. self.out: what it hears of the files that stay out."""
+        n = len(self.k.runs.all()) + 1
+        self.k.runs.save({"id": f"a-{n:04d}", "number": n, "kind": projects.KIND, "status": "failed", "calls": [], "history": [],
+                          "item": {"number": n}, "project": {"name": "front", "repo": self.p.repo}})
+        said = own_folder.take_newer(self.k, self.p, f"a-{n:04d}")
+        self.out = said.out
+        return said.newer
+
+    def last(self, repo: Path) -> dict[str, str]:
+        """{file: its text} in the last commit there."""
+        return {x: git(repo, "show", f"main:{x}") for x in git(repo, "ls-tree", "-r", "-z", "--name-only", "main").split("\0")[:-1]}
+
+    def left(self, folder: Path) -> list[str]:
+        """What git says is in no commit there."""
+        return [x for x in git(folder, "status", "--porcelain", "-z", "--untracked-files=all").split("\0") if x]
+
+    def test_a_run_starts_from_what_is_in_the_folder_now(self):
+        self.connected({1: impl_writes({"by-sia.txt": "SIA\n"})})
+        self.put(self.work, {"app.txt": B, "page/new.txt": "mine\n", ".env": "a secret\n"})
+        (self.home.path / "body.md").write_text("Acceptance: there is a file.")
+        for words in (("order", "add", "--project", "front", "--title", "a file", "--body-file", str(self.home.path / "body.md")), ("approve", "1"),
+                      ("serve", "--until-idle")):
+            r = self.home.sia(*words, timeout=300)
+            self.assertEqual((r.returncode, "Traceback" in r.stdout + r.stderr), (0, False), r.stdout + r.stderr)
+        a, = self.home.attempts()
+        self.assertEqual((a["status"], "It was made without" in a["reason"]), ("succeeded", False), a["reason"])
+        self.assertTrue(a["reason"].endswith(" .env stays out, as it can hold a secret. If the AI may read it, give it another name."), a["reason"])
+        self.assertEqual(self.history(self.copy)[:2], ["SIA Kernel: SIA: a file (a-0001)", "SIA Kernel: Saved before SIA works on #1"])
+        self.assertEqual(self.last(self.copy), {"README.md": "front end\n", "app.txt": B, "by-sia.txt": "SIA\n", "page/new.txt": "mine\n"})
+        self.assertEqual((self.left(self.work), (self.work / "app.txt").read_text()), (["?? .env"], B))
+        self.put(self.work, {"app.txt": "mine again\n"})
+        self.bring()
+        self.assertEqual(self.history(self.work)[:3], ["SIA Kernel: SIA: a file (a-0001)", "SIA Kernel: Saved before SIA's work comes in",
+                                                       "SIA Kernel: Saved before SIA works on #1"])
+        self.assertEqual((self.last(self.work)["app.txt"], self.left(self.work)), ("mine again\n", ["?? .env"]))
+        self.assertEqual([(e["attempt"], e["project"], e["commit"], e["files"]) for e in self.events("project_saved")],
+                         [("a-0001", "front", self.at(self.work, "HEAD~2"), 2), (None, "front", self.at(self.work, "HEAD~1"), 1)])
+
+    def test_each_kind_of_change_goes_in(self):
+        work = self.connected(files={"old.txt": "old\n", "run.sh": "#!/bin/sh\n", "alias": "a file\n", "docs": "a file\n", "notes/one.txt": "1\n"})
+        self.put(work, {"app.txt": B, "old.txt": None, "alias": None, "docs": None, "docs/one.txt": "1\n", "notes/one.txt": None})
+        (work / "run.sh").chmod(0o755)
+        (work / "alias").symlink_to("app.txt")
+        (work / "notes").rmdir()
+        self.put(work, {"notes": "a file\n"})
+        self.assertEqual((self.starts(), self.left(work)), ("", []))
+        self.assertEqual([f"{x.split()[0]} {x.split()[3]}" for x in git(self.copy, "ls-tree", "-r", "main").splitlines()],
+                         ["100644 README.md", "120000 alias", "100644 app.txt", "100644 docs/one.txt", "100644 notes", "100755 run.sh"])
+
+    def test_both_changed_one_file_and_it_has_both(self):
+        work = self.connected(files={"app.txt": self.LONG})
+        self.finished({"app.txt": self.LONG.replace("line 2\n", "SIA\n")})
+        self.put(work, {"app.txt": self.LONG.replace("line 19\n", "mine\n")})
+        self.assertIn(f"#1 is in {work} now.", self.bring())
+        both = self.LONG.replace("line 2\n", "SIA\n").replace("line 19\n", "mine\n")
+        self.assertEqual(((work / "app.txt").read_text(), self.last(work)["app.txt"], self.left(work)), (both, both, []))
+
+    def test_both_changed_one_line_and_yours_stays(self):
+        work = self.connected()
+        run = self.finished({"app.txt": B})
+        self.put(work, {"app.txt": "one\nmine\nthree\n"})
+        self.assertIn("#1 does not fit your folder any more: app.txt is not there now as it was", self.bring(expect=1))
+        self.assertEqual(((work / "app.txt").read_text(), self.stuck()), ("one\nmine\nthree\n", [(run, ["app.txt"])]))
+        self.leave_out("1")
+        self.assertEqual((self.starts(), self.last(self.copy)["app.txt"]), ("", "one\nmine\nthree\n"))
+
+    def test_what_can_hold_a_secret_or_can_be_made_anew_stays_out_and_stays_there(self):
+        """Also when it was staged. A file that was in a commit already goes on as it is now, whatever it is called."""
+        work = self.connected(files={"old.env": "1\n", ".gitignore": "*.log\n"})
+        (work / ".git/info/exclude").write_text("diary.txt\n")
+        new = {".env": "a secret\n", "node_modules/a.js": "a tool\n", "film.mov": "", "my.log": "mine\n", "diary.txt": "mine\n"}
+        self.put(work, {"old.env": "2\n", "a.txt": "mine\n", **new})
+        os.truncate(work / "film.mov", 50_000_001)
+        git(work, "add", "-f", ".env")
+        self.assertEqual((self.starts(), self.last(self.copy)), ("", {".gitignore": "*.log\n", "README.md": "front end\n", "a.txt": "mine\n", "app.txt": A, "old.env": "2\n"}))
+        self.assertEqual(self.left(work), ["?? .env", "?? film.mov", "?? node_modules/a.js"])
+        self.assertEqual([(work / x).exists() for x in new], [True] * 5)
+        self.assertEqual(self.out, ".env stays out, as it can hold a secret. If the AI may read it, give it another name. "
+                                   "film.mov stays out, as it is larger than 50 MB. If the project needs it, make it smaller")
+        self.put(work, {"id_rsa": "a secret\n", "film.mov": None, ".gitignore": "*.log\n.env\n"})
+        self.assertEqual((self.starts(), self.out), ("", "id_rsa stays out, as it can hold a secret. If the AI may read it, give it another name"))
+        self.put(work, {"key.pem": "a secret\n"})
+        self.starts()
+        self.assertEqual(self.out, "id_rsa and key.pem stay out, as they can hold secrets. If the AI may read one of them, give it another name")
+
+    def test_a_repository_inside_the_folder_stays_out(self):
+        """As one more project of SIA would be: it takes no project with a submodule."""
+        work = self.connected()
+        inside = self.workdir(work / "inside", {"a.txt": "mine\n"})
+        self.put(work, {"app.txt": B})
+        self.assertEqual((self.starts(), self.files(self.copy), self.left(work)), ("", ["README.md", "app.txt"], ["?? inside/"]))
+        self.assertEqual(self.last(self.copy)["app.txt"], B)
+        self.assertTrue((inside / "a.txt").is_file())
+        self.put(work, {".env": "a secret\n"})
+        self.starts()
+        self.assertEqual(self.out, "New files in inside/ stay out, as it is a git repository of its own. If they belong to the project, move the hidden folder "
+                                   ".git out of there. .env stays out, as it can hold a secret. If the AI may read it, give it another name")
+        os.rename(inside / ".git", self.home.path / "that .git")
+        self.starts()
+        self.assertEqual((self.files(self.copy), "inside" in self.out), (["README.md", "app.txt", "inside/a.txt"], False))
+
+    def test_where_sia_makes_no_commits_it_names_nothing_that_stays_out(self):
+        """They know what they commit."""
+        self.put(self.connected(saves=False), {".env": "a secret\n"})
+        self.assertEqual((self.starts(), self.out), ("", ""))
+
+    def test_a_link_that_leads_out_of_its_folder_stays_out(self):
+        """Also in the place of a file that was in a commit, or of a folder. With one SIA would take nothing more from there."""
+        work = self.connected(files={"data/a.txt": "mine\n", "notes.txt": "mine\n", "alias": "mine\n"})
+        self.put(work, {"app.txt": B, "data/a.txt": None, "notes.txt": None, "alias": None})
+        (work / "data").rmdir()
+        links = {"data": "/elsewhere", "new": str(self.home.path), "notes.txt": "../notes.txt", "alias": "app.txt"}
+        for name, to in links.items():
+            (work / name).symlink_to(to)
+        for _ in range(2):
+            self.assertEqual((self.starts(), self.last(self.copy)), ("", {"README.md": "front end\n", "alias": "app.txt", "app.txt": B}))
+            self.assertEqual(self.out, "data, new and notes.txt stay out, as they are links that lead out of their folders. If the project needs one "
+                                       "of them, put a copy of what it leads to in its place")
+            self.assertEqual({x: os.readlink(work / x) for x in links}, links)
+        self.assertEqual(len(self.events("project_saved")), 1)
+
+    def test_what_you_staged_before_goes_in_as_it_is_now(self):
+        work = self.connected(files={"gone.txt": "old\n"})
+        self.put(work, {"app.txt": "staged\n", "new.txt": "staged\n", "short.txt": "staged\n"})
+        git(work, "add", "-A")
+        git(work, "rm", "-q", "--cached", "README.md")
+        self.put(work, {"app.txt": B, "new.txt": "mine\n", "short.txt": None})
+        self.assertEqual((self.starts(), self.left(work)), ("", []))
+        self.assertEqual(self.last(self.copy), {"README.md": "front end\n", "app.txt": B, "gone.txt": "old\n", "new.txt": "mine\n"})
+
+    def test_where_nothing_changed_nothing_is_made(self):
+        work = self.connected()
+        self.put(work, {".env": "a secret\n", "app.txt": B})
+        self.starts()
+
+        def there() -> dict:  # git marks the objects that it has as used
+            return {x: at for x, at in self.on_disk(work).items() if "/.git/objects/" not in x}
+        before = there()
+        self.assertEqual((self.starts(), there()), ("", before))
+        self.assertIn("nothing to bring in", self.bring())
+        self.assertEqual((there(), len(self.events("project_saved"))), (before, 1))
+
+    def test_a_folder_that_does_not_have_it_stays_as_it_is_byte_for_byte(self):
+        work = self.connected(saves=False)
+        was = self.at(self.copy)
+        self.finished({"app.txt": B})
+        self.put(work, {"app.txt": "mine\n", "new.txt": "mine\n"})
+        before = self.on_disk(work)
+        self.assertEqual((self.starts(), self.at(self.copy, "main^"), self.on_disk(work)), ("", was, before))
+        self.assertIn("SIA's work touches app.txt, and what you changed there is in no commit yet. Commit that", self.bring(expect=1))
+        self.assertEqual((self.at(work), self.left(work)), (was, [" M app.txt", "?? new.txt"]))
+
+    def test_while_a_merge_is_not_over_nothing_is_saved_and_that_is_said(self):
+        work = self.connected()
+        git(work, "checkout", "-q", "-b", "idea")
+        self.write(work, {"app.txt": "one\nzwei\nthree\n"})
+        git(work, "checkout", "-q", "main")
+        newest = self.write(work, {"app.txt": "one\n2\nthree\n"})
+        merge = f"A merge in {work}, or something like it, is not over. `git status` there says how to finish it and how to end it. Do one of the two, and then this again"
+        rebase = f"A rebase of your main is not over. Go on with `git rebase --continue` in {work}, or end it there with `git rebase --abort`, and do this again"
+        for begins, says in (("merge", merge), ("cherry-pick", merge), ("revert", merge), ("rebase", rebase)):
+            with self.subTest(begins):
+                self.assertNotEqual(subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(work), begins, "idea"], capture_output=True).returncode, 0)
+                before = self.on_disk(work / "app.txt")
+                for _ in ("in conflict", "put right"):
+                    self.assertEqual((self.starts(), self.at(self.copy)), (says, newest), "what was committed comes all the same")
+                    self.assertEqual(self.bring(expect=1), f"Nothing changed in your folder. {says}.")
+                    self.assertEqual((self.at(work, "main"), self.on_disk(work / "app.txt")), (newest, before))
+                    git(work, "add", "app.txt")
+                git(work, begins, "--abort")
+        self.assertEqual([e["why"] for e in self.events("project_newer_left")], [*[merge] * 6, *[rebase] * 2])
+
+    def test_your_git_makes_it_by_your_settings_and_starts_nothing_else(self):
+        """A filter such as that of Git LFS counts. A hook can be a file of the project, which an agent wrote."""
+        work, ran = self.connected(files={".gitattributes": "*.big filter=big\n"}), self.home.path / "ran"
+        (work / "hooks").mkdir()
+        for name in ("hooks/pre-commit", "hooks/post-commit", "hooks/post-index-change", "hooks/reference-transaction", "sign"):
+            (work / name).write_text(f"#!/bin/sh\necho {name} >> {shlex.quote(str(ran))}\nexit 1\n")
+            (work / name).chmod(0o755)
+        for key, value in {"filter.big.smudge": "sed s/pointer/whole/", "filter.big.clean": "sed s/whole/pointer/", "core.hooksPath": "hooks",
+                           "commit.gpgSign": "true", "gpg.program": str(work / "sign")}.items():
+            git(work, "config", key, value)
+        self.put(work, {"a.big": "the whole\n"})
+        self.assertEqual((self.starts(), self.last(self.copy)["a.big"], (work / "a.big").read_text()), ("", "the pointer\n", "the whole\n"))
+        self.assertEqual((ran.exists(), self.left(work)), (False, []))
+
+    def test_you_are_the_author_when_your_git_knows_you(self):
+        work, said = self.connected(), []
+        for settings in ({}, {"user.name": "Ann"}, {"user.email": "ann@example.com"}):
+            for key, value in settings.items():
+                git(work, "config", key, value)
+            self.put(work, {"app.txt": f"{settings}\n"})
+            self.assertEqual(self.starts(), "")
+            said.append(git(work, "log", "-1", "--format=%an <%ae>, %cn <%ce>").strip())
+        sia = "SIA Kernel <sia-kernel@localhost>"
+        self.assertEqual(said, [f"{sia}, {sia}", f"{sia}, {sia}", f"Ann <ann@example.com>, {sia}"])
+
+    def test_any_name_goes_in(self):
+        work = self.connected()
+        names = ["two\nlines.txt", ":(exclude)app.txt", "[a]*.txt", " a space ", "-n", "\"quoted\".txt", "caf\u00e9.txt"]
+        with contextlib.suppress(OSError):  # a disk of a Mac has no such name
+            (work / os.fsdecode(b"caf\xe9.txt")).write_text("x\n")
+            names.append(os.fsdecode(b"caf\xe9.txt"))
+        self.put(work, dict.fromkeys(names, "1\n"))
+        self.assertEqual((self.starts(), self.left(work)), ("", []))
+        self.put(work, dict.fromkeys(names, "2\n"))
+        self.assertEqual((self.starts(), self.left(work)), ("", []))
+        there = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", "main"], cwd=self.copy, capture_output=True, check=True).stdout.split(b"\0")[:-1]
+        self.assertEqual(sorted(map(os.fsdecode, there)), sorted([*names, "README.md", "app.txt"]))
+        self.assertEqual([e["files"] for e in self.events("project_saved")], [len(names)] * 2)
+
+    def test_two_runs_that_start_in_one_moment_make_one_commit(self):
+        work = self.connected(files={".gitattributes": "*.big filter=slow\n"})
+        git(work, "config", "filter.slow.clean", "sleep 0.5; cat")
+        self.put(work, {"a.big": "mine\n"})
+        kernels, said = [Kernel(self.home.path), Kernel(self.home.path)], []
+        for n in (1, 2):
+            self.k.runs.save({"id": f"a-{n:04d}", "number": n, "item": {"number": n}, "project": {"name": "front", "repo": self.p.repo}})
+        both = [threading.Thread(target=lambda k=k, n=n: said.append(own_folder.take_newer(k, self.p, f"a-000{n}").newer)) for n, k in enumerate(kernels, 1)]
+        for one in both:
+            one.start()
+        for one in both:
+            one.join()
+        self.assertEqual((said, len(self.events("project_saved")), self.left(work)), (["", ""], 1, []))
+        self.assertEqual((self.at(self.copy), self.history(work)[1]), (self.at(work), "t: mine"))
+
+    def test_what_comes_in_just_then_is_not_taken_for_yours(self):
+        work = self.connected(files={".gitattributes": "*.big filter=slow\n"})
+        self.finished({"a.txt": "SIA\n", "b.big": "SIA\n", "c.txt": "SIA\n"})
+        for key, value in {"filter.slow.smudge": f"touch {shlex.quote(str(self.home.path / 'comes'))}; sleep 1; cat", "filter.slow.clean": "cat"}.items():
+            git(work, "config", key, value)
+        brings = threading.Thread(target=lambda: own_folder.command(Kernel(self.home.path), "bring", "front", False, ()))
+        brings.start()
+        for _ in range(200):
+            if (self.home.path / "comes").exists():
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.starts(), "")
+        brings.join()
+        self.assertEqual((self.history(work)[:2], self.left(work)), (["SIA Kernel: SIA: Order 1 (a-0001)", "t: mine"], []))
+        self.assertEqual((self.at(work), self.events("project_saved")), (self.at(self.copy), []))
+
+    def half(self, smudge: str, comes: dict, files: dict | None = None, **how) -> tuple[Path, dict]:
+        """A folder into which this is to come. For the file w.big, near the end, git runs this line of shell. And what is there before."""
+        work = self.connected(**how, files={".gitattributes": "*.big filter=net\n", "w.big": "mine\n", "z.txt": "mine\n", **(files or {})})
+        self.finished({"w.big": "mine\nSIA\n", "z.txt": "SIA\n", **comes})
+        for key, value in {"filter.net.smudge": smudge, "filter.net.clean": "cat", "filter.net.required": "true"}.items():
+            git(work, "config", key, value)
+        return work, self.on_the_disk(work)
+
+    def kill(self, *who: str) -> str:
+        """The line of half that ends these, once: git, and SIA, which started git."""
+        once = shlex.quote(str(self.home.path / "ended"))
+        pids = " ".join({"SIA": "$(ps -o ppid= -p $PPID)", "git": "$PPID"}[x] for x in who)
+        return f"[ -e {once} ] || {{ : > {once}; kill -9 {pids}; }}"
+
+    def until(self, goes: Path) -> str:
+        """And the one that waits for this file, for half a minute."""
+        return f"for n in $(seq 600); do [ -e {shlex.quote(str(goes))} ] && break; sleep 0.05; done; cat"
+
+    def ended(self) -> None:
+        """SIA is ended while it brings that in, by the line of half."""
+        self.assertEqual(self.home.sia("project", "bring", "front").returncode, -signal.SIGKILL)
+
+    def test_a_bring_that_breaks_off_leaves_each_file_as_it_was(self):
+        """Also the one whose filter fails: git took that away to write it anew. How git wrote the others can have come with them."""
+        work, before = self.half("false", {"a/new.txt": "SIA\n", "app.txt": B, "lines.txt": "SIA\n",
+                                           ".gitattributes": "*.big filter=net\nlines.txt eol=crlf\n"})
+        for _ in range(2):
+            self.assertRegex(self.bring(expect=1), r"^Nothing changed in your folder\. git says: .*w\.big.*\. SIA took back what had come by then\. "
+                                                   r"Once that is put right, do this again\.$")
+            self.assertEqual((self.on_the_disk(work), (work / "a").exists(), self.left(work)), (before, False, []))
+            self.assertEqual((self.starts(), self.history(work)[0]), ("", "t: mine"), "none of it is taken for yours")
+        git(work, "config", "filter.net.smudge", "cat")
+        self.assertEqual((self.bring(), self.left(work), (work / "w.big").read_text()), (f"#1 is in {work} now.", [], "mine\nSIA\n"))
+        self.assertEqual((work / "lines.txt").read_bytes(), b"SIA\r\n")
+
+    def test_the_same_where_the_disk_has_no_second_name_for_a_file_and_no_lock(self):
+        work, before = self.half("false", {"app.txt": B, "away.txt": None}, {"away.txt": "mine\n"})
+        with mock.patch.object(os, "link", side_effect=OSError(errno.EXDEV, "Cross-device link")), \
+                mock.patch.object(project_tree.fcntl, "flock", side_effect=OSError(errno.ENOTSUP, "Operation not supported")), \
+                mock.patch.object(own_folder, "_in_turn", return_value=contextlib.nullcontext()):
+            self.assertIn("SIA took back what had come by then", own_folder.command(self.k, "bring", "front", False, ())[1])
+        self.assertEqual((self.on_the_disk(work), self.left(work)), (before, []))
+
+    def test_there_sia_does_not_ask_the_filter_that_failed_about_a_file_that_git_did_not_come_to(self):
+        """As where Git LFS has no network: it fails for each large file, and with a copy of one SIA can see by itself that it is the old one."""
+        work, before = self.half("false", {"app.txt": B, "x.big": "SIA\n"}, {"x.big": "mine\n"})
+        with mock.patch.object(os, "link", side_effect=OSError(errno.ENOTSUP, "Operation not supported")):
+            for _ in range(2):
+                self.assertIn("SIA took back what had come by then", own_folder.command(self.k, "bring", "front", False, ())[1])
+                self.assertEqual((self.on_the_disk(work), self.left(work)), (before, []))
+
+    def test_a_name_that_changes_only_in_its_capitals_or_accents(self):
+        """On a disk of a Mac the new name is there already: it is the old file."""
+        texts = {"button.txt": "one\n", "Docs/a.md": "mine\n", "Notes.txt": "hello\n", "caf\u00e9.txt": "mine\n"}
+        comes = {"Button.txt": "one\n", "docs/a.md": "mine\n", "NOTES.txt": "SIA\n", "cafe\u0301.txt": "SIA\n"}
+        work, before = self.half("false", {**dict.fromkeys(texts), **comes}, texts, saves=False)
+        self.assertIn("SIA took back what had come by then", self.bring(expect=1))
+        self.assertEqual((self.on_the_disk(work), self.left(work)), (before, []))
+        git(work, "config", "filter.net.smudge", "cat")
+        self.put(work, {"Notes.txt": "typed\n"})
+        self.assertIn("SIA's work touches Notes.txt, and what you changed there is in no commit yet", self.bring(expect=1))
+        self.put(work, {"Notes.txt": "hello\n"})
+        probe = Path(tempfile.mkdtemp(dir=self.home.path))
+        (probe / "a").touch()
+        if not (probe / "A").exists():  # as most disks of a Linux: there it is another file
+            self.put(work, {"Button.txt": "typed\n"})
+            self.assertIn("Button.txt of yours is in no commit", self.bring(expect=1))
+            (work / "Button.txt").unlink()
+        self.assertEqual(self.bring(), f"#1 is in {work} now.")
+        there = {x: was[0].decode() for x, was in self.on_the_disk(work).items()}
+        self.assertEqual(({x: there.get(x) for x in comes}, len(there)), (comes, len(before)))
+
+    def test_a_filter_that_fails_for_such_a_name_changes_nothing(self):
+        """SIA writes that one after git is done, when nothing can be taken back any more."""
+        work, before = self.half("false", {"w.big": "mine\n", "photo.big": None, "Photo.big": "SIA\n"}, {"photo.big": "mine\n"})
+        self.assertRegex(self.bring(expect=1), r"^Nothing changed in your folder\. git says: ")
+        self.assertEqual((self.on_the_disk(work), self.left(work), (work / ".git/sia-coming").exists()), (before, [], False))
+        git(work, "config", "filter.net.smudge", "cat")
+        self.assertEqual((self.bring(), self.left(work), (work / "Photo.big").read_text()), (f"#1 is in {work} now.", [], "SIA\n"))
+
+    def test_a_file_whose_place_a_folder_takes_comes_back(self):
+        """git makes that folder first, and can break off before it writes anything into it."""
+        folder = {"notes": None, "notes/a/x.big": "SIA\n"}
+        work, before = self.half("false", folder, {"notes": "mine\n"})
+        self.assertIn("SIA took back what had come by then", self.bring(expect=1))
+        self.assertEqual((self.on_the_disk(work), self.starts(), self.left(work), self.history(work)[0]), (before, "", [], "t: mine"))
+        self.setUp()
+        work, before = self.half(self.kill("SIA", "git"), folder, {"notes": "mine\n"})
+        self.ended()
+        self.put(work, {"notes/.DS_Store": "the Finder was there"})
+        self.assertEqual(self.starts(), f"SIA is not done with what it was bringing into {work}: {work}/notes is a folder now, and a file of yours was there. "
+                                        "Put that right and do this again, and SIA goes on from there. What stood there before is in "
+                                        f"{work}/.git/sia-coming")
+        shutil.rmtree(work / "notes")
+        self.assertEqual((self.starts(), self.on_the_disk(work), self.left(work), self.history(work)[0]), ("", before, [], "t: mine"))
+
+    def test_a_folder_that_you_made_there_since_stays(self):
+        work, _ = self.half(self.kill("SIA", "git"), {"notes": "SIA\n"}, {"notes": "mine\n"})
+        self.ended()
+        self.put(work, {"notes": None})
+        self.put(work, {"notes/a.txt": "typed since\n"})
+        self.assertEqual((self.starts(), self.last(work).get("notes/a.txt"), self.left(work)), ("", "typed since\n", []))
+
+    def test_what_sia_first_had_to_put_right_is_said(self):
+        """By the next bring, by a try, and at the end of a piece of work."""
+        def ended() -> None:
+            (self.home.path / "ended").unlink(missing_ok=True)
+            git(work, "config", "filter.net.smudge", self.kill("SIA", "git"))
+            self.ended()
+            git(work, "config", "filter.net.smudge", "false")
+        work, before = self.half("cat", {"app.txt": B, "a/new.txt": "SIA\n"})
+        right = f"SIA was cut off the last time that it brought work into {work}. It has now put 3 files there right."
+        ended()
+        self.assertRegex(self.bring(expect=1), rf"^{re.escape(right)} Nothing else changed in your folder\. git says: .*w\.big")
+        self.assertRegex(self.bring(expect=1), r"^Nothing changed in your folder\. git says: .*w\.big")
+        ended()
+        self.assertEqual(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"][0], right.removesuffix("."))
+        ended()
+        a = {**self.k.runs.get("a-0001"), "project": {"name": "front"}}
+        for _ in range(2):  # at its start, and before its work is merged
+            project_flow._take_newer(self.k, a, self.p)
+        self.assertEqual(project_flow._done(a, "It is merged.").ending.reason, f"Done. It is merged. {right}")
+        self.assertEqual((self.on_the_disk(work), self.left(work)), (before, []))
+        ended()
+        git(work, "config", "filter.net.smudge", "cat")
+        self.assertEqual((self.bring(), self.left(work)), (f"{right} #1 is in {work} now.", []))
+
+    def test_ctrl_c_leaves_nothing_half_done_and_says_what_is_there_now(self):
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))  # also where the tests run in the background
+        work, before = self.half("kill -INT $PPID $(ps -o ppid= -p $PPID); sleep 1; cat", {"app.txt": B, "a/new.txt": "SIA\n"})
+        self.assertEqual(self.bring(expect=1), "Nothing changed in your folder. You stopped it.")
+        self.assertEqual((self.on_the_disk(work), self.left(work), (work / ".git/sia-coming").exists()), (before, [], False))
+        git(work, "config", "filter.net.smudge", "cat")
+        real = project_tree._their_git
+
+        def stopped(folder, *args, **how):
+            """At the end of git, when all of it has come."""
+            said = real(folder, *args, **how)
+            if args[0] == "merge":
+                raise KeyboardInterrupt
+            return said
+        with mock.patch.object(project_tree, "_their_git", stopped):
+            self.assertEqual(own_folder.command(self.k, "bring", "front", False, ()), (0, f"#1 is in {work} now."))
+            self.finished({"two.txt": "SIA\n"})
+            with mock.patch.object(project_tree, "_settle", side_effect=KeyboardInterrupt):  # a second time, while SIA settles it
+                self.assertEqual(own_folder.command(self.k, "bring", "front", False, ()),
+                                 (1, "You stopped it before SIA was done. Do this again, and SIA goes on from there."))
+        self.assertEqual((self.starts(), self.left(work), (work / "app.txt").read_text(), (work / "two.txt").read_text()), ("", [], B, "SIA\n"))
+
+    def test_a_copy_that_was_cut_off_is_not_taken_for_your_file(self):
+        """Where the disk has no second name for a file it is put back as a copy, and SIA can be ended in the middle of that too."""
+        long, real = "".join(f"line {n}\n" for n in range(2000)), shutil.copy2
+        for since in ({}, {"notes/a.txt": "typed since\n"}):
+            with self.subTest(since):
+                self.setUp()
+                work, before = self.half(self.kill("SIA", "git"), {"notes/a.txt": "SIA\n"}, {"notes/a.txt": long})
+                self.ended()
+
+                def cut_off(file, to, **how):
+                    if Path(os.fsdecode(file)).read_text() == long:
+                        Path(os.fsdecode(to)).write_text(long[:5000])
+                        raise Ended.Now
+                    return real(file, to, **how)
+                with mock.patch.object(os, "link", side_effect=OSError(errno.EXDEV, "Cross-device link")):
+                    with mock.patch.object(shutil, "copy2", cut_off), self.assertRaises(Ended.Now):
+                        project_tree.mend(work)
+                    self.put(work, since)
+                    project_tree.mend(work)
+                self.assertEqual({x: y[0].decode() for x, y in self.on_the_disk(work).items()}, {**{x: y[0].decode() for x, y in before.items()}, **since})
+
+    @unittest.skipUnless(hasattr(os, "chflags"), "only a Mac locks a file")
+    def test_what_is_locked_in_the_finder_is_named_and_the_work_comes_once_it_is_unlocked(self):
+        work = self.connected(files={"brief.txt": "mine\n", "docs/a.txt": "mine\n"})
+        self.finished({"brief.txt": "SIA\n", "docs/new.txt": "SIA\n"})
+        self.finished({"other.txt": "SIA\n"})
+        before = self.on_the_disk(work)
+        for x in ("brief.txt", "docs"):
+            with self.subTest(x):
+                os.chflags(work / x, stat.UF_IMMUTABLE)
+                self.addCleanup(lambda x=x: (work / x).exists() and os.chflags(work / x, 0))
+                said, now = self.bring(expect=1), (self.starts(), self.on_the_disk(work), self.left(work))
+                os.chflags(work / x, 0)
+                self.assertEqual(said, f"Nothing changed in your folder. {x} is locked, and SIA's work changes it. In the Finder, choose Get Info for it, take "
+                                       "away the tick at Locked, and do this again. Without #1 the others can come in. To leave it out:\n"
+                                       "    sia project leave-out front 1")
+                self.assertEqual(now, ("", before, []))
+        self.assertEqual((self.bring(), self.left(work)), (f"#1 and #2 are in {work} now.", []))
+
+    @unittest.skipUnless(sys.platform == "darwin", "only a Mac has such a rule for one file")
+    def test_what_sia_may_not_delete_holds_up_nothing(self):
+        work = self.connected(files={"brief.txt": "mine\n"})
+        self.finished({"brief.txt": "SIA\n", "app.txt": B})
+        before = self.on_the_disk(work)
+        subprocess.run(["chmod", "+a", "everyone deny delete", str(work / "brief.txt")], check=True)
+        self.addCleanup(subprocess.run, ["chmod", "-R", "-N", str(self.home.path)])
+        for _ in range(2):
+            self.assertRegex(self.bring(expect=1), r"^Nothing changed in your folder\. git says: .*brief\.txt.*\. SIA took back what had come by then\.")
+            self.assertEqual((self.starts(), self.on_the_disk(work), self.left(work)), ("", before, []))
+        subprocess.run(["chmod", "-N", str(work / "brief.txt")], check=True)
+        self.assertEqual((self.bring(), self.left(work)), (f"#1 is in {work} now.", []))
+        self.assertEqual([x.name for x in (work / ".git").glob("sia-*")], [], "it goes once SIA may delete it")
+
+    @unittest.skipIf(os.geteuid() == 0, "root may read and write everything")
+    def test_where_it_cannot_be_taken_back_that_is_said_until_it_can(self):
+        """What can be put right is, all the same: also the file that git had taken away."""
+        work, before = self.half("chmod 555 shut; false", {"app.txt": B, "shut/a.txt": "SIA\n", "shut/new.txt": "SIA\n"}, {"shut/a.txt": "mine\n"})
+        still = rf"SIA is not done with what it was bringing into {work}: \[Errno 13\] Permission denied: '{work}/shut/.+'\. Put that right and do " \
+                rf"this again, and SIA goes on from there\. What stood there before is in {work}/\.git/sia-coming"
+        self.assertRegex(self.bring(expect=1), rf"^git says: .*w\.big.*\. {still}\.$")
+        self.assertRegex(self.starts(), rf"^{still}$")
+        self.assertRegex(self.bring(expect=1), rf"^{still}\.$")
+        self.assertEqual({x for x, now in self.on_the_disk(work).items() if now != before.get(x)}, {"shut/a.txt", "shut/new.txt"})
+        self.assertEqual(self.history(work)[0], "t: mine")
+        (work / "shut").chmod(0o755)
+        self.assertEqual((self.starts(), self.on_the_disk(work), self.left(work), (work / ".git/sia-coming").exists()), ("", before, [], False))
+
+    def test_what_had_come_when_the_computer_went_off_is_taken_back_and_what_you_did_since_stays(self):
+        long = "".join(f"line {n}\n" for n in range(2000))
+        changed = ("app.txt", "cut.txt", "empty.txt", "shorter.txt")
+        work, before = self.half(self.kill("SIA", "git"), {**dict.fromkeys(changed, long), "a/new.txt": "SIA\n", "away.txt": None, "cut-new.txt": long,
+                                                                          "typed.txt": "SIA\n"}, {**dict.fromkeys(changed, A), "away.txt": "mine\n"})
+        self.ended()
+        self.assertEqual((sorted(set(before) - set(self.on_the_disk(work))), (work / "app.txt").read_text()), (["away.txt", "w.big"], long),
+                         "it was in the middle")
+        self.assertFalse((work / ".git/index.lock").exists())
+        self.put(work, {"cut.txt": long[:4096], "cut-new.txt": long[:8192], "empty.txt": ""})  # as git leaves what it was just writing
+        yours = {"shorter.txt": long[:-10], "typed.txt": "typed since\n"}
+        self.put(work, yours)
+        self.assertEqual(self.starts(), "")
+        there = self.on_the_disk(work)
+        self.assertEqual({x: there.pop(x)[0].decode() for x in yours}, yours)
+        self.assertEqual((there, (work / "a").exists()), ({x: was for x, was in before.items() if x not in yours}, False))
+        self.assertEqual((git(work, "show", "--format=%s", "--name-only", "HEAD").split("\n\n"), self.left(work)),
+                         (["Saved before SIA works on #2", "shorter.txt\ntyped.txt\n"], []))
+        self.assertEqual([(e["attempt"], e["project"], e["files"]) for e in self.events("project_bring_mended")], [("a-0002", "front", 7)])
+
+    def test_git_that_goes_on_after_sia_was_ended_is_waited_for(self):
+        goes = self.home.path / "goes"
+        work, _ = self.half(f"{self.kill('SIA')}; sleep 2; {self.until(goes)}", {"app.txt": B})  # long enough for git to tell how far it is
+        self.ended()
+        still = f"What SIA brought into {work} before is still coming in. Do this again in a minute. If SIA says the same then, restart the computer first"
+        self.assertEqual((self.bring(expect=1), self.starts(), self.history(work)[0]), (f"{still}.", still, "t: mine"))
+        goes.touch()
+        for _ in range(200):
+            if (said := self.starts()) != still:
+                break
+            time.sleep(0.05)
+        self.assertEqual((said, self.history(work)[0], self.left(work)), ("", "SIA Kernel: SIA: Order 1 (a-0001)", []))
+        self.assertEqual(self.bring(), f"There is nothing to bring in: no finished work waits for {work}.")
+
+    def test_what_you_did_with_git_before_the_next_one_stays(self):
+        """Also where SIA makes no commits itself."""
+        goes = self.home.path / "goes"
+        for ends in (True, False):
+            with self.subTest(git_was_ended_too=ends):
+                self.setUp()
+                kills = self.kill("SIA", "git") if ends else f"{self.kill('SIA')}; {self.until(goes)}"
+                work, _ = self.half(kills, {"a.txt": "SIA\n", "app.txt": B}, saves=False)
+                self.ended()
+                if ends:
+                    git(work, "add", "a.txt")
+                    git(work, "commit", "-q", "-m", "I take this one")
+                    self.assertEqual((self.starts(), (work / "app.txt").read_text(), (work / "w.big").read_text(), self.left(work)), ("", A, "mine\n", []))
+                    self.assertEqual((self.history(work)[0], (work / "a.txt").read_text()), ("t: I take this one", "SIA\n"))
+                    continue
+                self.put(work, {"app.txt": "staged\n"})
+                git(work, "add", "app.txt")
+                goes.touch()
+                while "still coming in" in self.starts():
+                    time.sleep(0.05)
+                self.assertEqual((self.left(work), git(work, "show", ":app.txt")), (["M  app.txt"], "staged\n"))
+
+    def came(self, comes: dict, files: dict | None = None, **how) -> Path:
+        """A folder into which this came, and SIA was ended before it did anything more."""
+        work, _ = self.half("cat", comes, files, **how)
+        with mock.patch.object(project_tree, "_settle", side_effect=Ended.Now), contextlib.suppress(Ended.Now):
+            own_folder.command(self.k, "bring", "front", False, ())
+        self.assertEqual(self.history(work)[0], "SIA Kernel: SIA: Order 1 (a-0001)")
+        return work
+
+    def test_a_commit_that_you_make_after_all_of_it_had_come_does_not_take_it_out(self):
+        for how, staged in ((("--", "own.txt"), []), (("-a",), ["A  a/new.txt"]),
+                            ((), ["A  a/new.txt", "M  app.txt", "D  away.txt", "M  w.big", "M  z.txt"])):
+            with self.subTest(how):
+                self.setUp()
+                work = self.came({"app.txt": B, "a/new.txt": "SIA\n", "away.txt": None}, {"away.txt": "mine\n", "own.txt": "mine\n"}, saves=False)
+                there = self.on_the_disk(work)
+                self.put(work, {"own.txt": "typed\n"})
+                git(work, "add", "own.txt")
+                git(work, "commit", "-q", "-m", "by hand", *how)
+                self.assertEqual((self.starts(), self.left(work), self.history(work)[0]), ("", staged, "t: by hand"))
+                now = self.on_the_disk(work)
+                self.assertEqual({**now, "own.txt": 0}, {**there, "own.txt": 0})
+
+    def test_what_you_took_back_in_a_commit_since_does_not_come_again(self):
+        """After all of it had come: what SIA had changed, made and taken away."""
+        for revert in (True, False):
+            with self.subTest(revert=revert):
+                self.setUp()
+                work = self.came({"app.txt": B, "a/new.txt": "SIA\n", "away.txt": None}, {"away.txt": "mine\n"})
+                if revert:
+                    git(work, "reset", "-q", "--hard")
+                    git(work, "revert", "--no-edit", "HEAD")
+                else:
+                    self.put(work, {"app.txt": A, "a/new.txt": None, "away.txt": "mine\n"})
+                    git(work, "add", "-A")
+                    git(work, "commit", "-q", "-m", "not that")
+                there, last = self.on_the_disk(work), self.at(work)
+                self.assertEqual((self.starts(), self.on_the_disk(work), self.left(work), self.at(work)), ("", there, [], last))
+
+    def test_what_the_disk_did_not_have_yet_when_the_computer_went_off_is_written_again(self):
+        """git was at its end by then. A file whose text had not gone to the disk is empty afterwards, or ends with a whole page of it."""
+        long = "".join(f"line {n}\n" for n in range(2000))
+        work = self.came({".gitattributes": "*.big filter=net\n*.crlf eol=crlf\n", "gone/run.sh": "SIA\n", "docs/new.txt": "SIA\n", "typed.txt": "SIA\n",
+                          **dict.fromkeys(("app.txt", "cut.crlf", "shorter.txt", "taken.txt"), long)}, {"app.txt": A, "taken.txt": A})
+        there, own = self.on_the_disk(work), work / ".git/sia-coming/index"
+        self.put(work, {".gitattributes": "", "app.txt": "", "gone/run.sh": None, "docs/new.txt": None})
+        (work / "cut.crlf").write_bytes(there["cut.crlf"][0][:8192])
+        (work / "gone").rmdir()
+        own.write_bytes(own.read_bytes()[:-9000] if own.stat().st_size > 9000 else b"")
+        yours = {"shorter.txt": long[:-10], "typed.txt": "typed since\n", "taken.txt": None}
+        self.put(work, yours)
+        git(work, "rm", "-q", "--cached", "taken.txt")
+        (work / "docs").rmdir()
+        (work / "docs").write_text("a file of mine\n")
+        self.assertEqual(self.starts(), "")
+        now = self.on_the_disk(work)
+        self.assertEqual({x: now.get(x, there[x])[:2] for x in there if x not in (*yours, "docs/new.txt")},
+                         {x: was[:2] for x, was in there.items() if x not in (*yours, "docs/new.txt")})
+        self.assertEqual({x: now[x][0].decode() if x in now else None for x in (*yours, "docs")}, {**yours, "docs": "a file of mine\n"})
+        self.assertEqual((git(work, "show", "--format=%s", "--name-only", "HEAD").split(), self.left(work)),
+                         (["Saved", "before", "SIA", "works", "on", "#2", "docs", "docs/new.txt", "shorter.txt", "taken.txt", "typed.txt"], []))
+
+    def test_the_disk_has_all_of_it_before_sia_forgets_what_stood_there(self):
+        for smudge, code in (("cat", 0), ("false", 1)):
+            with self.subTest(smudge):
+                self.setUp()
+                work, _ = self.half(smudge, {"app.txt": B, "a/new.txt": "SIA\n"})
+                note, synced, real = work / ".git/sia-coming/what", set(), os.fsync
+
+                def fsync(file: int) -> None:
+                    real(file)
+                    if note.exists():
+                        synced.add(os.fstat(file).st_ino)
+                with mock.patch.object(project_tree.os, "fsync", fsync):
+                    self.assertEqual(own_folder.command(self.k, "bring", "front", False, ())[0], code)
+                there = [work / x for x in (".", "a", "a/new.txt", "app.txt", "w.big", "z.txt")]
+                self.assertEqual([x for x in there if x.exists() and x.stat().st_ino not in synced], [])
+
+    def test_a_disk_that_cannot_be_asked_for_that_holds_up_nothing_and_one_that_could_not_write_does(self):
+        work, _ = self.half("cat", {"app.txt": B})
+        for why, code, says in ((errno.EIO, 1, "SIA is not done with what it was bringing into"), (errno.EACCES, 0, f"#1 is in {work} now.")):
+            def fsync(file: int, why=why) -> None:
+                if (work / ".git/sia-coming/what").exists():
+                    raise OSError(why, os.strerror(why))
+            with self.subTest(says), mock.patch.object(project_tree.os, "fsync", fsync):
+                done, said = own_folder.command(self.k, "bring", "front", False, ())
+                self.assertEqual((done, says in said), (code, True), said)
+
+    def test_where_sias_own_note_is_damaged_a_run_goes_on_and_you_hear_what_to_do(self):
+        work = self.came({"app.txt": B})
+        for text in ("", "\0" * 90):
+            (work / ".git/sia-coming/what").write_text(text)
+            said = (f"SIA was cut off while it brought work into {work}, and its note of what that was is damaged, so it cannot put that right by itself. "
+                    f"Look whether your files are as you want them. The old ones are in {work}/.git/sia-coming, under numbers. Then move that folder to "
+                    "another place, and do this again")
+            self.assertEqual((self.starts(), self.bring(expect=1)), (said, f"{said}."))
+        shutil.move(work / ".git/sia-coming", self.home.path)
+        self.assertEqual((self.starts(), (work / "app.txt").read_text()), ("", B))
+
+    def test_wherever_it_is_ended_the_next_one_leaves_all_of_it_or_nothing(self):
+        """Before each change on the disk that SIA itself makes, also in the next one."""
+        work, _ = self.half("cat", {"app.txt": B, "a/new.txt": "SIA\n", "away.txt": None, "empty.txt": "SIA\n", "button.txt": None, "Button.txt": "mine\n"},
+                            {"away.txt": "mine\n", "empty.txt": "", "button.txt": "mine\n"})
+        comes, copy = self.at(self.copy), self.home.path / "one of them"
+        git(work, "fetch", "-q", str(self.copy), "main")
+        for how in ("cat", "false"):  # git brings all of it, and it breaks off
+            git(work, "config", "filter.net.smudge", how)
+            texts, ended = {x: y[0] for x, y in self.on_the_disk(work).items()}, 0
+            for n in range(1, 99):
+                shutil.rmtree(copy, ignore_errors=True)
+                shutil.copytree(work, copy, symlinks=True)
+                with contextlib.suppress(limits.ConfigError), Ended(copy, n) as first:
+                    project_tree.forward(copy, comes)
+                if not first.now:
+                    break
+                with Ended(copy, n // 2) as second:
+                    project_tree.mend(copy)
+                project_tree.mend(copy)
+                ended += second.now
+                there = {x: y[0] for x, y in self.on_the_disk(copy).items()}
+                if self.at(copy, "HEAD") == comes:
+                    self.assertEqual((there["app.txt"], "away.txt" in there, there.get("Button.txt")), (B.encode(), False, b"mine\n"), (how, n))
+                else:
+                    self.assertEqual(there, texts, (how, n))
+                self.assertEqual((self.left(copy), (copy / ".git/sia-coming").exists()), ([], False), (how, n))
+            self.assertGreater(ended, 3, "it was ended twice")
+
+    def test_what_git_keeps_out_of_the_folder_stays_out_when_something_comes(self):
+        """As after `git sparse-checkout`."""
+        work = self.connected(files={"web/a.txt": "a\n", "far/b.txt": "b\n"})
+        git(work, "sparse-checkout", "set", "web")
+        self.finished({"web/a.txt": "SIA\n", "far/b.txt": "SIA\n", "far/new.txt": "SIA\n"})
+        self.assertEqual((self.bring(), (work / "far").exists(), self.left(work)), (f"#1 is in {work} now.", False, []))
+        self.put(work, {"web/a.txt": "mine\n"})
+        self.assertEqual((self.starts(), self.files(self.copy)), ("", ["README.md", "app.txt", "far/b.txt", "far/new.txt", "web/a.txt"]))
+
+    def test_what_git_keeps_out_of_the_folder_does_not_read_as_taken_back(self):
+        """Nobody can tell there whether a commit took SIA's work back or only did not know of it. So it is staged, and the person sees it."""
+        work = self.connected(saves=False, files={"web/a.txt": "a\n", "web/own.txt": "mine\n", "far/b.txt": "b\n", "far/c.txt": "c\n"})
+        git(work, "sparse-checkout", "set", "web")
+        self.finished({"web/a.txt": "SIA\n", "far/b.txt": "SIA\n", "far/c.txt": None, "far/new.txt": "SIA\n"})
+        with mock.patch.object(project_tree, "_settle", side_effect=Ended.Now), contextlib.suppress(Ended.Now):
+            own_folder.command(self.k, "bring", "front", False, ())
+        self.put(work, {"web/own.txt": "typed\n"})
+        git(work, "add", "web/own.txt")
+        git(work, "commit", "-q", "-m", "with an old index")
+        self.assertEqual((self.starts(), self.left(work)), ("", ["M  far/b.txt", "D  far/c.txt", "A  far/new.txt", "M  web/a.txt"]))
+
+    def test_nothing_comes_while_another_program_works_with_git_there(self):
+        work, before = self.half("cat", {"app.txt": B})
+        lock = work / ".git/index.lock"
+        lock.touch()
+        self.assertEqual(self.bring(expect=1), f"Nothing changed in your folder. Another program works with git in {work} now, or was ended while it did. "
+                                               f"Once none does any more, delete {lock} if it is still there, and do this again.")
+        self.assertEqual((self.on_the_disk(work), self.at(work)), (before, self.at(self.copy, "main^")))
+        lock.unlink()
+        self.assertEqual(self.bring(), f"#1 is in {work} now.")
+
+    def test_what_comes_while_you_make_a_commit_is_taken_back_too(self):
+        work, before = self.half("cat", {"app.txt": B})
+        yours = git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "-p", "main", "-m", "by hand", "main^{tree}").strip()
+        git(work, "config", "filter.net.smudge", f"git update-ref refs/heads/main {yours}; cat")
+        self.assertIn("SIA took back what had come by then", self.bring(expect=1))
+        self.assertEqual((self.on_the_disk(work), self.at(work), self.left(work)), (before, yours, []))
+
+    def test_one_that_was_cut_off_is_finished_by_the_next(self):
+        """What is at its place while another git works there stops it at just that step."""
+        work = self.connected(files={"old.txt": "old\n"})
+        self.put(work, {"app.txt": B, "new.txt": "mine\n", "old.txt": None})
+        was = self.at(work)
+        for lock in ("index.lock", "refs/heads/main.lock"):
+            with self.subTest(lock):
+                (work / ".git" / lock).touch()
+                self.assertRegex(self.starts(), rf"^git says: .*{lock}")
+                self.assertRegex(self.bring(expect=1), r"^Nothing changed in your folder\. git says: ")
+                (work / ".git" / lock).unlink()
+                self.assertEqual((self.at(work), self.at(self.copy), (work / "app.txt").read_text()), (was, was, B))
+        self.assertEqual((self.starts(), self.left(work), self.at(work, "HEAD^"), self.at(self.copy)), ("", [], was, self.at(work)))
+        self.assertEqual(self.files(work), ["README.md", "app.txt", "new.txt"])
+
+    def test_a_commit_that_you_make_just_then_stays(self):
+        work = self.connected(files={".gitattributes": "*.big filter=slow\n"})
+        self.put(work, {"a.big": "mine\n"})
+        yours = git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "-p", "main", "-m", "by hand", "main^{tree}").strip()
+        git(work, "config", "filter.slow.clean", f"git update-ref refs/heads/main {yours}; cat")
+        self.assertRegex(self.starts(), "^git says: .*cannot lock ref")
+        self.assertEqual((self.at(work), self.at(self.copy)), (yours, yours))
+        git(work, "config", "--unset", "filter.slow.clean")
+        self.assertEqual((self.starts(), self.history(work)[:2], self.left(work)), ("", ["SIA Kernel: Saved before SIA works on #2", "t: by hand"], []))
+
+    def test_what_the_environment_says_of_git_does_not_count(self):
+        work, other = self.connected(), self.workdir(self.home.path / "other", {"OTHER.md": "mine\n"})
+        self.put(work, {"app.txt": B})
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git"), "GIT_AUTHOR_NAME": "Nobody", "GIT_INDEX_FILE": str(other / ".git/index")}):
+            self.assertEqual(self.starts(), "")
+        self.assertEqual((self.history(work)[0], self.left(work)), ("SIA Kernel: Saved before SIA works on #1", []))
+        self.assertEqual((self.history(other), self.left(other)), (["t: what it had"], []))
+
+    def test_a_git_that_does_not_end_holds_up_no_run(self):
+        work = self.connected(files={".gitattributes": "*.big filter=slow\n"})
+        git(work, "config", "filter.slow.clean", "sleep 5")
+        self.put(work, {"a.big": "mine\n"})
+        before = self.at(work), self.left(work)
+        with mock.patch.object(publish, "GIT_TIMEOUT_SECONDS", 1):
+            self.assertEqual(self.starts(), "git did not finish within 1 seconds")
+        self.assertEqual((self.at(work), self.left(work)), before)
+
+    @unittest.skipIf(os.geteuid() == 0, "root may read and write everything")
+    def test_where_sia_may_not_read_or_write_it_goes_on_from_the_last_commit(self):
+        work = self.connected()
+        self.put(work, {"app.txt": B, "shut.txt": "mine\n"})
+        was = self.at(work)
+        for shut, why in ((work / "shut.txt", rf"^SIA cannot read all of {work}: shut\.txt cannot be opened\."), (work / ".git/objects", "^git says: .*permission"),
+                          (work / ".git/index", rf"^git says: .*index|^SIA cannot save what is in {work} ")):
+            with self.subTest(shut.name):
+                shut.chmod(0o500 if shut.is_dir() else 0)
+                try:
+                    said = self.starts()
+                finally:
+                    shut.chmod(0o755 if shut.is_dir() else 0o644)
+                self.assertRegex(said, why)
+                self.assertEqual((self.at(work), self.at(self.copy)), (was, was))
+
+    def test_a_full_disk_holds_up_no_run(self):
+        work = self.connected()
+        self.put(work, {"app.txt": B})
+        with mock.patch.object(project_tree.shutil, "copy2", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            self.assertEqual(self.starts(), f"SIA cannot save what is in {work} ([Errno {errno.ENOSPC}] No space left on device)")
+        self.assertEqual((self.starts(), self.last(self.copy)["app.txt"]), ("", B))
+
+    def test_very_much_that_is_new_is_not_saved(self):
+        work = self.connected(files={"large.txt": "much of what was there\n" * 9})
+        self.put(work, {"new.txt": "123456\n", "more.txt": "123456\n", "large.txt": "changed\n" * 90})
+        with mock.patch.object(project_tree, "MOST_NEW", 13):
+            self.assertRegex(self.starts(), rf"^{work} has \d+ MB of new files, and SIA saves at most \d+ MB of them at once, so move away what the project does not need, or name it in \.gitignore$")
+        self.assertEqual(self.history(work)[0], "t: mine")
+        with mock.patch.object(project_tree, "MOST_NEW", 14):
+            self.assertEqual(self.starts(), "")
+
+    def test_the_branch_that_sia_goes_by_is_saved_where_it_is_open(self):
+        work = self.connected()
+        (work / ".git/info/exclude").write_text("diary.txt\n")
+        git(work, "checkout", "-q", "-b", "idea")
+        self.put(work, {"app.txt": "of the idea\n"})
+        self.assertEqual((self.starts(), self.at(work, "main"), self.left(work)), ("", self.at(work, "idea"), [" M app.txt"]), "it is open nowhere")
+        tree = self.home.path / "a worktree"
+        git(work, "worktree", "add", "-q", str(tree), "main")
+        self.put(tree, {"app.txt": B, "diary.txt": "mine\n"})
+        self.assertEqual((self.starts(), self.last(self.copy)), ("", {"README.md": "front end\n", "app.txt": B}))
+        self.assertEqual((self.left(tree), self.left(work), (work / "app.txt").read_text()), ([], [" M app.txt"], "of the idea\n"))
+        away = tree.rename(self.home.path / "away")
+        said = self.starts()
+        self.assertTrue(said.endswith(f"If you deleted it, tell git so first: `git -C {work} worktree remove '{tree}'`"), said)
+        away.rename(tree)
+
+    def test_what_git_keeps_out_of_the_folder_is_not_taken_for_deleted(self):
+        """As after `git sparse-checkout`."""
+        work = self.connected(files={"web/a.txt": "a\n", "far/b.txt": "b\n"})
+        git(work, "sparse-checkout", "set", "web")
+        self.assertFalse((work / "far").exists())
+        self.put(work, {"web/a.txt": "mine\n"})
+        self.assertEqual((self.starts(), self.files(self.copy)), ("", ["README.md", "app.txt", "far/b.txt", "web/a.txt"]))
+        self.assertEqual((self.last(self.copy)["web/a.txt"], self.left(work)), ("mine\n", []))
+
+    def test_a_file_that_you_told_git_to_leave_alone_stays_out(self):
+        """As one that holds a password only on this computer."""
+        work = self.connected(files={"a.ini": "none\n", "b.ini": "none\n"})
+        git(work, "update-index", "--skip-worktree", "a.ini")
+        git(work, "update-index", "--assume-unchanged", "b.ini")
+        for text in (B, "again\n"):
+            self.put(work, {"app.txt": text, "a.ini": "a secret\n", "b.ini": "a secret\n"})
+            self.assertEqual((self.starts(), self.left(work)), ("", []))
+            self.assertEqual(self.last(self.copy), {"README.md": "front end\n", "app.txt": text, "a.ini": "none\n", "b.ini": "none\n"})
+
+    def test_a_change_in_the_moment_of_the_last_one_is_seen(self):
+        """git knows a file by its size and time. Where both can be the same it goes by the time of its own index."""
+        work = self.connected()
+        git(work, "config", "core.trustctime", "false")
+        for text in (A, B):
+            self.put(work, {"app.txt": text})
+            os.utime(work / "app.txt", ns=(10**18, 10**18))
+            if text == A:
+                git(work, "update-index", "--refresh")
+                os.utime(work / ".git/index", ns=(10**18, 10**18))
+        self.assertEqual((self.starts(), self.last(self.copy)["app.txt"]), ("", B))
+
+    def test_a_folder_whose_name_changed_only_in_its_capitals_is_the_same_one(self):
+        work = self.connected(files={"Docs/one.txt": "1\n"})
+        if not (work / "docs").exists():
+            self.skipTest("on this disk it is another one")
+        (work / "Docs").rename(work / "docs")
+        self.put(work, {"docs/two.txt": "2\n"})
+        self.assertEqual((self.starts(), self.files(self.copy)), ("", ["Docs/one.txt", "Docs/two.txt", "README.md", "app.txt"]))
+
+    def test_another_project_in_the_place_of_yours_gets_no_commit(self):
+        self.connected()
+        other = self.workdir(self.home.path / "other", {"OTHER.md": "another project\n"})
+        self.write_config(lambda raw: raw["projects"]["front"].update(folder=str(other)))
+        self.put(other, {"OTHER.md": "changed\n"})
+        self.assertIn("shares no commit with SIA's copy of front", self.starts())
+        self.assertIn("shares no commit with SIA's copy of front", self.bring(expect=1))
+        self.assertEqual((self.history(other), self.left(other)), (["t: what it had"], [" M OTHER.md"]))
 
 
 if __name__ == "__main__":

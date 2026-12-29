@@ -225,16 +225,17 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
                  "Orders in its own repository (ADR-0027). public <name> yes says that everyone may read what SIA writes in its "
                  "repository, and no takes that back: without it SIA writes only in a private one. packages <name> yes lets its tests, "
                  "and the agents that work on it, install packages on Linux, where nothing in the sandbox reaches the internet by "
-                 "itself. A host after yes is open too, and no takes it all back. goal <name> \"<goal>\" says what "
+                 "itself. A host after yes is open too, and no takes it all back. saves <name> yes has SIA make a commit of what you "
+                 "changed in your folder before it works on that, and no ends it. goal <name> \"<goal>\" says what "
                  "it should become, and SIA goes by that when it judges the Orders. line <name> <Line> sends its Orders through that "
                  "installed Line, and through the home's when no Line is named. folder <name> <directory> says which one is your own "
                  "checkout, so that SIA's page lists your git worktrees, and no directory forgets it")
-    sp.add_argument("action", choices=("add", "list", "queue", "public", "packages", "goal", "line", "folder", "onboard", "first-commit",
+    sp.add_argument("action", choices=("add", "list", "queue", "public", "packages", "saves", "goal", "line", "folder", "onboard", "first-commit",
                                        "try", "bring", "leave-out", "offer", "remove"))
     sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
                                             "for onboard, your folder of the project, or owner/repo; for first-commit, a folder")
     sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name; "
-                                            "for folder, your own checkout; for public, yes or no; for packages, no, or yes and the hosts "
+                                            "for folder, your own checkout; for public and saves, yes or no; for packages, no, or yes and the hosts "
                                             "beside the usual registries; for leave-out and offer, finished Orders")
     sp.add_argument("--check", default="", help="the check command, for example \"npm test\", or \"true\" while there are no tests (the Kernel runs only this; it reads none from the repo)")
     sp.add_argument("--branch", default=None, help="the branch to deliver to (default: the repository's own default branch)")

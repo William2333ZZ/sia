@@ -767,7 +767,8 @@ A folder that is a clone of a repository on GitHub is a folder too: its finished
 (ADR-0048). Who wants pull requests connects the repository.
 SIA starts from a commit. A folder without one gets it from SIA, on the person's yes (`new_folder.make`), so that nobody has to
 write git commands first. The AI reads every file in it. So what can hold a secret stays out, and with it what a tool makes anew
-and what is larger than 50 MB. SIA names these before the yes, and in `.gitignore`. It goes by names and cannot see a secret
+and what is larger than 50 MB. A link that leads out of its folder stays out too: SIA works on no project with one, and would refuse the
+folder with its first commit. SIA names these before the yes, and in `.gitignore`. It goes by names and cannot see a secret
 inside another file, and it says that too.
 SIA looks in the project's files for the command that tests it, and only suggests it (`new_folder.found_check`). A command that finds no
 test passes for ever, and nobody would notice. So SIA suggests none that it can see to test nothing, to hide a failure, never to end,
@@ -776,3 +777,56 @@ the command once, and the person sees its last lines.
 A project without tests is connected with the check `true`. An older SIA can run that too, and it passes each time. It says nothing
 about a change, so SIA says that the project has no tests yet, and nowhere that they pass (`Project.has_tests`).
 Enforced by `projects.registry`, `project_tree.channel`, `tests/test_any_folder.py` and `tests/test_new_folder.py`.
+
+## ADR-0050. Where nobody but SIA makes commits, SIA makes them
+
+ADR-0049 gave a folder its first commit. SIA goes by commits after that too (ADR-0048), so a person who never makes one was left
+behind. The next piece of work started from the files of the first day, without a word. When SIA's work touched a file that they had
+edited, `sia project bring` told them to commit it first, and there the way ended for them.
+Now SIA makes that commit itself, where the project says so (`projects.<name>.saves`): before a Run goes on from the folder,
+before finished work comes in, and before it tries the tests again. It is one of the person's commits as any other, so all of
+ADR-0048 holds for it as it is.
+Who has it follows from the history. When a folder is connected and nobody but SIA ever made a commit there, it is on, else it is off.
+Whoever commits by hand decides what is a version, and half a change of theirs is none. It is settled once for a folder, so a first commit by
+hand later does not end it, and `sia project saves` changes it. Another folder of the same project can have commits of other people. So where
+it is on and the person names another folder, the history of that one decides, and SIA says so when it ends. It never begins that way, as a
+person can have said no.
+A Run takes what is new twice, at its start and before its work is merged, and SIA saves both times. The tests then run on what the
+folder has at that moment, and the work fits there. So a page that is half done in an editor can come before the tests, and
+they can fail on it. The other way the work would be tested on old files, and would not fit when it comes in.
+The AI reads what is in a commit. So the rules of the first commit hold for each new file (`new_folder.look`). A file that is in a
+commit already goes in as it is now, whatever it is called. SIA writes nothing in `.gitignore`: without a yes that would be one more change of
+theirs that they did not make.
+A repository inside the folder stays out, as a project with a submodule is one that SIA cannot work on. So does a link that leads out of its
+folder, also where a file was that is in a commit: that file is then gone in the next one.
+Each piece of work says at its end which new files stayed out, why, and what to do when one is to go in (`Holds.left_out`). Without it a whole folder
+could be missing, and nobody would know. It is a note and no question, as the work goes on without them. What `.gitignore` leaves out is not
+named: the person said that. Nor is what a tool makes anew, which would stand there each time and which nobody misses.
+The person's own git makes the commit by its parts (`add`, `write-tree`, `commit-tree`, `update-ref`) in an index of its own.
+`git commit` would run hooks, sign, and take what is staged as it was. The parts do none of that, and a filter such as that of Git LFS
+still makes its pointers. The real index follows before the branch does. Cut off between the two, everything is staged and
+nothing is lost, and the next time makes the commit.
+When SIA cannot save, a Run goes on from the last commit and says so at its end, and nothing comes into the folder.
+One lock for each project (`folder.lock`) keeps a save apart from another one and from work that is just coming in, of which it would
+take the first half for the person's. The lock of a landing does not do: it is held while the tests run.
+A bring that git broke off left such a half too, and the next save took it for the person's, with a file gone that git had only
+taken away to write it anew. So before git begins, the folder's own git gets a folder `sia-coming`: the two commits, what git is to write
+or to clear, and each file that stands there, as a second name of it. A disk without second names gets a copy, and there a file that goes back
+gets its place only once the copy is whole. When git stops, also at Ctrl-C, SIA puts each file back at once. When SIA was
+ended too, the next save, bring or start of a Run does that first, and says how many files that were. The old files are kept because git cannot
+always make them again: the filter that made it stop may be the one that they need. A file that the person has changed since stays as they have
+it. Where git made a folder in the place of a file, that folder goes again. If something is in it by then, SIA names the folder and waits.
+What git wrote is known by its content, and what it was cut off in ends with a whole page of the disk. git works on an index of its own
+there, so its lock does not stay in the way of the person's git, and it holds a lock on `sia-coming` for as long as it is at work.
+When all of it had come before SIA was ended, the next one finishes it, also after a commit that the person made meanwhile. What they took back
+in that commit, and have in their folder as it was, does not come again. git does not wait
+until a file is on the disk. So when the computer went off then, a file can be missing or cut off, and SIA writes it again. Before SIA lets go of
+`sia-coming`, it waits until each of these files is on the disk. It asks that for each one: `sync` waits for what every other program writes too.
+Then `sia-coming` gets another name in one step, and is rubbish. What SIA may not delete in it holds up nothing, and goes a later time. A file that
+the person locked in the Finder is named before git begins, as git cannot replace it.
+What the person saves in the very moment in which git brings something in can be lost, as with `git pull`: git looks at a file first and writes it
+later. That is short, but where a filter fetches large files, as that of Git LFS does, it can be minutes. SIA does not notice it.
+A disk of a Mac finds a file under its name in other capitals too. So where SIA's work changes only these, the old file is neither what comes nor in
+its way: git takes the old name away, and SIA writes the new one as it writes a missing file. Nothing can be taken back by then, so a filter of
+theirs has to make that file once before git begins.
+Enforced by `own_folder._save`, `project_tree.save`, `project_tree.mend` and `tests/test_own_folder.py`.

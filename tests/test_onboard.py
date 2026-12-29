@@ -887,6 +887,150 @@ class LocalHome(Case):
         return clone
 
 
+class Saves(LocalHome):
+    """Whether SIA makes the commits in the person's folder (Project.saves)."""
+
+    def saves(self, *words: str, expect: int = 0) -> str:
+        r = self.home.sia("project", "saves", *words)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        return r.stdout.rstrip("\n")
+
+    def there(self, name: str = "front") -> bool | None:
+        """What the config says of it, None for nothing."""
+        return self.raw()["projects"][name].get("saves")
+
+    def test_the_command_says_it_and_takes_it_back(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        self.assertEqual(self.saves("front", "yes"), f"{projects.SAVES}. To end that: `sia project saves front no`.")
+        self.assertIn("; SIA saves the versions of your folder;", self.home.sia("project", "list").stdout)
+        self.assertEqual((self.there(), projects.registered(Kernel(self.home.path))["front"].saves), (True, True))
+        self.home.sia("project", "add", "front", "local/front", "--check", "true")
+        self.assertEqual((self.raw()["projects"]["front"]["check"], self.there()), (["true"], True), "another test command changes nothing about it")
+        self.assertIn("works from what you commit there", self.saves("front", "no"))
+        self.assertNotIn("SIA saves", self.home.sia("project", "list").stdout)
+        self.assertEqual([(e["project"], e["saves"]) for e in self.home.events("project_saves_set")], [("front", True), ("front", False)])
+        for wrong in (("front",), ("front", "maybe"), ("nobody", "yes")):
+            with self.subTest(wrong):
+                self.saves(*wrong, expect=2)
+        self.assertFalse(self.there())
+
+    def test_only_a_folder_can_have_it(self):
+        self.home.setup({}, parallel=1)
+        self.seed({"README.md": "front end\n"})
+        self.onboard(*FRONT)
+        before = self.snapshot()
+        self.assertEqual(self.saves("front", "yes", expect=2), "Nothing changed: someone/sia-front is a repository on GitHub, and SIA saves only a folder on this computer.")
+        self.assertEqual(self.snapshot(), before)
+        entry = {**self.raw()["projects"]["front"], "saves": True}
+        self.assertFalse(projects.registry({"projects": {"front": entry}})[0]["front"].saves, "nor when somebody writes it there")
+
+    def test_an_older_sia_takes_a_config_that_has_it_and_this_one_takes_only_yes_or_no(self):
+        """The key of a later SIA stands for this one, to which an older SIA does not know it."""
+        entry = {"repo": "local/front", "check": ["true"]}
+        self.assertEqual(projects.registry({"projects": {"front": {**entry, "of-a-later-sia": True}}})[1], "")
+        self.assertEqual(projects.registry({"projects": {"front": {**entry, "saves": "no"}}}), ({}, "Project front's saves must be true or false"))
+
+
+class WhoSaves(LocalHome):
+    """Connecting a folder settles it: SIA makes the commits where nobody else ever made one."""
+    FROM_COMMITS = "SIA works from what you commit, and makes no commits for you"
+
+    def first_commit(self) -> Path:
+        """The folder of a person who does not know git, with the first commit that SIA made."""
+        self.local_home()
+        shop = self.home.path / "shop"
+        shop.mkdir()
+        (shop / "index.html").write_text("mine\n")
+        self.assertEqual(self.home.sia("project", "first-commit", str(shop)).returncode, 0)
+        return shop
+
+    def by(self, folder: Path, committer: str, author: str = "Ann <ann@example.com>") -> None:
+        """One more commit there."""
+        who = {f"GIT_{of}_{part}": said for of, whole in (("COMMITTER", committer), ("AUTHOR", author))
+               for part, said in zip(("NAME", "EMAIL"), whole.rstrip(">").split(" <"))}
+        with mock.patch.dict(os.environ, who):
+            subprocess.run(["git", "-c", "maintenance.auto=false", "commit", "-q", "--allow-empty", "-m", "more"], cwd=folder, check=True)
+
+    def there(self, name: str = "shop") -> bool | None:
+        return self.raw()["projects"][name].get("saves")
+
+    def test_where_only_sia_made_commits_it_goes_on_making_them(self):
+        shop = self.first_commit()
+        self.by(shop, "SIA Kernel <sia-kernel@localhost>")
+        plan = self.data(str(shop), "--check", "true", "--dry-run")
+        step, = [s for s in plan["steps"] if s["text"] == projects.SAVES]
+        self.assertEqual((step["change"], step["undo"]), (True, "Undo: `sia project saves shop no`"))
+        self.assertIn("starts from the newest version of your folder. Your files change only when you say so", plan["steps"][0]["text"])
+        self.assertIn(f"from the last version of {shop} (", plan["steps"][1]["text"])
+        self.assertEqual(" ".join(s["text"] for s in plan["steps"]).count("commit"), 1, "only where it says what a version is")
+        self.assertIn(f"- Done: {projects.SAVES}. Undo: `sia project saves shop no`\n", self.onboard(str(shop), "--check", "true"))
+        self.assertTrue(self.there())
+        self.by(shop, "Ann <ann@example.com>")
+        self.assertIn(f"- Already: {projects.SAVES}\n", self.onboard(str(shop)))
+        self.home.sia("project", "saves", "shop", "no")
+        git(shop, "reset", "-q", "--hard", "HEAD~1")
+        self.assertNotIn(projects.SAVES, self.onboard(str(shop)))
+        self.assertFalse(self.there(), "it was said once, and connecting again changes nothing about it")
+
+    def test_where_anybody_else_made_one_it_makes_none(self):
+        shop = self.first_commit()
+        for who in ("Ann <ann@example.com>", "SIA <sia-kernel@localhost.example.com>", "SIA <asia-kernel@localhost>", "GitHub <noreply@github.com>", "Ann <>"):
+            with self.subTest(who):
+                self.by(shop, who, "SIA Kernel <sia-kernel@localhost>")
+                self.by(shop, "SIA Kernel <sia-kernel@localhost>")
+                said = self.data(str(shop), "--check", "true", "--dry-run")["steps"]
+                self.assertEqual([s["change"] for s in said if s["text"] == self.FROM_COMMITS], [False])
+                self.assertIn("so commit what it should have. SIA writes in your folder only when you say so, and only finished work", said[0]["text"])
+                git(shop, "reset", "-q", "--hard", "HEAD~2")
+        self.by(shop, "Ann <ann@example.com>")
+        self.assertIn(f"- Already: {self.FROM_COMMITS}. To have it make them: `sia project saves shop yes`\n", self.onboard(str(shop), "--check", "true"))
+        self.assertIs(self.there(), False)
+        self.assertNotIn(self.FROM_COMMITS, self.onboard(str(shop)), "that is no news")
+
+    def test_another_folder_settles_it_anew(self):
+        """In the other one somebody else can have made commits, and half a change of theirs would go in as a version."""
+        shop = self.first_commit()
+        self.onboard(str(shop), "--check", "true")
+        alike, mixed = self.home.path / "other/alike", self.home.path / "other/shop"
+        for clone in (alike, mixed):
+            git(self.home.path, "clone", "-q", str(shop), str(clone))
+        self.by(mixed, "Ann <ann@example.com>")
+        said, onboarded = f"{projects.NOT_SAVED}. To have it make them there too: `sia project saves shop yes`.", ("--same", "--name", "shop")
+        for folder, is_on, ends in ((alike, True, False), (shop, True, False), (mixed, False, True), (shop, False, False), (mixed, False, False)):  # a no holds
+            r = self.home.sia("project", "folder", "shop", str(folder))
+            self.assertEqual((r.returncode, said in r.stdout, self.there()), (0, ends, is_on), (folder, r.stdout))
+        self.home.sia("project", "folder", "shop", str(shop))
+        self.assertEqual([e["saves"] for e in self.home.events("project_saves_set")], [False])
+        self.home.sia("project", "saves", "shop", "yes")
+        self.assertIn(f"- Already: {projects.SAVES}\n", self.onboard(str(alike), *onboarded))
+        self.assertTrue(self.there())
+        self.assertIn(f"- Done: {projects.NOT_SAVED}. Undo: `sia project saves shop yes`\n", self.onboard(str(mixed), *onboarded))
+        self.assertFalse(self.there())
+        self.home.sia("project", "saves", "shop", "yes")
+        self.assertNotIn(projects.NOT_SAVED, self.home.sia("project", "folder", "shop", str(mixed)).stdout + self.onboard(str(mixed)))
+        self.assertTrue(self.there(), "they said so for this folder")
+        self.assertNotIn(projects.NOT_SAVED, self.onboard(str(alike), *onboarded))
+        self.home.sia("project", "saves", "shop", "no")
+        self.assertNotIn(projects.SAVES, self.onboard(str(shop), *onboarded))
+        self.assertFalse(self.there(), "a no holds")
+
+    def test_a_folder_that_an_older_sia_connected_gets_it_when_you_connect_it_again_and_not_before(self):
+        shop = self.first_commit()
+        self.onboard(str(shop), "--check", "test -f index.html")
+        raw = self.raw()
+        del raw["projects"]["shop"]["saves"]
+        (self.home.kernel / "config.json").write_text(json.dumps(raw))
+        self.by(shop, "SIA Kernel <sia-kernel@localhost>")
+        r = self.home.sia("project", "try", "shop")
+        self.assertEqual((r.returncode, "SIA takes the newer commits" in r.stdout, projects.SAVES in r.stdout), (0, True, False), r.stdout)
+        self.assertIsNone(self.there())
+        self.assertTrue(self.data(str(shop), "--dry-run")["connected"], "it needs that for nothing")
+        self.assertIn(f"- Done: {projects.SAVES}", self.onboard(str(shop)))
+        self.assertTrue(self.there())
+
+
 class LocalQueue(LocalHome):
     def test_without_github_nobody_is_asked_who_may_read(self):
         work = self.local_home({1: impl_writes({"app.txt": "home page\n"})})
@@ -1106,6 +1250,22 @@ class LocalQueue(LocalHome):
                                                                   "is now: `sia project folder front <folder>`"]))
         self.assertEqual(self.home.sia("project", "folder", "front", str(self.home.path / "moved")).returncode, 0)
         self.assertIn("symbolic links", json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"][0])
+
+    def test_a_try_takes_a_repair_that_is_in_no_commit_where_sia_makes_them(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        self.home.sia("project", "saves", "front", "yes")
+        self.assertIn(f"\nSIA takes no change until it passes. Repair it in {work} and write this again, or", self.home.sia("project", "try", "front").stdout)
+        (work / "app.txt").write_text("home page\n")
+        (work / ".git/MERGE_HEAD").write_text(git(work, "rev-parse", "HEAD") + "\n")
+        said = json.loads(self.home.sia("project", "try", "front", "--json").stdout)
+        self.assertFalse(said["passed"])
+        self.assertRegex(said["notes"][0], "^SIA goes by your last commit, because it cannot save what you changed since: .+[a-z]$")
+        (work / ".git/MERGE_HEAD").unlink()
+        r = self.home.sia("project", "try", "front")
+        self.assertEqual((r.returncode, git(work, "log", "-1", "--format=%s").strip(), git(work, "status", "--porcelain")),
+                         (0, "Saved before SIA tries your tests", ""), r.stdout)
+        self.assertRegex(r.stdout, r"^- Done: SIA takes the newer commits .+\nSIA tries ")
 
     def test_a_try_goes_on_when_the_newer_commits_cannot_be_taken(self):
         work = self.local_home()

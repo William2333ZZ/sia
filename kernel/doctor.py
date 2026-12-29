@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kernel import agents, candidate_checks, config, filelock, github_channel, kernel_gate, kernels, launcher, limits, line_packages
-from kernel import login_check, model_login, onboard, project_tree, projects, questions, sandbox_run, supply
+from kernel import login_check, model_login, onboard, own_folder, project_tree, projects, questions, sandbox_run, supply
 
 MINIMUM_PYTHON = (3, 10)  # bin/sia says the same before anything loads (tests/test_oldest_python checks they agree)
 LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository
@@ -496,7 +496,7 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
     else:
         mine = projects.folder_of(k.config.raw()["projects"][name]) if p.here else None
         try:
-            notes = _taken(k, name, mine)
+            notes = _taken(k, p, mine)
             if not as_json:
                 questions.say(*(onboard.told(s, False) for s in notes), f"SIA tries `{p.check_text}` once, in the sandbox, on its copy of "
                               f"{p.name}. This uses none of your plan. Ctrl-C ends it.")
@@ -509,6 +509,7 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
         return code, json.dumps({"passed": passed, "says": says, "notes": [*(s.text for s in notes), *besides]}, ensure_ascii=False)
     if passed is False:
         repair = (f"Push a repair to {p.repo} and write this again" if not p.here else
+                  f"Repair it in {mine} and write this again" if mine and p.saves else
                   f"Commit a repair on the branch {project_tree.branch_there(k, name) or p.branch} of {mine} and write this again" if mine else
                   "Commit a repair in your folder and connect that again")
         says += (f"\nSIA takes no change until it passes. {repair}, or give another command: "
@@ -516,16 +517,22 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
     return code, "\n".join((f"It passed. {says}" if passed else says, *besides))
 
 
-def _taken(k, name: str, mine: str | None) -> list[onboard.Step]:
-    """What SIA took from the person's folder, if it knows one, and why it took nothing (onboard.catch_up)."""
+def _taken(k, p: project_tree.Project, mine: str | None) -> list[onboard.Step]:
+    """What SIA took from the person's folder, if it knows one, and why it took nothing, or not what is in no commit there
+    (own_folder.save, onboard.catch_up)."""
     if mine is None:
         return []
+    notes = []
     try:
         if not os.path.isdir(mine):
-            raise onboard.Refused("that folder is not there any more", f"Say where it is now: `sia project folder {name} <folder>`")
-        return onboard.catch_up(k, name, mine)
+            raise onboard.Refused("that folder is not there any more", f"Say where it is now: `sia project folder {p.name} <folder>`")
+        if p.saves:
+            saved = own_folder.save(k, p, before="SIA tries your tests")
+            unsaved = saved.newer and f"SIA goes by your last commit, because it cannot save what you changed since: {saved.newer.rstrip('.')}"
+            notes = [onboard.Step(text, note=True) for text in (saved.mended, unsaved) if text]
+        return [*notes, *onboard.catch_up(k, p.name, mine)]
     except (onboard.Refused, limits.ConfigError) as e:
-        return [onboard.Step(f"SIA took nothing from {mine}: {str(e).rstrip('.')}", note=True)]
+        return [*notes, onboard.Step(f"SIA took nothing from {mine}: {str(e).rstrip('.')}", note=True)]
 
 
 # ---------------------------------------------------------------- sia init

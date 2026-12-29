@@ -2,6 +2,11 @@
 
 On `master` since 0.3.0:
 
+- You need no git for your own edits. In a folder where nobody but SIA ever made a commit, SIA saves a version of what you changed
+  each time before it uses what is there, and names the new files that it leaves out. `sia project saves <name> yes` or `no`
+  changes that for a folder.
+- When git has to stop while finished work comes into your folder, SIA takes back what had come by then, also after the computer
+  went off. What you changed since then stays.
 - `sia status` says when the guard has not looked for more than five minutes while SIA runs, with when it last looked and
   the command that prints its job again. `docs/operator-guide.md`, under Keep it running, says what to do with it.
 - The page's first view shows the whole factory at once. On a screen of 1920 by 1080 you need not scroll: whether SIA runs well,
@@ -12,8 +17,9 @@ On `master` since 0.3.0:
   again, although the result was there. Now it takes the result.
 - Any folder on your computer can be a project, also when SIA's own Orders are on GitHub. Nothing about it goes to GitHub, and
   what SIA finishes comes into that folder when you say so.
-- A folder without a git commit gets its first one from SIA when you say so. What can hold a secret, large files and what tools
-  make anew stay out of it, and SIA names them first. SIA also suggests a command that tests the project, where it finds one.
+- A folder without a git commit gets its first one from SIA when you say so. What can hold a secret, large files, links that lead
+  out of their folder and what tools make anew stay out of it, and SIA names them first. SIA also suggests a command that tests
+  the project, where it finds one.
 - A project without tests can be connected with `--check true`. SIA then says that it has none yet, and not that they pass.
 - On the page all of this goes by clicks: Connect a Project…, then your folder. You type no command, and need no account on GitHub.
 - On the page a question begins with the title that its agent gave it, and nothing of it stands there twice. What SIA says beside
