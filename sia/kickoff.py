@@ -58,6 +58,9 @@ BUILDER_CHECK = ("Check command: @@CHECK@@\n"
 NO_TESTS_CHECK = ["true"]
 BUILDER_NO_TESTS = "The project has no tests yet, so try what you changed yourself before you hand it over."
 BUILDER_GITHUB = "Do not change files under .github/; such a change is handed back."
+# #1325: on macOS a station's sandbox blocks Mach name lookup, so only Playwright's single-process headless shell draws a file page.
+SEE_WEB_PAGE_MACOS = ("To see a web page on macOS: npx -y playwright install chromium-headless-shell, then run it with "
+                      "--no-sandbox --single-process --screenshot=<file> on a file:// address. Chrome and WebKit do not start here.")
 BUILDER_EMPTY = ("The repository is empty and has no commits: "
                  "first build the smallest skeleton that makes the check command run.")
 # Order #1265: a project's Run gets the project's goal at ../goal.md when the owner set one. The sentence holds
@@ -244,7 +247,7 @@ def builder(item: dict | None, request: str = "", bugfix: bool = False, remote_c
     goal = BUILDER_GOAL.replace("@@START@@", BUILDER_NO_START if empty else BUILDER_START)
     lines = [BUILDER_HEAD, goal.replace("@@WHAT@@", _what(item)[0]), _order_block(item, request)]
     if project:
-        lines += [GOAL, _check(project, BUILDER_CHECK, BUILDER_NO_TESTS), BUILDER_GITHUB]
+        lines += [GOAL, _check(project, BUILDER_CHECK, BUILDER_NO_TESTS), BUILDER_GITHUB, SEE_WEB_PAGE_MACOS]
     if empty:
         lines.append(BUILDER_EMPTY)
     lines.append(BUILDER_HANDOFF)
@@ -281,7 +284,7 @@ def reviewer(item: dict | None, request: str = "", copy: str = "copy", prior_rep
         lines.append(REVIEWER_SOURCES)
     lines = [line.replace("@@COPY@@", copy) for line in lines]
     if project:  # put in after the copy's name is filled, so the command stays verbatim
-        lines.insert(3, GOAL + "\n" + _check(project, REVIEWER_CHECK, REVIEWER_NO_TESTS))
+        lines.insert(3, GOAL + "\n" + _check(project, REVIEWER_CHECK, REVIEWER_NO_TESTS) + "\n" + SEE_WEB_PAGE_MACOS)
     if last:
         lines.append(REVIEWER_LAST)
     return "\n".join(lines)
@@ -305,6 +308,7 @@ def line_preamble(project: dict, reviews: bool, copy: str, tools=()) -> str:
         lines += [_check(project, BUILDER_CHECK, BUILDER_NO_TESTS), BUILDER_GITHUB]
         if project["empty"]:
             lines.append(BUILDER_EMPTY)
+    lines.append(SEE_WEB_PAGE_MACOS)
     lines.append(LINE_TOOLS + ", ".join(f"../line/tools/{t}" for t in tools) + "." if tools else LINE_NO_TOOLS)
     lines.append(LINE_DATA)
     return "\n".join(lines)
