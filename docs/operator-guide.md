@@ -337,6 +337,11 @@ open, a dialog says why. That page ends by itself after a day in which no tab as
 takes about 25 MB of memory. Time that the computer sleeps does not count. A tab that your browser put to sleep asks for
 nothing, so after such a day it may say that it cannot connect. Click SIA again then.
 
+You can leave that page open for as long as you like, also while you update SIA. Within a few minutes it is the page of the
+new SIA, by itself. It waits while you are at something there: a sheet is open, the cursor is in a field, or the page says
+why a click did nothing. What you wrote stays. A click on SIA brings the new page at once. A page that you opened in a
+terminal stays as it is: end it with Ctrl+C, and open it again.
+
 The app opens the one home that the command names, and it keeps the proxy and the `PATH` of the terminal where you typed it,
 without the folders of the project where you stood. So run it again, in a terminal where `sia open` works, after you move
 SIA or the home, or when a click no longer finds Python. If a version manager chooses that for you, set a version for

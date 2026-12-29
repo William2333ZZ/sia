@@ -72,6 +72,10 @@ class Case(test_open.Case):
 from kernel import kernels, launcher
 kernels.entry = lambda: Path({str(self.entry)!r})
 launcher.SYSTEM = os.environ.get("SYSTEM", sys.platform)
+if "PORTS" in os.environ:
+    launcher.PAGE_PORTS = range(*map(int, os.environ["PORTS"].split("-")))
+first, end = os.environ.pop("BEFORE_IT_ENDS_A_PAGE", ""), console._end
+console._end = lambda *given: (os.system(first), end(*given)) if first else end(*given)
 sys.exit("""))
         self.entry.chmod(0o755)
 
@@ -502,6 +506,74 @@ exit $code
         shutil.rmtree(self.kept, ignore_errors=True)
         self.click()
         self.until(self.opened)
+
+
+class Renews(Case):
+    """SIA was updated while a page of its is open, and that page asks for the newer one (`sia open --renew`)."""
+
+    def renew(self, **env: str) -> tuple[int, str]:
+        return self.sia("open", "--renew", answers=(), **{"PORTS": "1024-65536", **env})  # these pages are on random ones
+
+    def test_the_newer_page_comes_first_and_then_takes_the_place_with_the_same_link(self):
+        self.app()
+        for _ in range(2):  # a page that came so gives way like any other
+            self.click()
+            old, link = self.pages()[-1], self.said_link()
+            opened, count = self.opened(), len(self.pages())
+            self.newer()
+            self.assertEqual(self.renew()[0], runs.EXIT_PAUSED, "it is only on this computer yet: getting it can take minutes")
+            self.assertEqual((len(self.pages()), self.answers(link)), (count, True))
+            self.assertEqual(self.renew(), (runs.EXIT_OK, ""))
+            self.gone(old["pid"])
+            new = self.pages()[-1]
+            self.assertIn(self.commit, new["program"])
+            self.assertEqual({x: new[x] for x in ("--home", "--sia", "--until-unused")}, {x: old[x] for x in ("--home", "--sia", "--until-unused")})
+            self.assertEqual((self.said_link(), self.answers(link)), (link, True))
+            self.assertNotIn(link.partition("#key=")[2], subprocess.run(["ps", "-Awwo", "command="], capture_output=True, text=True).stdout)
+            self.assertEqual((self.opened(), self.shown()), (opened, []), "nobody clicked")
+            self.assertEqual((self.renew()[0], len(self.pages())), (runs.EXIT_OK, count + 1), "it is this SIA's own now")
+            self.click()
+            self.until(lambda: len(self.opened()) > len(opened))
+            self.assertEqual((self.opened()[-1], len(self.pages())), (link, count + 1), "a click finds it")
+
+    def test_a_click_in_the_same_moment_brings_the_one_page(self):
+        self.app()
+        self.click()
+        self.newer()
+        self.assertEqual(self.renew()[0], runs.EXIT_PAUSED)
+        self.assertEqual(self.renew(BEFORE_IT_ENDS_A_PAGE=shlex.join(self.argv("--home", str(self.home), "open", "--clicked")))[0], runs.EXIT_OK)
+        self.until(lambda: len(self.opened()) == 2)
+        self.assertEqual((len(self.pages()), self.opened()[-1]), (2, self.said_link()))
+        self.assertTrue(self.answers(self.said_link()))
+        self.click()
+        self.until(lambda: len(self.opened()) == 3)
+        self.assertEqual((len(self.pages()), self.opened()[-1]), (2, self.said_link()))
+
+    def test_a_page_stays_while_the_newer_one_cannot_be_had(self):
+        self.app()
+        self.click()
+        link = self.said_link()
+        self.newer()
+        self.program("git", f'#!/bin/sh\ncase "$*" in *fetch*) echo no network >&2; exit 1;; esac\nexec "{shutil.which("git")}" "$@"\n')
+        for _ in range(2):
+            code, out = self.renew()
+            self.assertEqual((code, len(self.pages()), self.answers(link)), (runs.EXIT_REFUSED, 1, True), out)
+            self.assertIn("no network", out)
+
+    def test_nothing_else_gives_way(self):
+        self.app()
+        self.assertEqual((self.renew(), self.pages()), ((runs.EXIT_OK, ""), []), "no page is open")
+        link = self.link(self.background("open", "--no-browser"))
+        self.newer()
+        for _ in range(2):
+            self.assertEqual((self.renew(), len(self.pages()), self.answers(link)), ((runs.EXIT_OK, ""), 1, True), "a terminal shows this one")
+        self.end_pages()
+        self.gone(self.pages()[0]["pid"])
+        self.click()
+        link = self.said_link()
+        self.newer()
+        for _ in range(2):
+            self.assertEqual((self.renew(PORTS="1-2"), len(self.pages()), self.answers(link)), ((runs.EXIT_OK, ""), 2, True), "an agent could listen there")
 
 
 class TheApp(Case):

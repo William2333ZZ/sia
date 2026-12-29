@@ -9,6 +9,10 @@ On `master` since 0.3.0:
   went off. What you changed since then stays.
 - SIA says how to find its app: press Command and Space, type SIA, press Enter, or on Linux type SIA in the list of your apps.
   `sia start` and `sia open --app` say so, and so does the page once it is closed.
+- A page that you opened with a click can stay open for good. After an update of SIA it goes over to the new one by itself, while
+  you are at nothing there, and what you wrote stays. A page that is open during this update cannot do that yet: click SIA once
+  more.
+- Loading the page again no longer loses SIA's last answer to a wish, nor the page of a wish that you just sent.
 - `sia status` says when the guard has not looked for more than five minutes while SIA runs, with when it last looked and
   the command that prints its job again. `docs/operator-guide.md`, under Keep it running, says what to do with it. Each command
   that stands there under “Held up” is in one line now, so you can copy it.
