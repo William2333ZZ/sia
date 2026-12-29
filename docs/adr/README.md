@@ -596,13 +596,21 @@ Code there can do all that the person can, so who chooses it matters:
   counts only for the process that holds the lock. A click ends such a page at once when SIA names another commit since. A
   page that a terminal shows it leaves alone for as long as that answers.
 - What such a page prints, its link too, goes to a file in `~/.sia-open` that only the person can read, new at each start.
+- A tab can stay open for weeks, and SIA is updated meanwhile. So the server of a page that a click opened looks which SIA
+  answers for its home. When that is another one, and nobody is at anything on the page, it runs `sia open --renew`. This
+  gets the newer page while the old one goes on. Only the next call ends the old one and starts the new one, at the same
+  address and with the same key, and the tabs that are open go on with it. The key goes from one page to the next by the
+  standard input, since an agent on macOS can read a command line and an environment. For about a second nobody has the
+  address. So this is done only on one of the ten ports where no agent can listen. When a click comes in the same moment,
+  its page stays. The page's server asks, and not the new Kernel's dispatcher: only the server knows whether somebody is at
+  something, and it has the environment of the click.
 
 `--console <folder>` runs a copy the person names, unchecked: their own program, their own choice, for that one time.
 What the pin does not hold: a mistake in the pinned commit, a Python or git on the person's `PATH` that is not what it
 says, or another program of theirs that changes a file between the check and the start.
 What the key does not hold: whoever is given the link. And on an address that is not one of the ten, an agent of a Run can
 listen once the page has ended: a tab that is still open there and loads again shows that agent's page.
-Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_make_way`, `_show`, `_clicked`),
+Enforced by `kernel/console.py` (`COMMIT`, `_whole`, `_already_up`, `_make_way`, `_show`, `_clicked`, `renew`),
 `kernel/desktop.py` (`App`), `kernel/launcher.py` (`PAGE_PORTS`, `network_rules`), the console's own tests of its key and of
 how it ends, `kernel/kernel_line.py` (`WAY_BACK`), `tests/test_open.py`, `tests/test_desktop.py`,
 `tests/test_isolation.py`, `tests/test_kernel_scope_all.py` and `tests/test_release.py`.

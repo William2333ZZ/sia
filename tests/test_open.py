@@ -50,7 +50,8 @@ with open(os.environ["STARTED"], "a") as f:
     python = subprocess.run(["python3", "-c", "import sys; print(sys.version)"], capture_output=True, text=True).stdout.strip()
     print(json.dumps({**said, "pid": os.getpid(), "program": sys.argv[0], "proxy": os.environ.get("HTTPS_PROXY"), "python": python}), file=f)
 time.sleep(float(os.environ.get("PAGE_STARTS_IN", 0)))
-print(f"SIA console: http://127.0.0.1:{s.server_port}/#key={secrets.token_urlsafe(32)}\\n{ENDS}", flush=True)
+key = sys.stdin.readline().strip() if "--keep-key" in sys.argv else secrets.token_urlsafe(32)
+print(f"SIA console: http://127.0.0.1:{s.server_port}/#key={key}\\n{ENDS}", flush=True)
 s.serve_forever()
 '''
 # A browser notes its command line, and the link that it opens or that the file it opens leads to

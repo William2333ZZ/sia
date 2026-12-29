@@ -397,6 +397,8 @@ def _main(argv: list[str]) -> int:
         at = Path(os.path.realpath(args.folder or args.home))
         if args.clicked:
             return desktop.tried(at) if args.app else console.click(at, desktop.notify)
+        if args.renew:
+            return console.renew(at)
         if args.app:
             return desktop.put(at)
         return console.run(at, args.port, args.console, not args.no_browser, desktop.hint(at))
