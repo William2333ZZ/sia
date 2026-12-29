@@ -253,6 +253,13 @@ On the page you see all work, ask for something new, start it, and answer what w
 try its tests, give it a goal, bring what SIA finished into your folder, and stop SIA and start it again. Limits, logins, who
 may read a repository, and the last yes to a change of SIA's own Kernel stay in the terminal.
 
+Its first view, Today, shows the whole factory at once. On a screen of 1920 by 1080 all of it is in sight without
+scrolling: in one sentence whether SIA runs well, what waits for you, the last hour of each Line, and on the same clock
+the tokens that SIA writes, how hard the processor works and how much of that is SIA, how full the memory is, and what
+is free on the disk. A piece in work says what it uses right now. The computer is measured only while the page's server
+runs, so after a start that hour fills up from empty. Tokens are counted while they are written for Cursor and OpenCode,
+and at the end of each call for the others.
+
 SIA can call you, so that you need not look. Choose Tell Me When Something Waits in SIA's menu on the page, and let your browser
 show notices when it asks. While the page is open in a tab that you do not see, a notice then tells you what SIA needs, about
 a minute after it came up. What was done on GitHub alone can take ten minutes. A click on the notice opens the issue, and one notice

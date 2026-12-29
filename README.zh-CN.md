@@ -7,8 +7,8 @@
 SIA 还很年轻。Mac 和 Linux 上都能运行，不用部署任何服务。没有你的批准，什么都不会开始。Linux 支持目前还是[实验性的](#你需要准备什么)。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/line-dark.webp">
-  <img src="docs/assets/line-light.webp" width="760" alt="SIA 网页上的 Default Line。最近 20 条 Order 里，17 条一次走完，3 条返工过。下面是最近一小时：Implement、Review、Check、Deliver 和“已完成”各占一行，横条是经过那里的 Order。现在有三条在 Line 上，其中一条停在 Review，等一个回答。">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/today-dark.webp">
+  <img src="docs/assets/today-light.webp" width="1040" alt="SIA 网页的首页。开头一句是：SIA 运行正常，2 条在做，1 件事等你。下面是 Default Line 最近一小时：Implement、Review、Check、Deliver 和“已完成”各占一行，横条是经过那里的 Order。同一条时间轴上还有 SIA 写了多少 token、处理器有多忙、其中多少是 SIA 用的，以及内存用了多少。旁边有一个问题在等回答。">
 </picture>
 
 <sub>这就是 SIA 的网页，图里的项目和工作都是虚构的。</sub>
@@ -37,7 +37,7 @@ sia demo
 
 ## 它怎么工作
 
-上图是一条正在干活的 Line。一行是一个工位，一根横条是一条 Order 在那里待的时间。每个工位只做一件事：**Implement** 动手改，**Review** 审查，**Check** 运行你的测试，**Deliver** 合并改动或者开一个 pull request。从头到尾走一遍，叫一次 **Run**。
+上图的上半部分是一条正在干活的 Line。一行是一个工位，一根横条是一条 Order 在那里待的时间。下半部分是这些工作用掉的 token 和电脑资源，和上面共用一条时间轴。每个工位只做一件事：**Implement** 动手改，**Review** 审查，**Check** 运行你的测试，**Deliver** 合并改动或者开一个 pull request。从头到尾走一遍，叫一次 **Run**。
 
 工位上没有谁有名字或者头衔，你也不用带一群员工。在 Implement 和 Review 干活的是一个编程程序，不另外选就是 Cursor，每次都在沙箱里。Check 和 Deliver 是 Kernel 自己的工位，谁也跳不过。
 
