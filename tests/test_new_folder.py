@@ -230,7 +230,7 @@ class TheFirstCommit(Case):
         self.assertIn("has a commit already", self.first_commit())
 
     def test_one_that_was_cut_off_anywhere_is_finished_by_the_next(self):
-        for step in ("hash-object", "write-tree", "commit-tree", "read-tree", "update-ref"):
+        for step in ("init", "hash-object", "write-tree", "commit-tree", "read-tree", "update-ref"):
             with self.subTest(step):
                 self.shop = self.home.path / step
                 self.shop.mkdir()
@@ -242,6 +242,17 @@ class TheFirstCommit(Case):
                 self.first_commit()
                 self.assertEqual((self.committed(), (self.shop / ".gitignore").read_text().count("#")), ([".gitignore", "a.txt", "keep.pem"], 1))
                 self.assert_clean()
+
+    def test_where_gitignore_cannot_be_written_nothing_changes(self):
+        self.write("a.txt", ".env", "ignores")
+        names = self.shop / ".gitignore"
+        for make, back, why in ((names.mkdir, names.rmdir, "cannot be made"), (lambda: names.symlink_to("ignores"), names.unlink, "is a link, and git does not follow")):
+            with self.subTest(why):
+                make()
+                before = self.on_disk(self.shop)
+                self.assertIn(why, self.first_commit(expect=2))
+                self.assertEqual((self.on_disk(self.shop), (self.shop / ".git").exists()), (before, False))
+                back()
 
     @unittest.skipUnless(launcher.SYSTEM == "darwin", "only a Mac's git reads names so")
     def test_on_a_mac_a_name_with_an_accent_is_the_one_that_the_persons_git_reads(self):

@@ -105,6 +105,8 @@ def _git(repo: Path, *args: str, **how):
 def look(folder: Path) -> Holds:
     """ConfigError when SIA may not read all of it. What the person's git leaves out already is not told. What their .gitignore says of a name
     counts more than SIA's patterns."""
+    if os.path.islink(folder / ".gitignore"):
+        raise ConfigError(f"{folder / '.gitignore'} is a link, and git does not follow that one. Put the file itself in its place")
     try:
         with tempfile.TemporaryDirectory(prefix="sia-first-commit-") as tmp:
             repo = Path(tmp)
@@ -158,15 +160,15 @@ def make(folder: Path, holds: Holds) -> None:
     the branch, which makes it a folder with a commit, comes last."""
     own = folder / ".git"
     try:
-        if not os.path.lexists(own):
-            _git(own, "init", "-q", "-b", "main", cwd=folder)
-            if launcher.SYSTEM == "darwin":  # git writes this itself only where nobody told it how to read names (_git)
-                _git(own, "config", "core.precomposeUnicode", "true")
-        if holds.rules:
+        if holds.rules:  # first, as it is what can fail: then nothing has changed
             with open(folder / ".gitignore", "r+b", 0, opener=lambda path, flags: os.open(path, flags | os.O_CREAT | os.O_NOFOLLOW, 0o644)) as f:
                 mark, theirs = re.fullmatch(rb"(\xef\xbb\xbf)?(.*)", f.read(), re.S).groups(b"")  # git passes over that mark only as the first bytes
                 f.seek(0)
                 f.write(mark + _ignore(holds.rules) + (b"\n" + theirs if theirs else b""))  # the last line that fits a name decides, so theirs
+        if not os.path.lexists(own):
+            _git(own, "init", "-q", "-b", "main", cwd=folder)
+            if launcher.SYSTEM == "darwin":  # git writes this itself only where nobody told it how to read names (_git)
+                _git(own, "config", "core.precomposeUnicode", "true")
         tree = project_tree.store(folder, holds.paths)
     except OSError as e:
         raise ConfigError(f"The first commit of {folder} cannot be made ({e})") from None
