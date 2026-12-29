@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ CODE = (
 class DarwinIsUnchanged(unittest.TestCase):
     def test_argv_is_the_old_spelling_for_every_program_and_role(self):
         tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, tmp, True)
         for program in ("claude-code", "codex"):
             for role in launcher.ROLES:
                 login = tmp / "login"
@@ -36,6 +38,7 @@ class DarwinIsUnchanged(unittest.TestCase):
 class OtherSystems(unittest.TestCase):
     def test_an_unknown_system_is_refused_and_nothing_is_started(self):
         tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, tmp, True)
         inst = launcher.Instance("implementer", tmp / "a", tmp / "s", keychain=False)
         with mock.patch.object(launcher, "SYSTEM", "freebsd"), mock.patch.object(subprocess, "Popen") as popen:
             with self.assertRaises(ConfigError) as ctx:

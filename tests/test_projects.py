@@ -11,6 +11,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -371,6 +372,7 @@ class GitLayer(unittest.TestCase):
 
     def setUp(self):
         self.d = Path(tempfile.mkdtemp(prefix="sia-git-"))
+        self.addCleanup(shutil.rmtree, self.d, True)
         self.repo = self.d / "mirror.git"
         git(self.d, "init", "-q", "--bare", str(self.repo))
         self.n = 0
@@ -742,6 +744,7 @@ class KernelStub:
 class Gates(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp(prefix="sia-gate-"))
+        self.addCleanup(shutil.rmtree, self.d, True)
 
     # ---- 8: judge the keychain by the programs this Run actually got
     def test_keychain_gate_uses_the_programs_this_run_got(self):
