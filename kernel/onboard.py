@@ -423,6 +423,13 @@ def start_of(k, folder: Path) -> project_tree.Folder:
     if "HEAD" not in mine.refs:
         if project_tree.git_dir(folder) == folder:
             raise Refused(f"{folder} is a bare git repository without a commit, so it has no files to start from. Name the folder that has them")
+        # {its name as git shows it: what git switch takes}, the folder's own first
+        has = {x.split("/", 2)[2]: x.split("/", 2 + far)[-1] for x in sorted(mine.refs)
+               if ((far := x.startswith("refs/remotes/")) or x.startswith("refs/heads/")) and not x.endswith("/HEAD")}
+        if has:
+            opened = project_tree.git(folder / ".git", "symbolic-ref", "--short", "HEAD").strip()
+            raise Refused(f"{folder} has the branch {opened} open, which has no commit, and there are commits on {project_tree.listed(has)}",
+                          f"Open the one that has your files, such as with `git -C {shlex.quote(str(folder))} switch {shlex.quote(next(iter(has.values())))}`")
         raise no_commit("has no commit yet")
     return mine
 

@@ -195,6 +195,9 @@ with SIA as its author, and `git init` before it where the folder is no git repo
 - what your git leaves out already, by a `.gitignore` or by its own list for all your projects. Your `.gitignore` counts more
   than SIA's list: with `!keep.pem` in it that file goes in.
 
+SIA names each file or folder that it may not read, and makes nothing until you let it or name that in `.gitignore`. In a
+repository that has its commits on another branch than the open one, it says which branches these are, and makes nothing.
+
 SIA cannot see a secret inside another file. If there is one that the AI should not read, name that file in `.gitignore`
 first. The command writes at the top of `.gitignore` what SIA itself left out, so that a later `git add -A` leaves it out too. It
 takes the files as they are, and starts no hook and no filter that the folder names. In a folder that has a commit it

@@ -43,10 +43,11 @@ WHY = {"secret": ("it can hold a secret", "they can hold secrets"), "large": ("i
 # Not dist and not build: they can be the only copy of what somebody wrote.
 _RULES = (
     *(_Rule(x, "secret") for x in (
-        ".env", ".env.*\n!.env.example\n!.env.sample\n!.env.template", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx",
-        "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "credentials*.json", "service-account*.json", ".netrc", ".npmrc", ".pypirc",
-        ".ssh/", ".aws/", ".gnupg/")),
-    *(_Rule(x, "made") for x in ("node_modules/", "__pycache__/", ".DS_Store", ".next/", ".gradle/", "DerivedData/")))
+        "*.env\n!example.env\n!sample.env\n!template.env", ".env", ".env.*\n!.env.example\n!.env.sample\n!.env.template", ".envrc", "*.pem", "*.key", "*.ppk",
+        "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "credentials*.json", "service-account*.json",
+        "serviceAccount*.json", "client_secret*.json", "secrets.json", "secrets.y*ml", "*.tfstate", "*.tfstate.*", ".git-credentials", ".netrc", ".npmrc",
+        ".pypirc", ".ssh/", ".aws/", ".gnupg/")),
+    *(_Rule(x, "made") for x in project_tree.MADE))
 _MADE_BY_A_TOOL = ("pyvenv.cfg", "CACHEDIR.TAG")  # each stands in a folder that a tool made, whatever that is called
 
 
@@ -118,11 +119,13 @@ def look(folder: Path) -> Holds:
             out = sorted((Out(path, rule.why) for path, rule in stays.items() if rule), key=lambda x: [*WHY].index(x.why))
             used = {*stays.values()}
             rules = tuple(x.lines for x in dict.fromkeys((*_RULES, *more)) if x in used)
+            if closed := [x for x in goes if not (os.path.islink(folder / x) or os.access(folder / x, os.R_OK))]:
+                raise ConfigError(f"{project_tree.listed(closed)} cannot be opened")
             new = [".gitignore"] if rules and not os.path.lexists(folder / ".gitignore") else []
             size = sum(os.lstat(folder / x).st_size for x in goes) + (len(_ignore(rules)) if rules else 0)
             return Holds((*new, *goes), size, tuple(out), rules)
-    except OSError as e:
-        raise ConfigError(f"{folder} cannot be read ({e})") from None
+    except (OSError, ConfigError) as e:
+        raise ConfigError(f"SIA cannot read all of {folder}: {e}. Make that readable, or name it in .gitignore when your project does not need it") from None
 
 
 def _parted(repo: Path, folder: Path, rules: Iterable[_Rule]) -> tuple[list[str], dict[str, _Rule | None]]:
@@ -131,7 +134,7 @@ def _parted(repo: Path, folder: Path, rules: Iterable[_Rule]) -> tuple[list[str]
     everywhere, own = project_tree.ignores(folder)
     at, theirs = repo / "info/exclude", ("-c", f"core.excludesFile={everywhere}")
     at.write_bytes(os.fsencode("".join(f"{x.lines}\n" for x in rules)) + own)
-    said = _git(repo, *theirs, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", cwd=folder, work_tree=folder).split("\0")
+    said = _git(repo, *theirs, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", cwd=folder, work_tree=folder, whole=True).split("\0")
     goes, stays = ([x[3:] for x in said if x.startswith(mark)] for mark in ("??", "!!"))
     # A leading ./ keeps a name that starts with a colon from reading as special pathspec syntax.
     _, why = _git(repo, *theirs, "check-ignore", "-v", "-z", "--stdin", cwd=folder, work_tree=folder, stdin="".join(f"./{x}\0" for x in stays), ok=(0, 1))
@@ -161,9 +164,9 @@ def make(folder: Path, holds: Holds) -> None:
                 _git(own, "config", "core.precomposeUnicode", "true")
         if holds.rules:
             with open(folder / ".gitignore", "r+b", 0, opener=lambda path, flags: os.open(path, flags | os.O_CREAT | os.O_NOFOLLOW, 0o644)) as f:
-                theirs = f.read()
+                mark, theirs = re.fullmatch(rb"(\xef\xbb\xbf)?(.*)", f.read(), re.S).groups(b"")  # git passes over that mark only as the first bytes
                 f.seek(0)
-                f.write(_ignore(holds.rules) + (b"\n" + theirs if theirs else b""))  # the last line that fits a name decides, so theirs
+                f.write(mark + _ignore(holds.rules) + (b"\n" + theirs if theirs else b""))  # the last line that fits a name decides, so theirs
         tree = project_tree.store(folder, holds.paths)
     except OSError as e:
         raise ConfigError(f"The first commit of {folder} cannot be made ({e})") from None

@@ -130,7 +130,8 @@ def _env(index: Path | None) -> dict[str, str]:
 
 
 def git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = None, work_tree: Path | None = None,
-         stdin: bytes | str | None = None, binary: bool = False, ok: tuple[int, ...] = (0,), network: bool = False):
+         stdin: bytes | str | None = None, binary: bool = False, ok: tuple[int, ...] = (0,), network: bool = False, whole: bool = False):
+    """whole: a warning counts as a failure too. With one git ends well, and what it says lacks something, such as a folder that it may not open."""
     proxy = launcher.network().proxy
     extra = ("-c", f"http.proxy={proxy.url}") if network and proxy else ()  # as the config says (launcher.outside_env)
     cmd = ["git", *_ISOLATE, *extra, "--git-dir", str(repo)] + (["--work-tree", str(work_tree)] if work_tree else []) \
@@ -142,8 +143,8 @@ def git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = No
     except subprocess.TimeoutExpired:
         raise ConfigError(f"git {publish.verb(args)} did not finish within {publish.GIT_TIMEOUT_SECONDS} seconds"
                           + (" (most likely it cannot reach GitHub)." if network else ".")) from None
-    if p.returncode not in ok:
-        raise ConfigError(f"git {publish.verb(args)} failed: {p.stderr.decode(errors='replace').strip()[-300:]}")
+    if p.returncode not in ok or whole and p.stderr:
+        raise ConfigError(f"git {publish.verb(args)} {'says' if p.returncode in ok else 'failed'}: {p.stderr.decode(errors='replace').strip()[-300:]}")
     return (p.returncode, p.stdout) if ok != (0,) else (p.stdout if binary else p.stdout.decode(errors="surrogateescape"))
 
 
@@ -939,7 +940,7 @@ def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
 def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
     """Store the src directory as a tree in the mirror and return the tree id. The index is first read as base_tree:
     tracked files stay tracked (even if .gitignore matches them);
-    only new files that the project's own .gitignore ignores stay out. Files are stored as they are (--no-filters),
+    only new files that the project's own .gitignore ignores, or that a tool makes, stay out. Files are stored as they are (--no-filters),
     modes are only executable or not, and symbolic links are stored as links.
     src is first copied into the Kernel's own temporary directory, so git never runs in a directory the instance
     holds."""

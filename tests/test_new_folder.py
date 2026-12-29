@@ -62,10 +62,12 @@ class Case(LocalHome):
 class WhatItHolds(Case):
     def test_what_can_hold_a_secret_stays_out(self):
         secret = [".env", ".env.local", "api/.env", "server.pem", "server.key", "a.p12", "a.pfx", "a.jks", "a.keystore", "a.kdbx", "id_rsa", "id_dsa.old",
-                  "id_ecdsa", "keys/id_ed25519.pub", "credentials.json", "credentials-shop.json", "service-account-1.json", ".netrc", ".npmrc", ".pypirc"]
-        self.write(*secret, ".ssh/known_hosts", ".aws/config", "old/.gnupg/ring", ".env.example", ".env.sample", ".env.template", "env.js")
+                  "id_ecdsa", "keys/id_ed25519.pub", "credentials.json", "credentials-shop.json", "service-account-1.json", ".netrc", ".npmrc", ".pypirc",
+                  "prod.env", ".envrc", "putty.ppk", "serviceAccountKey.json", "client_secret_1.json", "secrets.json", "secrets.yml", "infra/terraform.tfstate",
+                  "terraform.tfstate.backup", ".git-credentials"]
+        self.write(*secret, ".ssh/known_hosts", ".aws/config", "old/.gnupg/ring", ".env.example", ".env.sample", ".env.template", "env.js", "example.env")
         self.assertEqual(self.out(), {x: "secret" for x in (*secret, ".ssh/", ".aws/", "old/.gnupg/")})
-        self.assertEqual(new_folder.look(self.shop).paths, (".gitignore", ".env.example", ".env.sample", ".env.template", "env.js"))
+        self.assertEqual(new_folder.look(self.shop).paths, (".gitignore", ".env.example", ".env.sample", ".env.template", "env.js", "example.env"))
 
     def test_what_a_tool_makes_stays_out_whatever_its_folder_is_called(self):
         self.write("node_modules/a/i.js", "web/node_modules/b.js", "__pycache__/a.pyc", ".DS_Store", ".next/x", ".gradle/x", "DerivedData/x", "my env/pyvenv.cfg",
@@ -92,6 +94,27 @@ class WhatItHolds(Case):
         self.first_commit()
         self.assertEqual(self.committed(), [".gitignore", "a.txt", "keep.pem"])
         self.assertRegex((self.shop / ".gitignore").read_text(), r"\A# .+\n\*\.pem\n\nnotes/\n!keep\.pem\Z")
+
+    def test_a_gitignore_that_begins_with_the_mark_of_some_editors_still_leaves_out_what_it_did(self):
+        self.write("notes/diary.txt", ".env", "a.txt")
+        (self.shop / ".gitignore").write_bytes(b"\xef\xbb\xbfnotes/\n")
+        self.first_commit()
+        self.assertEqual((self.committed(), (self.shop / ".gitignore").read_bytes()[:4]), ([".gitignore", "a.txt"], b"\xef\xbb\xbf#"))
+        self.assert_clean()
+
+    def test_what_sia_may_not_read_is_named_and_nothing_is_made(self):
+        for closed in ("notes", "a.txt"):
+            with self.subTest(closed):
+                self.write("notes/diary.txt", "a.txt", ".env")
+                (self.shop / closed).chmod(0)
+                self.addCleanup((self.shop / closed).chmod, 0o755)
+                before = sorted(os.listdir(self.shop))
+                self.assertRegex(self.first_commit(expect=2), rf"SIA cannot read all of .+{re.escape(closed)}.+ name it in \.gitignore when")
+                self.assertEqual(sorted(os.listdir(self.shop)), before)
+                (self.shop / ".gitignore").write_text(f"{closed}\n")
+                self.assertEqual(self.out(), {".env": "secret"})
+                (self.shop / ".gitignore").unlink()
+                (self.shop / closed).chmod(0o755)
 
     def test_what_the_persons_git_leaves_out_everywhere_stays_out(self):
         self.write("diary.txt", "plan.txt", "draft.txt", "other.pem", "a.txt")
@@ -157,6 +180,20 @@ class TheFirstCommit(Case):
         before = self.on_disk(self.shop)
         self.assertEqual(json.loads(self.first_commit("--json")), {"made": False, "says": f"{self.shop} has a commit already, so there is nothing to make."})
         self.assertEqual(self.on_disk(self.shop), before)
+
+    def test_a_repository_with_commits_on_another_branch_gets_no_second_beginning(self):
+        """Such as a clone from a server that calls main the branch to open, where all the work is on another one."""
+        origin = self.workdir(self.home.path / "origin", {"a.txt": "one\n"})
+        git(origin, "branch", "-m", "work/master")
+        git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.shop.rmdir()
+        git(self.home.path, "clone", "-q", str(origin), str(self.shop))
+        before = self.on_disk(self.shop)
+        said = self.first_commit(expect=2)
+        self.assertIn("has the branch main open, which has no commit, and there are commits on origin/work/master. Open the one", said)
+        self.assertEqual(self.on_disk(self.shop), before)
+        subprocess.run(["sh", "-c", re.search("`(.+)`", said)[1]], check=True, capture_output=True)
+        self.assertEqual(self.asked()["needs"], "check")
 
     def test_what_was_staged_before_goes_in_only_as_it_is_now(self):
         """On the branch that the person has open. A key staged by hand is the case that matters: git add -f, or before they wrote .gitignore."""
