@@ -116,6 +116,16 @@ class WhatItHolds(Case):
                 (self.shop / ".gitignore").unlink()
                 (self.shop / closed).chmod(0o755)
 
+    def test_what_the_project_takes_back_from_such_a_folder_goes_in(self):
+        self.write(*(f"{at}/node_modules/{name}/index.js" for at in ("web", "a [b]/c", "api") for name in ("dep", "mine")))
+        for at in ("web", "a [b]"):
+            (self.shop / at / ".gitignore").write_text("node_modules/*\n!node_modules/mine/\n")
+        (self.shop / "a [b]/.gitignore").write_text("**/node_modules/*\n!**/node_modules/mine/\n")
+        self.assertEqual(self.out(), {"api/node_modules/": "made"})
+        self.first_commit()
+        self.assertEqual([x for x in self.committed() if "node_modules" in x], ["a [b]/c/node_modules/mine/index.js", "web/node_modules/mine/index.js"])
+        self.assert_clean()
+
     def test_what_the_persons_git_leaves_out_everywhere_stays_out(self):
         self.write("diary.txt", "plan.txt", "draft.txt", "other.pem", "a.txt")
         git(self.shop, "init", "-q")

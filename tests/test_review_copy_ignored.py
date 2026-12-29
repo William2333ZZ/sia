@@ -153,13 +153,28 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
             _write(impl / "app/.venv/pyvenv.cfg", "new, and named nowhere\n")
             _write(impl / "web/node_modules/own.js", "the project takes this one back\n")
             _write(impl / "web/.gitignore", "!node_modules/\n")
-            _write(impl / ".next/kept.js", "changed\n")
-            _write(impl / ".next/new.js", "new, beside one that the project has\n")
-        copy = self.check(mutate, {".next/kept.js": "in the baseline\n"})
+            _write(impl / "site/node_modules/dep/index.js", "left out here too, but for one\n")
+            _write(impl / "site/node_modules/mine/index.js", "the project takes this one back\n")
+            _write(impl / "site/.gitignore", "node_modules/*\n!node_modules/mine/\n")
+            _write(impl / "shop/.gitignore", "/node_modules/\n")  # names it, and takes nothing back
+            _write(impl / "shop/part/node_modules/dep/index.js", "left out\n")
+            _write(impl / "docs/node_modules/dep/index.js", "left out\n")
+            os.symlink("nowhere", impl / "docs/.gitignore")
+        copy = self.check(mutate)
         there = _files(copy)
-        self.assertEqual({x for x in there if "node_modules" in x or ".venv" in x or ".next" in x}, {"web/node_modules/own.js", ".next/kept.js"})
+        self.assertEqual({x for x in there if "node_modules" in x or ".venv" in x}, {"web/node_modules/own.js", "site/node_modules/mine/index.js"})
         self.assertEqual(subprocess.run(["git", "-C", str(copy), "status", "--porcelain"], check=True, capture_output=True, text=True).stdout, "",
                          "the reviewer's git status says the same")
+
+    def test_files_of_the_project_under_such_a_name_are_no_tools(self):
+        def mutate(impl):
+            (impl / "tests").mkdir()
+            os.rename(impl / "fix", impl / "tests/fix")
+            _write(impl / "own/node_modules/dep/new.js", "beside one that the project has\n")
+            _write(impl / "own/.venv/pyvenv.cfg", "named nowhere\n")
+        copy = self.check(mutate, {"fix/node_modules/dep/index.js": "for a test\n", "own/node_modules/dep/index.js": "kept with the project\n"})
+        self.assertEqual({x for x in _files(copy) if "node_modules" in x or ".venv" in x},
+                         {"tests/fix/node_modules/dep/index.js", "own/node_modules/dep/index.js", "own/node_modules/dep/new.js"})
 
     def test_tracked_file_replaced_by_directory(self):
         def mutate(impl):

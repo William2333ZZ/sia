@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -893,15 +893,41 @@ def ignore_own(_dir: str, names: list[str]) -> set[str]:
     return {n for n in names if is_own(n)}
 
 
-# What a tool makes anew in any project, as .gitignore takes it. New files of it are no part of a change, whether the project names it or not: a
-# check command that installs what it needs leaves thousands of them. The project's own .gitignore counts more, so it can take one back with a !.
+# What a tool makes anew in any project, as .gitignore takes it. New files of it are no part of a change, also where the project does not name it: a
+# check command that installs what it needs leaves thousands of them.
 MADE = ("node_modules/", ".venv/", "__pycache__/", ".DS_Store", ".next/", ".gradle/", "DerivedData/")
 
 
-def leaves_out(rules: Path) -> tuple[str, str]:
-    """What tells git that. rules: the file to write it to."""
-    rules.write_text("".join(f"{x}\n" for x in MADE))
-    return "-c", f"core.excludesFile={rules}"
+def made_by_tools(tracked: Iterable[str]) -> list[str]:
+    """Those of MADE that hold for a project with these files. Where it has files under such a name, a new one there can be one of them that moved."""
+    own = {part for path in tracked for part in path.split("/")}
+    return [x for x in MADE if x.rstrip("/") not in own]
+
+
+def rules_for(made: Iterable[str], root: Path, paths: Iterable[str]) -> list[str]:
+    """What leaves each of these out, as lines of .gitignore. Where a .gitignore among these paths of root takes back something of such a name with
+    a !, it alone decides from there down: git takes nothing back from a folder that is left out as a whole."""
+    rules = {x: x for x in made}
+    for path in paths:
+        at, _, name = path.rpartition("/")
+        if name == ".gitignore" and not os.path.islink(root / path):  # git reads none that is a link
+            lines = (root / path).read_text("utf-8-sig", "surrogateescape").splitlines()
+            back = {part for x in lines if x.startswith("!") for part in x[1:].strip().split("/")}
+            for x in rules:
+                if x.rstrip("/") in back:
+                    rules[x] += f"\n!{at and exactly(at)}/**/{x}"
+    return [*rules.values()]
+
+
+def exactly(path: str) -> str:
+    """The pattern of .gitignore for this one path. ? is any one letter, and stands for a line break, which no pattern can have."""
+    return "/" + re.sub(r"[\r\n]", "?", re.sub(r"[\\*?\[]| $", r"\\\g<0>", path))
+
+
+def leaves_out(rules: list[str], file: Path) -> tuple[str, str]:
+    """What tells git to go by these rules. file: where to write them."""
+    file.write_text("".join(f"{x}\n" for x in rules), "utf-8", "surrogateescape")
+    return "-c", f"core.excludesFile={file}"
 
 
 def _ignored(repo: Path, copy: Path, dirs: list[str], made: tuple[str, str]) -> set[str]:
@@ -912,13 +938,16 @@ def _ignored(repo: Path, copy: Path, dirs: list[str], made: tuple[str, str]) -> 
     return {x[2:] for x in out.decode(errors="surrogateescape").split("\0") if x}
 
 
-def _copy_candidate(repo: Path, src: Path, copy: Path, tracked, made: tuple[str, str]) -> dict[str, str]:
+def _copy_candidate(repo: Path, src: Path, copy: Path, tracked, made: Callable[[Iterable[str]], tuple[str, str]]) -> dict[str, str]:
     """Copy src level by level into copy, and return {path: "file" / "link"} (names exactly as spelled on disk).
     A directory that is ignored and holds no tracked file (node_modules and the like) is not copied at all; pipes,
     sockets and the like are skipped; symbolic links are not followed."""
     holding = {"/".join(p.split("/")[:i]) for p in tracked for i in range(1, p.count("/") + 1)}
+    above: set[str] = set()  # the .gitignore files on the way down
+
     def closed(dirs: list[str]) -> set[str]:
-        return _ignored(repo, copy, dirs, made) - holding
+        above.update(x for d in dirs if os.path.isfile(copy / (x := f"{d.rpartition('/')[0]}/.gitignore".lstrip("/"))))
+        return _ignored(repo, copy, dirs, made(above)) - holding
     found = zone_copy.copy_tree(src, copy, skip=is_own, closed=closed)
     return {path: what for path, what in found.items() if what != "odd"}
 
@@ -953,9 +982,12 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
             if rec:
                 meta, path = rec.split("\t", 1)
                 tracked[path] = meta.split()[0]
-        made = leaves_out(Path(tmp) / "made")
+        names = made_by_tools(tracked)
+
+        def made(paths: Iterable[str]) -> tuple[str, str]:
+            return leaves_out(rules_for(names, copy, paths), Path(tmp) / "made")
         found = _copy_candidate(repo, src, copy, tracked, made)
-        new = [x for x in git(repo, *made, "ls-files", "-z", "--others", "--exclude-standard", index=index,
+        new = [x for x in git(repo, *made(found), "ls-files", "-z", "--others", "--exclude-standard", index=index,
                                cwd=copy, work_tree=copy).split("\0") if x]
         info, keep = [], []
         for path, mode in tracked.items():

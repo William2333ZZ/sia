@@ -240,7 +240,7 @@ def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
     _commit_baseline(tmp, exact_names=is_project)
     _clear_except_git(tmp)
     try:
-        zone_copy.copy_tree(impl, tmp, skip=project_tree.is_own if is_project else ownership.is_noise)
+        found = zone_copy.copy_tree(impl, tmp, skip=project_tree.is_own if is_project else ownership.is_noise)
     except zone_copy.CopyFailed as e:
         shutil.rmtree(tmp, ignore_errors=True)
         raise workflow_host.OpError(f"The Kernel cannot take in the work copy: {e}") from None
@@ -262,7 +262,11 @@ def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
                  input_=b"\0".join(kept) + b"\0")
     # A SIA Run: the version swapped in is copied whole, ignoring .gitignore (versions.stage), so the review copy
     # takes everything too (-f), and the reviewer sees every file to be installed.
-    _git(tmp, *project_tree.leaves_out(tmp / ".git" / "info" / "exclude"), "add", "-A") if is_project else _git(tmp, "add", "-A", "-f")
+    if is_project:
+        made = project_tree.made_by_tools(os.fsdecode(tracked).split("\0"))
+        _git(tmp, *project_tree.leaves_out(project_tree.rules_for(made, tmp, found), tmp / ".git" / "info" / "exclude"), "add", "-A")
+    else:
+        _git(tmp, "add", "-A", "-f")
     _git(tmp, "commit", "-q", "--allow-empty", "-m", f"Order #{item['number']}" if item else "Order")
     return _place_review_copy(k, a) if in_place else tmp
 

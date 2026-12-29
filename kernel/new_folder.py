@@ -40,14 +40,11 @@ class _Rule(NamedTuple):
 # Why something stays out, of one and of more. In this order they are told.
 WHY = {"secret": ("it can hold a secret", "they can hold secrets"), "large": ("it is larger than 50 MB", "they are larger than 50 MB"),
        "made": ("a tool makes it anew", "tools make them anew")}
-# Not dist and not build: they can be the only copy of what somebody wrote.
-_RULES = (
-    *(_Rule(x, "secret") for x in (
-        "*.env\n!example.env\n!sample.env\n!template.env", ".env", ".env.*\n!.env.example\n!.env.sample\n!.env.template", ".envrc", "*.pem", "*.key", "*.ppk",
-        "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "credentials*.json", "service-account*.json",
-        "serviceAccount*.json", "client_secret*.json", "secrets.json", "secrets.y*ml", "*.tfstate", "*.tfstate.*", ".git-credentials", ".netrc", ".npmrc",
-        ".pypirc", ".ssh/", ".aws/", ".gnupg/")),
-    *(_Rule(x, "made") for x in project_tree.MADE))
+_SECRET = [_Rule(x, "secret") for x in (
+    "*.env\n!example.env\n!sample.env\n!template.env", ".env", ".env.*\n!.env.example\n!.env.sample\n!.env.template", ".envrc", "*.pem", "*.key", "*.ppk",
+    "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "credentials*.json", "service-account*.json",
+    "serviceAccount*.json", "client_secret*.json", "secrets.json", "secrets.y*ml", "*.tfstate", "*.tfstate.*", ".git-credentials", ".netrc", ".npmrc",
+    ".pypirc", ".ssh/", ".aws/", ".gnupg/")]
 _MADE_BY_A_TOOL = ("pyvenv.cfg", "CACHEDIR.TAG")  # each stands in a folder that a tool made, whatever that is called
 
 
@@ -112,15 +109,18 @@ def look(folder: Path) -> Holds:
             repo = Path(tmp)
             _git(repo, "init", "-q", "--bare")
             (repo / "info").mkdir(exist_ok=True)
-            goes, stays = _parted(repo, folder, _RULES)
+            # Not dist and not build: they can be the only copy of what somebody wrote.
+            first = [*_SECRET, *(_Rule(x, "made") for x in project_tree.MADE)]
+            goes, stays = _parted(repo, folder, first)
             made = (x.rpartition("/")[::2] for x in (*goes, *stays))
-            more = [*(_Rule(f"{_exactly(at)}/", "made") for at, name in made if at and name in _MADE_BY_A_TOOL),
-                    *(_Rule(_exactly(x), "large") for x in goes if os.lstat(folder / x).st_size > LARGE)]
-            if more:
-                goes, stays = _parted(repo, folder, [*_RULES, *more])
+            all_rules = [*_SECRET, *(_Rule(x, "made") for x in project_tree.rules_for(project_tree.MADE, folder, goes)),
+                         *(_Rule(f"{project_tree.exactly(at)}/", "made") for at, name in made if at and name in _MADE_BY_A_TOOL),
+                         *(_Rule(project_tree.exactly(x), "large") for x in goes if os.lstat(folder / x).st_size > LARGE)]
+            if all_rules != first:
+                goes, stays = _parted(repo, folder, all_rules)
             out = sorted((Out(path, rule.why) for path, rule in stays.items() if rule), key=lambda x: [*WHY].index(x.why))
             used = {*stays.values()}
-            rules = tuple(x.lines for x in dict.fromkeys((*_RULES, *more)) if x in used)
+            rules = tuple(x.lines for x in dict.fromkeys(all_rules) if x in used)
             if closed := [x for x in goes if not (os.path.islink(folder / x) or os.access(folder / x, os.R_OK))]:
                 raise ConfigError(f"{project_tree.listed(closed)} cannot be opened")
             new = [".gitignore"] if rules and not os.path.lexists(folder / ".gitignore") else []
@@ -143,11 +143,6 @@ def _parted(repo: Path, folder: Path, rules: Iterable[_Rule]) -> tuple[list[str]
     of_line, fields = [x for x in rules for _ in x.lines.split("\n")], os.fsdecode(why).split("\0")
     return goes, {path[2:]: of_line[int(line) - 1] if source == str(at) and int(line) <= len(of_line) else None
                   for source, line, path in zip(fields[::4], fields[1::4], fields[3::4])}
-
-
-def _exactly(path: str) -> str:
-    """The pattern for this one path. ? is any one letter, and stands for a line break, which no pattern can have."""
-    return "/" + re.sub(r"[\r\n]", "?", re.sub(r"[\\*?\[]| $", r"\\\g<0>", path))
 
 
 def _ignore(rules: tuple[str, ...]) -> bytes:
