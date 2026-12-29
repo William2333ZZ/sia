@@ -6,9 +6,12 @@ Fake agents in throwaway homes, real git, a fake GitHub. One command reruns it: 
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
+from kernel import desks, keeper, picking, workflow_host
+from kernel.supervisor import Kernel
 from tests.test_onboard import Case
 from tests.test_parallel import impl_writes, reviewer_note
 from tests.test_projects import CHECK
@@ -16,9 +19,15 @@ from tests.test_projects import CHECK
 
 class BesideGitHub(Case):
     def folder(self, implementers=None, reviewers=None) -> Path:
-        """A project's folder with one commit. The home's own Orders are on GitHub."""
+        """A project's folder with one commit. The home's own Orders are on GitHub, and pull requests there are left for the person."""
         self.home.setup(implementers or {}, reviewers, parallel=1)
+        self.settings(lambda raw: raw.update(merge_projects=False))
         return self.workdir(self.home.path / "front", {"README.md": "front end\n"})
+
+    def settings(self, change) -> None:
+        raw = self.raw()
+        change(raw)
+        (self.home.kernel / "config.json").write_text(json.dumps(raw))
 
     def sia(self, *args: str, expect: int = 0, **how) -> str:
         r = self.home.sia(*args, **how)
@@ -34,6 +43,16 @@ class BesideGitHub(Case):
         body = self.home.path / "body.md"
         body.write_text("Acceptance: there is app.txt.")
         return self.sia("order", "add", *to, "--title", "make the home page", "--body-file", str(body), expect=expect)
+
+    def told_to_sias_own(self) -> str:
+        """All that SIA's agents read before they write on SIA's own Orders, which are on GitHub: the one that picks work, the keeper and the triage."""
+        k, out = Kernel(self.home.path), Path(tempfile.mkdtemp(dir=self.home.path))
+        picking._write_materials(k, {"id": "a-0099", "number": 99, "kind": picking.KIND, "workspace": str(out)}, [], k.runs.all(), {}, None, "")
+        failing = keeper.Look({"fake": tuple(a["number"] for a in k.runs.all())}, (), ())
+        keeper.write_materials(k, k.config.checked(), keeper._facts(k), failing, out / "keeper")
+        texts = {p.relative_to(out): p.read_text() for p in out.rglob("*.md") if p.name != "policy.md"}
+        self.assertEqual(len(texts), 10, list(texts))
+        return "\n".join([workflow_host.triage_landscape(desks.sia(k), None)[0], *texts.values()])
 
     def test_an_order_goes_from_the_folder_into_the_folder_and_github_hears_nothing(self):
         review = reviewer_note(1)
@@ -56,6 +75,18 @@ class BesideGitHub(Case):
         self.assertEqual((work / "app.txt").read_text(), "home page\n")
         self.assertIn("front#2  open  the footer is missing", self.sia("order", "list"))
         self.assertEqual(self.on_github(), before)
+        record = self.home.kernel / "state/attempts/a-0001.json"
+        for ended, status in ((True, "succeeded"), (True, "failed"), (False, "stopped"), (False, "waiting"), (False, "running")):
+            theirs = {**a, "status": status, "reason": "front lacks its app.txt", **({} if ended else {"phase": "implementing", "stop_kind": "person"})}
+            record.write_text(json.dumps(theirs))
+            sias = {**theirs, "id": "a-0002", "number": 2, "request": "a thing of its own", "reason": "it lacks something",
+                    "item": {**a["order"], "number": 7, "title": "a thing of its own"}, "order": None, "project": None, "workspace": "/none"}
+            record.with_name("a-0002.json").write_text(json.dumps(sias))
+            with self.subTest(status=status):
+                told = self.told_to_sias_own()
+                self.assertIn("a thing of its own", told)
+                for word in ("front", "make the home page", "app.txt", "footer"):
+                    self.assertNotIn(word, told)
 
     def test_its_orders_never_go_to_the_queue_on_github(self):
         work = self.folder()
@@ -65,9 +96,10 @@ class BesideGitHub(Case):
         before = self.snapshot()
         self.assertIn(refused[4:], self.sia("project", "queue", "front", "sia", expect=2))
         self.assertEqual(self.snapshot(), before)
-        raw, before = self.raw(), self.on_github()
-        del raw["projects"]["front"]["queue"]  # as in a home that had no GitHub when it was connected
-        (self.home.kernel / "config.json").write_text(json.dumps(raw))
+        self.assertIn("on GitHub, or write an Order for front with `sia order add --project front --title", " ".join(self.sia("status").split()))
+        self.assertEqual(self.raw()["projects"]["front"]["queue"], "own")  # an older SIA goes by this alone, for example after `sia switch-kernel --back`
+        self.settings(lambda raw: raw["projects"]["front"].pop("queue"))  # as in a home that had no GitHub when it was connected
+        before = self.on_github()
         self.assertIn("Opened: front#1.", self.order("--project", "front"))
         self.assertEqual(self.on_github(), before)
 
@@ -83,6 +115,8 @@ class BesideGitHub(Case):
         self.assertIn("Open an issue there", self.order(expect=2))
         self.onboard(str(work), "--check", CHECK)
         self.assertIn("Open an issue there", self.order(expect=2))
+        self.settings(lambda raw: raw.setdefault("projects", {}).update(shop={"repo": "someone/shop", "branch": "main", "check": ["true"], "queue": "own"}))
+        self.assertIn("the Orders of shop are on GitHub. Open an issue there", self.order("--project", "shop", expect=2))
         self.assertIn("No Orders yet", self.sia("order", "list"))
 
     def test_a_name_of_no_folder_is_no_project(self):

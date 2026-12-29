@@ -366,6 +366,12 @@ def show(a: dict) -> str:
     return Desk(None, name=at[0]).show(at[1]) if at else ""
 
 
+def of(desk: Desk, attempts) -> list[dict]:
+    """Of these Runs, those whose words an agent may read that writes on this desk: the ones on it, and for SIA's own desk those without an
+    Order. What it writes can be read wherever the desk is, so it hears nothing of the others (ADR-0049)."""
+    return [a for a in attempts if (where(a) or (SIA,))[0] == desk.name]
+
+
 def on(desk: Desk, attempts) -> set[int]:
     """Of these Runs, those working on an Order on this desk: their numbers."""
     return {at[1] for at in map(where, attempts) if at and at[0] == desk.name}

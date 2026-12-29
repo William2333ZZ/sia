@@ -520,15 +520,15 @@ def _behind(home: _Home) -> Iterator[Row]:
 # ---------------------------------------------------------------- when nothing is going on
 
 def _advice(home: _Home) -> str:
-    names, own = list(projects.registry(home.raw)[0]), ""
+    folders, own = [p.name for p in projects.registry(home.raw)[0].values() if p.here], ""
     if picking.settings(home.raw)[0].enabled and picking.gate(home.k, home.attempts) is None:
         own = ("SIA picks no work by itself now (`sia status --all` says why). " if picking.why_idle(home.k, home.attempts) else
                "SIA picks its next work by itself. ")
-    if home.local:
-        of = f" --project {names[0] if len(names) == 1 else '<project>'}" if names else ""
-        order = f'Write an Order with `sia order add{of} --title "<title>" --body-file <file>`'
-    else:
-        order = f"Open an issue in {(home.raw.get('github') or {}).get('repo') or 'the repository of your SIA'} on GitHub"
+    of = f" --project {folders[0] if len(folders) == 1 else '<project>'}" if folders else ""
+    add = f'`sia order add{of} --title "<title>" --body-file <file>`'
+    order = f"Write an Order with {add}" if home.local else (
+        f"Open an issue in {(home.raw.get('github') or {}).get('repo') or 'the repository of your SIA'} on GitHub" +
+        (f", or write an Order for {folders[0] if len(folders) == 1 else 'a folder'} with {add}" if folders else ""))
     return f"{own}{order}, then say yes with `sia approve <number>`."
 
 
