@@ -543,6 +543,9 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   --home ~/sia-home` ends every process of the home without any Kernel code. SIA then starts only after the same command with
   `resume` in place of `stop`.
 - What a Run does gives way to the other programs on the computer, while `sia serve` keeps its own priority.
+- On macOS, a program that crashes in the sandbox opens no window and leaves no crash report. Google Chrome is one, because
+  the sandbox does not let it start. Whoever started the program in there hears how it ended. The process of SIA that starts a
+  sandbox leaves no crash report either, nor do `git` and the other programs that it starts afterwards.
 
 ### Tidy
 
