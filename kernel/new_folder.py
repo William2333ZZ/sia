@@ -76,7 +76,7 @@ class Holds:
         if self.out:
             it = "them" if self.out[1:] else "it"
             said.append(f"Git leaves {it} out later too, as SIA names {it} in .gitignore")
-        return f"{'. '.join(said)}. If the AI should not read something else, name that in a file .gitignore first."
+        return f"{'. '.join(said)}. SIA goes by the names of files. If another one holds something that the AI should not read, name it in .gitignore first."
 
     def made(self, folder: Path) -> str:
         """For anybody, once that commit is there."""

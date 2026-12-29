@@ -761,6 +761,11 @@ the one that picks work, the keeper and the triage. So they hear nothing of a pr
 (`desks.of`).
 A folder that is a clone of a repository on GitHub is a folder too: its finished work comes into it with `sia project bring`
 (ADR-0048). Who wants pull requests connects the repository.
+SIA starts from a commit. A folder without one gets it from SIA, on the person's yes (`new_folder.make`), so that nobody has to
+write git commands first. The AI reads every file in it. So what can hold a secret stays out, and with it what a tool makes anew
+and what is larger than 50 MB. SIA names these before the yes, and in `.gitignore`. It goes by names and cannot see a secret
+inside another file, and it says that too.
+SIA looks in the project's files for the command that tests it, and only offers it (`new_folder.found_check`).
 A project without tests is connected with the check `true`. An older SIA can run that too, and it passes each time. It says nothing
 about a change, so SIA says that the project has no tests yet, and nowhere that they pass (`Project.has_tests`).
-Enforced by `projects.registry`, `project_tree.channel` and `tests/test_any_folder.py`.
+Enforced by `projects.registry`, `project_tree.channel`, `tests/test_any_folder.py` and `tests/test_new_folder.py`.

@@ -78,7 +78,8 @@ class NeedsCheck(Refused):
 
     def __init__(self, says: str, found: tuple[str, str] | None = None) -> None:
         typed, where = found or ("<command>", "")
-        super().__init__(says, f'Give it with --check "{typed}"' + (f", which SIA found in {where}" if found else ""))
+        super().__init__(says, f'Give it with --check "{typed}"' + (f", which SIA found in {where}," if found else "") + " or, while there are no "
+                         "tests yet, --check true")
         self.found = found
 
 
