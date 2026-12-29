@@ -429,6 +429,8 @@ def command(k, action: str, name: str | None, as_json: bool, orders: Iterable[st
                 code, done, says, stuck, more, untested = _bring(k, p) if action == "bring" else (_leave_out if action == "leave-out" else _offer)(k, p, named)
         except ConfigError as e:
             code, says = runs.EXIT_FAILED, _refusal(e, {"leave-out": "Nothing was left out.", "offer": "Nothing is offered again."}.get(action, ""))
+        except KeyboardInterrupt:  # not while git brings something in: that is settled first (project_tree.forward)
+            code, says = runs.EXIT_FAILED, "You stopped it before SIA was done. Do this again, and SIA goes on from there."
     if as_json:
         return code, json.dumps({"brought": action == "bring" and bool(done), "says": says, "runs": done, "stuck": _for_a_program(k, p, stuck),
                                  "untested": untested}, ensure_ascii=False)

@@ -1671,6 +1671,28 @@ class Saved(Case):
         there = {x: was[0].decode() for x, was in self.on_the_disk(work).items()}
         self.assertEqual(({x: there.get(x) for x in comes}, len(there)), (comes, len(before)))
 
+    def test_ctrl_c_leaves_nothing_half_done_and_says_what_is_there_now(self):
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))  # also where the tests run in the background
+        work, before = self.half("kill -INT $PPID $(ps -o ppid= -p $PPID); sleep 1; cat", {"app.txt": B, "a/new.txt": "SIA\n"})
+        self.assertEqual(self.bring(expect=1), "Nothing changed in your folder. You stopped it.")
+        self.assertEqual((self.on_the_disk(work), self.left(work), (work / ".git/sia-coming").exists()), (before, [], False))
+        git(work, "config", "filter.net.smudge", "cat")
+        real = project_tree._their_git
+
+        def stopped(folder, *args, **how):
+            """At the end of git, when all of it has come."""
+            said = real(folder, *args, **how)
+            if args[0] == "merge":
+                raise KeyboardInterrupt
+            return said
+        with mock.patch.object(project_tree, "_their_git", stopped):
+            self.assertEqual(own_folder.command(self.k, "bring", "front", False, ()), (0, f"#1 is in {work} now."))
+            self.finished({"two.txt": "SIA\n"})
+            with mock.patch.object(project_tree, "_settle", side_effect=KeyboardInterrupt):  # a second time, while SIA settles it
+                self.assertEqual(own_folder.command(self.k, "bring", "front", False, ()),
+                                 (1, "You stopped it before SIA was done. Do this again, and SIA goes on from there."))
+        self.assertEqual((self.starts(), self.left(work), (work / "app.txt").read_text(), (work / "two.txt").read_text()), ("", [], B, "SIA\n"))
+
     def test_a_copy_that_was_cut_off_is_not_taken_for_your_file(self):
         """Where the disk has no second name for a file it is put back as a copy, and SIA can be ended in the middle of that too."""
         long, real = "".join(f"line {n}\n" for n in range(2000)), shutil.copy2

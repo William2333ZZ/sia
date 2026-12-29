@@ -827,13 +827,17 @@ def _bring(folder: Path, what: dict, old: dict[int, bytes], marked: dict[bytes, 
                 with contextlib.suppress(OSError):  # its name too has to be on the disk before git begins. Not every disk can be asked for that
                     os.fsync(lock)
                 _their_git(folder, "merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", what["to"], index=index, lock=lock)
-            except (OSError, ConfigError) as e:
-                failed = f"{cannot} ({e})" if isinstance(e, OSError) else str(e).rstrip(".")
+            except (OSError, ConfigError, KeyboardInterrupt) as e:
+                stopped = isinstance(e, KeyboardInterrupt)  # Ctrl-C ends git too
+                failed = "You stopped it" if stopped else f"{cannot} ({e})" if isinstance(e, OSError) else str(e).rstrip(".")
                 try:
                     back = _settle(folder, coming)
                 except Halfway as half:
                     raise Halfway(f"{failed}. {half}") from None
-                raise ConfigError(f"{failed}. SIA took back what had come by then. Once that is put right, do this again" if back else failed) from None
+                if is_before(git_dir(folder), what["to"], "HEAD"):  # git was at its end by then
+                    return
+                raise ConfigError(f"{failed}. SIA took back what had come by then. Once that is put right, do this again" if back and not stopped else
+                                  failed) from None
             _settle(folder, coming)
     except OSError as e:
         raise ConfigError(f"{cannot} ({e})") from None

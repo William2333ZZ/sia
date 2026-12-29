@@ -146,7 +146,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   that SIA works from your files as they are now. After that, leave the old one out.
 - An Order that SIA built on one that you left out does not fit without that one either. Then SIA names the one that is
   missing, and `sia project offer` for that one brings both back.
-- When git has to stop in the middle, because the disk is full for example, SIA takes back what had come by then and says
+- When git has to stop in the middle, because the disk is full or you press Ctrl-C, SIA takes back what had come by then and says
   why. When the computer went off meanwhile, SIA does so before it next starts work on the project or brings something in, or
   finishes it when all of it had come. What you changed since then stays as you have it.
 - When a file of yours that is in no commit is where finished work has one too, nothing comes, and SIA says what to
