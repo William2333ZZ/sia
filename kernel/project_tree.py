@@ -809,6 +809,8 @@ def forward(folder: Path, commit: str) -> None:
         are, its = ("is", "it") if len(names) == 1 else ("are", "them")
         raise InTheWay(f"{listed(names)} {are} locked, and SIA's work changes {its}. In the Finder, choose Get Info for {its}, take away the tick at Locked, "
                        "and do this again", locked)
+    for x in renamed:  # these are written after git is done (_follow), when nothing can be taken back. So a filter that fails is to fail now
+        _as_git_writes(folder, os.fsdecode(x), comes[x])
     _bring(folder, {"from": head, "to": commit, "files": [*map(os.fsdecode, paths)]}, {n: at(x) for n, x in enumerate(paths) if x in was},
            {x: comes[x] for x in already | renamed})
 
@@ -936,15 +938,19 @@ def _on_the_disk(folder: Path, paths: Iterable[str]) -> None:
             os.close(open_now)
 
 
+def _as_git_writes(folder: Path, path: str, entry: bytes) -> bytes:
+    """What git writes at this path of a person's folder for this entry of an index. ConfigError when a filter of theirs fails."""
+    how = ("blob",) if entry.startswith(b"120000 ") else ("--filters", f"--path={path}")  # git runs no filter for a link
+    return _their_git(folder, "cat-file", *how, entry.split()[1].decode())
+
+
 def _written(folder: Path, path: str, entry: bytes) -> bool | None:
     """Whether git put there what stands at this path of a person's folder, for this entry of an index: True for the whole file, False for one that was
     cut off, which is whole pages of its beginning. None for all else, also for another beginning: there a person took away the end."""
     here = folder / path
     if not os.path.lexists(here) or here.is_dir() and not here.is_symlink():
         return None
-    there = os.fsencode(os.readlink(here)) if here.is_symlink() else here.read_bytes()
-    how = ("blob",) if entry.startswith(b"120000 ") else ("--filters", f"--path={path}")  # git runs no filter for a link
-    whole = _their_git(folder, "cat-file", *how, entry.split()[1].decode())
+    there, whole = os.fsencode(os.readlink(here)) if here.is_symlink() else here.read_bytes(), _as_git_writes(folder, path, entry)
     return True if there == whole else False if whole.startswith(there) and len(there) % 4096 == 0 else None
 
 
@@ -1004,6 +1010,12 @@ def _take_back(folder: Path, coming: Path, what: dict, comes: dict[bytes, bytes]
             (here.parent / COPYING).unlink()
         if here in came_in:
             here.unlink()
+        if here.is_dir() and not here.is_symlink() and any(_normal(os.fsdecode(x)).startswith(_normal(f"{paths[here][0]}/")) for x in comes):
+            for made, _, _ in os.walk(here, topdown=False):  # by git, for what comes
+                with contextlib.suppress(OSError):
+                    os.rmdir(made)
+            if here.is_dir():
+                raise ConfigError(f"{here} is a folder now, and a file of yours was there")
         if os.path.lexists(here):
             return False
         with contextlib.suppress(FileExistsError, NotADirectoryError):  # the person has something else at its place by now

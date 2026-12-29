@@ -815,7 +815,8 @@ or to clear, and each file that stands there, as a second name of it. A disk wit
 gets its place only once the copy is whole. When git stops, also at Ctrl-C, SIA puts each file back at once. When SIA was
 ended too, the next save, bring or start of a Run does that first, and says how many files that were. The old files are kept because git cannot
 always make them again: the filter that made it stop may be the one that they need. A file that the person has changed since stays as they have
-it. What git wrote is known by its content, and what it was cut off in ends with a whole page of the disk. git works on an index of its own
+it. Where git made a folder in the place of a file, that folder goes again. If something is in it by then, SIA names the folder and waits.
+What git wrote is known by its content, and what it was cut off in ends with a whole page of the disk. git works on an index of its own
 there, so its lock does not stay in the way of the person's git, and it holds a lock on `sia-coming` for as long as it is at work.
 When all of it had come before SIA was ended, the next one finishes it, also after a commit that the person made meanwhile. git does not wait
 until a file is on the disk. So when the computer went off then, a file can be missing or cut off, and SIA writes it again. Before SIA lets go of
@@ -825,5 +826,6 @@ the person locked in the Finder is named before git begins, as git cannot replac
 What the person saves in the very moment in which git brings something in can be lost, as with `git pull`: git looks at a file first and writes it
 later. That is short, but where a filter fetches large files, as that of Git LFS does, it can be minutes. SIA does not notice it.
 A disk of a Mac finds a file under its name in other capitals too. So where SIA's work changes only these, the old file is neither what comes nor in
-its way: git takes the old name away, and SIA writes the new one as it writes a missing file.
+its way: git takes the old name away, and SIA writes the new one as it writes a missing file. Nothing can be taken back by then, so a filter of
+theirs has to make that file once before git begins.
 Enforced by `own_folder._save`, `project_tree.save`, `project_tree.mend` and `tests/test_own_folder.py`.

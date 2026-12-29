@@ -1680,6 +1680,37 @@ class Saved(Case):
         there = {x: was[0].decode() for x, was in self.on_the_disk(work).items()}
         self.assertEqual(({x: there.get(x) for x in comes}, len(there)), (comes, len(before)))
 
+    def test_a_filter_that_fails_for_such_a_name_changes_nothing(self):
+        """SIA writes that one after git is done, when nothing can be taken back any more."""
+        work, before = self.half("false", {"w.big": "mine\n", "photo.big": None, "Photo.big": "SIA\n"}, {"photo.big": "mine\n"})
+        self.assertRegex(self.bring(expect=1), r"^Nothing changed in your folder\. git says: ")
+        self.assertEqual((self.on_the_disk(work), self.left(work), (work / ".git/sia-coming").exists()), (before, [], False))
+        git(work, "config", "filter.net.smudge", "cat")
+        self.assertEqual((self.bring(), self.left(work), (work / "Photo.big").read_text()), (f"#1 is in {work} now.", [], "SIA\n"))
+
+    def test_a_file_whose_place_a_folder_takes_comes_back(self):
+        """git makes that folder first, and can break off before it writes anything into it."""
+        folder = {"notes": None, "notes/a/x.big": "SIA\n"}
+        work, before = self.half("false", folder, {"notes": "mine\n"})
+        self.assertIn("SIA took back what had come by then", self.bring(expect=1))
+        self.assertEqual((self.on_the_disk(work), self.starts(), self.left(work), self.history(work)[0]), (before, "", [], "t: mine"))
+        self.setUp()
+        work, before = self.half(self.kill("SIA", "git"), folder, {"notes": "mine\n"})
+        self.ended()
+        self.put(work, {"notes/.DS_Store": "the Finder was there"})
+        self.assertEqual(self.starts(), f"SIA is not done with what it was bringing into {work}: {work}/notes is a folder now, and a file of yours was there. "
+                                        "Put that right and do this again, and SIA goes on from there. What stood there before is in "
+                                        f"{work}/.git/sia-coming")
+        shutil.rmtree(work / "notes")
+        self.assertEqual((self.starts(), self.on_the_disk(work), self.left(work), self.history(work)[0]), ("", before, [], "t: mine"))
+
+    def test_a_folder_that_you_made_there_since_stays(self):
+        work, _ = self.half(self.kill("SIA", "git"), {"notes": "SIA\n"}, {"notes": "mine\n"})
+        self.ended()
+        self.put(work, {"notes": None})
+        self.put(work, {"notes/a.txt": "typed since\n"})
+        self.assertEqual((self.starts(), self.last(work).get("notes/a.txt"), self.left(work)), ("", "typed since\n", []))
+
     def test_what_sia_first_had_to_put_right_is_said(self):
         """By the next bring, by a try, and at the end of a piece of work."""
         def ended() -> None:
