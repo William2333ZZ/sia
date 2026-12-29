@@ -297,7 +297,7 @@ class Guide:
                     say("", *(textwrap.fill(f"{x}.", 108, initial_indent="  ", subsequent_indent="  ") for x in [self.told]))
                 say("", textwrap.fill(f"{e.says}.", 108, initial_indent="  ", subsequent_indent="  "))
                 command, where = e.found or ("true", "")  # true: there are no tests yet
-                asked = f"? (Enter for {command}, which SIA found in {where})" if where else ", such as python3 -m unittest? (Enter if it has no tests yet)"
+                asked = f"? (Enter for {command}, going by {where})" if where else ", such as python3 -m unittest? (Enter if it has no tests yet)"
                 check = ask(f"  Which command tests the project{asked} ",
                             lambda typed: projects.test_command(k, typed, (self.folder.resolve(), "HEAD")) and typed, command)
 

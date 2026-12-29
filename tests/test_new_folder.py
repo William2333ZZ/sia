@@ -209,13 +209,16 @@ class TheFirstCommit(Case):
         git(self.home.path, "clone", "-q", str(origin), str(self.shop))
         before = self.on_disk(self.shop)
         said = self.first_commit(expect=2)
-        self.assertIn("has the branch main open, which has no commit, and there are commits on origin/work/master. Open the one", said)
+        self.assertIn("has the branch main open, which has no commit, and there are commits on origin/work/master. Open the branch that has your files first. "
+                      f"Such as with `git -C {self.shop} switch --track origin/work/master`", said)
         self.assertEqual(self.on_disk(self.shop), before)
         subprocess.run(["sh", "-c", re.search("`(.+)`", said)[1]], check=True, capture_output=True)
         self.assertEqual(self.asked()["needs"], "check")
         git(self.shop, "remote", "set-head", "origin", "work/master")
         git(self.shop, "checkout", "-q", "--orphan", "anew")
-        self.assertIn("there are commits on work/master, origin/work/master. Open", self.first_commit(expect=2))
+        said = self.first_commit(expect=2)
+        self.assertIn("there are commits on work/master, origin/work/master. Open", said)
+        self.assertIn(" switch work/master`", said)
 
     def test_what_was_staged_before_goes_in_only_as_it_is_now(self):
         """On the branch that the person has open. A key staged by hand is the case that matters: git add -f, or before they wrote .gitignore."""
@@ -409,6 +412,20 @@ class WhatTestsIt(Case):
         self.assertIsNone(self.asked()["found"], "SIA works with what git holds")
         self.assertIsNone(self.asked(check="nosuchprogram")["found"])
 
+    def test_while_a_project_has_no_tests_sia_says_what_would_fit_by_now(self):
+        self.assertIsNone(self.found({"a.txt": ""}))
+        folder = self.shop
+        self.assertEqual(self.k.onboard(str(folder), check="true")[0], 0)
+        self.assertIsNone(self.asked()["found"])
+        self.write("package.json", folder=folder)
+        (folder / "package.json").write_text(json.dumps({"scripts": {"test": "node --test"}}))
+        git(folder, "add", "-A")
+        git(folder, "commit", "-q", "-m", "two")
+        said = self.asked()
+        self.assertEqual((said["needs"], said["found"]), ("", {"check": "npm test", "where": "package.json"}))
+        self.assertEqual(self.k.onboard(str(folder), check="npm test")[0], 0)
+        self.assertNotIn("found", self.asked())
+
     def test_what_sia_cannot_read_is_no_reason_to_refuse(self):
         self.assertIsNone(self.found({"package.json": "{", "go.mod": ""}))
 
@@ -456,7 +473,7 @@ class AtATerminal(test_start.Case):
         self.assertEqual(self.git(folder, "ls-files").split(), [".gitignore", "a.txt"])
 
     def test_enter_takes_the_command_that_sia_found(self):
-        code, out = self.start(answers=[*self.answered(*test_start.HOME, test_start.FOLDER), ("which SIA found in test_app.py", ""), (test_start.CONNECT, "y")])
+        code, out = self.start(answers=[*self.answered(*test_start.HOME, test_start.FOLDER), ("going by test_app.py", ""), (test_start.CONNECT, "y")])
         self.assertEqual((code, self.raw()["projects"]["my-app"]["check"]), (runs.EXIT_OK, ["python3", "-m", "unittest"]), out)
 
 

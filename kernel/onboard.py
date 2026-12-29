@@ -78,7 +78,7 @@ class NeedsCheck(Refused):
 
     def __init__(self, says: str, found: tuple[str, str] | None = None) -> None:
         typed, where = found or ("<command>", "")
-        super().__init__(says, f'Give it with --check "{typed}"' + (f", which SIA found in {where}," if found else "") + " or, while there are no "
+        super().__init__(says, f'Give it with --check "{typed}"' + (f" (SIA goes by {where})" if found else "") + " or, while there are no "
                          "tests yet, --check true")
         self.found = found
 
@@ -115,6 +115,7 @@ class Plan:
     package: Path | None = None    # a Line package directory to install
     seed: Path | None = None       # a directory that SIA's copy goes by
     met: own_folder.Meeting | None = None  # ... how the two stood when looked at; None: SIA's copy stays as it is
+    found: tuple[str, str] | None = None   # while the project has no tests, the command that seems to test it, as in NeedsCheck
     label: str = ""                # a label to make in SIA's repo
     copy: list[Step] = field(default_factory=list)   # the steps about SIA's copy of a folder
     spare: list[Step] = field(default_factory=list)  # the steps that the project's Orders do not need
@@ -160,8 +161,9 @@ def _answer(plan: Plan | None = None, connected: bool = False, why: str | Except
     says, more = why.says if isinstance(why, Refused) else str(why), {}
     if isinstance(why, NeedsCommit):
         more = {"holds": why.holds.for_a_program()}
-    elif isinstance(why, NeedsCheck):
-        more = {"found": dict(zip(("check", "where"), why.found)) if why.found else None}
+    elif isinstance(why, NeedsCheck) or plan and not plan.p.has_tests:
+        found = why.found if isinstance(why, NeedsCheck) else plan.found
+        more = {"found": dict(zip(("check", "where"), found)) if found else None}
     return json.dumps({"name": plan.p.name if plan else "", "repo": plan.p.repo if plan else "", "connected": connected,
                        "steps": [{"text": s.text, "change": s.change, "undo": s.undo, "note": s.note} for s in plan.steps] if plan else [],
                        "needs": getattr(why, "needs", ""),
@@ -275,7 +277,8 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     found, problem = projects.registry(candidate)
     if problem:
         raise Refused(problem, "Switch that folder to another branch, or name one of its branches with --branch" if mine and not old else "")
-    plan = Plan(found[name], old, entry, seed=seed, package=install[0] if install else None)
+    p = found[name]
+    plan = Plan(p, old, entry, seed=seed, package=install[0] if install else None, found=None if p.has_tests else _found(k, p, mine))
     reach, refs = _reach(k, plan)
     seats_step = _seats(k, raw, candidate, plan, seats)
     label = [] if local or plan.p.own_queue else [_label(k, plan)]
@@ -427,13 +430,14 @@ def start_of(k, folder: Path) -> project_tree.Folder:
     if "HEAD" not in mine.refs:
         if project_tree.git_dir(folder) == folder:
             raise Refused(f"{folder} is a bare git repository without a commit, so it has no files to start from. Name the folder that has them")
-        # {its name as git shows it: what git switch takes}, the folder's own first
-        has = {x.split("/", 2)[2]: x.split("/", 2 + far)[-1] for x in sorted(mine.refs)
-               if ((far := x.startswith("refs/remotes/")) or x.startswith("refs/heads/")) and not x.endswith("/HEAD")}
+        # {its name as git shows it: whether only a remote has it}, the folder's own first
+        has = {x.split("/", 2)[2]: x.startswith("refs/remotes/") for x in sorted(mine.refs)
+               if x.startswith(("refs/heads/", "refs/remotes/")) and not x.endswith("/HEAD")}
         if has:
-            opened = project_tree.git(folder / ".git", "symbolic-ref", "--short", "HEAD").strip()
-            raise Refused(f"{folder} has the branch {opened} open, which has no commit, and there are commits on {project_tree.listed(has)}",
-                          f"Open the one that has your files, such as with `git -C {shlex.quote(str(folder))} switch {shlex.quote(next(iter(has.values())))}`")
+            opened, (name, far) = project_tree.git(folder / ".git", "symbolic-ref", "--short", "HEAD").strip(), next(iter(has.items()))
+            raise Refused(f"{folder} has the branch {opened} open, which has no commit, and there are commits on {project_tree.listed(has)}. "
+                          "Open the branch that has your files first",
+                          f"Such as with `{shlex.join(['git', '-C', str(folder), 'switch', *['--track'] * far, name])}`")
         raise no_commit("has no commit yet")
     return mine
 
