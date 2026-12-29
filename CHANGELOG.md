@@ -21,7 +21,8 @@ On `master` since 0.3.0:
   2 GB of free space now, no longer for 6. With less it starts nothing new, says so in `sia status`, and goes on by itself once
   there is more.
 - An Order that failed no longer begins from nothing when you approve it again. The new Run gets the whole change of the one that
-  failed and what Review said of it last, puts in what still fits, and repairs what stopped it. Review judges all of it anew.
+  failed and what Review said of it last, puts in what still fits, and repairs what stopped it. Review judges all of it anew. On
+  the page of an issue that did not work, SIA says that it kept the change.
 - When SIA's own proposal ran into a merge conflict, SIA sent it back without a word of that, as the note about it stood in a part
   of the Order that no station reads. The note has a heading of its own now, and both stations get it.
 - SIA deletes the copies of finished work by itself two weeks after that work ended. Before, they stayed until you ran
