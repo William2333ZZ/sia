@@ -159,6 +159,7 @@ class Clicks(Case):
             out = self.app("--home", str(home))
             self.assertIn(str(self.at), out)
             self.assertIn(str(home), out)
+            self.assertIn({"darwin": "press Command and Space, type SIA, press Enter\n", "linux": "open the list of your apps, type SIA\n"}[self.system], out)
             self.assertEqual(self.pages(), [], "making the app started a page")
             self.click()
             self.until(self.opened)

@@ -7,6 +7,8 @@ On `master` since 0.3.0:
   changes that for a folder, and so does a button on the project's page.
 - When git has to stop while finished work comes into your folder, SIA takes back what had come by then, also after the computer
   went off. What you changed since then stays.
+- SIA says how to find its app: press Command and Space, type SIA, press Enter, or on Linux type SIA in the list of your apps.
+  `sia start` and `sia open --app` say so, and so does the page once it is closed.
 - `sia status` says when the guard has not looked for more than five minutes while SIA runs, with when it last looked and
   the command that prints its job again. `docs/operator-guide.md`, under Keep it running, says what to do with it. Each command
   that stands there under “Held up” is in one line now, so you can copy it.

@@ -57,7 +57,7 @@ def put(home: Path) -> int:
         except OSError as e:
             raise console.Refused(f"SIA cannot write its app ({e.strerror}: {e.filename or at}): make that a place that you can write in, "
                                   "then run this again.") from None
-        console.say("SIA is among your apps. Click it, and its page opens.", f"  The app:  {at}", f"  Its home: {home}",
+        console.say("SIA is among your apps. Click it, and its page opens.", f"  Find it:  {find()}", f"  The app:  {at}", f"  Its home: {home}",
                     *([f"  Before, it opened {before}"] if before not in (None, home) else []),
                     *(f"  {n} has a password, so the app does not have it." for n in launcher.PROXY_NAMES if "@" in os.environ.get(n, "")),
                     "  To take it away, delete the app.")
@@ -68,6 +68,11 @@ def put(home: Path) -> int:
 def tried(home: Path) -> int:
     """What `sia open --app` runs as the app will be run (_app): a click that stops before it needs the page."""
     return console.told(lambda: console.check(home))
+
+
+def find() -> str:
+    """How a person comes to the app. No icon of it stands in the Dock or on a desktop unless they put one there."""
+    return "press Command and Space, type SIA, press Enter" if launcher.SYSTEM == "darwin" else "open the list of your apps, type SIA"
 
 
 def opens() -> Path | None:

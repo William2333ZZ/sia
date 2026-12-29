@@ -84,6 +84,7 @@ WHERE, MINUTES, A_RUN, A_DAY = "Where?", "Minutes", "tokens a Run may use", "tok
 SERVICE, NAMED, SECRET = "The service's base URL", "The model's name", "The API key, or"
 FOLDER, NAME, TEST, CONNECT = "Which folder?", "A short name", "Which command", "Connect it?"
 SAME = "Is it the same project?"
+WAY_TO_THE_APP = r"click SIA among your apps\.\n  You find it so: .*, type SIA(, press Enter)?\.\n$"
 APP = "Put SIA among your apps"  # only where the person sits at a computer with a desktop, and this one may be such
 OVER_SSH = {"DISPLAY": ":0", "SSH_CONNECTION": "10.0.0.2 50000 10.0.0.1 22"}  # so no test is asked for an app that is not about one
 AT_HOME = {"SSH_CONNECTION": ""}
@@ -452,12 +453,12 @@ class CarryingOn(Case):
         for asked, answer, made in (((*HOME, TEST, CONNECT), "n", False), ((), "n", False), ((), "", True)):
             code, out = self.start("start", str(self.app), answers=[*self.answered(*asked), (APP, answer)])
             self.assertEqual((code, any(x.exists() for x in apps)), (runs.EXIT_OK, made), out)
-            self.assertRegex(out, r"click SIA among your apps\.\n$" if made else r"type this in a second terminal.*\n    .* open\n$")
+            self.assertRegex(out, WAY_TO_THE_APP if made else r"type this in a second terminal.*\n    .* open\n$")
             self.assertNotIn(APP, subprocess.run([*SIA, "start", str(self.app)], env=self.env, check=True, stdin=subprocess.DEVNULL,
                                                  capture_output=True, text=True).stdout, "nobody is there to answer")
         code, out = self.start("start", str(self.app))
         self.assertNotIn(APP, out, "it is there already")
-        self.assertRegex(out, r"click SIA among your apps\.\n$")
+        self.assertRegex(out, WAY_TO_THE_APP)
 
         second = self.person / "second-home"
         code, out = self.start("--home", str(second), "start", str(self.app),
