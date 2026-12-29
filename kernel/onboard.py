@@ -570,7 +570,8 @@ def _line_step(k, plan: Plan) -> Step:
                     f"Undo: `sia project line {plan.p.name}" + (f" {was}`" if was else "`"))
     default = projects.line_of(k, None)
     return Step(f"Its Orders use the home's default Line {default}" if default else
-                "Its Orders use the Line that comes with SIA: one station builds a change, another reviews it, and then your test command decides")
+                "Its Orders use the Line that comes with SIA: one station builds a change, and another reviews it" +
+                (", and then your test command decides" if plan.p.has_tests else ""))
 
 
 def _seats(k, raw: dict, candidate: dict, plan: Plan, want: int | None) -> Step:

@@ -129,6 +129,7 @@ class BesideGitHub(Case):
         work = self.folder({1: impl_writes({"app.txt": "home page\n"})})
         said = self.onboard(str(work), "--check", "true")
         self.assertIn("takes each change that passes Review, as the project has no tests yet", said)
+        self.assertNotIn("test command", said)
         self.assertNotIn("sia project try", said)
         self.assertIn("no tests yet", self.sia("project", "list"))
         self.assertIn("front has no tests yet", self.sia("project", "try", "front", expect=1))
