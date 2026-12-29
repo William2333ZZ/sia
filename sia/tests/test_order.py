@@ -310,7 +310,7 @@ class CliTest(unittest.TestCase):
 
 
 class SourceLanguage(unittest.TestCase):
-    """Order #1347: no comment or docstring in sia/order.py holds Chinese or a full-width sign."""
+    """Order #1347 and #1349: no comment or docstring in sia/order.py or sia/bootstrap_check.py holds Chinese or a full-width sign."""
 
     def test_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
         import ast
@@ -318,19 +318,20 @@ class SourceLanguage(unittest.TestCase):
         import tokenize
         from sia.han import CJK
 
-        source = (SIA / "order.py").read_text(encoding="utf-8")
         found = []
-        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
-            if tok.type == tokenize.COMMENT and CJK.search(tok.string):
-                found.append(f"line {tok.start[0]} comment: {tok.string}")
-        tree = ast.parse(source)
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                doc = ast.get_docstring(node, clean=False)
-                if doc is not None and CJK.search(doc):
-                    name = getattr(node, "name", "<module>")
-                    found.append(f"{name} docstring: {doc}")
-        self.assertEqual(found, [], "sia/order.py has Chinese or full-width signs in comments or docstrings: " + " | ".join(found))
+        for name in ("order.py", "bootstrap_check.py"):
+            source = (SIA / name).read_text(encoding="utf-8")
+            for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+                if tok.type == tokenize.COMMENT and CJK.search(tok.string):
+                    found.append(f"sia/{name} line {tok.start[0]} comment: {tok.string}")
+            tree = ast.parse(source)
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    doc = ast.get_docstring(node, clean=False)
+                    if doc is not None and CJK.search(doc):
+                        node_name = getattr(node, "name", "<module>")
+                        found.append(f"sia/{name} {node_name} docstring: {doc}")
+        self.assertEqual(found, [], "Files have Chinese or full-width signs in comments or docstrings: " + " | ".join(found))
 
 
 if __name__ == "__main__":
