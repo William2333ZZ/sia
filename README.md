@@ -109,7 +109,7 @@ You can check each of these in the code.
 | To | You need |
 |---|---|
 | Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
-| Work on your project | Also Cursor and a model service. Both are explained below. The project is a git repository with a command that tests it. Have 6 GB of disk space free. |
+| Work on your project | Also Cursor and a model service. Both are explained below. The project is a folder on this computer. If it is no git repository yet, SIA offers to make it one. A command that tests it is best: without tests, only Review looks at a change. Have 6 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
 | Get pull requests on GitHub | Also `gh`, logged in. For a public repository, SIA first asks whether everyone may read what it writes there. |
 | Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. On a server, `sia open` says how to see the page in the browser on your own computer. Claude Code on Linux is an experiment that you turn on yourself. |
@@ -133,13 +133,15 @@ Put your project's folder in place of `~/code/my-app`:
 sia start ~/code/my-app
 ```
 
-`sia start` asks one question at a time, and asks before it changes anything:
+`sia start` asks one question at a time, and asks before it changes anything. SIA starts from a git commit. If your folder
+has none, it first says what a first one would hold and what stays out, such as `.env`, and makes it when you say yes. Then
+it asks:
 
 1. Where to make SIA's own folder, `~/sia-home` unless you name another, and how many minutes a Run may take.
 2. The base URL of your model service, the name of the model, and the API key, which does not show as you type.
 3. How many million tokens a Run may use, and how many a day. If you pay by the token, the limit for a day is what bounds
    your bill. SIA then asks the model for one word, and stores nothing until it answers.
-4. Which command tests your project. SIA tries it once.
+4. Which command tests your project. SIA offers the one that it finds, and tries it once. While there are no tests yet, press Enter.
 
 SIA works on its own copy and writes in your folder only when you say so. Answer `n` to stop, and it prints the command that goes on from
 there. The [operator guide](docs/operator-guide.md#what-sia-start-does) lists each step.
@@ -162,9 +164,9 @@ To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes ea
 `sia service start` has the system do that.
 
 The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run,
-answer its questions, and ask for the next thing and start it. If you let `sia start` put SIA among your apps, a click
-there does the same without a terminal. To get a pull request instead, see
-[Orders on GitHub](docs/operator-guide.md#orders-on-github).
+answer its questions, and ask for the next thing and start it. With **Connect a Project…** you give SIA another folder
+there, by clicks alone. If you let `sia start` put SIA among your apps, a click on it opens the page without a terminal.
+To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
 
 ## Safety limits
 

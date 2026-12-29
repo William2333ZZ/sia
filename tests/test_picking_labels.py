@@ -79,7 +79,7 @@ def run(number: int, status: str, **over) -> dict:
 
 class Materials(Case):
     def write(self, issues: list, attempts: list) -> Path:
-        k = types.SimpleNamespace(kernel_dir=self.root / "kernel")
+        k = types.SimpleNamespace(kernel_dir=self.root / "kernel", config=types.SimpleNamespace(raw=dict))
         a = {"id": "a-0099", "number": 99, "kind": picking.KIND, "workspace": str(self.root / "ws")}
         picking._write_materials(k, a, issues, attempts, {}, None, "")
         return self.root / "ws" / "review" / picking.PLANNING_DIR

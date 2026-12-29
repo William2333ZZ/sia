@@ -154,6 +154,7 @@ FROZEN = (
     "kernel/project_tree.py",  # the Kernel's own git for external projects: mirror, fetch, stage, export, merge, push
     "kernel/project_flow.py",  # an external project's Run: checks, merge, pull request
     "kernel/own_folder.py",  # what goes between SIA's copy of a project and the person's own folder of it
+    "kernel/new_folder.py",  # makes the first commit in a person's folder, and leaves out what looks like a secret
     "kernel/onboard.py",  # connecting a project: create labels, push the starting point to the local repo, update the registry
     # The decision maker's channel, entry points, delivery records, file locks
     "kernel/decision.py",
@@ -193,7 +194,7 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 73 of the 86 .py files under kernel/ are in the base (including the 10 credentials files below). The only
+# Size now: 74 of the 87 .py files under kernel/ are in the base (including the 10 credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only cli.py, start.py and status.py import it; guard class, ADR-0031) and
@@ -233,6 +234,7 @@ CORE_GATE = (
     "kernel/kernel_gate.py", "kernel/kernel_box.py", "kernel/kernel_checks.py", "kernel/kernel_pr.py",  # the Kernel Line
     "kernel/line_packages.py",  # the Line package store, split out of projects
     "kernel/own_folder.py",  # writes in the person's own folder of a project when they say so: supervisor imports it
+    "kernel/new_folder.py",  # writes there too, before SIA works on it: onboard imports it
     "kernel/seed.json",  # not code: the list of the seed's files that ownership.py reads
     # Not imported, but the gate relies on it: the roundtrip check that runs as a subprocess after approval
     "kernel/roundtrip_check.py",

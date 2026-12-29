@@ -21,13 +21,13 @@ import textwrap
 from pathlib import Path
 
 from kernel import agents, console, desks, desktop, doctor, kernels, launcher, limits, login_check, model_login, onboard
-from kernel import project_tree, projects, questions, runs, service, supply
+from kernel import new_folder, project_tree, projects, questions, runs, service, supply
 from kernel.questions import Stopped, agree, ask, positive, say
 from kernel.supervisor import Kernel
 
 
 def options(p: argparse.ArgumentParser) -> None:
-    p.add_argument("project", nargs="?", help="your project's folder, a git repository; left out, it asks")
+    p.add_argument("project", nargs="?", help="your project's folder; left out, it asks")
     doctor.agent_option(p)
 
 
@@ -111,10 +111,25 @@ class Guide:
             raise Stopped(runs.EXIT_REFUSED, "This machine lacks something SIA needs. Nothing was changed.")
         if self.folder:
             try:
-                startable(self.folder, Kernel(self.home) if self.there() else None)
+                self.take_folder(lambda: startable(self.folder, Kernel(self.home) if self.there() else None))
             except ValueError as e:
                 self.folder = None if isinstance(e, AnotherFolder) else self.folder
                 raise Stopped(runs.EXIT_REFUSED, f"{e}", "Nothing was changed.") from None
+
+    def take_folder(self, named) -> None:
+        """The project's folder is the one that named() gives. Where only its first commit is missing, the person is asked for a yes to that."""
+        try:
+            self.folder = named()
+        except onboard.NeedsCommit as e:
+            self.folder = e.folder
+            self.alone = doctor.sia(self.home, "project", "first-commit", str(self.folder)) if self.there() else ""
+            say("", *(textwrap.fill(x, 108, initial_indent="  ", subsequent_indent="  ") for x in (f"{e.says}.", e.holds.told())))
+            agree("  Make this first commit? [y/n] ", f"No commit was made, and nothing changed in {self.folder}.")
+            try:
+                new_folder.make(self.folder, e.holds)
+            except limits.ConfigError as failed:
+                raise Stopped(runs.EXIT_REFUSED, f"{failed}") from None
+            say(f"  {e.holds.made(self.folder)}")
 
     def make_home(self) -> None:
         say("", "2. A home for SIA")
@@ -198,18 +213,13 @@ class Guide:
         say("", "5. Your project")
         k = Kernel(self.home)
         k.config.read_machine()
-        if (k.config.raw().get("github") or {}).get("kind") != "local":
-            raise Stopped(runs.EXIT_REFUSED, "This home takes its Orders from GitHub, and this command connects only a "
-                                             "folder on this machine.", "Connect a GitHub repository with:",
-                          f'  {doctor.sia(self.home, "project", "onboard")} <owner>/<repo> --check "<test command>"'
-                          + (f" --folder {shlex.quote(str(self.folder))}" if self.folder else ""))
         there = projects.registered(k)
         if self.folder is None and there:
             self.project = list(there.values())[-1]
             return say(f"  Already on SIA: {', '.join(there)}",
                        f"  To connect another project: {doctor.sia(self.home, 'start')} <its folder>")
         if self.folder is None:
-            self.folder = ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x))), k))
+            self.take_folder(lambda: ask("  Which folder? ", lambda x: startable(Path(os.path.abspath(_typed(x))), k)))
         try:
             plan = self.look(k)
         except (onboard.Refused, limits.ConfigError) as e:
@@ -286,8 +296,10 @@ class Guide:
                     self.told = onboard.what_sia_does("")
                     say("", *(textwrap.fill(f"{x}.", 108, initial_indent="  ", subsequent_indent="  ") for x in [self.told]))
                 say("", textwrap.fill(f"{e.says}.", 108, initial_indent="  ", subsequent_indent="  "))
-                check = ask("  Which command tests the project, such as python3 -m unittest? ",
-                            lambda typed: projects.test_command(k, typed, (self.folder.resolve(), "HEAD")) and typed)
+                command, where = e.found or ("true", "")  # true: there are no tests yet
+                asked = f"? (Enter for {command}, going by {where})" if where else ", such as python3 -m unittest? (Enter if it has no tests yet)"
+                check = ask(f"  Which command tests the project{asked} ",
+                            lambda typed: projects.test_command(k, typed, (self.folder.resolve(), "HEAD")) and typed, command)
 
     def first_order(self) -> None:
         k, p = Kernel(self.home), self.project
@@ -408,13 +420,14 @@ class AnotherFolder(ValueError):
 
 
 def startable(folder: Path, k: Kernel | None) -> Path:
-    """A project folder SIA can start from; ValueError with what to do for anything else. k: None while there is no home yet."""
+    """A project folder SIA can start from. NeedsCommit for one that only lacks its first commit; ValueError with what to do for anything else.
+    k: None while there is no home yet."""
     if not folder.is_dir():
         raise AnotherFolder(f"There is no folder {folder}.")
     try:
         onboard.start_of(k, folder)
-    except onboard.NeedsCommit as e:
-        raise ValueError(f"{e}") from None
+    except onboard.NeedsCommit:
+        raise
     except onboard.Refused as e:
         raise AnotherFolder(f"{e}.") from None
     except limits.ConfigError as e:

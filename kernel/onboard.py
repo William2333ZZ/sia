@@ -7,9 +7,9 @@ it changes nothing and says so. --dry-run stops after looking and says what it w
    what SIA writes there (the Kernel pushes branches and PRs, and on an own queue writes on its Orders): with --public, or as
    the answer to the one question this command asks at a terminal. The target branch is there, or the repo is empty and the
    first Order makes it.
-2. On a local queue (github.kind "local"), a directory given as the project: SIA's branch has the name of the branch that the
-   directory is on, or the one given, and starts from its commit in the Kernel's local repo for the project. Later that branch goes
-   where the directory's branch is (own_folder).
+2. A directory given as the project: SIA's branch has the name of the branch that the directory is on, or the one given, and starts
+   from its commit in the Kernel's local repo for the project. Later that branch goes where the directory's branch is (own_folder).
+   Its Orders and pull requests are kept in the home too, wherever SIA's own are (ADR-0049).
 3. A Line given as a package directory is installed (as `sia line install` does); one given by name must be installed.
 4. The registration (repo, branch, check, queue, Line, that word, the person's own folder) and the project's seats: one
    write of the Kernel config through k.config.rewrite(), refused unless the whole result still checks (registry;
@@ -32,7 +32,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kernel import config, desks, launcher, line_packages, own_folder, project_tree, projects, questions
+from kernel import config, desks, launcher, line_packages, new_folder, own_folder, project_tree, projects, questions, sandbox_run
 from kernel.limits import ConfigError, refusal_reason
 from kernel.records import brief
 from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
@@ -53,12 +53,11 @@ class NeedsCommit(Refused):
     """The folder is a project's, and has no commit that SIA can start from. command makes the first one."""
     needs = "commit"
 
-    def __init__(self, folder: Path, why: str) -> None:
-        # An empty folder is a project too, and git makes a commit of nothing only when told that it may.
-        self.command = f"cd {shlex.quote(str(folder))} && git init && git add -A && git commit --allow-empty -m 'First commit'"
-        super().__init__(f"{folder} {why}. SIA starts from a git commit, and the AI reads every file in it. So first name what it should "
-                         "not read, such as .env, in a file .gitignore",
-                         f"To make the first one in this folder:\n  {self.command}")
+    def __init__(self, folder: Path, why: str, holds: new_folder.Holds) -> None:
+        self.folder, self.holds = folder, holds
+        self.command = f"sia project first-commit {shlex.quote(str(folder))}"
+        super().__init__(f"{folder} {why}. SIA starts from a git commit, and the AI reads every file in it",
+                         f"{holds.told()} To make it:\n  {self.command}")
 
 
 class NeedsName(Refused):
@@ -73,8 +72,15 @@ class NeedsSame(Refused):
 
 
 class NeedsCheck(Refused):
-    """The project has no check command yet and none was given, or the one given cannot run."""
+    """The project has no check command yet and none was given, or the one given cannot run. found: the one that seems to test it, and the
+    file that it goes by (new_folder.found_check)."""
     needs = "check"
+
+    def __init__(self, says: str, found: tuple[str, str] | None = None) -> None:
+        typed, where = found or ("<command>", "")
+        super().__init__(says, f'Give it with --check "{typed}"' + (f" (SIA goes by {where})" if found else "") + " or, while there are no "
+                         "tests yet, --check true")
+        self.found = found
 
 
 class NeedsWord(Refused):
@@ -109,6 +115,7 @@ class Plan:
     package: Path | None = None    # a Line package directory to install
     seed: Path | None = None       # a directory that SIA's copy goes by
     met: own_folder.Meeting | None = None  # ... how the two stood when looked at; None: SIA's copy stays as it is
+    found: tuple[str, str] | None = None   # while the project has no tests, the command that seems to test it, as in NeedsCheck
     label: str = ""                # a label to make in SIA's repo
     copy: list[Step] = field(default_factory=list)   # the steps about SIA's copy of a folder
     spare: list[Step] = field(default_factory=list)  # the steps that the project's Orders do not need
@@ -151,11 +158,16 @@ def command(k, target: str | None, name: str | None = None, check: str | None = 
 
 def _answer(plan: Plan | None = None, connected: bool = False, why: str | Exception = "") -> str:
     """What --json prints: the plan with its steps, or why there is none and what the person can give to go on."""
-    says = why.says if isinstance(why, Refused) else str(why)
+    says, more = why.says if isinstance(why, Refused) else str(why), {}
+    if isinstance(why, NeedsCommit):
+        more = {"holds": why.holds.for_a_program()}
+    elif isinstance(why, NeedsCheck) or plan and not plan.p.has_tests:
+        found = why.found if isinstance(why, NeedsCheck) else plan.found
+        more = {"found": dict(zip(("check", "where"), found)) if found else None}
     return json.dumps({"name": plan.p.name if plan else "", "repo": plan.p.repo if plan else "", "connected": connected,
                        "steps": [{"text": s.text, "change": s.change, "undo": s.undo, "note": s.note} for s in plan.steps] if plan else [],
                        "needs": getattr(why, "needs", ""),
-                       "says": says and f"{says.rstrip('.')}.", "command": getattr(why, "command", "")}, ensure_ascii=False)
+                       "says": says and f"{says.rstrip('.')}.", "command": getattr(why, "command", ""), **more}, ensure_ascii=False)
 
 
 def _ask_for_the_word(e: NeedsWord) -> None:
@@ -203,19 +215,17 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     local = (raw.get("github") or {}).get("kind") == "local"
     seed, mine, repo = None, None, projects.repo_of(target)
     if target and Path(target).is_dir() and (local or not repo):  # code/my-app is a folder too
-        if not local:
-            raise Refused("This SIA's Orders are on GitHub: write the project's owner/repo on GitHub, not a local directory")
         if folder is not None:
             raise Refused("The directory you connect is your own folder already", "--folder goes with an owner/repo")
         seed = Path(target).resolve()
         mine = start_of(k, seed)
         name = name or _name_of(k, reg, seed) or _moved(k, raw, reg, mine, same)
-        repo = f"local/{name or slug(seed.name)}"  # a local repo's name is only a label: it follows the project
+        repo = f"{desks.HERE}{name or slug(seed.name)}"  # only a label: it follows the project's name
     elif not repo:
         if local:
             raise Refused(f"There is no folder {brief(target, 80)}" if target else "Name your project's folder")
         raise Refused(f"{brief(target, 80) or '(not written)'} is no repository on GitHub: write owner/repo, or its address")
-    elif local and not any(p.repo.lower() == repo.lower() for p in reg.values()):
+    elif (local or desks.is_here(repo)) and not any(p.repo.lower() == repo.lower() for p in reg.values()):
         raise Refused(f"This SIA takes a project from a folder on this computer, and there is no folder {repo} here. For the "
                       f"repository {repo} on GitHub, name your own folder of it: `git clone https://github.com/{repo}.git` makes one")
     before = _registered(reg, repo, name, branch)
@@ -238,22 +248,26 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     if mine and before is None:  # said before anybody is asked for a test command
         _fits(own_folder.Meeting(mine, "new"))
     if check:
-        here = (seed, mine.at) if mine else (project_tree.local_copy(k, name), f"refs/heads/{before.branch}") if local and before else None
+        here = (seed, mine.at) if mine else (project_tree.local_copy(k, name), f"refs/heads/{before.branch}") if before and before.here else None
         try:
             entry["check"] = projects.test_command(k, check, here)
         except ValueError as e:
-            raise NeedsCheck(str(e).rstrip("."), "Give one with --check \"<command>\"") from None
+            raise NeedsCheck(str(e).rstrip(".")) from None
     if not entry.get("check"):
-        raise NeedsCheck(WHAT_TESTS_IT, "Give it with --check \"<command>\"")
+        raise NeedsCheck(WHAT_TESTS_IT, _found(k, project_tree.Project(name, repo, branch or "", ()), mine))
     if not branch and before is None and mine is None:
         try:
             entry["branch"] = project_tree.default_branch(k, project_tree.Project(name, repo, "main", tuple(entry["check"])))
         except (ConfigError, OSError) as e:
             raise _unreachable(repo, e) from None
+    if desks.is_here(repo) and not local:
+        if queue == "sia":
+            raise Refused(projects.STAYS_HERE)
+        queue = "own"
     if queue and (queue == "own" or "queue" in entry):
         entry["queue"] = queue
     if public:
-        if local:
+        if desks.is_here(repo):
             raise Refused(projects.NOBODY_READS)
         entry["public"] = repo
     install, entry_line = _line(k, name, line)
@@ -263,26 +277,43 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     found, problem = projects.registry(candidate)
     if problem:
         raise Refused(problem, "Switch that folder to another branch, or name one of its branches with --branch" if mine and not old else "")
-    plan = Plan(found[name], old, entry, seed=seed, package=install[0] if install else None)
+    p = found[name]
+    plan = Plan(p, old, entry, seed=seed, package=install[0] if install else None, found=None if p.has_tests else _found(k, p, mine))
     reach, refs = _reach(k, plan)
     seats_step = _seats(k, raw, candidate, plan, seats)
     label = [] if local or plan.p.own_queue else [_label(k, plan)]
     about = [Step(what_sia_does("" if seed else plan.p.branch), note=True)] if before is None else []
     plan.copy = _seed_step(k, plan, refs, same, mine)
-    # A home that keeps its own Orders has the project's repo beside them, and no labels.
-    plan.steps = [*about, *([] if local else [reach]), *_public_step(k, plan), *plan.copy, *install[1:],
-                  _register(plan, before, local), *([] if local else [_queue(plan, before)]), _line_step(k, plan), seats_step,
+    plan.steps = [*about, *([] if plan.p.here else [reach]), *_public_step(k, plan), *plan.copy, *install[1:],
+                  _register(plan, before), *([] if local else [_queue(plan, before)]), _line_step(k, plan), seats_step,
                   *_folder_step(k, plan, seed, folder), *label]
-    plan.first_order = _first_order(raw, plan.p, local, plan.p.line or projects.line_of(k, None),
+    plan.first_order = _first_order(raw, plan.p, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)
     return plan
 
 
+def _found(k, p: project_tree.Project, mine: project_tree.Folder | None) -> tuple[str, str] | None:
+    """The command that seems to test the project, from the files in the commit that SIA starts from, when SIA would take it. It is only offered, so
+    whatever goes wrong here is no reason to refuse."""
+    try:
+        if mine or p.here:
+            repo, at = (mine.path, mine.at) if mine else (Path(project_tree.channel(k, p).git_remote()[0]), p.branch)
+            files, read = project_tree.files_in(repo, at), lambda x: project_tree.text_of(repo, at, x)
+        else:
+            gh, ref = project_tree.channel(k, p), p.branch or project_tree.default_branch(k, p)
+            files, read = gh.files(ref), lambda x: gh.read_file(x, ref)
+        found = new_folder.found_check(files, read, lambda program: sandbox_run.has(k, program))
+        if found:
+            projects.test_command(k, found[0])
+        return found
+    except Exception:  # noqa: BLE001
+        return None
+
+
 # What a check command has to be, for a person who gives the first one.
-WHAT_TESTS_IT = ("SIA tests each change with one command of yours, in a sandbox. It takes the change only when the command ends without "
-                 "an error, with exit code 0. The command sees the files that git holds: no node_modules, no virtual environment, no "
-                 "program in your home folder. " +
-                 "A project that needs packages installs them first, such as with npm ci && npm test" +
+WHAT_TESTS_IT = ("SIA tests each change with one command of yours, and takes the change only when that command ends without an error. The "
+                 "command runs in a sandbox and sees only the files that git holds. So a project that needs packages installs them first, "
+                 "such as with npm ci && npm test" +
                  (". On Linux you allow that once the project is connected, with `sia project packages <name> yes`"
                   if launcher.SYSTEM == "linux" else ""))
 
@@ -385,9 +416,10 @@ def start_of(k, folder: Path) -> project_tree.Folder:
     def no_commit(why: str) -> Refused:
         if launcher.HOME.is_relative_to(folder):  # its first commit would take in everything that the person has
             return Refused(f"{folder} holds more than one project. Name the folder of one")
-        if inside := next(iter(sorted(folder.glob("*/.git"))), None):  # that commit would hold it as a submodule
-            return Refused(f"{folder} {why}, and {inside.parent.name} in it is a git repository of its own. Name the folder of one project")
-        return NeedsCommit(folder, why)
+        holds = new_folder.look(folder)
+        if inside := project_tree.show(holds.repository):
+            return Refused(f"{folder} {why}, and {inside} in it is a git repository of its own. Name the folder of one project")
+        return NeedsCommit(folder, why, holds)
     try:
         mine = project_tree.folder_at(folder)
     except ConfigError as e:
@@ -397,12 +429,41 @@ def start_of(k, folder: Path) -> project_tree.Folder:
             raise Refused(f"{folder} is inside the git repository {top}. SIA takes a whole repository: name that folder") from None
         raise no_commit("is not a git repository") from None
     if "HEAD" not in mine.refs:
+        if project_tree.git_dir(folder) == folder:
+            raise Refused(f"{folder} is a bare git repository without a commit, so it has no files to start from. Name the folder that has them")
+        # {its name as git shows it: whether only a remote has it}, the folder's own first
+        has = {x.split("/", 2)[2]: x.startswith("refs/remotes/") for x in sorted(mine.refs)
+               if x.startswith(("refs/heads/", "refs/remotes/")) and not x.endswith("/HEAD")}
+        if has:
+            opened, (name, far) = project_tree.git(folder / ".git", "symbolic-ref", "--short", "HEAD").strip(), next(iter(has.items()))
+            raise Refused(f"{folder} has the branch {opened} open, which has no commit, and there are commits on {project_tree.listed(has)}. "
+                          "Open the branch that has your files first",
+                          f"Such as with `{shlex.join(['git', '-C', str(folder), 'switch', *['--track'] * far, name])}`")
         raise no_commit("has no commit yet")
     return mine
 
 
+def first_commit(k, target: str | None, as_json: bool) -> tuple[int, str]:
+    """`sia project first-commit <folder> [--json]`: the commit that SIA starts from, in a project's folder without one. Exit 0 also when it has one
+    already, 2 when there is none."""
+    code, made = EXIT_OK, False
+    try:
+        if not target or not os.path.isdir(target):
+            raise Refused(f"There is no folder {brief(target, 80)}" if target else "Name your project's folder")
+        folder = Path(target).resolve()
+        try:
+            start_of(k, folder)
+            says = f"{folder} has a commit already, so there is nothing to make."
+        except NeedsCommit as e:
+            new_folder.make(folder, e.holds)
+            made, says = True, e.holds.made(folder)
+    except (Refused, ConfigError) as e:
+        code, says = EXIT_REFUSED, f"{str(e).rstrip('.')}."
+    return code, json.dumps({"made": made, "says": says}, ensure_ascii=False) if as_json else says
+
+
 def _seed_step(k, plan: Plan, refs: dict, same: bool, mine: project_tree.Folder | None) -> list[Step]:
-    """A local queue's project given as a directory, mine: its commit becomes the target branch, while that is not there, or that branch
+    """A project given as a directory, mine: its commit becomes the target branch, while that is not there, or that branch
     goes where the directory's is (own_folder.meet)."""
     if mine is None:
         return []
@@ -498,17 +559,20 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
     return (src, step), lname
 
 
-def _register(plan: Plan, before, local: bool) -> Step:
+def _register(plan: Plan, before) -> Step:
     p = plan.p
     changed = before is None or (before.branch, before.check) != (p.branch, p.check)
     undo = (f"Undo: `sia project remove {p.name}`" if before is None else
             f"Undo: connect it again with branch {before.branch} and check command `{before.check_text}`")
-    on = "" if local else f"works on branch {p.branch} of {p.repo}, and "
-    return Step(f"SIA {on}tests each change with `{p.check_text}`", changed, undo)
+    on = "" if p.here else f"works on branch {p.branch} of {p.repo}, and "
+    how = f"tests each change with `{p.check_text}`" if p.has_tests else "takes each change that passes Review, as the project has no tests yet"
+    return Step(f"SIA {on}{how}", changed, undo)
 
 
 def _queue(plan: Plan, before) -> Step:
     p, was_own = plan.p, bool(before and before.own_queue)
+    if p.here:
+        return Step(f"Its Orders are kept on this computer, and not on GitHub. The first one is {p.name}#1", not was_own)
     if p.own_queue:
         return Step(f"Orders are filed as issues in {p.repo} itself", not was_own, f"Undo: `sia project queue {p.name} sia`")
     return Step(f"Orders are filed in SIA's queue and pointed there with the label {projects.LABEL_PREFIX}{p.name}", was_own,
@@ -522,7 +586,8 @@ def _line_step(k, plan: Plan) -> Step:
                     f"Undo: `sia project line {plan.p.name}" + (f" {was}`" if was else "`"))
     default = projects.line_of(k, None)
     return Step(f"Its Orders use the home's default Line {default}" if default else
-                "Its Orders use the Line that comes with SIA: one station builds a change, another reviews it, and then your test command decides")
+                "Its Orders use the Line that comes with SIA: one station builds a change, and another reviews it" +
+                (", and then your test command decides" if plan.p.has_tests else ""))
 
 
 def _seats(k, raw: dict, candidate: dict, plan: Plan, want: int | None) -> Step:
@@ -590,8 +655,8 @@ def _label(k, plan: Plan) -> Step:
                 "Undo: by hand, delete it on the repo's labels page")
 
 
-def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | None, new_package: bool) -> list[str]:
-    if local:
+def _first_order(raw: dict, p: project_tree.Project, line: str | None, new_package: bool) -> list[str]:
+    if p.here:
         how = f"`sia order add --project {p.name} --title \"<title>\" --body-file <body.md>`, then `sia approve <the number it gives>`"
     elif p.own_queue:
         how = f"open an issue in {p.repo}{', which everyone can read' if p.public else ''}, then `sia approve {p.name}#<number>`"
@@ -600,12 +665,14 @@ def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | No
         how = (f"open an issue in {sia_repo}" if sia_repo else "open an issue in SIA's repo") \
             + f" with the label {projects.LABEL_PREFIX}{p.name}, then `sia approve <number>`"
     return ["The first Order:",
-            f"- See first whether the check command passes: `sia project try {p.name}` runs it once, and uses none of your plan.",
+            *([f"- See first whether the check command passes: `sia project try {p.name}` runs it once, and uses none of your plan."]
+              if p.has_tests else []),
             f"- How to file it: {how}.",
             "- One Order does one thing (one page or one feature). The body says: which thing, and where it is in the "
             "source; the absolute paths and commit ids of reference material; "
             "acceptance items, one visible result each; what not to do. Every station works from the body that you approved, and from nothing said elsewhere.",
-            f"- The Kernel runs the check command `{p.check_text}` in the sandbox, and merges into {p.branch} of {p.repo} only when the exit code is 0"
+            (f"- The Kernel runs the check command `{p.check_text}` in the sandbox, and merges into {p.branch} of {p.repo} only when the exit code is 0"
+             if p.has_tests else f"- {p.name} has no tests yet, so a change that passes Review is merged into {p.branch} of {p.repo} untested")
             + (f"; this Order uses Line {line}." if line else "."),
             *(["- Whether the Line package is written right is checked only when a Run starts and reads it. To check it before the first Order, "
                "run the loading code once as section 7 of docs/build-your-own-line.md says."] if new_package else [])]

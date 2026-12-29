@@ -86,6 +86,9 @@ class GitHubChannel(Protocol):
     def read_file(self, path: str, ref: str) -> str | None:
         """The content of one file on branch ref of the repository; None when there is no such file."""
 
+    def files(self, ref: str) -> list[str]:
+        """The path of every file on branch ref of the repository."""
+
     def edit_body(self, number: int, body: str) -> None: ...
 
     def add_label(self, number: int, label: str) -> None: ...
@@ -267,6 +270,10 @@ class FakeGitHub:
     def read_file(self, path, ref):
         self._maybe_fail("read_file")
         return self._load().get("files", {}).get(f"{ref}:{path}")
+
+    def files(self, ref):
+        self._maybe_fail("files")
+        return _git(self._repo(), "ls-tree", "-r", "-z", "--name-only", ref).split("\0")[:-1]
 
     def put_file(self, path: str, text: str, ref: str = "main") -> None:
         """Test helper: the file a later read_file(path, ref) returns."""
@@ -692,14 +699,20 @@ class GhGitHub:
         return whole if whole is not None else {**issue, "comments_incomplete": True}
 
     def read_file(self, path, ref):
-        where = f"repos/{self.repo}/contents/{quote(path)}?ref={quote(ref, safe='')}"
         try:
             # The raw media type returns the file itself rather than base64 inside JSON.
-            return self._run("api", where, "-H", "Accept: application/vnd.github.raw", anywhere=True)
+            return self._run("api", f"repos/{self.repo}/contents/{quote(path)}?ref={quote(ref, safe='')}",
+                             "-H", "Accept: application/vnd.github.raw", anywhere=True)
         except ConfigError as e:
             if "HTTP 404" in str(e):
                 return None
             raise
+
+    def files(self, ref):
+        said = json.loads(self._run("api", f"repos/{self.repo}/git/trees/{quote(ref, safe='')}?recursive=1", anywhere=True))
+        if said["truncated"]:
+            raise ConfigError(f"{self.repo} has more files than GitHub lists")
+        return [x["path"] for x in said["tree"] if x["type"] == "blob"]
 
     def edit_body(self, number, body):
         self._run("issue", "edit", str(int(number)), "--body-file", "-", stdin=body)
@@ -790,7 +803,7 @@ class Retrying:
     """Adds retries to a GitHub channel's read-only operations and to the writes that are safe to redo; every other
     operation passes through as is."""
 
-    READS = ("get_issue", "list_issues", "list_finished", "find_pr", "get_pr", "read_file", "labels")
+    READS = ("get_issue", "list_issues", "list_finished", "find_pr", "get_pr", "read_file", "files", "labels")
     WRITES = ("add_label", "remove_label", "comment", "reopen")
 
     def __init__(self, inner) -> None:

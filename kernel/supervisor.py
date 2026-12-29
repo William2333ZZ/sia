@@ -279,17 +279,16 @@ class Kernel:
         return order_moves.command(self, move, order, why)
 
     def order(self, action: str, project: str | None = None, title: str = "", body_file: str | None = None) -> tuple[int, str]:
-        """The decision maker's `sia order add / list`: open and list Orders in the local queue (github.kind is
-        local). Opened Orders are not approved (ADR-0030)."""
-        raw = self.config.raw()
-        if (raw.get("github") or {}).get("kind") != "local":
-            return runs.EXIT_REFUSED, ("This SIA's Orders are on GitHub: open and read them there. `sia order add` and `sia order list` "
-                                       "are only for the local queue.")
+        """The decision maker's `sia order add / list`: open and list the Orders that are kept on this computer. Opened Orders are not
+        approved (ADR-0030)."""
         try:
+            here = [d for d in desks.every(self) if d.here]
+            if action == "list" and not here:
+                raise runs.Refused("This SIA's Orders are on GitHub: read them there. `sia order list` shows only those kept on this computer.")
             if action == "list":
                 lines = [f"{d.show(i['number'])}  {'open' if i['state'] == 'open' else 'closed'}  "
                          f"{'approved  ' if (d.items.load().get(str(i['number'])) or {}).get('approved') else ''}{i['title']}"
-                         for d in desks.every(self) for i in d.gh.list_issues()]
+                         for d in here for i in d.gh.list_issues()]
                 return runs.EXIT_OK, "\n".join(lines) or "No Orders yet."
             p = projects.registered(self).get(project) if project else None
             if project and p is None:
@@ -301,6 +300,8 @@ class Kernel:
             except (OSError, UnicodeDecodeError) as e:
                 raise runs.Refused(f"No Order opened: the body file cannot be read ({e}).") from None
             desk = desks.named(self, project) if p and p.own_queue else desks.sia(self)
+            if not desk.here:
+                raise runs.Refused(f"No Order opened: {f'the Orders of {project}' if project else 'the Orders of this SIA'} are on GitHub. Open an issue there.")
             labels = (f"{projects.LABEL_PREFIX}{project}",) if p and not p.own_queue else ()
             n = desk.gh.create_issue(title.strip(), body, labels=labels)
         except (limits.ConfigError, runs.Refused) as e:

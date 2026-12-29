@@ -75,7 +75,7 @@ elif args[:2] == ["repo", "view"]:
 elif args[:2] == ["label", "list"]:
     print(json.dumps([{"name": "ready-for-agent"}]))
 elif args[:1] == ["api"]:
-    print("# goal", end="")
+    print("# goal" if "-H" in args else json.dumps({"tree": [{"path": "docs", "type": "tree"}, {"path": "docs/GOAL.md", "type": "blob"}], "truncated": "all" in sys.argv[-1]}), end="")
 '''
 
 class RealChannel(unittest.TestCase):
@@ -94,7 +94,8 @@ class RealChannel(unittest.TestCase):
         seen = {"get_issue": [gh.get_issue(n) for n in (1, 2, 3, 4)],
                 "list_issues": [gh.list_issues(), gh.list_issues(state="all")], "list_finished": gh.list_finished("2026-01-01"),
                 "find_pr": gh.find_pr("sia/a-0001"), "get_pr": gh.get_pr(12),
-                "visibility": gh.visibility(), "labels": gh.labels(), "read_file": gh.read_file("GOAL.md", "main")}
+                "visibility": gh.visibility(), "labels": gh.labels(), "read_file": gh.read_file("GOAL.md", "main"),
+                "files": gh.files("main")}
         self.assertEqual(set(seen), set(GH_READS), "the sweep calls every read pinned in test_boundaries.GH_READS")
         nothing_untrusted(self, json.dumps(seen, ensure_ascii=False), "a read let untrusted text through")
         one, stranger, nobody, friend = seen["get_issue"]
@@ -103,6 +104,9 @@ class RealChannel(unittest.TestCase):
         self.assertEqual([[i["number"] for i in x] for x in seen["list_issues"]], [[1], [1]])
         self.assertEqual([i["number"] for i in seen["list_finished"]], [1])
         self.assertEqual(seen["find_pr"], 12, "not the fork's, not the stranger's, not one gh said nothing about")
+        self.assertEqual(seen["files"], ["docs/GOAL.md"])
+        with self.assertRaisesRegex(limits.ConfigError, "more files than GitHub lists"):
+            gh.files("not-all")
         self.assertNotIn("comments", seen["get_pr"])
         log = [json.loads(x) for x in Path(str(self.gh_path) + ".log").read_text().splitlines()]
         self.assertFalse([a for a in log if "--comments" in a or (a[:2] == ["pr", "view"] and "comments" in a[4])])

@@ -1036,11 +1036,21 @@ def status_view(status: str, attempts: list[dict], hidden: dict[int, str]) -> st
     return "\n\n".join([head.rstrip(), *sections])
 
 
+def _without_projects(k, status: str) -> str:
+    """The text of `sia status` without the lines that name a project with its own queue."""
+    named = re.compile(rf"(?<![\w-])({'|'.join(map(re.escape, desks.names_beside(k))) or '(?!)'})(?![\w-])")
+    return "\n".join(x for x in status.split("\n") if not named.search(x))
+
+
 def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), known=None, whole: bool = True) -> None:
+    """Of a project with its own queue nothing is written here but how many of its Runs failed in a row (desks.of)."""
     dest.mkdir(parents=True, exist_ok=True)
     st = _load(k)
-    attempts = facts["attempts"]
-    by_number = {a["number"]: a for a in attempts}
+    attempts = desks.of(desks.sia(k), facts["attempts"])
+    ours = {a["id"] for a in attempts}
+    others = {a["id"]: a["number"] for a in facts["attempts"] if a["id"] not in ours}
+    not_told = "of a project with its own queue. Nothing more of it is handed in."
+    by_number = {a["number"]: a for a in facts["attempts"]}
     installed = installed_versions(k)
     (dest / "policy.md").write_text(POLICY_FILE.read_text(encoding="utf-8"))
 
@@ -1053,7 +1063,8 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
               for a in attempts if on_kernel_line(a)}
     hidden.update({a["number"]: "- A picking Run: the Orders it proposed for your verdict are in orders.md." for a in attempts
                    if a.get("kind") == picking.KIND and a["number"] not in hidden})
-    view = quoted(status_view(k.status()[1], attempts, hidden), 20000)
+    hidden.update(dict.fromkeys(others.values(), f"- A Run {not_told}"))
+    view = quoted(status_view(_without_projects(k, k.status()[1]), facts["attempts"], hidden), 20000)
     (dest / "status.md").write_text("\n".join(["# SIA's status (`sia status` as it is)", "", UNTRUSTED, "", *view]) + "\n")
 
     lines = ["# Programs paused from new work after failing in a row", "", UNTRUSTED, ""]
@@ -1070,9 +1081,10 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
             a = by_number.get(n)
             if a:
                 calls = ", ".join(f"{c['role']} {c['outcome']}" for c in a.get("calls", [])[-6:]) or "no calls"
-                lines += [f"- Run {n} ({a['id']}): {said(a.get('request', ''), 120)}",
-                          f"  Why it {'failed' if runs.is_failed(a) else 'stopped'}: {said(a.get('reason', ''), 800)}",
-                          f"  Last calls: {calls}"]
+                lines += [f"- Run {n} ({a['id']}): {not_told}"] if a["id"] in others else [
+                          f"- Run {n} ({a['id']}): {said(a.get('request', ''), 120)}",
+                          f"  Why it {'failed' if runs.is_failed(a) else 'stopped'}: {said(a.get('reason', ''), 800)}"]
+                lines.append(f"  Last calls: {calls}")
         lines.append("")
     if not seen.paused:
         lines.append("(None now.)")

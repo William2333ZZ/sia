@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,6 +44,9 @@ def hides_a_failure(typed: str) -> str:
     return "" if found is None else "a second line" if found[0] == "\n" else found[0]
 
 
+NO_TESTS = ("true",)  # the check of a project that has no tests yet. An older SIA runs it, and it passes each time
+
+
 @dataclass(frozen=True)
 class Project:
     name: str
@@ -59,6 +62,14 @@ class Project:
     # (`sia project onboard`, `sia project public`). A Run's record leaves it out: each write reads it in the Kernel config
     # (projects.word). None: nobody can tell now.
     public: bool | None = False
+
+    @property
+    def here(self) -> bool:
+        return desks.is_here(self.repo)
+
+    @property
+    def has_tests(self) -> bool:
+        return self.check != NO_TESTS
 
     @property
     def check_text(self) -> str:
@@ -119,7 +130,8 @@ def _env(index: Path | None) -> dict[str, str]:
 
 
 def git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = None, work_tree: Path | None = None,
-         stdin: bytes | str | None = None, binary: bool = False, ok: tuple[int, ...] = (0,), network: bool = False):
+         stdin: bytes | str | None = None, binary: bool = False, ok: tuple[int, ...] = (0,), network: bool = False, whole: bool = False):
+    """whole: a warning counts as a failure too. With one git ends well, and what it says lacks something, such as a folder that it may not open."""
     proxy = launcher.network().proxy
     extra = ("-c", f"http.proxy={proxy.url}") if network and proxy else ()  # as the config says (launcher.outside_env)
     cmd = ["git", *_ISOLATE, *extra, "--git-dir", str(repo)] + (["--work-tree", str(work_tree)] if work_tree else []) \
@@ -131,8 +143,8 @@ def git(repo: Path, *args: str, cwd: Path | None = None, index: Path | None = No
     except subprocess.TimeoutExpired:
         raise ConfigError(f"git {publish.verb(args)} did not finish within {publish.GIT_TIMEOUT_SECONDS} seconds"
                           + (" (most likely it cannot reach GitHub)." if network else ".")) from None
-    if p.returncode not in ok:
-        raise ConfigError(f"git {publish.verb(args)} failed: {p.stderr.decode(errors='replace').strip()[-300:]}")
+    if p.returncode not in ok or whole and p.stderr:
+        raise ConfigError(f"git {publish.verb(args)} {'says' if p.returncode in ok else 'failed'}: {p.stderr.decode(errors='replace').strip()[-300:]}")
     return (p.returncode, p.stdout) if ok != (0,) else (p.stdout if binary else p.stdout.decode(errors="surrogateescape"))
 
 
@@ -141,7 +153,7 @@ def project_dir(k, name: str) -> Path:
 
 
 def local_copy(k, name: str) -> Path:
-    """The Kernel's own repository of a project on the local queue: Orders start from it and merged results land in it."""
+    """The Kernel's own repository of a project that is a folder here: Orders start from it and merged results land in it."""
     return project_dir(k, name) / github_channel.LocalGitHub.REPO
 
 
@@ -158,12 +170,12 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
 
     def may_write(private: bool) -> bool:
         return desks.may_write(k, p.name, p.repo, private)
+    if p.here:
+        return _PrivateRepo(github_channel.LocalGitHub(project_dir(k, p.name) / "local-queue.json"), p.repo, may_write)
     gh = raw.get("github") or {}
     if gh.get("kind") == "fake":
         fake = github_channel.FakeGitHub(project_dir(k, p.name) / "fake-github.json", p.repo, github_channel.allowlist(raw))
         return github_channel.Retrying(_PrivateRepo(fake, p.repo, may_write))
-    if gh.get("kind") == "local":
-        return _PrivateRepo(github_channel.LocalGitHub(project_dir(k, p.name) / "local-queue.json"), p.repo, may_write)
     if gh.get("kind") == "gh":
         real = github_channel.GhGitHub(p.repo, tell_elsewhere=True, allow=github_channel.allowlist(raw))
         return github_channel.Retrying(_PrivateRepo(real, p.repo, may_write))
@@ -309,7 +321,7 @@ SOURCE, BRANCH, SEEN, ASIDE, LEFT, BEFORE = "sia.source", "sia.branch", "refs/si
 
 
 def seed_branch(k, p: Project, folder: Folder, was: str = "", work: dict[str, str] | None = None, also: Iterable[str] = ()) -> None:
-    """A local queue's project whose files come from a directory on this machine: the commit there becomes p's branch in the
+    """A project whose files come from a directory on this machine: the commit there becomes p's branch in the
     Kernel's local repo, with the history that the directory has, or that commit alone when files of older ones are missing
     there. was: the commit that this branch is at; "" while it is not there. work: {commit: its ref}, what that branch has and the
     directory has not, which is put on top (put_on). also: what else changes with it, as git update-ref reads it. Anything else is a
@@ -392,6 +404,16 @@ def git_dir(folder: Path) -> Path:
     return folder / ".git" if os.path.exists(folder / ".git") else folder  # Path.exists can raise for a folder that nobody may read
 
 
+def ignores(folder: Path) -> tuple[str, bytes]:
+    """What the person's git leaves out of this folder beside each .gitignore: the file for all their projects, there or not, and the lines
+    for this one."""
+    env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
+    said = subprocess.run(["git", "config", "--type=path", "--get", "core.excludesFile"], cwd=folder, env=env, capture_output=True,
+                          timeout=publish.GIT_TIMEOUT_SECONDS).stdout
+    settings, own = env.get("XDG_CONFIG_HOME") or launcher.HOME / ".config", git_dir(folder) / "info/exclude"
+    return os.fsdecode(said).removesuffix("\n") or os.path.join(settings, "git/ignore"), own.read_bytes() if own.is_file() else b""
+
+
 def lacks(folder: Path, commit: str, *walk: str, copy: Path | None = None) -> bool:
     """Whether a person's folder lacks files of this commit or of one before it, as a partial clone can (`git clone --filter`);
     with "--no-walk", of this commit alone, as after `git clone --sparse`; with "^<commit>", of those that SIA's copy, which is at that one,
@@ -410,6 +432,13 @@ def not_for_sia(k, folder: Path) -> str:
     in the repository it belongs to. "" for any other. Asked before git reads anything in the folder: git starts programs that a
     repository names, as the person. It finds a person's mistake, not every trick: agents can make a link in their repository lead
     elsewhere while SIA looks. That no program of theirs starts from here is up to _ISOLATE. k: None while there is no home yet."""
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        try:
+            os.scandir(folder).close()
+        except PermissionError as e:
+            if e.errno == errno.EPERM:  # not the folder's own rights, which give EACCES: macOS asks the person first for some folders
+                return (f"macOS keeps SIA out of {folder}. Allow it in System Settings, under Privacy & Security, Files & Folders, where SIA may "
+                        "be listed as Python, or move the folder out of Documents, Desktop and Downloads")
     if not os.access(folder, os.R_OK | os.X_OK):
         return f"You may not read {folder}, so SIA cannot either"
     if _agents_write(k, folder):
@@ -455,7 +484,7 @@ GITHUB_URL = re.compile(r"(?:https://(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?githu
 
 def not_a_checkout(k, p: Project, named: str) -> str:
     """Why the folder a person named is not their own checkout of p, in plain words; "" when it is. On GitHub one of its remotes
-    has to be p's repo; a project on the local queue has to share commits with SIA's copy."""
+    has to be p's repo; a project that is a folder here has to share commits with SIA's copy."""
     if not named:  # as a path it would be the folder the command is typed in
         return "The folder is empty text, as a shell variable that is not set gives it"
     folder = Path(named).resolve()
@@ -466,7 +495,7 @@ def not_a_checkout(k, p: Project, named: str) -> str:
     own = git_dir(folder)
     if git(own, "rev-parse", "--git-dir", ok=(0, 128))[0]:
         return f"{folder} is not a git repository. Name the folder that has .git in it"
-    if (k.config.raw().get("github") or {}).get("kind") != "local":
+    if not p.here:
         said = git(own, "config", "-z", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1))[1].decode(errors="replace")
         remotes = [x.split("\n", 1) for x in said.split("\0") if "\n" in x]
         if any((m := GITHUB_URL.fullmatch(url)) and m[1].lower() == p.repo.lower() for _, url in remotes):
@@ -746,6 +775,17 @@ def mode_of(repo: Path, commit: str, path: str) -> str:
     return git(git_dir(repo), "ls-tree", "--full-tree", commit, "--", path, ok=(0, 128))[1].decode(errors="replace").partition(" ")[0]
 
 
+def files_in(repo: Path, commit: str) -> list[str]:
+    """The path of every file in that commit of a repository or a person's folder."""
+    return [path for *_, path in _entries(git_dir(repo), commit)]
+
+
+def text_of(repo: Path, commit: str, path: str) -> str | None:
+    """This file of that commit; None when it is not there."""
+    code, said = git(git_dir(repo), "cat-file", "blob", f"{commit}:{path}", ok=(0, 128))
+    return None if code else said.decode(errors="replace")
+
+
 def _entries(repo: Path, tree: str) -> list[tuple[str, str, str]]:
     """Every entry in the tree (mode, object id, path), all the way down."""
     out = []
@@ -852,21 +892,62 @@ def ignore_own(_dir: str, names: list[str]) -> set[str]:
     return {n for n in names if is_own(n)}
 
 
-def _ignored(repo: Path, copy: Path, dirs: list[str]) -> set[str]:
-    """The ones in these directories that the project's own .gitignore ignores."""
+# What a tool makes anew in any project, as .gitignore takes it. New files of it are no part of a change, also where the project does not name it: a
+# check command that installs what it needs leaves thousands of them.
+MADE = ("node_modules/", ".venv/", "__pycache__/", ".DS_Store", ".next/", ".gradle/", "DerivedData/")
+_BY_NOBODY = ("__pycache__/", ".DS_Store")  # no person puts a file there, so one that moved is made anew at its new place
+
+
+def made_by_tools(tracked: Iterable[str]) -> list[str]:
+    """Those of MADE that hold for a project with these files. Where it has files under such a name, a new one there can be one of them that moved."""
+    own = {part for path in tracked for part in path.split("/")}
+    return [x for x in MADE if x in _BY_NOBODY or x.rstrip("/") not in own]
+
+
+def rules_for(made: Iterable[str], root: Path, paths: Iterable[str]) -> list[str]:
+    """What leaves each of these out, as lines of .gitignore. Where a .gitignore among these paths of root takes back something of such a name with
+    a !, it alone decides from there down: git takes nothing back from a folder that is left out as a whole."""
+    rules = {x: x for x in made}
+    for path in paths:
+        at, _, name = path.rpartition("/")
+        if name == ".gitignore" and os.path.isfile(root / path) and not os.path.islink(root / path):  # git reads none that is a link
+            lines = (root / path).read_text("utf-8-sig", "surrogateescape").splitlines()
+            back = {part for x in lines if x.startswith("!") for part in x[1:].strip().split("/")}
+            for x in rules:
+                if x.rstrip("/") in back:
+                    rules[x] += f"\n!{at and exactly(at)}/**/{x}"
+    return [*rules.values()]
+
+
+def exactly(path: str) -> str:
+    """The pattern of .gitignore for this one path. ? is any one letter, and stands for a line break, which no pattern can have."""
+    return "/" + re.sub(r"[\r\n]", "?", re.sub(r"[\\*?\[]| $", r"\\\g<0>", path))
+
+
+def leaves_out(rules: list[str], file: Path) -> tuple[str, str]:
+    """What tells git to go by these rules. file: where to write them."""
+    file.write_text("".join(f"{x}\n" for x in rules), "utf-8", "surrogateescape")
+    return "-c", f"core.excludesFile={file}"
+
+
+def _ignored(repo: Path, copy: Path, dirs: list[str], made: tuple[str, str]) -> set[str]:
+    """The ones in these directories that the project's own .gitignore ignores, or that a tool makes (leaves_out)."""
     # A leading ./ keeps a name that starts with a colon from reading as special pathspec syntax.
-    _, out = git(repo, "check-ignore", "--no-index", "-z", "--stdin", cwd=copy, work_tree=copy,
+    _, out = git(repo, *made, "check-ignore", "--no-index", "-z", "--stdin", cwd=copy, work_tree=copy,
                   stdin="".join(f"./{d}\0" for d in dirs), ok=(0, 1))
     return {x[2:] for x in out.decode(errors="surrogateescape").split("\0") if x}
 
 
-def _copy_candidate(repo: Path, src: Path, copy: Path, tracked) -> dict[str, str]:
+def _copy_candidate(repo: Path, src: Path, copy: Path, tracked, made: Callable[[Iterable[str]], tuple[str, str]]) -> dict[str, str]:
     """Copy src level by level into copy, and return {path: "file" / "link"} (names exactly as spelled on disk).
     A directory that is ignored and holds no tracked file (node_modules and the like) is not copied at all; pipes,
     sockets and the like are skipped; symbolic links are not followed."""
     holding = {"/".join(p.split("/")[:i]) for p in tracked for i in range(1, p.count("/") + 1)}
+    above: set[str] = set()  # the .gitignore files on the way down
+
     def closed(dirs: list[str]) -> set[str]:
-        return _ignored(repo, copy, dirs) - holding
+        above.update(x for d in dirs if os.path.isfile(copy / (x := f"{d.rpartition('/')[0]}/.gitignore".lstrip("/"))))
+        return _ignored(repo, copy, dirs, made(above)) - holding
     found = zone_copy.copy_tree(src, copy, skip=is_own, closed=closed)
     return {path: what for path, what in found.items() if what != "odd"}
 
@@ -888,7 +969,7 @@ def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
 def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
     """Store the src directory as a tree in the mirror and return the tree id. The index is first read as base_tree:
     tracked files stay tracked (even if .gitignore matches them);
-    only new files that the project's own .gitignore ignores stay out. Files are stored as they are (--no-filters),
+    only new files that the project's own .gitignore ignores, or that a tool makes, stay out. Files are stored as they are (--no-filters),
     modes are only executable or not, and symbolic links are stored as links.
     src is first copied into the Kernel's own temporary directory, so git never runs in a directory the instance
     holds."""
@@ -901,8 +982,12 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
             if rec:
                 meta, path = rec.split("\t", 1)
                 tracked[path] = meta.split()[0]
-        found = _copy_candidate(repo, src, copy, tracked)
-        new = [x for x in git(repo, "ls-files", "-z", "--others", "--exclude-standard", index=index,
+        names = made_by_tools(tracked)
+
+        def made(paths: Iterable[str]) -> tuple[str, str]:
+            return leaves_out(rules_for(names, copy, paths), Path(tmp) / "made")
+        found = _copy_candidate(repo, src, copy, tracked, made)
+        new = [x for x in git(repo, *made(found), "ls-files", "-z", "--others", "--exclude-standard", index=index,
                                cwd=copy, work_tree=copy).split("\0") if x]
         info, keep = [], []
         for path, mode in tracked.items():
@@ -913,18 +998,30 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
             else:
                 info.append(f"0 {'0' * 40}\t{path}")
         keep += [x for x in new if x not in tracked and x in found and _safe_rel(x)]
-        shas = _hash_files(repo, copy, [p for p in keep if found[p] == "file"])
-        for path in keep:
-            if found[path] == "link":
-                sha = git(repo, "hash-object", "-w", "--no-filters", "--stdin",
-                           stdin=os.fsencode(os.readlink(copy / path))).strip()
-                info.append(f"120000 {sha}\t{path}")
-            else:
-                mode = "100755" if is_program(copy / path) else "100644"
-                info.append(f"{mode} {shas[path]}\t{path}")
-        if info:
-            git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(info) + "\0")
-        return git(repo, "write-tree", index=index).strip()
+        return _write(repo, index, info + _rows(repo, copy, keep))
+
+
+def _rows(repo: Path, root: Path, paths: Iterable[str]) -> list[str]:
+    """What update-index --index-info takes for these files and links of root, once they are stored in repo as they are."""
+    links = {x: os.readlink(root / x) for x in paths if os.path.islink(root / x)}
+    shas = _hash_files(repo, root, [x for x in paths if x not in links])
+    for path, target in links.items():
+        shas[path] = git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=os.fsencode(target)).strip()
+    return [f"{'120000' if x in links else '100755' if is_program(root / x) else '100644'} {shas[x]}\t{x}" for x in paths]
+
+
+def _write(repo: Path, index: Path, rows: list[str]) -> str:
+    """The tree of this index once these rows are in it."""
+    if rows:
+        git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(rows) + "\0")
+    return git(repo, "write-tree", index=index).strip()
+
+
+def store(folder: Path, paths: Iterable[str]) -> str:
+    """The tree of these files of a person's folder, in the repository there, as they are: no filter that the folder names runs, and nothing
+    that is staged there comes along."""
+    with tempfile.TemporaryDirectory(prefix="sia-tree-") as tmp:
+        return _write(git_dir(folder), Path(tmp) / "index", _rows(git_dir(folder), folder, paths))
 
 
 def is_program(file: Path) -> bool:
