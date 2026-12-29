@@ -86,12 +86,14 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   disk space, then has that program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
 - Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
   `/usr/bin/python3` that ships with macOS is too old.
-- `sia project onboard` takes your folder. Nothing about it goes to GitHub, also when SIA's own Orders are
-  [on GitHub](#orders-on-github): its Orders are kept in the home, as `my-app#1`, and what SIA finishes comes into the folder
-  with `sia project bring`. Where SIA's own Orders are on GitHub, you can connect a repository there as well. Give
-  `<owner>/<repo>` or the repository's address. SIA then works on its default branch, unless you give `--branch`, and
-  opens a pull request for each finished Order. A folder has to be a git repository with a commit. For one without, SIA
-  says what [the first one](#a-folder-without-a-commit) would hold and prints the line that makes it.
+- **Connect a Project…** on SIA's page does all of this by clicks: it takes your folder, makes the first commit when
+  there is none, suggests a test command where it finds one, and tries it. In a terminal, `sia project onboard` takes
+  your folder. Nothing about it goes to GitHub, also when SIA's own Orders are [on GitHub](#orders-on-github): its
+  Orders are kept in the home, as `my-app#1`, and what SIA finishes comes into the folder with `sia project bring`.
+  Where SIA's own Orders are on GitHub, you can connect a repository there as well. Give `<owner>/<repo>` or the
+  repository's address. SIA then works on its default branch, unless you give `--branch`, and opens a pull request for
+  each finished Order. A folder has to be a git repository with a commit. For one without, SIA says what [the first
+  one](#a-folder-without-a-commit) would hold and prints the line that makes it.
 - `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy, with the
   newest commits. It takes these from GitHub, or from your folder as `sia project onboard` does. It uses none of your
   plan and says whether the command passed, with the last lines that it printed. Read them once: a test program that
