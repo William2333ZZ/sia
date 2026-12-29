@@ -1,5 +1,5 @@
-"""分诊基准汇总：总数与三份数据的条数相符，逐条表与各汇总数自洽；
-以“| #”开头却解析不了的行直接报错，不悄悄丢掉。"""
+"""Triage benchmark summary: the total matches the count in the three data parts, and the per-case table agrees with every summary number.
+A line that starts with "| #" and does not parse raises an error instead of being dropped silently."""
 import datetime as dt
 import json
 import re
@@ -40,7 +40,7 @@ def _items():
 
 
 def _rows():
-    """逐条表。以“| #”开头的行必须全部认得，认不得就报错（不许悄悄丢）。"""
+    """Per-case table. Every line that starts with "| #" must be recognised; one that is not raises an error instead of being dropped silently."""
     rows = {}
     for no, line in enumerate(SUMMARY.read_text(encoding="utf-8").splitlines(), 1):
         if not line.startswith("| #"):
@@ -58,7 +58,7 @@ def _rows():
 
 
 def _num(label):
-    """汇总行“- 标签：N”必须恰好出现一次。"""
+    """A summary line "- label: N" must appear exactly once."""
     hits = re.findall(r"^- %s：(\d+)$" % re.escape(label), SUMMARY.read_text(encoding="utf-8"), re.M)
     assert len(hits) == 1, "汇总行“- %s：N”应恰有一行，实有 %d 行" % (label, len(hits))
     return int(hits[0])
@@ -80,7 +80,7 @@ def _kind(report_row):
 
 
 def _report_kinds(p):
-    """原报告第一张表里每个单号的决定种类和原归类；同一单号只取第一行（后面的表是原因表）。"""
+    """Decision kind and original class for each item number in the first table of the original report; take only the first line per number (later tables list causes)."""
     out = {}
     for line in (RESEARCH / ("triage-bench-%d.md" % p)).read_text(encoding="utf-8").splitlines():
         m = re.match(r"\| #?(\d+) \| (.*)$", line)
@@ -98,7 +98,7 @@ class TriageBenchSummary(unittest.TestCase):
         self.assertEqual(set(_rows()), set(parts))
 
     def test_unparseable_row_is_an_error_not_dropped(self):
-        # 换一份坏行，确认解析函数真的会报错，而不是悄悄跳过
+        # feed a bad row to confirm the parser raises instead of skipping it
         bad = "| #999 | 1 | 批准 | maybe | CLOSED/COMPLETED | 做 | 一致 | — | 否 | — | x |"
         self.assertIsNone(ROW.match(bad))
         text = SUMMARY.read_text(encoding="utf-8") + "\n" + bad + "\n"
