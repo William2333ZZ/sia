@@ -2,6 +2,9 @@
 
 On `master` since 0.3.0:
 
+- With Cursor, a command that a station left running in the background no longer costs its work. Cursor waits ten minutes for
+  such a command and then ends with an error. SIA took that for a station that had broken off and asked for all of its work
+  again, although the result was there. Now it takes the result.
 - Any folder on your computer can be a project, also when SIA's own Orders are on GitHub. Nothing about it goes to GitHub, and
   what SIA finishes comes into that folder when you say so.
 - A folder without a git commit gets its first one from SIA when you say so. What can hold a secret, large files and what tools
