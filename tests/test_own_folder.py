@@ -1370,8 +1370,9 @@ class Saved(Case):
         n = len(self.k.runs.all()) + 1
         self.k.runs.save({"id": f"a-{n:04d}", "number": n, "kind": projects.KIND, "status": "failed", "calls": [], "history": [],
                           "item": {"number": n}, "project": {"name": "front", "repo": self.p.repo}})
-        newer, self.out = own_folder.take_newer(self.k, self.p, f"a-{n:04d}")
-        return newer
+        said = own_folder.take_newer(self.k, self.p, f"a-{n:04d}")
+        self.out = said.out
+        return said.newer
 
     def last(self, repo: Path) -> dict[str, str]:
         """{file: its text} in the last commit there."""
@@ -1670,6 +1671,30 @@ class Saved(Case):
         self.assertEqual(self.bring(), f"#1 is in {work} now.")
         there = {x: was[0].decode() for x, was in self.on_the_disk(work).items()}
         self.assertEqual(({x: there.get(x) for x in comes}, len(there)), (comes, len(before)))
+
+    def test_what_sia_first_had_to_put_right_is_said(self):
+        """By the next bring, by a try, and at the end of a piece of work."""
+        def ended() -> None:
+            (self.home.path / "ended").unlink(missing_ok=True)
+            git(work, "config", "filter.net.smudge", self.kill("SIA", "git"))
+            self.ended()
+            git(work, "config", "filter.net.smudge", "false")
+        work, before = self.half("cat", {"app.txt": B, "a/new.txt": "SIA\n"})
+        right = f"SIA was cut off the last time that it brought work into {work}. It has now put 3 files there right."
+        ended()
+        self.assertRegex(self.bring(expect=1), rf"^{re.escape(right)} Nothing else changed in your folder\. git says: .*w\.big")
+        self.assertRegex(self.bring(expect=1), r"^Nothing changed in your folder\. git says: .*w\.big")
+        ended()
+        self.assertEqual(json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"][0], right.removesuffix("."))
+        ended()
+        a = {**self.k.runs.get("a-0001"), "project": {"name": "front"}}
+        for _ in range(2):  # at its start, and before its work is merged
+            project_flow._take_newer(self.k, a, self.p)
+        self.assertEqual(project_flow._done(a, "It is merged.").ending.reason, f"Done. It is merged. {right}")
+        self.assertEqual((self.on_the_disk(work), self.left(work)), (before, []))
+        ended()
+        git(work, "config", "filter.net.smudge", "cat")
+        self.assertEqual((self.bring(), self.left(work)), (f"{right} #1 is in {work} now.", []))
 
     def test_ctrl_c_leaves_nothing_half_done_and_says_what_is_there_now(self):
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))  # also where the tests run in the background

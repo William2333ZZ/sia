@@ -232,6 +232,8 @@ def _take_newer(k, a: dict, p: project_tree.Project) -> None:
         a["project"].pop(key, None)
         if why:
             a["project"][key] = why
+    if without.mended:  # it stays: a Run looks twice, and the second time all is right
+        a["project"]["mended"] = without.mended
 
 
 def _after_review(k, a: dict) -> landing.Outcome | None:
@@ -564,7 +566,8 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
 
 
 def _done(a: dict, text: str) -> landing.Done:
-    return landing.Done(runs.Finished.succeeded((a.get("reason") or "Done").rstrip("。.") + ". " + text))
+    mended = f" {a['project']['mended']}." if a["project"].get("mended") else ""
+    return landing.Done(runs.Finished.succeeded((a.get("reason") or "Done").rstrip("。.") + ". " + text + mended))
 
 
 def close_pr(k, a: dict, why: str) -> None:

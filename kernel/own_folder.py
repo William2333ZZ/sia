@@ -214,23 +214,27 @@ def _in_turn(k, p: project_tree.Project):
 
 class Without(NamedTuple):
     """What SIA works without that is in the person's folder, for them to read. "" for nothing."""
-    newer: str = ""  # why it lacks what they changed last
-    out: str = ""    # which files stay out, and why
+    newer: str = ""   # why it lacks what they changed last
+    out: str = ""     # which files stay out, and why
+    mended: str = ""  # what SIA first put right there
 
 
 def save(k, p: project_tree.Project, run: str = "", before: str = "") -> Without:
     """_save in its turn. Where it cannot, what they committed can still come."""
+    newer, out, mended = "", "", []
     try:
         with _in_turn(k, p):
-            return Without(out=_save(k, p, run, before))
+            out = _save(k, p, run, before, mended)
     except ConfigError as e:
-        return Without(str(e))
+        newer = str(e)
+    return Without(newer, out, *mended)
 
 
-def _save(k, p: project_tree.Project, run: str, before: str) -> str:
+def _save(k, p: project_tree.Project, run: str, before: str, mended: list[str]) -> str:
     """Puts right what a bring that was ended left half done in the person's folder. Then, where SIA makes the commits (Project.saves), it makes one of
-    what they changed there since the last. run: the Run that is to go on from it, or before: what comes next where that is none. Which files stay out
-    (new_folder.Holds.left_out). ConfigError when it cannot."""
+    what they changed there since the last. run: the Run that is to go on from it, or before: what comes next where that is none. mended: gets what the
+    person is to hear of what was put right, also when the rest cannot be done. Which files stay out (new_folder.Holds.left_out). ConfigError when it
+    cannot."""
     now = projects.registered(k).get(p.name)
     if now is None:
         return ""
@@ -238,6 +242,7 @@ def _save(k, p: project_tree.Project, run: str, before: str) -> str:
     at = project_tree.checked_out(folder)
     if at and at.there and (files := project_tree.mend(at.path)):  # first of all: else it would read as what the person changed
         k.record.event("project_bring_mended", run or None, project=p.name, files=files)
+        mended.append(f"SIA was cut off the last time that it brought work into {at.path}. It has now put {files} file{'s' * (files != 1)} there right")
     if not now.saves:
         return ""
     where = _place(folder)
@@ -256,21 +261,20 @@ def take_newer(k, p: project_tree.Project, run: str) -> Without:
     as the folder can be away for a while."""
     if not p.here:
         return Without()
-    out = ""
+    saved = save(k, p, run)
     try:
-        unsaved, out = save(k, p, run)
         met = _caught_up(k, p, folder_of(k, p))
         if met.how == "moved":
             k.record.event("project_newer_taken", run, project=p.name, commit=met.folder.at, gone=met.gone, set_aside=[x.run for x in met.stuck])
         elif not met.how:
             raise ConfigError(project_tree.unrelated(k, p, met.folder.path))
-        if unsaved:
-            raise ConfigError(unsaved)
+        if saved.newer:
+            raise ConfigError(saved.newer)
     except ConfigError as e:
         why = re.sub(r"\n +(.+)", r" `\1`", str(e).rstrip("."))  # more is said after it, so a command cannot stand on a line of its own
         k.record.event("project_newer_left", run, project=p.name, why=brief(why, 300))
-        return Without(why, out)
-    return Without(out=out)
+        return saved._replace(newer=why)
+    return saved
 
 
 def _caught_up(k, p: project_tree.Project, folder: project_tree.Folder, without: Collection[str] = (), again: Collection[str] = ()) -> Meeting:
@@ -412,7 +416,7 @@ def command(k, action: str, name: str | None, as_json: bool, orders: Iterable[st
     Each exits with 2 for a project that has no such folder. The JSON has under runs those that came, were left out, or wait again, and says
     apart what does not fit (to_bring_in). untested: work came, and SIA has not seen the project's tests pass on the files that the last commit
     of that branch has now, as when the person had newer commits there than the Run whose check passed. It is false when nothing came."""
-    p, done, stuck, more, untested = projects.registered(k).get(name), [], (), "", False
+    p, done, stuck, more, untested, mended = projects.registered(k).get(name), [], (), "", False, []
     which = {"bring": "", "leave-out": " that you do not want in your folder", "offer": " that SIA is to offer again"}[action]
     if p is None or not p.here:
         code, says = runs.EXIT_REFUSED, (
@@ -426,11 +430,14 @@ def command(k, action: str, name: str | None, as_json: bool, orders: Iterable[st
         try:
             named = list(dict.fromkeys(run for said in orders for run in _finished(k, p, said)))
             with _in_turn(k, p):
-                code, done, says, stuck, more, untested = _bring(k, p) if action == "bring" else (_leave_out if action == "leave-out" else _offer)(k, p, named)
+                code, done, says, stuck, more, untested = _bring(k, p, mended) if action == "bring" else (
+                    _leave_out if action == "leave-out" else _offer)(k, p, named)
         except ConfigError as e:
             code, says = runs.EXIT_FAILED, _refusal(e, {"leave-out": "Nothing was left out.", "offer": "Nothing is offered again."}.get(action, ""))
         except KeyboardInterrupt:  # not while git brings something in: that is settled first (project_tree.forward)
             code, says = runs.EXIT_FAILED, "You stopped it before SIA was done. Do this again, and SIA goes on from there."
+    if mended:
+        says = f"{mended[0]}. {says.replace(NOTHING, 'Nothing else changed in your folder.')}"
     if as_json:
         return code, json.dumps({"brought": action == "bring" and bool(done), "says": says, "runs": done, "stuck": _for_a_program(k, p, stuck),
                                  "untested": untested}, ensure_ascii=False)
@@ -439,8 +446,11 @@ def command(k, action: str, name: str | None, as_json: bool, orders: Iterable[st
         f"    sia project try {p.name}"))))
 
 
+NOTHING = "Nothing changed in your folder."
+
+
 def _refusal(e: ConfigError, nothing: str = "") -> str:
-    says = str(e) if isinstance(e, project_tree.Halfway) else f"{nothing or 'Nothing changed in your folder.'} {e}"
+    says = str(e) if isinstance(e, project_tree.Halfway) else f"{nothing or NOTHING} {e}"
     return says if says.rpartition("\n")[2].startswith("    ") else says.rstrip(".") + "."  # a command to copy ends where its line does
 
 
@@ -455,8 +465,8 @@ class _Said(NamedTuple):
 
 # Each of the three raises ConfigError when SIA cannot take what the folder has now: then nothing changed.
 
-def _bring(k, p: project_tree.Project) -> _Said:
-    _save(k, p, "", "SIA's work comes in")
+def _bring(k, p: project_tree.Project, mended: list[str]) -> _Said:
+    _save(k, p, "", "SIA's work comes in", mended)
     met = _settled(k, p)
     if met.how == "moved":
         met = meet(k, p, met.folder)
@@ -473,7 +483,7 @@ def _bring(k, p: project_tree.Project) -> _Said:
                 more = f" To leave {_it(its)} out:\n    {_named(k, f'sia project leave-out {p.name}', its)}"
             return _Said(runs.EXIT_FAILED, [], says, met.stuck, more)
     if met.stuck:
-        return _Said(runs.EXIT_FAILED, [], "Nothing changed in your folder.", met.stuck)
+        return _Said(runs.EXIT_FAILED, [], NOTHING, met.stuck)
     out, more = sorted(met.left.values()), ""
     if out:
         more = f" {_orders(k, out)} not there, as you left {_it(out)} out, or changed or removed there what {'it' if len(out) == 1 else 'they'} made."

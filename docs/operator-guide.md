@@ -148,7 +148,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   missing, and `sia project offer` for that one brings both back.
 - When git has to stop in the middle, because the disk is full or you press Ctrl-C, SIA takes back what had come by then and says
   why. When the computer went off meanwhile, SIA does so before it next starts work on the project or brings something in, or
-  finishes it when all of it had come. What you changed since then stays as you have it.
+  finishes it when all of it had come. What you changed since then stays as you have it. SIA then says how many files it put
+  right: in the answer to that command, or at the end of that piece of work.
 - When a file of yours that is in no commit is where finished work has one too, nothing comes, and SIA says what to
   commit or move. Nor does it when finished work changes what you locked in the Finder, and SIA says what to unlock. It also
   names the Orders that put something there: without them the others can come in.

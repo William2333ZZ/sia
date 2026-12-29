@@ -526,8 +526,10 @@ def _taken(k, p: project_tree.Project, mine: str | None) -> list[onboard.Step]:
     try:
         if not os.path.isdir(mine):
             raise onboard.Refused("that folder is not there any more", f"Say where it is now: `sia project folder {p.name} <folder>`")
-        if p.saves and (unsaved := own_folder.save(k, p, before="SIA tries your tests").newer):
-            notes = [onboard.Step(f"SIA goes by your last commit, because it cannot save what you changed since: {unsaved.rstrip('.')}", note=True)]
+        if p.saves:
+            saved = own_folder.save(k, p, before="SIA tries your tests")
+            unsaved = saved.newer and f"SIA goes by your last commit, because it cannot save what you changed since: {saved.newer.rstrip('.')}"
+            notes = [onboard.Step(text, note=True) for text in (saved.mended, unsaved) if text]
         return [*notes, *onboard.catch_up(k, p.name, mine)]
     except (onboard.Refused, limits.ConfigError) as e:
         return [*notes, onboard.Step(f"SIA took nothing from {mine}: {str(e).rstrip('.')}", note=True)]
