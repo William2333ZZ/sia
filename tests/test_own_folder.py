@@ -1370,7 +1370,7 @@ class Saved(Case):
         (work / "notes").rmdir()
         self.put(work, {"notes": "a file\n"})
         self.assertEqual((self.starts(), self.left(work)), ("", []))
-        self.assertEqual(git(self.copy, "ls-tree", "-r", "--format=%(objectmode) %(path)", "main").splitlines(),
+        self.assertEqual([f"{x.split()[0]} {x.split()[3]}" for x in git(self.copy, "ls-tree", "-r", "main").splitlines()],
                          ["100644 README.md", "120000 alias", "100644 app.txt", "100644 docs/one.txt", "100644 notes", "100755 run.sh"])
 
     def test_both_changed_one_file_and_it_has_both(self):
