@@ -174,6 +174,15 @@ class TheFirstCommit(Case):
         self.assertEqual(git(self.shop, "diff", "--cached", "--name-only"), ".env.example\n", "later the person's git keeps the same files out")
         self.assertEqual(self.asked()["needs"], "check")
 
+    def test_a_link_goes_in_as_a_link_also_when_what_it_names_is_not_there(self):
+        self.write("src/a.txt")
+        for name, to in (("file", "src/a.txt"), ("folder", "src"), ("later", "build/a.txt")):
+            (self.shop / name).symlink_to(to)
+        self.first_commit()
+        entries = [x.split() for x in git(self.shop, "ls-tree", "-r", "HEAD").splitlines()]
+        self.assertEqual([(mode, name) for mode, _, _, name in entries], [("120000", "file"), ("120000", "folder"), ("120000", "later"), ("100644", "src/a.txt")])
+        self.assert_clean()
+
     def test_a_folder_that_has_a_commit_stays_as_it_is(self):
         self.write("a.txt")
         self.assertEqual(json.loads(self.first_commit("--json"))["made"], True)
