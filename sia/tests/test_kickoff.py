@@ -847,5 +847,46 @@ class GoalSentence(unittest.TestCase):
                       "that worked before; label each reason 1 or 2.", p)
 
 
+class NoTestsProject(unittest.TestCase):
+    """ADR-0049: a project whose check is ["true"] has no tests; both stations hear that instead of the check."""
+    NO_TESTS = {**PROJECT, "check": ["true"], "check_text": "true"}
+    BUILDER_TEXT = "The project has no tests yet, so try what you changed yourself before you hand it over."
+    REVIEWER_TEXT = ("The project has no tests yet: only you try this change, so run what it does. "
+                     "A change to .github/ is a change to its checks: name it in the report.")
+
+    def test_default_line_builder_and_reviewer_get_the_no_tests_texts(self):
+        b = prompt(project=self.NO_TESTS)
+        r = prompt(handoff(), COPY, project=self.NO_TESTS)
+        self.assertIn(self.BUILDER_TEXT, b)
+        self.assertNotIn("Check command:", b)
+        self.assertIn("Do not change files under .github/; such a change is handed back.", b)
+        self.assertIn(self.REVIEWER_TEXT, r)
+        self.assertNotIn("Check command:", r)
+
+    def test_projects_own_line_builder_and_reviewer_get_the_no_tests_texts(self):
+        b = kickoff.line_preamble(self.NO_TESTS, False, "copy", ("a.sh",))
+        r = kickoff.line_preamble(self.NO_TESTS, True, "copy", ("a.sh",))
+        self.assertIn(self.BUILDER_TEXT, b)
+        self.assertNotIn("Check command:", b)
+        self.assertIn("Do not change files under .github/; such a change is handed back.", b)
+        self.assertIn(self.REVIEWER_TEXT, r)
+        self.assertNotIn("Check command:", r)
+
+    def test_any_other_check_command_keeps_the_check_lines(self):
+        for project in (PROJECT, EMPTY_PROJECT):
+            b = prompt(project=project)
+            r = prompt(handoff(), COPY, project=project)
+            self.assertIn("Check command: npm test\n", b)
+            self.assertNotIn(self.BUILDER_TEXT, b)
+            self.assertIn("Check command: npm test\n", r)
+            self.assertNotIn(self.REVIEWER_TEXT, r)
+            lb = kickoff.line_preamble(project, False, "copy")
+            lr = kickoff.line_preamble(project, True, "copy")
+            self.assertIn("Check command: npm test\n", lb)
+            self.assertNotIn(self.BUILDER_TEXT, lb)
+            self.assertIn("Check command: npm test\n", lr)
+            self.assertNotIn(self.REVIEWER_TEXT, lr)
+
+
 if __name__ == "__main__":
     unittest.main()
