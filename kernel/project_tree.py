@@ -421,6 +421,13 @@ def not_for_sia(k, folder: Path) -> str:
     in the repository it belongs to. "" for any other. Asked before git reads anything in the folder: git starts programs that a
     repository names, as the person. It finds a person's mistake, not every trick: agents can make a link in their repository lead
     elsewhere while SIA looks. That no program of theirs starts from here is up to _ISOLATE. k: None while there is no home yet."""
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        try:
+            os.scandir(folder).close()
+        except PermissionError as e:
+            if e.errno == errno.EPERM:  # not the folder's own rights, which give EACCES: macOS asks the person first for some folders
+                return (f"macOS keeps SIA out of {folder}. Allow it in System Settings, under Privacy & Security, Files & Folders, where SIA may "
+                        "be listed as Python, or move the folder out of Documents, Desktop and Downloads")
     if not os.access(folder, os.R_OK | os.X_OK):
         return f"You may not read {folder}, so SIA cannot either"
     if _agents_write(k, folder):

@@ -890,14 +890,14 @@ class LocalHome(Case):
 class LocalQueue(LocalHome):
     def test_without_github_nobody_is_asked_who_may_read(self):
         work = self.local_home({1: impl_writes({"app.txt": "home page\n"})})
-        self.assertIn("this SIA has no GitHub", self.onboard(str(work), "--check", CHECK, "--public", expect=2))
+        self.assertIn("nobody else reads what SIA writes about it", self.onboard(str(work), "--check", CHECK, "--public", expect=2))
         code, said = at_terminal.run([*SIA, "--home", str(self.home.path), "project", "onboard", str(work), "--check", CHECK], [])
         self.assertEqual(code, 0, said)
         self.assertNotIn("everyone", said.lower())
         before = self.snapshot()
         r = self.home.sia("project", "public", "front", "yes")
         self.assertEqual((r.returncode, self.snapshot()), (2, before))
-        self.assertIn("this SIA has no GitHub", r.stdout)
+        self.assertIn("nobody else reads what SIA writes about it", r.stdout)
         self.first_order(self.home.kernel / "state/projects/front/local.git")
         self.assertEqual(json.loads(self.home.sia("status", "--json").stdout)["closed_projects"], [])
 
