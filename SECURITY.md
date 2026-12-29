@@ -12,6 +12,10 @@ machine and accounts, and what does not. Read it before you give SIA a repositor
   folder, `~/.sia-open`, or change which commit it is. A copy you name with `--console` is not checked. The page does
   what you can, so it answers only a browser that has its link, with a new key at each start. A program that you let
   control that browser, such as an AI that browses for you, can start work, answer and stop SIA there as you.
+- In your own folder of a project the Kernel writes at your command only, such as `sia project first-commit` and `sia project
+  bring`, and in one more case. Where nobody but SIA ever made a commit, or you said `sia project saves <name> yes`, it makes
+  commits of what you changed there. That changes no file of yours. What is in a commit, agents can read. So a new file that can
+  hold a secret by its name stays out, but SIA cannot see a secret inside another file.
 - Agents run inside an operating-system sandbox that the Kernel builds for each call: `sandbox-exec` on macOS,
   bubblewrap (`bwrap`) on Linux.
 - You, the owner, write the Kernel config, `$SIA_HOME/kernel/config.json`. Agents cannot reach it. Nothing an

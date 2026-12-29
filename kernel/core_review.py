@@ -677,7 +677,7 @@ CHECKLIST = {
                  "under sia/, and is a check command still a list of arguments?",
                  "Do the checks before dispatch (not_dispatchable, target_of) still accept only registered "
                  "projects, and only the project recorded at lock time?",
-                 "Do the commands that change the registry (add, set_goal, set_queue, set_line, set_public, set_packages) still change only "
+                 "Do the commands that change the registry (add, set_goal, set_queue, set_line, set_public, set_packages, set_saves) still change only "
                  "this one setting of this one project?",
                  "Can anything but the person's own command set public, does it still count only for the repo that it names, and does add "
                  "still drop it for another repo?",
@@ -710,11 +710,13 @@ CHECKLIST = {
         "tests": ("tests.test_projects", "tests.test_old_git_merge", "tests.test_git_home"),
     },
     "kernel/own_folder.py": {
-        "prevents": "SIA writes in a person's own folder of a project only at that person's command, and then only takes it forward: nothing "
-                    "there is lost, and no program that an agent wrote runs.",
-        "asks": ("Is `sia project bring` still the only way into that folder, and does each other one only read there?",
+        "prevents": "SIA writes in a person's own folder of a project only at that person's command, or a commit of what they changed there where the "
+                    "project's saves is true, and then only takes it forward: nothing there is lost, and no program that an agent wrote runs.",
+        "asks": ("Is `sia project bring` still the only way into that folder, and does each other one but _save only read there?",
+                 "Does _save change no file, make nothing where saves is off, and leave out each new file that new_folder.look leaves out "
+                 "(project_tree.save)?",
                  "Can a step there drop a commit, a change or a file of the person's, or go anywhere but forward?",
-                 "Can a hook, or another program that came with the project's files, run as the person (project_tree.forward)?",
+                 "Can a hook, or another program that came with the project's files, run as the person (project_tree._their_git)?",
                  "Does SIA's copy go by no other folder and branch than the person's own of this project?",
                  "Is all finished work that is not in that folder still named: as waiting, as set aside with the reason, or as left out?"),
         "tests": ("tests.test_own_folder", "tests.test_onboard"),

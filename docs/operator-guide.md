@@ -39,7 +39,7 @@ anything. A folder without a git commit gets its [first commit](#a-folder-withou
    word, which uses a little of your plan.
 5. It asks for the command that tests your project. Enter takes the one that SIA found there, or says that there are no
    tests yet. Then it shows what it will do, connects the project, and tries the command once in the sandbox. SIA works
-   on its own copy and writes in your folder only when you say so.
+   on its own copy. Your files change only when you say so.
 6. It asks whether SIA shall keep running in the background, and does what `sia service start` does on a yes. Then it prints
    the commands for your first Order. It runs none of them.
 
@@ -138,6 +138,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   back. The branch goes forward wherever you have it open, also in a git worktree. When that worktree is not at its
   place, because its disk is away for example, nothing comes until it is back. What you did not commit stays as it is,
   also what git ignores.
+- Where nobody but SIA ever made a commit in your folder, SIA goes on making them, so that you need no git. See [When SIA
+  makes the commits](#when-sia-makes-the-commits).
 - When you changed or removed lines that a finished Order changed too, its work does not fit your folder any more. SIA
   sets it aside, goes on from your commits, and brings in the rest. `sia status` and `sia project bring` name it and
   say in which files. Take over by hand what you want of it, which `sia changes 12` shows, or file the Order anew, so
@@ -207,6 +209,25 @@ takes the files as they are, and starts no hook and no filter that the folder na
 changes nothing. With `--json` it prints `{"made": true, "says": "The first commit of … has 34 files. …"}`. It exits with 0
 when the folder has a commit now, and with 2 when it cannot be made.
 
+### When SIA makes the commits
+
+SIA works from your last commit. When you connect a folder in which nobody but SIA ever made a commit, SIA goes on making them. It
+makes one of what you changed before each piece of work starts, again before that work is merged into its copy, and before
+`sia project bring` brings something in. In `git log` they are `Saved before SIA works on my-app#3` and `Saved before SIA's work
+comes in`. When nothing changed, it makes none. In every other folder it makes none, and works from what you commit.
+
+- `sia project saves my-app yes` turns this on and `no` turns it off. `sia project list` shows where it is on. A project
+  that you connected with an older SIA gets it when you connect it again.
+- In go each change to a file that is in a commit already, also that you deleted it, and each new file that [the first
+  commit](#a-folder-without-a-commit) would take. A new `.env` stays out and stays where it is, and SIA writes nothing in `.gitignore`.
+  A git repository of its own inside your folder stays out too.
+- What is half done in your editor goes in as it is on your disk, and the tests of a piece of work can fail on it.
+- SIA is the committer. You are the author when your git has your `user.name` and `user.email`. Your filters run, as Git LFS needs
+  it, but no hook does, and nothing is signed.
+- When SIA cannot save, because a merge is not over or there are more than 500 MB of new files for example, a Run goes on
+  from your last commit and says why at its end. `sia project bring` then brings nothing in and says why.
+- When the branch that SIA goes by is open nowhere, there is nothing to save.
+
 ## Commands
 
 | Command | What it does |
@@ -232,6 +253,7 @@ when the folder has a commit now, and with 2 when it cannot be made.
 | `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
 | `project bring <name> [--json]` | Bring what SIA finished into your own folder, when that is what you connected |
 | `project leave-out <name> <Order> … [--json]`, `project offer …` | Have SIA offer finished Orders no more that you do not want in your folder, or offer them again |
+| `project saves <name> yes`, `… no` | Have SIA [make the commits in your folder](#when-sia-makes-the-commits), or end that |
 | `project packages <name> yes [<host> …]`, `… no` | On Linux, let a project's tests and agents install packages, or end that |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
@@ -612,7 +634,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
-| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux) |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux). `"saves": true` at a folder: [SIA makes the commits there](#when-sia-makes-the-commits) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it. `{"labels": "on", "questions": "on", "projects": "off"}` sets each alone; `projects` is for the follow-up Orders of a project with a queue of its own |

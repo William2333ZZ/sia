@@ -144,7 +144,7 @@ it asks:
    your bill. SIA then asks the model for one word, and stores nothing until it answers.
 4. Which command tests your project. SIA offers the one that it finds, and tries it once. While there are no tests yet, press Enter.
 
-SIA works on its own copy and writes in your folder only when you say so. Answer `n` to stop, and it prints the command that goes on from
+SIA works on its own copy, and your files change only when you say so. Answer `n` to stop, and it prints the command that goes on from
 there. The [operator guide](docs/operator-guide.md#what-sia-start-does) lists each step.
 
 At its end, `sia start` prints the commands for your first Order, with your own folder and numbers in them. Copy them

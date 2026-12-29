@@ -776,3 +776,29 @@ the command once, and the person sees its last lines.
 A project without tests is connected with the check `true`. An older SIA can run that too, and it passes each time. It says nothing
 about a change, so SIA says that the project has no tests yet, and nowhere that they pass (`Project.has_tests`).
 Enforced by `projects.registry`, `project_tree.channel`, `tests/test_any_folder.py` and `tests/test_new_folder.py`.
+
+## ADR-0050. Where nobody but SIA makes commits, SIA makes them
+
+ADR-0049 gave a folder its first commit. SIA goes by commits after that too (ADR-0048), so a person who never makes one was left
+behind. The next piece of work started from the files of the first day, without a word. When SIA's work touched a file that they had
+edited, `sia project bring` told them to commit it first, and there the way ended for them.
+Now SIA makes that commit itself, where the project says so (`projects.<name>.saves`): before a Run goes on from the folder, and
+before finished work comes in. It is one of the person's commits as any other, so all of ADR-0048 holds for it as it is.
+Who has it follows from the history. When a folder is connected and nobody but SIA ever made a commit there, it is on, else it is off.
+Whoever commits by hand decides what is a version, and half a change of theirs is none. It is settled once, so a first commit by
+hand later does not end it, and `sia project saves` changes it.
+A Run takes what is new twice, at its start and before its work is merged, and SIA saves both times. The tests then run on what the
+folder has at that moment, and the work fits there. So a page that is half done in an editor can come before the tests, and
+they can fail on it. The other way the work would be tested on old files, and would not fit when it comes in.
+The AI reads what is in a commit. So the rules of the first commit hold for each new file (`new_folder.look`). A file that is in a
+commit already goes in as it is now, whatever it is called. SIA writes nothing in `.gitignore`: without a yes that would be one more change of
+theirs that they did not make. It says nothing of what it leaves out either.
+A repository inside the folder stays out, as a project with a submodule is one that SIA cannot work on.
+The person's own git makes the commit by its parts (`add`, `write-tree`, `commit-tree`, `update-ref`) in an index of its own.
+`git commit` would run hooks, sign, and take what is staged as it was. The parts do none of that, and a filter such as that of Git LFS
+still makes its pointers. The real index follows before the branch does. Cut off between the two, everything is staged and
+nothing is lost, and the next time makes the commit.
+When SIA cannot save, a Run goes on from the last commit and says so at its end, and nothing comes into the folder.
+One lock for each project (`folder.lock`) keeps a save apart from another one and from work that is just coming in, of which it would
+take the first half for the person's. The lock of a landing does not do: it is held while the tests run.
+Enforced by `own_folder._save`, `project_tree.save` and `tests/test_own_folder.py`.
