@@ -62,6 +62,9 @@ class Project:
     # (`sia project onboard`, `sia project public`). A Run's record leaves it out: each write reads it in the Kernel config
     # (projects.word). None: nobody can tell now.
     public: bool | None = False
+    # Only of a folder: what the person changed there becomes a commit by itself before SIA goes on from it (own_folder._save). A Run's record
+    # leaves this out too, so that a no counts at once.
+    saves: bool = False
 
     @property
     def here(self) -> bool:

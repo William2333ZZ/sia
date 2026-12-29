@@ -211,6 +211,8 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
             return {}, (f"Project {name}'s packages must be a list of host names in lower case, such as [\"registry.example.com\"]; " +
                         (f"`sia project packages {name} no` takes it out, and then `sia project packages {name} yes` writes it anew"
                          if launcher.SYSTEM == "linux" else "leave it out, because on macOS it changes nothing"))
+        if not isinstance(p.get("saves", False), bool):
+            return {}, f"Project {name}'s saves must be true or false"
         if p.get("line") is not None and not (isinstance(p["line"], str) and line_packages.NAME_RE.fullmatch(p["line"])):
             return {}, f"Project {name}'s line must be a Line's name (lowercase letters, digits and hyphens)"
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
@@ -218,7 +220,7 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
             return {}, f"Projects {name} and {same.name} are the same branch of the same repo ({branch} of {p['repo']}); only one name may be registered"
         own = p.get("queue") == "own" or desks.is_here(p["repo"]) and isinstance(raw.get("github"), dict) and raw["github"].get("kind") != "local"
         out[name] = project_tree.Project(name, p["repo"], branch, tuple(p["check"]), own,
-                            p.get("goal", "").strip(), p.get("line"), everyone_reads(p, p["repo"]))
+                            p.get("goal", "").strip(), p.get("line"), everyone_reads(p, p["repo"]), p.get("saves", False) and desks.is_here(p["repo"]))
     return out, ""
 
 
@@ -523,7 +525,7 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
         with k.config.rewrite() as raw:
             projects = dict(raw.get("projects") or {}) if isinstance(raw.get("projects"), dict) else {}
             before = projects.get(name) if isinstance(projects.get(name), dict) else {}
-            stay = ("queue", "goal", "line", *(["folder", "public", "packages"] if str(before.get("repo")).lower() == repo.lower() else []))
+            stay = ("queue", "goal", "line", *(["folder", "public", "packages", "saves"] if str(before.get("repo")).lower() == repo.lower() else []))
             projects[name] = {"repo": repo, "branch": branch, "check": argv, **{key: before[key] for key in stay if key in before}}
             _, problem = registry({"projects": projects})
             if problem:
@@ -646,6 +648,26 @@ def set_packages(k, name: str, allow: bool, more: tuple[str, ...] = ()) -> tuple
                   "Nothing else is open: no other host, and neither this computer nor its local network. The tests and the agents can also "
                   "send what they read to these hosts.\n"
                   f"To take that back: `sia project packages {name} no`. To run the tests now: `sia project try {name}`.")
+
+
+# What a person hears of Project.saves, up to the end of the sentence.
+SAVES = "SIA saves a version of your folder before and after each piece of work, and before it brings something in, as a commit there"
+
+
+def set_saves(k, name: str, saves: bool) -> tuple[bool, str]:
+    """The decision maker's `sia project saves <name> yes|no`: whether SIA makes the commits in their folder of this project (Project.saves)."""
+    try:
+        with k.config.rewrite() as raw:
+            _registered_in(raw, name)
+            entry = raw["projects"][name]
+            if not desks.is_here(entry["repo"]):
+                raise config.Unchanged(f"{entry['repo']} is a repository on GitHub, and SIA saves only a folder on this computer")
+            entry["saves"] = saves
+    except config.Unchanged as e:
+        return False, f"Nothing changed: {e}."
+    k.record.event("project_saves_set", None, project=name, saves=saves)
+    return True, (f"{SAVES}. To end that: `sia project saves {name} no`." if saves else
+                  f"SIA saves no version of your folder of {name} any more, and works from what you commit there. The versions that it saved stay.")
 
 
 def stands_still(k) -> str:
@@ -831,6 +853,7 @@ def list_text(k) -> str:
         f"- {p.name}: branch {p.branch} of {p.repo}, {f'check command `{p.check_text}`' if p.has_tests else 'no tests yet'}"
         + ("" if p.own_queue else f", Order label {LABEL_PREFIX}{p.name}") + "; goal: " + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
         + ("; everyone may read what SIA writes there" if p.public else "")
+        + ("; SIA saves the versions of your folder" if p.saves else "")
         + (f"; installs packages from {', '.join(hosts)}" if (hosts := packages(k, p.name)) else "")
         + "; your own folder: " + (folder_of(raw["projects"][p.name]) or "not known (`sia project folder`)") + _local_repo(k, p)
         for p in reg.values())

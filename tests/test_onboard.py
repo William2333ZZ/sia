@@ -887,6 +887,52 @@ class LocalHome(Case):
         return clone
 
 
+class Saves(LocalHome):
+    """Whether SIA makes the commits in the person's folder (Project.saves)."""
+
+    def saves(self, *words: str, expect: int = 0) -> str:
+        r = self.home.sia("project", "saves", *words)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        return r.stdout.rstrip("\n")
+
+    def there(self, name: str = "front") -> bool | None:
+        """What the config says of it, None for nothing."""
+        return self.raw()["projects"][name].get("saves")
+
+    def test_the_command_says_it_and_takes_it_back(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        self.assertEqual(self.saves("front", "yes"), f"{projects.SAVES}. To end that: `sia project saves front no`.")
+        self.assertIn("; SIA saves the versions of your folder;", self.home.sia("project", "list").stdout)
+        self.assertEqual((self.there(), projects.registered(Kernel(self.home.path))["front"].saves), (True, True))
+        self.home.sia("project", "add", "front", "local/front", "--check", "true")
+        self.assertEqual((self.raw()["projects"]["front"]["check"], self.there()), (["true"], True), "another test command changes nothing about it")
+        self.assertIn("works from what you commit there", self.saves("front", "no"))
+        self.assertNotIn("SIA saves", self.home.sia("project", "list").stdout)
+        self.assertEqual([(e["project"], e["saves"]) for e in self.home.events("project_saves_set")], [("front", True), ("front", False)])
+        for wrong in (("front",), ("front", "maybe"), ("nobody", "yes")):
+            with self.subTest(wrong):
+                self.saves(*wrong, expect=2)
+        self.assertFalse(self.there())
+
+    def test_only_a_folder_can_have_it(self):
+        self.home.setup({}, parallel=1)
+        self.seed({"README.md": "front end\n"})
+        self.onboard(*FRONT)
+        before = self.snapshot()
+        self.assertEqual(self.saves("front", "yes", expect=2), "Nothing changed: someone/sia-front is a repository on GitHub, and SIA saves only a folder on this computer.")
+        self.assertEqual(self.snapshot(), before)
+        entry = {**self.raw()["projects"]["front"], "saves": True}
+        self.assertFalse(projects.registry({"projects": {"front": entry}})[0]["front"].saves, "nor when somebody writes it there")
+
+    def test_an_older_sia_takes_a_config_that_has_it_and_this_one_takes_only_yes_or_no(self):
+        """The key of a later SIA stands for this one, to which an older SIA does not know it."""
+        entry = {"repo": "local/front", "check": ["true"]}
+        self.assertEqual(projects.registry({"projects": {"front": {**entry, "of-a-later-sia": True}}})[1], "")
+        self.assertEqual(projects.registry({"projects": {"front": {**entry, "saves": "no"}}}), ({}, "Project front's saves must be true or false"))
+
+
 class LocalQueue(LocalHome):
     def test_without_github_nobody_is_asked_who_may_read(self):
         work = self.local_home({1: impl_writes({"app.txt": "home page\n"})})

@@ -233,6 +233,12 @@ class Kernel:
                                            "may install packages), `... yes <host>` (from that host too) or `... no` (from none).")
             ok, text = projects.set_packages(self, name, repo == "yes", more)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "saves":
+            if not name or repo not in ("yes", "no"):
+                return runs.EXIT_REFUSED, ("Not changed: write `sia project saves <name> yes` (SIA saves a version of your folder before it works on "
+                                           "what is there) or `... no` (it works from what you commit).")
+            ok, text = projects.set_saves(self, name, repo == "yes")
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "goal":
             if not (name and (repo or "").strip()):
                 return runs.EXIT_REFUSED, "Not changed: write `sia project goal <name> \"what this project should become\"`."
