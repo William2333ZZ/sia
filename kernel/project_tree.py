@@ -690,8 +690,8 @@ MOST_NEW = 500_000_000  # bytes
 
 def save(folder: Path, may: Iterable[str], message: str) -> tuple[str, int]:
     """A commit of what a person changed in their folder since the last one: each file that is in that one, as it is now, and of the new ones
-    those in may. (The commit, how many files changed in it), ("", 0) when nothing did. Their own git makes it, by its parts, which
-    sign nothing and start no other work of git. ConfigError when it cannot: then no file and no branch changed."""
+    those in may. But no link that leads out of there. (The commit, how many files changed in it), ("", 0) when nothing did. Their own git makes it,
+    by its parts, which sign nothing and start no other work of git. ConfigError when it cannot: then no file and no branch changed."""
     run, at = functools.partial(_their_git, folder), functools.partial(os.path.join, os.fsencode(folder))
     _staged(folder)
     head = run("rev-parse", "HEAD").decode().strip()
@@ -710,6 +710,10 @@ def save(folder: Path, may: Iterable[str], message: str) -> tuple[str, int]:
             if new:
                 run("--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=b"\0".join(new), index=index)
             tree = run("write-tree", index=index).decode().strip()
+            comes = _between(folder, head, tree)[1]  # may has none of these, but one can stand where a file of the last commit was
+            if out := [x for x, entry in comes.items() if entry.startswith(b"120000 ") and leads_out(os.fsdecode(run("cat-file", "blob", entry.split()[1])))]:
+                _into(folder, dict.fromkeys(out), index)
+                tree = run("write-tree", index=index).decode().strip()
     except OSError as e:
         raise ConfigError(f"SIA cannot save what is in {folder} ({e})") from None
     if not (files := changed(git_dir(folder), head, tree)):
@@ -1353,6 +1357,11 @@ def changed(repo: Path, base_tree: str, tree: str) -> set[str]:
             if x}
 
 
+def leads_out(target: str) -> bool:
+    """Whether a link to this can lead somewhere else than down from the folder that it is in. SIA works on no project with one (tree_problems)."""
+    return target.startswith("/") or ".." in target.split("/")
+
+
 def tree_problems(repo: Path, tree: str) -> str:
     """What the first version does not support anywhere in the tree (whoever added it): paths that overwrite each
     other, symbolic links whose target holds .. or starts with /, submodules. An empty string when there is none."""
@@ -1364,8 +1373,7 @@ def tree_problems(repo: Path, tree: str) -> str:
     links = []
     for mode, sha, path in entries:
         if mode == "120000":
-            target = os.fsdecode(git(repo, "cat-file", "blob", sha, binary=True))
-            if target.startswith("/") or ".." in target.split("/"):
+            if leads_out(os.fsdecode(git(repo, "cat-file", "blob", sha, binary=True))):
                 links.append(path)
     if links:
         problems.append(f"has symbolic links whose target starts with / or holds .. ({listed(sorted(links))}): "

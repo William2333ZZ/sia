@@ -117,7 +117,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   is why not, and `needs` is what a person can give to go on: `check`, `name`, `same` for `--same`, `public` for `--public`,
   or `commit`, a first commit in the folder, which the line in `command` makes. With `commit` there is also `"holds":
   {"files": 34, "bytes": 123456, "out": [{"path": ".env", "why": "secret"}], "more": 0}`, what that commit would have. `out` names at
-  most 20 of those that stay out, each as `secret`, `large` or `made` by a tool, and `more` counts the rest. With `check`
+  most 20 of those that stay out, each as `secret`, `large`, `link` or `made` by a tool, and `more` counts the rest. With `check`
   there is `"found": {"check": "npm ci && npm test", "where": "package.json"}`, the command that seems to test the project
   and the file that says so, or `null`. It asks nothing at a terminal. It exits with 0 when there is a plan or the project
   is connected, with 2 when something is missing or it cannot be done, and with 1 when connecting failed part-way.
@@ -200,6 +200,7 @@ with SIA as its author, and `git init` before it where the folder is no git repo
 - what can hold a secret, such as `.env`, `*.pem`, `id_rsa` or `credentials.json`;
 - what a tool makes anew, such as `node_modules/` or a virtual environment, but not `dist/` and `build/`;
 - each file over 50 MB;
+- a link that leads out of the folder it is in, as SIA has only the project;
 - what your git leaves out already, by a `.gitignore` or by its own list for all your projects. Your `.gitignore` counts more
   than SIA's list: with `!keep.pem` in it that file goes in.
 

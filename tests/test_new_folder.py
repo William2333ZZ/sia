@@ -184,6 +184,19 @@ class TheFirstCommit(Case):
         self.assertEqual(git(self.shop, "diff", "--cached", "--name-only"), ".env.example\n", "later the person's git keeps the same files out")
         self.assertEqual(self.asked()["needs"], "check")
 
+    def test_a_link_that_leads_out_of_its_folder_stays_out(self):
+        """SIA works on no project with one, and connecting would end there."""
+        self.write("a.txt", "docs/b.txt")
+        links = {"disk": str(self.home.path), "docs/beside": "../a.txt", "docs/up": "../../elsewhere", "in": "docs/b.txt", "docs/dots": "..b.txt"}
+        for name, to in links.items():
+            (self.shop / name).symlink_to(to)
+        self.assertEqual(self.out(), {x: "link" for x in ("disk", "docs/beside", "docs/up")})
+        self.assertIn("SIA leaves out disk, docs/beside and docs/up, as they are links that lead out of their folders.", new_folder.look(self.shop).told())
+        self.first_commit()
+        self.assertEqual(self.committed(), [".gitignore", "a.txt", "docs/b.txt", "docs/dots", "in"])
+        self.assert_clean()
+        self.onboard(str(self.shop), "--check", "true")
+
     def test_a_link_goes_in_as_a_link_also_when_what_it_names_is_not_there(self):
         self.write("src/a.txt")
         for name, to in (("file", "src/a.txt"), ("folder", "src"), ("later", "build/a.txt")):

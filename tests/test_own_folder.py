@@ -449,7 +449,8 @@ class ComingHome(Case):
             said = self.bring(expect=1)
         finally:
             (work / "shut").chmod(0o755)
-        self.assertRegex(said, r"^Nothing changed in your folder\. git says: .*shut/a\.txt.*\. SIA took back what had come by then\. Once that is put right, do this again\.$")
+        self.assertRegex(said, r"^Nothing changed in your folder\. git says: .*shut/a\.txt.*\. SIA took back what had come by then\. "
+                               r"Once that is put right, do this again\.$")
         self.assertEqual((self.on_the_disk(work), (work / "new").exists(), self.at(work), git(work, "status", "--porcelain")), (before, False, was, ""))
         self.assertEqual(self.bring(), f"#1 is in {work} now.")
         self.assertEqual((self.at(work), git(work, "status", "--porcelain"), (work / "shut/a.txt").read_text()), (self.at(self.copy), "", "SIA\n"))
@@ -1465,6 +1466,21 @@ class Saved(Case):
         """They know what they commit."""
         self.put(self.connected(saves=False), {".env": "a secret\n"})
         self.assertEqual((self.starts(), self.out), ("", ""))
+
+    def test_a_link_that_leads_out_of_its_folder_stays_out(self):
+        """Also in the place of a file that was in a commit, or of a folder. With one SIA would take nothing more from there."""
+        work = self.connected(files={"data/a.txt": "mine\n", "notes.txt": "mine\n", "alias": "mine\n"})
+        self.put(work, {"app.txt": B, "data/a.txt": None, "notes.txt": None, "alias": None})
+        (work / "data").rmdir()
+        links = {"data": "/elsewhere", "new": str(self.home.path), "notes.txt": "../notes.txt", "alias": "app.txt"}
+        for name, to in links.items():
+            (work / name).symlink_to(to)
+        for _ in range(2):
+            self.assertEqual((self.starts(), self.last(self.copy)), ("", {"README.md": "front end\n", "alias": "app.txt", "app.txt": B}))
+            self.assertEqual(self.out, "data, new and notes.txt stay out, as they are links that lead out of their folders. If the project needs one "
+                                       "of them, put a copy of what it leads to in its place")
+            self.assertEqual({x: os.readlink(work / x) for x in links}, links)
+        self.assertEqual(len(self.events("project_saved")), 1)
 
     def test_what_you_staged_before_goes_in_as_it_is_now(self):
         work = self.connected(files={"gone.txt": "old\n"})

@@ -767,7 +767,8 @@ A folder that is a clone of a repository on GitHub is a folder too: its finished
 (ADR-0048). Who wants pull requests connects the repository.
 SIA starts from a commit. A folder without one gets it from SIA, on the person's yes (`new_folder.make`), so that nobody has to
 write git commands first. The AI reads every file in it. So what can hold a secret stays out, and with it what a tool makes anew
-and what is larger than 50 MB. SIA names these before the yes, and in `.gitignore`. It goes by names and cannot see a secret
+and what is larger than 50 MB. A link that leads out of its folder stays out too: SIA works on no project with one, and would refuse the
+folder with its first commit. SIA names these before the yes, and in `.gitignore`. It goes by names and cannot see a secret
 inside another file, and it says that too.
 SIA looks in the project's files for the command that tests it, and only suggests it (`new_folder.found_check`). A command that finds no
 test passes for ever, and nobody would notice. So SIA suggests none that it can see to test nothing, to hide a failure, never to end,
@@ -796,7 +797,8 @@ they can fail on it. The other way the work would be tested on old files, and wo
 The AI reads what is in a commit. So the rules of the first commit hold for each new file (`new_folder.look`). A file that is in a
 commit already goes in as it is now, whatever it is called. SIA writes nothing in `.gitignore`: without a yes that would be one more change of
 theirs that they did not make.
-A repository inside the folder stays out, as a project with a submodule is one that SIA cannot work on.
+A repository inside the folder stays out, as a project with a submodule is one that SIA cannot work on. So does a link that leads out of its
+folder, also where a file was that is in a commit: that file is then gone in the next one.
 Each piece of work says at its end which new files stayed out, why, and what to do when one is to go in (`Holds.left_out`). Without it a whole folder
 could be missing, and nobody would know. It is a note and no question, as the work goes on without them. What `.gitignore` leaves out is not
 named: the person said that. Nor is what a tool makes anew, which would stand there each time and which nobody misses.

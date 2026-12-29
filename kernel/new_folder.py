@@ -40,6 +40,8 @@ class _Rule(NamedTuple):
 # Why something stays out, of one and of more, and what to do when {} is to go in all the same. In this order they are told.
 WHY = {"secret": ("it can hold a secret", "they can hold secrets", "the AI may read {}, give it another name"),
        "large": ("it is larger than 50 MB", "they are larger than 50 MB", "the project needs {}, make it smaller"),
+       "link": ("it is a link that leads out of its folder", "they are links that lead out of their folders",
+                "the project needs {}, put a copy of what it leads to in its place"),
        "made": ("a tool makes it anew", "tools make them anew", "")}
 _SECRET = [_Rule(x, "secret") for x in (
     "*.env\n!example.env\n!sample.env\n!template.env", ".env", ".env.*\n!.env.example\n!.env.sample\n!.env.template", ".envrc", "*.pem", "*.key", "*.ppk",
@@ -129,7 +131,9 @@ def look(folder: Path) -> Holds:
             made = (x.rpartition("/")[::2] for x in (*goes, *stays))
             all_rules = [*_SECRET, *(_Rule(x, "made") for x in project_tree.rules_for(project_tree.MADE, folder, goes)),
                          *(_Rule(f"{project_tree.exactly(at)}/", "made") for at, name in made if at and name in _MADE_BY_A_TOOL),
-                         *(_Rule(project_tree.exactly(x), "large") for x in goes if os.lstat(folder / x).st_size > LARGE)]
+                         *(_Rule(project_tree.exactly(x), "large") for x in goes if os.lstat(folder / x).st_size > LARGE),
+                         *(_Rule(project_tree.exactly(x), "link") for x in goes
+                           if os.path.islink(folder / x) and project_tree.leads_out(os.readlink(folder / x)))]
             if all_rules != first:
                 goes, stays = _parted(repo, folder, all_rules)
             out = sorted((Out(path, rule.why) for path, rule in stays.items() if rule), key=lambda x: [*WHY].index(x.why))
@@ -161,7 +165,8 @@ def _parted(repo: Path, folder: Path, rules: Iterable[_Rule]) -> tuple[list[str]
 
 def _ignore(rules: tuple[str, ...]) -> bytes:
     """What .gitignore gets."""
-    return os.fsencode("\n".join(("# SIA left these out of the first commit: secrets, large files, and what a tool makes anew", *rules, "")))
+    first = "# SIA left these out of the first commit: secrets, large files, links that lead out of their folder, and what a tool makes anew"
+    return os.fsencode("\n".join((first, *rules, "")))
 
 
 def make(folder: Path, holds: Holds) -> None:
