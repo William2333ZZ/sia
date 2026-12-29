@@ -756,7 +756,7 @@ repositories there, so a person with a folder first had to make a repository for
 Now the project itself says it. The `repo` of a folder is `local/<name>` (`desks.is_here`). Its Orders, its pull requests
 and SIA's copy of it are in the home, in every home (`Project.here`, `Desk.here`).
 Nothing about it goes to GitHub. An Order for it among SIA's own ones there would tell everyone who reads them what is in the
-folder. So its queue is always its own, and a config that says otherwise counts as written wrong.
+folder. So there its queue is always its own, whatever the config says of it.
 A folder that is a clone of a repository on GitHub is a folder too: its finished work comes into it with `sia project bring`
 (ADR-0048). Who wants pull requests connects the repository.
 A project without tests is connected with the check `true`. An older SIA can run that too, and it passes each time. It says nothing

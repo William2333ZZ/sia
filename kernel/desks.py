@@ -91,7 +91,7 @@ HERE = "local/"  # how the repo of a project that is a folder on this computer b
 def is_here(repo: str) -> bool:
     """Whether a project with this repo is a folder on this computer. Its Orders, its pull requests and SIA's copy of it are in the home, and
     nothing about it goes to GitHub (ADR-0049)."""
-    return repo.lower().startswith(HERE)
+    return repo.startswith(HERE)
 
 
 class Desk:

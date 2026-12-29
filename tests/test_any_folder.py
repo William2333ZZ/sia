@@ -65,10 +65,11 @@ class BesideGitHub(Case):
         before = self.snapshot()
         self.assertIn(refused[4:], self.sia("project", "queue", "front", "sia", expect=2))
         self.assertEqual(self.snapshot(), before)
-        raw = self.raw()
-        del raw["projects"]["front"]["queue"]  # by hand
+        raw, before = self.raw(), self.on_github()
+        del raw["projects"]["front"]["queue"]  # as in a home that had no GitHub when it was connected
         (self.home.kernel / "config.json").write_text(json.dumps(raw))
-        self.assertIn("front's queue must be \"own\"", self.sia("status"))
+        self.assertIn("Opened: front#1.", self.order("--project", "front"))
+        self.assertEqual(self.on_github(), before)
 
     def test_nobody_else_can_read_what_sia_writes_about_it(self):
         work = self.folder()

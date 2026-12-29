@@ -202,8 +202,6 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
             return {}, f"Project {name}'s check must be the command's argument list, for example [\"npm\", \"test\"]"
         if p.get("queue", "sia") not in ("sia", "own"):
             return {}, f"Project {name}'s queue may be only \"own\" or \"sia\""
-        if p.get("queue") != "own" and desks.is_here(p["repo"]) and isinstance(raw.get("github"), dict) and raw["github"].get("kind") != "local":
-            return {}, f"Project {name}'s queue must be \"own\": it is a folder on this computer, and SIA's own queue is on GitHub"
         if not isinstance(p.get("goal", ""), str) or len(p.get("goal", "")) > MAX_GOAL:
             return {}, f"Project {name}'s goal must be a text of at most {MAX_GOAL} characters"
         if "public" in p and not (isinstance(p["public"], str) and REPO_RE.fullmatch(p["public"])):
@@ -218,7 +216,8 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
         if same:
             return {}, f"Projects {name} and {same.name} are the same branch of the same repo ({branch} of {p['repo']}); only one name may be registered"
-        out[name] = project_tree.Project(name, p["repo"], branch, tuple(p["check"]), p.get("queue") == "own",
+        own = p.get("queue") == "own" or desks.is_here(p["repo"]) and isinstance(raw.get("github"), dict) and raw["github"].get("kind") != "local"
+        out[name] = project_tree.Project(name, p["repo"], branch, tuple(p["check"]), own,
                             p.get("goal", "").strip(), p.get("line"), everyone_reads(p, p["repo"]))
     return out, ""
 
