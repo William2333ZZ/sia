@@ -1038,8 +1038,7 @@ def status_view(status: str, attempts: list[dict], hidden: dict[int, str]) -> st
 
 def _without_projects(k, status: str) -> str:
     """The text of `sia status` without the lines that name a project with its own queue."""
-    names = [re.escape(x) for d in desks.own_queues(k) for x in (d.name, d.repo)]
-    named = re.compile(rf"(?<![\w-])({'|'.join(names) or '(?!)'})(?![\w-])")
+    named = re.compile(rf"(?<![\w-])({'|'.join(map(re.escape, desks.names_beside(k))) or '(?!)'})(?![\w-])")
     return "\n".join(x for x in status.split("\n") if not named.search(x))
 
 

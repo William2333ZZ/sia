@@ -90,11 +90,35 @@ class BesideGitHub(Case):
         record.with_name("a-0002.json").write_text(json.dumps({**sias, "item": None}))  # as after `sia run "a thing of its own"`
         self.assertIn("a thing of its own", self.told_to_sias_own())
 
+    def test_what_was_filed_before_the_homes_orders_went_to_github_does_not_reach_it(self):
+        """Until then a folder's Orders were in the same queue as SIA's own, and their numbers are other ones there."""
+        work = self.folder({1: impl_writes({"app.txt": "home page\n"}, ask="which colour of the home page?")})
+        self.home.gh.create_issue("a thing of its own", "Acceptance: it is there.")
+        there, before = self.raw()["github"], self.on_github()
+        self.settings(lambda raw: raw.update(github={"kind": "local"}, decision_maker={"kind": "cli"}))
+        self.onboard(str(work), "--check", CHECK)
+        self.order("--project", "front")
+        self.sia("approve", "1")
+        self.sia("serve", "--until-idle", timeout=300, expect=3)  # it waits for the answer
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["waiting"])
+        self.settings(lambda raw: raw.update(github=there))
+        self.assertNotIn("home page", self.told_to_sias_own())
+        self.sia("answer", "1", "blue")
+        self.sia("serve", "--until-idle", timeout=300)
+        (a,) = self.home.attempts()
+        self.assertEqual((a["status"], self.on_github()), ("succeeded", before), a["reason"])
+        self.assertIn("blue", (self.home.kernel / "state/local-queue.json").read_text())
+        for word in ("front", "home page", "app.txt", "blue"):
+            self.assertNotIn(word, self.told_to_sias_own())
+
     def test_a_line_that_names_a_project_by_either_name_is_not_told(self):
         self.folder()
         self.settings(lambda raw: raw.update(projects={"front": {"repo": "someone/store", "check": ["true"], "queue": "own"}}))
         lines = ["front#1 waits", "someone/store does not answer", "storefront is another word", "#7 waits"]
         self.assertEqual(keeper._without_projects(Kernel(self.home.path), "\n".join(lines)), "\n".join(lines[2:]))
+        self.settings(lambda raw: raw["projects"].update(broken={"repo": "x"}))
+        (self.home.kernel / "state/projects/front/queue/someone/store").mkdir(parents=True)  # what SIA keeps of its Orders
+        self.assertEqual(keeper._without_projects(Kernel(self.home.path), "\n".join(lines)), "\n".join(lines[1:]))
 
     def test_its_orders_never_go_to_the_queue_on_github(self):
         work = self.folder()
@@ -116,6 +140,12 @@ class BesideGitHub(Case):
         self.assertIn("nobody else reads", self.onboard(str(work), "--check", CHECK, "--public", expect=2))
         self.onboard(str(work), "--check", CHECK)
         self.assertIn("nobody else reads", self.sia("project", "public", "front", "yes", expect=2))
+
+    def test_an_issue_that_is_marked_as_the_folders_says_where_that_goes(self):
+        work = self.folder()
+        self.onboard(str(work), "--check", CHECK)
+        n = self.home.gh.create_issue("make the home page", "Acceptance: there is app.txt.", labels=("project:front",))
+        self.assertIn("Write one with `sia order add --project front`", self.sia("approve", str(n), expect=2))
 
     def test_orders_on_github_are_opened_there(self):
         work = self.folder()

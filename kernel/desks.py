@@ -27,7 +27,7 @@ from functools import cached_property
 from pathlib import Path
 
 from kernel import filelock, login_check
-from kernel.github_channel import CommentLost
+from kernel.github_channel import CommentLost, from_config
 from kernel.limits import ConfigError
 from kernel.records import brief, exactly_now, now
 
@@ -96,10 +96,11 @@ def is_here(repo: str) -> bool:
 
 class Desk:
     """gh is built on first use and raises ConfigError if it cannot be built; once built, this desk always uses the same
-    one. The desk builds its channel and records itself and takes none from outside: to use a repository, take its desk."""
+    one. The desk builds its channel and records itself and takes none from outside: to use a repository, take its desk.
+    old: SIA's own as it was on this computer, in a home whose Orders are on GitHub now."""
 
-    def __init__(self, k, *, name: str = SIA, repo: str = "", retry: bool = True) -> None:
-        self.k, self.name, self.repo, self.retry = k, name, repo, retry
+    def __init__(self, k, *, name: str = SIA, repo: str = "", retry: bool = True, old: bool = False) -> None:
+        self.k, self.name, self.repo, self.retry, self.old = k, name, repo, retry, old
 
     @property
     def is_sia(self) -> bool:
@@ -108,11 +109,15 @@ class Desk:
     @property
     def here(self) -> bool:
         """Whether its Orders are kept on this computer, where only the person files them; else they are issues on GitHub."""
-        return (self.k.config.raw().get("github") or {}).get("kind") == "local" if self.is_sia else is_here(self.repo)
+        if self.is_sia:
+            return self.old or (self.k.config.raw().get("github") or {}).get("kind") == "local"
+        return is_here(self.repo)
 
     @cached_property
     def gh(self):
         from kernel import project_tree, workflow_host  # avoids a circular import
+        if self.old:
+            return from_config({"github": {"kind": "local"}}, self.k.kernel_dir)
         if self.is_sia:
             return workflow_host.channel(self.k)
         gh = project_tree.channel(self.k, project_tree.Project(self.name, self.repo, "main", ()))
@@ -277,6 +282,12 @@ def own_queues(k) -> list[Desk]:
     return [Desk(k, name=p.name, repo=p.repo) for _, p in sorted(_registered(k).items()) if p.own_queue]
 
 
+def names_beside(k) -> set[str]:
+    """What a text can call each project with its own queue: its name and its repository. Also the name of one that is on the list no more, or
+    whose list cannot be read now, as what SIA keeps of its Orders is still there and still told."""
+    return {x for d in own_queues(k) for x in (d.name, d.repo)} | {x.parent.name for x in (k.kernel_dir / "state" / "projects").glob("*/queue")}
+
+
 def of_projects(k) -> list[Desk]:
     """The desk on each registered project's own repository, by name, whichever queue its Orders are in."""
     return [Desk(k, name=p.name, repo=p.repo) for _, p in sorted(_registered(k).items())]
@@ -315,7 +326,15 @@ def goal(k, repo: str, retry: bool = True) -> Desk:
 def of_run(k, a: dict) -> Desk:
     """Which desk this Run's Order is on. Taken from what was recorded at the start, so later config changes or
     removed registrations do not touch its wrap-up."""
+    if not a.get("order") and _in_a_folder(a) and not sia(k).here:
+        return Desk(k, old=True)
     return of_order(k, a.get("order") or {})
+
+
+def _in_a_folder(a: dict) -> bool:
+    """Whether this Run works on a project that is a folder on this computer. No Order of one is in a queue on GitHub, so when SIA's own is there,
+    a number that such a Run has from SIA's queue is from the time before, and names something else there."""
+    return is_here((a.get("project") or {}).get("repo") or "")
 
 
 def of_order(k, item: dict) -> Desk:
@@ -369,12 +388,13 @@ def show(a: dict) -> str:
 def of(desk: Desk, attempts) -> list[dict]:
     """Of these Runs, those whose words an agent may read that writes on this desk: the ones on it, and for SIA's own desk those without an
     Order. What it writes can be read wherever the desk is, so it hears nothing of the others (ADR-0049)."""
-    return [a for a in attempts if (where(a) or (SIA,))[0] == desk.name]
+    here = desk.here
+    return [a for a in attempts if (where(a) or (SIA,))[0] == desk.name and (here or not _in_a_folder(a))]
 
 
 def on(desk: Desk, attempts) -> set[int]:
     """Of these Runs, those working on an Order on this desk: their numbers."""
-    return {at[1] for at in map(where, attempts) if at and at[0] == desk.name}
+    return {at[1] for at in map(where, of(desk, attempts)) if at}
 
 
 OLD_KERNEL = "这次 Run 的单在 {} 仓库，要用 ADR-0027 之后的 Kernel 接着做"
@@ -701,7 +721,11 @@ def wrong_queue(desk: Desk, issue: dict | None) -> str:
     """An Order in SIA's repository that points at a project with its own queue: no longer approved; says where it belongs."""
     name = label_of_project((issue or {}).get("labels")) if desk.is_sia else None
     other = next((d for d in own_queues(desk.k) if d.name == name), None) if name else None
-    return f"It belongs to project {name}, whose Orders now go in {other.repo}. Open one there, then approve it" if other else ""
+    if other is None:
+        return ""
+    if other.here:
+        return f"It belongs to project {name}, a folder on this computer, and so are its Orders. Write one with `sia order add --project {name}`"
+    return f"It belongs to project {name}, whose Orders now go in {other.repo}. Open one there, then approve it"
 
 
 def why_not_worked_on(desk: Desk, issue: dict | None) -> str:

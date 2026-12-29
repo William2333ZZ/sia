@@ -767,6 +767,8 @@ and approve them by number. Without `"publish": false` the Kernel also pushes ea
 there as a pull request into a `sia-live` branch.
 
 - A project that is a folder on your computer has no part in this section: SIA writes nothing about it on GitHub.
+- Make this change while no Order is open. The ones so far stay in the queue on this computer, and SIA looks for no work there
+  any more. An Order for a project in a folder you write from then on with `sia order add --project <name>`.
 - Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
   every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
 - A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
