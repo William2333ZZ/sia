@@ -828,8 +828,8 @@ def list_text(k) -> str:
         return ("No outside project is registered yet. `sia project onboard <your folder or owner/repo> --check \"<command>\"` "
                 "connects one.")
     return "Registered outside projects:\n" + "\n".join(
-        f"- {p.name}: branch {p.branch} of {p.repo}, {f'check command `{p.check_text}`' if p.has_tests else 'no tests yet'}, Order label {LABEL_PREFIX}{p.name}; goal: "
-        + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
+        f"- {p.name}: branch {p.branch} of {p.repo}, {f'check command `{p.check_text}`' if p.has_tests else 'no tests yet'}"
+        + ("" if p.own_queue else f", Order label {LABEL_PREFIX}{p.name}") + "; goal: " + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
         + ("; everyone may read what SIA writes there" if p.public else "")
         + (f"; installs packages from {', '.join(hosts)}" if (hosts := packages(k, p.name)) else "")
         + "; your own folder: " + (folder_of(raw["projects"][p.name]) or "not known (`sia project folder`)") + _local_repo(k, p)

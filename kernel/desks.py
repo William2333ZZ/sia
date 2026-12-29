@@ -27,7 +27,7 @@ from functools import cached_property
 from pathlib import Path
 
 from kernel import filelock, login_check
-from kernel.github_channel import CommentLost, from_config
+from kernel.github_channel import CommentLost, LocalGitHub, from_config
 from kernel.limits import ConfigError
 from kernel.records import brief, exactly_now, now
 
@@ -284,8 +284,9 @@ def own_queues(k) -> list[Desk]:
 
 def names_beside(k) -> set[str]:
     """What a text can call each project with its own queue: its name and its repository. Also the name of one that is on the list no more, or
-    whose list cannot be read now, as what SIA keeps of its Orders is still there and still told."""
-    return {x for d in own_queues(k) for x in (d.name, d.repo)} | {x.parent.name for x in (k.kernel_dir / "state" / "projects").glob("*/queue")}
+    whose list cannot be read now, as what SIA keeps of its Orders or its commits (a folder's) is still there and still told."""
+    return {x for d in own_queues(k) for x in (d.name, d.repo)} | {
+        x.parent.name for kept in ("queue", LocalGitHub.REPO) for x in (k.kernel_dir / "state" / "projects").glob(f"*/{kept}")}
 
 
 def of_projects(k) -> list[Desk]:

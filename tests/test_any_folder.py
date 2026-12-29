@@ -6,6 +6,7 @@ Fake agents in throwaway homes, real git, a fake GitHub. One command reruns it: 
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -139,14 +140,17 @@ class BesideGitHub(Case):
         lines = ["front#1 waits", "someone/store does not answer", "storefront is another word", "#7 waits"]
         self.assertEqual(keeper._without_projects(Kernel(self.home.path), "\n".join(lines)), "\n".join(lines[2:]))
         self.settings(lambda raw: raw["projects"].update(broken={"repo": "x"}))
-        (self.home.kernel / "state/projects/front/queue/someone/store").mkdir(parents=True)  # what SIA keeps of its Orders
-        self.assertEqual(keeper._without_projects(Kernel(self.home.path), "\n".join(lines)), "\n".join(lines[1:]))
+        for kept in ("queue/someone/store", "local.git"):  # what SIA keeps of its Orders, and of a folder's commits
+            (self.home.kernel / "state/projects/front" / kept).mkdir(parents=True)
+            self.assertEqual(keeper._without_projects(Kernel(self.home.path), "\n".join(lines)), "\n".join(lines[1:]))
+            shutil.rmtree(self.home.kernel / "state/projects/front")
 
     def test_its_orders_never_go_to_the_queue_on_github(self):
         work = self.folder()
         refused = "Its Orders are kept here too, and not in SIA's queue on GitHub"
         self.assertIn(refused[4:], self.onboard(str(work), "--check", CHECK, "--queue", "sia", expect=2))
         self.onboard(str(work), "--check", CHECK)
+        self.assertNotIn("Order label", self.sia("project", "list"))
         before = self.snapshot()
         self.assertIn(refused[4:], self.sia("project", "queue", "front", "sia", expect=2))
         self.assertEqual(self.snapshot(), before)
