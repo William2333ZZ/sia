@@ -124,7 +124,7 @@ REVIEWER_LESSONS = ("The Kernel put ./lessons.md (the running version's) in the 
 REVIEWER_TAIL = """\
 Fail only for (1) an acceptance criterion not met or (2) the change breaking behaviour that worked before; label each reason 1 or 2. All else, and what no user would hit, goes in followups.
 If a criterion cannot be met with the builder's actions, do not fail for it: write {"amend": {"body": "...", "reason": "..."}} or .sia/question.md instead of a verdict.
-Write .sia/result.json: {"verdict": "pass" | "fail", "report": "...", "followups": [{"title": "...", "body": "..."}], "followups_title": "...", "change_note": "<text of change-note.md>"}.
+Write .sia/result.json: {"verdict": "pass" | "fail", "report": "...", "followups": [{"title": "...", "body": "..."}], "followups_title": "...", "change_note": "<text of change-note.md>"}. "followups_title" says in plain words what gets better, in at most 70 characters.
 """ + VERDICT_WHY + """
 On pass, write change-note.md here with exactly: ## What changed (first line one plain sentence), ## What ran, ## What did not run (never empty), ## Returns (a number). No costs."""
 REVIEWER_SOURCES = "Under What changed, list which source issues this closes, fully or in part."
@@ -160,7 +160,7 @@ FIX_LAST = (f"Two versions failed, and this return is the last. Follow {PSTACK}/
 READY_FOR_AGENT = ("You may suggest ready-for-agent for a follow-up you file; "
                    "triage decides, and escalates to a person only for the fixed categories.")
 WRAPUP = """\
-The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place ({{"file_issue": {{"title","body"}}}}), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}), or {{"skill": "retro"|"triage"}}. Nothing left: {{"done": true}}. """ + READY_FOR_AGENT
+The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place ({{"file_issue": {{"title","body"}}}}; the title says in plain words what gets better, in at most 70 characters), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}), or {{"skill": "retro"|"triage"}}. Nothing left: {{"done": true}}. """ + READY_FOR_AGENT
 # #44, #46: after a fail the review copy holds a candidate nobody adopted, and reviewers took it for the present state.
 NOT_ADOPTED = 'This change was not adopted: the running version is still "start". Reproduce on start before you file anything.'
 
