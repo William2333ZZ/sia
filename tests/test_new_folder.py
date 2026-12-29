@@ -93,6 +93,20 @@ class WhatItHolds(Case):
         self.assertEqual(self.committed(), [".gitignore", "a.txt", "keep.pem"])
         self.assertRegex((self.shop / ".gitignore").read_text(), r"\A# .+\n\*\.pem\n\nnotes/\n!keep\.pem\Z")
 
+    def test_what_the_persons_git_leaves_out_everywhere_stays_out(self):
+        self.write("diary.txt", "plan.txt", "draft.txt", "other.pem", "a.txt")
+        git(self.shop, "init", "-q")
+        (self.shop / ".git/info/exclude").write_text("draft.txt\n")
+        home = self.home.path / "person"
+        (home / ".config/git").mkdir(parents=True)
+        (home / ".config/git/ignore").write_text("\n" * 60 + "diary.txt\n")
+        with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": ""}), mock.patch.object(launcher, "HOME", home):
+            holds = new_folder.look(self.shop)
+            self.assertEqual((holds.paths, dict(holds.out)), ((".gitignore", "a.txt", "plan.txt"), {"other.pem": "secret"}))
+            (home / "mine").write_text("plan.txt\n")
+            (home / ".gitconfig").write_text("[core]\n\texcludesFile = ~/mine\n")
+            self.assertEqual(new_folder.look(self.shop).paths, (".gitignore", "a.txt", "diary.txt"))
+
     def test_a_program_hears_how_much_goes_in_and_twenty_of_those_that_stay_out(self):
         self.write("a.txt", *(f"{n:02}/node_modules/x" for n in range(22)), "z/.env")
         said = self.asked()

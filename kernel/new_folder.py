@@ -102,8 +102,8 @@ def _git(repo: Path, *args: str, **how):
 
 
 def look(folder: Path) -> Holds:
-    """ConfigError when it cannot be read. What the person's own .gitignore says of a name counts more than SIA's patterns, and what that leaves
-    out is not told."""
+    """ConfigError when it cannot be read. What the person's git leaves out already is not told. What their .gitignore says of a name counts
+    more than SIA's patterns."""
     try:
         with tempfile.TemporaryDirectory(prefix="sia-first-commit-") as tmp:
             repo = Path(tmp)
@@ -128,13 +128,15 @@ def look(folder: Path) -> Holds:
 def _parted(repo: Path, folder: Path, rules: Iterable[_Rule]) -> tuple[list[str], dict[str, _Rule | None]]:
     """The files that a commit of the folder would take in, and what stays out, each with the rule that keeps it out, None for one of the
     person's own. repo: an empty repository somewhere else, whose rules count less than each .gitignore of the folder."""
-    (repo / "info/exclude").write_bytes(os.fsencode("".join(f"{x.lines}\n" for x in rules)))
-    said = _git(repo, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", cwd=folder, work_tree=folder).split("\0")
+    everywhere, own = project_tree.ignores(folder)
+    at, theirs = repo / "info/exclude", ("-c", f"core.excludesFile={everywhere}")
+    at.write_bytes(os.fsencode("".join(f"{x.lines}\n" for x in rules)) + own)
+    said = _git(repo, *theirs, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching", cwd=folder, work_tree=folder).split("\0")
     goes, stays = ([x[3:] for x in said if x.startswith(mark)] for mark in ("??", "!!"))
     # A leading ./ keeps a name that starts with a colon from reading as special pathspec syntax.
-    _, why = _git(repo, "check-ignore", "-v", "-z", "--stdin", cwd=folder, work_tree=folder, stdin="".join(f"./{x}\0" for x in stays), ok=(0, 1))
+    _, why = _git(repo, *theirs, "check-ignore", "-v", "-z", "--stdin", cwd=folder, work_tree=folder, stdin="".join(f"./{x}\0" for x in stays), ok=(0, 1))
     of_line, fields = [x for x in rules for _ in x.lines.split("\n")], os.fsdecode(why).split("\0")
-    return goes, {path[2:]: None if source.endswith(".gitignore") else of_line[int(line) - 1]
+    return goes, {path[2:]: of_line[int(line) - 1] if source == str(at) and int(line) <= len(of_line) else None
                   for source, line, path in zip(fields[::4], fields[1::4], fields[3::4])}
 
 

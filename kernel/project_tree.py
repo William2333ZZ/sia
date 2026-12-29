@@ -403,6 +403,16 @@ def git_dir(folder: Path) -> Path:
     return folder / ".git" if os.path.exists(folder / ".git") else folder  # Path.exists can raise for a folder that nobody may read
 
 
+def ignores(folder: Path) -> tuple[str, bytes]:
+    """What the person's git leaves out of this folder beside each .gitignore: the file for all their projects, there or not, and the lines
+    for this one."""
+    env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
+    said = subprocess.run(["git", "config", "--type=path", "--get", "core.excludesFile"], cwd=folder, env=env, capture_output=True,
+                          timeout=publish.GIT_TIMEOUT_SECONDS).stdout
+    settings, own = env.get("XDG_CONFIG_HOME") or launcher.HOME / ".config", git_dir(folder) / "info/exclude"
+    return os.fsdecode(said).removesuffix("\n") or os.path.join(settings, "git/ignore"), own.read_bytes() if own.is_file() else b""
+
+
 def lacks(folder: Path, commit: str, *walk: str, copy: Path | None = None) -> bool:
     """Whether a person's folder lacks files of this commit or of one before it, as a partial clone can (`git clone --filter`);
     with "--no-walk", of this commit alone, as after `git clone --sparse`; with "^<commit>", of those that SIA's copy, which is at that one,

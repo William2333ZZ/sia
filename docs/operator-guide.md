@@ -190,7 +190,8 @@ with SIA as its author, and `git init` before it where the folder is no git repo
 - what can hold a secret, such as `.env`, `*.pem`, `id_rsa` or `credentials.json`;
 - what a tool makes anew, such as `node_modules/` or a virtual environment, but not `dist/` and `build/`;
 - each file over 50 MB;
-- what your own `.gitignore` leaves out. It counts more than SIA's list: with `!keep.pem` in it that file goes in.
+- what your git leaves out already, by a `.gitignore` or by its own list for all your projects. Your `.gitignore` counts more
+  than SIA's list: with `!keep.pem` in it that file goes in.
 
 SIA cannot see a secret inside another file. If there is one that the AI should not read, name that file in `.gitignore`
 first. The command writes at the top of `.gitignore` what SIA itself left out, so that a later `git add -A` leaves it out too. It
