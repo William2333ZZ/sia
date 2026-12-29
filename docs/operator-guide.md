@@ -224,7 +224,8 @@ tests`. When nothing changed, it makes none. In every other folder it makes none
   folder that you connected with an older SIA it is off, until you say yes or connect the folder again.
 - In go each change to a file that is in a commit already, also that you deleted it, and each new file that [the first
   commit](#a-folder-without-a-commit) would take. A new `.env` stays out and stays where it is, and SIA writes nothing in `.gitignore`.
-  A git repository of its own inside your folder stays out too.
+  New files in a git repository of its own inside your folder stay out too. Each piece of work names at its end what stayed out, and
+  what to do when it is to go in. It does not name what your `.gitignore` leaves out, or what a tool makes anew, such as `node_modules`.
 - What is half done in your editor goes in as it is on your disk, and the tests of a piece of work can fail on it.
 - SIA is the committer. You are the author when your git has your `user.name` and `user.email`. Your filters run, as Git LFS needs
   it, but no hook does, and nothing is signed.

@@ -141,7 +141,7 @@ class Case(LocalHome):
         return git(repo, "rev-parse", what).strip()
 
     def take_newer(self) -> str:
-        return own_folder.take_newer(self.k, self.p, "a-0009")
+        return own_folder.take_newer(self.k, self.p, "a-0009").newer
 
     def events(self, kind: str) -> list[dict]:
         return [e for e in map(json.loads, (self.home.kernel / "records/events.jsonl").read_text().splitlines()) if e["event"] == kind]
@@ -1302,7 +1302,7 @@ class InTheFolder(Case):
         self.assertEqual(self.bring("front", expect=2), "What SIA finishes for front comes as a pull request to someone/sia-front, not into a folder.")
         k = Kernel(self.home.path)
         with mock.patch.object(own_folder, "meet", side_effect=AssertionError):
-            self.assertEqual((own_folder.to_bring_in(k), own_folder.take_newer(k, projects.registered(k)["front"], "a-0001")), ([], ""))
+            self.assertEqual((own_folder.to_bring_in(k), own_folder.take_newer(k, projects.registered(k)["front"], "a-0001").newer), ([], ""))
 
 
 class Ended:
@@ -1361,11 +1361,12 @@ class Saved(Case):
             (folder / name).write_text(text)
 
     def starts(self) -> str:
-        """A Run starts. What take_newer says to it."""
+        """A Run starts. Why it goes on without what is new there. self.out: what it hears of the files that stay out."""
         n = len(self.k.runs.all()) + 1
         self.k.runs.save({"id": f"a-{n:04d}", "number": n, "kind": projects.KIND, "status": "failed", "calls": [], "history": [],
                           "item": {"number": n}, "project": {"name": "front", "repo": self.p.repo}})
-        return own_folder.take_newer(self.k, self.p, f"a-{n:04d}")
+        newer, self.out = own_folder.take_newer(self.k, self.p, f"a-{n:04d}")
+        return newer
 
     def last(self, repo: Path) -> dict[str, str]:
         """{file: its text} in the last commit there."""
@@ -1377,7 +1378,7 @@ class Saved(Case):
 
     def test_a_run_starts_from_what_is_in_the_folder_now(self):
         self.connected({1: impl_writes({"by-sia.txt": "SIA\n"})})
-        self.put(self.work, {"app.txt": B, "page/new.txt": "mine\n"})
+        self.put(self.work, {"app.txt": B, "page/new.txt": "mine\n", ".env": "a secret\n"})
         (self.home.path / "body.md").write_text("Acceptance: there is a file.")
         for words in (("order", "add", "--project", "front", "--title", "a file", "--body-file", str(self.home.path / "body.md")), ("approve", "1"),
                       ("serve", "--until-idle")):
@@ -1385,14 +1386,15 @@ class Saved(Case):
             self.assertEqual((r.returncode, "Traceback" in r.stdout + r.stderr), (0, False), r.stdout + r.stderr)
         a, = self.home.attempts()
         self.assertEqual((a["status"], "It was made without" in a["reason"]), ("succeeded", False), a["reason"])
+        self.assertTrue(a["reason"].endswith(" .env stays out, as it can hold a secret. If the AI may read it, give it another name."), a["reason"])
         self.assertEqual(self.history(self.copy)[:2], ["SIA Kernel: SIA: a file (a-0001)", "SIA Kernel: Saved before SIA works on #1"])
         self.assertEqual(self.last(self.copy), {"README.md": "front end\n", "app.txt": B, "by-sia.txt": "SIA\n", "page/new.txt": "mine\n"})
-        self.assertEqual((self.left(self.work), (self.work / "app.txt").read_text()), ([], B))
+        self.assertEqual((self.left(self.work), (self.work / "app.txt").read_text()), (["?? .env"], B))
         self.put(self.work, {"app.txt": "mine again\n"})
         self.bring()
         self.assertEqual(self.history(self.work)[:3], ["SIA Kernel: SIA: a file (a-0001)", "SIA Kernel: Saved before SIA's work comes in",
                                                        "SIA Kernel: Saved before SIA works on #1"])
-        self.assertEqual((self.last(self.work)["app.txt"], self.left(self.work)), ("mine again\n", []))
+        self.assertEqual((self.last(self.work)["app.txt"], self.left(self.work)), ("mine again\n", ["?? .env"]))
         self.assertEqual([(e["attempt"], e["project"], e["commit"], e["files"]) for e in self.events("project_saved")],
                          [("a-0001", "front", self.at(self.work, "HEAD~2"), 2), (None, "front", self.at(self.work, "HEAD~1"), 1)])
 
@@ -1435,6 +1437,13 @@ class Saved(Case):
         self.assertEqual((self.starts(), self.last(self.copy)), ("", {".gitignore": "*.log\n", "README.md": "front end\n", "a.txt": "mine\n", "app.txt": A, "old.env": "2\n"}))
         self.assertEqual(self.left(work), ["?? .env", "?? film.mov", "?? node_modules/a.js"])
         self.assertEqual([(work / x).exists() for x in new], [True] * 5)
+        self.assertEqual(self.out, ".env stays out, as it can hold a secret. If the AI may read it, give it another name. "
+                                   "film.mov stays out, as it is larger than 50 MB. If the project needs it, make it smaller")
+        self.put(work, {"id_rsa": "a secret\n", "film.mov": None, ".gitignore": "*.log\n.env\n"})
+        self.assertEqual((self.starts(), self.out), ("", "id_rsa stays out, as it can hold a secret. If the AI may read it, give it another name"))
+        self.put(work, {"key.pem": "a secret\n"})
+        self.starts()
+        self.assertEqual(self.out, "id_rsa and key.pem stay out, as they can hold secrets. If the AI may read one of them, give it another name")
 
     def test_a_repository_inside_the_folder_stays_out(self):
         """As one more project of SIA would be: it takes no project with a submodule."""
@@ -1444,6 +1453,18 @@ class Saved(Case):
         self.assertEqual((self.starts(), self.files(self.copy), self.left(work)), ("", ["README.md", "app.txt"], ["?? inside/"]))
         self.assertEqual(self.last(self.copy)["app.txt"], B)
         self.assertTrue((inside / "a.txt").is_file())
+        self.put(work, {".env": "a secret\n"})
+        self.starts()
+        self.assertEqual(self.out, "New files in inside/ stay out, as it is a git repository of its own. If they belong to the project, move the hidden folder "
+                                   ".git out of there. .env stays out, as it can hold a secret. If the AI may read it, give it another name")
+        os.rename(inside / ".git", self.home.path / "that .git")
+        self.starts()
+        self.assertEqual((self.files(self.copy), "inside" in self.out), (["README.md", "app.txt", "inside/a.txt"], False))
+
+    def test_where_sia_makes_no_commits_it_names_nothing_that_stays_out(self):
+        """They know what they commit."""
+        self.put(self.connected(saves=False), {".env": "a secret\n"})
+        self.assertEqual((self.starts(), self.out), ("", ""))
 
     def test_what_you_staged_before_goes_in_as_it_is_now(self):
         work = self.connected(files={"gone.txt": "old\n"})
@@ -1540,7 +1561,7 @@ class Saved(Case):
         kernels, said = [Kernel(self.home.path), Kernel(self.home.path)], []
         for n in (1, 2):
             self.k.runs.save({"id": f"a-{n:04d}", "number": n, "item": {"number": n}, "project": {"name": "front", "repo": self.p.repo}})
-        both = [threading.Thread(target=lambda k=k, n=n: said.append(own_folder.take_newer(k, self.p, f"a-000{n}"))) for n, k in enumerate(kernels, 1)]
+        both = [threading.Thread(target=lambda k=k, n=n: said.append(own_folder.take_newer(k, self.p, f"a-000{n}").newer)) for n, k in enumerate(kernels, 1)]
         for one in both:
             one.start()
         for one in both:

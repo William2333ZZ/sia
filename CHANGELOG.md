@@ -3,7 +3,8 @@
 On `master` since 0.3.0:
 
 - You need no git for your own edits. In a folder where nobody but SIA ever made a commit, SIA saves a version of what you changed
-  each time before it uses what is there. `sia project saves <name> yes` or `no` changes that for a folder.
+  each time before it uses what is there, and names the new files that it leaves out. `sia project saves <name> yes` or `no`
+  changes that for a folder.
 - When git has to stop while finished work comes into your folder, SIA takes back what had come by then, also after the computer
   went off. What you changed since then stays.
   before each piece of work and before it brings something in. `sia project saves <name> yes` or `no` changes that for a folder.

@@ -212,44 +212,53 @@ def _in_turn(k, p: project_tree.Project):
     return filelock.hold(project_tree.project_dir(k, p.name) / "folder.lock")
 
 
-def save(k, p: project_tree.Project, run: str = "", before: str = "") -> str:
-    """_save in its turn. "", or why it cannot: what they committed can still come."""
+class Without(NamedTuple):
+    """What SIA works without that is in the person's folder, for them to read. "" for nothing."""
+    newer: str = ""  # why it lacks what they changed last
+    out: str = ""    # which files stay out, and why
+
+
+def save(k, p: project_tree.Project, run: str = "", before: str = "") -> Without:
+    """_save in its turn. Where it cannot, what they committed can still come."""
     try:
         with _in_turn(k, p):
-            _save(k, p, run, before)
+            return Without(out=_save(k, p, run, before))
     except ConfigError as e:
-        return str(e)
-    return ""
+        return Without(str(e))
 
 
-def _save(k, p: project_tree.Project, run: str, before: str) -> None:
+def _save(k, p: project_tree.Project, run: str, before: str) -> str:
     """Puts right what a bring that was ended left half done in the person's folder. Then, where SIA makes the commits (Project.saves), it makes one of
-    what they changed there since the last. run: the Run that is to go on from it, or before: what comes next where that is none. ConfigError when it
-    cannot."""
+    what they changed there since the last. run: the Run that is to go on from it, or before: what comes next where that is none. Which files stay out
+    (new_folder.Holds.left_out). ConfigError when it cannot."""
     now = projects.registered(k).get(p.name)
     if now is None:
-        return
+        return ""
     folder = folder_of(k, p)
     at = project_tree.checked_out(folder)
     if at and at.there and (files := project_tree.mend(at.path)):  # first of all: else it would read as what the person changed
         k.record.event("project_bring_undone", run or None, project=p.name, files=files)
     if not now.saves:
-        return
+        return ""
     where = _place(folder)
     if where and meet(k, p, folder).how:  # else it is another project's by now
         before = before or f"SIA works on {_order(k, run)}"
-        commit, files = project_tree.save(where, new_folder.look(where).paths, f"Saved before {before}")
+        holds = new_folder.look(where)
+        commit, files = project_tree.save(where, holds.paths, f"Saved before {before}")
         if commit:
             k.record.event("project_saved", run or None, project=p.name, commit=commit, files=files)
+        return holds.left_out({*project_tree.files_in(where, "HEAD")})
+    return ""
 
 
-def take_newer(k, p: project_tree.Project, run: str) -> str:
-    """What the person has newer comes into SIA's copy, before a Run of p goes on from it. "", or why the Run goes on without it: it does so
-    all the same, as the folder can be away for a while."""
+def take_newer(k, p: project_tree.Project, run: str) -> Without:
+    """What the person has newer comes into SIA's copy, before a Run of p goes on from it. Where it cannot, the Run goes on without it all the same,
+    as the folder can be away for a while."""
     if not p.here:
-        return ""
+        return Without()
+    out = ""
     try:
-        unsaved = save(k, p, run)
+        unsaved, out = save(k, p, run)
         met = _caught_up(k, p, folder_of(k, p))
         if met.how == "moved":
             k.record.event("project_newer_taken", run, project=p.name, commit=met.folder.at, gone=met.gone, set_aside=[x.run for x in met.stuck])
@@ -260,8 +269,8 @@ def take_newer(k, p: project_tree.Project, run: str) -> str:
     except ConfigError as e:
         why = re.sub(r"\n +(.+)", r" `\1`", str(e).rstrip("."))  # more is said after it, so a command cannot stand on a line of its own
         k.record.event("project_newer_left", run, project=p.name, why=brief(why, 300))
-        return why
-    return ""
+        return Without(why, out)
+    return Without(out=out)
 
 
 def _caught_up(k, p: project_tree.Project, folder: project_tree.Folder, without: Collection[str] = (), again: Collection[str] = ()) -> Meeting:

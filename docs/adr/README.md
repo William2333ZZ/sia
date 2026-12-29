@@ -793,8 +793,11 @@ folder has at that moment, and the work fits there. So a page that is half done 
 they can fail on it. The other way the work would be tested on old files, and would not fit when it comes in.
 The AI reads what is in a commit. So the rules of the first commit hold for each new file (`new_folder.look`). A file that is in a
 commit already goes in as it is now, whatever it is called. SIA writes nothing in `.gitignore`: without a yes that would be one more change of
-theirs that they did not make. It says nothing of what it leaves out either.
+theirs that they did not make.
 A repository inside the folder stays out, as a project with a submodule is one that SIA cannot work on.
+Each piece of work says at its end which new files stayed out, why, and what to do when one is to go in (`Holds.left_out`). Without it a whole folder
+could be missing, and nobody would know. It is a note and no question, as the work goes on without them. What `.gitignore` leaves out is not
+named: the person said that. Nor is what a tool makes anew, which would stand there each time and which nobody misses.
 The person's own git makes the commit by its parts (`add`, `write-tree`, `commit-tree`, `update-ref`) in an index of its own.
 `git commit` would run hooks, sign, and take what is staged as it was. The parts do none of that, and a filter such as that of Git LFS
 still makes its pointers. The real index follows before the branch does. Cut off between the two, everything is staged and
