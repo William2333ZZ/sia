@@ -1022,7 +1022,7 @@ def ask(k, a: dict, program: str, model: str, s: Settings, orders: bool, ws: Pat
 
 def status_view(status: str, attempts: list[dict], hidden: dict[int, str]) -> str:
     """`sia status` as the keeper gets it: its head, then the last twelve Runs, each written from its record, with
-    `hidden[number]` in place of a hidden Run's details; an empty one leaves the Run out. Nothing is cut out of the status text but the head, before
+    `hidden[number]` in place of a hidden Run's details. Nothing is cut out of the status text but the head, before
     the first Run's heading, so no wording of a heading and no heading a Run's own words imitate lets a hidden
     section through; when that heading is not there, the head is left out (ADR-0038). With no Run on record, a Run
     started since may already be listed: the head then ends at the first second-level heading of any wording."""
@@ -1032,14 +1032,14 @@ def status_view(status: str, attempts: list[dict], hidden: dict[int, str]) -> st
         cut = next((m.start() for m in re.finditer(r"^## ", status, re.MULTILINE)), len(status))
     head = status[:cut] if cut >= 0 else "(The head of `sia status` could not be told apart from the Runs: left out.)"
     sections = [attempt_text(a) if a["number"] not in hidden else f"{run_heading(a)}\n{hidden[a['number']]}"
-                for a in [a for a in attempts if hidden.get(a["number"]) != ""][-12:]]
+                for a in attempts[-12:]]
     return "\n\n".join([head.rstrip(), *sections])
 
 
 def _without_projects(k, status: str) -> str:
     """The text of `sia status` without the lines that name a project with its own queue."""
     names = [re.escape(x) for d in desks.own_queues(k) for x in (d.name, d.repo)]
-    named = re.compile(rf"(?<![\w-])({'|'.join(names) or '(?!)'})(?![\w-])", re.IGNORECASE)
+    named = re.compile(rf"(?<![\w-])({'|'.join(names) or '(?!)'})(?![\w-])")
     return "\n".join(x for x in status.split("\n") if not named.search(x))
 
 
@@ -1050,6 +1050,7 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
     attempts = desks.of(desks.sia(k), facts["attempts"])
     ours = {a["id"] for a in attempts}
     others = {a["id"]: a["number"] for a in facts["attempts"] if a["id"] not in ours}
+    not_told = "of a project with its own queue. Nothing more of it is handed in."
     by_number = {a["number"]: a for a in facts["attempts"]}
     installed = installed_versions(k)
     (dest / "policy.md").write_text(POLICY_FILE.read_text(encoding="utf-8"))
@@ -1063,7 +1064,7 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
               for a in attempts if on_kernel_line(a)}
     hidden.update({a["number"]: "- A picking Run: the Orders it proposed for your verdict are in orders.md." for a in attempts
                    if a.get("kind") == picking.KIND and a["number"] not in hidden})
-    hidden.update(dict.fromkeys(others.values(), ""))
+    hidden.update(dict.fromkeys(others.values(), f"- A Run {not_told}"))
     view = quoted(status_view(_without_projects(k, k.status()[1]), facts["attempts"], hidden), 20000)
     (dest / "status.md").write_text("\n".join(["# SIA's status (`sia status` as it is)", "", UNTRUSTED, "", *view]) + "\n")
 
@@ -1081,7 +1082,7 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
             a = by_number.get(n)
             if a:
                 calls = ", ".join(f"{c['role']} {c['outcome']}" for c in a.get("calls", [])[-6:]) or "no calls"
-                lines += [f"- Run {n} ({a['id']}): of a project with its own queue. Nothing more of it is handed in."] if a["id"] in others else [
+                lines += [f"- Run {n} ({a['id']}): {not_told}"] if a["id"] in others else [
                           f"- Run {n} ({a['id']}): {said(a.get('request', ''), 120)}",
                           f"  Why it {'failed' if runs.is_failed(a) else 'stopped'}: {said(a.get('reason', ''), 800)}"]
                 lines.append(f"  Last calls: {calls}")
@@ -1111,8 +1112,7 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
     handed = {o.number for o in orders if not o.person}
     # Only which items there are, no bodies (ADR-0032): each item here is for a person; an Order for the keeper to judge has its body only in orders.md.
     lines = ["# Items in the decision-maker's inbox not handled yet", "", UNTRUSTED, ""]
-    items = [i for i in facts["items"] if i.get("attempt") not in others]
-    for i in items:
+    for i in facts["items"]:
         if i.get("kind") == "question":
             lines += [f"- Item {i['number']}: a question (Run {clean(i.get('attempt'), 40)}). Only a person answers it."]
             continue
@@ -1120,7 +1120,7 @@ def write_materials(k, cfg, facts: dict, seen: Look, dest: Path, orders=(), know
         lines.append(f"- Item {i['number']}: approve {clean(i.get('what'), 80)} (Run {clean(i.get('attempt'), 40)}). "
                      + (f"It is Order #{n}: your verdict goes by orders.md." if n in handed
                         else "Only a person approves it."))
-    if not items:
+    if not facts["items"]:
         lines.append("(None now.)")
     (dest / "inbox.md").write_text("\n".join(lines) + "\n")
     _write_orders(dest, orders, known or {}, facts["items"], whole)

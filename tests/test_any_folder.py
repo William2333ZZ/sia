@@ -87,6 +87,14 @@ class BesideGitHub(Case):
                 self.assertIn("a thing of its own", told)
                 for word in ("front", "make the home page", "app.txt", "footer"):
                     self.assertNotIn(word, told)
+        record.with_name("a-0002.json").write_text(json.dumps({**sias, "item": None}))  # as after `sia run "a thing of its own"`
+        self.assertIn("a thing of its own", self.told_to_sias_own())
+
+    def test_a_line_that_names_a_project_by_either_name_is_not_told(self):
+        self.folder()
+        self.settings(lambda raw: raw.update(projects={"front": {"repo": "someone/store", "check": ["true"], "queue": "own"}}))
+        lines = ["front#1 waits", "someone/store does not answer", "storefront is another word", "#7 waits"]
+        self.assertEqual(keeper._without_projects(Kernel(self.home.path), "\n".join(lines)), "\n".join(lines[2:]))
 
     def test_its_orders_never_go_to_the_queue_on_github(self):
         work = self.folder()
@@ -117,6 +125,7 @@ class BesideGitHub(Case):
         self.assertIn("Open an issue there", self.order(expect=2))
         self.settings(lambda raw: raw.setdefault("projects", {}).update(shop={"repo": "someone/shop", "branch": "main", "check": ["true"], "queue": "own"}))
         self.assertIn("the Orders of shop are on GitHub. Open an issue there", self.order("--project", "shop", expect=2))
+        self.assertIn("write an Order for front with", " ".join(self.sia("status").split()))
         self.assertIn("No Orders yet", self.sia("order", "list"))
 
     def test_a_name_of_no_folder_is_no_project(self):
@@ -127,6 +136,7 @@ class BesideGitHub(Case):
 
     def test_without_tests_sia_never_says_that_they_pass(self):
         work = self.folder({1: impl_writes({"app.txt": "home page\n"})})
+        self.assertIn("while there are no tests yet, --check true", self.onboard(str(work), expect=2))
         said = self.onboard(str(work), "--check", "true")
         self.assertIn("takes each change that passes Review, as the project has no tests yet", said)
         self.assertNotIn("test command", said)
