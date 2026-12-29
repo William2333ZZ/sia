@@ -32,7 +32,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kernel import config, desks, launcher, line_packages, new_folder, own_folder, project_tree, projects, questions
+from kernel import config, desks, launcher, line_packages, new_folder, own_folder, project_tree, projects, questions, sandbox_run
 from kernel.limits import ConfigError, refusal_reason
 from kernel.records import brief
 from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
@@ -290,22 +290,26 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
 
 
 def _found(k, p: project_tree.Project, mine: project_tree.Folder | None) -> tuple[str, str] | None:
-    """The command that seems to test the project, from the files in the commit that SIA starts from. It is only offered, so whatever goes wrong
-    here is no reason to refuse."""
+    """The command that seems to test the project, from the files in the commit that SIA starts from, when SIA would take it. It is only offered, so
+    whatever goes wrong here is no reason to refuse."""
     try:
         if mine:
-            return new_folder.found_check(lambda x: project_tree.names_in(mine.path, mine.at, x), lambda x: project_tree.text_of(mine.path, mine.at, x))
-        gh, ref = project_tree.channel(k, p), p.branch or project_tree.default_branch(k, p)
-        return new_folder.found_check(lambda x: gh.names(x, ref), lambda x: gh.read_file(x, ref))
+            names, read = (lambda x: project_tree.names_in(mine.path, mine.at, x)), (lambda x: project_tree.text_of(mine.path, mine.at, x))
+        else:
+            gh, ref = project_tree.channel(k, p), p.branch or project_tree.default_branch(k, p)
+            names, read = (lambda x: gh.names(x, ref)), (lambda x: gh.read_file(x, ref))
+        found = new_folder.found_check(names, read, lambda program: sandbox_run.has(k, program))
+        if found:
+            projects.test_command(k, found[0])
+        return found
     except Exception:  # noqa: BLE001
         return None
 
 
 # What a check command has to be, for a person who gives the first one.
-WHAT_TESTS_IT = ("SIA tests each change with one command of yours, in a sandbox. It takes the change only when the command ends without "
-                 "an error, with exit code 0. The command sees the files that git holds: no node_modules, no virtual environment, no "
-                 "program in your home folder. " +
-                 "A project that needs packages installs them first, such as with npm ci && npm test" +
+WHAT_TESTS_IT = ("SIA tests each change with one command of yours, and takes the change only when that command ends without an error. The "
+                 "command runs in a sandbox and sees only the files that git holds. So a project that needs packages installs them first, "
+                 "such as with npm ci && npm test" +
                  (". On Linux you allow that once the project is connected, with `sia project packages <name> yes`"
                   if launcher.SYSTEM == "linux" else ""))
 

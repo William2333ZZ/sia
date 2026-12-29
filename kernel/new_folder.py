@@ -103,8 +103,8 @@ def _git(repo: Path, *args: str, **how):
 
 
 def look(folder: Path) -> Holds:
-    """ConfigError when it cannot be read. What the person's git leaves out already is not told. What their .gitignore says of a name counts
-    more than SIA's patterns."""
+    """ConfigError when SIA may not read all of it. What the person's git leaves out already is not told. What their .gitignore says of a name
+    counts more than SIA's patterns."""
     try:
         with tempfile.TemporaryDirectory(prefix="sia-first-commit-") as tmp:
             repo = Path(tmp)
@@ -179,50 +179,85 @@ def make(folder: Path, holds: Holds) -> None:
 # ====================================================================== the command that tests a project
 
 _BY_FILE = {"Cargo.toml": "cargo test", "go.mod": "go test ./...", "Package.swift": "swift test"}
-_LOCKED = {"package-lock.json": "npm ci && npm test", "pnpm-lock.yaml": "pnpm install --frozen-lockfile && pnpm test",
-           "yarn.lock": "yarn install --frozen-lockfile && yarn test"}
+_LOCKED = {"package-lock.json": "npm ci && {}npm test", "pnpm-lock.yaml": "pnpm install --frozen-lockfile && {}pnpm test",
+           "yarn.lock": "yarn install --frozen-lockfile && {}yarn test"}
+_NO_TEST = re.compile(r"(\s*(echo\b[^&;|]*|true|exit \d+)\s*(&&|;|$))+")  # npm init writes echo "Error: no test specified" && exit 1
+_NEVER_ENDS = re.compile(r"\bng test\b|--watch(All)?(?![\w=])|\bvitest (watch|dev)\b")
 
 _Names = Callable[[str], list[str]]
 _Read = Callable[[str], str | None]
+_Has = Callable[[str], bool]
 
 
-def found_check(names: _Names, read: _Read) -> tuple[str, str] | None:
-    """The command that seems to test a project, and the file or folder that says so; None when nothing does. names: what is in this folder of the
-    project, "" for its top, with a / at the end of a folder's. read: the text of this file, None when it is not there."""
+def found_check(names: _Names, read: _Read, has: _Has) -> tuple[str, str] | None:
+    """The command that seems to test a project, and the file that says so. None when nothing does, or when the project's own command tests
+    nothing or waits for changes. names: what is in this folder of the project, "" for its top, with a / at the end of a folder's. read: the text of
+    this file, None when it is not there. has: whether this program is there for the tests."""
     top = names("")
-    return _of_npm(top, read) or _of_make(top, read) or _of_python(top, names, read) or next(
+    return _of_npm(top, read) or _of_make(top, read) or _of_python(top, names, read, has) or next(
         ((command, file) for file, command in _BY_FILE.items() if file in top), None)
 
 
 def _of_npm(top: list[str], read: _Read) -> tuple[str, str] | None:
     package = json.loads(read("package.json") or "{}") if "package.json" in top else {}
     test = (package.get("scripts") or {}).get("test")
-    if not test or "no test specified" in test:  # what npm init writes there
+    if not test or _NO_TEST.fullmatch(test) or _NEVER_ENDS.search(test):
         return None
     needs = package.get("dependencies") or package.get("devDependencies")
-    return next((command for file, command in _LOCKED.items() if file in top), "npm install && npm test" if needs else "npm test"), "package.json"
+    command = next((command for file, command in _LOCKED.items() if file in top), "npm install && {}npm test" if needs else "{}npm test")
+    return command.format("CI=true " if "react-scripts test" in test else ""), "package.json"  # without that word it waits for changes
 
 
 def _of_make(top: list[str], read: _Read) -> tuple[str, str] | None:
-    text = (read("Makefile") or "") if "Makefile" in top else ""
-    targets = {x for m in re.finditer(r"^([^\s#:=][^#:=\n]*):(?![:=]*=)", text, re.M) for x in m[1].split()}
-    return next(((f"make {x}", "Makefile") for x in ("test", "check") if x in targets), None)
+    file = next((x for x in ("GNUmakefile", "makefile", "Makefile") if x in top), "")
+    targets = {x for m in re.finditer(r"^([^\s#:=][^#:=\n]*):(?![:=]*=)", file and read(file) or "", re.M) for x in m[1].split()}
+    return next(((f"make {x}", file) for x in ("test", "check") if x in targets), None)
 
 
-def _of_python(top: list[str], names: _Names, read: _Read) -> tuple[str, str] | None:
-    tests = names("tests") if "tests/" in top else []
-    lists = sorted((x for x in top if fnmatchcase(x, "requirements*.txt")), key=lambda x: x != "requirements.txt")
-    settings = [x for x in ("pyproject.toml", "setup.cfg", "tox.ini") if x in top]
-    says = next((x for x in (*lists, *settings) if re.search(r"\bpytest\b", read(x) or "")), None)
-    says = says or next((x for x in ("pytest.ini", "conftest.py") if x in top), "tests/conftest.py" if "conftest.py" in tests else None)
-    if says and "requirements.txt" in lists:
-        # Where that list lacks pytest itself, the command could not start without more.
-        more = "" if says == "requirements.txt" else f" -r {shlex.quote(says)}" if says in lists else " pytest"
-        return f"python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt{more} && .venv/bin/python -m pytest", says
-    if says:
-        return "python3 -m pytest", says
-    at_top, package = [x for x in top if fnmatchcase(x, "test*.py")], "__init__.py" in tests
-    # From the top unittest goes only into folders that are packages.
-    forms = [*(["python3 -m unittest"] if at_top or package else []),
-             *(["python3 -m unittest discover -s tests"] if not package and any(fnmatchcase(x, "test*.py") for x in tests) else [])]
-    return (" && ".join(forms), at_top[0] if at_top else "tests/") if forms else None
+# What installs a Python project's packages, by the file that names them all: the program, and what it runs before the tests.
+_PYTHON_LOCKED = {"uv.lock": ("uv", ""), "poetry.lock": ("poetry", "poetry install"), "Pipfile.lock": ("pipenv", "pipenv sync --dev")}
+
+
+def _of_python(top: list[str], names: _Names, read: _Read, has: _Has) -> tuple[str, str] | None:
+    lists = sorted((x for x in top if fnmatchcase(x, "requirements*.txt")), key=len)
+    says = {x: read(x) or "" for x in (*lists, *(x for x in ("pyproject.toml", "setup.cfg", "tox.ini") if x in top))}
+    files = [*top, *(f"tests/{x}" for x in (names("tests") if "tests/" in top else []))]
+    style = {x: how for x in _test_files(files, names) if (how := _style(x.rpartition("/")[2], read(x) or ""))}
+    where = next((x for x, text in says.items() if re.search(r"^[^#;\n]*\bpytest\b", text, re.M)), None) or next(
+        (x for x in ("pytest.ini", "conftest.py", "tests/conftest.py", *(x for x, how in style.items() if how == "pytest")) if x in files or x in style), None)
+    if where:
+        tests = ["-m pytest"]
+    elif not style:
+        return None
+    else:
+        where, inside = next(iter(style)), [x.startswith("tests/") for x in style]
+        # From the top unittest goes only into folders that are packages.
+        apart = any(inside) and "tests/__init__.py" not in files
+        tests = ["manage.py test"] if "manage.py" in top else [*(["-m unittest"] if not (apart and all(inside)) else []), *(["-m unittest discover -s tests"] if apart else [])]
+    setup = says.get("pyproject.toml", "")
+    needs = ["-r requirements.txt"] if "requirements.txt" in lists else ["."] if "setup.py" in top or re.search(
+        r"^(dependencies\s*=\s*\[\s*[^\s\]]|\[tool\.poetry\.dependencies\])", setup, re.M) or "src/" in top and "[project]" in setup else []
+    if tests == ["-m pytest"] and where != "requirements.txt":
+        needs.append(f"-r {shlex.quote(where)}" if where in lists else "pytest")
+    tool, first = next((x for file, x in _PYTHON_LOCKED.items() if file in top and has(x[0])), ("", ""))
+    python = f"{tool} run python" if tool else ".venv/bin/python" if needs else "python3"
+    first = first if tool else f"python3 -m venv .venv && .venv/bin/pip install -q {' '.join(needs)}" if needs else ""
+    return " && ".join(filter(None, (first, *(f"{python} {x}" for x in tests)))), where
+
+
+def _test_files(files: list[str], names: _Names) -> list[str]:
+    """Those that can hold tests of a Python project, a few of each folder: at its top, in tests/ and one folder deeper, and in the apps of Django."""
+    def inside(at: str) -> list[str]:
+        return [f"{at}{x}" for x in names(at[:-1])]
+    deeper = [inside(x) for x in [x for x in files if x.endswith("/") and x != "tests/" and (x.startswith("tests/") or "manage.py" in files)][:8]]
+    deeper += [inside(x) for some in deeper for x in some if x.endswith("/tests/")]
+    every = [[x for x in files if "/" not in x], [x for x in files if x.startswith("tests/")], *deeper]
+    return [x for some in every for x in [x for x in some if re.search(r"(^|/)(test[^/]*|[^/]*_test)\.py$", x)][:5]]
+
+
+def _style(name: str, text: str) -> str:
+    """What finds and runs the tests in this Python file; "" where neither of the two finds one."""
+    if not re.search(r"^\s*(async )?def test", text, re.M):
+        return ""
+    plain = re.search(r"^(async )?def test|^(import|from) pytest\b", text, re.M) or not re.search(r"\bunittest\b|TestCase", text)
+    return "unittest" if not plain and name.startswith("test") else "pytest" if re.fullmatch(r"test_.*|.*_test\.py", name) else ""

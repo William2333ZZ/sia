@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import launcher, new_folder, runs
+from kernel import launcher, new_folder, runs, sandbox_run
 from kernel.supervisor import Kernel
 from tests import test_start
 from tests.test_onboard import LocalHome
@@ -255,6 +255,13 @@ class TheFirstCommit(Case):
 
 
 class WhatTestsIt(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        self.lacks = {"nosuchprogram"}  # of the programs that the tests could ask for
+        has = mock.patch.object(sandbox_run, "has", side_effect=lambda k, program: program not in self.lacks)
+        has.start()
+        self.addCleanup(has.stop)
+
     def found(self, files: dict[str, str]) -> tuple[str, str] | None:
         """What SIA finds in a folder whose last commit has these files."""
         self.shop = self.home.path / f"shop {len(list(self.home.path.iterdir()))}"
@@ -276,7 +283,10 @@ class WhatTestsIt(Case):
                              ({"yarn.lock": ""}, "yarn install --frozen-lockfile && yarn test"), ({"package.json": package("jest", **needs)}, "npm install && npm test")):
             with self.subTest(files):
                 self.assertEqual(self.found({"package.json": works, "Makefile": "test:\n", **files}), (check, "package.json"))
-        for none in (package("echo \"Error: no test specified\" && exit 1", **needs), json.dumps({"name": "shop"})):
+        self.assertEqual(self.found({"package.json": package("react-scripts test", **needs), "package-lock.json": ""}), ("npm ci && CI=true npm test", "package.json"))
+        self.assertEqual(self.found({"package.json": package("jest --watchAll=false")}), ("npm test", "package.json"))
+        for none in (package("echo \"Error: no test specified\" && exit 1", **needs), package("echo 'no tests yet'; exit 0"), package("true"), package("jest --watch"),
+                     package("tsc && jest --watchAll"), package("vitest watch"), package("ng test"), json.dumps({"name": "shop"})):
             with self.subTest(none):
                 self.assertIsNone(self.found({"package.json": none}))
 
@@ -286,34 +296,58 @@ class WhatTestsIt(Case):
             with self.subTest(text):
                 self.assertEqual(self.found({"Makefile": text, "Cargo.toml": ""}), (check, "Makefile") if check else ("cargo test", "Cargo.toml"))
 
+    ENV = "python3 -m venv .venv && .venv/bin/pip install -q {} && .venv/bin/python "
+
     def test_pytest(self):
-        env = "python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt{} && .venv/bin/python -m pytest"
-        for files, check, where in (
-                ({"pyproject.toml": "[tool.pytest.ini_options]\n"}, "python3 -m pytest", "pyproject.toml"), ({"setup.cfg": "[tool:pytest]\n"}, "python3 -m pytest", "setup.cfg"),
-                ({"tox.ini": "[pytest]\n"}, "python3 -m pytest", "tox.ini"), ({"pytest.ini": ""}, "python3 -m pytest", "pytest.ini"),
-                ({"conftest.py": ""}, "python3 -m pytest", "conftest.py"), ({"tests/conftest.py": ""}, "python3 -m pytest", "tests/conftest.py"),
-                ({"requirements-dev.txt": "pytest\n"}, "python3 -m pytest", "requirements-dev.txt"),
-                ({"requirements.txt": "flask\npytest>=8\n", "pyproject.toml": "pytest"}, env.format(""), "requirements.txt"),
-                ({"requirements.txt": "flask\n", "requirements-dev.txt": "pytest\n"}, env.format(" -r requirements-dev.txt"), "requirements-dev.txt"),
-                ({"requirements.txt": "flask\n", "pytest.ini": ""}, env.format(" pytest"), "pytest.ini")):
+        for files, needs, where in (
+                ({"pyproject.toml": "[tool.pytest.ini_options]\n"}, "pytest", "pyproject.toml"), ({"setup.cfg": "[tool:pytest]\n"}, "pytest", "setup.cfg"),
+                ({"tox.ini": "[pytest]\n"}, "pytest", "tox.ini"), ({"pytest.ini": ""}, "pytest", "pytest.ini"), ({"conftest.py": ""}, "pytest", "conftest.py"),
+                ({"tests/conftest.py": ""}, "pytest", "tests/conftest.py"), ({"requirements-dev.txt": "pytest\n"}, "-r requirements-dev.txt", "requirements-dev.txt"),
+                ({"requirements.txt": "flask\npytest>=8\n", "pyproject.toml": "pytest"}, "-r requirements.txt", "requirements.txt"),
+                ({"requirements.txt": "flask\n", "requirements-dev.txt": "pytest\n"}, "-r requirements.txt -r requirements-dev.txt", "requirements-dev.txt"),
+                ({"requirements.txt": "flask\n", "pytest.ini": ""}, "-r requirements.txt pytest", "pytest.ini"),
+                ({"pyproject.toml": "[project]\ndependencies = [\n  'flask'\n]\n[dependency-groups]\ndev = ['pytest']\n"}, ". pytest", "pyproject.toml"),
+                ({"pyproject.toml": "[project]\ndependencies = [ ]\n", "src/a.py": "", "test_b.py": "def test_b(): pass\n"}, ". pytest", "test_b.py"),
+                ({"pyproject.toml": "[project]\ndependencies = []\n", "test_b.py": "import pytest\nclass TestB:\n    def test_b(self): pass\n"}, "pytest", "test_b.py"),
+                ({"setup.py": "", "tests/unit/b_test.py": "async def test_b(): pass\n"}, ". pytest", "tests/unit/b_test.py")):
             with self.subTest(files):
-                self.assertEqual(self.found({"test_a.py": "", **files}), (check, where))
+                self.assertEqual(self.found({"test_a.py": "", **files}), (self.ENV.format(needs) + "-m pytest", where))
+
+    def test_a_python_project_whose_packages_another_tool_installs(self):
+        for lock, tool, check in (("uv.lock", "uv", "uv run python -m pytest"), ("poetry.lock", "poetry", "poetry install && poetry run python -m pytest"),
+                                  ("Pipfile.lock", "pipenv", "pipenv sync --dev && pipenv run python -m pytest")):
+            with self.subTest(lock):
+                self.lacks = set()
+                self.assertEqual(self.found({lock: "", "pytest.ini": ""}), (check, "pytest.ini"))
+                self.lacks = {tool}
+                self.assertEqual(self.found({lock: "", "pytest.ini": ""}), (self.ENV.format("pytest") + "-m pytest", "pytest.ini"))
+
+    def test_django(self):
+        app = {"manage.py": "", "requirements.txt": "django\n", "shop/__init__.py": ""}
+        test = "from django.test import TestCase\nclass A(TestCase):\n    def test_a(self): pass\n"
+        for file in ("shop/tests.py", "shop/tests/test_cart.py"):
+            self.assertEqual(self.found({**app, file: test}), (self.ENV.format("-r requirements.txt") + "manage.py test", file))
+        self.assertIsNone(self.found({**app, "shop/tests.py": "from django.test import TestCase\n\n# Create your tests here.\n"}))
 
     def test_unittest_in_the_form_that_finds_the_tests(self):
         """Each command runs, as only that says whether unittest goes into the folder."""
         one = "import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n"
-        for files, where, count in (({"test_a.py": one}, "test_a.py", [1]), ({"tests/test_a.py": one, "a.txt": ""}, "tests/", [1]),
-                                    ({"tests/__init__.py": "", "tests/unit/__init__.py": "", "tests/unit/test_a.py": one}, "tests/", [1]),
+        for files, where, count in (({"test_a.py": one}, "test_a.py", [1]), ({"tests/test_a.py": one, "a.txt": ""}, "tests/test_a.py", [1]),
+                                    ({"tests/__init__.py": "", "tests/unit/__init__.py": "", "tests/unit/test_a.py": one}, "tests/unit/test_a.py", [1]),
                                     ({"test_a.py": one, "tests/test_b.py": one, "tests/test_c.py": one}, "test_a.py", [1, 2])):
             with self.subTest(files):
                 check, says = self.found(files)
                 ran = subprocess.run(["sh", "-ec", check], cwd=self.shop, capture_output=True, text=True)
                 self.assertEqual((says, [int(n) for n in re.findall(r"^Ran (\d+) test", ran.stderr, re.M)], ran.returncode), (where, count, 0), check + ran.stderr)
-        self.assertEqual(self.found({"tests/shop.rs": "", "Cargo.toml": ""}), ("cargo test", "Cargo.toml"), "a folder of that name with no Python in it")
+        self.assertEqual(self.found({"test_a.py": one, "requirements.txt": "flask\n"}), (self.ENV.format("-r requirements.txt") + "-m unittest", "test_a.py"))
+        for file, text in (("test.py", "print('sent')\n"), ("a_test.py", "import unittest\n"), ("tests/data.py", one), ("testing.py", "def test_a(): pass\n")):
+            self.assertIsNone(self.found({file: text}), "nothing finds a test there")
 
     def test_other_languages_and_none(self):
         for file, check in (("Cargo.toml", "cargo test"), ("go.mod", "go test ./..."), ("Package.swift", "swift test")):
             self.assertEqual(self.found({file: ""}), (check, file))
+        self.lacks |= {"swift"}
+        self.assertIsNone(self.found({file: ""}), "SIA would not take a command whose program is not there")
         self.assertIsNone(self.found({"README.md": "test it by hand\n"}))
         (self.shop / "go.mod").write_text("in no commit yet\n")
         self.assertIsNone(self.asked()["found"], "SIA works with what git holds")
