@@ -833,3 +833,23 @@ A disk of a Mac finds a file under its name in other capitals too. So where SIA'
 its way: git takes the old name away, and SIA writes the new one as it writes a missing file. Nothing can be taken back by then, so a filter of
 theirs has to make that file once before git begins.
 Enforced by `own_folder._save`, `project_tree.save`, `project_tree.mend` and `tests/test_own_folder.py`.
+
+## ADR-0051. A new try begins with the change that failed
+
+An Order that failed runs again only on a person's yes, and then in a new Run. That one began from nothing, so it made the same change
+a second time, often one of which Review had found a single fault.
+Now it gets what the failed Run left. In its workspace, `last-try/change.patch` is the whole change, and `last-try/review.md` is what
+Review said of it last. A note at the end of the Order's text tells both stations, as it does after a merge conflict (ADR-0016).
+The builder puts the change in, and the Kernel does not. So the builder can see that the whole way was wrong and take another. The files
+have moved on since then, and what no longer fits is settled by hand and not between conflict marks.
+Only what a Run left that Review had judged is handed on, as any other change can be half of one. When that Run worked on after the last
+report, the change is newer than it, and the note says that this can be. A Run that a person gave up is passed over, so a new one begins
+with what the failed Run before that left. Both stations can read the folder and neither can write there, so what Review said is what it
+said.
+The note has a heading of its own, and so has the one after a merge conflict now. An Order that SIA drafted ends with a section for
+programs, which SIA shows to no station. Without a heading the note was a part of that section, and nobody read it.
+An agent wrote the change, so the Kernel reads it as it does for Review (`build_review_copy`), and what stays out of a review copy stays
+out of this.
+It is a help and no condition. When the failed Run's folders are gone, or its change has more than 5 MB, the new Run begins from nothing,
+and the event `last_try_left_out` says why. Review judges the whole change anew, so nothing passes more easily.
+Enforced by `review_copy.last_try`, `tests/test_last_try.py` and `tests/test_orchestration.py` (`ReturnForFixes`).

@@ -100,6 +100,21 @@ class DefaultOff(Case):
                          {"name": "front", "repo": "someone/sia-front", "branch": "main", "check": ["npm", "test"],
                           "check_text": "npm test", "empty": True})
 
+    def test_a_new_try_is_told_what_the_last_one_left(self):
+        """The note stands at the end of the Order's text, as the one of a merge does, and that one goes before it."""
+        a = {"id": "a-0009", "request": "#7 t", "item": {"number": 7, "title": "t", "body": "Newest first."}, "history": [],
+             "last_try": {"run": 3, "why": "Review did not pass the change: the old order."}}
+        given = workflow_host.orchestrator_input(a)
+        first, heading, note = given["item"]["body"].split("\n\n")
+        self.assertEqual((first, heading, given["request"]), ("Newest first.", "## From the Kernel, not a part of the Order", f"#7 t\n\n{heading}\n\n{note}"))
+        for said in ("Run 3 ", "“Review did not pass the change: the old order.”", "`git apply --reject ../last-try/change.patch`", "../last-try/review.md"):
+            self.assertIn(said, note)
+        self.assertEqual(a["item"]["body"], "Newest first.")
+        merge = workflow_host.orchestrator_input({**a, "merge_note": "They do not merge."})
+        self.assertEqual(merge["item"]["body"], f"Newest first.\n\n{heading}\n\nThey do not merge.")
+        check = {"request": "Say hello.", "item": None, "history": []}
+        self.assertEqual(workflow_host.orchestrator_input({**a, "phase": "check", "check": check})["request"], "Say hello.")
+
 
 class Registry(Case):
     def test_add_and_list(self):

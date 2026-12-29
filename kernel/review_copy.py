@@ -2,8 +2,9 @@
 
 `ensure_workspace` commits the workspace's baseline when a Run starts; `build_review_copy` builds the reviewer's
 copy as a commit on that baseline; `tree_digest` and `impl_digest` fingerprint the workspace, and `done_gate` is the
-last check before a Run counts as done. Every git call runs with `_GIT_ENV`: no user or repository config, no
-hooks. The orchestrator ops `review_copy`, `run_checks` and `remote_check` are here too.
+last check before a Run counts as done. `last_try` hands a new Run what a failed one made of the same Order. Every git
+call runs with `_GIT_ENV`: no user or repository config, no hooks. The orchestrator ops `review_copy`, `run_checks` and
+`remote_check` are here too.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from kernel import candidate_checks, filelock, ownership, project_tree, projects, runs, workflow_host, zone_copy
+from kernel import candidate_checks, desks, filelock, ownership, project_tree, projects, runs, workflow_host, zone_copy
+from kernel.records import brief
 
 
 REVIEW_COPY_DIR = "copy"
@@ -92,6 +94,56 @@ def _git(cwd: Path, *args: str, input_: bytes | None = None) -> None:
                     "-c", "init.defaultBranch=main", "-c", "core.fsmonitor=false",
                     "-c", "core.excludesFile=/dev/null", "-c", "core.attributesFile=/dev/null", *args],
                    cwd=cwd, env=_GIT_ENV, check=True, capture_output=True, input=input_)
+
+
+LAST_TRY = "last-try"  # in the workspace, beside impl/ and review/: both stations can read it, and neither can write there
+MAX_LAST_CHANGE = 5_000_000  # bytes
+
+
+def last_try(k, a: dict) -> None:
+    """Before the first call of a Run on an Order that failed before: put what the failed one made, and what Review said of it
+    last, into LAST_TRY. a["last_try"] has the stations told so (workflow_host.orchestrator_input).
+    Only of a Run that Review judged: what any other left can be half a change. A Run that was sent back with its own change
+    (merge_note) is further than that. Without all this a Run starts from nothing, so no fault here ends it."""
+    order, into = _order(a), Path(a["workspace"]) / LAST_TRY
+    if not order or a.get("phase", "work") != "work" or a.get("history") or a.get("merge_note"):
+        return
+    a.pop("last_try", None)
+    shutil.rmtree(into, ignore_errors=True)  # stopped before its first call was over, this Run begins once more
+    try:
+        old = next((x for x in reversed(k.runs.all())
+                    if _order(x) == order and (runs.is_succeeded(x) or runs.is_failed(x) and _verdicts(x))), None)
+        if old is None or runs.is_succeeded(old):  # done since then, and opened once more
+            return
+        into.mkdir()
+        copy = build_review_copy(k, {**old, "phase": "work"}, in_place=False)
+        try:
+            _git(copy, "diff", "--binary", "--no-renames", f"--output={into / 'change.patch'}", "HEAD~1", "HEAD")
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
+        if not 0 < (size := (into / "change.patch").stat().st_size) <= MAX_LAST_CHANGE:
+            raise ValueError(f"the change of {old['id']} has {size} bytes")
+        said = _verdicts(old)[-1]
+        (into / "review.md").write_text(f"Verdict: {said['verdict']}\n\n{said.get('report') or ''}\n", encoding="utf-8")
+        k.record.event("last_try_handed_on", a["id"], last=old["id"], bytes=size)
+        a["last_try"] = {"run": old["number"], "why": brief(old.get("reason") or "", 500)}
+    except Exception as e:  # noqa: BLE001
+        shutil.rmtree(into, ignore_errors=True)
+        k.record.event("last_try_left_out", a["id"], reason=brief(repr(e)))
+
+
+def _order(a: dict) -> tuple | None:
+    """Which Order this Run works on: whose queue it is in, its number and title, and the project that it changes. The number alone can
+    have been another's: a project that is connected anew, with another repository, counts from 1 again, and so does SIA's own queue
+    when it moves to GitHub. One in that queue can also have been for another project before."""
+    order, project = desks.order_of(a), a.get("project") or {}
+    return order and (order.get("repo"), order.get("number"), order.get("title"), project.get("name"), project.get("repo"))
+
+
+def _verdicts(a: dict) -> list[dict]:
+    """What Review said of this Run's change, each time that it gave a verdict."""
+    return [h["result"] for h in a.get("history", [])
+            if h.get("role") == "reviewer" and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
 
 
 def op_review_copy(k, a, op):

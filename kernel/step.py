@@ -41,6 +41,7 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
     review_copy.ensure_workspace(k, a)  # record the work copy's baseline (the review copy and the "done" check start from it)
     k.catch_stop_signals()
     k.runs.enter_running(a)  # from here this process drives it
+    review_copy.last_try(k, a)
     k.record.write_summary(k.runs.all())
     segment_start = time.monotonic()
     base_active = a["active_seconds"]

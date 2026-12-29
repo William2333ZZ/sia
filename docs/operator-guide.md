@@ -453,7 +453,9 @@ More: `sia status <Order or Run>` tells about one, `sia status --all` about ever
 
 - On the left is the command that settles a thing, or the Order it is about. `wait` means that SIA goes on by itself.
 - `(3 of 4)` says that there are more than fit. A part that has nothing is left out, and one that SIA cannot read says so.
-- An Order that failed waits for you until you approve it again, hold it, drop it or close its issue.
+- An Order that failed waits for you until you approve it again, hold it, drop it or close its issue. Approved again, it gets a
+  new Run, and that begins with the change of the one that failed and with what Review said of it last. When Review had not
+  judged the change yet, the new Run begins from nothing.
 - It does not ask GitHub. Of the issues there it knows those that failed. One without a yes for another reason is not in it, while one
   of the local queue is. A failed one that you close on GitHub goes when SIA looks there again.
 
@@ -603,8 +605,8 @@ the disk is too full for new work. For each such Run it deletes:
 - `kernel/state/baselines/<Run>` and `kernel/state/baselines/<Run>-<something>`, what a check compares with.
 
 Everything else stays. That is the record and the logs, so `sia status`, the page and the keeper still know what was done; the
-copies of Runs that failed or were given up; and any folder that has no record, or is a link. What you want to keep from one of
-these folders, copy to another place.
+copies of Runs that failed, as a new try of the same Order begins with them, or were given up; and any folder that has no record,
+or is a link. What you want to keep from one of these folders, copy to another place.
 
 `sia tidy --days N` does it at once and for another number of days, for example when that made too little room. It says how many of
 these Runs still have copies and how much space they take, names the ten largest, and asks once. `--yes` deletes without asking.
@@ -619,7 +621,7 @@ reason. The command exits with 1 then, with 2 when there was no terminal to ask 
 | `kernel/records/events.jsonl` | Every event of every Run, append only; `summary.md` beside it in plain words |
 | `kernel/runs/<Run>/` | The full log of each call of a program |
 | `kernel/state/token-log/<day>.jsonl` | What each answer of the model took: when it began and ended (`from`, `to`), the Run and the role that asked, and its tokens. While a long answer comes, a line every 10 seconds says about how much of it is written (`output` alone). Of the lines with one `from` the last one counts. A program that has its own way to its model, such as Claude Code, gives one line for each call, once it is over. The page draws its meters from this. The eight newest files stay |
-| `work/<Run>/` | The Run's workspace: one folder for the change and one for its review |
+| `work/<Run>/` | The Run's workspace: one folder for the change and one for its review. After a try of the Order that failed also `last-try/`, with that one's change and what Review said of it |
 | `run/<Run>/` | The state folders of its sessions and checks. When a call is over its conversation stays, and the rest (program copies, caches, temp files) is deleted |
 | `kernel/state/projects/<name>/local.git` | A local project's repository, where merged results land |
 
