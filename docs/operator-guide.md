@@ -216,8 +216,8 @@ makes one of what you changed before each piece of work starts, again before tha
 `sia project bring` brings something in. In `git log` they are `Saved before SIA works on my-app#3` and `Saved before SIA's work
 comes in`. When nothing changed, it makes none. In every other folder it makes none, and works from what you commit.
 
-- `sia project saves my-app yes` turns this on and `no` turns it off. `sia project list` shows where it is on. A project
-  that you connected with an older SIA gets it when you connect it again.
+- `sia project saves my-app yes` turns this on and `no` turns it off. `sia project list` shows where it is on. For a
+  folder that you connected with an older SIA it is off, until you say yes or connect the folder again.
 - In go each change to a file that is in a commit already, also that you deleted it, and each new file that [the first
   commit](#a-folder-without-a-commit) would take. A new `.env` stays out and stays where it is, and SIA writes nothing in `.gitignore`.
   A git repository of its own inside your folder stays out too.
