@@ -1671,6 +1671,27 @@ class Saved(Case):
         there = {x: was[0].decode() for x, was in self.on_the_disk(work).items()}
         self.assertEqual(({x: there.get(x) for x in comes}, len(there)), (comes, len(before)))
 
+    def test_a_copy_that_was_cut_off_is_not_taken_for_your_file(self):
+        """Where the disk has no second name for a file it is put back as a copy, and SIA can be ended in the middle of that too."""
+        long, real = "".join(f"line {n}\n" for n in range(2000)), shutil.copy2
+        for since in ({}, {"notes/a.txt": "typed since\n"}):
+            with self.subTest(since):
+                self.setUp()
+                work, before = self.half(self.kill("SIA", "git"), {"notes/a.txt": "SIA\n"}, {"notes/a.txt": long})
+                self.ended()
+
+                def cut_off(file, to, **how):
+                    if Path(os.fsdecode(file)).read_text() == long:
+                        Path(os.fsdecode(to)).write_text(long[:5000])
+                        raise Ended.Now
+                    return real(file, to, **how)
+                with mock.patch.object(os, "link", side_effect=OSError(errno.EXDEV, "Cross-device link")):
+                    with mock.patch.object(shutil, "copy2", cut_off), self.assertRaises(Ended.Now):
+                        project_tree.mend(work)
+                    self.put(work, since)
+                    project_tree.mend(work)
+                self.assertEqual({x: y[0].decode() for x, y in self.on_the_disk(work).items()}, {**{x: y[0].decode() for x, y in before.items()}, **since})
+
     @unittest.skipUnless(hasattr(os, "chflags"), "only a Mac locks a file")
     def test_what_is_locked_in_the_finder_is_named_and_the_work_comes_once_it_is_unlocked(self):
         work = self.connected(files={"brief.txt": "mine\n", "docs/a.txt": "mine\n"})

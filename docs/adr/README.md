@@ -811,7 +811,8 @@ One lock for each project (`folder.lock`) keeps a save apart from another one an
 take the first half for the person's. The lock of a landing does not do: it is held while the tests run.
 A bring that git broke off left such a half too, and the next save took it for the person's, with a file gone that git had only
 taken away to write it anew. So before git begins, the folder's own git gets a folder `sia-coming`: the two commits, what git is to write
-or to clear, and each file that stands there, as a second name of it. When git stops, SIA puts each file back at once. When SIA was
+or to clear, and each file that stands there, as a second name of it. A disk without second names gets a copy, and there a file that goes back
+gets its place only once the copy is whole. When git stops, SIA puts each file back at once. When SIA was
 ended too, the next save, bring or start of a Run does that first. The old files are kept because git cannot always make them
 again: the filter that made it stop may be the one that they need. A file that the person has changed since stays as they have it. What
 git wrote is known by its content, and what it was cut off in ends with a whole page of the disk. git works on an index of its own

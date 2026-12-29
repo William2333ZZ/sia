@@ -856,14 +856,18 @@ def _alone(folder: Path, coming: Path):
         os.close(lock)
 
 
-def _again(file: str | bytes | Path, to: str | bytes | Path) -> None:
+COPYING = ".sia-copying"  # what a file is called there until its copy is whole. One that was cut off would be taken for the person's
+
+
+def _again(file: bytes | Path, to: Path) -> None:
     """This file at a second place too. A link is enough, as git puts a new file in the place of the old one, and never writes into that."""
     try:
         os.link(file, to, follow_symlinks=False)
     except FileExistsError:
         raise
     except OSError:  # that place is on another disk, or on one without such links
-        shutil.copy2(file, to, follow_symlinks=False)
+        shutil.copy2(file, to.parent / COPYING, follow_symlinks=False)
+        os.replace(to.parent / COPYING, to)
 
 
 def mend(folder: Path) -> int:
@@ -982,6 +986,8 @@ def _take_back(folder: Path, coming: Path, what: dict, comes: dict[bytes, bytes]
         return True
 
     def put_back(here: Path) -> bool:
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError):  # of one that was ended here before
+            (here.parent / COPYING).unlink()
         if here in came_in:
             here.unlink()
         if os.path.lexists(here):
