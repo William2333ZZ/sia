@@ -261,7 +261,7 @@ class Starting(Case):
         self.assertEqual(list(launch.argv[6:]), [
             str(self.program), "-p", "--output-format", "stream-json", "-m", "minimax-m4",
             "--max-turns", str(agents.CURSOR_MAX_TURNS), "--permission-mode", "bypassPermissions", "--sandbox", "disabled",
-            "--no-memory", "--no-auto-update", "--disable-web-search"])
+            "--no-memory", "--no-auto-update", "--disable-web-search", "--no-wait-for-background"])
         self.assertNotIn("do it", launch.argv)  # the prompt goes on standard input, which the boot in front keeps
         self.assertEqual(launch.stdin, agents.CURSOR_PREAMBLE + "do it")
         self.assertTrue(launch.stdin.startswith(agents.CURSOR_PREAMBLE))
