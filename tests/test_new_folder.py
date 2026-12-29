@@ -16,8 +16,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import launcher, new_folder
+from kernel import launcher, new_folder, runs
 from kernel.supervisor import Kernel
+from tests import test_start
 from tests.test_onboard import LocalHome
 from tests.test_projects import git
 
@@ -285,6 +286,37 @@ class WhatTestsIt(Case):
                 gh._write({**gh._load(), "fail": {broken: -1}})
                 said = self.asked("someone/sia-front")
                 self.assertEqual((said["needs"], said["found"]), ("check", None))
+
+
+class AtATerminal(test_start.Case):
+    """`sia start`: the two things that a person who does not know git, or has no tests, is asked."""
+    FIRST = "Make this first commit?"
+
+    def shop(self, **files: str) -> Path:
+        folder = self.person / "shop"
+        folder.mkdir()
+        for name, text in {"a.txt": "a\n", ".env": "KEY=1\n"}.items():
+            (folder / name).write_text(text)
+        return folder
+
+    def test_the_first_commit_is_made_on_a_yes_and_enter_means_no_tests(self):
+        folder = self.shop()
+        before = test_start.tree(folder)
+        code, out = self.start("start", str(folder), answers=[(self.FIRST, "n")])
+        self.assertEqual((code, test_start.tree(folder), self.home.exists()), (runs.EXIT_PAUSED, before, False), out)
+        said = " ".join(out.split())
+        self.assertIn("The first commit would have 2 files. SIA leaves out .env, as it can hold a secret.", said)
+        self.assertEqual(self.to_go_on(out), ["start", str(folder)])
+        code, out = self.start(answers=[*self.answered(*test_start.HOME), (test_start.FOLDER, str(folder)), (self.FIRST, "n")])
+        self.assertEqual((code, test_start.tree(folder)), (runs.EXIT_PAUSED, before), out)
+        self.assertEqual((self.to_go_on(out), self.printed(out, "by itself")), (["start", str(folder)], ["project", "first-commit", str(folder)]))
+        code, out = self.start("start", str(folder), answers=[(self.FIRST, "y"), ("Enter if it has no tests yet", ""), (test_start.CONNECT, "y")])
+        self.assertEqual((code, self.raw()["projects"]["shop"]["check"]), (runs.EXIT_OK, ["true"]), out)
+        self.assertEqual(self.git(folder, "ls-files").split(), [".gitignore", "a.txt"])
+
+    def test_enter_takes_the_command_that_sia_found(self):
+        code, out = self.start(answers=[*self.answered(*test_start.HOME, test_start.FOLDER), ("which SIA found in test_app.py", ""), (test_start.CONNECT, "y")])
+        self.assertEqual((code, self.raw()["projects"]["my-app"]["check"]), (runs.EXIT_OK, ["python3", "-m", "unittest"]), out)
 
 
 if __name__ == "__main__":
