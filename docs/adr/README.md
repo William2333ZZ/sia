@@ -822,6 +822,8 @@ until a file is on the disk. So when the computer went off then, a file can be m
 `sia-coming`, it waits until each of these files is on the disk. It asks that for each one: `sync` waits for what every other program writes too.
 Then `sia-coming` gets another name in one step, and is rubbish. What SIA may not delete in it holds up nothing, and goes a later time. A file that
 the person locked in the Finder is named before git begins, as git cannot replace it.
+What the person saves in the very moment in which git brings something in can be lost, as with `git pull`: git looks at a file first and writes it
+later. That is short, but where a filter fetches large files, as that of Git LFS does, it can be minutes. SIA does not notice it.
 A disk of a Mac finds a file under its name in other capitals too. So where SIA's work changes only these, the old file is neither what comes nor in
 its way: git takes the old name away, and SIA writes the new one as it writes a missing file.
 Enforced by `own_folder._save`, `project_tree.save`, `project_tree.mend` and `tests/test_own_folder.py`.
