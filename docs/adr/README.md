@@ -156,6 +156,8 @@ Claude Code and Codex stand in for each other: a seat that names both works with
 used up or its login does not work. A seat with any other pair, such as Cursor and Claude Code, waits until both can work.
 In a home where a seat is given to an Agency, none stands in for another.
 The owner pays for a plan, not by the token, and normal work should never meet a gate.
+With less than 2 GB free on the disk of the home SIA starts nothing new, whatever the program, until there is more. A Run
+would end in errors that do not name the disk, and SIA could not write its own records. What is at work goes on.
 A Run paused because its model service was not there (ADR-0033) counts like a failed one, once however often it tries,
 so an outage does not run through the queue. One paused because its model is gone (ADR-0033) closes the gate alone, for
 the program whose model it is: the next Run would end the same. The gate opens when a Run succeeds, on `sia unpause`, or
@@ -461,7 +463,7 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   with the gateway's address inside the sandbox and a key that is none. OpenCode's settings go in as an environment
   variable instead. After one call `GROK_HOME` holds the program's unpacked `runtime` too, and an
   instance's state 373 MB on macOS (grok 2.0.21) and 409 MB on Linux (2.0.25), measured 2026-12-25. The next call unpacks
-  it again, because the Kernel wipes the home first;
+  it again, because the Kernel clears all but the conversation when a call is over;
 - the Kernel's pstack copy reaches it as a plugin of its own, not as a flag: cursor-agent has no `--plugin-dir`, so before
   each call the Kernel stages that copy under `GROK_HOME/.grok/installed-plugins/<folder>/`, writes the `registry.json`
   that names the folder a local plugin, and enables it in the `config.toml` (`[plugins] enabled = ["pstack"]`). Claude

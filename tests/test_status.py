@@ -13,6 +13,7 @@ import json
 import os
 import pty
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -21,7 +22,7 @@ import time
 import unittest
 from datetime import datetime
 from pathlib import Path
-
+from types import SimpleNamespace
 from unittest import mock
 
 from kernel import desks, doctor, gates, github_channel, keeper, login_check, order_moves, order_ops, order_queue, picking, runs, service, status
@@ -577,6 +578,13 @@ class HeldUp(MadeUp):
         mark.unlink()
         state.unlink()
         self.assertNotIn("It last looked", self.held_up(), "a guard that never looked")
+        self.assertEqual(self.held_up(), "")
+
+    def test_a_disk_that_is_nearly_full(self):
+        self.running()
+        with mock.patch.object(shutil, "disk_usage", return_value=SimpleNamespace(free=3 * 2 ** 29)):
+            self.assertEqual(re.sub(r"\s+", " ", self.held_up()), "sia tidy New work waits: only 1.5 GB are free on the disk, and SIA starts "
+                                                                  "nothing new under 2 GB. This deletes what old Runs left")
         self.assertEqual(self.held_up(), "")
 
     def test_an_order_that_the_person_holds(self):
