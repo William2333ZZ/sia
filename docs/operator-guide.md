@@ -192,7 +192,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - macOS asks once before a program reads a folder in Documents, Desktop or Downloads. It may call SIA "Python"
   there. When you said no, SIA says so, and you can still allow it in System Settings, under Privacy & Security, Files & Folders.
 - While the project has no tests, give `--check true`. Then only Review looks at each change, and SIA says that the project
-  has no tests yet. Once it has some, connect it again with the command that runs them.
+  has no tests yet. "Ask SIA for Tests…" on the project's page asks for the first ones. Once it has some, connect it again
+  with the command that runs them.
 
 ### A folder without a commit
 
