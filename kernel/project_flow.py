@@ -226,10 +226,14 @@ def _checkout(k, a: dict) -> landing.Parked | landing.Done | None:
 
 
 def _take_newer(k, a: dict, p: project_tree.Project) -> None:
-    """What the person committed since comes into SIA's copy. Where it cannot, the Run goes on without it, and says so when it is done."""
-    a["project"].pop("without_newer", None)
-    if without := own_folder.take_newer(k, p, a["id"]):
-        a["project"]["without_newer"] = without
+    """What the person has newer comes into SIA's copy. What the Run has to go on without, it says when it is done."""
+    without = own_folder.take_newer(k, p, a["id"])
+    for key, why in {"without_newer": without.newer, "left_out": without.out}.items():
+        a["project"].pop(key, None)
+        if why:
+            a["project"][key] = why
+    if without.mended:  # it stays: a Run looks twice, and the second time all is right
+        a["project"]["mended"] = without.mended
 
 
 def _after_review(k, a: dict) -> landing.Outcome | None:
@@ -405,9 +409,10 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
             return _done(a, f"Opened PR #{number} into branch {p.branch} of the project repo {p.repo}, for you to "
                             "review and merge (merge_projects is false in the Kernel config).")
         if p.here:
-            without = f" It was made without your newest commits: {pr['without_newer']}." if pr.get("without_newer") else ""
+            without = f" It was made without your latest changes: {pr['without_newer']}." if pr.get("without_newer") else ""
+            out = f" {pr['left_out']}." if pr.get("left_out") else ""
             return _done(a, f"Merged into branch {p.branch} of SIA's copy of the project.{without} `sia project bring {p.name}` brings it "
-                            "into your own folder.")
+                            f"into your own folder.{out}")
         return _done(a, f"Merged into branch {p.branch} of the project repo {p.repo} (PR #{number}).")
     return landing.Parked(runs.Paused.stopped(f"{p.branch} moved {MAX_MOVES} times in a row during the checks, so this was not "
                                               "merged. Run `sia resume` to try again"))
@@ -561,7 +566,8 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
 
 
 def _done(a: dict, text: str) -> landing.Done:
-    return landing.Done(runs.Finished.succeeded((a.get("reason") or "Done").rstrip("。.") + ". " + text))
+    mended = f" {a['project']['mended']}." if a["project"].get("mended") else ""
+    return landing.Done(runs.Finished.succeeded((a.get("reason") or "Done").rstrip("。.") + ". " + text + mended))
 
 
 def close_pr(k, a: dict, why: str) -> None:

@@ -3,6 +3,7 @@
 - Failing in a row: a program's last N Runs all failed -> pause new work for it until the decision maker runs `sia unpause`;
 - Plan limit hit: the Run counts as stopped (not failed, approval not withdrawn), dispatch to that program pauses, and at
   the reset time dispatch and resume go on by themselves;
+- Little room on the disk: nothing new starts, for any program, until there is more;
 - Each Run's limits, stop and rollback as before (see test_plan_usage, test_kernel_skeleton).
 
 Fake agents only. Rerun with one command: python3 -m unittest tests.test_gates -v
@@ -11,6 +12,7 @@ Fake agents only. Rerun with one command: python3 -m unittest tests.test_gates -
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import time
 import types
@@ -296,6 +298,21 @@ class OnePlace(Case):
             code, text = parallel.serve(k, until_idle=True)
         self.assertEqual((code, text), (2, why))
         self.assertEqual(self.home.attempts(), [])
+
+    def test_so_does_a_disk_that_is_nearly_full_and_with_more_room_the_same_order_is_done(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=None)
+        self.approve(1)
+        k = self.kernel()
+        with mock.patch.object(shutil, "disk_usage", return_value=types.SimpleNamespace(free=2 ** 31 - 1)):
+            said = parallel.serve(k, until_idle=True)
+        self.assertEqual(said, (2, "New work waits: only 1.9 GB are free on the disk, and SIA starts nothing new under 2 GB. "
+                                   "`sia tidy` deletes what old Runs left."))
+        self.assertEqual(self.home.attempts(), [])
+        with mock.patch.object(shutil, "disk_usage", side_effect=OSError):
+            self.assertEqual(gates.little_room(k), "", "nobody can say how much is free")
+        with mock.patch.object(shutil, "disk_usage", return_value=types.SimpleNamespace(free=2 ** 31)):
+            self.assertEqual(parallel.serve(k, until_idle=True)[0], 0)
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
 
 
 class QuotaHit(Case):

@@ -29,11 +29,14 @@ same as for the gates above. It holds back no slot.
 
 `sia pause` is the person's own pause of new work, for every program (`person_pause`). It is no Gate: a Gate also holds
 back Runs that would carry on by themselves, and this one leaves everything in work alone.
+
+Little room on the disk of the home (`little_room`) holds back new work of every program too, until there is more.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from dataclasses import dataclass
 
@@ -294,6 +297,23 @@ def pause_text(k) -> str:
     since, why = was["since"][:16].replace("T", " "), was["why"].rstrip(".")
     return (f"You paused new work{f' at {since}' if since else ''}{f' ({why})' if why else ''}: SIA starts nothing new. "
             "`sia unpause` ends it.")
+
+
+# ---------------------------------------------------------------- room on the disk
+
+LEAST_FREE_BYTES = 2 * 1024 ** 3  # a few workspaces, each a copy of a repository, and what a program unpacks for its call
+
+
+def little_room(k) -> str:
+    """Why nothing new starts for want of room on the disk of the home; "" when there is enough, or nobody can say. Without it a Run
+    ends in errors that do not name the disk, and SIA cannot write its own records."""
+    try:
+        free = shutil.disk_usage(k.home).free
+    except OSError:
+        return ""
+    return "" if free >= LEAST_FREE_BYTES else (
+        f"New work waits: only {free * 10 // 1024 ** 3 / 10} GB are free on the disk, and SIA starts nothing new under "
+        f"{LEAST_FREE_BYTES // 1024 ** 3} GB.")
 
 
 # ---------------------------------------------------------------- the dispatch gates

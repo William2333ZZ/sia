@@ -253,15 +253,13 @@ class Doctor(Case):
                      "is complete", "GB free", "Nothing required is missing."):
             self.assertIn(line, out)
 
-    def test_the_room_it_asks_for_is_what_a_run_of_the_homes_programs_takes(self):
+    def test_the_room_that_it_asks_for(self):
         self.make()
-        for program, free, says in (("fake", 3, "ok  "), ("fake", 1, "FAIL"), ("cursor", 1, "FAIL"), ("cursor", 5, "note"), ("cursor", 7, "ok  ")):
-            self.rewrite(agent={"slots": [{"implementer": program, "reviewer": program}]})
-            with self.subTest(program=program, free=free), \
-                    mock.patch.object(shutil, "disk_usage", lambda path, gb=free: SimpleNamespace(free=gb << 30)):
+        for free, says in ((3, "ok  "), (1, "FAIL")):
+            with self.subTest(free=free), mock.patch.object(shutil, "disk_usage", lambda path, gb=free: SimpleNamespace(free=gb << 30)):
                 _, out = self.doctor()
                 self.assertIn(f"  {says}  {free}.0 GB free where the home is", out)
-                self.assertEqual("Free at least 6 GB" in out, program == "cursor" and free < 6, out)
+                self.assertEqual("Free at least 2 GB" in out, free < 2, out)
 
     def test_a_right_config_with_which_no_run_may_start_is_no_fault_of_the_file(self):
         self.make(agent={"slots": [{"implementer": "fake", "reviewer": "fake"}]})

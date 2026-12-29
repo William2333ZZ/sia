@@ -13,6 +13,7 @@ import json
 import os
 import pty
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -21,7 +22,7 @@ import time
 import unittest
 from datetime import datetime
 from pathlib import Path
-
+from types import SimpleNamespace
 from unittest import mock
 
 from kernel import desks, doctor, gates, github_channel, keeper, login_check, order_moves, order_ops, order_queue, picking, runs, service, status
@@ -560,8 +561,8 @@ class HeldUp(MadeUp):
         for columns in (40, 72, 100):
             rendered = self.shown(columns)
             self.assertIn("It last looked", rendered, f"a narrow screen keeps the row ({columns} columns)")
-            self.assertIn(f"`python3 {self.k.kernel_dir / 'guard'} {job} --home {self.k.home}`",
-                          re.sub(r"\s+", " ", rendered), f"and the whole command ({columns} columns)")
+            self.assertIn(f"`python3 {self.k.kernel_dir / 'guard'} {job} --home {self.k.home}`", rendered,
+                          f"and the command in one line, to be copied ({columns} columns)")
         ten_minutes_ago = time.time() - 600
         os.utime(state, (ten_minutes_ago, ten_minutes_ago))
         self.assertIn("It last looked 10 min ago.", self.held_up())
@@ -577,6 +578,13 @@ class HeldUp(MadeUp):
         mark.unlink()
         state.unlink()
         self.assertNotIn("It last looked", self.held_up(), "a guard that never looked")
+        self.assertEqual(self.held_up(), "")
+
+    def test_a_disk_that_is_nearly_full(self):
+        self.running()
+        with mock.patch.object(shutil, "disk_usage", return_value=SimpleNamespace(free=3 * 2 ** 29)):
+            self.assertEqual(re.sub(r"\s+", " ", self.held_up()), "sia tidy New work waits: only 1.5 GB are free on the disk, and SIA starts "
+                                                                  "nothing new under 2 GB. This deletes what old Runs left")
         self.assertEqual(self.held_up(), "")
 
     def test_an_order_that_the_person_holds(self):
@@ -679,6 +687,20 @@ class OneScreen(MadeUp):
                 lines = self.shown(columns).split("\n")
                 self.assertLessEqual(len(lines), 30)
                 self.assertLessEqual(max(map(status._takes, lines)), min(columns, 100))
+
+    def test_finished_work_stands_there_with_its_way_out_or_not_at_all(self):
+        none, way_out = status.Part(), "`sia project leave-out front 1`"
+        many = status.Part(tuple(status.Row(f"#{n}", f"{LONG}. It does not fit. Leave it out with {way_out}") for n in range(20)))
+        for columns in (60, 80, 100):
+            with self.subTest(columns=columns):
+                shown = status.text(status.Facts(none, none, none, none, none, many, ""), columns)
+                some = int(re.search(r"\((\d+) of 20\)", shown)[1])
+                self.assertGreater(some, 0)
+                self.assertEqual((shown.count("\n  #"), shown.count(way_out)), (some, some))
+
+    def test_a_command_stands_in_one_line_also_when_it_is_wider_than_the_screen(self):
+        self.assertEqual(status._wrapped("To do so: `sia do it`. Or `sia do nothing at all`", 12, whole=True),
+                         ["To do so:", "`sia do it`.", "Or", "`sia do nothing at all`"])
 
     def test_in_a_terminal_a_title_is_cut_where_the_terminal_ends(self):
         self.running()

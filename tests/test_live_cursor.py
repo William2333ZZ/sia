@@ -1,5 +1,6 @@
 """The installed cursor-agent in the real sandbox: it reads the pstack guide its kickoff names with its own file reader,
-edits a file, leaves no process, and goes on with its session. kernel/supply.py says it runs on Linux because of this.
+edits a file, leaves no process, does not wait for one, and goes on with its session. kernel/supply.py says it runs on Linux
+because of this.
 
 Runs only with SIA_LIVE_CURSOR=1, on macOS or Linux with cursor-agent installed. It costs nothing: the Kernel's gateway
 answers with a script instead of asking a model, there is no login, and the sandbox reaches no address but the gateway.
@@ -14,6 +15,7 @@ import os
 import re
 import socket
 import subprocess
+import time
 import types
 import unittest
 from decimal import Decimal
@@ -38,6 +40,17 @@ def streamed(delta: dict, why: str):
 def asks_for(*tools: tuple[str, dict]):
     return streamed({"tool_calls": [{"index": i, "id": f"{name}-{i}", "type": "function", "function": {
         "name": name, "arguments": json.dumps(args)}} for i, (name, args) in enumerate(tools)]}, "tool_calls")
+
+
+def plays(steps: list, heard: list):
+    """In place of the model endpoint: these replies, one after another. What it was asked goes to `heard`."""
+    def upstream(gateway, path: str, headers: dict, body: bytes):
+        asked = json.loads(body)
+        if [x["function"]["name"] for x in asked.get("tools", [])] == ["session_title"]:  # a request beside the work
+            return asks_for(("session_title", {"session_title": "an edit"}))
+        heard.append(json.dumps(asked["messages"]))
+        return steps.pop(0)
+    return upstream
 
 
 def scripted(gateway, path: str, headers: dict, body: bytes):
@@ -86,14 +99,7 @@ class TheRealProgram(Case):
                      asks_for(("Shell", {"command": tries})),
                      streamed({"content": "the edit is done"}, "stop")]
             heard = []
-
-            def model(gateway, path, headers, body):
-                asked = json.loads(body)
-                if [x["function"]["name"] for x in asked.get("tools", [])] == ["session_title"]:  # a request beside the work
-                    return asks_for(("session_title", {"session_title": "an edit"}))
-                heard.append(json.dumps(asked["messages"]))
-                return steps.pop(0)
-
+            model = plays(steps, heard)
             first = self.ask(inst, "Change code.txt.", model)
             self.assertTrue(first.ok, first)
             self.assertEqual((first.output, file.read_text(), first.writes), ("the edit is done", "new line\n", agents.Writes(made=1)))
@@ -107,6 +113,18 @@ class TheRealProgram(Case):
             second = self.ask(inst, "What did you change?", model, first.session_id)
         self.assertEqual((second.ok, second.output, second.session_id), (True, "going on", first.session_id))
         self.assertIn("the edit is done", heard[-1])  # the model is told what the first call said
+
+    def test_a_command_left_running_neither_holds_the_call_nor_takes_its_result(self):
+        """Cursor puts a command that goes on past its time into the background, and would wait ten minutes for it."""
+        inst, mark, heard = calls.new_instance(self.k, self.a, "implementer", "cursor"), f"sleep 8{os.getpid()}", []
+        steps = [asks_for(("Shell", {"command": mark, "block_until_ms": 1000})), streamed({"content": "it is ready"}, "stop")]
+        began = time.monotonic()
+        done = self.ask(inst, "Try it.", plays(steps, heard))
+        self.assertEqual((done.ok, done.output), (True, "it is ready"), done)
+        self.assertLess(time.monotonic() - began, 45)
+        out = next((self.k.runs_dir / self.a["id"]).glob("001-*.out")).read_text()
+        self.assertIn('"isBackground":true', out, "the command was over before the turn was")
+        self.assertNotIn(mark, subprocess.run(["ps", "-axo", "args"], capture_output=True, text=True, errors="replace").stdout)
 
     def test_it_reads_the_guides_its_prompt_names_in_every_role(self):
         for n, role in enumerate(("implementer", "reviewer", launcher.TRIAGE), 1):

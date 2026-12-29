@@ -110,15 +110,14 @@ You can check each of these in the code.
 | To | You need |
 |---|---|
 | Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
-| Work on your project | Also Cursor and a model service. Both are explained below. The project is a folder on this computer. If it is no git repository yet, SIA offers to make it one. A command that tests it is best: without tests, only Review looks at a change. Have 6 GB of disk space free. |
+| Work on your project | Also Cursor and a model service. Both are explained below. The project is a folder on this computer. If it is no git repository yet, SIA offers to make it one. A command that tests it is best: without tests, only Review looks at a change. Have 2 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
 | Get pull requests on GitHub | Also `gh`, logged in. For a public repository, SIA first asks whether everyone may read what it writes there. |
 | Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. On a server, `sia open` says how to see the page in the browser on your own computer. Claude Code on Linux is an experiment that you turn on yourself. |
 
 **Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
 grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it. If you do not have the right one,
-`sia start` shows the line that installs it. You need no Cursor account. The program unpacks itself each time it starts,
-which is what the disk space is for.
+`sia start` shows the line that installs it. You need no Cursor account.
 
 **A model service** runs AI models and lets your programs use them over the internet. Cursor thinks with one of its
 models. Pick any service that takes requests in OpenAI's "chat completions" format; many call that "OpenAI-compatible".
@@ -144,7 +143,7 @@ it asks:
    your bill. SIA then asks the model for one word, and stores nothing until it answers.
 4. Which command tests your project. SIA offers the one that it finds, and tries it once. While there are no tests yet, press Enter.
 
-SIA works on its own copy and writes in your folder only when you say so. Answer `n` to stop, and it prints the command that goes on from
+SIA works on its own copy, and your files change only when you say so. Answer `n` to stop, and it prints the command that goes on from
 there. The [operator guide](docs/operator-guide.md#what-sia-start-does) lists each step.
 
 At its end, `sia start` prints the commands for your first Order, with your own folder and numbers in them. Copy them

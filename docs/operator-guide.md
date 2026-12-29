@@ -39,7 +39,7 @@ anything. A folder without a git commit gets its [first commit](#a-folder-withou
    word, which uses a little of your plan.
 5. It asks for the command that tests your project. Enter takes the one that SIA found there, or says that there are no
    tests yet. Then it shows what it will do, connects the project, and tries the command once in the sandbox. SIA works
-   on its own copy and writes in your folder only when you say so.
+   on its own copy. Your files change only when you say so.
 6. It asks whether SIA shall keep running in the background, and does what `sia service start` does on a yes. Then it prints
    the commands for your first Order. It runs none of them.
 
@@ -117,7 +117,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   is why not, and `needs` is what a person can give to go on: `check`, `name`, `same` for `--same`, `public` for `--public`,
   or `commit`, a first commit in the folder, which the line in `command` makes. With `commit` there is also `"holds":
   {"files": 34, "bytes": 123456, "out": [{"path": ".env", "why": "secret"}], "more": 0}`, what that commit would have. `out` names at
-  most 20 of those that stay out, each as `secret`, `large` or `made` by a tool, and `more` counts the rest. With `check`
+  most 20 of those that stay out, each as `secret`, `large`, `link` or `made` by a tool, and `more` counts the rest. With `check`
   there is `"found": {"check": "npm ci && npm test", "where": "package.json"}`, the command that seems to test the project
   and the file that says so, or `null`. It asks nothing at a terminal. It exits with 0 when there is a plan or the project
   is connected, with 2 when something is missing or it cannot be done, and with 1 when connecting failed part-way.
@@ -138,14 +138,21 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   back. The branch goes forward wherever you have it open, also in a git worktree. When that worktree is not at its
   place, because its disk is away for example, nothing comes until it is back. What you did not commit stays as it is,
   also what git ignores.
+- Where nobody but SIA ever made a commit in your folder, SIA goes on making them, so that you need no git. See [When SIA
+  makes the commits](#when-sia-makes-the-commits).
 - When you changed or removed lines that a finished Order changed too, its work does not fit your folder any more. SIA
   sets it aside, goes on from your commits, and brings in the rest. `sia status` and `sia project bring` name it and
   say in which files. Take over by hand what you want of it, which `sia changes 12` shows, or file the Order anew, so
   that SIA works from your files as they are now. After that, leave the old one out.
 - An Order that SIA built on one that you left out does not fit without that one either. Then SIA names the one that is
   missing, and `sia project offer` for that one brings both back.
+- When git has to stop in the middle, because the disk is full or you press Ctrl-C, SIA takes back what had come by then and says
+  why. When the computer went off meanwhile, SIA does so before it next starts work on the project or brings something in, or
+  finishes it when all of it had come. What you changed since then stays as you have it. SIA then says how many files it put
+  right: in the answer to that command, or at the end of that piece of work.
 - When a file of yours that is in no commit is where finished work has one too, nothing comes, and SIA says what to
-  commit or move. It also names the Orders that put something there: without them the others can come in.
+  commit or move. Nor does it when finished work changes what you locked in the Finder, and SIA says what to unlock. It also
+  names the Orders that put something there: without them the others can come in.
 - After `sia project leave-out my-app 12` SIA offers this Order no more. Nothing changes in your folder, and what else
   is finished still waits. Nor does SIA offer what you changed or took out of your folder after it was there. `sia
   project offer my-app 12` has it offer that one again, also when a commit of yours took it out.
@@ -195,6 +202,7 @@ with SIA as its author, and `git init` before it where the folder is no git repo
 - what can hold a secret, such as `.env`, `*.pem`, `id_rsa` or `credentials.json`;
 - what a tool makes anew, such as `node_modules/` or a virtual environment, but not `dist/` and `build/`;
 - each file over 50 MB;
+- a link that leads out of the folder it is in, as SIA has only the project;
 - what your git leaves out already, by a `.gitignore` or by its own list for all your projects. Your `.gitignore` counts more
   than SIA's list: with `!keep.pem` in it that file goes in.
 
@@ -206,6 +214,30 @@ first. The command writes at the top of `.gitignore` what SIA itself left out, s
 takes the files as they are, and starts no hook and no filter that the folder names. In a folder that has a commit it
 changes nothing. With `--json` it prints `{"made": true, "says": "The first commit of … has 34 files. …"}`. It exits with 0
 when the folder has a commit now, and with 2 when it cannot be made.
+
+### When SIA makes the commits
+
+SIA works from your last commit. When you connect a folder in which nobody but SIA ever made a commit, SIA goes on making them. It
+makes one of what you changed each time before it uses what is in your folder: before a piece of work starts, again before that
+work is merged into its copy, before `sia project bring` brings something in, and before `sia project try` tries the tests. In
+`git log` they are `Saved before SIA works on my-app#3`, `Saved before SIA's work comes in` and `Saved before SIA tries your
+tests`. When nothing changed, it makes none. In every other folder it makes none, and works from what you commit.
+
+- `sia project saves my-app yes` turns this on and `no` turns it off, and so does a button on the project's page. `sia
+  project list` shows where it is on. For a folder that you connected with an older SIA it is off, until you say yes or
+  connect the folder again.
+- When you name another folder for the project, with `sia project folder` or by connecting it, and somebody else made commits
+  there, it goes off, and SIA says so.
+- In go each change to a file that is in a commit already, also that you deleted it, and each new file that [the first
+  commit](#a-folder-without-a-commit) would take. A new `.env` stays out and stays where it is, and SIA writes nothing in `.gitignore`.
+  New files in a git repository of its own inside your folder stay out too. Each piece of work names at its end what stayed out, and
+  what to do when it is to go in. It does not name what your `.gitignore` leaves out, or what a tool makes anew, such as `node_modules`.
+- What is half done in your editor goes in as it is on your disk, and the tests of a piece of work can fail on it.
+- SIA is the committer. You are the author when your git has your `user.name` and `user.email`. Your filters run, as Git LFS needs
+  it, but no hook does, and nothing is signed.
+- When SIA cannot save, because a merge is not over or there are more than 500 MB of new files for example, a Run goes on
+  from your last commit and says why at its end. `sia project bring` then brings nothing in and says why.
+- When the branch that SIA goes by is open nowhere, there is nothing to save.
 
 ## Commands
 
@@ -232,6 +264,7 @@ when the folder has a commit now, and with 2 when it cannot be made.
 | `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
 | `project bring <name> [--json]` | Bring what SIA finished into your own folder, when that is what you connected |
 | `project leave-out <name> <Order> … [--json]`, `project offer …` | Have SIA offer finished Orders no more that you do not want in your folder, or offer them again |
+| `project saves <name> yes`, `… no` | Have SIA [make the commits in your folder](#when-sia-makes-the-commits), or end that |
 | `project packages <name> yes [<host> …]`, `… no` | On Linux, let a project's tests and agents install packages, or end that |
 | `line install <dir>`, `line list`, `line back <name>` | Line packages |
 | `rollback <version>`, `switch-sia`, `switch-kernel` | Move SIA's own part or the Kernel to another version; the switches take `--back`. `switch-kernel` with no version moves the home to the SIA that is installed |
@@ -584,7 +617,7 @@ you stopped it.
 | `kernel/runs/<Run>/` | The full log of each call of a program |
 | `kernel/state/token-log/<day>.jsonl` | What each answer of the model took: when it began and ended (`from`, `to`), the Run and the role that asked, and its tokens. While a long answer comes, a line every 10 seconds says about how much of it is written (`output` alone). Of the lines with one `from` the last one counts. A program that has its own way to its model, such as Claude Code, gives one line for each call, once it is over. The page draws its meters from this. The eight newest files stay |
 | `work/<Run>/` | The Run's workspace: one folder for the change and one for its review |
-| `run/<Run>/` | The state folders of its sessions and checks. A paused Run keeps all of it; when the Run ends, the conversations stay and the rest (program copies, caches, temp files) is deleted |
+| `run/<Run>/` | The state folders of its sessions and checks. When a call is over its conversation stays, and the rest (program copies, caches, temp files) is deleted |
 | `kernel/state/projects/<name>/local.git` | A local project's repository, where merged results land |
 
 ## Config
@@ -612,7 +645,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
-| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux) |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux). `"saves": true` at a folder: [SIA makes the commits there](#when-sia-makes-the-commits) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it. `{"labels": "on", "questions": "on", "projects": "off"}` sets each alone; `projects` is for the follow-up Orders of a project with a queue of its own |
@@ -672,8 +705,9 @@ as a plugin it finds by itself).
 - **Where `x.ai` cannot be reached**, take the same script from its mirror:
   `curl -fsSL https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/install.sh | bash`. It tries `x.ai`
   first and goes to the mirror by itself. On a network that drops `x.ai` without an answer, that takes some minutes.
-- **Disk**: the program unpacks itself for each call, about 400 MB in the instance's home. SIA deletes that when the Run
-  ends, so a Run of ten calls holds about 4 GB until then. `sia doctor` notes less than 6 GB free where Cursor works, and fails under 2 GB.
+- **Disk**: the program unpacks itself for each call, about 400 MB in the instance's home. SIA deletes that when the call is
+  over. `sia doctor` fails under 2 GB free. While SIA runs, it starts nothing new under 2 GB and says so in `sia status`. What is
+  at work goes on, and new work starts by itself once there is more.
 - **`cursor` in the Kernel config** names the model endpoint, the key file, the model and three token limits, and may name
   a model per role: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key",
   "model": "model-a", "models": {"reviewer": "model-b"},

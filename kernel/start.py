@@ -237,7 +237,7 @@ class Guide:
             if changes and asks and not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
                 changes = []
         else:
-            say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:", *changes, *notes)
+            say("", f"  To connect it as {plan.p.name}, SIA makes these changes{'' if plan.p.saves else ', all inside the home'}:", *changes, *notes)
             agree("  Connect it? [y/n] ", "Not connected.")
         if changes:
             code, text = onboard.connect(k, plan)
@@ -256,8 +256,10 @@ class Guide:
         says = ("It passed. " if passed else "") + says
         say(*doctor.shown([doctor.Check(passed or None, says.replace("\n", "\n    "))]))
         if not passed:
-            say("  SIA merges nothing into its copy until this passes there. Once you have committed a repair in your folder, this",
-                "  takes it and tries again:", f"  {doctor.sia(self.home, 'start', str(self.folder))}",
+            repaired, again = (("repaired it", ("project", "try", plan.p.name)) if plan.p.saves else
+                               ("committed a repair", ("start", str(self.folder))))
+            say(f"  SIA merges nothing into its copy until this passes there. Once you have {repaired} in your folder, this",
+                "  takes it and tries again:", f"  {doctor.sia(self.home, *again)}",
                 "  To register another command:", f"  {self.alone}",
                 *(f"  {line}" for says, command in projects.about_packages(k, plan.p.name, missed)
                   for line in (says, *([doctor.sia(self.home, *command)] if command else []))))
@@ -293,7 +295,7 @@ class Guide:
                 name = ask("  A short name for this project: ", _name)
             except onboard.NeedsCheck as e:
                 if not self.told:  # it says what to commit first
-                    self.told = onboard.what_sia_does("")
+                    self.told = onboard.what_sia_does("", project_tree.only_sia(project_tree.folder_at(self.folder)))
                     say("", *(textwrap.fill(f"{x}.", 108, initial_indent="  ", subsequent_indent="  ") for x in [self.told]))
                 say("", textwrap.fill(f"{e.says}.", 108, initial_indent="  ", subsequent_indent="  "))
                 command, where = e.found or ("true", "")  # true: there are no tests yet

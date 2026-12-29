@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import launcher, new_folder, runs, sandbox_run
+from kernel import launcher, new_folder, projects, runs, sandbox_run
 from kernel.supervisor import Kernel
 from tests import test_start
 from tests.test_onboard import LocalHome
@@ -183,6 +183,19 @@ class TheFirstCommit(Case):
         git(self.shop, "add", "-A")
         self.assertEqual(git(self.shop, "diff", "--cached", "--name-only"), ".env.example\n", "later the person's git keeps the same files out")
         self.assertEqual(self.asked()["needs"], "check")
+
+    def test_a_link_that_leads_out_of_its_folder_stays_out(self):
+        """SIA works on no project with one, and connecting would end there."""
+        self.write("a.txt", "docs/b.txt")
+        links = {"disk": str(self.home.path), "docs/beside": "../a.txt", "docs/up": "../../elsewhere", "in": "docs/b.txt", "docs/dots": "..b.txt"}
+        for name, to in links.items():
+            (self.shop / name).symlink_to(to)
+        self.assertEqual(self.out(), {x: "link" for x in ("disk", "docs/beside", "docs/up")})
+        self.assertIn("SIA leaves out disk, docs/beside and docs/up, as they are links that lead out of their folders.", new_folder.look(self.shop).told())
+        self.first_commit()
+        self.assertEqual(self.committed(), [".gitignore", "a.txt", "docs/b.txt", "docs/dots", "in"])
+        self.assert_clean()
+        self.onboard(str(self.shop), "--check", "true")
 
     def test_a_link_goes_in_as_a_link_also_when_what_it_names_is_not_there(self):
         self.write("src/a.txt")
@@ -480,7 +493,12 @@ class AtATerminal(test_start.Case):
         self.assertEqual((code, test_start.tree(folder)), (runs.EXIT_PAUSED, before), out)
         self.assertEqual((self.to_go_on(out), self.printed(out, "by itself")), (["start", str(folder)], ["project", "first-commit", str(folder)]))
         code, out = self.start("start", str(folder), answers=[(self.FIRST, "y"), ("Enter if it has no tests yet", ""), (test_start.CONNECT, "y")])
-        self.assertEqual((code, self.raw()["projects"]["shop"]["check"]), (runs.EXIT_OK, ["true"]), out)
+        self.assertEqual((code, self.raw()["projects"]["shop"]["check"], self.raw()["projects"]["shop"]["saves"]), (runs.EXIT_OK, ["true"], True), out)
+        said = " ".join(out.split())
+        told = "starts from the newest version of your folder. Your files change only when you say so"
+        self.assertEqual((said.count(told), said.index(told) < said.index("SIA tests each change with one command")), (1, True), "before the first question, and only there")
+        self.assertIn("SIA makes these changes: - Will do: ", said)
+        self.assertIn(f"- Will do: {projects.SAVES}. Undo: `sia project saves shop no`", said)
         self.assertEqual(self.git(folder, "ls-files").split(), [".gitignore", "a.txt"])
 
     def test_enter_takes_the_command_that_sia_found(self):

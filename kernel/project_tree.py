@@ -1,6 +1,6 @@
 """The Kernel's own git for external projects (protected Kernel, ADR-0025).
 
-Every git call here but one (`forward`) runs isolated (`_ISOLATE`: no global or system config, no hooks, no filters). The Kernel keeps
+Every git call here but those of `forward`, `mend` and `save` runs isolated (`_ISOLATE`: no global or system config, no hooks, no filters). The Kernel keeps
 a bare mirror of each registered project and fetches its target branch into it (`fetch`); it writes a directory into
 a tree (`stage`) and a tree back into a directory (`export`) itself, refusing paths that would leave the directory or
 collide; `merge_trees` merges in the mirror; `shape_problems` says what a candidate may not contain. `Project` is a
@@ -12,13 +12,18 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
+import fcntl
+import functools
 import hashlib
+import json
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
+import time
 import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -62,6 +67,9 @@ class Project:
     # (`sia project onboard`, `sia project public`). A Run's record leaves it out: each write reads it in the Kernel config
     # (projects.word). None: nobody can tell now.
     public: bool | None = False
+    # Only of a folder: what the person changed there becomes a commit by itself before SIA goes on from it (own_folder._save). A Run's record
+    # leaves this out too, so that a no counts at once.
+    saves: bool = False
 
     @property
     def here(self) -> bool:
@@ -410,7 +418,8 @@ def ignores(folder: Path) -> tuple[str, bytes]:
     env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
     said = subprocess.run(["git", "config", "--type=path", "--get", "core.excludesFile"], cwd=folder, env=env, capture_output=True,
                           timeout=publish.GIT_TIMEOUT_SECONDS).stdout
-    settings, own = env.get("XDG_CONFIG_HOME") or launcher.HOME / ".config", git_dir(folder) / "info/exclude"
+    settings = env.get("XDG_CONFIG_HOME") or launcher.HOME / ".config"
+    own = Path(os.fsdecode(git(git_dir(folder), "rev-parse", "--git-path", "info/exclude", ok=(0, 128))[1]).removesuffix("\n"))  # a git worktree has none
     return os.fsdecode(said).removesuffix("\n") or os.path.join(settings, "git/ignore"), own.read_bytes() if own.is_file() else b""
 
 
@@ -619,7 +628,7 @@ def is_lost(folder: Folder, path: Path) -> bool:
 
 
 class InTheWay(ConfigError):
-    """What the person has at these paths is in no commit, and what is to come would take its place."""
+    """What the person has at these paths is in no commit, or is locked, and what is to come would take its place."""
     def __init__(self, why: str, paths: Iterable[bytes]) -> None:
         super().__init__(why)
         self.paths = tuple(map(os.fsdecode, paths))
@@ -630,55 +639,159 @@ class InTheWay(ConfigError):
 
 
 class Halfway(ConfigError):
-    """git had to stop in the middle, and part of what it was to bring is in the person's folder."""
+    """git had to stop in the middle, and part of what it was to bring is in the person's folder, as SIA cannot take it back now."""
+
+
+def _their_git(folder: Path, *args: str, stdin: bytes = b"", index: str = "", who: dict[str, str] | None = None, lock: int | None = None) -> bytes:
+    """A person's own git in their folder, by their settings: a filter such as that of Git LFS counts. No hook runs, as a hook can be a file of
+    the project, and an agent wrote it. lock: what git holds too while it runs (_alone)."""
+    env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
+    # After two seconds git would tell how far it is. That would stand in front of what went wrong, and end git once SIA has been ended
+    env["GIT_PROGRESS_DELAY"] = "1000000"
+    try:
+        done = subprocess.run(["git", "-C", str(folder), "-c", "core.hooksPath=/dev/null", *args], input=stdin, capture_output=True,
+                              pass_fds=() if lock is None else (lock,),
+                              env={**env, **({"GIT_INDEX_FILE": index} if index else {}), **(who or {})}, timeout=publish.GIT_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise ConfigError(f"git did not finish within {publish.GIT_TIMEOUT_SECONDS} seconds") from None
+    if done.returncode:
+        raise ConfigError(f"git says: {brief(' '.join(done.stderr.decode(errors='replace').split()), 600)}")
+    return done.stdout
+
+
+def _in_their_git(folder: Path, name: str) -> Path:
+    """Where the git of a person's folder keeps this."""
+    return folder / os.fsdecode(_their_git(folder, "rev-parse", "--git-path", name).removesuffix(b"\n"))
+
+
+def _index(folder: Path) -> dict[bytes, bytes]:
+    """{path: its entry} in the index of a person's folder."""
+    return {path: entry for entry, _, path in (x.partition(b"\t") for x in _their_git(folder, "ls-files", "-s", "-z").split(b"\0") if x)}
+
+
+def _staged(folder: Path) -> dict[bytes, bytes]:
+    """_index. ConfigError while a merge there is not over."""
+    entries = _index(folder)
+    heads = [x for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD") for x in ("--git-path", name)]
+    halted = _their_git(folder, "rev-parse", *heads).splitlines()
+    if any(not entry.endswith(b" 0") for entry in entries.values()) or any(os.path.exists(os.path.join(os.fsencode(folder), x)) for x in halted):
+        raise ConfigError(f"A merge in {folder}, or something like it, is not over. `git status` there says how to finish it and how to end it. Do one of "
+                          "the two, and then this again")
+    return entries
+
+
+def only_sia(folder: Folder) -> bool:
+    """Whether nobody but SIA made a commit that the branch of this folder has, as where the person has no use for git. git ends at the first other
+    one."""
+    ours = f"<{github_channel.IDENTITY['GIT_COMMITTER_EMAIL']}>"
+    others = "|".join(f"[^{x}]{ours[i + 1:]}$" for i, x in enumerate(ours))  # git has no word for all that do not end in it
+    return not git(git_dir(folder.path), "rev-list", "-1", "--extended-regexp", f"--committer={others}", folder.at)
+
+
+MOST_NEW = 500_000_000  # bytes
+
+
+def save(folder: Path, may: Iterable[str], message: str) -> tuple[str, int]:
+    """A commit of what a person changed in their folder since the last one: each file that is in that one, as it is now, and of the new ones
+    those in may. But no link that leads out of there. (The commit, how many files changed in it), ("", 0) when nothing did. Their own git makes it,
+    by its parts, which sign nothing and start no other work of git. ConfigError when it cannot: then no file and no branch changed."""
+    run, at = functools.partial(_their_git, folder), functools.partial(os.path.join, os.fsencode(folder))
+    _staged(folder)
+    head = run("rev-parse", "HEAD").decode().strip()
+    try:
+        with tempfile.TemporaryDirectory(prefix="sia-save-") as tmp:
+            index = str(Path(tmp) / "index")
+            with contextlib.suppress(FileNotFoundError):  # theirs tells git which files changed since, and which to leave alone
+                shutil.copy2(_in_their_git(folder, "index"), index)
+            run("read-tree", "-i", "-m", head, index=index)
+            had = set(run("ls-files", "-z", index=index).split(b"\0"))
+            new = [x for x in map(os.fsencode, may) if x not in had and not x.endswith(b"/") and os.path.lexists(at(x))]
+            if (size := sum(os.lstat(at(x)).st_size for x in new)) > MOST_NEW:
+                raise ConfigError(f"{folder} has {size // 1_000_000} MB of new files, and SIA saves at most {MOST_NEW // 1_000_000} MB of them at once, so "
+                                  "move away what the project does not need, or name it in .gitignore")
+            run("add", "-u", index=index)
+            if new:
+                run("--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=b"\0".join(new), index=index)
+            tree = run("write-tree", index=index).decode().strip()
+            comes = _between(folder, head, tree)[1]  # may has none of these, but one can stand where a file of the last commit was
+            if out := [x for x, entry in comes.items() if entry.startswith(b"120000 ") and leads_out(os.fsdecode(run("cat-file", "blob", entry.split()[1])))]:
+                _into(folder, dict.fromkeys(out), index)
+                tree = run("write-tree", index=index).decode().strip()
+    except OSError as e:
+        raise ConfigError(f"SIA cannot save what is in {folder} ({e})") from None
+    if not (files := changed(git_dir(folder), head, tree)):
+        return "", 0
+    named = all(run("config", "--default", "", "--get", key).strip() for key in ("user.name", "user.email"))
+    who = {key: v for key, v in github_channel.IDENTITY.items() if not named or key.startswith("GIT_COMMITTER")}
+    commit = run("commit-tree", tree, "-p", head, "-m", message, who=who).decode().strip()
+    run("read-tree", "-i", "-m", tree)  # before the branch moves: cut off here it is all staged, and the next one makes the commit
+    run("update-ref", "HEAD", commit, head)  # not when they made one themselves meanwhile
+    return commit, len(files)
+
+
+# While git brings something into a person's folder, the git of that folder has a folder of this name. In it is the file `what`, {"from": the commit
+# that they were at, "to": the one that comes, "files": [each path that git is to write or to clear]}, and each file that stood at one of these
+# paths, under the number of its path in that list. A number that is missing says that nothing stood there. Who finds this folder takes back what
+# came, or finishes it (mend).
+COMING = "sia-coming"
+
+
+def _between(folder: Path, one: str, other: str) -> tuple[dict[bytes, bytes], dict[bytes, bytes]]:
+    """{path: its entry in the index} of what differs between two commits, as the one has it and as the other does."""
+    said = _their_git(folder, "diff-tree", "-r", "-z", "--no-renames", one, other).split(b"\0")
+    was, comes = ({path: b"%s %s 0" % (x[mode], x[mode + 2]) for entry, path in zip(said[::2], said[1::2])
+                   if (x := entry.lstrip(b":").split()) and int(x[mode], 8)} for mode in (0, 1))
+    return was, comes
+
+
+def _into(folder: Path, entries: dict[bytes, bytes | None], index: str = "") -> None:
+    """These go into an index of a person's folder, or, with None, out of it."""
+    _their_git(folder, "update-index", "-z", "--index-info", index=index,
+               stdin=b"".join(b"%s\t%s\0" % (x or b"0 " + b"0" * 40, path) for path, x in entries.items()))
+
+
+def _one_file(a: bytes | Path, b: bytes | Path) -> bool:
+    """Whether the same file is at both paths."""
+    return os.path.lexists(a) and os.path.lexists(b) and os.path.samestat(os.lstat(a), os.lstat(b))
+
+
+def _alike(a: Path, b: Path) -> bool:
+    """Whether two files are there that nobody can tell apart, as one and its copy."""
+    if not (os.path.lexists(a) and os.path.lexists(b)):
+        return False
+    x, y = os.lstat(a), os.lstat(b)
+    return stat.S_ISREG(x.st_mode) and (x.st_mode, x.st_size) == (y.st_mode, y.st_size) and a.read_bytes() == b.read_bytes()
+
+
+def _is_locked(path: bytes) -> bool:
+    """Whether the person locked this in the Finder. git can neither replace such a file nor write in such a folder."""
+    return os.path.lexists(path) and bool(getattr(os.lstat(path), "st_flags", 0) & stat.UF_IMMUTABLE)
 
 
 def forward(folder: Path, commit: str) -> None:
-    """A person's folder goes forward to this commit, which has all that the folder has. Their own git does it, by their settings: a filter
-    such as that of Git LFS makes files there. No hook runs, as a hook can be a file of the project, which this very step brings: an
-    agent wrote it. What is in no commit stays as it is, also what they only staged or what git ignores, and a file that they took away
-    does not come back. ConfigError when it cannot: then nothing changed, but for Halfway. The next time goes on from there."""
-    env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
-
-    def run(*args: str, stdin: bytes = b"", index: str = "") -> bytes:
-        done = subprocess.run(["git", "-C", str(folder), "-c", "core.hooksPath=/dev/null", *args], input=stdin, capture_output=True,
-                              env={**env, **({"GIT_INDEX_FILE": index} if index else {})}, timeout=publish.GIT_TIMEOUT_SECONDS)
-        if done.returncode:
-            raise ConfigError(f"git says: {brief(' '.join(done.stderr.decode(errors='replace').split()), 600)}")
-        return done.stdout
-
-    def at(path: bytes) -> bytes:
-        return os.path.join(os.fsencode(folder), path)
-
-    stages = [x.partition(b"\t") for x in run("ls-files", "-s", "-z").split(b"\0") if x]
-    halted = run("rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").splitlines()
-    if any(not entry.endswith(b" 0") for entry, _, _ in stages) or any(os.path.exists(at(x)) for x in halted):
-        raise ConfigError(f"A merge in {folder}, or something like it, is not over. `git status` there says how to finish it and how to end it. Do one of "
-                          "the two, and then this again")
-    said = run("diff-tree", "-r", "-z", "--no-renames", "HEAD", commit).split(b"\0")
-    was, comes = ({path: b"%s %s 0" % (x[mode], x[mode + 2]) for entry, path in zip(said[::2], said[1::2])
-                   if (x := entry.lstrip(b":").split()) and int(x[mode], 8)} for mode in (0, 1))  # {path: its entry in the index}
-
-    def into(entries: dict[bytes, bytes | None], index: str = "") -> None:
-        run("update-index", "-z", "--index-info", stdin=b"".join(b"%s\t%s\0" % (x or b"0 " + b"0" * 40, path) for path, x in entries.items()), index=index)
-
-    def there() -> set[bytes]:
-        """Those that the folder has already as they are to come."""
-        with tempfile.TemporaryDirectory(prefix="sia-forward-") as tmp:
-            index = str(Path(tmp) / "index")
-            into(comes, index)
-            return comes.keys() - set(run("ls-files", "-m", "-z", index=index).split(b"\0"))
-
-    staged, deleted = {path: entry for entry, _, path in stages}, set(run("ls-files", "-d", "-z").split(b"\0"))
+    """A person's folder goes forward to this commit, which has all that the folder has. Their own git does it (_their_git), as a filter makes
+    files there. What is in no commit stays as it is, also what they only staged or what git ignores, and a file that they took away
+    does not come back. ConfigError when it cannot: then nothing changed, but for Halfway. Before it, mend has to have been there."""
+    run, staged, at = functools.partial(_their_git, folder), _staged(folder), functools.partial(os.path.join, os.fsencode(folder))
+    head = run("rev-parse", "HEAD").decode().strip()
+    was, comes = _between(folder, head, commit)
+    deleted = set(run("ls-files", "-d", "-z").split(b"\0"))
     if away := {x for x in was.keys() & comes.keys() if x in deleted or x not in staged and not os.path.lexists(at(x))}:
         raise InTheWay(f"SIA changed {listed(map(os.fsdecode, sorted(away)))}, which your last commit has and your folder has no more. Commit that "
                        f"it is gone, or get it back with `git -C {shlex.quote(str(folder))} checkout HEAD -- <file>`, and do this again", away)
-    already, changed = there(), set(run("diff", "--name-only", "--no-renames", "-z", "HEAD").split(b"\0"))
+    with tempfile.TemporaryDirectory(prefix="sia-forward-") as tmp:
+        index = str(Path(tmp) / "index")
+        _into(folder, comes, index)
+        already = comes.keys() - set(run("ls-files", "-m", "-z", index=index).split(b"\0"))  # as they are to come
+    # A disk of a Mac finds a file under its name in other capitals too. So where only these change, the old file stands at the path that comes
+    goes = {_normal(os.fsdecode(x)): at(x) for x in was.keys() - comes.keys()}
+    renamed = {x for x in comes.keys() - was.keys() if (old := goes.get(_normal(os.fsdecode(x)))) and _one_file(at(x), old)}
+    changed = set(run("diff", "--name-only", "--no-renames", "-z", "HEAD").split(b"\0"))
     # A file can take the place of a whole folder. Then what is in that folder and in no commit is theirs, and not the folder
     folders = {x for x in comes.keys() - was.keys() if os.path.isdir(at(x)) and not os.path.islink(at(x))}
     new = {x for x in run("--literal-pathspecs", "ls-files", "-o", "-z", "--", *folders).split(b"\0") if x} if folders else set()
     own = {x for x in {*was, *comes} - folders if staged.get(x) not in (was.get(x), comes.get(x)) or
-           x not in already and (x not in was or x in changed) and os.path.lexists(at(x))}
+           x not in already | renamed and (x not in was or x in changed) and os.path.lexists(at(x))}
     new, edited, why = new | (own - was.keys()), own & was.keys(), []
     if new:
         why.append(f"{listed(map(os.fsdecode, sorted(new)))} of yours {'is' if len(new) == 1 else 'are'} in no commit, and SIA's work puts "
@@ -687,16 +800,245 @@ def forward(folder: Path, commit: str) -> None:
         why.append(f"SIA's work touches {listed(map(os.fsdecode, sorted(edited)))}, and what you changed there is in no commit yet. Commit that")
     if why:
         raise InTheWay(". ".join(why) + ", and do this again", new | edited)
-    marked = {x: was.get(x) for x in already if staged.get(x) != comes[x]}  # git takes them for changes of the person, which are in its way
-    into({x: comes[x] for x in marked})
+    if os.path.lexists(lock := f"{_in_their_git(folder, 'index')}.lock"):  # their index follows at the end only, and then it would be late to hear of it
+        raise ConfigError(f"Another program works with git in {folder} now, or was ended while it did. Once none does any more, delete {lock} if it is still "
+                          "there, and do this again")
+    paths = [x for x in {*was, *comes} - (already - renamed) if x not in was or os.path.lexists(at(x))]
+    if locked := {x: it for x in paths for it in (at(x), os.path.dirname(at(x))) if _is_locked(it)}:
+        names = sorted({os.fsdecode(it).removeprefix(f"{folder}/") for it in locked.values()})
+        are, its = ("is", "it") if len(names) == 1 else ("are", "them")
+        raise InTheWay(f"{listed(names)} {are} locked, and SIA's work changes {its}. In the Finder, choose Get Info for {its}, take away the tick at Locked, "
+                       "and do this again", locked)
+    for x in renamed:  # these are written after git is done (_follow), when nothing can be taken back. So a filter that fails is to fail now
+        _as_git_writes(folder, os.fsdecode(x), comes[x])
+    _bring(folder, {"from": head, "to": commit, "files": [*map(os.fsdecode, paths)]}, {n: at(x) for n, x in enumerate(paths) if x in was},
+           {x: comes[x] for x in already | renamed})
+
+
+def _bring(folder: Path, what: dict, old: dict[int, bytes], marked: dict[bytes, bytes]) -> None:
+    """git brings that in (COMING). old: the files that stand at these paths, by the number of each. marked: where git finds something at a path that
+    comes, and would take it for a change of the person, which is in its way. It is there as it comes, or it is the old file of a name that only gets
+    other capitals: git takes that one away, and the new one is written after it (_follow). ConfigError as from forward."""
+    coming, cannot = _in_their_git(folder, COMING), f"SIA cannot bring anything into {folder}"
+    index = str(coming / "index")  # one of its own: git locks the index that it works on, and that lock stays when git is ended
     try:
-        run("merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", commit)
-    except ConfigError as e:
-        into(marked)
-        if came := there() - already:
-            raise Halfway(f"{str(e).rstrip('.')}. By then it had brought in {listed(map(os.fsdecode, sorted(came)))}. What stood there before is in your last "
-                          "commit. Do this again once git can go on, and the rest comes in") from None
+        coming.mkdir()
+        with _alone(folder, coming) as lock:
+            try:
+                for n, file in old.items():
+                    _again(file, coming / str(n))
+                shutil.copy2(_in_their_git(folder, "index"), index)
+                _into(folder, marked, index)
+                with open(coming / "new", "w") as f:
+                    json.dump(what, f)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(coming / "new", coming / "what")
+                with contextlib.suppress(OSError):  # its name too has to be on the disk before git begins. Not every disk can be asked for that
+                    os.fsync(lock)
+                _their_git(folder, "merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", what["to"], index=index, lock=lock)
+            except (OSError, ConfigError, KeyboardInterrupt) as e:
+                stopped = isinstance(e, KeyboardInterrupt)  # Ctrl-C ends git too
+                failed = "You stopped it" if stopped else f"{cannot} ({e})" if isinstance(e, OSError) else str(e).rstrip(".")
+                try:
+                    back = _settle(folder, coming)
+                except Halfway as half:
+                    raise Halfway(f"{failed}. {half}") from None
+                if is_before(git_dir(folder), what["to"], "HEAD"):  # git was at its end by then
+                    return
+                raise ConfigError(f"{failed}. SIA took back what had come by then. Once that is put right, do this again" if back and not stopped else
+                                  failed) from None
+            _settle(folder, coming)
+    except OSError as e:
+        raise ConfigError(f"{cannot} ({e})") from None
+
+
+@contextlib.contextmanager
+def _alone(folder: Path, coming: Path):
+    """A lock on what is coming there. git gets it too, so it is held for as long as git is at work, also when SIA was ended meanwhile."""
+    lock = os.open(coming, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Halfway(f"What SIA brought into {folder} before is still coming in. Do this again in a minute. If SIA says the same then, restart "
+                          "the computer first") from None
+        except OSError:  # a network disk can have no lock for a folder
+            pass
+        yield lock
+    finally:
+        os.close(lock)
+
+
+COPYING = ".sia-copying"  # what a file is called there until its copy is whole. One that was cut off would be taken for the person's
+
+
+def _again(file: bytes | Path, to: Path) -> None:
+    """This file at a second place too. A link is enough, as git puts a new file in the place of the old one, and never writes into that."""
+    try:
+        os.link(file, to, follow_symlinks=False)
+    except FileExistsError:
         raise
+    except OSError:  # that place is on another disk, or on one without such links
+        shutil.copy2(file, to.parent / COPYING, follow_symlinks=False)
+        os.replace(to.parent / COPYING, to)
+
+
+def mend(folder: Path) -> int:
+    """Where git was ended while it brought something into a person's folder, as when the computer went off: that is taken back, or finished when
+    all of it had come. What the person changed since stays. How many files had to be put right. Halfway when it cannot."""
+    coming = _in_their_git(folder, COMING)
+    if not coming.is_dir():
+        return 0
+    with _alone(folder, coming):
+        return _settle(folder, coming, ended=True)
+
+
+def _settle(folder: Path, coming: Path, ended: bool = False) -> int:
+    """mend, by the one who has the lock. ended: not right after git, so the computer can have gone off meanwhile."""
+    said, done = coming / "what", 0
+    try:
+        if said.is_file():  # else git had not begun
+            what = json.loads(said.read_text())
+            was, comes = _between(folder, what["from"], what["to"])
+            if is_before(git_dir(folder), what["to"], "HEAD"):  # the person can have made a commit on top of it since
+                done = _follow(folder, coming, what, was, comes, ended)
+            else:
+                done = _take_back(folder, coming, what, comes)
+            _on_the_disk(folder, what["files"])
+        # In one step: with only some of its files it would say that nothing stood at the paths of the others. From here on it is rubbish, also what SIA
+        # may not delete, as where a file came with a rule of the person against that
+        coming.rename(coming.with_name(f"{COMING}-{time.time_ns()}"))
+        for rubbish in coming.parent.glob(f"{COMING}-*"):
+            shutil.rmtree(rubbish, ignore_errors=True)
+    except ValueError:
+        raise Halfway(f"SIA was cut off while it brought work into {folder}, and its note of what that was is damaged, so it cannot put that right by itself. "
+                      f"Look whether your files are as you want them. The old ones are in {coming}, under numbers. Then move that folder to another place, "
+                      "and do this again") from None
+    except (OSError, ConfigError) as e:
+        raise Halfway(f"SIA is not done with what it was bringing into {folder}: {str(e).rstrip('.')}. Put that right and do this again, and SIA goes on from "
+                      f"there. What stood there before is in {coming}") from None
+    return done
+
+
+def _on_the_disk(folder: Path, paths: Iterable[str]) -> None:
+    """What stands at these paths now is on the disk, and no longer only on its way there. os.sync() would wait for what every other program writes too."""
+    files = {folder / x for x in paths}
+    for x in (*files, *{file.parent for file in files}):
+        try:
+            open_now = os.open(x, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:  # it is gone, or a link
+            continue
+        try:
+            os.fsync(open_now)
+        except OSError as e:
+            if e.errno in (errno.EIO, errno.ENOSPC, errno.EDQUOT):  # it is not there. Else this disk cannot be asked for that, as some in a network
+                raise
+        finally:
+            os.close(open_now)
+
+
+def _as_git_writes(folder: Path, path: str, entry: bytes) -> bytes:
+    """What git writes at this path of a person's folder for this entry of an index. ConfigError when a filter of theirs fails."""
+    how = ("blob",) if entry.startswith(b"120000 ") else ("--filters", f"--path={path}")  # git runs no filter for a link
+    return _their_git(folder, "cat-file", *how, entry.split()[1].decode())
+
+
+def _written(folder: Path, path: str, entry: bytes) -> bool | None:
+    """Whether git put there what stands at this path of a person's folder, for this entry of an index: True for the whole file, False for one that was
+    cut off, which is whole pages of its beginning. None for all else, also for another beginning: there a person took away the end."""
+    here = folder / path
+    if not os.path.lexists(here) or here.is_dir() and not here.is_symlink():
+        return None
+    there, whole = os.fsencode(os.readlink(here)) if here.is_symlink() else here.read_bytes(), _as_git_writes(folder, path, entry)
+    return True if there == whole else False if whole.startswith(there) and len(there) % 4096 == 0 else None
+
+
+def _lacks_end(folder: Path, path: str, entry: bytes, ended: bool) -> bool:
+    """Whether this file is missing, or, ended, was cut off (_written)."""
+    try:
+        size = os.lstat(folder / path).st_size
+    except FileNotFoundError:
+        return True
+    except NotADirectoryError:  # the person has a file now where its folder was
+        return False
+    return ended and size % 4096 == 0 and _written(folder, path, entry) is False
+
+
+def _follow(folder: Path, coming: Path, what: dict, was: dict[bytes, bytes], comes: dict[bytes, bytes], ended: bool) -> int:
+    """The person's own index has what git brought in, but where they staged something meanwhile. And each file that is missing is written, as git
+    leaves out a new name that differs only in its capitals. ended: also one that was cut off, as the disk did not have all of it when the computer went
+    off. Not what they took back since, in a commit and on the disk. How many files that were."""
+    run, now, away, done = functools.partial(_their_git, folder), _index(folder), set(), 0
+    # What git leaves out of the folder, as after `git sparse-checkout`. Without that mark it would read as deleted
+    with contextlib.suppress(ConfigError):  # that index can be damaged when the computer went off. Nothing else is only in it
+        away = {x[2:] for x in run("ls-files", "-t", "-z", index=str(coming / "index")).split(b"\0") if x.startswith(b"S ") and x[2:] in comes}
+    since = {os.fsencode(x) for x in changed(git_dir(folder), what["to"], "HEAD")} - away
+    otherwise = set(run("ls-files", "-m", "-z").split(b"\0")) if since else since  # on the disk than in their index
+    back = {x for x in since - otherwise if now.get(x) == was.get(x) and (x in was) == os.path.lexists(folder / os.fsdecode(x))}
+    _into(folder, {x: comes.get(x) for x in {*was, *comes} - back if now.get(x) == was.get(x)})
+    if away:
+        run("update-index", "-z", "--skip-worktree", "--stdin", stdin=b"\0".join(away))
+    for path in sorted(what["files"], key=lambda path: not path.endswith(".gitattributes")):  # these first: they say how git writes the others
+        x = os.fsencode(path)
+        if x in comes and x not in away | back and now.get(x) in (was.get(x), comes[x]) and _lacks_end(folder, path, comes[x], ended):
+            (folder / path).unlink(missing_ok=True)
+            run("checkout-index", "-z", "--stdin", stdin=x)
+            done += 1
+    return done
+
+
+def _take_back(folder: Path, coming: Path, what: dict, comes: dict[bytes, bytes]) -> int:
+    """Each file is as it was before git began, but where the person has something of their own by now. How many had to be put right. What goes wrong
+    with one holds up no other."""
+    since, wrong = changed(git_dir(folder), what["from"], "HEAD"), []  # they made a commit of these as they are
+    paths = {folder / path: (path, coming / str(n)) for n, path in enumerate(what["files"]) if path not in since}
+
+    def came(here: Path) -> bool:
+        """Whether git put there what is there."""
+        path, before = paths[here]
+        entry = comes.get(os.fsencode(path))
+        if entry is None or _one_file(here, before) or _alike(here, before):  # else git's filter is asked, which can be the one that failed
+            return False
+        return _written(folder, path, entry) is not None
+
+    def take_away(here: Path) -> bool:
+        here.unlink()
+        with contextlib.suppress(OSError):  # there is something else in that folder
+            os.removedirs(here.parent)
+        return True
+
+    def put_back(here: Path) -> bool:
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError):  # of one that was ended here before
+            (here.parent / COPYING).unlink()
+        if here in came_in:
+            here.unlink()
+        if here.is_dir() and not here.is_symlink() and any(_normal(os.fsdecode(x)).startswith(_normal(f"{paths[here][0]}/")) for x in comes):
+            for made, _, _ in os.walk(here, topdown=False):  # by git, for what comes
+                with contextlib.suppress(OSError):
+                    os.rmdir(made)
+            if here.is_dir():
+                raise ConfigError(f"{here} is a folder now, and a file of yours was there")
+        if os.path.lexists(here):
+            return False
+        with contextlib.suppress(FileExistsError, NotADirectoryError):  # the person has something else at its place by now
+            here.parent.mkdir(parents=True, exist_ok=True)
+            _again(paths[here][1], here)
+        return True
+
+    def tried(do: Callable[[Path], bool], here: Path) -> bool:
+        try:
+            return do(here)
+        except (OSError, ConfigError) as e:
+            wrong.append(e)
+            return False
+    came_in = {here for here in paths if tried(came, here)}  # of all, before any changes: one can be the .gitattributes that says how git wrote the others
+    old = [here for here, (_, before) in paths.items() if os.path.lexists(before)]
+    # A file that came can stand in the place of a folder that comes back, so it goes first
+    done = sum(tried(take_away, here) for here in came_in.difference(old)) + sum(tried(put_back, here) for here in old)
+    if wrong:
+        raise wrong[0]
+    return done
 
 
 def _ends(repo: Path) -> str:
@@ -1126,6 +1468,11 @@ def changed(repo: Path, base_tree: str, tree: str) -> set[str]:
             if x}
 
 
+def leads_out(target: str) -> bool:
+    """Whether a link to this can lead somewhere else than down from the folder that it is in. SIA works on no project with one (tree_problems)."""
+    return target.startswith("/") or ".." in target.split("/")
+
+
 def tree_problems(repo: Path, tree: str) -> str:
     """What the first version does not support anywhere in the tree (whoever added it): paths that overwrite each
     other, symbolic links whose target holds .. or starts with /, submodules. An empty string when there is none."""
@@ -1137,8 +1484,7 @@ def tree_problems(repo: Path, tree: str) -> str:
     links = []
     for mode, sha, path in entries:
         if mode == "120000":
-            target = os.fsdecode(git(repo, "cat-file", "blob", sha, binary=True))
-            if target.startswith("/") or ".." in target.split("/"):
+            if leads_out(os.fsdecode(git(repo, "cat-file", "blob", sha, binary=True))):
                 links.append(path)
     if links:
         problems.append(f"has symbolic links whose target starts with / or holds .. ({listed(sorted(links))}): "

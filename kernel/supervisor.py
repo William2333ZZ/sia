@@ -233,6 +233,12 @@ class Kernel:
                                            "may install packages), `... yes <host>` (from that host too) or `... no` (from none).")
             ok, text = projects.set_packages(self, name, repo == "yes", more)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
+        if action == "saves":
+            if not name or repo not in ("yes", "no"):
+                return runs.EXIT_REFUSED, ("Not changed: write `sia project saves <name> yes` (SIA saves a version of your folder before it works on "
+                                           "what is there) or `... no` (it works from what you commit).")
+            ok, text = projects.set_saves(self, name, repo == "yes")
+            return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "goal":
             if not (name and (repo or "").strip()):
                 return runs.EXIT_REFUSED, "Not changed: write `sia project goal <name> \"what this project should become\"`."
@@ -579,7 +585,7 @@ class Kernel:
     def _status(self) -> tuple[int, str]:
         self.runs.recover()
         attempts = self.runs.all()
-        queue = "\n".join(x for x in (self._config_text(), gates.pause_text(self), self._queue_text(attempts),
+        queue = "\n".join(x for x in (self._config_text(), gates.pause_text(self), gates.little_room(self), self._queue_text(attempts),
                                       self._moved_text(attempts), picking.status_line(self), projects.status_line(self),
                                       triage.status_line(self), resuming.status_line(self),
                                       keeper.status_line(self), kernel_gate.status_line(self)) if x)
@@ -714,6 +720,8 @@ class Kernel:
             self.config.startable(self)
         except limits.ConfigError as e:
             return str(e).rstrip(".")
+        if gates.little_room(self):
+            return "the disk is nearly full"
         closed = {p: g for p, g in gates.paused(self, cfg, None).items() if p in team.programs}
         room = seats.room(self, cfg, team, (), ())
         if closed and (not room.can_start(closed) or room.new_seat(seats.SIA, closed) is None):

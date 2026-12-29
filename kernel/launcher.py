@@ -30,6 +30,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
@@ -1546,16 +1547,16 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         os.close(root)
 
 
-def clear_ended(state_dir: Path, keep: str | None) -> list[str]:
-    """Clear the state folder of a call that nobody resumes any more, except `keep`, a path under its home ("." is the
-    whole home, None nothing). Returns what could not be removed, with why."""
+def clear_ended(state_dir: Path, keep: Iterable[str]) -> list[str]:
+    """Clear the state folder of a call that is over, except `keep`, paths under its home ("." is the whole home).
+    Returns what could not be removed, with why."""
     try:
         state = os.open(state_dir, _DIRECTORY)
     except OSError as e:  # the instance may write the folder itself too, and left a link in its place
         return [str(e)]
     stayed: list[str] = []
     try:
-        _clear(state, set() if keep is None else {("home", *Path(keep).parts)}, stayed=stayed)
+        _clear(state, {("home", *Path(x).parts) for x in keep}, stayed=stayed)
     finally:
         os.close(state)
     return stayed
