@@ -247,6 +247,8 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     mine = mine and mine.of(entry["branch"])
     if mine and before is None:  # said before anybody is asked for a test command
         _fits(own_folder.Meeting(mine, "new"))
+    if mine and "saves" not in entry:
+        entry["saves"] = project_tree.only_sia(mine)
     if check:
         here = (seed, mine.at) if mine else (project_tree.local_copy(k, name), f"refs/heads/{before.branch}") if before and before.here else None
         try:
@@ -282,11 +284,11 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     reach, refs = _reach(k, plan)
     seats_step = _seats(k, raw, candidate, plan, seats)
     label = [] if local or plan.p.own_queue else [_label(k, plan)]
-    about = [Step(what_sia_does("" if seed else plan.p.branch), note=True)] if before is None else []
+    about = [Step(what_sia_does("" if seed else plan.p.branch, plan.p.saves), note=True)] if before is None else []
     plan.copy = _seed_step(k, plan, refs, same, mine)
     plan.steps = [*about, *([] if plan.p.here else [reach]), *_public_step(k, plan), *plan.copy, *install[1:],
                   _register(plan, before), *([] if local else [_queue(plan, before)]), _line_step(k, plan), seats_step,
-                  *_folder_step(k, plan, seed, folder), *label]
+                  *_folder_step(k, plan, seed, folder), *_saves_step(plan), *label]
     plan.first_order = _first_order(raw, plan.p, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)
     return plan
@@ -318,9 +320,12 @@ WHAT_TESTS_IT = ("SIA tests each change with one command of yours, and takes the
                   if launcher.SYSTEM == "linux" else ""))
 
 
-def what_sia_does(branch: str) -> str:
-    """What a person should know before they connect a project: this branch of a repository on GitHub, or "" for a folder."""
-    own = ("SIA works on its own copy of the project, inside its home. The copy starts from your last commit and takes your newer ones "
+def what_sia_does(branch: str, saves: bool = False) -> str:
+    """What a person should know before they connect a project: this branch of a repository on GitHub, or "" for a folder. saves: Project.saves."""
+    own = (f"SIA works on its own copy of the project, inside its home. {projects.SAVES}. It works from the newest version. "
+           "Your files change only when you say so, and only by finished work"
+           if saves else
+           "SIA works on its own copy of the project, inside its home. The copy starts from your last commit and takes your newer ones "
            "before each piece of work, so commit what it should have. SIA writes in your folder only when you say so, and only "
            "finished work"
            if not branch else
@@ -633,6 +638,16 @@ def _folder_step(k, plan: Plan, seed: Path | None, named: str | None) -> list[St
     return plan.spare[-1:]
 
 
+def _saves_step(plan: Plan) -> list[Step]:
+    """Whether SIA makes the commits in the person's folder (Project.saves), where that is on or they connect the folder for the first time."""
+    name, was = plan.p.name, plan.old_entry
+    if plan.seed is None or was and not plan.p.saves:
+        return []
+    plan.spare.append(Step(projects.SAVES, not (was and was.get("saves")), f"Undo: `sia project saves {name} no`") if plan.p.saves else
+                      Step("SIA works from what you commit, and makes no commits for you", typed=f"To have it make them: `sia project saves {name} yes`"))
+    return plan.spare[-1:]
+
+
 def _check_whole(k, raw: dict) -> None:
     """The dispatcher would take the Kernel config `raw` (config.check), else Refused."""
     with tempfile.TemporaryDirectory(prefix="sia-onboard-") as tmp:
@@ -724,6 +739,7 @@ def catch_up(k, name: str, folder: str) -> list[Step]:
     """Has SIA's copy of a connected project go where the person's folder is, as connecting it again does. What it did, and
     what the person has to know. Refused when it cannot."""
     plan = look(k, folder, name)
+    plan.entry, plan.steps = plan.old_entry, plan.copy  # what else connecting it again would change waits until they do that
     if plan.met is not None:
         code, report = connect(k, plan)
         if code != EXIT_OK:

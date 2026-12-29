@@ -237,7 +237,7 @@ class Guide:
             if changes and asks and not ask("  Do that? [y/n: n goes on without it] ", questions.yes, no=""):
                 changes = []
         else:
-            say("", f"  To connect it as {plan.p.name}, SIA makes these changes, all inside the home:", *changes, *notes)
+            say("", f"  To connect it as {plan.p.name}, SIA makes these changes{'' if plan.p.saves else ', all inside the home'}:", *changes, *notes)
             agree("  Connect it? [y/n] ", "Not connected.")
         if changes:
             code, text = onboard.connect(k, plan)
@@ -293,7 +293,7 @@ class Guide:
                 name = ask("  A short name for this project: ", _name)
             except onboard.NeedsCheck as e:
                 if not self.told:  # it says what to commit first
-                    self.told = onboard.what_sia_does("")
+                    self.told = onboard.what_sia_does("", project_tree.only_sia(project_tree.folder_at(self.folder)))
                     say("", *(textwrap.fill(f"{x}.", 108, initial_indent="  ", subsequent_indent="  ") for x in [self.told]))
                 say("", textwrap.fill(f"{e.says}.", 108, initial_indent="  ", subsequent_indent="  "))
                 command, where = e.found or ("true", "")  # true: there are no tests yet
