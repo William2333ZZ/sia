@@ -546,6 +546,9 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   In a clone that is not installed, the first path is the clone's own `guard` folder. The second command only prints a
   launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load it with `launchctl`. On Linux, `systemd` in
   place of `launchd` prints a user service and timer.
+  When SIA runs and the guard has not looked for more than five minutes, `sia status` says so, with when it last looked,
+  and prints the command that prints its job again (`launchd`, or `systemd` on Linux). Save and load the job as above.
+  After the computer slept, this can show for up to a minute, until the next look.
 - To stop everything at once, run `sia stop`. With the guard installed, `python3 ~/sia-home/kernel/guard stop
   --home ~/sia-home` ends every process of the home without any Kernel code. SIA then starts only after the same command with
   `resume` in place of `stop`.

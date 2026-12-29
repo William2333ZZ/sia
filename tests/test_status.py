@@ -542,6 +542,43 @@ class HeldUp(MadeUp):
             self.running()
             self.assertRegex(self.held_up(), r"^the guard +It is stopped\. To have it watch SIA again: ", "started by hand, SIA works without its guard")
 
+    def test_a_guard_that_has_not_looked_for_five_minutes_is_said_with_the_command_that_starts_it(self):
+        state = self.home.kernel / "guard" / "state.json"
+        state.parent.mkdir()
+        state.write_text("{broken")  # only its time counts, not what is in it
+        hour_ago = time.time() - 3600
+        os.utime(state, (hour_ago, hour_ago))
+        self.assertNotIn("the guard", self.held_up(), "SIA does not run")
+        self.running()
+        shown = re.sub(r"\s+", " ", self.held_up())
+        then = datetime.fromtimestamp(hour_ago)
+        clock = then.strftime("%H:%M" if then.date() == datetime.now().date() else "%m-%d %H:%M")
+        self.assertRegex(shown, rf"the guard +It last looked at {re.escape(clock)}\. To start it again: ")
+        job = "systemd" if sys.platform == "linux" else "launchd"
+        self.assertIn(f"`python3 {self.k.kernel_dir / 'guard'} {job} --home {self.k.home}` prints its job", shown)
+        self.assertIn("“Keep it running” in docs/operator-guide.md says what to do with it", shown)
+        for columns in (40, 72, 100):
+            rendered = self.shown(columns)
+            self.assertIn("It last looked", rendered, f"a narrow screen keeps the row ({columns} columns)")
+            self.assertIn(f"`python3 {self.k.kernel_dir / 'guard'} {job} --home {self.k.home}`",
+                          re.sub(r"\s+", " ", rendered), f"and the whole command ({columns} columns)")
+        ten_minutes_ago = time.time() - 600
+        os.utime(state, (ten_minutes_ago, ten_minutes_ago))
+        self.assertIn("It last looked 10 min ago.", self.held_up())
+        a_minute_ago = time.time() - 60
+        os.utime(state, (a_minute_ago, a_minute_ago))
+        self.assertNotIn("It last looked", self.held_up(), "a minute old is fresh")
+        os.utime(state, (hour_ago, hour_ago))
+        mark = self.home.kernel / "guard" / "stopped"
+        mark.write_text(json.dumps({"by": "guard stop"}))
+        self.assertNotIn("It last looked", self.held_up(), "the guard is stopped, and the row above says that")
+        self.assertIn("It is stopped", self.held_up())
+        self.assertIn("It is stopped", self.shown(40), "a narrow screen keeps the stopped warning")
+        mark.unlink()
+        state.unlink()
+        self.assertNotIn("It last looked", self.held_up(), "a guard that never looked")
+        self.assertEqual(self.held_up(), "")
+
     def test_an_order_that_the_person_holds(self):
         self.approve(5, 6)
         self.run_on(5, status="stopped", stop_kind="person", reason=runs.STOPPED_REASON)
