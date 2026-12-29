@@ -203,19 +203,17 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     local = (raw.get("github") or {}).get("kind") == "local"
     seed, mine, repo = None, None, projects.repo_of(target)
     if target and Path(target).is_dir() and (local or not repo):  # code/my-app is a folder too
-        if not local:
-            raise Refused("This SIA's Orders are on GitHub: write the project's owner/repo on GitHub, not a local directory")
         if folder is not None:
             raise Refused("The directory you connect is your own folder already", "--folder goes with an owner/repo")
         seed = Path(target).resolve()
         mine = start_of(k, seed)
         name = name or _name_of(k, reg, seed) or _moved(k, raw, reg, mine, same)
-        repo = f"local/{name or slug(seed.name)}"  # a local repo's name is only a label: it follows the project
+        repo = f"{project_tree.HERE}{name or slug(seed.name)}"  # only a label: it follows the project's name
     elif not repo:
         if local:
             raise Refused(f"There is no folder {brief(target, 80)}" if target else "Name your project's folder")
         raise Refused(f"{brief(target, 80) or '(not written)'} is no repository on GitHub: write owner/repo, or its address")
-    elif local and not any(p.repo.lower() == repo.lower() for p in reg.values()):
+    elif (local or project_tree.is_here(repo)) and not any(p.repo.lower() == repo.lower() for p in reg.values()):
         raise Refused(f"This SIA takes a project from a folder on this computer, and there is no folder {repo} here. For the "
                       f"repository {repo} on GitHub, name your own folder of it: `git clone https://github.com/{repo}.git` makes one")
     before = _registered(reg, repo, name, branch)
@@ -238,7 +236,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     if mine and before is None:  # said before anybody is asked for a test command
         _fits(own_folder.Meeting(mine, "new"))
     if check:
-        here = (seed, mine.at) if mine else (project_tree.local_copy(k, name), f"refs/heads/{before.branch}") if local and before else None
+        here = (seed, mine.at) if mine else (project_tree.local_copy(k, name), f"refs/heads/{before.branch}") if before and before.here else None
         try:
             entry["check"] = projects.test_command(k, check, here)
         except ValueError as e:
@@ -250,10 +248,14 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
             entry["branch"] = project_tree.default_branch(k, project_tree.Project(name, repo, "main", tuple(entry["check"])))
         except (ConfigError, OSError) as e:
             raise _unreachable(repo, e) from None
+    if project_tree.is_here(repo) and not local:
+        if queue == "sia":
+            raise Refused(projects.STAYS_HERE)
+        queue = "own"
     if queue and (queue == "own" or "queue" in entry):
         entry["queue"] = queue
     if public:
-        if local:
+        if project_tree.is_here(repo):
             raise Refused(projects.NOBODY_READS)
         entry["public"] = repo
     install, entry_line = _line(k, name, line)
@@ -269,11 +271,10 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     label = [] if local or plan.p.own_queue else [_label(k, plan)]
     about = [Step(what_sia_does("" if seed else plan.p.branch), note=True)] if before is None else []
     plan.copy = _seed_step(k, plan, refs, same, mine)
-    # A home that keeps its own Orders has the project's repo beside them, and no labels.
-    plan.steps = [*about, *([] if local else [reach]), *_public_step(k, plan), *plan.copy, *install[1:],
-                  _register(plan, before, local), *([] if local else [_queue(plan, before)]), _line_step(k, plan), seats_step,
+    plan.steps = [*about, *([] if plan.p.here else [reach]), *_public_step(k, plan), *plan.copy, *install[1:],
+                  _register(plan, before), *([] if local else [_queue(plan, before)]), _line_step(k, plan), seats_step,
                   *_folder_step(k, plan, seed, folder), *label]
-    plan.first_order = _first_order(raw, plan.p, local, plan.p.line or projects.line_of(k, None),
+    plan.first_order = _first_order(raw, plan.p, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)
     return plan
 
@@ -498,17 +499,19 @@ def _line(k, name: str, line: str | None) -> tuple[tuple, str | None]:
     return (src, step), lname
 
 
-def _register(plan: Plan, before, local: bool) -> Step:
+def _register(plan: Plan, before) -> Step:
     p = plan.p
     changed = before is None or (before.branch, before.check) != (p.branch, p.check)
     undo = (f"Undo: `sia project remove {p.name}`" if before is None else
             f"Undo: connect it again with branch {before.branch} and check command `{before.check_text}`")
-    on = "" if local else f"works on branch {p.branch} of {p.repo}, and "
+    on = "" if p.here else f"works on branch {p.branch} of {p.repo}, and "
     return Step(f"SIA {on}tests each change with `{p.check_text}`", changed, undo)
 
 
 def _queue(plan: Plan, before) -> Step:
     p, was_own = plan.p, bool(before and before.own_queue)
+    if p.here:
+        return Step(f"Its Orders are kept on this computer, and not on GitHub. The first one is {p.name}#1", not was_own)
     if p.own_queue:
         return Step(f"Orders are filed as issues in {p.repo} itself", not was_own, f"Undo: `sia project queue {p.name} sia`")
     return Step(f"Orders are filed in SIA's queue and pointed there with the label {projects.LABEL_PREFIX}{p.name}", was_own,
@@ -590,8 +593,8 @@ def _label(k, plan: Plan) -> Step:
                 "Undo: by hand, delete it on the repo's labels page")
 
 
-def _first_order(raw: dict, p: project_tree.Project, local: bool, line: str | None, new_package: bool) -> list[str]:
-    if local:
+def _first_order(raw: dict, p: project_tree.Project, line: str | None, new_package: bool) -> list[str]:
+    if p.here:
         how = f"`sia order add --project {p.name} --title \"<title>\" --body-file <body.md>`, then `sia approve <the number it gives>`"
     elif p.own_queue:
         how = f"open an issue in {p.repo}{', which everyone can read' if p.public else ''}, then `sia approve {p.name}#<number>`"

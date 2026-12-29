@@ -1,0 +1,93 @@
+"""A project that is a folder on this computer, in a home whose Orders are on GitHub: it goes the same way as in a home without GitHub, and
+nothing of it goes there.
+
+Fake agents in throwaway homes, real git, a fake GitHub. One command reruns it: python3 -m unittest tests.test_any_folder -v
+"""
+
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+
+from tests.test_onboard import Case
+from tests.test_parallel import impl_writes
+from tests.test_projects import CHECK
+
+
+class BesideGitHub(Case):
+    def folder(self, implementers=None) -> Path:
+        """A project's folder with one commit. The home's own Orders are on GitHub."""
+        self.home.setup(implementers or {}, parallel=1)
+        return self.workdir(self.home.path / "front", {"README.md": "front end\n"})
+
+    def sia(self, *args: str, expect: int = 0, **how) -> str:
+        r = self.home.sia(*args, **how)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        return r.stdout
+
+    def on_github(self) -> dict[str, str]:
+        """Each repository there, with all that is in it."""
+        return {str(p): p.read_text() for p in self.home.kernel.rglob("fake-github.json")}
+
+    def order(self, *to: str, expect: int = 0) -> str:
+        body = self.home.path / "body.md"
+        body.write_text("Acceptance: there is app.txt.")
+        return self.sia("order", "add", *to, "--title", "make the home page", "--body-file", str(body), expect=expect)
+
+    def test_an_order_goes_from_the_folder_into_the_folder_and_github_hears_nothing(self):
+        work, before = self.folder({1: impl_writes({"app.txt": "home page\n"})}), self.on_github()
+        said = self.onboard(str(work), "--check", CHECK)
+        self.assertIn("Its Orders are kept on this computer, and not on GitHub. The first one is front#1", said)
+        self.assertNotIn("can be reached", said)
+        self.assertIn("Opened: front#1.", self.order("--project", "front"))
+        self.assertIn("front#1  open  make the home page", self.sia("order", "list"))
+        self.assertIn("sia approve front#1", self.sia("status"))
+        self.assertIn('front#1 approved and locked: "make the home page" for front.', self.sia("approve", "front#1"))
+        self.sia("serve", "--until-idle", timeout=300)
+        (a,) = self.home.attempts()
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertIn("sia project bring front", self.sia("status"))
+        self.assertNotIn("PR #", self.sia("status"))
+        self.assertIn("app.txt", self.sia("changes", "front#1"))
+        self.sia("project", "bring", "front")
+        self.assertEqual((work / "app.txt").read_text(), "home page\n")
+        self.assertEqual(self.on_github(), before)
+
+    def test_its_orders_never_go_to_the_queue_on_github(self):
+        work = self.folder()
+        refused = "Its Orders are kept here too, and not in SIA's queue on GitHub"
+        self.assertIn(refused[4:], self.onboard(str(work), "--check", CHECK, "--queue", "sia", expect=2))
+        self.onboard(str(work), "--check", CHECK)
+        before = self.snapshot()
+        self.assertIn(refused[4:], self.sia("project", "queue", "front", "sia", expect=2))
+        self.assertEqual(self.snapshot(), before)
+        raw = self.raw()
+        del raw["projects"]["front"]["queue"]  # by hand
+        (self.home.kernel / "config.json").write_text(json.dumps(raw))
+        self.assertIn("front's queue must be \"own\"", self.sia("status"))
+
+    def test_nobody_else_can_read_what_sia_writes_about_it(self):
+        work = self.folder()
+        self.assertIn("nobody else reads", self.onboard(str(work), "--check", CHECK, "--public", expect=2))
+        self.onboard(str(work), "--check", CHECK)
+        self.assertIn("nobody else reads", self.sia("project", "public", "front", "yes", expect=2))
+
+    def test_orders_on_github_are_opened_there(self):
+        work = self.folder()
+        self.assertIn("read them there", self.sia("order", "list", expect=2))
+        self.assertIn("Open an issue there", self.order(expect=2))
+        self.onboard(str(work), "--check", CHECK)
+        self.assertIn("Open an issue there", self.order(expect=2))
+        self.assertIn("No Orders yet", self.sia("order", "list"))
+
+    def test_a_name_of_no_folder_is_no_project(self):
+        self.folder()
+        for args in (("project", "onboard", "local/front", "--check", CHECK), ("project", "add", "front", "local/front", "--check", CHECK)):
+            self.sia(*args, expect=2)
+        self.assertEqual(self.raw().get("projects", {}), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

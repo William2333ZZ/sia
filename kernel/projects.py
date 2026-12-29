@@ -178,6 +178,11 @@ def name_problem(name) -> str:
     return "A project cannot be called sia (that name is SIA's own)" if name == "sia" else ""
 
 
+def _on_github(raw: dict) -> bool:
+    github = raw.get("github")
+    return isinstance(github, dict) and github.get("kind") in ("gh", "fake")
+
+
 def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
     """(The registered projects, the reason when the config is written wrong.) No projects written gives ({}, "").
     When it is wrong, none of it is used and no project Order is dispatched."""
@@ -202,6 +207,8 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
             return {}, f"Project {name}'s check must be the command's argument list, for example [\"npm\", \"test\"]"
         if p.get("queue", "sia") not in ("sia", "own"):
             return {}, f"Project {name}'s queue may be only \"own\" or \"sia\""
+        if p.get("queue") != "own" and project_tree.is_here(p["repo"]) and _on_github(raw):
+            return {}, f"Project {name}'s queue must be \"own\": it is a folder on this computer, and SIA's own queue is on GitHub"
         if not isinstance(p.get("goal", ""), str) or len(p.get("goal", "")) > MAX_GOAL:
             return {}, f"Project {name}'s goal must be a text of at most {MAX_GOAL} characters"
         if "public" in p and not (isinstance(p["public"], str) and REPO_RE.fullmatch(p["public"])):
@@ -507,7 +514,10 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
         argv = test_command(k, check)
     except (ValueError, ConfigError) as e:
         return False, f"Not registered: the check command cannot run. {str(e).rstrip('.')}."
-    if (k.config.raw().get("github") or {}).get("kind") == "local" and not repo.startswith("local/"):
+    here = project_tree.is_here(repo)
+    if here and not desks.sia(k).here:
+        return False, "Not registered: a project that is a folder on this computer is connected with `sia project onboard <its folder>`."
+    if not here and desks.sia(k).here:
         return False, (f"Not registered: this SIA keeps its Orders on this computer, and takes a project from a folder here. Write "
                        f"`sia project onboard <your folder of {brief(repo, 80)}>`.")
     if not branch:
@@ -563,6 +573,8 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     if problem or name not in reg:
         return False, f"Nothing changed: {problem or f'project {name} is not registered (run `sia project onboard` first)'}."
     p = reg[name]
+    if queue == "sia" and p.here and not desks.sia(k).here:
+        return False, f"Nothing changed: {STAYS_HERE}."
     if queue == "own" and (why := own_queue_problem(k, p)):
         return False, f"Nothing changed: {why}"
     try:
@@ -581,7 +593,8 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
 WHAT_IT_WRITES = ("its commits and pull requests, with the Order's title, what changed and why, your check command, the programs that "
                   "did the work and the name of the repository with your Orders; on issues there, the Orders that SIA writes or "
                   "changes, its questions, your answers and its reasons")
-NOBODY_READS = "this SIA has no GitHub, so nobody else reads what it writes in a project"
+NOBODY_READS = "this project is a folder on this computer, and nobody else reads what SIA writes about it"
+STAYS_HERE = "This project is a folder on this computer, so its Orders are kept here too, and not in SIA's queue on GitHub"
 
 
 def set_public(k, name: str, public: bool) -> tuple[bool, str]:
@@ -592,7 +605,7 @@ def set_public(k, name: str, public: bool) -> tuple[bool, str]:
             entry = _entry(raw, name)
             if public or entry is None:
                 _registered_in(raw, name)
-            if public and (raw.get("github") or {}).get("kind") == "local":
+            if public and project_tree.is_here(str(entry.get("repo"))):
                 raise config.Unchanged(NOBODY_READS)
             repo, was = entry.get("repo"), entry.pop("public", None)
             if public:
@@ -700,7 +713,7 @@ def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
     except (config.Unchanged, ConfigError) as e:
         return False, f"Nothing changed: {str(e).rstrip('.')}."
     k.record.event("project_folder_set", None, project=name, folder=str(path) if path else None)
-    local = (k.config.raw().get("github") or {}).get("kind") == "local"
+    local = registered(k)[name].here
     if path:
         return True, f"SIA knows {path} as your own folder of {name}" + (
             f". It takes your newer commits from there, and `sia project bring {name}` brings finished work in." if local else
@@ -837,7 +850,7 @@ def _line_said(k, p: project_tree.Project) -> str:
 def _local_repo(k, p: project_tree.Project) -> str:
     """Without GitHub, the project's repo is a bare repo on this machine: tell the decision maker where it is, to push
     to and fetch from."""
-    if (k.config.raw().get("github") or {}).get("kind") != "local":
+    if not p.here:
         return ""
     return f"; the repo is on this machine at {project_tree.channel(k, p).git_remote()[0]}"
 

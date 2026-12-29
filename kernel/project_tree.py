@@ -44,6 +44,15 @@ def hides_a_failure(typed: str) -> str:
     return "" if found is None else "a second line" if found[0] == "\n" else found[0]
 
 
+HERE = "local/"  # how the repo of a project that is a folder on this computer begins
+
+
+def is_here(repo: str) -> bool:
+    """Whether a project with this repo is a folder on this computer. SIA keeps its own copy of it, its pull requests and, in a home whose
+    Orders are on GitHub, its Orders in the home, and nothing of it goes to GitHub."""
+    return repo.lower().startswith(HERE)
+
+
 @dataclass(frozen=True)
 class Project:
     name: str
@@ -59,6 +68,10 @@ class Project:
     # (`sia project onboard`, `sia project public`). A Run's record leaves it out: each write reads it in the Kernel config
     # (projects.word). None: nobody can tell now.
     public: bool | None = False
+
+    @property
+    def here(self) -> bool:
+        return is_here(self.repo)
 
     @property
     def check_text(self) -> str:
@@ -158,12 +171,12 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
 
     def may_write(private: bool) -> bool:
         return desks.may_write(k, p.name, p.repo, private)
+    if p.here:
+        return _PrivateRepo(github_channel.LocalGitHub(project_dir(k, p.name) / "local-queue.json"), p.repo, may_write)
     gh = raw.get("github") or {}
     if gh.get("kind") == "fake":
         fake = github_channel.FakeGitHub(project_dir(k, p.name) / "fake-github.json", p.repo, github_channel.allowlist(raw))
         return github_channel.Retrying(_PrivateRepo(fake, p.repo, may_write))
-    if gh.get("kind") == "local":
-        return _PrivateRepo(github_channel.LocalGitHub(project_dir(k, p.name) / "local-queue.json"), p.repo, may_write)
     if gh.get("kind") == "gh":
         real = github_channel.GhGitHub(p.repo, tell_elsewhere=True, allow=github_channel.allowlist(raw))
         return github_channel.Retrying(_PrivateRepo(real, p.repo, may_write))
@@ -466,7 +479,7 @@ def not_a_checkout(k, p: Project, named: str) -> str:
     own = git_dir(folder)
     if git(own, "rev-parse", "--git-dir", ok=(0, 128))[0]:
         return f"{folder} is not a git repository. Name the folder that has .git in it"
-    if (k.config.raw().get("github") or {}).get("kind") != "local":
+    if not p.here:
         said = git(own, "config", "-z", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1))[1].decode(errors="replace")
         remotes = [x.split("\n", 1) for x in said.split("\0") if "\n" in x]
         if any((m := GITHUB_URL.fullmatch(url)) and m[1].lower() == p.repo.lower() for _, url in remotes):

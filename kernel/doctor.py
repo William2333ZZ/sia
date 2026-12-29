@@ -461,7 +461,7 @@ def _last_commit(k, p) -> tuple[Path, str | None]:
     """The repository where SIA has the last commit of p's branch, and that commit; None while the project is empty. What is on
     GitHub is fetched first, as a Run does."""
     gh = project_tree.channel(k, p)
-    if (k.config.raw().get("github") or {}).get("kind") != "local":
+    if not p.here:
         return project_tree.mirror(k, p), project_tree.fetch(k, p, gh)
     remote = gh.look_remote()
     refs = project_tree.remote_refs(*remote) if remote else {}
@@ -491,8 +491,7 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
         code, passed, says = 2, None, (f"{wrong}." if wrong else f"SIA has no project named {name}." if name else
                                        "Name the project whose test command SIA should try: `sia project try <name>`.")
     else:
-        local = (k.config.raw().get("github") or {}).get("kind") == "local"
-        mine = projects.folder_of(k.config.raw()["projects"][name]) if local else None
+        mine = projects.folder_of(k.config.raw()["projects"][name]) if p.here else None
         try:
             notes = _taken(k, name, mine)
             if not as_json:
@@ -506,7 +505,7 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
     if as_json:
         return code, json.dumps({"passed": passed, "says": says, "notes": [*(s.text for s in notes), *besides]}, ensure_ascii=False)
     if passed is False:
-        repair = (f"Push a repair to {p.repo} and write this again" if not local else
+        repair = (f"Push a repair to {p.repo} and write this again" if not p.here else
                   f"Commit a repair on the branch {project_tree.branch_there(k, name) or p.branch} of {mine} and write this again" if mine else
                   "Commit a repair in your folder and connect that again")
         says += (f"\nSIA takes no change until it passes. {repair}, or give another command: "

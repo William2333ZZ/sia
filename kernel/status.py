@@ -223,7 +223,7 @@ def _without_yes(home: _Home) -> Iterator[tuple[tuple[str, int], str, bool]]:
     """The open Orders that need the person's yes: (which one, its title, whether it failed)."""
     for desk in desks.every(home.k):
         records = {n: rec for (queue, n), rec in home.orders.items() if queue == desk.name}
-        for n, title, failed in order_ops.without_yes(desk, records, desk.gh.list_issues() if home.local else None):
+        for n, title, failed in order_ops.without_yes(desk, records, desk.gh.list_issues() if desk.here else None):
             yield (desk.name, n), inbox.quoted(title), failed
 
 
@@ -331,7 +331,8 @@ def _lately(home: _Home) -> Iterator[Row]:
     ended = [a for a in home.attempts if runs.is_finished(a) and not runs.unfinished(a) and a.get("kind") != picking.KIND]
     for a in sorted(ended, key=lambda a: (home.log.ended.get(a["id"], 0.0), a["number"]), reverse=True)[:LATELY]:
         how = "done" if runs.is_succeeded(a) else "failed" if runs.is_failed(a) else "given up"
-        pr, at = not home.local and (a.get("project") or {}).get("pr"), home.log.ended.get(a["id"])
+        project, at = a.get("project") or {}, home.log.ended.get(a["id"])
+        pr = "repo" in project and not project_tree.is_here(project["repo"]) and project.get("pr")
         yield Row(desks.show(a) or f"Run {a['number']}", _title(a), ", ".join(
             x for x in (how, f"PR #{pr}" if pr and runs.is_succeeded(a) else "", _ago(at) if at else "") if x))
 
@@ -745,7 +746,7 @@ def of_order(k, at: tuple[str, int]) -> str:
 def _stands(home: _Home, at: tuple[str, int]) -> str:
     """Where an Order stands that no Run worked on yet; "" when this machine has no record of it."""
     desk, rec, order = desks.named(home.k, at[0]), home.orders.get(at, {}), _show(at)
-    issue = desk.gh.get_issue(at[1]) if home.local else None
+    issue = desk.gh.get_issue(at[1]) if desk.here else None
     if not rec and issue is None:
         return ""
     title, yes = inbox.quoted(issue["title"]) if issue else _order_title(rec), f"`sia approve {order.lstrip('#')}`"

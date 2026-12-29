@@ -96,6 +96,12 @@ class Desk:
     def is_sia(self) -> bool:
         return self.name == SIA
 
+    @property
+    def here(self) -> bool:
+        """Whether its Orders are kept on this computer, where only the person files them; else they are issues on GitHub."""
+        from kernel import project_tree
+        return (self.k.config.raw().get("github") or {}).get("kind") == "local" if self.is_sia else project_tree.is_here(self.repo)
+
     @cached_property
     def gh(self):
         from kernel import project_tree, workflow_host  # avoids a circular import

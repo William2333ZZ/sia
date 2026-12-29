@@ -198,11 +198,6 @@ class Guide:
         say("", "5. Your project")
         k = Kernel(self.home)
         k.config.read_machine()
-        if (k.config.raw().get("github") or {}).get("kind") != "local":
-            raise Stopped(runs.EXIT_REFUSED, "This home takes its Orders from GitHub, and this command connects only a "
-                                             "folder on this machine.", "Connect a GitHub repository with:",
-                          f'  {doctor.sia(self.home, "project", "onboard")} <owner>/<repo> --check "<test command>"'
-                          + (f" --folder {shlex.quote(str(self.folder))}" if self.folder else ""))
         there = projects.registered(k)
         if self.folder is None and there:
             self.project = list(there.values())[-1]

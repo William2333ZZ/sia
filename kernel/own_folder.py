@@ -61,11 +61,6 @@ class Meeting:
     odd: str = ""                                         # why SIA cannot work on the files of both together
 
 
-def local(k) -> bool:
-    """Whether this home is one without GitHub: only there does a project come from a folder."""
-    return (k.config.raw().get("github") or {}).get("kind") == "local"
-
-
 def folder_of(k, p: project_tree.Project) -> project_tree.Folder:
     """The person's own folder of p, as git has it now. ConfigError, for the person, when SIA knows none, cannot read it, or finds
     nothing there to go by."""
@@ -210,7 +205,7 @@ def take(k, p: project_tree.Project, met: Meeting) -> None:
 def take_newer(k, p: project_tree.Project, run: str) -> str:
     """What the person committed since comes into SIA's copy, before a Run of p starts from it. "", or why the Run starts without it: it
     goes on all the same, as the folder can be away for a while."""
-    if not local(k):
+    if not p.here:
         return ""
     try:
         met = _caught_up(k, p, folder_of(k, p))
@@ -295,11 +290,9 @@ def to_bring_in(k) -> list[dict]:
     stuck: each whose work does not fit, {"run", "files", "builds_on", "command"}: where, the Runs among left_out that it was made on and
     would fit with, and the command that leaves it out too. left_out: those that SIA offers no more, as the person left them out, or changed
     or removed there since what they made."""
-    if not local(k):
-        return []
     copies, found = project_tree.local_copies(k), []
     for p in projects.registered(k).values():
-        if p.name not in copies:
+        if not p.here or p.name not in copies:
             continue
         entry = {"name": p.name, "runs": [], "command": "", "branch": None, "along": [], "stuck": [], "left_out": [], "why": ""}
         try:
@@ -334,7 +327,7 @@ def left_behind(k, name: str) -> str:
     """The Orders of a project that SIA finished and whose work is not in the person's folder, up to the verb. "" for none, and where SIA
     cannot look into that folder."""
     p = projects.registered(k).get(name)
-    if p is None or not local(k) or name not in project_tree.local_copies(k):
+    if p is None or not p.here or name not in project_tree.local_copies(k):
         return ""
     try:
         met = meet(k, p, folder_of(k, p))
@@ -368,7 +361,7 @@ def command(k, action: str, name: str | None, as_json: bool, orders: Iterable[st
     of that branch has now, as when the person had newer commits there than the Run whose check passed. It is false when nothing came."""
     p, done, stuck, more, untested = projects.registered(k).get(name), [], (), "", False
     which = {"bring": "", "leave-out": " that you do not want in your folder", "offer": " that SIA is to offer again"}[action]
-    if p is None or not local(k):
+    if p is None or not p.here:
         code, says = runs.EXIT_REFUSED, (
             f"What SIA finishes for {name} comes as a pull request to {p.repo}, not into a folder." if p else
             f"SIA has no project named {name}." if name else
