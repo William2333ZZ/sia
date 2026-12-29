@@ -44,6 +44,7 @@ sia demo
 - 你一批准 Order，SIA 就锁定它的文字，各个工位照着做的就是你读过的那一份。
 - 工位遇到要你拿主意的事，会停下来问你。用 `sia inbox` 能看到它问什么、为什么问，这次 Run 会等你回答。
 - Review 不放行、测试没通过，或者和更新的代码冲突，Order 都会退回 Implement。Review 最多连续退回两次，Kernel 在一次 Run 里最多退回两次。再不过，这次 Run 就以失败结束，什么也不交付。最后一次审查时如果只剩个别情况没满足，改动照样放行，这些情况另立一条后续 Order。
+- 改动经过了 Review 审查、Order 还是失败的，SIA 会自己再做一次。还是不行，就等你决定。
 - 如果项目在 GitHub 上，最后一步是开一个 pull request，合不合并由你决定。
 - 项目可以有自己的 Line，比如动手之前先写计划。见[给你的项目做一条 Line](docs/build-your-own-line.md)。
 

@@ -19,9 +19,9 @@ Kept per program (one Line, one program: Claude Code, Codex); one program paused
   finds nothing wrong, and the dispatcher carries on the Runs that stopped for it. The decision maker is told that it works again
   when a call has gone through, or at once when they changed something themselves.
 
-One Order failing again and again is not handled here: after one failure the Kernel withdraws its approval and adds
-sia-failed, and it is not dispatched again by itself (order_queue.settle_item). Plan usage readings are only shown
-to a person; no decision here uses them.
+One Order failing again and again is not handled here: SIA tries it once more by itself at most, then the Kernel withdraws
+its approval and adds sia-failed, and only a person's yes has it done again (order_queue.settle_item). Plan usage readings
+are only shown to a person; no decision here uses them.
 
 SIA's own picking (ADR-0024) stopping to wait for a person is a gate here too, named "picking" rather than a program.
 kernel/picking.py decides whether it stops; how the decision maker is told and how it reopens (`sia unpause`) are the

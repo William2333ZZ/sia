@@ -103,18 +103,22 @@ MAX_LAST_CHANGE = 5_000_000  # bytes
 def last_try(k, a: dict) -> None:
     """Before the first call of a Run on an Order that failed before: put what the failed one made, and what Review said of it
     last, into LAST_TRY. a["last_try"] has the stations told so (workflow_host.orchestrator_input).
-    Only of a Run that Review judged: what any other left can be half a change. A Run that was sent back with its own change
-    (merge_note) is further than that. Without all this a Run starts from nothing, so no fault here ends it."""
-    order, into = _order(a), Path(a["workspace"]) / LAST_TRY
-    if not order or a.get("phase", "work") != "work" or a.get("history") or a.get("merge_note"):
+    Only of a Run that Review judged: what any other left can be half a change. Not of one that another version overtook
+    (`first_base`): its change was brought onto that version and can take out what came with it, and the check before the swap looks
+    only at what came in while a Run worked (version_flow), so nobody would ask the new one. A Run that was sent back with its own
+    change (merge_note) is further than that. Without all this a Run starts from nothing, so no fault here ends it."""
+    into = Path(a["workspace"]) / LAST_TRY
+    if not _order(a) or a.get("phase", "work") != "work" or a.get("history") or a.get("merge_note"):
         return
     a.pop("last_try", None)
     shutil.rmtree(into, ignore_errors=True)  # stopped before its first call was over, this Run begins once more
     try:
-        old = next((x for x in reversed(k.runs.all())
-                    if _order(x) == order and (runs.is_succeeded(x) or runs.is_failed(x) and _verdicts(x))), None)
-        if old is None or runs.is_succeeded(old):  # done since then, and opened once more
+        if (old := failed_before(k, a)) is None or desks.order_of(old)["title"] != desks.order_of(a)["title"]:
             return
+        if old.get("answers") and desks.order_of(old)["body"] == desks.order_of(a)["body"]:  # they were given to this very text
+            a["answers"] = list(old["answers"])
+        if "first_base" in old:
+            raise ValueError(f"another version came in while {old['id']} worked, and its change can take out what that brought")
         into.mkdir()
         copy = build_review_copy(k, {**old, "phase": "work"}, in_place=False)
         try:
@@ -123,7 +127,7 @@ def last_try(k, a: dict) -> None:
             shutil.rmtree(copy, ignore_errors=True)
         if not 0 < (size := (into / "change.patch").stat().st_size) <= MAX_LAST_CHANGE:
             raise ValueError(f"the change of {old['id']} has {size} bytes")
-        said = _verdicts(old)[-1]
+        said = verdicts(old)[-1]
         (into / "review.md").write_text(f"Verdict: {said['verdict']}\n\n{said.get('report') or ''}\n", encoding="utf-8")
         k.record.event("last_try_handed_on", a["id"], last=old["id"], bytes=size)
         a["last_try"] = {"run": old["number"], "why": brief(old.get("reason") or "", 500)}
@@ -132,17 +136,29 @@ def last_try(k, a: dict) -> None:
         k.record.event("last_try_left_out", a["id"], reason=brief(repr(e)))
 
 
+def failed_before(k, a: dict) -> dict | None:
+    """The last Run before this one that failed at the same Order after Review had judged its change; None when there is none, also once
+    a Run has done the Order and it was opened again. It goes by the number, so an Order with another title now counts too."""
+    order = _order(a)
+    old = next((x for x in reversed(k.runs.all()) if x["number"] < a["number"] and _order(x) == order
+                and (runs.is_succeeded(x) or runs.is_failed(x) and verdicts(x))), None)
+    return old if old and runs.is_failed(old) else None
+
+
 def _order(a: dict) -> tuple | None:
-    """Which Order this Run works on: whose queue it is in, its number and title, and the project that it changes. The number alone can
-    have been another's: a project that is connected anew, with another repository, counts from 1 again, and so does SIA's own queue
-    when it moves to GitHub. One in that queue can also have been for another project before."""
+    """Which Order this Run works on: whose queue it is in, its number, and the project that it changes. One in SIA's own queue can have
+    been for another project before. All this can have been another Order's: a project that is connected anew counts from 1 again, and
+    so does SIA's own queue when it moves to GitHub. Only the title tells those apart."""
     order, project = desks.order_of(a), a.get("project") or {}
-    return order and (order.get("repo"), order.get("number"), order.get("title"), project.get("name"), project.get("repo"))
+    return order and (order.get("repo"), order.get("number"), project.get("name"), project.get("repo"))
 
 
-def _verdicts(a: dict) -> list[dict]:
-    """What Review said of this Run's change, each time that it gave a verdict."""
-    return [h["result"] for h in a.get("history", [])
+def verdicts(a: dict) -> list[dict]:
+    """What Review said of this Run's change, each time that it gave a verdict. One from before the first review copy was of something
+    else, such as a plan on a project's own Line."""
+    history = a.get("history", [])
+    made = next((i for i, h in enumerate(history) if h.get("kernel") == "review_copy" and h.get("ok")), len(history))
+    return [h["result"] for h in history[made:]
             if h.get("role") == "reviewer" and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
 
 

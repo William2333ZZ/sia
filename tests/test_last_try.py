@@ -20,6 +20,7 @@ from kernel import order_drafts, projects, review_copy, workflow_host
 
 REPO = Path(__file__).resolve().parent.parent
 
+COPY = {"kernel": "review_copy", "ok": True}
 FAIL = {"role": "reviewer", "result": {"verdict": "fail", "report": "The list is printed in the old order."}}
 
 
@@ -32,7 +33,7 @@ class LastTry(unittest.TestCase):
             kernel_dir=self.root / "kernel", runs=types.SimpleNamespace(all=lambda: self.every),
             record=types.SimpleNamespace(event=lambda kind, run, **fields: self.events.append((kind, run, fields))))
 
-    def run_of(self, number: int, change=None, status="failed", of=7, history=(FAIL,), **fields) -> dict:
+    def run_of(self, number: int, change=None, status="failed", of=7, history=(COPY, FAIL), **fields) -> dict:
         """A Run whose work copy began with the same files as every other one here. change: what its builder did to it."""
         a = {"id": f"a-{number:04d}", "number": number, "status": status, "phase": "work", "history": list(history),
              "reason": "Review did not pass the change: the old order.", "item": {"number": of, "title": "t", "body": "b"},
@@ -104,14 +105,14 @@ class LastTry(unittest.TestCase):
     def test_it_is_the_newest_failed_one_of_that_order_that_review_judged(self):
         self.run_of(1, self.new_order)
         self.run_of(2, lambda impl: (impl / "second.txt").write_text("2\n"),
-                    history=[FAIL, {"role": "reviewer", "result": {"verdict": "pass", "report": "Good now."}},
-                             {"role": "reviewer", "result": {"done": True}}, {"kernel": "review_copy", "ok": True}]
+                    history=[COPY, FAIL, {"role": "reviewer", "result": {"verdict": "pass", "report": "Good now."}},
+                             {"role": "reviewer", "result": {"done": True}}, COPY]
                     ).update(phase="check", check={"workspace": str(self.root)})  # it failed at the check of the new version
         self.run_of(3, self.new_order, history=())  # its program stopped before Review
+        self.run_of(8, self.new_order, history=[FAIL])  # that was Review's word on its plan, before there was a change
         self.run_of(4, self.new_order, status="abandoned")  # a person gave it up
         self.run_of(5, self.new_order, of=8)
         self.run_of(6, self.new_order, item=None, order=self.shop())
-        self.run_of(7, self.new_order, item={"number": 7, "title": "Another one, from before SIA was on GitHub", "body": "b"})
         a = self.begins()
         self.assertEqual(a["last_try"]["run"], 2)
         folder = Path(a["workspace"]) / "last-try"
@@ -139,6 +140,16 @@ class LastTry(unittest.TestCase):
         a = self.begins()
         self.assertEqual((self.left(a), a.get("last_try"), self.events), ([], None, []))
 
+    def test_a_change_that_another_version_overtook_is_left_out(self):
+        """It was brought onto that version, so it can take out what came with it. The new Run begins after that, and the check before the
+        swap asks a Run only about what came in while it worked."""
+        self.run_of(3, self.new_order, first_base=4)
+        a = self.begins()
+        self.assertEqual((self.left(a), a.get("last_try")), ([], None))
+        (kind, _, fields), = self.events
+        self.assertEqual(kind, "last_try_left_out")
+        self.assertIn("another version came in while a-0003 worked", fields["reason"])
+
     def test_a_run_of_a_project_leaves_out_what_its_change_leaves_out(self):
         def change(impl: Path) -> None:
             (impl / ".gitignore").write_text("*.log\n")
@@ -162,18 +173,31 @@ class LastTry(unittest.TestCase):
         review_copy.last_try(self.k, a)
         self.assertEqual((self.left(a), a.get("last_try")), ([], None), "and nothing once the failed one's files are gone")
 
+    def test_what_the_person_answered_goes_along_while_the_text_of_the_order_is_the_same(self):
+        said = [{"role": "implementer", "question": "Which order?", "answer": "By date."}]
+        old = self.run_of(3, self.new_order, answers=said)
+        self.assertEqual(self.begins()["answers"], said)
+        other = self.begins(10, item={"number": 7, "title": "t", "body": "Sort them by name."})
+        self.assertEqual((other.get("answers"), other["last_try"]["run"]), (None, 3))
+        shutil.rmtree(old["workspace"])
+        self.assertEqual(self.begins(11)["answers"], said, "also when nothing of the change can be handed on")
+
     def test_a_run_that_is_further_keeps_what_it_has(self):
-        self.run_of(3, self.new_order)
+        self.run_of(3, self.new_order, answers=[{"role": "implementer", "question": "Which order?", "answer": "By date."}])
         for further in ({"history": [{"role": "implementer", "result": {}}]}, {"merge_note": "They do not merge."}, {"phase": "check", "check": {}},
                         {"item": None}):
             with self.subTest(further):
                 a = {**self.run_of(9 + len(self.every), status="running", history=()), **further}
                 review_copy.last_try(self.k, a)
-                self.assertEqual((self.left(a), a.get("last_try"), self.events), ([], None, []))
+                self.assertEqual((self.left(a), a.get("last_try"), a.get("answers"), self.events), ([], None, None, []))
 
     def test_a_first_run_gets_nothing(self):
         a = self.begins()
         self.assertEqual((self.left(a), a.get("last_try"), self.events), ([], None, []))
+        said = [{"role": "implementer", "question": "Which order?", "answer": "By date."}]
+        self.run_of(3, self.new_order, answers=said, item={"number": 7, "title": "Another one, from before SIA was on GitHub", "body": "b"})
+        a = self.begins(10)
+        self.assertEqual((self.left(a), a.get("last_try"), a.get("answers"), self.events), ([], None, None, []))
 
     def test_what_cannot_be_handed_on_is_said_and_stops_nothing(self):
         def gone(old: dict) -> None:

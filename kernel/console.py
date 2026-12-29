@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 from kernel import config, doctor, kernels, launcher, runs
 
 URL = "https://github.com/William2333ZZ/sia-console.git"
-COMMIT = "bc36b53562ec5e0d56614b012bbfac88cd4add06"  # docs/operator-guide.md, Releases, says when to move it
+COMMIT = "b9cc102f84f19c5065cbe01599bccb1c2b330aaa"  # docs/operator-guide.md, Releases, says when to move it
 FOLDER = launcher.HOME / ".sia-open"  # the page as downloaded, and for each home the lock of its page
 DOWNLOAD_SECONDS = 60
 UNUSED_MINUTES = 24 * 60  # a page that a click opened ends after so long without a tab: browsers put one to sleep that nobody looks at

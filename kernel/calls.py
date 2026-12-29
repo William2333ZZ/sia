@@ -40,13 +40,14 @@ ANSWER_PREFIXES = (ANSWER_PREFIX, "决定方的回答：")
 
 
 def _with_answers(a: dict, prompt: str) -> str:
-    """The decision maker's answers in this Run, appended as written to every later material for the implementer and
-    the reviewer; both see the same copy. Not appended while the self-change check works its task (another task).
+    """The decision maker's answers in this Run, and in the failed one before it (review_copy.last_try), appended as written to every
+    later material for the implementer and the reviewer; both see the same copy. Not appended while the self-change check works its
+    task (another task).
     The call that hands an answer back to the side that asked is itself the answer: not appended again."""
     answers = a.get("answers") or []
     if not answers or a.get("phase", "work") != "work" or prompt.startswith(ANSWER_PREFIXES):
         return prompt
-    lines = ["", "", "[Kernel: the decision-maker's answers in this Run, as written; the builder and the reviewer see the "
+    lines = ["", "", "[Kernel: the decision-maker's answers on this Order, as written; the builder and the reviewer see the "
              "same copy, and they stand]"]
     for i, x in enumerate(answers, 1):
         who = "The builder" if x.get("role") == "implementer" else "The reviewer"

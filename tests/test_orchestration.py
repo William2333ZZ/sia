@@ -392,21 +392,22 @@ class ReturnForFixes(Case):
         self.assertNotEqual(reviews[0]["session"], reviews[1]["session"], "every review round is a new session")
         self.assertEqual(self.home.attempts()[0]["status"], "succeeded")
 
-    def test_reaching_the_return_limit_ends_in_failure(self):
+    def test_reaching_the_return_limit_ends_in_failure_and_so_does_the_second_try(self):
         impl = {"turns": [{"result": {"skill": "implement"}},
                           {"write_files": {"feature.py": "x = 1\n"}, "commit": "做", "result": {"handoff": "review"}}]}
         reviewer = {"turns": [{"result": {"verdict": "fail", "report": "不行"}}] * 3 + [{"result": {"done": True}}]}
         self.home.config(implementer=impl, reviewer=reviewer)
         n = self.home.file_and_approve()
-        self.serve()
-        a = self.home.attempts()[0]
-        self.assertEqual(a["status"], "failed")
-        self.assertEqual(len([c for c in self.home.calls() if c["skill"] == "code-review"]), 3)
+        self.assertIn(f"Not done this round: #{n}\n", self.serve().stdout)
+        first, second = self.home.attempts()
+        self.assertEqual((first["status"], second["status"], second["last_try"]["run"]), ("failed", "failed", 1))
+        self.assertEqual(len([c for c in self.home.calls() if c["skill"] == "code-review"]), 6, "three looks for each Run")
         self.assertIn("sia-failed", self.home.gh.get_issue(n)["labels"])
         self.assertEqual(self.home.gh.get_issue(n)["state"], "open")
 
-    def test_a_new_try_begins_with_the_change_that_failed(self):
-        """Both stations are told of it, and can read it from where they stand. The builder puts it in with the command that the note names."""
+    def test_the_second_try_begins_with_the_change_that_failed(self):
+        """SIA starts it by itself. Both stations are told of the change, and can read it from where they stand. The builder puts it in with
+        the command that the note names."""
         told = "git apply --reject ../last-try/change.patch"
         impl = {"turns": [{"result": {"skill": "implement"}},
                           {"write_files": {"feature.py": "x = 1\n"}, "commit": "one", "result": {"handoff": "review"}}],
@@ -419,12 +420,12 @@ class ReturnForFixes(Case):
                     "when_prompt": {told: {"turns": [{**PASS, "run": [["cat", "../last-try/review.md"]]}, {"result": {"done": True}}]}}}
         self.home.config(implementer=impl, reviewer=reviewer)
         n = self.home.file_and_approve("Two files", "Done when both files are there.")
-        self.serve()
-        self.assertEqual([a["status"] for a in self.home.attempts()], ["failed"])
-        self.assertEqual(self.home.sia("approve", str(n)).returncode, 0)
-        self.serve()
+        out = self.serve().stdout
         first, second = self.home.attempts()
-        self.assertEqual((second["status"], second["last_try"]["run"]), ("succeeded", 1), second["reason"])
+        self.assertEqual((first["status"], second["status"], second["last_try"]["run"]), ("failed", "succeeded", 1), second["reason"])
+        self.assertIn(f"Done this round: #{n}", out)
+        self.assertNotIn("Not done", out)
+        self.assertEqual((self.home.gh.get_issue(n)["state"], self.home.gh.get_issue(n)["labels"]), ("closed", ["ready-for-agent"]))
         self.assertIn("- It was given the change of Run 1, which failed at this Order", self.home.sia("status", second["id"]).stdout.splitlines())
         made = Path(second["workspace"]) / "review" / "copy"
         self.assertEqual([(made / x).read_text() for x in ("feature.py", "other.py")], ["x = 1\n", "y = 1\n"])

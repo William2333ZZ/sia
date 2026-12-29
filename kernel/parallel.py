@@ -860,11 +860,15 @@ def _said(proc) -> str:
     return lines[-1] if lines else ""
 
 
+def _came_of(mine: list[dict]) -> tuple[list, list]:
+    """The Orders of these Runs that were done, and those that were not. An Order that was tried twice counts by its last Run."""
+    last = {at: a for a in mine if (at := desks.where(a))}
+    return [at for at, a in last.items() if runs.is_succeeded(a)], [at for at, a in last.items() if runs.is_failed(a)]
+
+
 def _idle_report(k, dm, touched: list[str], held: bool) -> None:
     """held: no free slot may take new work now (Pool.kept_from). Why was told when that began."""
-    mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
-    done = [desks.where(a) for a in mine if desks.where(a) and runs.is_succeeded(a)]
-    failed = [desks.where(a) for a in mine if desks.where(a) and runs.is_failed(a)]
+    done, failed = _came_of([k.runs.get(i) for i in dict.fromkeys(touched)])
     lines = [gates.pause_text(k) or ("SIA can start no new work now, so what you approve waits. `sia status` says why, and what to do." if held else
              "The queue is empty and every slot is free. SIA stays and waits for new work: approve it with "
              "`sia approve <number>`, and a free slot takes it at once.")]
@@ -881,8 +885,7 @@ def _report(k, dm, touched: list[str], serving: bool, stopped: bool,
     k.record.write_summary(k.runs.all())
     mine = [k.runs.get(i) for i in dict.fromkeys(touched)]
     pending = [a for a in k.runs.all() if runs.is_pending(a)]
-    done = [desks.where(a) for a in mine if desks.where(a) and runs.is_succeeded(a)]
-    failed = [desks.where(a) for a in mine if desks.where(a) and runs.is_failed(a)]
+    done, failed = _came_of(mine)
     lines = []
     if stopped and pending:
         lines.append("Stopped: every Run in progress has stopped, workspaces kept. `sia resume` carries them all on.")

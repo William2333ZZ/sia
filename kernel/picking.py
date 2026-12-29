@@ -238,15 +238,21 @@ def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
                            for a in reversed(empty))
         return "picking-empty", f"{len(empty)} picking rounds in a row produced no draft that passes ({detail.rstrip('。')})"
     picked = _picked(attempts)
-    failed = []
+    try:
+        orders = desks.sia(k).items.load(damaged=[])
+    except (OSError, ValueError, AttributeError):  # SIA starts nothing until it is repaired. Who asks meanwhile has each failure counted
+        orders = {}
+    failed: list[int] = []  # each Order once, and none that SIA tries once more by itself, or may: that Run is not settled yet
     for a in reversed([a for a in recent if a.get("item") and a["item"]["number"] in picked
                        and (runs.is_succeeded(a) or runs.is_failed(a))]):
         if not runs.is_failed(a):
             break
-        failed.append(a)
+        rec = orders.get(str(n := a["item"]["number"]), {})
+        if n not in failed and a["id"] not in (rec.get("run"), rec.get("again")):
+            failed.append(n)
     if len(failed) >= s.max_failed_items:
         return "picking-failed", (f"{len(failed)} Orders proposed by picking failed in a row ("
-                                  + ", ".join(f"#{a['item']['number']}" for a in reversed(failed)) + ")")
+                                  + ", ".join(f"#{n}" for n in reversed(failed)) + ")")
     return "", ""
 
 
@@ -258,7 +264,7 @@ def gate(k, attempts: list[dict] | None = None) -> gates.Gate | None:
     if not s.enabled:
         return None
     if attempts is None:  # the dispatcher's every round
-        rests_on = s, gates.cleared_at(k, KIND), follow(k, gates.Ended).changes
+        rests_on = s, gates.cleared_at(k, KIND), follow(k, gates.Ended).changes, desks.sia(k).items.stamp()
         kind, why = k.runs.kept("picking.gate", rests_on, lambda: halt_reason(k, s, k.runs.all()))
     else:
         kind, why = halt_reason(k, s, attempts)

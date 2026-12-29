@@ -304,7 +304,8 @@ def _line(home: _Home) -> Iterator[Row]:
         for at in _approved(home, desk.name):
             if not _undispatched(home, at):
                 state, source = order_queue.source_state(home.k, at[1], home.orders[at], proposed)
-                note = f"after Run {source['number']}" if state == "waiting" else "you put it first" if at[1] in firsts else ""
+                note = (f"after Run {source['number']}" if state == "waiting" else "you put it first" if at[1] in firsts else
+                        f"once more, as Run {failed['number']} failed" if (failed := _tried_again(home, at)) else "")
                 waits.append(((-firsts.get(at[1], 0.0), i, at[1]), Row(_show(at), _order_title(home.orders[at]), note)))
     yield from (row for _, row in sorted(waits, key=lambda x: x[0]))
 
@@ -317,6 +318,12 @@ def _approved(home: _Home, queue: str) -> Iterator[tuple[str, int]]:
         if at[0] == queue and rec.get("approved") and rec.get("lock") and at not in home.on:
             if at not in done or resuming.when(rec["lock"].get("locked_at")) > home.log.ended.get(done[at], float("inf")):
                 yield at
+
+
+def _tried_again(home: _Home, at: tuple[str, int]) -> dict | None:
+    """The Run that failed at this approved Order, when SIA tries it once more by itself (desks.Items.again)."""
+    last = home.orders[at].get("again")
+    return next((a for a in home.attempts if a["id"] == last), None) if last else None
 
 
 def _undispatched(home: _Home, at: tuple[str, int]) -> str:
@@ -699,7 +706,7 @@ def one(k, which: str) -> tuple[int, str]:
     k.runs.recover()
     home = _Home(k)
     if (a := next((a for a in home.attempts if a["id"] == which), None)) is not None:
-        return runs.EXIT_OK, _run_text(home, a)
+        return runs.EXIT_OK, "\n\n".join([_run_text(home, a), *_waits_again(home, a)])
     try:
         at = desks.parse(which)
     except ValueError:
@@ -707,7 +714,8 @@ def one(k, which: str) -> tuple[int, str]:
     on_it = [a for a in home.attempts if desks.where(a) == at]
     same_number = next((a for a in home.attempts if at[0] == desks.SIA and a["number"] == at[1]), None)
     if on_it:
-        more = [f"Before it, on {_show(at)}: " + ", ".join(f"`sia status {a['id']}`" for a in on_it[:-1])] if on_it[1:] else []
+        more = [*_waits_again(home, on_it[-1]),
+                *([f"Before it, on {_show(at)}: " + ", ".join(f"`sia status {a['id']}`" for a in on_it[:-1])] if on_it[1:] else [])]
         if same_number is not None and same_number not in on_it:
             more.append(f"Run {at[1]} is about something else: `sia status {same_number['id']}`")
         return runs.EXIT_OK, "\n\n".join([_run_text(home, on_it[-1]), *more])
@@ -719,6 +727,14 @@ def one(k, which: str) -> tuple[int, str]:
         return runs.EXIT_OK, "\n\n".join([*([_run_text(home, same_number)] if same_number is not None else []), *([stands] if stands else [])])
     return runs.EXIT_REFUSED, (f"SIA has no record of {_show(at)}: no Run worked on it, and you did not approve it. "
                                f"`sia approve {_show(at).lstrip('#')}` has SIA do it, if it is an open Order.")
+
+
+def _waits_again(home: _Home, a: dict) -> list[str]:
+    """Where the Order of this Run stands, when it has a yes that no Run has taken up yet."""
+    at = desks.where(a)
+    rec = home.orders.get(at, {}) if at and at not in home.on else {}
+    said = of_order(home.k, at) if rec.get("approved") and not rec.get("run") else ""
+    return [said] if said else []
 
 
 def _run_text(home: _Home, a: dict) -> str:
@@ -766,7 +782,7 @@ def for_a_program(k) -> str:
 
 
 def of_order(k, at: tuple[str, int]) -> str:
-    """Where an Order stands that no Run worked on yet; "" when this machine has no record of it that it can read."""
+    """Where an Order stands that no Run works on; "" when this machine has no record of it that it can read."""
     try:
         return _stands(_Home(k), at)
     except UNREADABLE:
@@ -774,7 +790,7 @@ def of_order(k, at: tuple[str, int]) -> str:
 
 
 def _stands(home: _Home, at: tuple[str, int]) -> str:
-    """Where an Order stands that no Run worked on yet; "" when this machine has no record of it."""
+    """Where an Order stands that no Run works on; "" when this machine has no record of it."""
     desk, rec, order = desks.named(home.k, at[0]), home.orders.get(at, {}), _show(at)
     issue = desk.gh.get_issue(at[1]) if desk.here else None
     if not rec and issue is None:
@@ -789,4 +805,5 @@ def _stands(home: _Home, at: tuple[str, int]) -> str:
     if why := _undispatched(home, at):
         return f"{order} {title}: you approved it, but it cannot start. {why}."
     before = next((i for i, row in enumerate(_line(home)) if row.name == order), 0)
-    return f"{order} {title}: you approved it, and it waits in line" + (f" behind {before} more." if before else ", next.")
+    said = "SIA tries it once more by itself" if _tried_again(home, at) else "you approved it"
+    return f"{order} {title}: {said}, and it waits in line" + (f" behind {before} more." if before else ", next.")
