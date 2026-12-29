@@ -75,7 +75,7 @@ elif args[:2] == ["repo", "view"]:
 elif args[:2] == ["label", "list"]:
     print(json.dumps([{"name": "ready-for-agent"}]))
 elif args[:1] == ["api"]:
-    print("# goal", end="")
+    print("# goal" if "-H" in args else json.dumps([{"name": "GOAL.md", "type": "file"}]), end="")
 '''
 
 class RealChannel(unittest.TestCase):
@@ -94,7 +94,8 @@ class RealChannel(unittest.TestCase):
         seen = {"get_issue": [gh.get_issue(n) for n in (1, 2, 3, 4)],
                 "list_issues": [gh.list_issues(), gh.list_issues(state="all")], "list_finished": gh.list_finished("2026-01-01"),
                 "find_pr": gh.find_pr("sia/a-0001"), "get_pr": gh.get_pr(12),
-                "visibility": gh.visibility(), "labels": gh.labels(), "read_file": gh.read_file("GOAL.md", "main")}
+                "visibility": gh.visibility(), "labels": gh.labels(), "read_file": gh.read_file("GOAL.md", "main"),
+                "names": gh.names("", "main")}
         self.assertEqual(set(seen), set(GH_READS), "the sweep calls every read pinned in test_boundaries.GH_READS")
         nothing_untrusted(self, json.dumps(seen, ensure_ascii=False), "a read let untrusted text through")
         one, stranger, nobody, friend = seen["get_issue"]

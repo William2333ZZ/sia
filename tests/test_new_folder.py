@@ -1,0 +1,291 @@
+"""A folder that SIA has not seen before (kernel/new_folder.py): what its first commit would hold, `sia project first-commit`, which makes
+it, and the command that SIA finds for its tests.
+
+Real git in throwaway folders, a fake GitHub, no agent. One command reruns it: python3 -m unittest tests.test_new_folder -v
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from kernel import launcher, new_folder
+from kernel.supervisor import Kernel
+from tests.test_onboard import LocalHome
+from tests.test_projects import git
+
+
+class Case(LocalHome):
+    def setUp(self) -> None:
+        super().setUp()
+        self.local_home()
+        self.k = Kernel(self.home.path)
+        self.shop = self.home.path / "shop"
+        self.shop.mkdir()
+
+    def write(self, *names: str, folder: Path | None = None) -> None:
+        """These files in the person's folder, each with its name in it."""
+        for name in names:
+            file = (folder or self.shop) / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"{name}\n")
+
+    def out(self) -> dict[str, str]:
+        """What stays out of the first commit, and why."""
+        return dict(new_folder.look(self.shop).out)
+
+    def asked(self, target: object = None, **how) -> dict:
+        """What the page hears before a project is connected."""
+        return json.loads(self.k.onboard(str(target or self.shop), dry_run=True, as_json=True, **how)[1])
+
+    def first_commit(self, *args: str, folder: Path | None = None, expect: int = 0) -> str:
+        r = self.home.sia("project", "first-commit", *([str(folder or self.shop)]), *args)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        return r.stdout.rstrip("\n")
+
+    def committed(self, what: str = "HEAD") -> list[str]:
+        return git(self.shop, "ls-tree", "-r", "-z", "--name-only", what).split("\0")[:-1]
+
+    def assert_clean(self) -> None:
+        self.assertEqual(git(self.shop, "status", "--porcelain"), "")
+
+
+class WhatItHolds(Case):
+    def test_what_can_hold_a_secret_stays_out(self):
+        secret = [".env", ".env.local", "api/.env", "server.pem", "server.key", "a.p12", "a.pfx", "a.jks", "a.keystore", "a.kdbx", "id_rsa", "id_dsa.old",
+                  "id_ecdsa", "keys/id_ed25519.pub", "credentials.json", "credentials-shop.json", "service-account-1.json", ".netrc", ".npmrc", ".pypirc"]
+        self.write(*secret, ".ssh/known_hosts", ".aws/config", "old/.gnupg/ring", ".env.example", ".env.sample", ".env.template", "env.js")
+        self.assertEqual(self.out(), {x: "secret" for x in (*secret, ".ssh/", ".aws/", "old/.gnupg/")})
+        self.assertEqual(new_folder.look(self.shop).paths, (".gitignore", ".env.example", ".env.sample", ".env.template", "env.js"))
+
+    def test_what_a_tool_makes_stays_out_whatever_its_folder_is_called(self):
+        self.write("node_modules/a/i.js", "web/node_modules/b.js", "__pycache__/a.pyc", ".DS_Store", ".next/x", ".gradle/x", "DerivedData/x", "my env/pyvenv.cfg",
+                   "my env/lib/x.py", "target/CACHEDIR.TAG", "target/x", "dist/page.html", "build/page.html", "a.txt")
+        self.assertEqual(self.out(), {x: "made" for x in ("node_modules/", "web/node_modules/", "__pycache__/", ".DS_Store", ".next/", ".gradle/", "DerivedData/",
+                                                         "my env/", "target/")})
+        self.assertEqual(new_folder.look(self.shop).paths, (".gitignore", "a.txt", "build/page.html", "dist/page.html"))
+
+    def test_a_file_over_50_mb_stays_out_and_no_other_one(self):
+        for name, size in (("films/[1] a*b?.mov ", 50_000_001), ("films/two\nlines.mov", 50_000_001), ("films/fits.mov", 50_000_000)):
+            self.write(name)
+            os.truncate(self.shop / name, size)
+        self.write("films/1 a-b-.mov ", "copy/films/[1] a*b?.mov ")
+        self.assertEqual(self.out(), {"films/[1] a*b?.mov ": "large", "films/two\nlines.mov": "large"})
+        (self.shop / "films/fits.mov").unlink()
+        self.first_commit()
+        self.assertEqual(self.committed(), [".gitignore", "copy/films/[1] a*b?.mov ", "films/1 a-b-.mov "])
+        self.assert_clean()
+
+    def test_what_the_persons_own_gitignore_says_counts_more(self):
+        self.write("keep.pem", "other.pem", "notes/diary.txt", "a.txt")
+        (self.shop / ".gitignore").write_text("notes/\n!keep.pem")
+        self.assertEqual(self.out(), {"other.pem": "secret"}, "what they leave out themselves is no news to them")
+        self.first_commit()
+        self.assertEqual(self.committed(), [".gitignore", "a.txt", "keep.pem"])
+        self.assertRegex((self.shop / ".gitignore").read_text(), r"\A# .+\n\*\.pem\n\nnotes/\n!keep\.pem\Z")
+
+    def test_a_program_hears_how_much_goes_in_and_twenty_of_those_that_stay_out(self):
+        self.write("a.txt", *(f"{n:02}/node_modules/x" for n in range(22)), "z/.env")
+        said = self.asked()
+        holds = said["holds"]
+        self.assertEqual((said["needs"], holds["files"], len(holds["out"]), holds["more"]), ("commit", 2, 20, 3))
+        self.assertEqual(holds["out"][:2], [{"path": "z/.env", "why": "secret"}, {"path": "00/node_modules/", "why": "made"}], "a secret is never among the rest")
+        self.first_commit()
+        self.assertEqual((self.committed(), holds["bytes"]), ([".gitignore", "a.txt"], sum((self.shop / x).stat().st_size for x in self.committed())))
+
+    def test_a_folder_with_a_repository_of_its_own_in_it_is_refused_at_any_depth(self):
+        self.write("a.txt", "node_modules/tool/x")
+        git(self.shop, "init", "-q", "node_modules/tool")
+        self.assertEqual(self.asked()["needs"], "commit", "nothing of it would go in")
+        self.write("apps/web/site/a.txt")
+        git(self.shop, "init", "-q", "apps/web/site")
+        says = f"{self.shop} is not a git repository, and apps/web/site in it is a git repository of its own. Name the folder of one project."
+        self.assertEqual((self.asked()["says"], self.first_commit(expect=2)), (says, says))
+        self.assertFalse((self.shop / ".git").exists())
+
+    def test_looking_and_making_start_no_program_of_the_folder_and_looking_changes_nothing(self):
+        git(self.shop, "init", "-q")
+        self.write("a.txt", ".env")
+        now = self.trap(self.shop)
+        before = now()
+        self.assertEqual(self.asked()["needs"], "commit")
+        self.assertEqual(now(), before)
+        self.first_commit()
+        now()
+
+
+class TheFirstCommit(Case):
+    def test_it_takes_in_what_was_said_and_the_project_can_be_connected(self):
+        self.write("a.txt", "src/b.txt", ".env.local", "node_modules/x")
+        line = re.search(r"^  sia (project first-commit .+)$", self.onboard(str(self.shop), expect=2), re.M)[1]
+        self.assertEqual(line, f"project first-commit {self.shop}")
+        self.assertEqual(self.first_commit(), f"The first commit of {self.shop} has 3 files. .env.local and node_modules/ stayed out, and .gitignore names them.")
+        self.assertEqual(self.committed(), [".gitignore", "a.txt", "src/b.txt"])
+        self.assertEqual(git(self.shop, "log", "--format=%D %an %cn %s"), "HEAD -> main SIA Kernel SIA Kernel First commit\n")
+        self.assert_clean()
+        self.write(".env.example")
+        git(self.shop, "add", "-A")
+        self.assertEqual(git(self.shop, "diff", "--cached", "--name-only"), ".env.example\n", "later the person's git keeps the same files out")
+        self.assertEqual(self.asked()["needs"], "check")
+
+    def test_a_folder_that_has_a_commit_stays_as_it_is(self):
+        self.write("a.txt")
+        self.assertEqual(json.loads(self.first_commit("--json"))["made"], True)
+        before = self.on_disk(self.shop)
+        self.assertEqual(json.loads(self.first_commit("--json")), {"made": False, "says": f"{self.shop} has a commit already, so there is nothing to make."})
+        self.assertEqual(self.on_disk(self.shop), before)
+
+    def test_what_was_staged_before_goes_in_only_as_it_is_now(self):
+        """On the branch that the person has open. A key staged by hand is the case that matters: git add -f, or before they wrote .gitignore."""
+        self.write("a.txt", ".env")
+        git(self.shop, "init", "-q", "-b", "trunk")
+        git(self.shop, "add", "-f", "-A")
+        self.first_commit()
+        self.assertEqual((self.committed("trunk"), git(self.shop, "branch", "--show-current")), ([".gitignore", "a.txt"], "trunk\n"))
+        self.assert_clean()
+
+    def test_an_empty_folder_gets_an_empty_one(self):
+        self.assertEqual(self.first_commit(), f"The first commit of {self.shop} has no files.")
+        self.assertEqual((self.committed(), sorted(x.name for x in self.shop.iterdir())), ([], [".git"]))
+        self.assert_clean()
+
+    def test_a_first_commit_that_somebody_else_makes_meanwhile_stays(self):
+        self.write("a.txt")
+        git(self.shop, "init", "-q")
+        with self.git_after(f"case \"$*\" in *update-ref*) {shutil.which('git')} -C {self.shop} commit -q --allow-empty -m theirs;; esac"):
+            self.assertIn("Do this again", self.first_commit(expect=2))
+        self.assertEqual(git(self.shop, "log", "--format=%s"), "theirs\n")
+        self.assertIn("has a commit already", self.first_commit())
+
+    def test_one_that_was_cut_off_anywhere_is_finished_by_the_next(self):
+        for step in ("hash-object", "write-tree", "commit-tree", "read-tree", "update-ref"):
+            with self.subTest(step):
+                self.shop = self.home.path / step
+                self.shop.mkdir()
+                self.write("a.txt", ".env", "keep.pem", "other.pem")
+                (self.shop / ".gitignore").write_text("!keep.pem\n")
+                with self.git_after(f"case \"$*\" in *{step}*) exit 97;; esac"):
+                    self.first_commit(expect=2)
+                self.assertEqual(self.asked()["needs"], "commit")
+                self.first_commit()
+                self.assertEqual((self.committed(), (self.shop / ".gitignore").read_text().count("#")), ([".gitignore", "a.txt", "keep.pem"], 1))
+                self.assert_clean()
+
+    @unittest.skipUnless(launcher.SYSTEM == "darwin", "only a Mac's git reads names so")
+    def test_on_a_mac_a_name_with_an_accent_is_the_one_that_the_persons_git_reads(self):
+        self.write("e\u0301te\u0301.txt")  # as older programs of a Mac write it
+        self.assertEqual(self.k.config.raw()["github"], {"kind": "local"})
+        new_folder.make(self.shop, new_folder.look(self.shop))
+        self.assertEqual(self.committed(), ["\u00e9t\u00e9.txt"])
+        self.assert_clean()
+
+    def test_a_folder_that_sia_cannot_start_from_gets_none(self):
+        self.write("work/a-0001/impl/x", "code/app/a.txt", folder=self.home.path)
+        git(self.home.path, "init", "-q", "--bare", "bare")
+        (self.home.path / "front/docs").mkdir()
+        for folder, why in (("gone", "There is no folder"), ("bare", "is a bare git repository without a commit"), ("front/docs", "is inside the git repository"),
+                            ("work/a-0001/impl", "is a folder that SIA works in")):
+            with self.subTest(folder):
+                at = self.home.path / folder
+                before = at.exists() and self.on_disk(at)
+                self.assertIn(why, self.first_commit(folder=at, expect=2))
+                self.assertEqual(at.exists() and self.on_disk(at), before)
+        with mock.patch.object(launcher, "HOME", self.home.path / "code/app"):
+            self.assertIn("holds more than one project", self.asked(self.home.path / "code")["says"])
+
+
+class WhatTestsIt(Case):
+    def found(self, files: dict[str, str]) -> tuple[str, str] | None:
+        """What SIA finds in a folder whose last commit has these files."""
+        self.shop = self.home.path / f"shop {len(list(self.home.path.iterdir()))}"
+        git(self.home.path, "init", "-q", str(self.shop))
+        for name, text in files.items():
+            self.write(name)
+            (self.shop / name).write_text(text)
+        git(self.shop, "add", "-A")
+        git(self.shop, "commit", "-q", "--allow-empty", "-m", "one")
+        said = self.asked()
+        self.assertEqual(said["needs"], "check")
+        return said["found"] and (said["found"]["check"], said["found"]["where"])
+
+    def test_npm(self):
+        def package(test: str, **more) -> str:
+            return json.dumps({"scripts": {"test": test}, **more})
+        works, needs = package("jest"), {"devDependencies": {"jest": "1"}}
+        for files, check in (({}, "npm test"), ({"package-lock.json": ""}, "npm ci && npm test"), ({"pnpm-lock.yaml": ""}, "pnpm install --frozen-lockfile && pnpm test"),
+                             ({"yarn.lock": ""}, "yarn install --frozen-lockfile && yarn test"), ({"package.json": package("jest", **needs)}, "npm install && npm test")):
+            with self.subTest(files):
+                self.assertEqual(self.found({"package.json": works, "Makefile": "test:\n", **files}), (check, "package.json"))
+        for none in (package("echo \"Error: no test specified\" && exit 1", **needs), json.dumps({"name": "shop"})):
+            with self.subTest(none):
+                self.assertIsNone(self.found({"package.json": none}))
+
+    def test_make(self):
+        for text, check in (("all: a.o\n\ntest: all\n\t./run\n", "make test"), ("lint check:: all\n", "make check"), ("check:\ntest:\n", "make test"),
+                            (".PHONY: test\ntest := unit\nsay test\nall:\n\techo test: no\ntest-all:\n", None)):
+            with self.subTest(text):
+                self.assertEqual(self.found({"Makefile": text, "Cargo.toml": ""}), (check, "Makefile") if check else ("cargo test", "Cargo.toml"))
+
+    def test_pytest(self):
+        env = "python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt{} && .venv/bin/python -m pytest"
+        for files, check, where in (
+                ({"pyproject.toml": "[tool.pytest.ini_options]\n"}, "python3 -m pytest", "pyproject.toml"), ({"setup.cfg": "[tool:pytest]\n"}, "python3 -m pytest", "setup.cfg"),
+                ({"tox.ini": "[pytest]\n"}, "python3 -m pytest", "tox.ini"), ({"pytest.ini": ""}, "python3 -m pytest", "pytest.ini"),
+                ({"conftest.py": ""}, "python3 -m pytest", "conftest.py"), ({"tests/conftest.py": ""}, "python3 -m pytest", "tests/conftest.py"),
+                ({"requirements-dev.txt": "pytest\n"}, "python3 -m pytest", "requirements-dev.txt"),
+                ({"requirements.txt": "flask\npytest>=8\n", "pyproject.toml": "pytest"}, env.format(""), "requirements.txt"),
+                ({"requirements.txt": "flask\n", "requirements-dev.txt": "pytest\n"}, env.format(" -r requirements-dev.txt"), "requirements-dev.txt"),
+                ({"requirements.txt": "flask\n", "pytest.ini": ""}, env.format(" pytest"), "pytest.ini")):
+            with self.subTest(files):
+                self.assertEqual(self.found({"test_a.py": "", **files}), (check, where))
+
+    def test_unittest_in_the_form_that_finds_the_tests(self):
+        """Each command runs, as only that says whether unittest goes into the folder."""
+        one = "import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n"
+        for files, where, count in (({"test_a.py": one}, "test_a.py", [1]), ({"tests/test_a.py": one, "a.txt": ""}, "tests/", [1]),
+                                    ({"tests/__init__.py": "", "tests/unit/__init__.py": "", "tests/unit/test_a.py": one}, "tests/", [1]),
+                                    ({"test_a.py": one, "tests/test_b.py": one, "tests/test_c.py": one}, "test_a.py", [1, 2])):
+            with self.subTest(files):
+                check, says = self.found(files)
+                ran = subprocess.run(["sh", "-ec", check], cwd=self.shop, capture_output=True, text=True)
+                self.assertEqual((says, [int(n) for n in re.findall(r"^Ran (\d+) test", ran.stderr, re.M)], ran.returncode), (where, count, 0), check + ran.stderr)
+        self.assertEqual(self.found({"tests/shop.rs": "", "Cargo.toml": ""}), ("cargo test", "Cargo.toml"), "a folder of that name with no Python in it")
+
+    def test_other_languages_and_none(self):
+        for file, check in (("Cargo.toml", "cargo test"), ("go.mod", "go test ./..."), ("Package.swift", "swift test")):
+            self.assertEqual(self.found({file: ""}), (check, file))
+        self.assertIsNone(self.found({"README.md": "test it by hand\n"}))
+        (self.shop / "go.mod").write_text("in no commit yet\n")
+        self.assertIsNone(self.asked()["found"], "SIA works with what git holds")
+        self.assertIsNone(self.asked(check="nosuchprogram")["found"])
+
+    def test_what_sia_cannot_read_is_no_reason_to_refuse(self):
+        self.assertIsNone(self.found({"package.json": "{", "go.mod": ""}))
+
+    def test_a_repository_on_github_is_looked_at_on_its_default_branch(self):
+        (self.home.kernel / "config.json").write_text(json.dumps({**self.raw(), "github": {"kind": "fake"}}))
+        self.k = Kernel(self.home.path)
+        self.seed({"go.mod": "", "Makefile": "check:\n"}, name="sia-front", branch="trunk")
+        self.seed({"Cargo.toml": ""}, name="sia-front", branch="old")
+        git(self.remote("sia-front"), "symbolic-ref", "HEAD", "refs/heads/trunk")
+        self.project_gh("sia-front").put_file("Makefile", "check:\n", "trunk")
+        self.assertEqual(self.asked("someone/sia-front")["found"], {"check": "make check", "where": "Makefile"})
+        self.assertEqual(self.asked("someone/sia-front", branch="old")["found"], {"check": "cargo test", "where": "Cargo.toml"})
+        for broken in ("names", "read_file"):
+            with self.subTest(broken), mock.patch("kernel.github_channel.time.sleep"):
+                gh = self.project_gh("sia-front")
+                gh._write({**gh._load(), "fail": {broken: -1}})
+                said = self.asked("someone/sia-front")
+                self.assertEqual((said["needs"], said["found"]), ("check", None))
+
+
+if __name__ == "__main__":
+    unittest.main()

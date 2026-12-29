@@ -764,6 +764,18 @@ def mode_of(repo: Path, commit: str, path: str) -> str:
     return git(git_dir(repo), "ls-tree", "--full-tree", commit, "--", path, ok=(0, 128))[1].decode(errors="replace").partition(" ")[0]
 
 
+def names_in(repo: Path, commit: str, folder: str) -> list[str]:
+    """What that commit of a repository or a person's folder has in this folder, as GitHubChannel.names says it."""
+    said = git(git_dir(repo), "ls-tree", "-z", f"{commit}:{folder}", ok=(0, 128))[1]
+    return github_channel.in_tree(os.fsdecode(said))
+
+
+def text_of(repo: Path, commit: str, path: str) -> str | None:
+    """This file of that commit; None when it is not there."""
+    code, said = git(git_dir(repo), "cat-file", "blob", f"{commit}:{path}", ok=(0, 128))
+    return None if code else said.decode(errors="replace")
+
+
 def _entries(repo: Path, tree: str) -> list[tuple[str, str, str]]:
     """Every entry in the tree (mode, object id, path), all the way down."""
     out = []
@@ -931,18 +943,30 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
             else:
                 info.append(f"0 {'0' * 40}\t{path}")
         keep += [x for x in new if x not in tracked and x in found and _safe_rel(x)]
-        shas = _hash_files(repo, copy, [p for p in keep if found[p] == "file"])
-        for path in keep:
-            if found[path] == "link":
-                sha = git(repo, "hash-object", "-w", "--no-filters", "--stdin",
-                           stdin=os.fsencode(os.readlink(copy / path))).strip()
-                info.append(f"120000 {sha}\t{path}")
-            else:
-                mode = "100755" if is_program(copy / path) else "100644"
-                info.append(f"{mode} {shas[path]}\t{path}")
-        if info:
-            git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(info) + "\0")
-        return git(repo, "write-tree", index=index).strip()
+        return _write(repo, index, info + _rows(repo, copy, keep))
+
+
+def _rows(repo: Path, root: Path, paths: Iterable[str]) -> list[str]:
+    """What update-index --index-info takes for these files and links of root, once they are stored in repo as they are."""
+    links = {x: os.readlink(root / x) for x in paths if os.path.islink(root / x)}
+    shas = _hash_files(repo, root, [x for x in paths if x not in links])
+    for path, target in links.items():
+        shas[path] = git(repo, "hash-object", "-w", "--no-filters", "--stdin", stdin=os.fsencode(target)).strip()
+    return [f"{'120000' if x in links else '100755' if is_program(root / x) else '100644'} {shas[x]}\t{x}" for x in paths]
+
+
+def _write(repo: Path, index: Path, rows: list[str]) -> str:
+    """The tree of this index once these rows are in it."""
+    if rows:
+        git(repo, "update-index", "-z", "--index-info", index=index, stdin="\0".join(rows) + "\0")
+    return git(repo, "write-tree", index=index).strip()
+
+
+def store(folder: Path, paths: Iterable[str]) -> str:
+    """The tree of these files of a person's folder, in the repository there, as they are: no filter that the folder names runs, and nothing
+    that is staged there comes along."""
+    with tempfile.TemporaryDirectory(prefix="sia-tree-") as tmp:
+        return _write(git_dir(folder), Path(tmp) / "index", _rows(git_dir(folder), folder, paths))
 
 
 def is_program(file: Path) -> bool:

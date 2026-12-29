@@ -13,7 +13,7 @@ import os
 import sys
 from pathlib import Path
 
-from kernel import decision, desks, keeper, kernel_flow, kernels, own_commands, own_folder, publish, tidy, version_flow
+from kernel import decision, desks, keeper, kernel_flow, kernels, onboard, own_commands, own_folder, publish, tidy, version_flow
 from kernel import changes, console, demo, desktop, doctor, model_login, runs, service, sia_switch, start, status, supply
 from kernel.supervisor import Kernel
 
@@ -131,7 +131,7 @@ def _named(form: str) -> str:
 
 # The options of `sia project` that each action takes.
 PROJECT_OPTIONS = {"onboard": ("check", "branch", "queue", "seats", "line", "folder", "same", "public", "dry_run", "json", "as_name"),
-                   "add": ("check", "branch"), "try": ("json",), "bring": ("json",), "leave-out": ("json",),
+                   "first-commit": ("json",), "add": ("check", "branch"), "try": ("json",), "bring": ("json",), "leave-out": ("json",),
                    "offer": ("json",)}
 # What onboard's say of a project that is connected already.
 CONNECTED = {"folder": "folder <name> <your folder>", "public": "public <name> yes", "queue": "queue <name> own", "line": "line <name> <Line>"}
@@ -143,7 +143,7 @@ def _not_with(args, more: list[str], argv: list[str]) -> str:
     apart = [args.repo] * (args.action == "onboard" and args.repo is not None) + more
     if apart := " ".join(sorted(apart, key=argv.index)) if args.check else "":
         return f"{apart} stands apart from the test command. Put the whole command in quotes, such as --check \"{args.check} {apart}\"."
-    if args.repo is not None and args.action in ("onboard", "try", "bring", "remove", "list"):
+    if args.repo is not None and args.action in ("onboard", "first-commit", "try", "bring", "remove", "list"):
         return f"`sia project {args.action}` does nothing with {args.repo}."
     for name in dict.fromkeys(name for takes in PROJECT_OPTIONS.values() for name in takes):
         if getattr(args, name) not in ("", None, False) and name not in PROJECT_OPTIONS.get(args.action, ()):
@@ -216,7 +216,9 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     sp = command("project", "Connect a project, or change how SIA works on it",
                  "onboard <owner/repo or directory> connects one in one step: it checks the repository, registers it, sets its queue "
                  "and seats, installs its Line, makes the labels, and says how to open the first Order. Running it again changes "
-                 "nothing. try <name> runs its test command once, as a Run does, and says whether it passes. bring <name> brings what SIA finished "
+                 "nothing. first-commit <directory> makes the commit that SIA starts from, in a directory without one: it leaves out what looks "
+                 "like a secret, what a tool makes anew and files over 50 MB, and says so. try <name> runs its test command once, as a Run "
+                 "does, and says whether it passes. bring <name> brings what SIA finished "
                  "into your own folder, when that is what you connected. leave-out <name> <Order> has SIA offer that one no more, and "
                  "offer <name> <Order> has it offer that one again. remove <name> takes a project off again and deletes nothing. "
                  "Each of the others does one thing: add registers a project, and list shows them. queue <name> own puts its "
@@ -227,10 +229,10 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
                  "it should become, and SIA goes by that when it judges the Orders. line <name> <Line> sends its Orders through that "
                  "installed Line, and through the home's when no Line is named. folder <name> <directory> says which one is your own "
                  "checkout, so that SIA's page lists your git worktrees, and no directory forgets it")
-    sp.add_argument("action", choices=("add", "list", "queue", "public", "packages", "goal", "line", "folder", "onboard", "try", "bring",
-                                       "leave-out", "offer", "remove"))
+    sp.add_argument("action", choices=("add", "list", "queue", "public", "packages", "goal", "line", "folder", "onboard", "first-commit",
+                                       "try", "bring", "leave-out", "offer", "remove"))
     sp.add_argument("name", nargs="?", help="the project name (lowercase letters, digits and hyphens); its Orders carry the label project:<name>; "
-                                            "for onboard, your folder of the project, or owner/repo")
+                                            "for onboard, your folder of the project, or owner/repo; for first-commit, a folder")
     sp.add_argument("repo", nargs="?", help="owner/repo on GitHub; for goal, the goal text; for line, the Line name; "
                                             "for folder, your own checkout; for public, yes or no; for packages, no, or yes and the hosts "
                                             "beside the usual registries; for leave-out and offer, finished Orders")
@@ -248,7 +250,8 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     sp.add_argument("--public", action="store_true", help="onboard: everyone may read what SIA writes in this public repository; "
                                                           "without it onboard asks, or refuses where it cannot ask")
     sp.add_argument("--dry-run", action="store_true", help="onboard: only say what it would do; change nothing")
-    sp.add_argument("--json", action="store_true", help="onboard, try, bring, leave-out, offer: the answer for a program. onboard then asks nothing")
+    sp.add_argument("--json", action="store_true", help="onboard, first-commit, try, bring, leave-out, offer: the answer for a program. "
+                                                        "onboard then asks nothing")
     ln = command("line", "Install a Line, list them, or undo an install",
                  "install <directory> takes the directory with line/ inside. back <name> goes back to the package before (ADR-0030)")
     ln.add_argument("action", choices=("install", "list", "back"))
@@ -436,6 +439,8 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.onboard(args.name, name=args.as_name, check=args.check, branch=args.branch,
                                       queue=args.queue, seats=args.seats, line=args.line, folder=args.folder,
                                       same=args.same, public=args.public, dry_run=args.dry_run, as_json=args.json)
+    elif args.cmd == "project" and args.action == "first-commit":
+        code, report = onboard.first_commit(kernel, args.name, args.json)
     elif args.cmd == "project" and args.action == "try":
         code, report = doctor.try_command(kernel, args.name, args.json)
     elif args.cmd == "project" and args.action in ("bring", "leave-out", "offer"):

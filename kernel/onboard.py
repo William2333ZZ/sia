@@ -32,7 +32,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kernel import config, desks, launcher, line_packages, own_folder, project_tree, projects, questions
+from kernel import config, desks, launcher, line_packages, new_folder, own_folder, project_tree, projects, questions
 from kernel.limits import ConfigError, refusal_reason
 from kernel.records import brief
 from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
@@ -53,12 +53,11 @@ class NeedsCommit(Refused):
     """The folder is a project's, and has no commit that SIA can start from. command makes the first one."""
     needs = "commit"
 
-    def __init__(self, folder: Path, why: str) -> None:
-        # An empty folder is a project too, and git makes a commit of nothing only when told that it may.
-        self.command = f"cd {shlex.quote(str(folder))} && git init && git add -A && git commit --allow-empty -m 'First commit'"
-        super().__init__(f"{folder} {why}. SIA starts from a git commit, and the AI reads every file in it. So first name what it should "
-                         "not read, such as .env, in a file .gitignore",
-                         f"To make the first one in this folder:\n  {self.command}")
+    def __init__(self, folder: Path, why: str, holds: new_folder.Holds) -> None:
+        self.folder, self.holds = folder, holds
+        self.command = f"sia project first-commit {shlex.quote(str(folder))}"
+        super().__init__(f"{folder} {why}. SIA starts from a git commit, and the AI reads every file in it",
+                         f"{holds.told()} To make it:\n  {self.command}")
 
 
 class NeedsName(Refused):
@@ -73,8 +72,14 @@ class NeedsSame(Refused):
 
 
 class NeedsCheck(Refused):
-    """The project has no check command yet and none was given, or the one given cannot run."""
+    """The project has no check command yet and none was given, or the one given cannot run. found: the one that seems to test it, and the
+    file that says so (new_folder.found_check)."""
     needs = "check"
+
+    def __init__(self, says: str, found: tuple[str, str] | None = None) -> None:
+        typed, where = found or ("<command>", "")
+        super().__init__(says, f'Give it with --check "{typed}"' + (f", which SIA found in {where}" if found else ""))
+        self.found = found
 
 
 class NeedsWord(Refused):
@@ -151,11 +156,15 @@ def command(k, target: str | None, name: str | None = None, check: str | None = 
 
 def _answer(plan: Plan | None = None, connected: bool = False, why: str | Exception = "") -> str:
     """What --json prints: the plan with its steps, or why there is none and what the person can give to go on."""
-    says = why.says if isinstance(why, Refused) else str(why)
+    says, more = why.says if isinstance(why, Refused) else str(why), {}
+    if isinstance(why, NeedsCommit):
+        more = {"holds": why.holds.for_a_program()}
+    elif isinstance(why, NeedsCheck):
+        more = {"found": dict(zip(("check", "where"), why.found)) if why.found else None}
     return json.dumps({"name": plan.p.name if plan else "", "repo": plan.p.repo if plan else "", "connected": connected,
                        "steps": [{"text": s.text, "change": s.change, "undo": s.undo, "note": s.note} for s in plan.steps] if plan else [],
                        "needs": getattr(why, "needs", ""),
-                       "says": says and f"{says.rstrip('.')}.", "command": getattr(why, "command", "")}, ensure_ascii=False)
+                       "says": says and f"{says.rstrip('.')}.", "command": getattr(why, "command", ""), **more}, ensure_ascii=False)
 
 
 def _ask_for_the_word(e: NeedsWord) -> None:
@@ -240,9 +249,9 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         try:
             entry["check"] = projects.test_command(k, check, here)
         except ValueError as e:
-            raise NeedsCheck(str(e).rstrip("."), "Give one with --check \"<command>\"") from None
+            raise NeedsCheck(str(e).rstrip(".")) from None
     if not entry.get("check"):
-        raise NeedsCheck(WHAT_TESTS_IT, "Give it with --check \"<command>\"")
+        raise NeedsCheck(WHAT_TESTS_IT, _found(k, project_tree.Project(name, repo, branch or "", ()), mine))
     if not branch and before is None and mine is None:
         try:
             entry["branch"] = project_tree.default_branch(k, project_tree.Project(name, repo, "main", tuple(entry["check"])))
@@ -277,6 +286,18 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     plan.first_order = _first_order(raw, plan.p, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)
     return plan
+
+
+def _found(k, p: project_tree.Project, mine: project_tree.Folder | None) -> tuple[str, str] | None:
+    """The command that seems to test the project, from the files in the commit that SIA starts from. It is only offered, so whatever goes wrong
+    here is no reason to refuse."""
+    try:
+        if mine:
+            return new_folder.found_check(lambda x: project_tree.names_in(mine.path, mine.at, x), lambda x: project_tree.text_of(mine.path, mine.at, x))
+        gh, ref = project_tree.channel(k, p), p.branch or project_tree.default_branch(k, p)
+        return new_folder.found_check(lambda x: gh.names(x, ref), lambda x: gh.read_file(x, ref))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 # What a check command has to be, for a person who gives the first one.
@@ -386,9 +407,10 @@ def start_of(k, folder: Path) -> project_tree.Folder:
     def no_commit(why: str) -> Refused:
         if launcher.HOME.is_relative_to(folder):  # its first commit would take in everything that the person has
             return Refused(f"{folder} holds more than one project. Name the folder of one")
-        if inside := next(iter(sorted(folder.glob("*/.git"))), None):  # that commit would hold it as a submodule
-            return Refused(f"{folder} {why}, and {inside.parent.name} in it is a git repository of its own. Name the folder of one project")
-        return NeedsCommit(folder, why)
+        holds = new_folder.look(folder)
+        if inside := project_tree.show(holds.repository):
+            return Refused(f"{folder} {why}, and {inside} in it is a git repository of its own. Name the folder of one project")
+        return NeedsCommit(folder, why, holds)
     try:
         mine = project_tree.folder_at(folder)
     except ConfigError as e:
@@ -398,8 +420,29 @@ def start_of(k, folder: Path) -> project_tree.Folder:
             raise Refused(f"{folder} is inside the git repository {top}. SIA takes a whole repository: name that folder") from None
         raise no_commit("is not a git repository") from None
     if "HEAD" not in mine.refs:
+        if project_tree.git_dir(folder) == folder:
+            raise Refused(f"{folder} is a bare git repository without a commit, so it has no files to start from. Name the folder that has them")
         raise no_commit("has no commit yet")
     return mine
+
+
+def first_commit(k, target: str | None, as_json: bool) -> tuple[int, str]:
+    """`sia project first-commit <folder> [--json]`: the commit that SIA starts from, in a project's folder without one. Exit 0 also when it has one
+    already, 2 when there is none."""
+    code, made = EXIT_OK, False
+    try:
+        if not target or not os.path.isdir(target):
+            raise Refused(f"There is no folder {brief(target, 80)}" if target else "Name your project's folder")
+        folder = Path(target).resolve()
+        try:
+            start_of(k, folder)
+            says = f"{folder} has a commit already, so there is nothing to make."
+        except NeedsCommit as e:
+            new_folder.make(folder, e.holds)
+            made, says = True, e.holds.made(folder)
+    except (Refused, ConfigError) as e:
+        code, says = EXIT_REFUSED, f"{str(e).rstrip('.')}."
+    return code, json.dumps({"made": made, "says": says}, ensure_ascii=False) if as_json else says
 
 
 def _seed_step(k, plan: Plan, refs: dict, same: bool, mine: project_tree.Folder | None) -> list[Step]:

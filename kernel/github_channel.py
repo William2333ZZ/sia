@@ -86,6 +86,10 @@ class GitHubChannel(Protocol):
     def read_file(self, path: str, ref: str) -> str | None:
         """The content of one file on branch ref of the repository; None when there is no such file."""
 
+    def names(self, folder: str, ref: str) -> list[str]:
+        """What is in one folder on branch ref of the repository, "" for its top, each folder with a / at its end; [] when there is no
+        such folder."""
+
     def edit_body(self, number: int, body: str) -> None: ...
 
     def add_label(self, number: int, label: str) -> None: ...
@@ -267,6 +271,13 @@ class FakeGitHub:
     def read_file(self, path, ref):
         self._maybe_fail("read_file")
         return self._load().get("files", {}).get(f"{ref}:{path}")
+
+    def names(self, folder, ref):
+        self._maybe_fail("names")
+        try:
+            return in_tree(_git(self._repo(), "ls-tree", "-z", f"{ref}:{folder}")) if self.look_remote() else []
+        except ConfigError:  # no such branch, or no such folder there
+            return []
 
     def put_file(self, path: str, text: str, ref: str = "main") -> None:
         """Test helper: the file a later read_file(path, ref) returns."""
@@ -522,6 +533,11 @@ def _git(repo: Path, *args: str, env: dict | None = None) -> str:
     return p.stdout
 
 
+def in_tree(listed: str) -> list[str]:
+    """The names in what `git ls-tree -z` says of one folder, each folder with a / at its end."""
+    return [name + "/" * (about.split()[1] == "tree") for about, name in (x.split("\t", 1) for x in listed.split("\0") if x)]
+
+
 def _login(raw: dict) -> str | None:
     """The account that wrote an issue or a comment, as gh reports it; None for a deleted account."""
     return (raw.get("author") or {}).get("login") or None
@@ -691,14 +707,24 @@ class GhGitHub:
             whole = None
         return whole if whole is not None else {**issue, "comments_incomplete": True}
 
+    def _contents(self, path: str, ref: str) -> str:
+        return f"repos/{self.repo}/contents/{quote(path)}?ref={quote(ref, safe='')}"
+
     def read_file(self, path, ref):
-        where = f"repos/{self.repo}/contents/{quote(path)}?ref={quote(ref, safe='')}"
         try:
             # The raw media type returns the file itself rather than base64 inside JSON.
-            return self._run("api", where, "-H", "Accept: application/vnd.github.raw", anywhere=True)
+            return self._run("api", self._contents(path, ref), "-H", "Accept: application/vnd.github.raw", anywhere=True)
         except ConfigError as e:
             if "HTTP 404" in str(e):
                 return None
+            raise
+
+    def names(self, folder, ref):
+        try:
+            return [x["name"] + "/" * (x["type"] == "dir") for x in json.loads(self._run("api", self._contents(folder, ref), anywhere=True))]
+        except ConfigError as e:
+            if "HTTP 404" in str(e):
+                return []
             raise
 
     def edit_body(self, number, body):
@@ -790,7 +816,7 @@ class Retrying:
     """Adds retries to a GitHub channel's read-only operations and to the writes that are safe to redo; every other
     operation passes through as is."""
 
-    READS = ("get_issue", "list_issues", "list_finished", "find_pr", "get_pr", "read_file", "labels")
+    READS = ("get_issue", "list_issues", "list_finished", "find_pr", "get_pr", "read_file", "names", "labels")
     WRITES = ("add_label", "remove_label", "comment", "reopen")
 
     def __init__(self, inner) -> None:

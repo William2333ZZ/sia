@@ -534,7 +534,7 @@ def git(repo: Path, *args: str, stdin: str | None = None, index: Path | None = N
 
 
 def verb(args) -> str:
-    return next((a for a in args if not a.startswith("-") and not a.startswith("credential.")), "?")
+    return next((a for a in args if not a.startswith(("-", "credential.", "core."))), "?")
 
 
 def init_repo(repo: Path) -> None:

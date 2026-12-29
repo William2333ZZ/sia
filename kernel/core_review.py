@@ -719,6 +719,16 @@ CHECKLIST = {
                  "Is all finished work that is not in that folder still named: as waiting, as set aside with the reason, or as left out?"),
         "tests": ("tests.test_own_folder", "tests.test_onboard"),
     },
+    "kernel/new_folder.py": {
+        "prevents": "A person's folder without a commit gets its first one only on their yes: what looks like a secret stays out of it, as the AI "
+                    "reads every file there, and so does what they left out themselves.",
+        "asks": ("Does look still write nothing in the folder, and does make run only after a yes or from `sia project first-commit`?",
+                 "Can a file go in that look did not count, or that a pattern of SIA or a .gitignore of the person keeps out, such as one that was "
+                 "staged before?",
+                 "Is all that SIA leaves out still told, the secrets first?",
+                 "Can the commit take the place of one that is there, or a hook or a filter of the folder run?"),
+        "tests": ("tests.test_new_folder", "tests.test_start"),
+    },
     "kernel/project_flow.py": {
         "prevents": "Pushes, PRs and merges for outside projects happen only for registered projects and only with "
                     "checked candidates; a project Run does not start while an instance can read the GitHub login.",
