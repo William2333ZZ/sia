@@ -1521,15 +1521,17 @@ class Saved(Case):
         newest = self.write(work, {"app.txt": "one\n2\nthree\n"})
         merge = f"A merge in {work}, or something like it, is not over. `git status` there says how to finish it and how to end it. Do one of the two, and then this again"
         rebase = f"A rebase of your main is not over. Go on with `git rebase --continue` in {work}, or end it there with `git rebase --abort`, and do this again"
-        for begins, says in (("merge", merge), ("cherry-pick", merge), ("rebase", rebase)):
+        for begins, says in (("merge", merge), ("cherry-pick", merge), ("revert", merge), ("rebase", rebase)):
             with self.subTest(begins):
                 self.assertNotEqual(subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(work), begins, "idea"], capture_output=True).returncode, 0)
                 before = self.on_disk(work / "app.txt")
-                self.assertEqual((self.starts(), self.at(self.copy)), (says, newest), "what was committed comes all the same")
-                self.assertEqual(self.bring(expect=1), f"Nothing changed in your folder. {says}.")
-                self.assertEqual((self.at(work, "main"), self.on_disk(work / "app.txt")), (newest, before))
+                for _ in ("in conflict", "put right"):
+                    self.assertEqual((self.starts(), self.at(self.copy)), (says, newest), "what was committed comes all the same")
+                    self.assertEqual(self.bring(expect=1), f"Nothing changed in your folder. {says}.")
+                    self.assertEqual((self.at(work, "main"), self.on_disk(work / "app.txt")), (newest, before))
+                    git(work, "add", "app.txt")
                 git(work, begins, "--abort")
-        self.assertEqual([e["why"] for e in self.events("project_newer_left")], [merge, merge, rebase])
+        self.assertEqual([e["why"] for e in self.events("project_newer_left")], [*[merge] * 6, *[rebase] * 2])
 
     def test_your_git_makes_it_by_your_settings_and_starts_nothing_else(self):
         """A filter such as that of Git LFS counts. A hook can be a file of the project, which an agent wrote."""

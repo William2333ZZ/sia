@@ -7,7 +7,6 @@ On `master` since 0.3.0:
   changes that for a folder.
 - When git has to stop while finished work comes into your folder, SIA takes back what had come by then, also after the computer
   went off. What you changed since then stays.
-  before each piece of work and before it brings something in. `sia project saves <name> yes` or `no` changes that for a folder.
 - `sia status` says when the guard has not looked for more than five minutes while SIA runs, with when it last looked and
   the command that prints its job again. `docs/operator-guide.md`, under Keep it running, says what to do with it.
 - The page's first view shows the whole factory at once. On a screen of 1920 by 1080 you need not scroll: whether SIA runs well,

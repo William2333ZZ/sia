@@ -670,7 +670,8 @@ def _index(folder: Path) -> dict[bytes, bytes]:
 def _staged(folder: Path) -> dict[bytes, bytes]:
     """_index. ConfigError while a merge there is not over."""
     entries = _index(folder)
-    halted = _their_git(folder, "rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").splitlines()
+    heads = [x for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD") for x in ("--git-path", name)]
+    halted = _their_git(folder, "rev-parse", *heads).splitlines()
     if any(not entry.endswith(b" 0") for entry in entries.values()) or any(os.path.exists(os.path.join(os.fsencode(folder), x)) for x in halted):
         raise ConfigError(f"A merge in {folder}, or something like it, is not over. `git status` there says how to finish it and how to end it. Do one of "
                           "the two, and then this again")
