@@ -60,7 +60,9 @@ BUILDER_NO_TESTS = "The project has no tests yet, so try what you changed yourse
 BUILDER_GITHUB = "Do not change files under .github/; such a change is handed back."
 # #1325: on macOS a station's sandbox blocks Mach name lookup, so only Playwright's single-process headless shell draws a file page.
 SEE_WEB_PAGE_MACOS = ("To see a web page on macOS: npx -y playwright install chromium-headless-shell, then run it with "
-                      "--no-sandbox --single-process --screenshot=<file> on a file:// address. Chrome and WebKit do not start here.")
+                      "--no-sandbox --single-process --screenshot=<file> on a file:// address. "
+                      "Playwright's launch() needs the same two args, and a new browser for each page. "
+                      "Chrome and WebKit do not start here.")
 BUILDER_EMPTY = ("The repository is empty and has no commits: "
                  "first build the smallest skeleton that makes the check command run.")
 # Order #1265: a project's Run gets the project's goal at ../goal.md when the owner set one. The sentence holds
