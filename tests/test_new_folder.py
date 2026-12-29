@@ -423,6 +423,7 @@ class WhatTestsIt(Case):
         git(folder, "commit", "-q", "-m", "two")
         said = self.asked()
         self.assertEqual((said["needs"], said["found"]), ("", {"check": "npm test", "where": "package.json"}))
+        self.assertIsNone(self.asked(said["repo"])["found"], "by its name SIA's own copy is asked, which takes the new commit with the next piece of work")
         self.assertEqual(self.k.onboard(str(folder), check="npm test")[0], 0)
         self.assertNotIn("found", self.asked())
 

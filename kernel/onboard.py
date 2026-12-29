@@ -296,8 +296,9 @@ def _found(k, p: project_tree.Project, mine: project_tree.Folder | None) -> tupl
     """The command that seems to test the project, from the files in the commit that SIA starts from, when SIA would take it. It is only offered, so
     whatever goes wrong here is no reason to refuse."""
     try:
-        if mine:
-            files, read = project_tree.files_in(mine.path, mine.at), lambda x: project_tree.text_of(mine.path, mine.at, x)
+        if mine or p.here:
+            repo, at = (mine.path, mine.at) if mine else (Path(project_tree.channel(k, p).git_remote()[0]), p.branch)
+            files, read = project_tree.files_in(repo, at), lambda x: project_tree.text_of(repo, at, x)
         else:
             gh, ref = project_tree.channel(k, p), p.branch or project_tree.default_branch(k, p)
             files, read = gh.files(ref), lambda x: gh.read_file(x, ref)
