@@ -1829,6 +1829,9 @@ UNSEEN_TOKENS = 2_000_000
 LINE_MAX = 1024 * 1024  # bytes of one line of an answer that _Scrub holds back
 AFTER_CAP_SECONDS = 5  # time left for the program to wrap up after a cap; OpenCode retries a 429 forever: no waiting
 KEEP_RUNS = 300
+KEEP_DAYS = 8  # files of the token log, one for each day with an answer
+TELL_SECONDS = 10  # how often a long answer says in that log how far it is
+CHARACTERS_OF_A_TOKEN = 3.3  # thought, said and meant for tools: the middle of 393 calls of one model, 2.6 to 3.7 for most
 # The upstream's own quota refusal (#715, ADR-0035): this many 429s with no success between, the first and the last
 # at least REFUSAL_SPAN_SECONDS apart (a short burst is rate limiting that OpenCode rides out by itself).
 REFUSALS_IN_A_ROW = 3
@@ -1985,6 +1988,29 @@ class TokenLedger:
             data["runs"] = dict([*data["runs"].items(), (run, total)][-KEEP_RUNS:])
 
 
+class TokenLog:
+    """What each answer of a model took, for whoever shows SIA at work: a line each, in a file for each day. An answer can take
+    minutes, so meanwhile a line now and then says how far it is, with nothing but its `output`; of the lines with one `from` the last
+    one counts. No limit goes by this log, so a line that cannot be written is left out."""
+
+    def __init__(self, kernel_dir: Path, run: str, role: str) -> None:
+        self.folder, self.who = Path(kernel_dir) / "state" / "token-log", {"run": run, "role": role}
+
+    def add(self, since: float, tokens: dict) -> None:
+        file = self.folder / f"{datetime.fromtimestamp(since):%Y-%m-%d}.jsonl"
+        # Two answers to one Run can begin in the same millisecond, and `from` tells them apart
+        line = json.dumps({"from": round(since, 6), "to": round(time.time(), 6), **self.who, **tokens})
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            begun = file.exists()
+            with open(file, "a") as f:
+                f.write(line + "\n")
+            for old in [] if begun else sorted(self.folder.glob("*.jsonl"))[:-KEEP_DAYS]:
+                old.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str]:
     """Whether the per-Run or the daily token limit is reached: (which one, in plain words), both empty when not."""
     of_run, today = TokenLedger(kernel_dir).used(run)
@@ -2077,6 +2103,20 @@ def usage_of(data) -> dict | None:
     return {"input": total_in - cached, "cache_read": cached, "cache_write": 0, "output": out, "reasoning": reasoning}
 
 
+def written_in(data) -> int:
+    """How many characters of the model's own one item of a stream brings: what it thinks, says and gives to a tool, by
+    whatever name the service calls it."""
+    if not isinstance(data, dict):
+        return 0
+    choices = data.get("choices") if isinstance(data.get("choices"), list) else []
+
+    def size(x) -> int:
+        if isinstance(x, dict):
+            return sum(size(v) for key, v in x.items() if key not in ("role", "type", "id", "name"))
+        return sum(map(size, x)) if isinstance(x, list) else len(x) if isinstance(x, str) else 0
+    return sum(size(x.get("delta")) for x in (data, *choices) if isinstance(x, dict))
+
+
 def chat_answer(status: int, body: bytes) -> CallOutcome:
     """What a Chat Completions reply says to a question asked with no tools (calls.ask). ok only for one text the
     assistant finished by itself, in a reply that says nothing against it; else output is the Kernel's words for what was
@@ -2128,10 +2168,10 @@ def says_gone(body: bytes) -> bool:
 
 class _UsageReader:
     """Finds the usage in a response as it passes: a stream line by line, anything else once it is all in. Of several,
-    it takes the largest."""
+    it takes the largest. Of a stream it also counts the characters that the model wrote so far."""
 
     def __init__(self, stream: bool) -> None:
-        self.stream, self.rest, self.best, self.size = stream, b"", None, 0
+        self.stream, self.rest, self.best, self.size, self.characters = stream, b"", None, 0, 0
 
     def feed(self, chunk: bytes) -> None:
         self.size += len(chunk)
@@ -2150,17 +2190,23 @@ class _UsageReader:
             self._line(self.rest) if self.stream else self._take(self.rest)
         return self.best
 
+    def about(self) -> int:
+        """How many tokens the model wrote so far, going by its text."""
+        return round(self.characters / CHARACTERS_OF_A_TOKEN)
+
     def _line(self, line: bytes) -> None:
-        if line.startswith(b"data:") and b'"usage"' in line:
+        if line.startswith(b"data:") and (b'"usage"' in line or b'"delta"' in line):
             self._take(line[5:])
 
     def _take(self, text: bytes) -> None:
         try:
-            found = usage_of(json.loads(text))
+            data = json.loads(text)
+            found = usage_of(data)
+            if found and (self.best is None or spent(found) > spent(self.best)):
+                self.best = found
+            self.characters += written_in(data)
         except (ValueError, RecursionError):
-            return
-        if found and (self.best is None or spent(found) > spent(self.best)):
-            self.best = found
+            pass
 
 
 def keyless(key: str, body: bytes) -> bytes:
@@ -2272,6 +2318,7 @@ class Gateway:
         self.key = read_key(settings.key_file)
         self.ledger = TokenLedger(kernel_dir)
         self.ledger.used(run)  # a broken record is reported before the program starts
+        self.log = TokenLog(kernel_dir, run, role)
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
         self.hit, self.hit_text, self.hit_at = "", "", 0.0
         # Upstream 429s in this call; the streak since the last success and when it began; once they read as the
@@ -2295,11 +2342,14 @@ class Gateway:
             return _refusal(429, self.hit_text)
         headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "*/*",
                    "Accept-Encoding": "identity", "User-Agent": "sia"}
+        since = time.time()
         try:
             status, got, chunks = send(target, headers, body)
         except Exception as e:  # noqa: BLE001 - say only which kind, never its words
             if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError)):
-                self._charge(_estimate(len(body), 0))  # already sent, so it may be billed: count more, not less
+                sent = _estimate(len(body), 0)  # already sent, so it may be billed: count more, not less
+                self._charge(sent)
+                self.log.add(since, sent)
             if not self.closed:  # closed: the Kernel cut this connection itself
                 with self._lock:
                     self.unserved, self.unserved_last = self.unserved + 1, f"could not be reached ({type(e).__name__})"
@@ -2314,8 +2364,12 @@ class Gateway:
         head = bytearray()  # the start of the answer, read for a 429's reset time and an error's code only: never kept or written
 
         def relay() -> Iterator[bytes]:
+            told = since
             for chunk in chunks:
                 reader.feed(chunk)
+                if status < 300 and time.time() - told >= TELL_SECONDS:
+                    told = time.time()
+                    self.log.add(since, {"output": reader.about()})
                 head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
                 if status < 300:
                     yield scrub.feed(chunk)
@@ -2331,7 +2385,10 @@ class Gateway:
             charged.append(1)
             self._heard(status, got, bytes(head), body)
             if status < 300:  # what the gateway turned down does not count
-                self._charge(_possible(reader.end(), len(body), reader.size, self.unseen) or _estimate(len(body), reader.size))
+                said, by_size = _possible(reader.end(), len(body), reader.size, self.unseen), _estimate(len(body), reader.size)
+                self._charge(said or by_size)
+                # The size of a stream is mostly its wrapping: right for a cap, far too much for a picture of the work
+                self.log.add(since, said or {**by_size, "output": reader.about() or by_size["output"]})
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
 
     def _heard(self, status: int, headers: dict, body: bytes, asked: bytes) -> None:

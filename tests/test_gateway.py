@@ -281,6 +281,107 @@ class Counting(Case):
             self.assertGreater(self.total(gw), 0)
 
 
+class TheLog(Case):
+    """What each answer took, for whoever shows SIA at work."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = self.d / "kernel" / "state" / "token-log"
+
+    def lines(self):
+        return [json.loads(line) for f in sorted(self.folder.glob("*")) for line in f.read_text().splitlines()]
+
+    def test_each_answer_says_who_asked_when_and_what_it_took(self):
+        before = time.time()
+        gw = agents.Gateway(self.gateway().settings, self.d / "kernel", "a-7", "reviewer")
+        for _ in range(2):
+            self.ask(gw, self.json_usage())
+        lines = self.lines()
+        self.assertEqual([f.name for f in self.folder.iterdir()], [time.strftime("%Y-%m-%d.jsonl")])
+        self.assertEqual({k: v for k, v in lines[0].items() if k not in ("from", "to")},
+                         {"run": "a-7", "role": "reviewer", "input": 70, "cache_read": 30, "cache_write": 0, "output": 20, "reasoning": 5})
+        self.assertLess(before - 1, lines[0]["from"])
+        self.assertLessEqual(lines[0]["from"], lines[0]["to"])
+        self.assertEqual(sum(agents.spent(x) for x in lines), agents.TokenLedger(self.d / "kernel").used("a-7")[0])
+
+    def said(self, *deltas, status=200):
+        """A stream that takes four seconds for each piece."""
+        at = [1_800_000_000.0]
+
+        def chunks():
+            for delta in deltas:
+                at[0] += 4
+                yield b"data: " + json.dumps(delta).encode() + b"\n\n"
+
+        def send(*_):
+            return status, {"Content-Type": "text/event-stream"}, chunks()
+        with mock.patch.object(agents.time, "time", lambda: at[0]):
+            self.ask(gw := self.gateway(), send)
+        return gw, [{k: v for k, v in x.items() if k not in ("run", "role")} for x in self.lines()]
+
+    def test_a_long_answer_says_meanwhile_how_far_it_is(self):
+        words = {"choices": [{"delta": {"role": "assistant", "content": "x" * 33}}]}
+        _, lines = self.said(*[words] * 6, {"choices": [], "usage": CHAT})
+        begun = 1_800_000_000.0
+        self.assertEqual(lines[:-1], [{"from": begun, "to": begun + 12, "output": 30}, {"from": begun, "to": begun + 24, "output": 60}])
+        self.assertEqual((lines[-1]["from"], lines[-1]["to"], lines[-1]["output"]), (begun, begun + 28, 20), "the last line is what the service counted")
+
+    def test_what_the_model_writes_is_known_under_each_name(self):
+        for delta in ({"type": "response.output_text.delta", "delta": "x" * 33}, {"choices": [{"delta": {"reasoning_content": "x" * 33}}]},
+                      {"choices": [{"delta": {"tool_calls": [{"id": "call-1", "type": "function", "function": {"name": "read", "arguments": "x" * 33}}]}}]}):
+            with self.subTest(delta):
+                self.setUp()
+                self.assertEqual(self.said(*[delta] * 3)[1][0]["output"], 30)
+
+    def test_an_answer_that_nobody_counted_goes_by_its_text_not_by_its_wrapping(self):
+        gw, lines = self.said({"wrapping": "y" * 3000, "delta": "x" * 33})
+        self.assertGreater(gw.tokens["output"], 1000, "a cap counts more rather than less")
+        self.assertEqual(lines[-1]["output"], 10)
+        self.setUp()
+        gw = self.gateway()
+        self.ask(gw, self.upstream(b"x" * 301), body=b"y" * 300)
+        self.assertEqual(self.lines()[0]["output"], 101)
+
+    def test_what_did_not_come_is_no_answer(self):
+        gw = self.gateway()
+        self.ask(gw, self.upstream(b"no", status=429))
+        self.ask(gw, mock.Mock(side_effect=ConnectionRefusedError))
+        self.said({}, {}, {}, status=504)
+        self.assertEqual(self.lines(), [])
+
+    def test_two_answers_that_begin_in_one_millisecond_are_two(self):
+        for part in (0.0001, 0.0002):
+            with mock.patch.object(agents.time, "time", lambda: 1_800_000_000 + part):
+                self.ask(self.gateway(), self.json_usage())
+        self.assertEqual(len({x["from"] for x in self.lines()}), 2)
+
+    def test_a_text_that_cannot_be_counted_leaves_what_the_service_counted(self):
+        with mock.patch.object(agents, "written_in", side_effect=RecursionError):
+            self.ask(gw := self.gateway(), self.json_usage())
+        self.assertEqual(gw.tokens["output"], 20)
+
+    def test_a_question_whose_answer_was_lost_counts_with_its_own_size(self):
+        gw = self.gateway()
+        self.ask(gw, mock.Mock(side_effect=TimeoutError), body=b"y" * 300)
+        self.assertEqual([(x["input"], x["output"]) for x in self.lines()], [(gw.tokens["input"], 0)])
+        self.assertGreater(gw.tokens["input"], 0)
+
+    def test_only_eight_days_stay(self):
+        self.folder.mkdir(parents=True)
+        for day in range(10, 20):
+            (self.folder / f"2020-01-{day}.jsonl").write_text("{}\n")
+        self.ask(self.gateway(), self.json_usage())
+        self.assertEqual(sorted(f.name[:10] for f in self.folder.iterdir()),
+                         [f"2020-01-{day}" for day in range(13, 20)] + [time.strftime("%Y-%m-%d")])
+
+    def test_a_log_that_cannot_be_written_stops_nothing(self):
+        self.folder.parent.mkdir(parents=True)
+        self.folder.write_text("in its way")
+        gw = self.gateway()
+        self.assertEqual(self.ask(gw, self.json_usage())[0].status, 200)
+        self.assertEqual((gw.hit, agents.spent(gw.tokens)), ("", 120))
+
+
 class Caps(Case):
     def test_each_cap_stops_it(self):
         for cap, text in (("per_call", "per call"), ("per_run", "per Run"), ("per_day", "per day")):
