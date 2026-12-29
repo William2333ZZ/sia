@@ -297,7 +297,7 @@ class WhenTheTextChanges(Case):
         self.assertEqual((self.asked_about(), list(self.given())), ([[name]] * 2, [name]))
 
     def test_an_order_is_asked_about_again_when_it_is_edited_and_when_it_fails_again(self):
-        for local in (True, False):
+        for local in (False, True):
             with self.subTest(local=local):
                 self.write(github={"kind": "local" if local else "fake"})
                 self.gh, self.sent_for_advice = desks.sia(self.kernel()).gh, []

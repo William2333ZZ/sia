@@ -422,7 +422,9 @@ def _noted_open(k) -> list[int]:
 
 def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], approvals: dict, dm,
                      goal_repo: str) -> None:
-    """The picking instance can read neither GitHub nor the Kernel storage: write the records it needs into its own zone."""
+    """The picking instance can read neither GitHub nor the Kernel storage: write the records it needs into its own zone. A project with its own
+    queue stands in none of them (desks.of)."""
+    attempts = desks.of(desks.sia(k), attempts)
     out = Path(a["workspace"]) / "review" / PLANNING_DIR
     out.mkdir(parents=True, exist_ok=True)
     doing = {x["item"]["number"]: x for x in attempts

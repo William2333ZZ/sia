@@ -377,7 +377,7 @@ def triage_landscape(desk: desks.Desk, source: str | None, exclude: int | None =
     follow-up Orders the same source Run filed before.
     Returns (text, {number: state})."""
     k = desk.k
-    running = _runs_in_progress(k)
+    running = _runs_in_progress(desk)
     try:
         issues = desk.gh.list_issues()
     except ConfigError as e:
@@ -405,11 +405,11 @@ def triage_landscape(desk: desks.Desk, source: str | None, exclude: int | None =
     return "\n".join(lines), open_items
 
 
-def _runs_in_progress(k) -> str:
-    """Which Order each Run in progress (not ended yet) works on: the triage agent said it cannot see this list.
-    Only the Kernel's own records."""
+def _runs_in_progress(desk: desks.Desk) -> str:
+    """Which Order each Run in progress (not ended yet) works on, of those that this desk may hear of (desks.of): the triage agent said it
+    cannot see this list. Only the Kernel's own records."""
     lines = ["Runs in progress (not ended, from the Kernel's records):"]
-    for o in [o for o in k.runs.all() if runs.unfinished(o)][:40]:
+    for o in [o for o in desks.of(desk, desk.k.runs.all()) if runs.unfinished(o)][:40]:
         item = desks.order_of(o)
         what = (f"on Order {desks.show(o)} \"{brief(item.get('title', ''), 80)}\"" if item
                 else "picking" if o.get("kind") == "picking" else f"request \"{brief(o.get('request', ''), 80)}\"")

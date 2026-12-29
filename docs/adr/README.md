@@ -206,6 +206,10 @@ What SIA writes shows the owner's reasons and the text of Orders, so to publish 
 One Run loop should deliver to any repository, not only to SIA.
 The check command comes from the Kernel config, never from the repository; changes to `.github/`, links that
 leave the tree and submodules are refused.
+New files that `.gitignore` names are no part of a change. Nor is what a tool makes anew (`project_tree.MADE`), as the check command
+leaves thousands of such files, and not every project names them. But the project decides before SIA's list does. Where it has files
+under such a name already, new ones there go in too, since one of them can be an old file that moved. That is not so for
+`__pycache__/` and `.DS_Store`, where no person puts a file. And they go in where its `.gitignore` takes them back with a `!`.
 Enforced by `desks.may_write`, `config.Config.still`, `kernel/projects.py`, `kernel/project_tree.py`,
 `kernel/project_flow.py` and `tests/test_projects.py`.
 
@@ -748,3 +752,27 @@ The folder that was connected last is the person's own, and SIA goes by the bran
 is asked about once, even when it has nothing new: two projects made from one template share commits, and SIA would bring the
 work of one into the other.
 Enforced by `kernel/own_folder.py`, `project_tree.forward` and `tests/test_own_folder.py`.
+
+## ADR-0049. Any folder can be a project, wherever SIA's own Orders are
+
+Whether a project was a folder or a repository on GitHub followed from the home. One whose Orders are on GitHub took only
+repositories there, so a person with a folder first had to make a repository for it, and then to pull each finished change back.
+Now the project itself says it. The `repo` of a folder is `local/<name>` (`desks.is_here`). Its Orders, its pull requests
+and SIA's copy of it are in the home, in every home (`Project.here`, `Desk.here`).
+Nothing about it goes to GitHub. An Order for it among SIA's own ones there would tell everyone who reads them what is
+in the folder. So there its queue is always its own, whatever the config says of it. SIA's own agents write there too:
+the one that picks work, the keeper and the triage. So they hear nothing of a project with a queue of its own
+(`desks.of`).
+A folder that is a clone of a repository on GitHub is a folder too: its finished work comes into it with `sia project bring`
+(ADR-0048). Who wants pull requests connects the repository.
+SIA starts from a commit. A folder without one gets it from SIA, on the person's yes (`new_folder.make`), so that nobody has to
+write git commands first. The AI reads every file in it. So what can hold a secret stays out, and with it what a tool makes anew
+and what is larger than 50 MB. SIA names these before the yes, and in `.gitignore`. It goes by names and cannot see a secret
+inside another file, and it says that too.
+SIA looks in the project's files for the command that tests it, and only suggests it (`new_folder.found_check`). A command that finds no
+test passes for ever, and nobody would notice. So SIA suggests none that it can see to test nothing, to hide a failure, never to end,
+or to miss some of the tests. No file says for sure that a command reaches them all. So SIA names the file that it goes by and tries
+the command once, and the person sees its last lines.
+A project without tests is connected with the check `true`. An older SIA can run that too, and it passes each time. It says nothing
+about a change, so SIA says that the project has no tests yet, and nowhere that they pass (`Project.has_tests`).
+Enforced by `projects.registry`, `project_tree.channel`, `tests/test_any_folder.py` and `tests/test_new_folder.py`.

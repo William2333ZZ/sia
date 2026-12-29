@@ -33,13 +33,25 @@ def without_yes(desk: desks.Desk, records: dict[int, dict], issues: list[dict] |
     """The open Orders in this queue that need the person's yes: (which one, its title, whether it failed). issues: the
     queue; None where GitHub holds it. It is not asked here, and of the Orders there only those that failed are recorded."""
     if issues is None:
-        yield from ((n, (rec.get("lock") or {}).get("title") or "", True) for n, rec in records.items() if rec.get("failed"))
+        for n, rec in records.items():
+            lock = rec.get("lock") or {}
+            if rec.get("failed") and not (desk.is_sia and _from_before_github(desk.k, n, lock)):  # a project's are apart by its repository already
+                yield n, lock.get("title") or "", True
         return
     proposed = workflow_host.filed_by(desk.k, desk.name)
     for issue in issues:
         n, rec = issue["number"], records.get(issue["number"], {})
         if issue["state"] == "open" and n not in proposed and not rec.get("approved"):
             yield n, issue["title"], failed(rec, issue)
+
+
+def _from_before_github(k, n: int, lock: dict) -> bool:
+    """Whether Order n is one that SIA's own queue had while it was on this computer. On GitHub that number names something else, and a yes would be
+    to that. lock: its text as it was approved."""
+    with suppress(ConfigError):  # that file is broken
+        was = desks.Desk(k, old=True).gh.get_issue(n)
+        return was is not None and all(was[x] == lock.get(x) for x in ("title", "body"))
+    return False
 
 
 def asks_for_yes(failed: bool) -> str:
@@ -106,7 +118,7 @@ def _approve_and_lock(k, gh, n: int, *args, **kw) -> None:
 
 def order_problem(desk: desks.Desk, n: int, issue: dict | None) -> str:
     """What about Order n itself, as fetched now, keeps it from being approved; "" when nothing does."""
-    if issue is None and _without_github(desk.k):
+    if issue is None and desk.here:
         return f"there is no {desk.show(n)}. `sia order list` shows the Orders."
     if issue is None:
         return (f"{desk.show(n)} does not exist, or was not opened by a trusted account"
@@ -116,11 +128,6 @@ def order_problem(desk: desks.Desk, n: int, issue: dict | None) -> str:
                 f"{desk.show(n)} is closed. `sia order back {desk.show(n).lstrip('#')}` opens it again.")
     why = desks.wrong_queue(desk, issue)
     return f"{desk.show(n)}: {why}." if why else ""
-
-
-def _without_github(k) -> bool:
-    """This home keeps its own Orders, and only the person files them there."""
-    return (k.config.raw().get("github") or {}).get("kind") == "local"
 
 
 def take_label_off(desk: desks.Desk, n: int) -> None:
@@ -189,7 +196,7 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
         issue = desk.gh.get_issue(n)
         if why_not := why_not_approvable(desk, n, issue) or _run_in_the_way(desk, n, note):
             return False, f"Not approved: {why_not}" + (
-                "" if issue or _without_github(k) else
+                "" if issue or desk.here else
                 " To do what someone else asked, open an Order of your own that says it clearly, and approve that one.")
         chosen.append((desk, n, issue))
     from kernel import advice
@@ -207,7 +214,7 @@ def approve(k, numbers: list, note: str = "") -> tuple[bool, str]:
             continue
         take_label_off(desk, n)
         waits = desks.project_problem(k, {"project": desk.project_of(issue.get("labels"))})
-        lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" in {desk.repo}.")
+        lines.append(f"{desk.show(n)} approved and locked" + ("." if desk.is_sia else f": \"{issue['title']}\" {f'for {desk.name}' if desk.here else f'in {desk.repo}'}.")
                      + (f" It cannot start now: {waits[:1].lower()}{waits[1:]}." if waits else ""))
     return ok, "\n".join(lines)
 

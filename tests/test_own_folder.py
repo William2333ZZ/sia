@@ -7,6 +7,7 @@ Fake agents in throwaway homes, real git. One command reruns it: python3 -m unit
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -1211,6 +1212,11 @@ class InTheFolder(Case):
         for said in (self.take_newer(), self.bring(expect=1)):
             self.assertIn("shares no commit with SIA's copy of front", said)
         self.assertEqual(self.at(other), was)
+
+    def test_a_folder_that_macos_keeps_sia_out_of_says_where_to_allow_it(self):
+        with mock.patch("os.scandir", side_effect=PermissionError(errno.EPERM, "Operation not permitted")):  # what a refused program gets there
+            said = project_tree.not_for_sia(None, self.home.path)
+        self.assertIn(f"macOS keeps SIA out of {self.home.path}. Allow it in System Settings, under Privacy & Security, Files & Folders", said)
 
     @unittest.skipIf(os.geteuid() == 0, "root may read everything")
     def test_a_folder_that_you_may_not_read_is_said(self):

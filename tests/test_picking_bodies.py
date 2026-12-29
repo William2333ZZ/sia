@@ -26,7 +26,7 @@ class Bodies(unittest.TestCase):
         self.gh = FakeGitHub(self.root / "fake-github.json", "own/sia")      # the Kernel's channel to SIA's repo
 
     def followups(self, approvals: dict | None = None) -> str:
-        k = types.SimpleNamespace(kernel_dir=self.root / "kernel")
+        k = types.SimpleNamespace(kernel_dir=self.root / "kernel", config=types.SimpleNamespace(raw=dict))
         a = {"id": "a-0099", "number": 99, "kind": picking.KIND, "workspace": str(self.root / "ws")}
         picking._write_materials(k, a, self.gh.list_issues(), [], approvals or {}, None, "")
         return (self.root / "ws" / "review" / picking.PLANNING_DIR / "followups.md").read_text()

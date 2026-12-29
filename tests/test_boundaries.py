@@ -291,6 +291,7 @@ LAYERS = {
     "kernel_checks": (4, ("kernel_box", "roundtrip_check")), "kernel_pr": (4, ("publish", "github_channel")),
     "projects": (4, ("config", "desks")), "line_packages": (4, ()), "project_tree": (4, ("github_channel",)),
     "own_folder": (4, ("projects", "project_tree")),
+    "new_folder": (4, ("project_tree",)),  # not in the table: the first commit of a person's folder, and the command that tests it
     "project_flow": (4, ("landing", "projects", "project_tree", "line_packages", "own_folder")),
     "self_check": (4, ()),  # not in the table: the SIA Line's self check; it imports calls, version_flow names it
     "model_login": (4, ()),  # not in the table: the model a gateway program works with; it imports calls
@@ -686,7 +687,7 @@ class SupplierNames(unittest.TestCase):
 # tests/test_trusted_authors.py (RealChannel) calls each one with untrusted content in every answer.
 GH_READS = {
     "visibility": {("repo", "view")}, "labels": {("label", "list")}, "get_issue": {("issue", "view")},
-    "list_issues": {("issue", "list")}, "list_finished": {("issue", "list")}, "read_file": {("api", "?")},
+    "list_issues": {("issue", "list")}, "list_finished": {("issue", "list")}, "read_file": {("api", "?")}, "files": {("api", "?")},
     "find_pr": {("pr", "list")}, "get_pr": {("pr", "view")},
 }
 GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),

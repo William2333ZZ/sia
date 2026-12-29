@@ -392,8 +392,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         if latest != head:  # someone pushed to the target branch during the checks: an untested mix is not merged; merge and check again
             k.record.event("project_branch_moved", a["id"], project=p.name, was=head, now=latest)
             continue
-        local = (k.config.raw().get("github") or {}).get("kind") == "local"
-        merge = cfg.merge_projects or local
+        merge = cfg.merge_projects or p.here
         try:
             number = _deliver(k, a, p, gh, repo, head, final, merge)
         except desks.NotPrivate as e:
@@ -405,7 +404,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         if not merge:
             return _done(a, f"Opened PR #{number} into branch {p.branch} of the project repo {p.repo}, for you to "
                             "review and merge (merge_projects is false in the Kernel config).")
-        if local:
+        if p.here:
             without = f" It was made without your newest commits: {pr['without_newer']}." if pr.get("without_newer") else ""
             return _done(a, f"Merged into branch {p.branch} of SIA's copy of the project.{without} `sia project bring {p.name}` brings it "
                             "into your own folder.")
@@ -473,7 +472,8 @@ def _body(k, a: dict, p: project_tree.Project, merge: bool) -> str:
              f"- The Order: {ref}",
              publish.by_ai(a),
              f"- Run {a['number']} ({a['id']}), started from {str(a['project'].get('first_base') or 'an empty repo')[:12]} on {p.branch}",
-             f"- Check command `{p.check_text}`: the Kernel ran it in the sandbox on the tree to merge, and it passed",
+             f"- Check command `{p.check_text}`: the Kernel ran it in the sandbox on the tree to merge, and it passed"
+             if p.has_tests else f"- {p.name} has no tests yet, so nothing tested this change",
              *(f"- {x}" for x in a["project"].get("remote_notes") or []),
              "- SIA's Kernel pushed and opened this PR" + (" and merged it" if merge else "; a person merges it")
              + "; the programs above cannot push to this repo."]

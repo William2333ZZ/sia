@@ -71,7 +71,7 @@ sia demo
 | 想做的事 | 需要 |
 |---|---|
 | 跑演示，并在浏览器里看 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
-| 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目得是 git 仓库，并且有一条能测试它的命令。请留出 6 GB 的空闲磁盘空间。 |
+| 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目就是这台电脑上的一个文件夹。它还不是 git 仓库也没关系，SIA 可以帮你变成仓库。最好有一条能测试它的命令：没有测试的话，每个改动只有 Review 会看。请留出 6 GB 的空闲磁盘空间。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
 | 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。如果仓库是公开的，SIA 会先问你：它在那里写的内容，是不是谁都可以看。 |
 | 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 26 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，凡是能在那里运行的测试全部通过了。在同一台机器上，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。SIA 装在服务器上时，`sia open` 会告诉你怎样在自己电脑的浏览器里看它的页面。在 Linux 上用 Claude Code 是一项要你自己打开的实验。 |
@@ -88,12 +88,12 @@ sia demo
 sia start ~/code/my-app
 ```
 
-`sia start` 一次只问一个问题，动任何东西之前都会先问你：
+`sia start` 一次只问一个问题，动任何东西之前都会先问你。SIA 从一个 git 提交开始干活。如果你的文件夹里还没有提交，它会先说清楚第一个提交里会放什么、哪些留在外面（比如 `.env`），你同意之后才做。然后依次问：
 
 1. SIA 自己的文件夹放在哪里（不另外指定就是 `~/sia-home`），一次 Run 最多用多少分钟。
 2. 模型服务的 base URL、模型的名字和 API key。输入 API key 时屏幕上不会显示。
 3. 一次 Run 最多用多少百万 token，一天最多用多少。如果按 token 付费，真正管住账单的是每天的上限。随后 SIA 会让模型回答一个词，得到回答之后才保存这些设置。
-4. 用哪条命令测试你的项目。SIA 会试跑一次。
+4. 用哪条命令测试你的项目。SIA 会把找到的那条给你看，并试跑一次。还没有测试，就直接按回车。
 
 SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写东西。想停就回答 `n`，它会给出一条命令，下次从停下的地方接着来。每一步的说明见[操作手册](docs/operator-guide.md#what-sia-start-does)。
 
@@ -108,7 +108,7 @@ SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写�
 
 想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service start` 把这件事交给系统。
 
-它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，回答它的问题，也可以提出下一件事并让它开始。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
+它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，回答它的问题，也可以提出下一件事并让它开始。点那里的 **Connect a Project…**，就能把另一个文件夹交给 SIA，全程只用点击。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
 
 ## 安全限制
 

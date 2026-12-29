@@ -216,7 +216,8 @@ def registry(raw: dict) -> tuple[dict[str, project_tree.Project], str]:
         same = next((q for q in out.values() if (q.repo.lower(), q.branch) == (p["repo"].lower(), branch)), None)
         if same:
             return {}, f"Projects {name} and {same.name} are the same branch of the same repo ({branch} of {p['repo']}); only one name may be registered"
-        out[name] = project_tree.Project(name, p["repo"], branch, tuple(p["check"]), p.get("queue") == "own",
+        own = p.get("queue") == "own" or desks.is_here(p["repo"]) and isinstance(raw.get("github"), dict) and raw["github"].get("kind") != "local"
+        out[name] = project_tree.Project(name, p["repo"], branch, tuple(p["check"]), own,
                             p.get("goal", "").strip(), p.get("line"), everyone_reads(p, p["repo"]))
     return out, ""
 
@@ -486,10 +487,10 @@ def passed_on(k, p: project_tree.Project, tree: str) -> bool:
 
 
 def tests_said(k, p: project_tree.Project) -> dict | None:
-    """What is kept about the test command that p has now."""
+    """What is kept about the test command that p has now. None too while it has no tests: that its check passed says nothing."""
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
         said = json.loads(_tests_file(k, p.name).read_text())
-        if said["check"] == list(p.check) and {"passed", "says", "notes", "at"} <= said.keys():
+        if p.has_tests and said["check"] == list(p.check) and {"passed", "says", "notes", "at"} <= said.keys():
             return said
     return None
 
@@ -507,7 +508,10 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
         argv = test_command(k, check)
     except (ValueError, ConfigError) as e:
         return False, f"Not registered: the check command cannot run. {str(e).rstrip('.')}."
-    if (k.config.raw().get("github") or {}).get("kind") == "local" and not repo.startswith("local/"):
+    here = desks.is_here(repo)
+    if here and not desks.sia(k).here:
+        return False, "Not registered: a project that is a folder on this computer is connected with `sia project onboard <its folder>`."
+    if not here and desks.sia(k).here:
         return False, (f"Not registered: this SIA keeps its Orders on this computer, and takes a project from a folder here. Write "
                        f"`sia project onboard <your folder of {brief(repo, 80)}>`.")
     if not branch:
@@ -563,6 +567,8 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     if problem or name not in reg:
         return False, f"Nothing changed: {problem or f'project {name} is not registered (run `sia project onboard` first)'}."
     p = reg[name]
+    if queue == "sia" and p.here and not desks.sia(k).here:
+        return False, f"Nothing changed: {STAYS_HERE}."
     if queue == "own" and (why := own_queue_problem(k, p)):
         return False, f"Nothing changed: {why}"
     try:
@@ -581,7 +587,8 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
 WHAT_IT_WRITES = ("its commits and pull requests, with the Order's title, what changed and why, your check command, the programs that "
                   "did the work and the name of the repository with your Orders; on issues there, the Orders that SIA writes or "
                   "changes, its questions, your answers and its reasons")
-NOBODY_READS = "this SIA has no GitHub, so nobody else reads what it writes in a project"
+NOBODY_READS = "this project is a folder on this computer, and nobody else reads what SIA writes about it"
+STAYS_HERE = "This project is a folder on this computer, so its Orders are kept here too, and not in SIA's queue on GitHub"
 
 
 def set_public(k, name: str, public: bool) -> tuple[bool, str]:
@@ -592,7 +599,7 @@ def set_public(k, name: str, public: bool) -> tuple[bool, str]:
             entry = _entry(raw, name)
             if public or entry is None:
                 _registered_in(raw, name)
-            if public and (raw.get("github") or {}).get("kind") == "local":
+            if public and desks.is_here(str(entry.get("repo"))):
                 raise config.Unchanged(NOBODY_READS)
             repo, was = entry.get("repo"), entry.pop("public", None)
             if public:
@@ -676,7 +683,7 @@ def set_line(k, name: str, line: str | None) -> tuple[bool, str]:
 
 
 def folder_of(entry: dict) -> str | None:
-    """Where the person's own checkout of a project is on this machine, as its registration `entry` says. In a home without GitHub
+    """Where the person's own checkout of a project is on this machine, as its registration `entry` says. Of a project that is a folder
     own_folder takes their commits from there, and brings finished work in when they say so. SIA's page lists the git worktrees that
     they made there. registry() leaves it out: a wrong one stops nothing."""
     folder = entry.get("folder")
@@ -700,7 +707,7 @@ def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
     except (config.Unchanged, ConfigError) as e:
         return False, f"Nothing changed: {str(e).rstrip('.')}."
     k.record.event("project_folder_set", None, project=name, folder=str(path) if path else None)
-    local = (k.config.raw().get("github") or {}).get("kind") == "local"
+    local = registered(k)[name].here
     if path:
         return True, f"SIA knows {path} as your own folder of {name}" + (
             f". It takes your newer commits from there, and `sia project bring {name}` brings finished work in." if local else
@@ -821,8 +828,8 @@ def list_text(k) -> str:
         return ("No outside project is registered yet. `sia project onboard <your folder or owner/repo> --check \"<command>\"` "
                 "connects one.")
     return "Registered outside projects:\n" + "\n".join(
-        f"- {p.name}: branch {p.branch} of {p.repo}, check command `{p.check_text}`, Order label {LABEL_PREFIX}{p.name}; goal: "
-        + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
+        f"- {p.name}: branch {p.branch} of {p.repo}, {f'check command `{p.check_text}`' if p.has_tests else 'no tests yet'}"
+        + ("" if p.own_queue else f", Order label {LABEL_PREFIX}{p.name}") + "; goal: " + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
         + ("; everyone may read what SIA writes there" if p.public else "")
         + (f"; installs packages from {', '.join(hosts)}" if (hosts := packages(k, p.name)) else "")
         + "; your own folder: " + (folder_of(raw["projects"][p.name]) or "not known (`sia project folder`)") + _local_repo(k, p)
@@ -837,7 +844,7 @@ def _line_said(k, p: project_tree.Project) -> str:
 def _local_repo(k, p: project_tree.Project) -> str:
     """Without GitHub, the project's repo is a bare repo on this machine: tell the decision maker where it is, to push
     to and fetch from."""
-    if (k.config.raw().get("github") or {}).get("kind") != "local":
+    if not p.here:
         return ""
     return f"; the repo is on this machine at {project_tree.channel(k, p).git_remote()[0]}"
 
