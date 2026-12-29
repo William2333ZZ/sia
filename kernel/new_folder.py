@@ -176,12 +176,14 @@ def make(folder: Path, holds: Holds) -> None:
 # ====================================================================== the command that tests a project
 
 # The file that a project of this kind has, what tests it, and what one of its files is called when there are tests. Those of Rust stand in the code.
-_BY_FILE = {"Cargo.toml": ("cargo test", r"\.rs$"), "go.mod": ("go test ./...", r"_test\.go$"), "Package.swift": ("swift test", r"^Tests/.*\.swift$")}
+_BY_FILE = {"Cargo.toml": ("cargo test --workspace", r"\.rs$"), "go.mod": ("go test ./...", r"_test\.go$"), "Package.swift": ("swift test", r"^Tests/.*\.swift$")}
 _LOCKED = {"package-lock.json": "npm ci && {}npm test", "pnpm-lock.yaml": "pnpm install --frozen-lockfile && {}pnpm test",
            "yarn.lock": "yarn install --frozen-lockfile && {}yarn test"}
 _NO_TEST = ("echo", "printf", "true", ":", "exit")  # npm init writes echo "Error: no test specified" && exit 1
-_NEVER_ENDS = re.compile(r"\bng test\b(?!.*--watch=false)|--watch(All)?\b(?!=false)|\bmocha\b.*\s-w\b|\bvitest (watch|dev)\b|\bkarma start\b(?!.*--single-run)|"
-                         r"\bnodemon\b|\bcypress open\b|--ui\b")
+_ENDS_WELL = re.compile(r"(\|\||;)\s*(true|:|exit 0|echo\b[^;&|]*)\s*$")  # whatever came before it
+_NEVER_ENDS = re.compile(r"\bng test\b(?!.*--watch=false)|--watch(All)?\b(?!=false)|\b(ava|mocha|tsc|vitest)\b.*\s-w\b|\bvitest (watch|dev)\b|"
+                         r"\bkarma start\b(?!.*--single-run)|\bnodemon\b|\bcypress open\b|--ui\b")
+_ASKS_FOR_CI = re.compile(r"\b(react-scripts|craco|react-app-rewired) test\b")  # without that word it waits for changes
 
 # Folders that hold what is not the project's own, or that what runs tests passes over.
 _PASSED_OVER = re.compile(r"(^|/)(\.[^/]*|build|dist|node_modules|vendor|venv)/")
@@ -193,16 +195,18 @@ _Has = Callable[[str], bool]
 
 
 def found_check(files: Iterable[str], read: _Read, has: _Has) -> tuple[str, str] | None:
-    """The command that seems to test a project, and the file that says so. None when nothing does, when the project's own command tests nothing or
-    waits for changes, and when no command is sure to reach all tests. files: all that the project has. read: the text of this one. has: whether
-    this program is there for the tests."""
+    """The command that seems to test a project, and the file that it goes by. It is a guess, and the person judges it. None when nothing seems to,
+    and when this one can be seen to test nothing, to hide a failure, never to end, or to miss some of the tests. files: all that the project has.
+    read: the text of this one. has: whether this program is there for the tests."""
     ours = dict.fromkeys(sorted(x for x in files if not _PASSED_OVER.search(x)))
     return _of_npm(ours, read) or _of_make(ours, read) or _of_python(ours, read, has) or next(
         ((command, file) for file, (command, tests) in _BY_FILE.items() if file in ours and any(re.search(tests, x) for x in ours)), None)
 
 
 def _tests_nothing(line: str) -> bool:
-    """Whether this line of a shell only says something and ends."""
+    """Whether this line of a shell ends the same when a test fails: it only says something, or its last command makes it good."""
+    if _ENDS_WELL.search(project_tree.unquoted(line)):
+        return True
     first = True
     words = shlex.shlex(line, posix=True, punctuation_chars=True)
     words.whitespace_split = True
@@ -221,23 +225,30 @@ def _tests_nothing(line: str) -> bool:
 
 def _of_npm(files: _Files, read: _Read) -> tuple[str, str] | None:
     package = json.loads(read("package.json") or "{}") if "package.json" in files else {}
-    test = (package.get("scripts") or {}).get("test")
+    scripts = package.get("scripts") or {}
+    test = scripts.get("test")
+    for _ in range(3) if test else ():  # it can run another one by its name, and that one a third
+        test = re.sub(r"\b(?:npm|pnpm|yarn|bun) run ([\w:.-]+)", lambda m: scripts.get(m[1], m[0]), test)
     if not test or _tests_nothing(test) or _NEVER_ENDS.search(test):
         return None
     needs = package.get("dependencies") or package.get("devDependencies")
     command = next((command for file, command in _LOCKED.items() if file in files), "npm install && {}npm test" if needs else "{}npm test")
-    return command.format("CI=true " if "react-scripts test" in test else ""), "package.json"  # without that word it waits for changes
+    return command.format("CI=true " if _ASKS_FOR_CI.search(test) else ""), "package.json"
 
 
 def _of_make(files: _Files, read: _Read) -> tuple[str, str] | None:
     file = next((x for x in ("GNUmakefile", "makefile", "Makefile") if x in files), "")
-    always, works, there = set(), set(), {x.partition("/")[0].lower() for x in files}
+    always, needed, works, there = set(), {}, set(), {x.partition("/")[0].lower() for x in files}
     for names, needs, lines in re.findall(r"^([^\s#:=][^#:=\n]*):(?![:=]*=):?([^\n]*)((?:\n(?:\t[^\n]*| *(?:#[^\n]*)?(?=\n)))*)", file and read(file) or "", re.M):
-        needs = needs.partition("#")[0]
+        needs, _, line = needs.partition("#")[0].partition(";")
         if names.strip() == ".PHONY":
             always |= {*needs.split()}
-        elif needs.strip() and "=" not in needs or any(map(_can_fail, lines.split("\n"))):
+        for x in names.split():
+            needed.setdefault(x, set()).update(() if "=" in needs else needs.split())
+        if any(map(_can_fail, (line, *lines.split("\n")))):
             works |= {*names.split()}
+    while more := {x for x, needs in needed.items() if x not in works and any(n in works or n not in needed for n in needs)}:
+        works |= more
     # Where a file or folder has the name of the target, make takes it for made and does nothing.
     return next(((f"make {x}", file) for x in ("test", "check") if x in works and (x in always or x not in there)), None)
 

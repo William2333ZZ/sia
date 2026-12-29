@@ -5,7 +5,7 @@ On `master` since 0.3.0:
 - Any folder on your computer can be a project, also when SIA's own Orders are on GitHub. Nothing about it goes to GitHub, and
   what SIA finishes comes into that folder when you say so.
 - A folder without a git commit gets its first one from SIA when you say so. What can hold a secret, large files and what tools
-  make anew stay out of it, and SIA names them first. SIA also looks for the command that tests the project and offers it.
+  make anew stay out of it, and SIA names them first. SIA also suggests a command that tests the project, where it finds one.
 - A project without tests can be connected with `--check true`. SIA then says that it has none yet, and not that they pass.
 - On the page a question begins with the title that its agent gave it, and nothing of it stands there twice. What SIA says beside
   a question is written for you, without the letters of its own rules.

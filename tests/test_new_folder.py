@@ -312,30 +312,35 @@ class WhatTestsIt(Case):
         return said["found"] and (said["found"]["check"], said["found"]["where"])
 
     def test_npm(self):
-        def package(test: str, **more) -> str:
-            return json.dumps({"scripts": {"test": test}, **more})
+        def package(test: str, others: dict[str, str] = {}, **more) -> str:
+            return json.dumps({"scripts": {"test": test, **others}, **more})
         works, needs = package("jest"), {"devDependencies": {"jest": "1"}}
         for files, check in (({}, "npm test"), ({"package-lock.json": ""}, "npm ci && npm test"), ({"pnpm-lock.yaml": ""}, "pnpm install --frozen-lockfile && pnpm test"),
                              ({"yarn.lock": ""}, "yarn install --frozen-lockfile && yarn test"), ({"package.json": package("jest", **needs)}, "npm install && npm test")):
             with self.subTest(files):
                 self.assertEqual(self.found({"package.json": works, "Makefile": "test:\n\tgo\n", **files}), (check, "package.json"))
-        self.assertEqual(self.found({"package.json": package("react-scripts test", **needs), "package-lock.json": ""}), ("npm ci && CI=true npm test", "package.json"))
-        for ends in ("jest --watchAll=false", "ng test --watch=false", "karma start --single-run", "echo 'now: unit' && mocha", "echo it's"):
+        for asks in ("react-scripts test", "craco test", "react-app-rewired test --passWithNoTests", "npm run unit"):
+            with self.subTest(asks):
+                self.assertEqual(self.found({"package.json": package(asks, {"unit": "react-scripts test"}, **needs), "package-lock.json": ""}), ("npm ci && CI=true npm test", "package.json"))
+        for ends in ("jest --watchAll=false", "ng test --watch=false", "karma start --single-run", "echo 'now: unit' && mocha", "echo it's", "jest -w 4", "jest -t 'a; echo b'",
+                     "npm run lint && npm run unit -- --watch=false", "npm run gone"):
             with self.subTest(ends):
-                self.assertEqual(self.found({"package.json": package(ends)}), ("npm test", "package.json"))
+                self.assertEqual(self.found({"package.json": package(ends, {"lint": "eslint . || true", "unit": "ng test"})}), ("npm test", "package.json"))
         for none in ('echo "Error: no test specified" && exit 1', "echo 'no tests yet'; exit 0", 'echo "Tests & checks: none; sorry" || true', "echo none >&2", "(printf none)", ":", "exit",
-                     "jest --watch", "jest --watch=true", "tsc && jest --watchAll", "mocha -w", "vitest watch", "ng test", "karma start", "nodemon --exec mocha", "cypress open", "vitest --ui"):
+                     "jest --watch", "jest --watch=true", "tsc && jest --watchAll", "mocha -w", "tsc -p . -w", "vitest watch", "ng test", "karma start", "nodemon --exec mocha", "cypress open", "vitest --ui",
+                     "jest || true", "jest ; exit 0", "jest || echo 'it failed'", "npm run says", "yarn run all"):
             with self.subTest(none):
-                self.assertIsNone(self.found({"package.json": package(none, **needs)}))
+                self.assertIsNone(self.found({"package.json": package(none, {"says": "echo none yet", "all": "pnpm run unit", "unit": "node --test --watch"}, **needs)}))
         self.assertIsNone(self.found({"package.json": json.dumps({"name": "shop"})}))
 
     def test_make(self):
         for text, check in (("all: a.o\n\ntest: all\n\t./run\n", "make test"), ("lint check:: all\n", "make check"), ("check:\n\tgo\ntest:; go\n", "make test"),
                             ("test:\n# first\n\n\t@echo now\n\t@go\n", "make test"), ("test:\ntest: unit\n", "make test"),
                             (".PHONY: test\ntest := unit\nsay test\nall:\n\techo test: no\ntest-all: all\n", None),
-                            ("test:\n\t@echo none yet\n\t-go\n\t# go\nall:\n\tgo\n", None), ("test: # unit\ntest: FLAGS = -g\n", None)):
+                            ("test:\n\t@echo none yet\n\t-go\n\t# go\nall:\n\tgo\n", None), ("test: # unit\ntest: FLAGS = -g\n", None),
+                            ("test: a\na: b\nb:\n\tgo\n", "make test"), ("test: a\na: test\n\t@echo done\n", None), ("test: ; @echo none yet\n", None), ("test:\n\tgo || true\n", None)):
             with self.subTest(text):
-                self.assertEqual(self.found({"Makefile": text, "Cargo.toml": "", "a.rs": ""}), (check, "Makefile") if check else ("cargo test", "Cargo.toml"))
+                self.assertEqual(self.found({"Makefile": text, "Cargo.toml": "", "a.rs": ""}), (check, "Makefile") if check else ("cargo test --workspace", "Cargo.toml"))
         for name in ("test", "Test/a.txt"):  # what has the name of the target is up to date for make
             self.assertIsNone(self.found({"Makefile": "test:\n\tgo\n", name: ""}))
             self.assertEqual(self.found({"Makefile": ".PHONY: all test\ntest:\n\tgo\n", name: ""}), ("make test", "Makefile"))
@@ -402,7 +407,7 @@ class WhatTestsIt(Case):
             self.assertIsNone(self.found(files), why)
 
     def test_other_languages_and_none(self):
-        for file, tests, check in (("Cargo.toml", "src/a.rs", "cargo test"), ("go.mod", "a/b/c_test.go", "go test ./..."), ("Package.swift", "Tests/A/a.swift", "swift test")):
+        for file, tests, check in (("Cargo.toml", "src/a.rs", "cargo test --workspace"), ("go.mod", "a/b/c_test.go", "go test ./..."), ("Package.swift", "Tests/A/a.swift", "swift test")):
             self.assertEqual(self.found({file: "", tests: ""}), (check, file))
             self.assertIsNone(self.found({file: "", "a.go": "", f"vendor/{tests}": ""}), "there are no tests yet")
         self.lacks |= {"swift"}
@@ -426,6 +431,11 @@ class WhatTestsIt(Case):
         self.assertIsNone(self.asked(said["repo"])["found"], "by its name SIA's own copy is asked, which takes the new commit with the next piece of work")
         self.assertEqual(self.k.onboard(str(folder), check="npm test")[0], 0)
         self.assertNotIn("found", self.asked())
+        self.found({"package.json": json.dumps({"scripts": {"test": "node --test"}})})
+        self.assertEqual(self.k.onboard(str(self.shop), check="true")[0], 0)
+        said = self.asked()
+        self.assertEqual(self.asked(said["repo"])["found"], said["found"])
+        self.assertIsNotNone(said["found"])
 
     def test_what_sia_cannot_read_is_no_reason_to_refuse(self):
         self.assertIsNone(self.found({"package.json": "{", "go.mod": ""}))
@@ -438,7 +448,7 @@ class WhatTestsIt(Case):
         git(self.remote("sia-front"), "symbolic-ref", "HEAD", "refs/heads/trunk")
         self.project_gh("sia-front").put_file("Makefile", "check:\n\tgo\n", "trunk")
         self.assertEqual(self.asked("someone/sia-front")["found"], {"check": "make check", "where": "Makefile"})
-        self.assertEqual(self.asked("someone/sia-front", branch="old")["found"], {"check": "cargo test", "where": "Cargo.toml"})
+        self.assertEqual(self.asked("someone/sia-front", branch="old")["found"], {"check": "cargo test --workspace", "where": "Cargo.toml"})
         for broken in ("files", "read_file"):
             with self.subTest(broken), mock.patch("kernel.github_channel.time.sleep"):
                 gh = self.project_gh("sia-front")

@@ -73,7 +73,7 @@ class NeedsSame(Refused):
 
 class NeedsCheck(Refused):
     """The project has no check command yet and none was given, or the one given cannot run. found: the one that seems to test it, and the
-    file that says so (new_folder.found_check)."""
+    file that it goes by (new_folder.found_check)."""
     needs = "check"
 
     def __init__(self, says: str, found: tuple[str, str] | None = None) -> None:
