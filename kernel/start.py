@@ -256,8 +256,10 @@ class Guide:
         says = ("It passed. " if passed else "") + says
         say(*doctor.shown([doctor.Check(passed or None, says.replace("\n", "\n    "))]))
         if not passed:
-            say("  SIA merges nothing into its copy until this passes there. Once you have committed a repair in your folder, this",
-                "  takes it and tries again:", f"  {doctor.sia(self.home, 'start', str(self.folder))}",
+            repaired, again = (("repaired it", ("project", "try", plan.p.name)) if plan.p.saves else
+                               ("committed a repair", ("start", str(self.folder))))
+            say(f"  SIA merges nothing into its copy until this passes there. Once you have {repaired} in your folder, this",
+                "  takes it and tries again:", f"  {doctor.sia(self.home, *again)}",
                 "  To register another command:", f"  {self.alone}",
                 *(f"  {line}" for says, command in projects.about_packages(k, plan.p.name, missed)
                   for line in (says, *([doctor.sia(self.home, *command)] if command else []))))

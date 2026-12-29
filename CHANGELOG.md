@@ -3,6 +3,7 @@
 On `master` since 0.3.0:
 
 - You need no git for your own edits. In a folder where nobody but SIA ever made a commit, SIA saves a version of what you changed
+  each time before it uses what is there. `sia project saves <name> yes` or `no` changes that for a folder.
   before each piece of work and before it brings something in. `sia project saves <name> yes` or `no` changes that for a folder.
 - `sia status` says when the guard has not looked for more than five minutes while SIA runs, with when it last looked and
   the command that prints its job again. `docs/operator-guide.md`, under Keep it running, says what to do with it.

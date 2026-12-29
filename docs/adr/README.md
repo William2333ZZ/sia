@@ -782,8 +782,9 @@ Enforced by `projects.registry`, `project_tree.channel`, `tests/test_any_folder.
 ADR-0049 gave a folder its first commit. SIA goes by commits after that too (ADR-0048), so a person who never makes one was left
 behind. The next piece of work started from the files of the first day, without a word. When SIA's work touched a file that they had
 edited, `sia project bring` told them to commit it first, and there the way ended for them.
-Now SIA makes that commit itself, where the project says so (`projects.<name>.saves`): before a Run goes on from the folder, and
-before finished work comes in. It is one of the person's commits as any other, so all of ADR-0048 holds for it as it is.
+Now SIA makes that commit itself, where the project says so (`projects.<name>.saves`): before a Run goes on from the folder,
+before finished work comes in, and before it tries the tests again. It is one of the person's commits as any other, so all of
+ADR-0048 holds for it as it is.
 Who has it follows from the history. When a folder is connected and nobody but SIA ever made a commit there, it is on, else it is off.
 Whoever commits by hand decides what is a version, and half a change of theirs is none. It is settled once, so a first commit by
 hand later does not end it, and `sia project saves` changes it.

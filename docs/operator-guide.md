@@ -212,9 +212,10 @@ when the folder has a commit now, and with 2 when it cannot be made.
 ### When SIA makes the commits
 
 SIA works from your last commit. When you connect a folder in which nobody but SIA ever made a commit, SIA goes on making them. It
-makes one of what you changed before each piece of work starts, again before that work is merged into its copy, and before
-`sia project bring` brings something in. In `git log` they are `Saved before SIA works on my-app#3` and `Saved before SIA's work
-comes in`. When nothing changed, it makes none. In every other folder it makes none, and works from what you commit.
+makes one of what you changed each time before it uses what is in your folder: before a piece of work starts, again before that
+work is merged into its copy, before `sia project bring` brings something in, and before `sia project try` tries the tests. In
+`git log` they are `Saved before SIA works on my-app#3`, `Saved before SIA's work comes in` and `Saved before SIA tries your
+tests`. When nothing changed, it makes none. In every other folder it makes none, and works from what you commit.
 
 - `sia project saves my-app yes` turns this on and `no` turns it off. `sia project list` shows where it is on. For a
   folder that you connected with an older SIA it is off, until you say yes or connect the folder again.

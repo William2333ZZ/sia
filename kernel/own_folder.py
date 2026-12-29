@@ -212,17 +212,27 @@ def _in_turn(k, p: project_tree.Project):
     return filelock.hold(project_tree.project_dir(k, p.name) / "folder.lock")
 
 
-def _save(k, p: project_tree.Project, run: str = "") -> None:
+def save(k, p: project_tree.Project, run: str = "", before: str = "") -> str:
+    """_save in its turn. "", or why it cannot: what they committed can still come."""
+    try:
+        with _in_turn(k, p):
+            _save(k, p, run, before)
+    except ConfigError as e:
+        return str(e)
+    return ""
+
+
+def _save(k, p: project_tree.Project, run: str, before: str) -> None:
     """Where SIA makes the commits (Project.saves), it makes one of what the person changed in their folder since the last. run: the Run that
-    is to start from it, "" before finished work comes in. ConfigError when it cannot."""
+    is to go on from it, or before: what comes next where that is none. ConfigError when it cannot."""
     now = projects.registered(k).get(p.name)
     if now is None or not now.saves:
         return
     folder = folder_of(k, p)
     where = _place(folder)
     if where and meet(k, p, folder).how:  # else it is another project's by now
-        why = f"SIA works on {_order(k, run)}" if run else "SIA's work comes in"
-        commit, files = project_tree.save(where, new_folder.look(where).paths, f"Saved before {why}")
+        before = before or f"SIA works on {_order(k, run)}"
+        commit, files = project_tree.save(where, new_folder.look(where).paths, f"Saved before {before}")
         if commit:
             k.record.event("project_saved", run or None, project=p.name, commit=commit, files=files)
 
@@ -232,20 +242,15 @@ def take_newer(k, p: project_tree.Project, run: str) -> str:
     all the same, as the folder can be away for a while."""
     if not p.here:
         return ""
-    unsaved = None
     try:
-        try:
-            with _in_turn(k, p):
-                _save(k, p, run)
-        except ConfigError as e:  # what they committed can still come
-            unsaved = e
+        unsaved = save(k, p, run)
         met = _caught_up(k, p, folder_of(k, p))
         if met.how == "moved":
             k.record.event("project_newer_taken", run, project=p.name, commit=met.folder.at, gone=met.gone, set_aside=[x.run for x in met.stuck])
         elif not met.how:
             raise ConfigError(project_tree.unrelated(k, p, met.folder.path))
         if unsaved:
-            raise unsaved
+            raise ConfigError(unsaved)
     except ConfigError as e:
         why = re.sub(r"\n +(.+)", r" `\1`", str(e).rstrip("."))  # more is said after it, so a command cannot stand on a line of its own
         k.record.event("project_newer_left", run, project=p.name, why=brief(why, 300))
@@ -434,7 +439,7 @@ class _Said(NamedTuple):
 # Each of the three raises ConfigError when SIA cannot take what the folder has now: then nothing changed.
 
 def _bring(k, p: project_tree.Project) -> _Said:
-    _save(k, p)
+    _save(k, p, "", "SIA's work comes in")
     met = _settled(k, p)
     if met.how == "moved":
         met = meet(k, p, met.folder)

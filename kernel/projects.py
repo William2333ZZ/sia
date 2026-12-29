@@ -650,8 +650,8 @@ def set_packages(k, name: str, allow: bool, more: tuple[str, ...] = ()) -> tuple
                   f"To take that back: `sia project packages {name} no`. To run the tests now: `sia project try {name}`.")
 
 
-# What a person hears of Project.saves. After: before the work goes into SIA's copy (project_flow._land).
-SAVES = "SIA saves a version of your folder, as a commit there, before and after each piece of work and before it brings something in"
+# What a person hears of Project.saves
+SAVES = "SIA saves a version of your folder, as a commit there, each time before it uses what is in it"
 
 
 def set_saves(k, name: str, saves: bool) -> tuple[bool, str]:

@@ -1223,6 +1223,22 @@ class LocalQueue(LocalHome):
         self.assertEqual(self.home.sia("project", "folder", "front", str(self.home.path / "moved")).returncode, 0)
         self.assertIn("symbolic links", json.loads(self.home.sia("project", "try", "front", "--json").stdout)["notes"][0])
 
+    def test_a_try_takes_a_repair_that_is_in_no_commit_where_sia_makes_them(self):
+        work = self.local_home()
+        self.onboard(str(work), "--check", CHECK)
+        self.home.sia("project", "saves", "front", "yes")
+        self.assertIn(f"\nSIA takes no change until it passes. Repair it in {work} and write this again, or", self.home.sia("project", "try", "front").stdout)
+        (work / "app.txt").write_text("home page\n")
+        (work / ".git/MERGE_HEAD").write_text(git(work, "rev-parse", "HEAD") + "\n")
+        said = json.loads(self.home.sia("project", "try", "front", "--json").stdout)
+        self.assertFalse(said["passed"])
+        self.assertRegex(said["notes"][0], "^SIA goes by your last commit, because it cannot save what you changed since: .+[a-z]$")
+        (work / ".git/MERGE_HEAD").unlink()
+        r = self.home.sia("project", "try", "front")
+        self.assertEqual((r.returncode, git(work, "log", "-1", "--format=%s").strip(), git(work, "status", "--porcelain")),
+                         (0, "Saved before SIA tries your tests", ""), r.stdout)
+        self.assertRegex(r.stdout, r"^- Done: SIA takes the newer commits .+\nSIA tries ")
+
     def test_a_try_goes_on_when_the_newer_commits_cannot_be_taken(self):
         work = self.local_home()
         self.onboard(str(work), "--check", CHECK)
