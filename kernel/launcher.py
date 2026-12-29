@@ -1837,6 +1837,19 @@ def require_supported_system() -> None:
         raise ConfigError(f"SIA cannot run on this system yet ({SYSTEM})")
 
 
+def crash_in_silence() -> None:
+    """macOS. A program that crashes gets a window on the person's screen, "Google Chrome quit unexpectedly.", and a report in
+    their Library. What crashes in the sandbox is the business of its Run, which reads how it ended, and a browser cannot even
+    start there. The system hears of a crash through a port that a process has from the one that started it, so this process
+    gives its own up before it starts one. From then on nothing is heard of its own crash or of anything else it starts."""
+    if sys.platform != "darwin":  # some tests on Linux only build the command
+        return
+    import ctypes
+    lib = ctypes.CDLL(None)
+    corpse_notify = 1 << 13  # EXC_MASK_CORPSE_NOTIFY in mach/exception_types.h
+    lib.task_set_exception_ports(ctypes.c_uint.in_dll(lib, "mach_task_self_"), corpse_notify, 0, 1, 0)
+
+
 def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] = (),
                    cwd: Path | None = None, launch: Launch = PLAIN) -> list[str]:
     """cwd: the current folder in the sandbox, used only on Linux (on macOS the cwd of the started process sets it);
@@ -1844,6 +1857,7 @@ def sandboxed_argv(inst: Instance, argv: list[str], protected: tuple[Path, ...] 
     require_supported_system()
     if SYSTEM == "linux":
         return bwrap_argv(inst, argv, protected, cwd, launch)
+    crash_in_silence()
     return ["/usr/bin/sandbox-exec", "-p", build_profile(inst, protected, launch), *argv]
 
 

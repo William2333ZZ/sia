@@ -440,7 +440,7 @@ def _checks_in(k, a: dict, base: Path, cand: Path, st: kernel_gate.Settings, tim
         log = logs / f"{len(list(logs.glob('*.out'))) + 1:03d}-{label}.out"
         command = [sys.executable, *argv]
         if boxed:
-            command = [kernel_box.SANDBOX_EXEC, "-p", kernel_box.box_profile(k, box), *command]
+            command = kernel_box.box_command(k.home, box, command)
         kind, code, left = kernel_box.run(k, command, (box if boxed else ws) / cwd, log, float(st.checks_timeout_seconds),
                                 time_left, env_in_box if boxed else envs[cwd])
         if left:

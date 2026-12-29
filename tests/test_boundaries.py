@@ -13,6 +13,7 @@ And the Kernel's layers: which module may import which (KernelLayers), and kerne
 unless one would close a cycle (KernelImports). And only the supplier modules name a supplier program (SupplierNames).
 And GitHub data comes in only through kernel/github_channel.py, which drops what untrusted accounts wrote
 (GitHubThroughTheChannel, ADR-0036).
+And the command that starts a sandbox of macOS is put together in two functions only (SandboxCommands).
 
 It only scans the source and runs nothing. Each check says how to fix it when it fails.
 The scan logic is in kernel/boundaries.py: before a swap, the Kernel checks the candidate with the same logic (Order #26).
@@ -693,6 +694,18 @@ GH_READS = {
 GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),
              ("label", "create"),
              ("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "merge"), ("pr", "close")}
+
+
+class SandboxCommands(unittest.TestCase):
+    """launcher.sandboxed_argv and kernel_box.box_command put together what starts a sandbox of macOS. Both see to it that a crash in
+    there opens no window on the person's screen (launcher.crash_in_silence)."""
+
+    def test_no_other_place_puts_one_together(self):
+        files = [*KERNEL.glob("*.py"), *(REPO / "guard").glob("*.py"), *(f for f in (REPO / "bin").iterdir() if f.is_file())]
+        places = [f.name for f in files for _ in re.findall(r'(?:SANDBOX_EXEC|sandbox-exec"), "-p"', f.read_text(encoding="utf-8"))]
+        # The second one in launcher.py asks with /usr/bin/true whether a sandbox starts at all (sandbox_problem)
+        self.assertEqual(sorted(places), ["kernel_box.py", "launcher.py", "launcher.py"],
+                         "Have the command built by launcher.sandboxed_argv or kernel_box.box_command")
 
 
 class GitHubThroughTheChannel(unittest.TestCase):
