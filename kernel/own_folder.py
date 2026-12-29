@@ -237,7 +237,7 @@ def _save(k, p: project_tree.Project, run: str, before: str) -> str:
     folder = folder_of(k, p)
     at = project_tree.checked_out(folder)
     if at and at.there and (files := project_tree.mend(at.path)):  # first of all: else it would read as what the person changed
-        k.record.event("project_bring_undone", run or None, project=p.name, files=files)
+        k.record.event("project_bring_mended", run or None, project=p.name, files=files)
     if not now.saves:
         return ""
     where = _place(folder)

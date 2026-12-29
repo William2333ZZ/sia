@@ -847,40 +847,95 @@ def _again(file: str | bytes | Path, to: str | bytes | Path) -> None:
 
 def mend(folder: Path) -> int:
     """Where git was ended while it brought something into a person's folder, as when the computer went off: that is taken back, or finished when
-    all of it had come. What the person changed since stays. How many files that were. Halfway when it cannot."""
+    all of it had come. What the person changed since stays. How many files had to be put right. Halfway when it cannot."""
     coming = _in_their_git(folder, COMING)
     if not coming.is_dir():
         return 0
     with _alone(folder, coming):
-        return _settle(folder, coming)
+        return _settle(folder, coming, ended=True)
 
 
-def _settle(folder: Path, coming: Path) -> int:
-    """mend, by the one who has the lock."""
+def _settle(folder: Path, coming: Path, ended: bool = False) -> int:
+    """mend, by the one who has the lock. ended: not right after git, so the computer can have gone off meanwhile."""
     said, done = coming / "what", 0
     try:
         if said.is_file():  # else git had not begun
             what = json.loads(said.read_text())
             was, comes = _between(folder, what["from"], what["to"])
             if is_before(git_dir(folder), what["to"], "HEAD"):  # the person can have made a commit on top of it since
-                _follow(folder, was, comes, str(coming / "index"))
+                done = _follow(folder, coming, what, was, comes, ended)
             else:
                 done = _take_back(folder, coming, what, comes)
+            _on_the_disk(folder, what["files"])
             said.unlink()  # before the files beside it: without one of them it would say that nothing stood there
         shutil.rmtree(coming)
+    except ValueError:
+        raise Halfway(f"SIA was cut off while it brought work into {folder}, and its note of what that was is damaged, so it cannot put that right by itself. "
+                      f"Look whether your files are as you want them. The old ones are in {coming}, under numbers. Then move that folder to another place, "
+                      "and do this again") from None
     except (OSError, ConfigError) as e:
         raise Halfway(f"SIA is not done with what it was bringing into {folder}: {str(e).rstrip('.')}. Put that right and do this again, and SIA goes on from "
                       f"there. What stood there before is in {coming}") from None
     return done
 
 
-def _follow(folder: Path, was: dict[bytes, bytes], comes: dict[bytes, bytes], index: str) -> None:
-    """The person's own index has what git brought in with this other one, but where they staged something meanwhile."""
-    run, now = functools.partial(_their_git, folder), _index(folder)
+def _on_the_disk(folder: Path, paths: Iterable[str]) -> None:
+    """What stands at these paths now is on the disk, and no longer only on its way there. os.sync() would wait for what every other program writes too."""
+    files = {folder / x for x in paths}
+    for x in (*files, *{file.parent for file in files}):
+        try:
+            open_now = os.open(x, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:  # it is gone, or a link
+            continue
+        try:
+            os.fsync(open_now)
+        except OSError:
+            if x in files:  # not every disk can be asked for that of a folder
+                raise
+        finally:
+            os.close(open_now)
+
+
+def _written(folder: Path, path: str, entry: bytes) -> bool | None:
+    """Whether git put there what stands at this path of a person's folder, for this entry of an index: True for the whole file, False for one that was
+    cut off, which is whole pages of its beginning. None for all else, also for another beginning: there a person took away the end."""
+    here = folder / path
+    if not os.path.lexists(here) or here.is_dir() and not here.is_symlink():
+        return None
+    there = os.fsencode(os.readlink(here)) if here.is_symlink() else here.read_bytes()
+    how = ("blob",) if entry.startswith(b"120000 ") else ("--filters", f"--path={path}")  # git runs no filter for a link
+    whole = _their_git(folder, "cat-file", *how, entry.split()[1].decode())
+    return True if there == whole else False if whole.startswith(there) and len(there) % 4096 == 0 else None
+
+
+def _lacks_end(folder: Path, path: str, entry: bytes) -> bool:
+    """Whether this file is missing or was cut off (_written)."""
+    try:
+        size = os.lstat(folder / path).st_size
+    except FileNotFoundError:
+        return True
+    except NotADirectoryError:  # the person has a file now where its folder was
+        return False
+    return size % 4096 == 0 and _written(folder, path, entry) is False
+
+
+def _follow(folder: Path, coming: Path, what: dict, was: dict[bytes, bytes], comes: dict[bytes, bytes], ended: bool) -> int:
+    """The person's own index has what git brought in, but where they staged something meanwhile. ended: and what the disk did not have yet when the
+    computer went off is written again. How many files that were."""
+    run, now, away, done = functools.partial(_their_git, folder), _index(folder), set(), 0
     _into(folder, {x: comes.get(x) for x in {*was, *comes} if now.get(x) == was.get(x)})
     # What git leaves out of the folder, as after `git sparse-checkout`. Without that mark it would read as deleted
-    if out := [x[2:] for x in run("ls-files", "-t", "-z", index=index).split(b"\0") if x.startswith(b"S ") and x[2:] in comes]:
-        run("update-index", "-z", "--skip-worktree", "--stdin", stdin=b"\0".join(out))
+    with contextlib.suppress(ConfigError):  # that index can be damaged when the computer went off. Nothing else is only in it
+        away = {x[2:] for x in run("ls-files", "-t", "-z", index=str(coming / "index")).split(b"\0") if x.startswith(b"S ") and x[2:] in comes}
+    if away:
+        run("update-index", "-z", "--skip-worktree", "--stdin", stdin=b"\0".join(away))
+    for path in sorted(what["files"] if ended else (), key=lambda path: not path.endswith(".gitattributes")):  # they say how git writes the others
+        x = os.fsencode(path)
+        if x in comes and x not in away and now.get(x) in (was.get(x), comes[x]) and _lacks_end(folder, path, comes[x]):
+            (folder / path).unlink(missing_ok=True)
+            run("checkout-index", "-z", "--stdin", stdin=x)
+            done += 1
+    return done
 
 
 def _take_back(folder: Path, coming: Path, what: dict, comes: dict[bytes, bytes]) -> int:
@@ -890,15 +945,11 @@ def _take_back(folder: Path, coming: Path, what: dict, comes: dict[bytes, bytes]
     paths = {folder / path: (path, coming / str(n)) for n, path in enumerate(what["files"]) if path not in since}
 
     def came(here: Path) -> bool:
-        """Whether git put there what is there: the whole file, or, where it was cut off, whole pages of its beginning. Any other beginning is of a
-        person who took away the end."""
+        """Whether git put there what is there."""
         path, before = paths[here]
-        if os.fsencode(path) not in comes or not os.path.lexists(here) or here.is_dir() and not here.is_symlink() or (
-                os.path.lexists(before) and os.path.samestat(os.lstat(here), os.lstat(before))):
+        if os.path.lexists(here) and os.path.lexists(before) and os.path.samestat(os.lstat(here), os.lstat(before)):
             return False
-        there = os.fsencode(os.readlink(here)) if here.is_symlink() else here.read_bytes()
-        whole = _their_git(folder, "cat-file", "--filters", f"{what['to']}:{path}")
-        return there == whole or whole.startswith(there) and len(there) % 4096 == 0
+        return (entry := comes.get(os.fsencode(path))) is not None and _written(folder, path, entry) is not None
 
     def take_away(here: Path) -> bool:
         here.unlink()

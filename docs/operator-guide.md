@@ -147,8 +147,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - An Order that SIA built on one that you left out does not fit without that one either. Then SIA names the one that is
   missing, and `sia project offer` for that one brings both back.
 - When git has to stop in the middle, because the disk is full for example, SIA takes back what had come by then and says
-  why. When the computer went off meanwhile, SIA does so before it next starts work on the project or brings something in. What
-  you changed since then stays as you have it.
+  why. When the computer went off meanwhile, SIA does so before it next starts work on the project or brings something in, or
+  finishes it when all of it had come. What you changed since then stays as you have it.
 - When a file of yours that is in no commit is where finished work has one too, nothing comes, and SIA says what to
   commit or move. It also names the Orders that put something there: without them the others can come in.
 - After `sia project leave-out my-app 12` SIA offers this Order no more. Nothing changes in your folder, and what else

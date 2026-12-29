@@ -1681,7 +1681,7 @@ class Saved(Case):
         self.assertEqual((there, (work / "a").exists()), ({x: was for x, was in before.items() if x not in yours}, False))
         self.assertEqual((git(work, "show", "--format=%s", "--name-only", "HEAD").split("\n\n"), self.left(work)),
                          (["Saved before SIA works on #2", "shorter.txt\ntyped.txt\n"], []))
-        self.assertEqual([(e["attempt"], e["project"], e["files"]) for e in self.events("project_bring_undone")], [("a-0002", "front", 7)])
+        self.assertEqual([(e["attempt"], e["project"], e["files"]) for e in self.events("project_bring_mended")], [("a-0002", "front", 7)])
 
     def test_git_that_goes_on_after_sia_was_ended_is_waited_for(self):
         goes = self.home.path / "goes"
@@ -1738,6 +1738,56 @@ class Saved(Case):
                 self.assertEqual((self.starts(), self.left(work), self.history(work)[0]), ("", staged, "t: by hand"))
                 now = self.on_the_disk(work)
                 self.assertEqual({**now, "own.txt": 0}, {**there, "own.txt": 0})
+
+    def test_what_the_disk_did_not_have_yet_when_the_computer_went_off_is_written_again(self):
+        """git was at its end by then. A file whose text had not gone to the disk is empty afterwards, or ends with a whole page of it."""
+        long = "".join(f"line {n}\n" for n in range(2000))
+        work = self.came({".gitattributes": "*.big filter=net\n*.crlf eol=crlf\n", "gone/run.sh": "SIA\n", "docs/new.txt": "SIA\n", "typed.txt": "SIA\n",
+                          **dict.fromkeys(("app.txt", "cut.crlf", "shorter.txt", "taken.txt"), long)}, {"app.txt": A, "taken.txt": A})
+        there, own = self.on_the_disk(work), work / ".git/sia-coming/index"
+        self.put(work, {".gitattributes": "", "app.txt": "", "gone/run.sh": None, "docs/new.txt": None})
+        (work / "cut.crlf").write_bytes(there["cut.crlf"][0][:8192])
+        (work / "gone").rmdir()
+        own.write_bytes(own.read_bytes()[:-9000] if own.stat().st_size > 9000 else b"")
+        yours = {"shorter.txt": long[:-10], "typed.txt": "typed since\n", "taken.txt": None}
+        self.put(work, yours)
+        git(work, "rm", "-q", "--cached", "taken.txt")
+        (work / "docs").rmdir()
+        (work / "docs").write_text("a file of mine\n")
+        self.assertEqual(self.starts(), "")
+        now = self.on_the_disk(work)
+        self.assertEqual({x: now.get(x, there[x])[:2] for x in there if x not in (*yours, "docs/new.txt")},
+                         {x: was[:2] for x, was in there.items() if x not in (*yours, "docs/new.txt")})
+        self.assertEqual({x: now[x][0].decode() if x in now else None for x in (*yours, "docs")}, {**yours, "docs": "a file of mine\n"})
+        self.assertEqual((git(work, "show", "--format=%s", "--name-only", "HEAD").split(), self.left(work)),
+                         (["Saved", "before", "SIA", "works", "on", "#2", "docs", "docs/new.txt", "shorter.txt", "taken.txt", "typed.txt"], []))
+
+    def test_the_disk_has_all_of_it_before_sia_forgets_what_stood_there(self):
+        for smudge, code in (("cat", 0), ("false", 1)):
+            with self.subTest(smudge):
+                self.setUp()
+                work, _ = self.half(smudge, {"app.txt": B, "a/new.txt": "SIA\n"})
+                note, synced, real = work / ".git/sia-coming/what", set(), os.fsync
+
+                def fsync(file: int) -> None:
+                    real(file)
+                    if note.exists():
+                        synced.add(os.fstat(file).st_ino)
+                with mock.patch.object(project_tree.os, "fsync", fsync):
+                    self.assertEqual(own_folder.command(self.k, "bring", "front", False, ())[0], code)
+                there = [work / x for x in (".", "a", "a/new.txt", "app.txt", "w.big", "z.txt")]
+                self.assertEqual([x for x in there if x.exists() and x.stat().st_ino not in synced], [])
+
+    def test_where_sias_own_note_is_damaged_a_run_goes_on_and_you_hear_what_to_do(self):
+        work = self.came({"app.txt": B})
+        for text in ("", "\0" * 90):
+            (work / ".git/sia-coming/what").write_text(text)
+            said = (f"SIA was cut off while it brought work into {work}, and its note of what that was is damaged, so it cannot put that right by itself. "
+                    f"Look whether your files are as you want them. The old ones are in {work}/.git/sia-coming, under numbers. Then move that folder to "
+                    "another place, and do this again")
+            self.assertEqual((self.starts(), self.bring(expect=1)), (said, f"{said}."))
+        shutil.move(work / ".git/sia-coming", self.home.path)
+        self.assertEqual((self.starts(), (work / "app.txt").read_text()), ("", B))
 
     def test_wherever_it_is_ended_the_next_one_leaves_all_of_it_or_nothing(self):
         """Before each change on the disk that SIA itself makes, also in the next one."""

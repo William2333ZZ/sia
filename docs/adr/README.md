@@ -816,4 +816,7 @@ ended too, the next save, bring or start of a Run does that first. The old files
 again: the filter that made it stop may be the one that they need. A file that the person has changed since stays as they have it. What
 git wrote is known by its content, and what it was cut off in ends with a whole page of the disk. git works on an index of its own
 there, so its lock does not stay in the way of the person's git, and it holds a lock on `sia-coming` for as long as it is at work.
+When all of it had come before SIA was ended, the next one finishes it, also after a commit that the person made meanwhile. git does not wait
+until a file is on the disk. So when the computer went off then, a file can be missing or cut off, and SIA writes it again. Before SIA lets go of
+`sia-coming`, it waits until each of these files is on the disk. It asks that for each one: `sync` waits for what every other program writes too.
 Enforced by `own_folder._save`, `project_tree.save`, `project_tree.mend` and `tests/test_own_folder.py`.
