@@ -477,9 +477,11 @@ class Pool:
         return look
 
     def check_start(self) -> bool:
-        """Whether a new worker would come up. Problems outside the config (a Codex login gone, a changed skill copy) are looked
-        for here: it would surely fail to start, so nothing is dispatched, and the decision maker is told once."""
+        """Whether a new worker would come up, and has room to work. Problems outside the config (a Codex login gone, a changed skill
+        copy) are looked for here: it would surely fail to start, so nothing is dispatched, and the decision maker is told once."""
         why = self.conf.why_not_start()
+        if not why and (little := gates.little_room(self.k)):
+            why = f"{little} `sia tidy` deletes what old Runs left."
         if why:
             self.next_look = time.monotonic() + login_check.RECHECK_SECONDS
             if not self.no_start:

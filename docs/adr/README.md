@@ -156,6 +156,8 @@ Claude Code and Codex stand in for each other: a seat that names both works with
 used up or its login does not work. A seat with any other pair, such as Cursor and Claude Code, waits until both can work.
 In a home where a seat is given to an Agency, none stands in for another.
 The owner pays for a plan, not by the token, and normal work should never meet a gate.
+With less than 2 GB free on the disk of the home SIA starts nothing new, whatever the program, until there is more. A Run
+would end in errors that do not name the disk, and SIA could not write its own records. What is at work goes on.
 A Run paused because its model service was not there (ADR-0033) counts like a failed one, once however often it tries,
 so an outage does not run through the queue. One paused because its model is gone (ADR-0033) closes the gate alone, for
 the program whose model it is: the next Run would end the same. The gate opens when a Run succeeds, on `sia unpause`, or

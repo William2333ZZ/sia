@@ -356,7 +356,7 @@ def _to_bring_in(home: _Home) -> Iterator[Row]:
 # ---------------------------------------------------------------- what is held up
 
 def _trouble(home: _Home) -> Iterator[Row]:
-    for read in (_pause, _not_running, _guard, _held_programs, _no_writes, _github, _damage, _tests, _not_dispatched, _settings,
+    for read in (_pause, _not_running, _room, _guard, _held_programs, _no_writes, _github, _damage, _tests, _not_dispatched, _settings,
                  _held_orders, _behind):
         try:
             yield from (Row(r.name, _begins(r.words)) for r in read(home))
@@ -373,6 +373,11 @@ def _pause(home: _Home) -> Iterator[Row]:
     if was := gates.person_pause(home.k):
         since, why = resuming.when(was["since"]), was["why"].rstrip(".")
         yield Row("sia unpause", f"You paused new work{f' {_ago(since)}' if since < float('inf') else ''}{f' ({why})' if why else ''}")
+
+
+def _room(home: _Home) -> Iterator[Row]:
+    if little := gates.little_room(home.k):
+        yield Row("sia tidy", f"{little} This deletes what old Runs left")
 
 
 def _not_running(home: _Home) -> Iterator[Row]:

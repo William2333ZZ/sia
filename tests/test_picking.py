@@ -17,6 +17,8 @@ import time
 import unicodedata
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from kernel import desks, ops, order_drafts, picking, supervisor, workflow_host
 from kernel.github_channel import FakeGitHub
@@ -1349,6 +1351,10 @@ class WhyNothingRuns(Case):
         self.assertIn("no seat can take new work: fake Claude reported its plan usage used up", self.why())
         (state / "login.json").write_text(json.dumps({"broken": {"fake": {"output": "no login"}}, "looked": {"fake": {"at": time.time(), "files": ""}}}))
         self.assertIn("the login of fake Claude does not work", self.why())
+        with mock.patch.object(shutil, "disk_usage", return_value=SimpleNamespace(free=2 ** 30)):
+            said = supervisor.Kernel(self.home.path).status()[1]
+        self.assertIn("\nNew work waits: only 1.0 GB are free on the disk, and SIA starts nothing new under 2 GB.\n", said)
+        self.assertIn("\nNothing is running: the disk is nearly full.\n", said)
         self.home.sia("stop")
         proc.communicate(timeout=60)
 
