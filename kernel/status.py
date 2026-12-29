@@ -11,6 +11,7 @@ An agent's words stand between “ and ”, as in the inbox.
 from __future__ import annotations
 
 import json
+import sys
 import time
 import unicodedata
 from collections.abc import Callable, Iterator
@@ -26,6 +27,7 @@ from kernel.records import attempt_text, brief
 MOST = 30       # lines in all: what fits on a screen
 WIDE = 100      # columns, also in a wider terminal and in a pipe
 NEXT = LATELY = 3
+COMMAND_LINES = 14  # a Held up row with a command gets this many lines, so the command fits; still bounded, as every row is
 UNREADABLE = (limits.ConfigError, decision.Damaged, OSError, ValueError)
 BY_ITSELF = "wait"      # stands where a command would, when SIA goes on without one
 FIX_CONFIG = "edit config.json"
@@ -397,13 +399,28 @@ def _not_running(home: _Home) -> Iterator[Row]:
         yield Row(starts, f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
 
 
+def _guard_looked(k) -> float | None:
+    """When the guard last looked, from the time of its state file; None when it has no state file."""
+    state = k.kernel_dir / "guard" / "state.json"
+    try:
+        return state.stat().st_mtime if state.is_file() else None
+    except OSError:
+        return None
+
+
 def _guard(home: _Home) -> Iterator[Row]:
     # `sia service start`, which stands above then, starts the guard too when `sia stop` stopped both.
     with_sia = not home.running and home.k.stopped_by_sia() and service.unit(home.k.home).file.exists()
-    if resuming.guard_halted(home.k) and not with_sia:
+    halted = resuming.guard_halted(home.k)
+    if halted and not with_sia:
         yield Row("the guard", f"It is stopped. To have it watch SIA again: `python3 {home.k.kernel_dir / 'guard'} resume --home {home.k.home}`")
     if renews := kernels.guard_renewal(home.k):
         yield Row("the guard", f"It is not the one that came with this Kernel. To renew it: `{renews}`")
+    looked = _guard_looked(home.k)
+    if home.running and not halted and looked is not None and time.time() - looked > kernel_approval.GUARD_MAX_SILENCE_SECONDS:
+        job = "systemd" if sys.platform == "linux" else "launchd"
+        yield Row("the guard", f"It last looked {_ago(looked)}. To start it again: `python3 {home.k.kernel_dir / 'guard'} {job} "
+                                f"--home {home.k.home}` prints its job; \u201cKeep it running\u201d in docs/operator-guide.md says what to do with it")
 
 
 def _opens(g: gates.Gate) -> str | None:
@@ -540,7 +557,7 @@ def text(facts: Facts, columns: int = 0) -> str:
     last = [*(_wrapped(facts.allowed, wide, 2) if facts.allowed else []),
             *_wrapped("More: `sia status <Order or Run>` tells about one, `sia status --all` about everything.", wide)]
     head = _wrapped(_sentence(facts), wide, 5)
-    parts = {title: _rows(part, wide, long) for title, part, long in (
+    parts = {title: _rows(part, wide, long, commands=title == HELD_UP) for title, part, long in (
         (WAITS, facts.waiting, 1), (TO_BRING_IN, facts.to_bring_in, MOST), (AT_WORK, facts.at_work, 1), (IN_LINE, facts.line, 1),
         (HELD_UP, facts.trouble, 3), (ENDED, facts.lately, 1))}
     parts = {title: rows for title, rows in parts.items() if rows}
@@ -561,17 +578,24 @@ HELD_UP, ENDED = "Held up, and what to do", "Lately"
 
 
 def _shared(parts: dict[str, list[list[str]]], room: int) -> dict[str, list[list[str]]]:
-    """The first rows of each part, as many as there is room for: each part gets one in turn."""
+    """The first rows of each part, as many as there is room for: each part gets one in turn. A first row taller than the room
+    that is left is cut to it rather than left out, so its warning still stands."""
     shown: dict[str, list[list[str]]] = {title: [] for title in parts}
     going = list(parts)
     while going:
         for title in list(going):
             left = parts[title][len(shown[title]):]
-            if not left or len(left[0]) > room:
+            if not left:
                 going.remove(title)
                 continue
-            shown[title].append(left[0])
-            room -= len(left[0])
+            row = left[0]
+            if len(row) > room:
+                if room < 1:
+                    going.remove(title)
+                    continue
+                row = row[:room]
+            shown[title].append(row)
+            room -= len(row)
     return shown
 
 
@@ -589,13 +613,17 @@ def _sentence(facts: Facts) -> str:
     return f"{said[0][0].upper()}{said[0][1:]}, {said[1]}, {said[2]}."
 
 
-def _rows(part: Part, wide: int, most: int) -> list[list[str]]:
-    """Each row in lines. Commands and words stand in columns; a row's words take at most this many lines. Where they hold the way out,
-    behind a path of any length, nothing is cut."""
+def _rows(part: Part, wide: int, most: int, commands: bool = False) -> list[list[str]]:
+    """Each row in lines. Commands and words stand in columns; a row's words take at most this many lines. A row in Held up
+    that holds a command gets up to COMMAND_LINES lines and is never split inside a word, so the command stays whole."""
     name_wide = max((_takes(r.name) for r in part.rows[:MOST]), default=0)
     note_wide = max((_takes(r.note) for r in part.rows[:MOST]), default=0)
     room = max(wide - name_wide - 4 - (note_wide + 2 if note_wide else 0), _takes("“…”"))
-    laid = [(r, _wrapped(_clean(r.words), room, most)) for r in part.rows]
+    laid = []
+    for r in part.rows:
+        has_command = commands and "`" in r.words
+        laid.append((r, _wrapped(_clean(r.words), room, max(most, COMMAND_LINES) if has_command else most,
+                                 whole=has_command)))
     words_wide = max((_looks(x) for _, lines in laid[:MOST] for x in lines), default=0)
     out = []
     for r, lines in laid:
@@ -628,15 +656,27 @@ def _fit(words: str, room: int) -> int:
     return len(words)
 
 
-def _wrapped(words: str, room: int, most: int = MOST) -> list[str]:
-    """In lines of this width, at most so many: what is left over is cut. A command between ` and ` stays in one line if it can."""
+def _wrapped(words: str, room: int, most: int = MOST, whole: bool = False) -> list[str]:
+    """In lines of this width, at most so many: what is left over is cut. A command between ` and ` stays in one line if it can.
+    whole: never split a word (a path or a command token) across lines; a word longer than the room stands on a line of its own."""
     lines: list[str] = []
     while (end := _fit(words, room)) < len(words):
         if len(lines) == most - 1:
             cut = words[:_fit(words, room - _takes("…”"))].rstrip()
             return [*lines, cut + "…" + "”" * (cut.count("“") > cut.count("”"))]
         blanks = [i for i in range(1, end + 1) if words[i] == " "]
-        blank = max((i for i in blanks if words.count("`", 0, i) % 2 == 0), default=max(blanks, default=0))
+        if whole:
+            even = [i for i in blanks if words.count("`", 0, i) % 2 == 0]
+            if even:
+                blank = max(even)
+            elif blanks:
+                blank = max(blanks)
+            else:
+                blank = next((i for i in range(end + 1, len(words)) if words[i] == " "), len(words))
+                if blank == len(words):
+                    return [*lines, words]
+        else:
+            blank = max((i for i in blanks if words.count("`", 0, i) % 2 == 0), default=max(blanks, default=0))
         lines.append(words[:blank or end])
         words = words[blank or end:].lstrip()
     return [*lines, words]

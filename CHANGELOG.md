@@ -2,6 +2,14 @@
 
 On `master` since 0.3.0:
 
+- `sia status` says when the guard has not looked for more than five minutes while SIA runs, with when it last looked and
+  the command that prints its job again. `docs/operator-guide.md`, under Keep it running, says what to do with it.
+- The page's first view shows the whole factory at once. On a screen of 1920 by 1080 you need not scroll: whether SIA runs well,
+  what waits for you, the last hour of each Line, and on the same clock the tokens that SIA writes and how hard the computer
+  works. A piece in work says what it uses right now, and the last twenty of a Line are marks beside its name.
+- With Cursor, a command that a station left running in the background no longer costs its work. Cursor waits ten minutes for
+  such a command and then ends with an error. SIA took that for a station that had broken off and asked for all of its work
+  again, although the result was there. Now it takes the result.
 - Any folder on your computer can be a project, also when SIA's own Orders are on GitHub. Nothing about it goes to GitHub, and
   what SIA finishes comes into that folder when you say so.
 - A folder without a git commit gets its first one from SIA when you say so. What can hold a secret, large files and what tools

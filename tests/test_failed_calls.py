@@ -279,6 +279,26 @@ class CursorCall(unittest.TestCase):
         self.upstream, self.stderr = [200], NOTE + "Error: max turns reached\n"
         self.failed(f"{agents.CURSOR_MAX_TURNS} turns", "workspace", "smaller")
 
+    def test_a_command_left_running_in_the_background_takes_nothing_from_a_turn_that_was_whole(self):
+        """cursor-agent waits for the command, gives up, and ends with an error and no result line (a-0821)."""
+        def says(*content):
+            return {"type": "assistant", "message": {"role": "assistant", "content": list(content)}, "session_id": SID}
+        result = Path(self.a["workspace"]) / "impl" / ".sia" / "result.json"
+        ran_out = ("Error: the wait for background work ran out after 600s and exit stopped 1 background task (293351). Pass "
+                   "--background-wait-timeout <secs> to wait longer, or --no-wait-for-background to exit as soon as the "
+                   "prompt's turn ends\n")
+        self.printed = [INIT, says({"type": "text", "text": "I try it in a browser."}),
+                        says({"type": "text", "text": "It is ready."}), says({"type": "tool_use", "name": "todo_write"})]
+        self.upstream, self.stderr = [200], NOTE + ran_out
+        result.write_text('{"handoff": "review"}\n')
+        self.assertIsNone(self.end(), "the Run goes on")
+        done = self.a["history"][-1]
+        self.assertEqual((done["ok"], done["result"], done["output"], done["session"]),
+                         (True, {"handoff": "review"}, "It is ready.", SID))
+        self.assertEqual(self.a["calls"][-1]["outcome"], "ok")
+        self.upstream, self.stderr = [200], ran_out + "Error: max turns reached\n"  # only its last report says how it ended
+        self.failed("turns")
+
     def test_a_call_past_its_timeout_says_what_a_person_can_do(self):
         self.failed("timed out", "process log", "smaller", process=lambda launch, gw, keep: ("timeout", "", -9))
 

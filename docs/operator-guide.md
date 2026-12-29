@@ -253,6 +253,13 @@ On the page you see all work, ask for something new, start it, and answer what w
 try its tests, give it a goal, bring what SIA finished into your folder, and stop SIA and start it again. Limits, logins, who
 may read a repository, and the last yes to a change of SIA's own Kernel stay in the terminal.
 
+Its first view, Today, shows the whole factory at once. On a screen of 1920 by 1080 all of it is in sight without
+scrolling: in one sentence whether SIA runs well, what waits for you, the last hour of each Line, and on the same clock
+the tokens that SIA writes, how hard the processor works and how much of that is SIA, how full the memory is, and what
+is free on the disk. A piece in work says what it uses right now. The computer is measured only while the page's server
+runs, so after a start that hour fills up from empty. Tokens are counted while they are written for Cursor and OpenCode,
+and at the end of each call for the others.
+
 SIA can call you, so that you need not look. Choose Tell Me When Something Waits in SIA's menu on the page, and let your browser
 show notices when it asks. While the page is open in a tab that you do not see, a notice then tells you what SIA needs, about
 a minute after it came up. What was done on GitHub alone can take ten minutes. A click on the notice opens the issue, and one notice
@@ -539,6 +546,9 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   In a clone that is not installed, the first path is the clone's own `guard` folder. The second command only prints a
   launchd job. Save it as a `.plist` file in `~/Library/LaunchAgents/` and load it with `launchctl`. On Linux, `systemd` in
   place of `launchd` prints a user service and timer.
+  When SIA runs and the guard has not looked for more than five minutes, `sia status` says so, with when it last looked,
+  and prints the command that prints its job again (`launchd`, or `systemd` on Linux). Save and load the job as above.
+  After the computer slept, this can show for up to a minute, until the next look.
 - To stop everything at once, run `sia stop`. With the guard installed, `python3 ~/sia-home/kernel/guard stop
   --home ~/sia-home` ends every process of the home without any Kernel code. SIA then starts only after the same command with
   `resume` in place of `stop`.
