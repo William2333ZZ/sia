@@ -21,7 +21,8 @@ On `master` since 0.3.0:
   2 GB of free space now, no longer for 6. With less it starts nothing new, says so in `sia status`, and goes on by itself once
   there is more.
 - SIA deletes the copies of finished work by itself two weeks after that work ended. Before, they stayed until you ran
-  `sia tidy`. Its record and logs stay, and so do the copies of work that failed or was given up.
+  `sia tidy`. Its record and logs stay, and so do the copies of work that failed or was given up. Folders that a tool had closed
+  for writing, such as those of Go's module cache, go now too.
 - Any folder on your computer can be a project, also when SIA's own Orders are on GitHub. Nothing about it goes to GitHub, and
   what SIA finishes comes into that folder when you say so.
 - A folder without a git commit gets its first one from SIA when you say so. What can hold a secret, large files, links that lead

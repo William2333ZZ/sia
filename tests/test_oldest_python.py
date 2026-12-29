@@ -91,6 +91,21 @@ class StateRemoval(unittest.TestCase):
         self.assertFalse((self.inst.home / "a").exists())
         self.assertTrue((self.inst.home / ".claude" / "settings.json").is_file())
 
+    def test_a_folder_that_a_program_closed_for_writing_goes_too(self):
+        launcher.prepare_state(self.inst)
+        closed = self.inst.home / "go" / "pkg" / "mod" / "tool@v1.2.3"
+        closed.mkdir(parents=True)
+        (closed / "tool.go").write_text("package tool")
+        (closed / "to-dir").symlink_to(self.outside / "dir")
+        (self.outside / "dir").chmod(0o500)
+        self.addCleanup((self.outside / "dir").chmod, 0o700)
+        (closed / "tool.go").chmod(0o400)
+        for folder, mode in ((closed, 0o555), (closed.parent, 0o400), (self.inst.home / "go", 0o500), (self.inst.state_dir, 0o500)):
+            folder.chmod(mode)
+        launcher.prepare_state(self.inst)
+        self.assertFalse((self.inst.home / "go").exists())
+        self.assertEqual((self.outside / "dir").stat().st_mode & 0o777, 0o500, "what a link leads to stays as it is")
+
     def test_a_link_where_the_tree_should_be_is_refused_and_its_target_kept(self):
         self.inst.state_dir.symlink_to(self.outside)
         with self.assertRaises(ValueError):  # the layout check refuses it before anything is removed

@@ -88,7 +88,7 @@ class OneRun(KernelTestCase):
         self.assertEqual((outside / "keep.txt").read_text(), "KEEP")
 
     def test_what_cannot_be_removed_is_recorded_and_changes_nothing_else(self):
-        locked = ["/bin/sh", "-c", 'mkdir "$HOME/locked" && echo x > "$HOME/locked/file" && chmod 500 "$HOME/locked"']
+        locked = ["/bin/sh", "-c", 'mkdir "$HOME/locked" && echo x > "$HOME/locked/file" && chmod 000 "$HOME/locked"']
         self.addCleanup(lambda: [p.chmod(0o700) for p in self.home.path.glob("run/a-0001/*/home/locked")])
         said = self.run_sia(0, implementer={"run": [locked, BULK]})
         self.assertIn("- Result: done", said)
@@ -97,6 +97,7 @@ class OneRun(KernelTestCase):
         self.assertEqual((event["attempt"], event["count"]), ("a-0001", 1))
         self.assertIn(self.state("implementer").name, event["stayed"][0])
         self.assertIn("home/locked", event["stayed"][0])
+        (self.state("implementer") / "home" / "locked").chmod(0o700)
         left = files(self.state("implementer"))
         self.assertEqual([x for x in left if not x.startswith("home/.claude/projects/")], ["home/locked/file"])
 
