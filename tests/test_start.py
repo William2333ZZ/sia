@@ -198,7 +198,7 @@ class FromNothing(Case):
 
         raw = self.raw()
         stored, = (self.home / "kernel/credentials").iterdir()
-        self.assertEqual(raw.pop("projects"), {"my-app": {"repo": "local/my-app", "branch": "main", "folder": str(self.app),
+        self.assertEqual(raw.pop("projects"), {"my-app": {"repo": "local/my-app", "branch": "main", "folder": str(self.app), "saves": False,
                                                           "check": [sys.executable, "-m", "unittest"]}})
         self.assertEqual(raw.pop("cursor"), {
             "base_url": self.service.address, "key_file": str(stored), "model": MODEL,
