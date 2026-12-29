@@ -223,12 +223,18 @@ def save(k, p: project_tree.Project, run: str = "", before: str = "") -> str:
 
 
 def _save(k, p: project_tree.Project, run: str, before: str) -> None:
-    """Where SIA makes the commits (Project.saves), it makes one of what the person changed in their folder since the last. run: the Run that
-    is to go on from it, or before: what comes next where that is none. ConfigError when it cannot."""
+    """Puts right what a bring that was ended left half done in the person's folder. Then, where SIA makes the commits (Project.saves), it makes one of
+    what they changed there since the last. run: the Run that is to go on from it, or before: what comes next where that is none. ConfigError when it
+    cannot."""
     now = projects.registered(k).get(p.name)
-    if now is None or not now.saves:
+    if now is None:
         return
     folder = folder_of(k, p)
+    at = project_tree.checked_out(folder)
+    if at and at.there and (files := project_tree.mend(at.path)):  # first of all: else it would read as what the person changed
+        k.record.event("project_bring_undone", run or None, project=p.name, files=files)
+    if not now.saves:
+        return
     where = _place(folder)
     if where and meet(k, p, folder).how:  # else it is another project's by now
         before = before or f"SIA works on {_order(k, run)}"

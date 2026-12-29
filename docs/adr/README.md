@@ -802,4 +802,11 @@ nothing is lost, and the next time makes the commit.
 When SIA cannot save, a Run goes on from the last commit and says so at its end, and nothing comes into the folder.
 One lock for each project (`folder.lock`) keeps a save apart from another one and from work that is just coming in, of which it would
 take the first half for the person's. The lock of a landing does not do: it is held while the tests run.
-Enforced by `own_folder._save`, `project_tree.save` and `tests/test_own_folder.py`.
+A bring that git broke off left such a half too, and the next save took it for the person's, with a file gone that git had only
+taken away to write it anew. So before git begins, the folder's own git gets a folder `sia-coming`: the two commits, what git is to write
+or to clear, and each file that stands there, as a second name of it. When git stops, SIA puts each file back at once. When SIA was
+ended too, the next save, bring or start of a Run does that first. The old files are kept because git cannot always make them
+again: the filter that made it stop may be the one that they need. A file that the person has changed since stays as they have it. What
+git wrote is known by its content, and what it was cut off in ends with a whole page of the disk. git works on an index of its own
+there, so its lock does not stay in the way of the person's git, and it holds a lock on `sia-coming` for as long as it is at work.
+Enforced by `own_folder._save`, `project_tree.save`, `project_tree.mend` and `tests/test_own_folder.py`.

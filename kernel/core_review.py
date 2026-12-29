@@ -713,8 +713,9 @@ CHECKLIST = {
         "prevents": "SIA writes in a person's own folder of a project only at that person's command, or a commit of what they changed there where the "
                     "project's saves is true, and then only takes it forward: nothing there is lost, and no program that an agent wrote runs.",
         "asks": ("Is `sia project bring` still the only way into that folder, and does each other one but _save only read there?",
-                 "Does _save change no file, make nothing where saves is off, and leave out each new file that new_folder.look leaves out "
-                 "(project_tree.save)?",
+                 "Does _save change no file but those that a bring left half done, make nothing where saves is off, and leave out each new file that "
+                 "new_folder.look leaves out (project_tree.save)?",
+                 "When a bring breaks off, or was ended, is each file as it was before, but where the person changed it since (project_tree.mend)?",
                  "Can a step there drop a commit, a change or a file of the person's, or go anywhere but forward?",
                  "Can a hook, or another program that came with the project's files, run as the person (project_tree._their_git)?",
                  "Does SIA's copy go by no other folder and branch than the person's own of this project?",
