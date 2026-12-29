@@ -75,16 +75,19 @@ CHECKLIST = {
     },
     "kernel/order_queue.py": {
         "prevents": "Dispatch only takes Orders that are approved, locked and from an allowed source; one that did "
-                    "not succeed loses its approval and gets sia-failed, and is not dispatched again by itself.",
+                    "not succeed is tried once more by itself at most, and never on the Kernel Line; then it loses its "
+                    "approval and gets sia-failed.",
         "asks": ("Does take_next still pick only approved and locked Orders? Is the source's state (source_holds) "
                  "still looked at?",
                  "Has how settle_item finishes changed? Is approval still withdrawn from an Order that did not "
-                 "succeed?",
-                 "Is an approved Order whose Run is over (`run` in its record) still only settled, and never taken again?",
+                 "succeed, but for the one more try of _once_more? Can an Order get a second one of those, or one "
+                 "that a person took back, changed or refused?",
+                 "Is an approved Order whose Run is over (`run` in its record) still settled first, and never taken again but for "
+                 "the one more try of _once_more?",
                  "Is an approval still withdrawn only on what get_issue says about that issue (_over), never because a "
                  "listing left it out or GitHub did not answer (ADR-0036)?"),
-        "tests": ("tests.test_one_run_per_item", "tests.test_approve_while_serving", "tests.test_landing_rules", "tests.test_review_copy_ignored",
-                  "tests.test_trusted_authors"),
+        "tests": ("tests.test_one_run_per_item", "tests.test_once_more", "tests.test_approve_while_serving", "tests.test_landing_rules",
+                  "tests.test_review_copy_ignored", "tests.test_trusted_authors"),
     },
     "kernel/order_moves.py": {
         "prevents": "What a person takes back stays taken back: once they drop or hold an Order, SIA neither starts nor goes "

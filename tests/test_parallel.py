@@ -49,6 +49,21 @@ def reviewer_says(note: str) -> dict:
     return {"turns": [{"result": {"verdict": "pass", "report": "good", "change_note": note}}, {"result": {"done": True}}]}
 
 
+CONFLICT = "合并冲突"  # in the Kernel's note that sends a change back which does not merge
+
+
+def impl_runs(command: str) -> dict:
+    """An implementer that makes its change by a shell command, so that it can go by what is there already."""
+    script = impl_writes({})
+    script["turns"][1]["run"] = [["sh", "-c", command]]
+    return script
+
+
+def first_runs(attempts: list[dict]) -> dict[int, dict]:
+    """Order number: its first Run. One that failed after Review is tried once more by itself."""
+    return {a["item"]["number"]: a for a in reversed(attempts)}
+
+
 class Home(OrchHome):
     def setup(self, implementers: dict, reviewers: dict | None = None, parallel: int | None = 3,
               limits_: dict | None = None, decision: dict | None = None, code_dir: Path | None = None) -> None:
@@ -162,25 +177,36 @@ class IndependentItems(Case):
 
 # ====================================================================== two Orders change the same place
 
-class SamePlace(Case):
+class Overwrites(Case):
+    def assertNotDroppedAgain(self, failed: dict) -> None:
+        (left,) = self.home.events("last_try_left_out")
+        self.assertIn(f"another version came in while {failed['id']} worked", left["reason"])
+        self.assertEqual(self.home.events("last_try_handed_on"), [])
+
+
+class SamePlace(Overwrites):
     def test_both_changes_or_the_later_one_fails_with_a_reason_never_a_silent_loss(self):
-        self.home.setup({1: impl_writes({"sia/shared.py": "WHO = 'one'\n"}, sleep=0.5),
-                         2: impl_writes({"sia/shared.py": "WHO = 'two'\n"}, sleep=6)}, parallel=2)
+        """The later one is tried once more, on the version that has the other's change, and is not given the change that would drop it:
+        begun there, that would have been swapped in, as the check looks only at what came in while a Run works."""
+        two = impl_runs("""test -f sia/shared.py && echo "ALSO = 'two'" >> sia/shared.py || { sleep 12; echo "WHO = 'two'" > sia/shared.py; }""")
+        two["when_prompt"] = {CONFLICT: impl_writes({"sia/shared.py": "WHO = 'two'\n"})}
+        self.home.setup({1: impl_writes({"sia/shared.py": "WHO = 'one'\n"}, sleep=0.5), 2: two}, parallel=2)
         self.approve(2)
         self.serve()
-        by_item = {a["item"]["number"]: a for a in self.home.attempts()}
+        by_item = first_runs(self.home.attempts())
         self.assertEqual(by_item[1]["status"], "succeeded")
         self.assertEqual(by_item[2]["status"], "failed")
         self.assertIn("would overwrite changes other Runs swapped in", by_item[2]["reason"])
         self.assertIn("sia/shared.py", by_item[2]["reason"])
-        self.assertEqual(self.home.running_files()["sia/shared.py"], "WHO = 'one'\n")
+        self.assertEqual(self.home.running_files()["sia/shared.py"], "WHO = 'one'\nALSO = 'two'\n")
+        self.assertNotDroppedAgain(by_item[2])
         # One that does not merge goes back to the implementer first (a new workspace, the Kernel's note), not abandoned outright.
         conflict = self.home.events("merge_conflict")
         self.assertEqual([e["attempt"] for e in conflict], [by_item[2]["id"]])
         self.assertTrue((self.home.path / "work" / f"{by_item[2]['id']}-merge1" / "impl").is_dir())
-        handed = [c for c in self.home.calls() if c["role"] == "implementer" and "合并冲突" in json.dumps(c, ensure_ascii=False)]
+        handed = [c for c in self.home.calls() if c["role"] == "implementer" and CONFLICT in json.dumps(c, ensure_ascii=False)]
         self.assertTrue(handed)
-        self.assertIn(2, [i["number"] for i in self.home.gh.list_issues() if "sia-failed" in i["labels"]])
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded", "failed", "succeeded"])
 
     def test_changes_to_different_parts_of_one_file_are_merged(self):
         base = "".join(f"LINE_{i} = {i}\n" for i in range(12))
@@ -200,15 +226,15 @@ class SamePlace(Case):
         self.assertTrue(self.home.events("candidate_rebased"))
 
 
-class MovedOthersLines(Case):
+class MovedOthersLines(Overwrites):
     """Lines another Run swapped in are gone from the candidate (most likely moved or rewritten on purpose): back to the implementer, and the reviewer confirms each one (#39 follow-up)."""
 
     def setup_moving(self, reviewer_confirms: bool) -> None:
         moved = {"sia/shared.py": "A = 2\n", "sia/moved.py": "B = 1\n"}
         # Order 2 must hand over only after Order 1 is swapped in: leave a wide gap between them (2 seconds was not
         # enough on a busy machine; it happened in a full run).
-        two = impl_writes({"sia/shared.py": "A = 2\n"}, sleep=8)
-        two["when_prompt"] = {"合并冲突": impl_writes(moved), "别人的改动不见了": impl_writes(moved)}
+        two = impl_runs('test -f sia/shared.py && printf "A = 2\\nB = 1\\n" > sia/shared.py || { sleep 16; echo "A = 2" > sia/shared.py; }')
+        two["when_prompt"] = {CONFLICT: impl_writes(moved), "别人的改动不见了": impl_writes(moved)}
         review = reviewer_note(2)
         if reviewer_confirms:
             confirm = reviewer_note(2)
@@ -242,11 +268,12 @@ class MovedOthersLines(Case):
     def test_without_the_reviewers_confirmation_nothing_of_others_is_lost(self):
         self.setup_moving(reviewer_confirms=False)
         self.serve()
-        by_item = {a["item"]["number"]: a for a in self.home.attempts()}
+        by_item = first_runs(self.home.attempts())
         self.assertEqual((by_item[1]["status"], by_item[2]["status"]), ("succeeded", "failed"))
         self.assertIn("Review did not confirm it", by_item[2]["reason"])
-        self.assertEqual(self.home.running_files()["sia/shared.py"], "A = 1\nB = 1\n")
         self.assertFalse(self.home.events("overwrite_accepted"))
+        self.assertEqual(self.home.running_files()["sia/shared.py"], "A = 2\nB = 1\n", "what the second try made on the newer version")
+        self.assertNotDroppedAgain(by_item[2])
 
 
 # ====================================================================== the check fails after the merge
@@ -260,9 +287,8 @@ class MergedChecksFail(Case):
                          2: impl_writes({"sia/tests/test_flag_absent.py": test_absent}, sleep=8)}, parallel=2)
         self.approve(2)
         self.serve()
-        by_item = {a["item"]["number"]: a for a in self.home.attempts()}
-        self.assertEqual(by_item[1]["status"], "succeeded")
-        self.assertEqual(by_item[2]["status"], "failed")
+        by_item = first_runs(self.home.attempts())
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded", "failed", "failed"], "the second try makes the same again")
         self.assertIn("The current version stays as it is", by_item[2]["reason"])
         installed = [e for e in self.home.events("version_installed")]
         self.assertEqual([e["attempt"] for e in installed], [by_item[1]["id"]])

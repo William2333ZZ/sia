@@ -64,8 +64,8 @@ class Case(ProjectCase):
         self.addCleanup(self.internet.close)
 
     def home_with(self, *asked: str, agent: dict | None = None, reviewer: dict | None = None) -> None:
-        """A home with the project front, whose tests ask for these hosts, and what the agents of the first Order do."""
-        self.home.setup({1: agent} if agent else {}, {1: reviewer} if reviewer else None, parallel=1)
+        """A home with the project front, whose tests ask for these hosts, and what the agents of the first two Orders do."""
+        self.home.setup({1: agent, 2: agent} if agent else {}, {1: reviewer} if reviewer else None, parallel=1)
         self.config(lambda raw: raw.update(network={"proxy": "http://127.0.0.1:%d" % self.internet.address[1]}))
         self.seed({"ask.py": ASK})
         self.register(check=" ".join(("python3 ask.py", *asked)))
@@ -430,9 +430,22 @@ class TheTests(Case):
         self.tried(passes=True)
         self.file_for()
         self.serve()
-        (a,) = self.home.attempts()
+        a, _ = self.home.attempts()  # so SIA tries it once more by itself, too
         self.assertIn("sent back to Implement 2 times", a["reason"])
         self.assertIn(f"The tests asked for {OURS}, which is closed for this project", a["reason"], "what is so is said all the same")
+
+    def test_sia_tries_an_order_once_more_but_for_a_host_that_only_the_person_can_open(self):
+        self.home_with(agent=impl_writes({"app.txt": "home page\n"}))
+        self.register(check=f"sh -c 'test ! -f app.txt || python3 ask.py {OURS}'")
+        self.tried(passes=True)
+        self.file_for()
+        self.serve()
+        self.assertEqual([a["reason"].endswith(REASON) for a in self.home.attempts()], [True, True], "that they lack packages is a guess")
+        self.packages("yes")
+        self.file_for()
+        self.serve()
+        *_, a = self.home.attempts()
+        self.assertEqual((a["number"], a["project"]["closed_hosts"]), (3, [OURS]))
 
     def test_a_remote_check_that_fails_is_handed_back_whatever_the_tests_asked_for(self):
         self.home_with(agent=impl_writes({"app.txt": "home page\n"}))

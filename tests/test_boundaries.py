@@ -426,6 +426,8 @@ LOCAL_IMPORTS = {
     ("kernel/order_ops.py", "_own_project", "projects"): "projects -> project_queues -> order_queue -> order_ops",
     ("kernel/order_ops.py", "approve_and_lock", "keeper"): "keeper -> order_ops",
     ("kernel/order_ops.py", "_approve_as_shown", "keeper"): "keeper -> order_ops",
+    ("kernel/order_queue.py", "_once_more", "projects"): "projects -> project_queues -> order_queue",
+    ("kernel/order_queue.py", "_once_more", "review_copy"): "review_copy -> projects -> project_queues -> order_queue",
     ("kernel/parallel.py", "Pool.stop", "supervisor"): "supervisor -> parallel",
     ("kernel/parallel.py", "worker_main", "supervisor"): "supervisor -> parallel",
     ("kernel/picking.py", "_apply_verdict", "keeper"): "keeper -> picking",

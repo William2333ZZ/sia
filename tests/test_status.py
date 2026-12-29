@@ -614,6 +614,7 @@ class HeldUp(MadeUp):
         self.assertRegex(self.held_up(), r'edit config\.json +kernel_line\.approver "checks" cannot go with ')
 
     def test_what_cannot_be_read_is_not_shown_as_nothing(self):
+        self.config(picking={"enabled": True})  # it reads the same records
         self.approve(7)
         self.run_on(5, status="running")
         (self.home.kernel / "state" / "items.json").write_text("{")
