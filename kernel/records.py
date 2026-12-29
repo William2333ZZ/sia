@@ -320,6 +320,7 @@ def attempt_text(a: dict, stands: str = "", going: float = 0.0) -> str:
              f"- Improvement asked for: {a['request']}",
              *([f"- Belongs to an external project: {a['project']['name']}" + (f" ({a['project']['repo']})" if a['project'].get('repo') else "")]
                if a.get("project") else []),
+             *([f"- It was given the change of Run {a['last_try']['run']}, which failed at this Order"] if a.get("last_try") else []),
              f"- Result: {result}" + (f", {stands}" if stands else "")]
     if runs.is_running(a) and a.get("phase") and not stands:
         lines.append(f"- Reached: {phase_plain(a)}")
