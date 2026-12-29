@@ -1651,6 +1651,14 @@ class Saved(Case):
             self.assertIn("SIA took back what had come by then", own_folder.command(self.k, "bring", "front", False, ())[1])
         self.assertEqual((self.on_the_disk(work), self.left(work)), (before, []))
 
+    def test_there_sia_does_not_ask_the_filter_that_failed_about_a_file_that_git_did_not_come_to(self):
+        """As where Git LFS has no network: it fails for each large file, and with a copy of one SIA can see by itself that it is the old one."""
+        work, before = self.half("false", {"app.txt": B, "x.big": "SIA\n"}, {"x.big": "mine\n"})
+        with mock.patch.object(os, "link", side_effect=OSError(errno.ENOTSUP, "Operation not supported")):
+            for _ in range(2):
+                self.assertIn("SIA took back what had come by then", own_folder.command(self.k, "bring", "front", False, ())[1])
+                self.assertEqual((self.on_the_disk(work), self.left(work)), (before, []))
+
     def test_a_name_that_changes_only_in_its_capitals_or_accents(self):
         """On a disk of a Mac the new name is there already: it is the old file."""
         texts = {"button.txt": "one\n", "Docs/a.md": "mine\n", "Notes.txt": "hello\n", "caf\u00e9.txt": "mine\n"}

@@ -755,6 +755,14 @@ def _one_file(a: bytes | Path, b: bytes | Path) -> bool:
     return os.path.lexists(a) and os.path.lexists(b) and os.path.samestat(os.lstat(a), os.lstat(b))
 
 
+def _alike(a: Path, b: Path) -> bool:
+    """Whether two files are there that nobody can tell apart, as one and its copy."""
+    if not (os.path.lexists(a) and os.path.lexists(b)):
+        return False
+    x, y = os.lstat(a), os.lstat(b)
+    return stat.S_ISREG(x.st_mode) and (x.st_mode, x.st_size) == (y.st_mode, y.st_size) and a.read_bytes() == b.read_bytes()
+
+
 def _is_locked(path: bytes) -> bool:
     """Whether the person locked this in the Finder. git can neither replace such a file nor write in such a folder."""
     return os.path.lexists(path) and bool(getattr(os.lstat(path), "st_flags", 0) & stat.UF_IMMUTABLE)
@@ -981,7 +989,9 @@ def _take_back(folder: Path, coming: Path, what: dict, comes: dict[bytes, bytes]
         """Whether git put there what is there."""
         path, before = paths[here]
         entry = comes.get(os.fsencode(path))
-        return entry is not None and not _one_file(here, before) and _written(folder, path, entry) is not None
+        if entry is None or _one_file(here, before) or _alike(here, before):  # else git's filter is asked, which can be the one that failed
+            return False
+        return _written(folder, path, entry) is not None
 
     def take_away(here: Path) -> bool:
         here.unlink()
