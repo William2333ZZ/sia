@@ -1889,16 +1889,34 @@ class Saved(Case):
         return work
 
     def test_a_commit_that_you_make_after_all_of_it_had_come_does_not_take_it_out(self):
-        for how, staged in ((("--", "own.txt"), []), (("-a",), ["A  a/new.txt"])):
+        for how, staged in ((("--", "own.txt"), []), (("-a",), ["A  a/new.txt"]),
+                            ((), ["A  a/new.txt", "M  app.txt", "D  away.txt", "M  w.big", "M  z.txt"])):
             with self.subTest(how):
                 self.setUp()
                 work = self.came({"app.txt": B, "a/new.txt": "SIA\n", "away.txt": None}, {"away.txt": "mine\n", "own.txt": "mine\n"}, saves=False)
                 there = self.on_the_disk(work)
                 self.put(work, {"own.txt": "typed\n"})
+                git(work, "add", "own.txt")
                 git(work, "commit", "-q", "-m", "by hand", *how)
                 self.assertEqual((self.starts(), self.left(work), self.history(work)[0]), ("", staged, "t: by hand"))
                 now = self.on_the_disk(work)
                 self.assertEqual({**now, "own.txt": 0}, {**there, "own.txt": 0})
+
+    def test_what_you_took_back_in_a_commit_since_does_not_come_again(self):
+        """After all of it had come: what SIA had changed, made and taken away."""
+        for revert in (True, False):
+            with self.subTest(revert=revert):
+                self.setUp()
+                work = self.came({"app.txt": B, "a/new.txt": "SIA\n", "away.txt": None}, {"away.txt": "mine\n"})
+                if revert:
+                    git(work, "reset", "-q", "--hard")
+                    git(work, "revert", "--no-edit", "HEAD")
+                else:
+                    self.put(work, {"app.txt": A, "a/new.txt": None, "away.txt": "mine\n"})
+                    git(work, "add", "-A")
+                    git(work, "commit", "-q", "-m", "not that")
+                there, last = self.on_the_disk(work), self.at(work)
+                self.assertEqual((self.starts(), self.on_the_disk(work), self.left(work), self.at(work)), ("", there, [], last))
 
     def test_what_the_disk_did_not_have_yet_when_the_computer_went_off_is_written_again(self):
         """git was at its end by then. A file whose text had not gone to the disk is empty afterwards, or ends with a whole page of it."""
@@ -1986,6 +2004,18 @@ class Saved(Case):
         self.assertEqual((self.bring(), (work / "far").exists(), self.left(work)), (f"#1 is in {work} now.", False, []))
         self.put(work, {"web/a.txt": "mine\n"})
         self.assertEqual((self.starts(), self.files(self.copy)), ("", ["README.md", "app.txt", "far/b.txt", "far/new.txt", "web/a.txt"]))
+
+    def test_what_git_keeps_out_of_the_folder_does_not_read_as_taken_back(self):
+        """Nobody can tell there whether a commit took SIA's work back or only did not know of it. So it is staged, and the person sees it."""
+        work = self.connected(saves=False, files={"web/a.txt": "a\n", "web/own.txt": "mine\n", "far/b.txt": "b\n", "far/c.txt": "c\n"})
+        git(work, "sparse-checkout", "set", "web")
+        self.finished({"web/a.txt": "SIA\n", "far/b.txt": "SIA\n", "far/c.txt": None, "far/new.txt": "SIA\n"})
+        with mock.patch.object(project_tree, "_settle", side_effect=Ended.Now), contextlib.suppress(Ended.Now):
+            own_folder.command(self.k, "bring", "front", False, ())
+        self.put(work, {"web/own.txt": "typed\n"})
+        git(work, "add", "web/own.txt")
+        git(work, "commit", "-q", "-m", "with an old index")
+        self.assertEqual((self.starts(), self.left(work)), ("", ["M  far/b.txt", "D  far/c.txt", "A  far/new.txt", "M  web/a.txt"]))
 
     def test_nothing_comes_while_another_program_works_with_git_there(self):
         work, before = self.half("cat", {"app.txt": B})

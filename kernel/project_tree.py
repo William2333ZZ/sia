@@ -968,17 +968,20 @@ def _lacks_end(folder: Path, path: str, entry: bytes, ended: bool) -> bool:
 def _follow(folder: Path, coming: Path, what: dict, was: dict[bytes, bytes], comes: dict[bytes, bytes], ended: bool) -> int:
     """The person's own index has what git brought in, but where they staged something meanwhile. And each file that is missing is written, as git
     leaves out a new name that differs only in its capitals. ended: also one that was cut off, as the disk did not have all of it when the computer went
-    off. How many files that were."""
+    off. Not what they took back since, in a commit and on the disk. How many files that were."""
     run, now, away, done = functools.partial(_their_git, folder), _index(folder), set(), 0
-    _into(folder, {x: comes.get(x) for x in {*was, *comes} if now.get(x) == was.get(x)})
     # What git leaves out of the folder, as after `git sparse-checkout`. Without that mark it would read as deleted
     with contextlib.suppress(ConfigError):  # that index can be damaged when the computer went off. Nothing else is only in it
         away = {x[2:] for x in run("ls-files", "-t", "-z", index=str(coming / "index")).split(b"\0") if x.startswith(b"S ") and x[2:] in comes}
+    since = {os.fsencode(x) for x in changed(git_dir(folder), what["to"], "HEAD")} - away
+    otherwise = set(run("ls-files", "-m", "-z").split(b"\0")) if since else since  # on the disk than in their index
+    back = {x for x in since - otherwise if now.get(x) == was.get(x) and (x in was) == os.path.lexists(folder / os.fsdecode(x))}
+    _into(folder, {x: comes.get(x) for x in {*was, *comes} - back if now.get(x) == was.get(x)})
     if away:
         run("update-index", "-z", "--skip-worktree", "--stdin", stdin=b"\0".join(away))
     for path in sorted(what["files"], key=lambda path: not path.endswith(".gitattributes")):  # these first: they say how git writes the others
         x = os.fsencode(path)
-        if x in comes and x not in away and now.get(x) in (was.get(x), comes[x]) and _lacks_end(folder, path, comes[x], ended):
+        if x in comes and x not in away | back and now.get(x) in (was.get(x), comes[x]) and _lacks_end(folder, path, comes[x], ended):
             (folder / path).unlink(missing_ok=True)
             run("checkout-index", "-z", "--stdin", stdin=x)
             done += 1
