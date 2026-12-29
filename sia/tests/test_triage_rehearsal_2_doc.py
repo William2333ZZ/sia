@@ -1,5 +1,5 @@
-"""docs/research/triage-rehearsal-2.md：只核对报告的结构，以及逐条表与汇总数字是否自洽。
-不写死任何具体数字：所有数字都从逐条表里数出来，再去正文里找对应的算式。"""
+"""docs/research/triage-rehearsal-2.md: checks only the report's structure and whether the per-case table agrees with the summary numbers.
+No specific number is hardcoded: every number is counted from the per-case table, then its arithmetic is looked up in the body text."""
 
 import json
 from pathlib import Path
@@ -71,7 +71,7 @@ class Structure(unittest.TestCase):
         with_reason = sorted((c for c in CASES if c["reason"] != "无记录"), key=lambda c: c["issue"])
         want = [with_reason[round(i * (len(with_reason) - 1) / 19)]["issue"] for i in range(20)]
         self.assertEqual([r["id"] for r in FIRST20], want)
-        # 第一轮文件里的 20 条也是这 20 条
+        # the 20 rows in the round 1 file are these same 20
         r1 = re.findall(r"^\| (\d+) \|", ROUND1.partition("## 逐条")[2].partition("\n说明：")[0], flags=re.M)
         self.assertEqual([int(x) for x in r1], want)
 
@@ -139,7 +139,7 @@ class Structure(unittest.TestCase):
 
 
 class Numbers(unittest.TestCase):
-    """汇总数字必须和逐条表数出来的一致。"""
+    """Summary numbers must equal what the per-case table counts."""
 
     def test_rate_table(self):
         a20 = answered(FIRST20)
@@ -161,13 +161,13 @@ class Numbers(unittest.TestCase):
         rows_ = [ln for ln in sec.splitlines() if ln.startswith("| ") and "---" not in ln][1:]
         want = [
             (agree(FIRST20, "strict"), len(FIRST20), agree(FIRST20, "wide"), len(FIRST20)),
-            None,  # 第一轮原数，不核对
+            None,  # round 1 figures, not checked
             (agree(COMPARABLE, "strict"), len(COMPARABLE), agree(COMPARABLE, "wide"), len(COMPARABLE)),
             (agree(answered(FIRST20), "strict"), len(answered(FIRST20)),
              agree(answered(FIRST20), "wide"), len(answered(FIRST20))),
             (agree(answered(COMPARABLE), "strict"), len(answered(COMPARABLE)),
              agree(answered(COMPARABLE), "wide"), len(answered(COMPARABLE))),
-            None,  # 不计约定的两行，见 test_wide_without_convention
+            None,  # the two rows that exclude the agreed convention, see test_wide_without_convention
             None,
         ]
         self.assertEqual(len(rows_), len(want))
@@ -177,7 +177,7 @@ class Numbers(unittest.TestCase):
                 self.assertIn(pct(w[2], w[3]), ln)
 
     def test_wide_without_convention(self):
-        # 把“上交给人、决定方自己定了做”算一致的 5 条改记不一致后的宽口径
+        # the wide rate after counting as disagreements the 5 cases that agreed only because the decision maker's own "do it" was taken as agreement
         def deducted(rs):
             return sum(r["wide"] == "是" and r["id"] not in CONVENTION for r in rs)
         sec = DOC.partition("## 一致率")[2].partition("\n怎么算")[0]
@@ -237,13 +237,13 @@ class KnownProblems(unittest.TestCase):
             self.assertIn(n, sec)
 
     def test_round1_answers_for_155_180_are_wrong_in_round1_table(self):
-        # 第 (1) 点的前提：第一轮逐条表里这两条确实是“否”。
+        # premise of point (1): both rows really say "no" in the round 1 per-case table.
         for n in (155, 180):
             m = re.search(rf"^\| {n} \|.*\| 否 \|$", ROUND1.partition("## 逐条")[2].partition("\n说明：")[0], flags=re.M)
             self.assertIsNotNone(m, n)
 
     def test_round1_numbers_not_edited(self):
-        # 第一轮文件只多一行指向：去掉首行后仍是原来的标题开头。
+        # the round 1 file gained only one pointer line: past its first line it still starts with the original title.
         self.assertTrue(ROUND1.splitlines()[1] == "" or ROUND1.splitlines()[1].startswith("# "))
         self.assertIn("# 分诊演练：只凭角色说明对 20 个真实案例作决定", ROUND1)
 

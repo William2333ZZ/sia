@@ -1,4 +1,4 @@
-"""sia bootstrap-check：三种状态、作废跳过、清单新增编号报“查不了”、退出码。"""
+"""sia bootstrap-check: three states, void conditions skipped, a new id in the list reports "cannot check", exit codes."""
 
 import json
 import shutil
@@ -89,16 +89,16 @@ class BootstrapCheck(unittest.TestCase):
         from sia import commands
         self.assertIn("bootstrap-check", commands.COMMANDS)
         out, code = bc.run()
-        self.assertEqual(code, 1)  # 仓库里还有查不了的条件
+        self.assertEqual(code, 1)  # the repo still has conditions that cannot be checked
         for cid in ("B1.1", "B1.2", "B2.1", "B2.7", "B3.1", "B3.2"):
             self.assertIn(f"{cid}：满足", out)
-        self.assertNotIn("B2.2", out)  # 已作废（#341），不再检查
+        self.assertNotIn("B2.2", out)  # void (#341), no longer checked
         self.assertIn("B2.6：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
         self.assertIn("B2.8：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
         self.assertIn("B2.4：查不了——还没有自动检查；清单记录的“现在”是：不满足（清单记录，非自动检查）", out)
-        self.assertIn("B8.4：查不了——还没有自动检查\n", out)  # 查不了的不附清单记录
+        self.assertIn("B8.4：查不了——还没有自动检查\n", out)  # a condition that cannot be checked carries no recorded state
         self.assertIn("B3.3：查不了——还没有自动检查；清单记录的“现在”是：满足", out)
-        self.assertNotIn("B3.5", out)  # 旧端到端已作废
+        self.assertNotIn("B3.5", out)  # the old end-to-end condition is void
         self.assertIn("B1.3：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
         self.assertNotIn("回填", out)
         self.assertNotIn("写的是", out)
@@ -108,11 +108,11 @@ class BootstrapCheck(unittest.TestCase):
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)
         bench.mkdir(parents=True)
         (bench / "p.json").write_text("{}", encoding="utf-8")
-        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.UNKNOWN)  # 现场里只有 sia/，不是“不满足”
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.UNKNOWN)  # only sia/ is on site, so it says it cannot tell, not that the condition is not met
         (self.dir / "docs").mkdir()
-        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)  # 完整仓库里整个 docs/research/ 被删
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)  # in a full repository all of docs/research/ was deleted
         (self.dir / "docs" / "research").mkdir()
-        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)  # 没有报告
+        self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)  # no report
         report = self.dir / "docs" / "research" / "triage-bench-1.md"
         report.write_text("没有口径", encoding="utf-8")
         self.assertEqual(bc.CHECKS["B2.7"](self.dir)[0], bc.FAIL)
@@ -122,39 +122,39 @@ class BootstrapCheck(unittest.TestCase):
     def test_new_conditions_report_fail_not_unknown_on_real_doc(self):
         out, _ = bc.run()
         self.assertIn("B1.7：满足", out)
-        self.assertIn("B2.9：满足", out)  # 基准数据与报告已交，B2.9 不再是“不满足”
+        self.assertIn("B2.9：满足", out)  # the benchmark data and report are in, so B2.9 is no longer "not met"
 
     def test_b2_9_data_and_report(self):
         check = bc.CHECKS["B2.9"]
         data = self.dir / bc.RUNSTATE_DATA
         report = self.dir / bc.RUNSTATE_REPORT
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有数据
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # no data
         data.parent.mkdir(parents=True)
         data.write_text("[]", encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 空
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # empty
         data.write_text(json.dumps([{"source_run_status": "done", "blocked_by": [{"key": "a", "status": None}]}]), encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 前提缺状态
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # a premise has no status
         data.write_text(json.dumps([{"source_run_status": "done"}]), encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有 blocked_by
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # no blocked_by
         good = [{"source_run_status": "done", "blocked_by": [{"key": "a", "status": "merged"}]}]
         data.write_text(json.dumps(good), encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.UNKNOWN)  # 现场里只有 sia/
+        self.assertEqual(check(self.dir)[0], bc.UNKNOWN)  # only sia/ is on site
         (self.dir / "docs" / "research").mkdir(parents=True)
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有报告
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # no report
         base = "对比 triage-bench-questions.md\n"
         line = "本轮独立答对：5 条（36%）\n"
         report.write_text(line, encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有并列对比
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # no side-by-side comparison
         report.write_text(base + line, encoding="utf-8")
         self.assertEqual(check(self.dir)[0], bc.OK)
-        # 只有上一轮的数字、没有本轮那一行：不能误报满足
+        # only last round's figure and not this round's line: must not report met
         for bad in ("上一轮 triage-bench-questions.md：独立答对 1 条（7%）\n",
                     base + "上一轮独立答对：1 条（7%）\n",
-                    base + "上一轮 本轮独立答对：1 条（7%）\n",  # 不在行首
-                    base + "独立答对 5/14（36%）\n",  # 非固定格式
-                    base + "本轮独立答对：5 条\n",  # 没有比例
-                    base + "本轮独立答对：5 条\n比例 36%\n",  # 比例不在同一行
-                    base + line + "本轮独立答对：1 条（7%）\n",  # 多行含糊
+                    base + "上一轮 本轮独立答对：1 条（7%）\n",  # not at the start of the line
+                    base + "独立答对 5/14（36%）\n",  # not the fixed format
+                    base + "本轮独立答对：5 条\n",  # no percentage
+                    base + "本轮独立答对：5 条\n比例 36%\n",  # percentage not on the same line
+                    base + line + "本轮独立答对：1 条（7%）\n",  # several lines, ambiguous
                     base + "本轮独立答对：若干（P%）\n"):
             report.write_text(bad, encoding="utf-8")
             self.assertEqual(check(self.dir)[0], bc.FAIL, bad)
@@ -163,45 +163,45 @@ class BootstrapCheck(unittest.TestCase):
 
     def test_b2_10_four_fixtures(self):
         check = bc.CHECKS["B2.10"]
-        self.assertEqual(check(self.dir)[0], bc.UNKNOWN)  # 现场里只有 sia/
+        self.assertEqual(check(self.dir)[0], bc.UNKNOWN)  # only sia/ is on site
         (self.dir / "docs" / "research").mkdir(parents=True)
         data = self.dir / bc.RUNSTATE2_DATA
         report = self.dir / bc.RUNSTATE2_REPORT
         (self.dir / bc.RUNSTATE2_PREV).write_text("本轮独立答对：4 条（28.6%）\n", encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有新数据和新报告
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # no new data and no new report
         data.parent.mkdir(parents=True)
         good = [{"source_run_status": "done", "blocked_by": [{"key": "a", "status": "merged"}]}]
         data.write_text(json.dumps(good), encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 有数据，没有新报告
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # data present, no new report
         tail = "自信地答错方向：0 条\n新加示例里是基准题原案的：0 条\n原案答对（不计入）：1 条\n"
-        for n in ("4 条（28.6%）", "3 条（21.4%）"):  # N 不高于 4
+        for n in ("4 条（28.6%）", "3 条（21.4%）"):  # N not above 4
             report.write_text("本轮独立答对：" + n + "\n" + tail, encoding="utf-8")
             self.assertEqual(check(self.dir)[0], bc.FAIL, n)
         fresh0 = "新加示例里是基准题原案的：0 条\n"
         report.write_text("本轮独立答对：7 条（50%）\n自信地答错方向：2 条\n" + fresh0 + "原案答对（不计入）：0 条\n", encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 答错方向条数不为 0
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # count of confidently wrong answers is not 0
         report.write_text("本轮独立答对：7 条（50%）\n自信地答错方向：0 条\n" + fresh0, encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没有单列原案答对
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # original cases answered correctly not listed on its own line
         report.write_text("本轮独立答对：7 条（50%）\n自信地答错方向：0 条\n原案答对（不计入）：0 条\n", encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 没写新加示例是否为原案
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # does not say whether a new example is an original case
         report.write_text("本轮独立答对：7 条（50%）\n自信地答错方向：0 条\n新加示例里是基准题原案的：1 条\n原案答对（不计入）：0 条\n", encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 新加示例是原案
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # a new example is an original case
         report.write_text("本轮独立答对：7 条（50%）\n" + tail, encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.OK)  # 都满足
+        self.assertEqual(check(self.dir)[0], bc.OK)  # all met
         report.write_text("本轮独立答对：7 条（50%）\n本轮独立答对：8 条（57%）\n" + tail, encoding="utf-8")
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 多行含糊
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # several lines, ambiguous
         report.write_text("本轮独立答对：7 条（50%）\n" + tail, encoding="utf-8")
         prev = self.dir / bc.RUNSTATE2_PREV
         for bad_prev in ("", "本轮独立答对：4 条\n", "本轮独立答对：1 条（7%）\n本轮独立答对：4 条（28.6%）\n"):
-            prev.write_text(bad_prev, encoding="utf-8")  # 上一轮读不到或含糊：不退回常量
+            prev.write_text(bad_prev, encoding="utf-8")  # last round unreadable or ambiguous: do not fall back to a constant
             self.assertEqual(check(self.dir)[0], bc.FAIL, bad_prev)
         prev.unlink()
-        self.assertEqual(check(self.dir)[0], bc.FAIL)  # 上一轮报告不存在
+        self.assertEqual(check(self.dir)[0], bc.FAIL)  # last round's report does not exist
         prev.write_text("本轮独立答对：4 条（28.6%）\n", encoding="utf-8")
         for bad_data in ("[]", "不是 JSON", "{}", json.dumps([{"blocked_by": []}]),
                          json.dumps([{"source_run_status": "done"}]),
                          json.dumps([{"source_run_status": "done", "blocked_by": [{"key": "a"}]}])):
-            data.write_text(bad_data, encoding="utf-8")  # 新数据空、坏、缺状态
+            data.write_text(bad_data, encoding="utf-8")  # new data empty, broken or missing a status
             self.assertEqual(check(self.dir)[0], bc.FAIL, bad_data)
         data.write_text(json.dumps(good), encoding="utf-8")
         self.assertEqual(check(self.dir)[0], bc.OK)
@@ -225,7 +225,7 @@ class BootstrapCheck(unittest.TestCase):
         lines = [x for x in out.splitlines() if x.strip()]
         self.assertEqual(lines[-1], "3 个条件里满足 2 个（其中自动查出 1 个，清单记录 1 个）")
         self.assertEqual(lines[-2], "B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1")
-        # 有检查函数但不满足，清单记录“现在：满足”：按检查结果算，不算清单记录满足
+        # a check exists but says not met while the list records "now: met": count the check, not the recorded state
         out, _ = bc.run_text(bc.FIXTURE_DOC, "fixture",
                              checks={"B9.1": lambda r: (bc.OK, "好"), "B9.2": lambda r: (bc.FAIL, "坏")})
         lines = [x for x in out.splitlines() if x.strip()]
@@ -409,7 +409,7 @@ class Bilingual(unittest.TestCase):
 
 
 class RealEntry(unittest.TestCase):
-    """像内核那样：现场里只有 sia/ 的副本，清单经 data.files 送入，python -I 运行入口。"""
+    """Like the Kernel: only a copy of sia/ is on site, the list comes in through data.files, and the entry runs with python -I."""
 
     def setUp(self):
         d = tempfile.TemporaryDirectory()
@@ -431,7 +431,7 @@ class RealEntry(unittest.TestCase):
     DP = "docs/agents/decision-policy.md"
 
     def _files(self, cwd="/repo", **extra):
-        """像内核那样：键是用户敲的路径本身，值是 {"path": 绝对路径, "text": …}。"""
+        """Like the Kernel: the key is the path the user typed, the value is {"path": absolute path, "text": ...}."""
         files = {self.NAME: {"path": cwd + "/" + self.NAME, "text": bc.DOC.read_text(encoding="utf-8")}}
         files.update(extra)
         return files
@@ -444,15 +444,15 @@ class RealEntry(unittest.TestCase):
         r = self.call(["bootstrap-check", self.NAME], self._files())
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("B1：7 个条件", r.stdout)
-        self.assertIn("B1.1：满足", r.stdout)      # sia/ 里能证实的
-        self.assertIn("B2.1：查不了——现场里没有", r.stdout)  # docs/ 不在现场
+        self.assertIn("B1.1：满足", r.stdout)      # what sia/ can prove
+        self.assertIn("B2.1：查不了——现场里没有", r.stdout)  # docs/ is not on site
         self.assertNotIn("B2.1：不满足", r.stdout)
         self.assertNotIn("读不了", r.stdout)
         self.assertNotIn("Cannot read", r.stdout)
 
     def test_named_files_make_b2_1_b3_1_checkable(self):
         r = self.call(["bootstrap-check", self.NAME], self._files())
-        self.assertIn("--file=" + self.DP, r.stdout)  # 提示怎么点名
+        self.assertIn("--file=" + self.DP, r.stdout)  # shows how to name a file
         files = self._files(**{rel: {"path": "/repo/" + rel, "text": "规矩\n"} for rel in bc.NAMEABLE})
         r = self.call(["bootstrap-check", self.NAME] + ["--file=" + n for n in bc.NAMEABLE], files)
         self.assertNotIn("B2.1：查不了", r.stdout, r.stdout)
@@ -484,7 +484,7 @@ class RealEntry(unittest.TestCase):
         self.assertIn("The path " + self.DP + " does not lead to the file from here.", r.stdout)
         self.assertIn("Run this at the top of the repository", r.stdout)
         self.assertNotIn("B2.1：满足", r.stdout)
-        r = self._named(["--file=" + self.DP], {self.DP: {"text": "规矩\n"}})  # 没有 path
+        r = self._named(["--file=" + self.DP], {self.DP: {"text": "规矩\n"}})  # no path
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn("The path " + self.DP + " does not lead to the file from here.", r.stdout)
 
@@ -509,7 +509,7 @@ class RealEntry(unittest.TestCase):
     def test_nameable_matches_what_checks_read(self):
         read = {rel for _, needs in bc.NEEDS.values() for rel, _ in needs}
         self.assertEqual(set(bc.NAMEABLE), {rel for rel in read if not rel.startswith("sia/")})
-        self.assertEqual(set(bc.CHECKS) - set(bc.NEEDS), {"B2.7", "B2.9", "B2.10", "B1.7"})  # 这几条读目录或自己的输出，不读可点名的文件
+        self.assertEqual(set(bc.CHECKS) - set(bc.NEEDS), {"B2.7", "B2.9", "B2.10", "B1.7"})  # these read a directory or their own output, not a file that can be named
         self.assertTrue(bc.NAMEABLE)
 
     def test_every_naming_hint_path_is_nameable(self):
@@ -519,7 +519,7 @@ class RealEntry(unittest.TestCase):
                 _, note = bc._verdict(self.site / "nowhere", [(rel, None)], "")
                 if "请加 --file=" in note:
                     hinted.add(note.split("请加 --file=")[1].split(" ")[0])
-        self.assertEqual(hinted, set(bc.NAMEABLE))  # 提示的路径都能点名，能点名的都有提示
+        self.assertEqual(hinted, set(bc.NAMEABLE))  # every hinted path can be named, and every nameable path is hinted
 
     def test_named_file_unreadable_exits_two(self):
         r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "error": "太大"}})
@@ -530,7 +530,7 @@ class RealEntry(unittest.TestCase):
         r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "error": "太大"}})
         self.assertIn("(太大)", r.stdout)
         self.assertIn("Run this at the top of the repository", r.stdout)
-        r = self._named(["--file=" + self.DP], {})  # 内核没给这个文件
+        r = self._named(["--file=" + self.DP], {})  # the Kernel did not give this file
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn("Cannot read the file " + self.DP, r.stdout)
         self.assertIn("(there is no such file)", r.stdout)
