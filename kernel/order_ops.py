@@ -33,13 +33,25 @@ def without_yes(desk: desks.Desk, records: dict[int, dict], issues: list[dict] |
     """The open Orders in this queue that need the person's yes: (which one, its title, whether it failed). issues: the
     queue; None where GitHub holds it. It is not asked here, and of the Orders there only those that failed are recorded."""
     if issues is None:
-        yield from ((n, (rec.get("lock") or {}).get("title") or "", True) for n, rec in records.items() if rec.get("failed"))
+        for n, rec in records.items():
+            lock = rec.get("lock") or {}
+            if rec.get("failed") and not (desk.is_sia and _from_before_github(desk.k, n, lock)):  # a project's are apart by its repository already
+                yield n, lock.get("title") or "", True
         return
     proposed = workflow_host.filed_by(desk.k, desk.name)
     for issue in issues:
         n, rec = issue["number"], records.get(issue["number"], {})
         if issue["state"] == "open" and n not in proposed and not rec.get("approved"):
             yield n, issue["title"], failed(rec, issue)
+
+
+def _from_before_github(k, n: int, lock: dict) -> bool:
+    """Whether Order n is one that SIA's own queue had while it was on this computer. On GitHub that number names something else, and a yes would be
+    to that. lock: its text as it was approved."""
+    with suppress(ConfigError):  # that file is broken
+        was = desks.Desk(k, old=True).gh.get_issue(n)
+        return was is not None and all(was[x] == lock.get(x) for x in ("title", "body"))
+    return False
 
 
 def asks_for_yes(failed: bool) -> str:

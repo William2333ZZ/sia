@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kernel import desks, keeper, picking, workflow_host
+from kernel import desks, keeper, order_ops, picking, workflow_host
 from kernel.supervisor import Kernel
 from tests.test_onboard import Case
 from tests.test_parallel import impl_writes, reviewer_note
@@ -112,6 +112,26 @@ class BesideGitHub(Case):
         self.assertIn("blue", (self.home.kernel / "state/local-queue.json").read_text())
         for word in ("front", "home page", "app.txt", "blue"):
             self.assertNotIn(word, self.told_to_sias_own())
+
+    def test_one_that_failed_before_that_is_not_offered_under_a_number_that_names_another_there(self):
+        self.folder()
+        self.home.gh.create_issue("a thing of its own", "Acceptance: it is there.")
+        there = self.raw()["github"]
+        self.settings(lambda raw: raw.update(github={"kind": "local"}))
+        self.order()
+        for title in ("make the home page", "a thing of its own"):
+            self.sia("approve", "1")
+            items = desks.sia(Kernel(self.home.path)).items
+            items.begun(1, "a-0001")
+            items.fail(1, "a-0001")
+            self.assertRegex(self.sia("status"), f"sia approve 1 .*{title}")
+            if title == "make the home page":
+                self.settings(lambda raw: raw.update(github=there))
+                self.assertNotIn("sia approve 1", self.sia("status"))
+                front = desks.Desk(Kernel(self.home.path), name="front", repo="someone/front")
+                self.assertEqual([*order_ops.without_yes(front, {1: items.get(1)}, None)], [(1, title, True)])
+        (self.home.kernel / "state/local-queue.json").write_text("{")
+        self.assertIn("sia approve 1", self.sia("status"))
 
     def test_a_line_that_names_a_project_by_either_name_is_not_told(self):
         self.folder()
