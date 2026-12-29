@@ -330,10 +330,17 @@ at the server's own screen, `sia open` cannot tell that you are somewhere else: 
 a screen, open the link in your browser on Windows.
 
 `sia open --app` puts SIA among your apps: `~/Applications/SIA.app` on macOS, `sia.desktop` in
-`~/.local/share/applications` on Linux. Click it, and the page opens without a terminal. When it cannot open, a dialog says
-why. That page ends by itself after a day in which no tab asked it for anything, and until then it takes about 25 MB of
-memory. Time that the computer sleeps does not count. A tab that your browser put to sleep asks for nothing, so after such
-a day it may say that it cannot connect. Click SIA again then.
+`~/.local/share/applications` on Linux. Click it, and the page opens without a terminal. To find it on a Mac, press ⌘
+and Space, type SIA, and press Enter; to have it in the Dock, drag it there from that folder. On Linux, open the list of
+your apps and type SIA. Do not keep a bookmark of the page instead: its link is a new one at each start. When it cannot
+open, a dialog says why. That page ends by itself after a day in which no tab asked it for anything, and until then it
+takes about 25 MB of memory. Time that the computer sleeps does not count. A tab that your browser put to sleep asks for
+nothing, so after such a day it may say that it cannot connect. Click SIA again then.
+
+You can leave that page open for as long as you like, also while you update SIA. Within a few minutes it is the page of the
+new SIA, by itself. It waits while you are at something there: a sheet is open, the cursor is in a field, or the page says
+why a click did nothing. What you wrote stays. A click on SIA brings the new page at once. A page that you opened in a
+terminal stays as it is: end it with Ctrl+C, and open it again.
 
 The app opens the one home that the command names, and it keeps the proxy and the `PATH` of the terminal where you typed it,
 without the folders of the project where you stood. So run it again, in a terminal where `sia open` works, after you move

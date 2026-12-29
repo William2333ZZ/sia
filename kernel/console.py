@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 from kernel import config, doctor, kernels, launcher, runs
 
 URL = "https://github.com/William2333ZZ/sia-console.git"
-COMMIT = "6aaa69d88781dd3248c8d2fc98520e3fa0e16afb"  # docs/operator-guide.md, Releases, says when to move it
+COMMIT = "bc36b53562ec5e0d56614b012bbfac88cd4add06"  # docs/operator-guide.md, Releases, says when to move it
 FOLDER = launcher.HOME / ".sia-open"  # the page as downloaded, and for each home the lock of its page
 DOWNLOAD_SECONDS = 60
 UNUSED_MINUTES = 24 * 60  # a page that a click opened ends after so long without a tab: browsers put one to sleep that nobody looks at
@@ -110,6 +110,7 @@ def options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--app", action="store_true", help="put SIA among your apps instead, so that a click opens the page of this home. "
                                                       "It starts no page now")
     p.add_argument("--clicked", action="store_true", help=argparse.SUPPRESS)  # how that app runs it
+    p.add_argument("--renew", action="store_true", help=argparse.SUPPRESS)  # how a page that it opened runs it, once SIA was updated
 
 
 def home_of(argv: list[str]) -> str:
@@ -182,6 +183,28 @@ def click(home: Path, tell) -> int:
             "make this app again", f"make this app again with `{doctor.sia(home, 'open', '--app')}`")
         say(said if "click SIA again" in said else f"{said} Click SIA again when that is repaired.")
     return runs.EXIT_SAID if told(show, say_to_who_clicked) else runs.EXIT_OK
+
+
+def renew(home: Path) -> int:
+    """Put this SIA's page in the place of an older one that a click opened, at its address and with its key, so that the open
+    tabs go on with it. Only on a port where no agent can listen, for between the two pages nobody has it. The page itself asks
+    for this while nobody is at anything there (its server/renew.py), and reads the exit code: EXIT_PAUSED says that the newer
+    one is only on this computer now. That can take minutes, in which the person may have begun something, so it asks again."""
+    def show() -> int:
+        with _open(_lock_of(home)) as held:
+            text = _take(held)
+            process, link = found.groups("") if (found := FOUND.fullmatch(text or "")) else ("", "")
+            if _clicked(held.name, process) in ("", COMMIT) or urlsplit(link).port not in launcher.PAGE_PORTS:
+                return runs.EXIT_OK
+            was_here = _whole(FOLDER / COMMIT)
+            argv = _command(home, str(urlsplit(link).port), turn=_take_soon)
+            if not was_here:
+                return runs.EXIT_PAUSED
+            _end(process, held, text)
+            if _take(held) is None:  # else a click came in between, and brings its own
+                _leave([*argv, "--until-unused", str(UNUSED_MINUTES), "--keep-key"], held, link.partition("#key=")[2])
+            return runs.EXIT_OK
+    return told(show)
 
 
 def check(home: Path) -> int:
@@ -485,11 +508,15 @@ def _env() -> dict[str, str]:
     return env
 
 
-def _start(argv: list[str], held, out) -> subprocess.Popen:
-    p = subprocess.Popen(argv, env=_env(), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, bufsize=0,
-                         pass_fds=(held.fileno(),), start_new_session=True)
+def _start(argv: list[str], held, out, key: str = "") -> subprocess.Popen:
+    """key: the one that the page is to have (--keep-key). An agent on macOS can read a command line and an environment, and no pipe."""
+    p = subprocess.Popen(argv, env=_env(), stdin=subprocess.PIPE if key else subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                         bufsize=0, pass_fds=(held.fileno(),), start_new_session=True)
     held.write(HELD % p.pid)
     held.close()
+    if key:
+        with contextlib.suppress(BrokenPipeError), p.stdin as pipe:  # one that ended at once says why itself
+            pipe.write(f"{key}\n".encode())
     return p
 
 
@@ -528,13 +555,13 @@ def _serve(argv: list[str], held, browser: bool) -> int:
     return runs.EXIT_FAILED
 
 
-def _leave(argv: list[str], held) -> str:
+def _leave(argv: list[str], held, key: str = "") -> str:
     """Start the page and leave it running, once it is up: its link. What it prints, that link too, goes to a file beside the
     lock, new at each start."""
     said = Path(held.name).with_suffix(".log")
     said.unlink(missing_ok=True)
     with _open(said) as out:
-        p = _start(argv, held, out)
+        p = _start(argv, held, out, key)
     end = time.monotonic() + START_SECONDS
     try:
         while True:

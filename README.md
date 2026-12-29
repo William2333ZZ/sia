@@ -166,6 +166,7 @@ To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes ea
 The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run,
 answer its questions, and ask for the next thing and start it. With **Connect a Project…** you give SIA another folder
 there, by clicks alone. If you let `sia start` put SIA among your apps, a click on it opens the page without a terminal.
+On a Mac, press ⌘ and Space, type SIA, and press Enter.
 To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
 
 ## Safety limits

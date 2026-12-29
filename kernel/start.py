@@ -333,7 +333,7 @@ class Guide:
             f"  Approval locks the text. The Run uses your plan and stops at {_caps(k.config.raw())}.",
             f"  `sia status` says how it goes, and `sia changes {number}` what it changed. Then bring it into your folder:",
             f"    sia project bring {p.name}", "")
-        say(*(["  To watch all this in your browser, click SIA among your apps."] if self.app() else [
+        say(*(["  To watch all this in your browser, click SIA among your apps.", f"  You find it so: {desktop.find()}."] if self.app() else [
             "  To watch all this in your browser, type this in a second terminal and leave it running:",
             f"    {doctor.sia(self.home, 'open')}"]))
 
