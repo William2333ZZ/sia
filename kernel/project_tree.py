@@ -895,12 +895,13 @@ def ignore_own(_dir: str, names: list[str]) -> set[str]:
 # What a tool makes anew in any project, as .gitignore takes it. New files of it are no part of a change, also where the project does not name it: a
 # check command that installs what it needs leaves thousands of them.
 MADE = ("node_modules/", ".venv/", "__pycache__/", ".DS_Store", ".next/", ".gradle/", "DerivedData/")
+_BY_NOBODY = ("__pycache__/", ".DS_Store")  # no person puts a file there, so one that moved is made anew at its new place
 
 
 def made_by_tools(tracked: Iterable[str]) -> list[str]:
     """Those of MADE that hold for a project with these files. Where it has files under such a name, a new one there can be one of them that moved."""
     own = {part for path in tracked for part in path.split("/")}
-    return [x for x in MADE if x.rstrip("/") not in own]
+    return [x for x in MADE if x in _BY_NOBODY or x.rstrip("/") not in own]
 
 
 def rules_for(made: Iterable[str], root: Path, paths: Iterable[str]) -> list[str]:
@@ -909,7 +910,7 @@ def rules_for(made: Iterable[str], root: Path, paths: Iterable[str]) -> list[str
     rules = {x: x for x in made}
     for path in paths:
         at, _, name = path.rpartition("/")
-        if name == ".gitignore" and not os.path.islink(root / path):  # git reads none that is a link
+        if name == ".gitignore" and os.path.isfile(root / path) and not os.path.islink(root / path):  # git reads none that is a link
             lines = (root / path).read_text("utf-8-sig", "surrogateescape").splitlines()
             back = {part for x in lines if x.startswith("!") for part in x[1:].strip().split("/")}
             for x in rules:

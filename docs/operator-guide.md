@@ -178,8 +178,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   `npm ci && npm test` does. On Linux that takes one word from you: `sia project packages my-app yes`. See [Packages
   on Linux](#packages-on-linux).
 - What the tests install is no part of SIA's changes: new files in `node_modules/`, `.venv/`, `__pycache__/` and a few more
-  stay out, also when your `.gitignore` does not name them. They come in where your project has files under such a name
-  already, and where your `.gitignore` takes them back with a line such as `!node_modules/`.
+  stay out, also when your `.gitignore` does not name them. Where your project has files under such a name already, new ones
+  come in too, but for `__pycache__/` and `.DS_Store`. A line such as `!node_modules/` in your `.gitignore` takes any of them back.
 - macOS asks once before a program reads a folder in Documents, Desktop or Downloads. It may call SIA "Python"
   there. When you said no, SIA says so, and you can still allow it in System Settings, under Privacy & Security, Files & Folders.
 - While the project has no tests, give `--check true`. Then only Review looks at each change, and SIA says that the project

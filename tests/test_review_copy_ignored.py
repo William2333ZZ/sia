@@ -160,6 +160,7 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
             _write(impl / "shop/part/node_modules/dep/index.js", "left out\n")
             _write(impl / "docs/node_modules/dep/index.js", "left out\n")
             os.symlink("nowhere", impl / "docs/.gitignore")
+            os.mkfifo(impl / "d/.gitignore")
         copy = self.check(mutate)
         there = _files(copy)
         self.assertEqual({x for x in there if "node_modules" in x or ".venv" in x}, {"web/node_modules/own.js", "site/node_modules/mine/index.js"})
@@ -172,7 +173,13 @@ class ProjectReviewCopyEqualsPushedTree(unittest.TestCase):
             os.rename(impl / "fix", impl / "tests/fix")
             _write(impl / "own/node_modules/dep/new.js", "beside one that the project has\n")
             _write(impl / "own/.venv/pyvenv.cfg", "named nowhere\n")
-        copy = self.check(mutate, {"fix/node_modules/dep/index.js": "for a test\n", "own/node_modules/dep/index.js": "kept with the project\n"})
+            _write(impl / ".gitignore", "build/\n")
+            for name in ("lib/__pycache__/a.pyc", "lib/__pycache__/b.pyc", "own/.DS_Store"):
+                _write(impl / name, "made by a tool, and named nowhere now\n")
+        copy = self.check(mutate, {"fix/node_modules/dep/index.js": "for a test\n", "own/node_modules/dep/index.js": "kept with the project\n",
+                                   "lib/__pycache__/a.pyc": "kept by mistake\n", ".DS_Store": "kept by mistake\n"})
+        self.assertEqual({x for x in _files(copy) if "pycache" in x or "DS_Store" in x}, {"lib/__pycache__/a.pyc", ".DS_Store"},
+                         "no person writes one of those")
         self.assertEqual({x for x in _files(copy) if "node_modules" in x or ".venv" in x},
                          {"tests/fix/node_modules/dep/index.js", "own/node_modules/dep/index.js", "own/node_modules/dep/new.js"})
 

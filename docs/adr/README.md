@@ -208,8 +208,8 @@ The check command comes from the Kernel config, never from the repository; chang
 leave the tree and submodules are refused.
 New files that `.gitignore` names are no part of a change. Nor is what a tool makes anew (`project_tree.MADE`), as the check command
 leaves thousands of such files, and not every project names them. But the project decides before SIA's list does. Where it has files
-under such a name already, new ones there go in too, since one of them can be an old file that moved. And they go in where its
-`.gitignore` takes them back with a `!`.
+under such a name already, new ones there go in too, since one of them can be an old file that moved. That is not so for
+`__pycache__/` and `.DS_Store`, where no person puts a file. And they go in where its `.gitignore` takes them back with a `!`.
 Enforced by `desks.may_write`, `config.Config.still`, `kernel/projects.py`, `kernel/project_tree.py`,
 `kernel/project_flow.py` and `tests/test_projects.py`.
 
