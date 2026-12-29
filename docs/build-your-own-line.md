@@ -28,7 +28,9 @@ and a good check command do the job, skip this guide.
 `sia line install <pkg>` copies only `<pkg>/line/`. Each Run gets the installed copy as `../line/`, beside the
 agents' working folders, so scripts are at `../line/tools/<file>`. When the project has a goal
 (`sia project goal`), the Run also gets it as `../goal.md`, as it was when the Run started, and SIA
-tells each Station so before the role's prompt.
+tells each Station so before the role's prompt. When an earlier Run failed at the same Order after your review Station
+had judged its change, the new Run gets the change as that one left it, in `../last-try/change.patch`, and the last report on it
+in `../last-try/review.md`. SIA says so at the end of the Order's text, under a heading of its own.
 
 The example below is a Line that ports one page at a time: plan, build, review against the plan.
 

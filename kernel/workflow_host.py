@@ -107,10 +107,12 @@ def orchestrator_input(a: dict) -> dict:
     request, item = c["request"], desks.order_of(c)
     if item and c.get("order"):  # the Workflow sees an Order shaped like SIA's own
         item = {key: v for key, v in item.items() if key not in ("desk", "repo")}
-    note = a.get("merge_note") if a.get("phase", "work") == "work" else None
-    if note:  # a merge conflict sent back (ADR-0016): same fields; the request text says what to resolve
-        request = f"{request}\n\n{note}"
-        item = {**item, "body": f"{item['body']}\n\n{note}"} if item else None
+    note = (a.get("merge_note") or _last_try(a)) if a.get("phase", "work") == "work" else None
+    if note:  # sent back after a merge conflict (ADR-0016), or a new try: same fields; the request text says what to do about it
+        # Under a heading of its own: an Order that SIA drafted ends with a section for programs (order_drafts.body), and no station is shown that.
+        note = f"\n\n## From the Kernel, not a part of the Order\n\n{note}"
+        request = f"{request}{note}"
+        item = {**item, "body": f"{item['body']}{note}"} if item else None
     from kernel import project_flow
     out = {"mode": "work", "request": request, "item": item, "history": history}
     project = project_flow.orchestrator_field(None, a)
@@ -119,6 +121,18 @@ def orchestrator_input(a: dict) -> dict:
         if line := line_packages.line_field(a):
             out["line"] = line
     return out
+
+
+def _last_try(a: dict) -> str:
+    """The note about what a failed Run made of the same Order (review_copy.last_try); "" without one."""
+    if not (last := a.get("last_try")):
+        return ""
+    return (f"Run {last['run']} worked on this Order before and failed: “{last['why']}” The whole change that it left is in "
+            "../last-try/change.patch, and what Review said last, perhaps of an earlier form of it, is in ../last-try/review.md. The builder "
+            "begins with that change where it is sound, and then repairs what stopped it. `git apply --reject ../last-try/change.patch` puts "
+            "in all that still fits and names what does not: that is worked in by hand, and the .rej files that it leaves are deleted. Where "
+            "`git log` or `git status` shows that the work copy has the change already, it is not put in again. The reviewer judges the whole "
+            "change anew.")
 
 
 def sanitize_next(a: dict, nxt: dict) -> dict:

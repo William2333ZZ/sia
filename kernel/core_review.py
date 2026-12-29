@@ -59,8 +59,8 @@ CHECKLIST = {
                  "Does the done gate (done_gate, tree_digest, impl_digest) still check the copy the reviewer "
                  "reviewed?",
                  "Is there any new file write, process start, network use, or statement that runs on import?"),
-        "tests": ("tests.test_review_copy_ignored", "tests.test_git_home", "tests.test_stage_links", "tests.test_reviewed_is_installed",
-                  "tests.test_one_run_per_item", "tests.test_prompt_prereqs"),
+        "tests": ("tests.test_review_copy_ignored", "tests.test_last_try", "tests.test_git_home", "tests.test_stage_links",
+                  "tests.test_reviewed_is_installed", "tests.test_one_run_per_item", "tests.test_prompt_prereqs"),
     },
     "kernel/order_ops.py": {
         "prevents": "An Order is locked only once the decision maker (or the keeper or triage agent it authorised) "

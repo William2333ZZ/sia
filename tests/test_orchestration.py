@@ -405,6 +405,34 @@ class ReturnForFixes(Case):
         self.assertIn("sia-failed", self.home.gh.get_issue(n)["labels"])
         self.assertEqual(self.home.gh.get_issue(n)["state"], "open")
 
+    def test_a_new_try_begins_with_the_change_that_failed(self):
+        """Both stations are told of it, and can read it from where they stand. The builder puts it in with the command that the note names."""
+        told = "git apply --reject ../last-try/change.patch"
+        impl = {"turns": [{"result": {"skill": "implement"}},
+                          {"write_files": {"feature.py": "x = 1\n"}, "commit": "one", "result": {"handoff": "review"}}],
+                "when_prompt": {told: {"turns": [
+                    {"result": {"skill": "implement"}},
+                    {"tamper": ["../last-try/review.md"], "run": [["cat", "../last-try/review.md"], told.split()],
+                     "write_files": {"other.py": "y = 1\n"}, "commit": "two", "result": {"handoff": "review"}},
+                    {"result": {"done": "Both files are there."}}]}}}
+        reviewer = {"turns": [{"result": {"verdict": "fail", "report": "other.py is missing"}}] * 3 + [{"result": {"done": True}}],
+                    "when_prompt": {told: {"turns": [{**PASS, "run": [["cat", "../last-try/review.md"]]}, {"result": {"done": True}}]}}}
+        self.home.config(implementer=impl, reviewer=reviewer)
+        n = self.home.file_and_approve("Two files", "Done when both files are there.")
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["failed"])
+        self.assertEqual(self.home.sia("approve", str(n)).returncode, 0)
+        self.serve()
+        first, second = self.home.attempts()
+        self.assertEqual((second["status"], second["last_try"]["run"]), ("succeeded", 1), second["reason"])
+        self.assertIn("- It was given the change of Run 1, which failed at this Order", self.home.sia("status", second["id"]).stdout.splitlines())
+        made = Path(second["workspace"]) / "review" / "copy"
+        self.assertEqual([(made / x).read_text() for x in ("feature.py", "other.py")], ["x = 1\n", "y = 1\n"])
+        calls = self.home.calls()
+        self.assertEqual([x["tail"] for c in calls for x in c.get("ran", []) if x["argv"][0] == "cat"],
+                         ["Verdict: fail\n\nother.py is missing\n"] * 2)
+        self.assertEqual([x.split(":")[0] for c in calls for x in c["tamper"].values()], ["refused"])
+
 
 # ====================================================================== floor: no pass in review, not done
 
