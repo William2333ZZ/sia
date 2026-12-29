@@ -1,6 +1,6 @@
 """The Kernel's own git for external projects (protected Kernel, ADR-0025).
 
-Every git call here but one (`forward`) runs isolated (`_ISOLATE`: no global or system config, no hooks, no filters). The Kernel keeps
+Every git call here but those of `forward` and `save` runs isolated (`_ISOLATE`: no global or system config, no hooks, no filters). The Kernel keeps
 a bare mirror of each registered project and fetches its target branch into it (`fetch`); it writes a directory into
 a tree (`stage`) and a tree back into a directory (`export`) itself, refusing paths that would leave the directory or
 collide; `merge_trees` merges in the mirror; `shape_problems` says what a candidate may not contain. `Project` is a
@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
+import functools
 import hashlib
 import os
 import re
@@ -413,7 +414,8 @@ def ignores(folder: Path) -> tuple[str, bytes]:
     env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
     said = subprocess.run(["git", "config", "--type=path", "--get", "core.excludesFile"], cwd=folder, env=env, capture_output=True,
                           timeout=publish.GIT_TIMEOUT_SECONDS).stdout
-    settings, own = env.get("XDG_CONFIG_HOME") or launcher.HOME / ".config", git_dir(folder) / "info/exclude"
+    settings = env.get("XDG_CONFIG_HOME") or launcher.HOME / ".config"
+    own = Path(os.fsdecode(git(git_dir(folder), "rev-parse", "--git-path", "info/exclude", ok=(0, 128))[1]).removesuffix("\n"))  # a git worktree has none
     return os.fsdecode(said).removesuffix("\n") or os.path.join(settings, "git/ignore"), own.read_bytes() if own.is_file() else b""
 
 
@@ -636,28 +638,84 @@ class Halfway(ConfigError):
     """git had to stop in the middle, and part of what it was to bring is in the person's folder."""
 
 
-def forward(folder: Path, commit: str) -> None:
-    """A person's folder goes forward to this commit, which has all that the folder has. Their own git does it, by their settings: a filter
-    such as that of Git LFS makes files there. No hook runs, as a hook can be a file of the project, which this very step brings: an
-    agent wrote it. What is in no commit stays as it is, also what they only staged or what git ignores, and a file that they took away
-    does not come back. ConfigError when it cannot: then nothing changed, but for Halfway. The next time goes on from there."""
+def _their_git(folder: Path, *args: str, stdin: bytes = b"", index: str = "", who: dict[str, str] | None = None) -> bytes:
+    """A person's own git in their folder, by their settings: a filter such as that of Git LFS counts. No hook runs, as a hook can be a file of
+    the project, and an agent wrote it."""
     env = {key: v for key, v in launcher.outside_env().items() if not key.startswith("GIT_")}
-
-    def run(*args: str, stdin: bytes = b"", index: str = "") -> bytes:
+    try:
         done = subprocess.run(["git", "-C", str(folder), "-c", "core.hooksPath=/dev/null", *args], input=stdin, capture_output=True,
-                              env={**env, **({"GIT_INDEX_FILE": index} if index else {})}, timeout=publish.GIT_TIMEOUT_SECONDS)
-        if done.returncode:
-            raise ConfigError(f"git says: {brief(' '.join(done.stderr.decode(errors='replace').split()), 600)}")
-        return done.stdout
+                              env={**env, **({"GIT_INDEX_FILE": index} if index else {}), **(who or {})}, timeout=publish.GIT_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise ConfigError(f"git did not finish within {publish.GIT_TIMEOUT_SECONDS} seconds") from None
+    if done.returncode:
+        raise ConfigError(f"git says: {brief(' '.join(done.stderr.decode(errors='replace').split()), 600)}")
+    return done.stdout
+
+
+def _staged(folder: Path) -> dict[bytes, bytes]:
+    """{path: its entry} in the index of a person's folder. ConfigError while a merge there is not over."""
+    stages = [x.partition(b"\t") for x in _their_git(folder, "ls-files", "-s", "-z").split(b"\0") if x]
+    halted = _their_git(folder, "rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").splitlines()
+    if any(not entry.endswith(b" 0") for entry, _, _ in stages) or any(os.path.exists(os.path.join(os.fsencode(folder), x)) for x in halted):
+        raise ConfigError(f"A merge in {folder}, or something like it, is not over. `git status` there says how to finish it and how to end it. Do one of "
+                          "the two, and then this again")
+    return {path: entry for entry, _, path in stages}
+
+
+def only_sia(folder: Folder) -> bool:
+    """Whether nobody but SIA made a commit that the branch of this folder has, as where the person has no use for git. git ends at the first other
+    one."""
+    ours = f"<{github_channel.IDENTITY['GIT_COMMITTER_EMAIL']}>"
+    others = "|".join(f"[^{x}]{ours[i + 1:]}$" for i, x in enumerate(ours))  # git has no word for all that do not end in it
+    return not git(git_dir(folder.path), "rev-list", "-1", "--extended-regexp", f"--committer={others}", folder.at)
+
+
+MOST_NEW = 500_000_000  # bytes
+
+
+def save(folder: Path, may: Iterable[str], message: str) -> tuple[str, int]:
+    """A commit of what a person changed in their folder since the last one: each file that is in that one, as it is now, and of the new ones
+    those in may. (The commit, how many files changed in it), ("", 0) when nothing did. Their own git makes it, by its parts, which
+    sign nothing and start no other work of git. ConfigError when it cannot: then nothing changed."""
+    run, at = functools.partial(_their_git, folder), functools.partial(os.path.join, os.fsencode(folder))
+    _staged(folder)
+    head = run("rev-parse", "HEAD").decode().strip()
+    try:
+        with tempfile.TemporaryDirectory(prefix="sia-save-") as tmp:
+            index = str(Path(tmp) / "index")
+            with contextlib.suppress(FileNotFoundError):  # from theirs git knows the time of each file, and reads only those that changed since
+                shutil.copy2(os.fsdecode(at(run("rev-parse", "--git-path", "index").removesuffix(b"\n"))), index)
+            run("read-tree", "-i", "-m", head, index=index)
+            had = set(run("ls-files", "-z", index=index).split(b"\0"))
+            new = [x for x in map(os.fsencode, may) if x not in had and not x.endswith(b"/") and os.path.lexists(at(x))]
+            if (size := sum(os.lstat(at(x)).st_size for x in new)) > MOST_NEW:
+                raise ConfigError(f"{folder} has {size // 1_000_000} MB of new files, and SIA saves at most {MOST_NEW // 1_000_000} MB of them at once, so "
+                                  "move away what the project does not need, or name it in .gitignore")
+            run("add", "-u", index=index)
+            if new:
+                run("--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=b"\0".join(new), index=index)
+            tree = run("write-tree", index=index).decode().strip()
+    except OSError as e:
+        raise ConfigError(f"SIA cannot save what is in {folder} ({e})") from None
+    if not (files := changed(git_dir(folder), head, tree)):
+        return "", 0
+    named = all(run("config", "--default", "", "--get", key).strip() for key in ("user.name", "user.email"))
+    who = {key: v for key, v in github_channel.IDENTITY.items() if not named or key.startswith("GIT_COMMITTER")}
+    commit = run("commit-tree", tree, "-p", head, "-m", message, who=who).decode().strip()
+    run("read-tree", "-i", "-m", tree)  # before the branch moves: cut off here it is all staged, and the next one makes the commit
+    run("update-ref", "HEAD", commit, head, who=who)
+    return commit, len(files)
+
+
+def forward(folder: Path, commit: str) -> None:
+    """A person's folder goes forward to this commit, which has all that the folder has. Their own git does it (_their_git), as a filter makes
+    files there. What is in no commit stays as it is, also what they only staged or what git ignores, and a file that they took away
+    does not come back. ConfigError when it cannot: then nothing changed, but for Halfway. The next time goes on from there."""
+    run, staged = functools.partial(_their_git, folder), _staged(folder)
 
     def at(path: bytes) -> bytes:
         return os.path.join(os.fsencode(folder), path)
 
-    stages = [x.partition(b"\t") for x in run("ls-files", "-s", "-z").split(b"\0") if x]
-    halted = run("rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD").splitlines()
-    if any(not entry.endswith(b" 0") for entry, _, _ in stages) or any(os.path.exists(at(x)) for x in halted):
-        raise ConfigError(f"A merge in {folder}, or something like it, is not over. `git status` there says how to finish it and how to end it. Do one of "
-                          "the two, and then this again")
     said = run("diff-tree", "-r", "-z", "--no-renames", "HEAD", commit).split(b"\0")
     was, comes = ({path: b"%s %s 0" % (x[mode], x[mode + 2]) for entry, path in zip(said[::2], said[1::2])
                    if (x := entry.lstrip(b":").split()) and int(x[mode], 8)} for mode in (0, 1))  # {path: its entry in the index}
@@ -672,7 +730,7 @@ def forward(folder: Path, commit: str) -> None:
             into(comes, index)
             return comes.keys() - set(run("ls-files", "-m", "-z", index=index).split(b"\0"))
 
-    staged, deleted = {path: entry for entry, _, path in stages}, set(run("ls-files", "-d", "-z").split(b"\0"))
+    deleted = set(run("ls-files", "-d", "-z").split(b"\0"))
     if away := {x for x in was.keys() & comes.keys() if x in deleted or x not in staged and not os.path.lexists(at(x))}:
         raise InTheWay(f"SIA changed {listed(map(os.fsdecode, sorted(away)))}, which your last commit has and your folder has no more. Commit that "
                        f"it is gone, or get it back with `git -C {shlex.quote(str(folder))} checkout HEAD -- <file>`, and do this again", away)

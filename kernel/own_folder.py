@@ -8,6 +8,9 @@ folder only when the person says so (`sia project bring`), and the folder only e
 One that does not fit the folder any more holds up no other: it is set aside until it fits again, or the person leaves it out (`sia project
 leave-out`). What they left out, or took out of the folder, SIA offers no more until they say so (`sia project offer`). No git command is
 told to them that brings it in: only SIA looks first at what git would overwrite.
+
+SIA goes by commits. Where the person makes none, it makes one itself of what they changed, before it takes what is new and before finished
+work comes in (_save, ADR-0050).
 """
 
 from __future__ import annotations
@@ -15,13 +18,14 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import shlex
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from kernel import desks, project_tree, projects, runs
+from kernel import desks, filelock, new_folder, project_tree, projects, runs
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -202,19 +206,48 @@ def take(k, p: project_tree.Project, met: Meeting) -> None:
         projects.tests_of_older_commits(k, p)
 
 
+def _in_turn(k, p: project_tree.Project):
+    """Nothing else of SIA is at work in the person's folder of p meanwhile. The lock of a landing does not do: it is held while the tests run,
+    and that landing saves too."""
+    return filelock.hold(project_tree.project_dir(k, p.name) / "folder.lock")
+
+
+def _save(k, p: project_tree.Project, run: str = "") -> None:
+    """Where SIA makes the commits (Project.saves), it makes one of what the person changed in their folder since the last. run: the Run that
+    is to start from it, "" before finished work comes in. ConfigError when it cannot."""
+    now = projects.registered(k).get(p.name)
+    if now is None or not now.saves:
+        return
+    folder = folder_of(k, p)
+    where = _place(folder)
+    if where and meet(k, p, folder).how:  # else it is another project's by now
+        why = f"SIA works on {_order(k, run)}" if run else "SIA's work comes in"
+        commit, files = project_tree.save(where, new_folder.look(where).paths, f"Saved before {why}")
+        if commit:
+            k.record.event("project_saved", run or None, project=p.name, commit=commit, files=files)
+
+
 def take_newer(k, p: project_tree.Project, run: str) -> str:
-    """What the person committed since comes into SIA's copy, before a Run of p starts from it. "", or why the Run starts without it: it
-    goes on all the same, as the folder can be away for a while."""
+    """What the person has newer comes into SIA's copy, before a Run of p goes on from it. "", or why the Run goes on without it: it does so
+    all the same, as the folder can be away for a while."""
     if not p.here:
         return ""
+    unsaved = None
     try:
+        try:
+            with _in_turn(k, p):
+                _save(k, p, run)
+        except ConfigError as e:  # what they committed can still come
+            unsaved = e
         met = _caught_up(k, p, folder_of(k, p))
         if met.how == "moved":
             k.record.event("project_newer_taken", run, project=p.name, commit=met.folder.at, gone=met.gone, set_aside=[x.run for x in met.stuck])
         elif not met.how:
             raise ConfigError(project_tree.unrelated(k, p, met.folder.path))
+        if unsaved:
+            raise unsaved
     except ConfigError as e:
-        why = str(e).rstrip(".")
+        why = re.sub(r"\n +(.+)", r" `\1`", str(e).rstrip("."))  # more is said after it, so a command cannot stand on a line of its own
         k.record.event("project_newer_left", run, project=p.name, why=brief(why, 300))
         return why
     return ""
@@ -372,7 +405,8 @@ def command(k, action: str, name: str | None, as_json: bool, orders: Iterable[st
     else:
         try:
             named = list(dict.fromkeys(run for said in orders for run in _finished(k, p, said)))
-            code, done, says, stuck, more, untested = _bring(k, p) if action == "bring" else (_leave_out if action == "leave-out" else _offer)(k, p, named)
+            with _in_turn(k, p):
+                code, done, says, stuck, more, untested = _bring(k, p) if action == "bring" else (_leave_out if action == "leave-out" else _offer)(k, p, named)
         except ConfigError as e:
             code, says = runs.EXIT_FAILED, _refusal(e, {"leave-out": "Nothing was left out.", "offer": "Nothing is offered again."}.get(action, ""))
     if as_json:
@@ -400,6 +434,7 @@ class _Said(NamedTuple):
 # Each of the three raises ConfigError when SIA cannot take what the folder has now: then nothing changed.
 
 def _bring(k, p: project_tree.Project) -> _Said:
+    _save(k, p)
     met = _settled(k, p)
     if met.how == "moved":
         met = meet(k, p, met.folder)
