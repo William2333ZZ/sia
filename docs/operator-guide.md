@@ -25,7 +25,7 @@ commands for every day, `sia help --all` shows each one, and `sia help <command>
 ## What `sia start` does
 
 `sia start <your project's folder>` sets SIA up for one project. It says what each step does, and asks before it changes
-anything:
+anything. A folder without a git commit gets its [first commit](#a-folder-without-a-commit) on your yes:
 
 1. It checks this machine: Python, the sandbox, `git` and Cursor. The program comes from x.ai and calls itself grok. The
    Cursor program that cursor.com installs is another one, and SIA cannot use it.
@@ -37,8 +37,9 @@ anything:
    wrong when no answer comes.
 4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. The last check asks the model for one
    word, which uses a little of your plan.
-5. It asks for the command that tests your project, shows what it will do, connects the project, and tries the command
-   once in the sandbox. SIA works on its own copy and writes in your folder only when you say so.
+5. It asks for the command that tests your project. Enter takes the one that SIA found there, or says that there are no
+   tests yet. Then it shows what it will do, connects the project, and tries the command once in the sandbox. SIA works
+   on its own copy and writes in your folder only when you say so.
 6. It asks whether SIA shall keep running in the background, and does what `sia service start` does on a yes. Then it prints
    the commands for your first Order. It runs none of them.
 
@@ -89,9 +90,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   [on GitHub](#orders-on-github): its Orders are kept in the home, as `my-app#1`, and what SIA finishes comes into the folder
   with `sia project bring`. Where SIA's own Orders are on GitHub, you can connect a repository there as well. Give
   `<owner>/<repo>` or the repository's address. SIA then works on its default branch, unless you give `--branch`, and
-  opens a pull request for each finished Order. The folder has to be a git repository with a commit; for one without, it prints the line
-  that makes the first commit. The AI reads every file in that commit, so first name in a `.gitignore` what it should
-  not read, such as `.env`.
+  opens a pull request for each finished Order. A folder has to be a git repository with a commit. For one without, SIA
+  says what [the first one](#a-folder-without-a-commit) would hold and prints the line that makes it.
 - `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy, with the
   newest commits. It takes these from GitHub, or from your folder as `sia project onboard` does. It uses none of your
   plan and says whether the command passed, with the last lines that it printed. Read them once: a test program that
@@ -113,9 +113,12 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   `{"name": "my-app", "repo": "local/my-app", "connected": false, "steps": [{"text": "…", "change": true, "undo": "…",
   "note": false}], "needs": "", "says": "", "command": ""}`. `steps` are what it would do or did. When there are none, `says`
   is why not, and `needs` is what a person can give to go on: `check`, `name`, `same` for `--same`, `public` for `--public`,
-  or `commit`, a first commit in the folder, which the line in `command` makes. It asks nothing at a terminal. It exits with
-  0 when there is a plan or the project is connected, with 2 when something is missing or it cannot be done, and with 1
-  when connecting failed part-way.
+  or `commit`, a first commit in the folder, which the line in `command` makes. With `commit` there is also `"holds":
+  {"files": 34, "bytes": 123456, "out": [{"path": ".env", "why": "secret"}], "more": 0}`, what that commit would have. `out` names at
+  most 20 of those that stay out, each as `secret`, `large` or `made` by a tool, and `more` counts the rest. With `check`
+  there is `"found": {"check": "npm ci && npm test", "where": "package.json"}`, the command that seems to test the project
+  and the file that says so, or `null`. It asks nothing at a terminal. It exits with 0 when there is a plan or the project
+  is connected, with 2 when something is missing or it cannot be done, and with 1 when connecting failed part-way.
 - `sia project onboard` with `--dry-run` only prints each step and how to undo it. The Kernel keeps the project in a
   repository of its own, `$SIA_HOME/kernel/state/projects/my-app/local.git`. SIA works on the branch that your folder
   is on when you connect it, or on the one that you name with `--branch`, and starts from its last commit, with the
@@ -179,6 +182,22 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 - While the project has no tests, give `--check true`. Then only Review looks at each change, and SIA says that the project
   has no tests yet. Once it has some, connect it again with the command that runs them.
 
+### A folder without a commit
+
+SIA starts from a git commit, and the AI reads every file in it. `sia project first-commit <folder>` makes the first one,
+with SIA as its author, and `git init` before it where the folder is no git repository yet. These stay out of it:
+
+- what can hold a secret, such as `.env`, `*.pem`, `id_rsa` or `credentials.json`;
+- what a tool makes anew, such as `node_modules/` or a virtual environment, but not `dist/` and `build/`;
+- each file over 50 MB;
+- what your own `.gitignore` leaves out. It counts more than SIA's list: with `!keep.pem` in it that file goes in.
+
+SIA cannot see a secret inside another file. If there is one that the AI should not read, name that file in `.gitignore`
+first. The command writes at the top of `.gitignore` what SIA itself left out, so that a later `git add -A` leaves it out too. It
+takes the files as they are, and starts no hook and no filter that the folder names. In a folder that has a commit it
+changes nothing. With `--json` it prints `{"made": true, "says": "The first commit of … has 34 files. …"}`. It exits with 0
+when the folder has a commit now, and with 2 when it cannot be made.
+
 ## Commands
 
 | Command | What it does |
@@ -200,6 +219,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
 | `tidy [--days N] [--yes]` | Delete the copies that Runs which succeeded and ended long ago keep; see [Tidy](#tidy) |
 | `pause ["<why>"]`, `unpause` | Start nothing new until `unpause`, which also resumes new work for a program paused after repeated failures |
 | `project onboard`, `add`, `list`, `queue`, `public`, `goal`, `line`, `folder`, `remove` | Register and configure projects, or take one off again |
+| `project first-commit <folder> [--json]` | Make the first commit of [a folder without one](#a-folder-without-a-commit) |
 | `project try <name> [--json]` | Run a project's check command once, as a Run does, and say whether it passes |
 | `project bring <name> [--json]` | Bring what SIA finished into your own folder, when that is what you connected |
 | `project leave-out <name> <Order> … [--json]`, `project offer …` | Have SIA offer finished Orders no more that you do not want in your folder, or offer them again |

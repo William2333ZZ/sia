@@ -601,7 +601,7 @@ class YourOwnFolder(Case):
                              'run test stands apart from the test command. Put the whole command in quotes, such as --check "npm run test".'),
                             (("try", "front", "--check", "true"), "--check goes with `sia project onboard` or `sia project add`."),
                             (("remove", "front", "back"), "`sia project remove` does nothing with back."),
-                            (("list", "--json"), "--json goes with `sia project onboard`, `sia project try`, `sia project bring`, `sia project leave-out` or `sia project offer`."),
+                            (("list", "--json"), "--json goes with `sia project onboard`, `sia project first-commit`, `sia project try`, `sia project bring`, `sia project leave-out` or `sia project offer`."),
                             (("add", "front", "someone/sia-front", "--check", CHECK, "--name", "other"), "--name goes with `sia project onboard`."),
                             (("public", "front", "--public"), "write `sia project public <name> yes`."),
                             (("goal", "front", "--dry-run"), "--dry-run goes with `sia project onboard`.")):
@@ -1257,11 +1257,10 @@ class LocalQueue(LocalHome):
                 self.assertIn(said, out)
                 self.assertNotIn("--check", out)
         (work / ".git/HEAD").rename(work / ".git/HEAD.was")
-        self.assertNotIn("git init", self.onboard(str(work), expect=2), "it has commits, and git cannot read them")
+        self.assertNotIn("first-commit", self.onboard(str(work), expect=2), "it has commits, and git cannot read them")
         self.assertEqual(self.snapshot(), before)
-        line = re.search(r"^  (cd .+)$", self.onboard(str(none), expect=2), re.M)[1]
-        who = {f"GIT_{x}_{y}": "t@t" for x in ("AUTHOR", "COMMITTER") for y in ("NAME", "EMAIL")}
-        subprocess.run(["sh", "-c", line], env={**os.environ, **who}, check=True, capture_output=True)
+        line = re.search(r"^  sia (.+)$", self.onboard(str(none), expect=2), re.M)[1]
+        self.assertEqual(self.home.sia(*shlex.split(line)).returncode, 0)
         self.onboard(str(none), "--check", "test -f a.txt")
 
     def test_a_home_that_keeps_its_own_orders_takes_folders_only(self):
@@ -1311,7 +1310,7 @@ class LocalQueue(LocalHome):
         before = self.snapshot()
         asked = self.data(str(work), expect=2)
         self.assertRegex(asked.pop("says"), r"^SIA tests each change with one command of yours.+\.$")
-        self.assertEqual(asked, {"name": "", "repo": "", "connected": False, "steps": [], "needs": "check", "command": ""})
+        self.assertEqual(asked, {"name": "", "repo": "", "connected": False, "steps": [], "needs": "check", "command": "", "found": None})
         plan = self.data(str(work), "--check", CHECK, "--dry-run")
         self.assertEqual({x: plan[x] for x in plan if x != "steps"},
                          {"name": "front", "repo": "local/front", "connected": False, "needs": "", "says": "", "command": ""})
@@ -1337,8 +1336,7 @@ class LocalQueue(LocalHome):
                 self.assertNotRegex(said["says"], r"(^|\s)--[a-z]")
                 self.assertEqual(said["command"] != "", needs == "commit", said["command"])
         self.assertEqual(self.snapshot(), before)
-        me = {f"GIT_{who}_{what}": "ann@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
-        subprocess.run(["sh", "-c", self.data(str(empty), expect=2)["command"]], env={**os.environ, **me}, check=True, capture_output=True)
+        self.assertEqual(self.home.sia(*shlex.split(self.data(str(empty), expect=2)["command"])[1:]).returncode, 0)
         self.assertEqual(self.data(str(empty), "--name", "new", "--check", "true", "--dry-run")["needs"], "", "an empty folder is a project too")
 
     def test_the_person_says_that_a_folder_that_parted_is_the_same_project(self):
@@ -1361,7 +1359,7 @@ class LocalQueue(LocalHome):
                 onboard.look(k, str(how[0]), *how[1:])
             self.assertIs(type(e.exception), needs, e.exception)
             self.assertNotRegex(e.exception.says, r"(^|\s)--[a-z]")
-            self.assertEqual(e.exception.command.startswith(f"cd {empty} && git init"), needs is onboard.NeedsCommit)
+            self.assertEqual(e.exception.command == f"sia project first-commit {empty}", needs is onboard.NeedsCommit)
         self.slots(FAKE, FAKE)
         for s in onboard.look(k, str(work), check="true", seats=1).steps:
             self.assertNotRegex(f"{s.text} {s.undo}", r"(^|\s)--[a-z]")

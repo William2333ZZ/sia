@@ -75,14 +75,14 @@ class WhatItHolds(Case):
         self.assertEqual(new_folder.look(self.shop).paths, (".gitignore", "a.txt", "build/page.html", "dist/page.html"))
 
     def test_a_file_over_50_mb_stays_out_and_no_other_one(self):
-        for name, size in (("films/[1] a*b?.mov ", 50_000_001), ("films/two\nlines.mov", 50_000_001), ("films/fits.mov", 50_000_000)):
+        for name, size in (("[1] a*b?.mov ", 50_000_001), ("films/two\nlines.mov", 50_000_001), ("films/fits.mov", 50_000_000)):
             self.write(name)
             os.truncate(self.shop / name, size)
-        self.write("films/1 a-b-.mov ", "copy/films/[1] a*b?.mov ")
-        self.assertEqual(self.out(), {"films/[1] a*b?.mov ": "large", "films/two\nlines.mov": "large"})
+        self.write("1 a-b-.mov ", "copy/[1] a*b?.mov ")
+        self.assertEqual(self.out(), {"[1] a*b?.mov ": "large", "films/two\nlines.mov": "large"})
         (self.shop / "films/fits.mov").unlink()
         self.first_commit()
-        self.assertEqual(self.committed(), [".gitignore", "copy/films/[1] a*b?.mov ", "films/1 a-b-.mov "])
+        self.assertEqual(self.committed(), [".gitignore", "1 a-b-.mov ", "copy/[1] a*b?.mov "])
         self.assert_clean()
 
     def test_what_the_persons_own_gitignore_says_counts_more(self):
@@ -173,7 +173,7 @@ class TheFirstCommit(Case):
                 self.shop.mkdir()
                 self.write("a.txt", ".env", "keep.pem", "other.pem")
                 (self.shop / ".gitignore").write_text("!keep.pem\n")
-                with self.git_after(f"case \"$*\" in *{step}*) exit 97;; esac"):
+                with self.git_after(f"case \"$*\" in *' {step}'*) exit 97;; esac"):
                     self.first_commit(expect=2)
                 self.assertEqual(self.asked()["needs"], "commit")
                 self.first_commit()

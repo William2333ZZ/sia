@@ -257,8 +257,7 @@ class FromNothing(Case):
             ("kernel/config.json. If it was a home, put that file back", "y"), ("Write a folder, or press Enter", ""),
             (MINUTES, ""), ("is not a number", "0"), ("must be more than 0", "lots"), ("'lots' is not a number", "60"),
             *self.answered(*HOME[2:]),
-            (FOLDER, "nowhere"), ("There is no folder", str(self.person / "notes")),
-            ("git init", ""), ("Write the folder's path", str(self.app)),
+            (FOLDER, "nowhere"), ("There is no folder", ""), ("Write the folder's path", str(self.app)),
             (TEST, "python3 -m unittest; echo ok"), ("With ;, a test that fails would not count", "nosuchprogram --x"),
             ("finds no program nosuchprogram", "y"), ("finds no program y", "./gone.sh"),
             ("has no script ./gone.sh", "python3 -m 'unittest"), ("No closing quotation", "cd . && python3 -m unittest"),
@@ -537,25 +536,13 @@ class WhatIsMissing(Case):
         self.assertFalse(self.home.exists())
 
     def test_a_folder_it_cannot_start_from_is_said_first(self):
-        (self.person / "no git").mkdir()
         (self.app / "docs").mkdir()
-        empty = self.person / "empty"
-        subprocess.run(["git", "init", "-q", str(empty)], check=True)
-        for folder, why in (("gone", "There is no folder"), ("no git", "is not a git repository"), ("empty", "has no commit yet"),
-                            ("my code/my app/docs", f"inside the git repository {self.app}")):
+        for folder, why in (("gone", "There is no folder"), ("my code/my app/docs", f"inside the git repository {self.app}")):
             with self.subTest(folder=folder):
                 code, out = self.start("start", folder)
                 self.assertEqual((code, self.asked(out)), (runs.EXIT_REFUSED, []), out)
                 self.assertIn(why, out)
                 self.assertFalse(self.home.exists())
-        (self.person / "no git" / "a.txt").write_text("a")
-        _, out = self.start("start", "no git")
-        fix = re.search(r"^  (cd .+)$", out, re.M).group(1)
-        self.git(self.person, "config", "--file", str(self.person / ".gitconfig"), "user.name", "t")
-        self.git(self.person, "config", "--file", str(self.person / ".gitconfig"), "user.email", "t@t")
-        subprocess.run(["sh", "-c", fix], env=self.env, check=True, capture_output=True)
-        code, out = self.start("start", "no git", answers=[(WHERE, "n")])
-        self.assertEqual(code, runs.EXIT_PAUSED, out)
 
     def test_a_folder_that_agents_write_is_not_the_persons(self):
         impl, away, link = self.person / "another home/work/a-0001/impl", self.person / "away", self.person / "link"
