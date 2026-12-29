@@ -1,5 +1,6 @@
-"""#754：选活的规矩第 13 条——草稿里每条关于仓库现状的说法都带在运行版本里跑出来的命令和输出
-（做法取自 pstack 的 interrogate）。只做成 B7.3 的选活这一半。"""
+"""#754: rule 13 of the picking-work page: every claim about the repo's current state in a draft carries
+the command and output run in the running version (the practice comes from pstack's interrogate). Only the
+picking half of B7.3 is built."""
 # #883: the keeper half is recorded since 2026-12-14 and B7.3 is met.
 
 import hashlib
@@ -12,7 +13,7 @@ from sia.tests.test_order_picking import PICKING, judge, with_
 
 ROOT = Path(__file__).resolve().parents[2]
 SECTION = "\n## 材料包与交回格式"
-# 第 13 条里每件事的固定短语
+# Fixed phrases for each point of rule 13
 RULE_13_PHRASES = (
     "pstack", "interrogate", "没跑过的不写",
     "关于仓库现状的说法", "运行版本（../impl）",
@@ -32,7 +33,7 @@ def picking_text():
 
 
 def rule13(text):
-    """第 13 条全文（从“13. ”到“## 材料包与交回格式”之前）；位置不对或没有就返回 None。"""
+    """Full text of rule 13 (from "13. " up to the materials-and-handback section); None if out of place or absent."""
     start, end = text.find("\n13. "), text.find(SECTION)
     if start < 0 or end < 0 or not text.find("\n12. ") < start < end:
         return None
@@ -40,7 +41,7 @@ def rule13(text):
 
 
 def rule13_problems(text):
-    """第 13 条缺了什么；齐全就返回空列表。"""
+    """What is missing from rule 13; an empty list when complete."""
     rule = rule13(text)
     if rule is None:
         return ["第 12 条之后、“## 材料包与交回格式”之前没有以“13. ”开头的一条"]
@@ -56,13 +57,13 @@ class Rule13InPlace(unittest.TestCase):
         without = text.replace(rule13(text), "", 1)
         self.assertNotIn("\n13. ", without)
         self.assertEqual(len(rule13_problems(without)), 1)
-        # 少一个短语也查得出
+        # Removing any single phrase is caught too
         for phrase in RULE_13_PHRASES:
             changed = text.replace(rule13(text), rule13(text).replace(phrase, ""), 1)
             self.assertTrue(rule13_problems(changed), phrase)
 
     def test_kernel_side_sources_include_rule_12_materials(self):
-        # #756：可引的材料不只第 3 条的五份，还有第 12 条另递的两份
+        # #756: citable material is not only the five files of rule 3 but also the two extra ones of rule 12
         rule = rule13(picking_text())
         self.assertNotIn("材料（第 3 条）里的记载", rule)
         narrowed = picking_text().replace("（第 3 条、第 12 条）里的记载", "（第 3 条）里的记载", 1)
@@ -116,9 +117,9 @@ class ChecklistAndGoalHonest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn(lines[0], four)
         line = lines[0]
-        self.assertNotIn("它们的提示还没有用", line)  # 旧说法：两个 Agent 的提示都没有用
+        self.assertNotIn("它们的提示还没有用", line)  # old wording: the prompts of both Agents were unused
         self.assertNotIn("选活 Run 的提示还没有用", line)
-        self.assertNotIn("批准 Order 的 Agent 的提示还没有用", line)  # #814：决定方没有对着提示原文核对过
+        self.assertNotIn("批准 Order 的 Agent 的提示还没有用", line)  # #814: the decision maker has not checked against the prompt's own text
         for part in ("`docs/agents/picking-work.md` 第 13 条", "#754", "kickoff starts with the pstack `worker.md` line",
                      "B7.3 is met"):
             self.assertIn(part, line, part)

@@ -1,11 +1,12 @@
-"""#786：选活的规矩第 2 条（讲验收条件怎么写的地方）里有一条措辞规矩——
-说现有测试保持不动时写“现有测试全部保留、断言不改”，不用“删”字；真要删东西的单照旧写明。"""
+"""#786: rule 2 of the picking-work page (where acceptance criteria are described) has a wording rule:
+to say existing tests stay unchanged, write that all existing tests are kept and assertions are not changed,
+without the word for delete; an issue that really deletes things still says what it deletes."""
 
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# 规矩里每件事的固定短语：推荐说法、三种不要的说法、原因、限定
+# Fixed phrases for each point of the rule: the recommended wording, three wordings to avoid, the reason, the limit
 PHRASES = (
     "现有测试全部保留、断言不改",
     "现有测试一条不删", "没有删掉现有测试", "不删现有测试",
@@ -20,7 +21,7 @@ def picking_text():
 
 
 def rule2(text):
-    """第 2 条全文（从“2. ”到“3. ”之前）；没有就返回 None。"""
+    """Full text of rule 2 (from "2. " up to "3. "); None if absent."""
     start, end = text.find("\n2. "), text.find("\n3. ")
     if start < 0 or end < start:
         return None
@@ -28,7 +29,7 @@ def rule2(text):
 
 
 def wording_bullet(text):
-    """第 2 条下面讲这条措辞规矩的那一个小项（一行）；没有就返回 None。"""
+    """The one bullet under rule 2 that states this wording rule (one line); None if absent."""
     rule = rule2(text) or ""
     lines = [l for l in rule.splitlines() if l.startswith("   - ") and PHRASES[0] in l]
     return lines[0] if len(lines) == 1 else None
@@ -54,14 +55,15 @@ class KeepTestsWordingRule(unittest.TestCase):
             self.assertIn(f"这一小项里读不到：{phrase}", problems(broken), phrase)
 
     def test_rule_elsewhere_does_not_count(self):
-        # 挪到第 2 条之外（例如文末）不算：必须在讲验收条件怎么写的地方
+        # Moving the bullet outside rule 2 (for example to the end of the file) does not count:
+        # it must sit where acceptance criteria are described
         text = picking_text()
         bullet = wording_bullet(text)
         moved = text.replace(bullet + "\n", "", 1) + bullet + "\n"
         self.assertEqual(len(problems(moved)), 1)
 
     def test_bullet_sits_next_to_acceptance_wording(self):
-        # 紧跟在“做成的条件必须含‘全部测试通过’”那一小项后面
+        # It follows directly after the bullet requiring that acceptance criteria include that all tests pass
         lines = rule2(picking_text()).splitlines()
         i = lines.index(wording_bullet(picking_text()))
         self.assertIn("做成的条件必须含“全部测试通过”", lines[i - 1])
