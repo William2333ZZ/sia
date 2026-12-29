@@ -34,6 +34,7 @@ On `master` since 0.3.0:
 - On the page a question begins with the title that its agent gave it, and nothing of it stands there twice. What SIA says beside
   a question is written for you, without the letters of its own rules.
 - A press on the page waits out a short break of GitHub, for about 20 seconds, before it says that SIA was not reached.
+- `sia status` after `sia demo` no longer says that the change of the demo is not in its folder yet.
 - On macOS, a program that crashes in SIA's sandbox opens no window on your screen any more. Google Chrome did so when an agent
   wanted to look at a web page that it had made, because the sandbox does not let Chrome start.
 - The page shows at one glance that work goes on: where an issue is in work, its mark blinks softly, on the Lines, in the
