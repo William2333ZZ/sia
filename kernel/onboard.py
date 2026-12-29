@@ -247,7 +247,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     mine = mine and mine.of(entry["branch"])
     if mine and before is None:  # said before anybody is asked for a test command
         _fits(own_folder.Meeting(mine, "new"))
-    if mine and "saves" not in entry:
+    if mine and entry.get("saves", True) and ("saves" not in entry or projects.folder_of(entry) != str(seed)):  # a no holds for each folder
         entry["saves"] = project_tree.only_sia(mine)
     if check:
         here = (seed, mine.at) if mine else (project_tree.local_copy(k, name), f"refs/heads/{before.branch}") if before and before.here else None
@@ -639,11 +639,12 @@ def _folder_step(k, plan: Plan, seed: Path | None, named: str | None) -> list[St
 
 
 def _saves_step(plan: Plan) -> list[Step]:
-    """Whether SIA makes the commits in the person's folder (Project.saves), where that is on or they connect the folder for the first time."""
-    name, was = plan.p.name, plan.old_entry
-    if plan.seed is None or was and not plan.p.saves:
+    """Whether SIA makes the commits in the person's folder (Project.saves), where that is on, or ends, or they connect the folder for the first time."""
+    name, before = plan.p.name, plan.old_entry and plan.old_entry.get("saves", False)
+    if plan.seed is None or before is False and not plan.p.saves:
         return []
-    plan.spare.append(Step(projects.SAVES, not (was and was.get("saves")), f"Undo: `sia project saves {name} no`") if plan.p.saves else
+    plan.spare.append(Step(projects.SAVES, not before, f"Undo: `sia project saves {name} no`") if plan.p.saves else
+                      Step(projects.NOT_SAVED, True, f"Undo: `sia project saves {name} yes`") if before else
                       Step("SIA works from what you commit, and makes no commits for you", typed=f"To have it make them: `sia project saves {name} yes`"))
     return plan.spare[-1:]
 

@@ -988,6 +988,33 @@ class WhoSaves(LocalHome):
         self.assertIs(self.there(), False)
         self.assertNotIn(self.FROM_COMMITS, self.onboard(str(shop)), "that is no news")
 
+    def test_another_folder_settles_it_anew(self):
+        """In the other one somebody else can have made commits, and half a change of theirs would go in as a version."""
+        shop = self.first_commit()
+        self.onboard(str(shop), "--check", "true")
+        alike, mixed = self.home.path / "other/alike", self.home.path / "other/shop"
+        for clone in (alike, mixed):
+            git(self.home.path, "clone", "-q", str(shop), str(clone))
+        self.by(mixed, "Ann <ann@example.com>")
+        said, onboarded = f"{projects.NOT_SAVED}. To have it make them there too: `sia project saves shop yes`.", ("--same", "--name", "shop")
+        for folder, is_on, ends in ((alike, True, False), (shop, True, False), (mixed, False, True), (shop, False, False), (mixed, False, False)):  # a no holds
+            r = self.home.sia("project", "folder", "shop", str(folder))
+            self.assertEqual((r.returncode, said in r.stdout, self.there()), (0, ends, is_on), (folder, r.stdout))
+        self.home.sia("project", "folder", "shop", str(shop))
+        self.assertEqual([e["saves"] for e in self.home.events("project_saves_set")], [False])
+        self.home.sia("project", "saves", "shop", "yes")
+        self.assertIn(f"- Already: {projects.SAVES}\n", self.onboard(str(alike), *onboarded))
+        self.assertTrue(self.there())
+        self.assertIn(f"- Done: {projects.NOT_SAVED}. Undo: `sia project saves shop yes`\n", self.onboard(str(mixed), *onboarded))
+        self.assertFalse(self.there())
+        self.home.sia("project", "saves", "shop", "yes")
+        self.assertNotIn(projects.NOT_SAVED, self.home.sia("project", "folder", "shop", str(mixed)).stdout + self.onboard(str(mixed)))
+        self.assertTrue(self.there(), "they said so for this folder")
+        self.assertNotIn(projects.NOT_SAVED, self.onboard(str(alike), *onboarded))
+        self.home.sia("project", "saves", "shop", "no")
+        self.assertNotIn(projects.SAVES, self.onboard(str(shop), *onboarded))
+        self.assertFalse(self.there(), "a no holds")
+
     def test_a_folder_that_an_older_sia_connected_gets_it_when_you_connect_it_again_and_not_before(self):
         shop = self.first_commit()
         self.onboard(str(shop), "--check", "test -f index.html")

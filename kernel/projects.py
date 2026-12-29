@@ -652,6 +652,7 @@ def set_packages(k, name: str, allow: bool, more: tuple[str, ...] = ()) -> tuple
 
 # What a person hears of Project.saves
 SAVES = "SIA saves a version of your folder, as a commit there, each time before it uses what is in it"
+NOT_SAVED = "Somebody other than SIA made commits in this folder, so SIA makes none for you there and works from what you commit"
 
 
 def set_saves(k, name: str, saves: bool) -> tuple[bool, str]:
@@ -715,25 +716,30 @@ def folder_of(entry: dict) -> str | None:
 def set_folder(k, name: str, folder: str | None) -> tuple[bool, str]:
     """The decision maker's `sia project folder <name> [<folder>]`: which folder is their own checkout of this project.
     Without a folder SIA forgets it."""
-    path, reg = None if folder is None else Path(folder).resolve(), registered(k)
+    path, p = None if folder is None else Path(folder).resolve(), registered(k).get(name)
     try:
-        if folder is not None and name in reg and (why := project_tree.not_a_checkout(k, reg[name], folder)):
+        if folder is not None and p and (why := project_tree.not_a_checkout(k, p, folder)):
             return False, f"Nothing changed: {why}."
+        others = bool(path and p and p.saves and str(path) != folder_of(k.config.raw()["projects"][name])) and not project_tree.only_sia(
+            project_tree.folder_at(path).of(project_tree.branch_there(k, name) or p.branch))
         with k.config.rewrite() as raw:
             _registered_in(raw, name)
             was = folder_of(raw["projects"][name])
             if path:
-                raw["projects"][name]["folder"] = str(path)
+                raw["projects"][name].update({"folder": str(path), **({"saves": False} if others else {})})
             else:
                 raw["projects"][name].pop("folder", None)
     except (config.Unchanged, ConfigError) as e:
         return False, f"Nothing changed: {str(e).rstrip('.')}."
     k.record.event("project_folder_set", None, project=name, folder=str(path) if path else None)
+    if others:
+        k.record.event("project_saves_set", None, project=name, saves=False)
     local = registered(k)[name].here
     if path:
         return True, f"SIA knows {path} as your own folder of {name}" + (
             f". It takes your newer commits from there, and `sia project bring {name}` brings finished work in." if local else
-            ", so that its page lists your git worktrees. Nothing else uses it.")
+            ", so that its page lists your git worktrees. Nothing else uses it.") + (
+            f" {NOT_SAVED}. To have it make them there too: `sia project saves {name} yes`." if others else "")
     return True, (f"SIA forgot your own folder of {name}, {was}. The folder itself stays as it is"
                   + (", and SIA takes no newer commits from there." if local else ".") if was else
                   f"SIA knows no folder of yours for {name}. To name one: `sia project folder {name} <your folder>`.")

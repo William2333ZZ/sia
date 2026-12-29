@@ -786,8 +786,10 @@ Now SIA makes that commit itself, where the project says so (`projects.<name>.sa
 before finished work comes in, and before it tries the tests again. It is one of the person's commits as any other, so all of
 ADR-0048 holds for it as it is.
 Who has it follows from the history. When a folder is connected and nobody but SIA ever made a commit there, it is on, else it is off.
-Whoever commits by hand decides what is a version, and half a change of theirs is none. It is settled once, so a first commit by
-hand later does not end it, and `sia project saves` changes it.
+Whoever commits by hand decides what is a version, and half a change of theirs is none. It is settled once for a folder, so a first commit by
+hand later does not end it, and `sia project saves` changes it. Another folder of the same project can have commits of other people. So where
+it is on and the person names another folder, the history of that one decides, and SIA says so when it ends. It never begins that way, as a
+person can have said no.
 A Run takes what is new twice, at its start and before its work is merged, and SIA saves both times. The tests then run on what the
 folder has at that moment, and the work fits there. So a page that is half done in an editor can come before the tests, and
 they can fail on it. The other way the work would be tested on old files, and would not fit when it comes in.

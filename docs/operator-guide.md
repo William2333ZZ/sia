@@ -222,6 +222,8 @@ tests`. When nothing changed, it makes none. In every other folder it makes none
 
 - `sia project saves my-app yes` turns this on and `no` turns it off. `sia project list` shows where it is on. For a
   folder that you connected with an older SIA it is off, until you say yes or connect the folder again.
+- When you name another folder for the project, with `sia project folder` or by connecting it, and somebody else made commits
+  there, it goes off, and SIA says so.
 - In go each change to a file that is in a commit already, also that you deleted it, and each new file that [the first
   commit](#a-folder-without-a-commit) would take. A new `.env` stays out and stays where it is, and SIA writes nothing in `.gitignore`.
   New files in a git repository of its own inside your folder stay out too. Each piece of work names at its end what stayed out, and
