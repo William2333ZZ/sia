@@ -1545,6 +1545,24 @@ class Saved(Case):
         self.assertEqual((self.starts(), self.left(work), self.at(work, "HEAD^"), self.at(self.copy)), ("", [], was, self.at(work)))
         self.assertEqual(self.files(work), ["README.md", "app.txt", "new.txt"])
 
+    def test_a_commit_that_you_make_just_then_stays(self):
+        work = self.connected(files={".gitattributes": "*.big filter=slow\n"})
+        self.put(work, {"a.big": "mine\n"})
+        yours = git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "-p", "main", "-m", "by hand", "main^{tree}").strip()
+        git(work, "config", "filter.slow.clean", f"git update-ref refs/heads/main {yours}; cat")
+        self.assertRegex(self.starts(), "^git says: .*cannot lock ref")
+        self.assertEqual((self.at(work), self.at(self.copy)), (yours, yours))
+        git(work, "config", "--unset", "filter.slow.clean")
+        self.assertEqual((self.starts(), self.history(work)[:2], self.left(work)), ("", ["SIA Kernel: Saved before SIA works on #2", "t: by hand"], []))
+
+    def test_what_the_environment_says_of_git_does_not_count(self):
+        work, other = self.connected(), self.workdir(self.home.path / "other", {"OTHER.md": "mine\n"})
+        self.put(work, {"app.txt": B})
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git"), "GIT_AUTHOR_NAME": "Nobody", "GIT_INDEX_FILE": str(other / ".git/index")}):
+            self.assertEqual(self.starts(), "")
+        self.assertEqual((self.history(work)[0], self.left(work)), ("SIA Kernel: Saved before SIA works on #1", []))
+        self.assertEqual((self.history(other), self.left(other)), (["t: what it had"], []))
+
     def test_a_git_that_does_not_end_holds_up_no_run(self):
         work = self.connected(files={".gitattributes": "*.big filter=slow\n"})
         git(work, "config", "filter.slow.clean", "sleep 5")

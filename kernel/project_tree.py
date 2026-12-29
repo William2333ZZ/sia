@@ -703,7 +703,7 @@ def save(folder: Path, may: Iterable[str], message: str) -> tuple[str, int]:
     who = {key: v for key, v in github_channel.IDENTITY.items() if not named or key.startswith("GIT_COMMITTER")}
     commit = run("commit-tree", tree, "-p", head, "-m", message, who=who).decode().strip()
     run("read-tree", "-i", "-m", tree)  # before the branch moves: cut off here it is all staged, and the next one makes the commit
-    run("update-ref", "HEAD", commit, head, who=who)
+    run("update-ref", "HEAD", commit, head)  # not when they made one themselves meanwhile
     return commit, len(files)
 
 
