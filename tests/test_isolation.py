@@ -1570,6 +1570,40 @@ class T16_Mounts(unittest.TestCase):
                     self.assertTrue(ok, p.stdout + p.stderr)
 
 
+@unittest.skipUnless(L.SYSTEM == "darwin", "the window and the report of a crash are those of macOS")
+class T17_Crashes(unittest.TestCase):
+    """What crashes in the sandbox opens no window on the person's screen and leaves no report with macOS. Nothing crashes
+    here: the tests look for the port through which the system would hear of it."""
+    TASK = ("import ctypes\n"
+            "lib = ctypes.CDLL(None)\n"
+            "task = ctypes.c_uint.in_dll(lib, 'mach_task_self_')\n")
+    HEARS = TASK + ("n = ctypes.c_uint(32)\n"
+                    "masks, ports, behaviors, flavors = ((ctypes.c_uint * 32)() for _ in range(4))\n"
+                    "lib.task_get_exception_ports(task, 1 << 13, masks, ctypes.byref(n), ports, behaviors, flavors)\n"
+                    "print('heard' if any(ports[:n.value]) else 'silent')\n")
+    # A port of its own stands for the system's, which a process that SIA started does not have
+    WITH_A_PORT = TASK + ("port = ctypes.c_uint()\n"
+                          "assert not lib.mach_port_allocate(task, 1, ctypes.byref(port))\n"
+                          "assert not lib.mach_port_insert_right(task, port, port, 20)\n"
+                          "assert not lib.task_set_exception_ports(task, 1 << 13, port, 1, 0)\n")
+
+    def test_the_system_hears_of_no_crash_in_either_sandbox(self):
+        box = F.root / "crash-box"
+        (box / "home").mkdir(parents=True, exist_ok=True)
+        inst = F.instance("implementer")
+        L.prepare_state(inst, (F.kernel,))
+        look = [sys.executable, "-I", "-c", self.HEARS]
+        for name, expected, argv in (
+                ("no sandbox", "heard", lambda: look),
+                ("agent", "silent", lambda: L.sandboxed_argv(inst, look, (F.kernel,))),
+                ("box", "silent", lambda: kernel_box.box_command(F.kernel, box, look))):
+            with self.subTest(name):
+                exec(self.WITH_A_PORT, {})
+                p = subprocess.run(argv(), cwd=box, capture_output=True, text=True, timeout=60)
+                record(f"crashes[{name}]: {expected}", p.stdout.strip() == expected, raw=p.stdout + p.stderr)
+                self.assertEqual(p.stdout.strip(), expected, p.stderr)
+
+
 # ---------------------------------------------------------------- real Claude Code
 
 @unittest.skipUnless(LIVE, "set SIA_LIVE=1 to run real Claude Code")

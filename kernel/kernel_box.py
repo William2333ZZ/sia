@@ -82,6 +82,7 @@ def box_command(home: Path | None, box: Path, argv: list[str]) -> list[str]:
         pass
     k = _K()
     k.home = home if home is not None else box
+    launcher.crash_in_silence()
     return [SANDBOX_EXEC, "-p", box_profile(k, box), *argv]
 
 

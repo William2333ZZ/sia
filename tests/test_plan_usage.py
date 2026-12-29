@@ -103,6 +103,10 @@ class RecordedPerCall(Case):
         self.assertEqual(work[0]["quota"]["after"]["windows"]["seven_day"]["used_percent"], 40.0)
         self.assertEqual(work[1]["quota"]["before"]["windows"]["seven_day"]["used_percent"], 40.0)
         self.assertEqual(work[0]["tokens"], {"input": 100, "cache_read": 1000, "cache_write": 50, "output": 20})
+        # Claude Code asks its model past the Kernel, so the log that the page draws its meters from gets one line for each call
+        log = [json.loads(x) for f in (self.home.kernel / "state" / "token-log").iterdir() for x in f.read_text().splitlines()]
+        self.assertEqual([(x["run"], x["role"], x["output"]) for x in log], [(a["id"], c["role"], c["tokens"]["output"]) for c in a["calls"]])
+        self.assertTrue(all(0 <= x["to"] - x["from"] < 60 for x in log))
         status = self.home.sia("status", "--all").stdout
         self.assertIn("Plan usage (whole account): Claude ", status)
         self.assertIn("seven-day window 41% used", status)

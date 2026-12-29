@@ -196,6 +196,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), adapter.name, inst.role,
                         agents.asked_for(adapter.settings, inst.role)[0]) if launch.relay else None
     kept: dict = {}
+    since = time.time()
     kind, stdout, code = sandbox_run.run(k, a, inst, launch, launch.stdin, cfg.call_timeout_seconds, time_left, label,
                                          relay=gw, keep=kept)
     if adopted := launcher.adopt_login(inst, launch):  # it refreshed its login into a file of its own: saved back
@@ -214,6 +215,8 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
                 out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended, fix="")
             elif out.stop is None and not out.own_cause:  # what the program itself reported says more
                 out = gw.not_served(out)
+    elif out.tokens:  # it asks its model past the Kernel, and says what that took once it is over
+        agents.TokenLog(k.kernel_dir, a["id"], inst.role).add(since, out.tokens)
     if not out.ok:  # these words go into the Run's reason and the event log
         out = dataclasses.replace(out, output=wiped(out.output, 8_000))
     if out.stop is not None and kind not in ("finished", "quota"):

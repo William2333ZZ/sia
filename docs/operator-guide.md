@@ -543,6 +543,9 @@ GitHub tells people the same. It can come late, and SIA never goes by it against
   --home ~/sia-home` ends every process of the home without any Kernel code. SIA then starts only after the same command with
   `resume` in place of `stop`.
 - What a Run does gives way to the other programs on the computer, while `sia serve` keeps its own priority.
+- On macOS, a program that crashes in the sandbox opens no window and leaves no crash report. Google Chrome is one, because
+  the sandbox does not let it start. Whoever started the program in there hears how it ended. The process of SIA that starts a
+  sandbox leaves no crash report either, nor do `git` and the other programs that it starts afterwards.
 
 ### Tidy
 
@@ -569,6 +572,7 @@ you stopped it.
 | `kernel/config.json` | The Kernel config. Only you write it |
 | `kernel/records/events.jsonl` | Every event of every Run, append only; `summary.md` beside it in plain words |
 | `kernel/runs/<Run>/` | The full log of each call of a program |
+| `kernel/state/token-log/<day>.jsonl` | What each answer of the model took: when it began and ended (`from`, `to`), the Run and the role that asked, and its tokens. While a long answer comes, a line every 10 seconds says about how much of it is written (`output` alone). Of the lines with one `from` the last one counts. A program that has its own way to its model, such as Claude Code, gives one line for each call, once it is over. The page draws its meters from this. The eight newest files stay |
 | `work/<Run>/` | The Run's workspace: one folder for the change and one for its review |
 | `run/<Run>/` | The state folders of its sessions and checks. A paused Run keeps all of it; when the Run ends, the conversations stay and the rest (program copies, caches, temp files) is deleted |
 | `kernel/state/projects/<name>/local.git` | A local project's repository, where merged results land |
