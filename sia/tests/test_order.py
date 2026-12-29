@@ -309,5 +309,29 @@ class CliTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
 
+class SourceLanguage(unittest.TestCase):
+    """Order #1347: no comment or docstring in sia/order.py holds Chinese or a full-width sign."""
+
+    def test_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
+        import ast
+        import io
+        import tokenize
+        from sia.han import CJK
+
+        source = (SIA / "order.py").read_text(encoding="utf-8")
+        found = []
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type == tokenize.COMMENT and CJK.search(tok.string):
+                found.append(f"line {tok.start[0]} comment: {tok.string}")
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                doc = ast.get_docstring(node, clean=False)
+                if doc is not None and CJK.search(doc):
+                    name = getattr(node, "name", "<module>")
+                    found.append(f"{name} docstring: {doc}")
+        self.assertEqual(found, [], "sia/order.py has Chinese or full-width signs in comments or docstrings: " + " | ".join(found))
+
+
 if __name__ == "__main__":
     unittest.main()
