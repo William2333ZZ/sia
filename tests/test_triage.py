@@ -16,6 +16,7 @@ Fake agents only. Rerun with one command: python3 -m unittest tests.test_triage 
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +50,7 @@ class Case(LandingCase):
         f = self.home.kernel / "config.json"
         cfg = json.loads(f.read_text())
         d = Path(tempfile.mkdtemp(prefix="sia-triage-docs-"))
+        self.addCleanup(shutil.rmtree, d, True)
         (d / "role.md").write_text(ROLE)
         if policy is not None:
             (d / "policy.md").write_text(policy)

@@ -25,7 +25,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import desks, doctor, gates, github_channel, keeper, login_check, order_moves, order_ops, order_queue, picking, runs, service, status
+from kernel import (desks, doctor, gates, github_channel, keeper, login_check, order_moves, order_ops, order_queue, picking, runs, service,
+                    status, workflow_host)
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests.test_gates import FAILS
@@ -241,6 +242,16 @@ class AtWork(MadeUp):
                 self.k.record.event("call_started", a["id"], role="implementer")
                 self.assertRegex(status.one(self.k, a["id"])[1],
                                  rf"\n- Result: in progress, at Implement\n- At work for \d+ s{said}\n")
+
+    def test_a_run_that_review_passed_is_not_done_yet(self):
+        a = self.run_on(5, status="succeeded", phase="work", reason="Review passed the change.", agent_pgid=2**30)
+        self.k.record.event("call_started", a["id"], role="reviewer")
+        self.assertIn("\n- Result: in progress, at Review\n- Note: Review passed the change.\n", status.one(self.k, a["id"])[1])
+        self.assertIn('- Run 1 (a-0001): on Order #5 "Fix the parser", in progress', workflow_host._runs_in_progress(desks.sia(self.k)))
+        for state, phase, said in (("running", "work", "in progress"), ("succeeded", "verify", "in progress"), ("succeeded", "done", "done"),
+                                   ("failed", "work", "failed"), ("stopped", "check", "stopped, waiting for you to resume or abandon it")):
+            with self.subTest(state, phase=phase):
+                self.assertEqual(runs.status_plain({"status": state, "phase": phase}), said)
 
 
 class InLine(MadeUp):

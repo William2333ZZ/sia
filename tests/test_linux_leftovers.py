@@ -1,6 +1,7 @@
 """On Linux: processes an instance left are recognized, there is no keychain, and a Run stopped halfway resumes (ADR-0030)."""
 
 import os
+import shutil
 import tempfile
 import time
 import unittest
@@ -15,6 +16,7 @@ from tests.test_version_store import GOOD_IMPL, VersionTestCase
 class FakeProc(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.site = self.tmp / "work" / "a b"
         self.proc = self.tmp / "proc"
         self.add("self", "pid:[1]", ["/"])

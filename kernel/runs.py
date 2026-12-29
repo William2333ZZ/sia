@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Callable
 
 from kernel import desks, filelock, processes
-from kernel.records import COST_BASIS
+from kernel.records import COST_BASIS, STATUS_PLAIN
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
 EXIT_SAID = 4  # `sia open --clicked`: no page, and it said why. An app that was made earlier goes by this number (kernel/desktop.py)
@@ -237,6 +237,12 @@ def unfinished(a: dict) -> bool:
 def in_work(a: dict) -> bool:
     """A process is on this Run now, or should be: running, or landing."""
     return unfinished(a) and not is_pending(a)
+
+
+def status_plain(a: dict) -> str:
+    """How this Run stands, in words. One that Review passed is not done before it has landed, although its record says "succeeded"."""
+    status = "running" if in_work(a) else a["status"]
+    return STATUS_PLAIN.get(status, status)
 
 
 # A folder's time as young as this may be the time of its next change too: file systems keep it to 2 s at the coarsest.

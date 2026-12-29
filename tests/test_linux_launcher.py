@@ -24,6 +24,7 @@ REAL_VERSION = launcher.bwrap_version
 class Linux(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         for d in ("a/impl", "a/review", "s"):
             (self.tmp / d).mkdir(parents=True)
         for name, value in (("SYSTEM", "linux"), ("BWRAP", "/bin/sh"), ("bwrap_version", lambda: (0, 9))):
