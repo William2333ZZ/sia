@@ -25,15 +25,20 @@ EMPTY_PROJECT = {**PROJECT, "empty": True}
 # #852: the lines a project's Order adds, after </order> for the builder and at @@OPTIONAL@@ for the reviewer.
 # #1265: the goal sentence comes first in both.
 PROJECT_GOAL = "Read ../goal.md first if it exists: the owner's goal. The Order decides; the goal settles what the Order leaves open.\n"
+# #1325: the macOS web-page line, written out in full so a changed word fails.
+SEE_WEB_PAGE = ("To see a web page on macOS: npx -y playwright install chromium-headless-shell, then run it with "
+                "--no-sandbox --single-process --screenshot=<file> on a file:// address. Chrome and WebKit do not start here.")
 PROJECT_BUILDER = (PROJECT_GOAL +
                    "Check command: npm test\n"
                    "The change must pass it. Do not weaken the scripts or settings it runs to get a pass.\n"
-                   "Do not change files under .github/; such a change is handed back.\n")
+                   "Do not change files under .github/; such a change is handed back.\n"
+                   + SEE_WEB_PAGE + "\n")
 BUILDER_EMPTY = "The repository is empty and has no commits: first build the smallest skeleton that makes the check command run.\n"
 PROJECT_REVIEWER = (PROJECT_GOAL +
                     "Check command: npm test\n"
                     "A change to the scripts or settings it runs, or to .github/, is a change to the check: "
-                    "review it as one and name it in the report.\n")
+                    "review it as one and name it in the report.\n"
+                    + SEE_WEB_PAGE + "\n")
 REPRO = {"check": "python3 -m unittest sia.tests.test_x", "before": "FAIL: test_x\nFAILED (errors=1)", "after": "OK"}
 
 BUILDER = f"""\
@@ -344,11 +349,11 @@ class ProjectRules(unittest.TestCase):
         self.assertIn("Check command: npm test", prompt(*self.REVIEW, item=None, project=PROJECT))
         self.assertIn("there is no start commit", prompt(item=None, project=EMPTY_PROJECT))
 
-    def test_the_added_lines_are_at_most_500_characters(self):
+    def test_the_added_lines_are_at_most_700_characters(self):
         for h in ([], self.REVIEW):
             added = len(prompt(*h, project=EMPTY_PROJECT)) - len(prompt(*h)) - len("npm test")
             self.assertGreater(added, 0)
-            self.assertLessEqual(added, 500)
+            self.assertLessEqual(added, 700)
 
 
 class FixedPartSize(unittest.TestCase):
@@ -886,6 +891,54 @@ class NoTestsProject(unittest.TestCase):
             self.assertNotIn(self.BUILDER_TEXT, lb)
             self.assertIn("Check command: npm test\n", lr)
             self.assertNotIn(self.REVIEWER_TEXT, lr)
+
+
+class SeeWebPageOnMacOS(unittest.TestCase):
+    """Order #1325: projects hear how to see a web page on macOS; SIA's own Orders do not."""
+
+    CHECK = "Check command: npm test\n"
+    GITHUB = "Do not change files under .github/; such a change is handed back.\n"
+
+    def test_the_line_is_word_for_word_the_orders(self):
+        self.assertEqual(SEE_WEB_PAGE,
+                         "To see a web page on macOS: npx -y playwright install chromium-headless-shell, then run it with "
+                         "--no-sandbox --single-process --screenshot=<file> on a file:// address. "
+                         "Chrome and WebKit do not start here.")
+
+    def test_default_line_builder_hears_it_right_after_builder_github(self):
+        for project in (PROJECT, EMPTY_PROJECT):
+            p = prompt(project=project)
+            self.assertIn(self.GITHUB + SEE_WEB_PAGE + "\n", p)
+            self.assertEqual(p.count(SEE_WEB_PAGE), 1)
+
+    def test_default_line_reviewer_hears_it_right_after_the_check_line(self):
+        p = prompt(handoff(), COPY, project=PROJECT)
+        check = ("Check command: npm test\n"
+                 "A change to the scripts or settings it runs, or to .github/, is a change to the check: "
+                 "review it as one and name it in the report.\n")
+        self.assertIn(check + SEE_WEB_PAGE + "\n", p)
+        self.assertEqual(p.count(SEE_WEB_PAGE), 1)
+
+    def test_default_line_reviewer_hears_it_right_after_the_no_tests_line(self):
+        no_tests = {**PROJECT, "check": ["true"], "check_text": "true"}
+        p = prompt(handoff(), COPY, project=no_tests)
+        self.assertIn(NoTestsProject.REVIEWER_TEXT + "\n" + SEE_WEB_PAGE + "\n", p)
+        self.assertEqual(p.count(SEE_WEB_PAGE), 1)
+
+    def test_a_projects_own_line_builder_and_reviewer_hear_it_before_the_scripts_line(self):
+        for reviews in (False, True):
+            p = kickoff.line_preamble(PROJECT, reviews, "copy", ("a.sh",))
+            self.assertIn(SEE_WEB_PAGE + "\nThis Line's scripts, from your current folder: ../line/tools/a.sh.\n", p)
+            self.assertEqual(p.count(SEE_WEB_PAGE), 1)
+            no_tools = kickoff.line_preamble(PROJECT, reviews, "copy")
+            self.assertIn(SEE_WEB_PAGE + "\nThis Line has no scripts in line/tools/.\n", no_tools)
+
+    def test_sia_own_orders_do_not_hear_it(self):
+        for p in (prompt(), prompt(item=BUG), prompt(handoff(), COPY), prompt(handoff(REPRO), COPY, item=BUG),
+                  prompt(item={**ORDER, "labels": ["kernel-line"]}),
+                  prompt(handoff(), COPY, item={**ORDER, "labels": ["kernel-line"]})):
+            self.assertNotIn(SEE_WEB_PAGE, p)
+            self.assertNotIn("chromium-headless-shell", p)
 
 
 if __name__ == "__main__":
