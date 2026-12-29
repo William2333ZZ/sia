@@ -1,5 +1,6 @@
-"""When a Run has ended for good, its state folders keep the agents' conversations and lose what a call makes anew
-(calls.clean_ended). A paused Run loses nothing: it resumes a session from its state folder.
+"""When a call is over, its state folder keeps the agent's conversation and loses what the next call makes anew
+(calls.call_agent). A paused Run resumes a session from what is kept. When a Run has ended for good, the state folders of its
+Workflow and of a call that broke off are cleared too (calls.clean_ended).
 
 Fake agents only: no real agent program, no cost. The first two classes run `sia` in a temporary home and look at the
 files left; the last makes the state folders itself, to have one of every program.
@@ -16,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import calls, launcher, runs, supervisor, supply
+from kernel import agents, calls, launcher, runs, supervisor, supply
 from tests.test_kernel_skeleton import LIMITS, KernelTestCase
 from tests.test_orchestration import Home as OrderHome, implementer_ok
 
@@ -66,13 +67,12 @@ class OneRun(KernelTestCase):
         self.run_sia(1, implementer={"run": [BULK], "error": True})
         self.assert_only_the_conversation_is_left("implementer")
 
-    def test_a_paused_run_keeps_everything_until_it_is_abandoned(self):
+    def test_a_paused_run_keeps_its_conversations_and_no_more(self):
         self.run_sia(3, limits={**LIMITS, "per_attempt_usd": 0.2}, implementer={"run": [BULK], "cost": 0.3})
-        kept = files(self.state("implementer"))
-        for bulky in ("home/.grok/runtime/program", "home/.cache/big/file", "tmp/scratch", "bin/python3"):
-            self.assertIn(bulky, kept)
+        self.assert_only_the_conversation_is_left("implementer")
         self.assertEqual(self.home.sia("abandon").returncode, 0)
         self.assert_only_the_conversation_is_left("implementer")
+        self.assertEqual(self.not_cleaned(), [])
 
     def test_a_link_out_of_the_state_folder_goes_and_its_target_stays(self):
         outside = self.home.path / "outside"
@@ -100,7 +100,7 @@ class OneRun(KernelTestCase):
 
 
 class AQuestion(unittest.TestCase):
-    def test_a_run_waiting_for_an_answer_goes_on_in_the_same_session_and_is_cleaned_at_its_end(self):
+    def test_a_run_waiting_for_an_answer_keeps_the_conversation_and_goes_on_in_it(self):
         home = OrderHome()
         self.addCleanup(home.cleanup)
         first = {"ask": "Which greeting?", "result": {"skill": "implement"}, "run": [BULK]}
@@ -108,8 +108,8 @@ class AQuestion(unittest.TestCase):
         home.file_and_approve()
         self.assertEqual(home.sia("serve", "--until-idle").returncode, 3)
         [folder] = (home.path / "run" / "a-0001").glob("*-implementer")
-        self.assertIn("home/.grok/runtime/program", files(folder))
-        self.assertIn("tmp/scratch", files(folder))
+        [asked] = [c for c in home.calls() if c["role"] == "implementer"]
+        self.assertEqual(files(folder), [f"home/.claude/projects/fake/{asked['session']}.jsonl"])
         self.assertEqual(home.sia("answer", "1", "hello").returncode, 0)
         r = home.sia("resume")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -123,9 +123,11 @@ class AQuestion(unittest.TestCase):
 class StateFolders(unittest.TestCase):
     """The state folders of one Run, made as a call makes them, then the Run ends."""
     # Where each supplier's program writes a conversation in its home; None: it writes them elsewhere.
-    CONVERSATION = {"claude-code": ".claude/projects/ws/s-1.jsonl", "codex": ".codex/sessions/2026/12/rollout-s-1.jsonl",
-                    "opencode": ".local/share/opencode/storage/s-1.json",
-                    "cursor": ".grok/agent-host/sessions/s-1/chat.json", "mcode": None}
+    SESSION = "5f3c2a10-7b1e-4c7d-9a42-0d6f1e8b9c01"
+    CONVERSATION = {"claude-code": f".claude/projects/ws/{SESSION}.jsonl",
+                    "codex": f".codex/sessions/2026/12/rollout-{SESSION}.jsonl",
+                    "opencode": f".local/share/opencode/storage/{SESSION}.json",
+                    "cursor": f".grok/agent-host/sessions/{SESSION}/chat.json", "mcode": None}
     REST = (".grok/runtime/program", ".codex/plugins/x", ".claude/settings.json", ".cache/x", "notes.txt")
 
     def setUp(self) -> None:
@@ -162,6 +164,19 @@ class StateFolders(unittest.TestCase):
             with self.subTest(program):
                 said = self.CONVERSATION[program]
                 self.assertEqual(files(folder), [f"home/{said}"] if said else [])
+
+    def test_all_that_resuming_a_session_needs_is_there_when_its_call_is_over(self):
+        for program, needs in {"claude-code": agents._claude_sessions, "codex": agents._codex_sessions,
+                               "opencode": agents._opencode_sessions, "cursor": agents._cursor_sessions}.items():
+            with self.subTest(program):
+                folder = self.call(program)
+                self.write(*(folder / "home" / ".codex" / x for x in ("state_5.sqlite", "state_5.sqlite-wal")))
+                inst = launcher.Instance("implementer", self.k.home, folder, program)
+                before = needs(inst, self.SESSION)
+                self.assertTrue(before)
+                self.assertEqual(calls._cleared(self.a, folder), [])
+                self.assertEqual(needs(inst, self.SESSION), before)
+                self.assertFalse((folder / "home" / ".grok" / "runtime").exists())
 
     def test_a_folder_of_an_unknown_program_keeps_its_home(self):
         folder = self.call("codex")

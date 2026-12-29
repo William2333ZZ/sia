@@ -86,18 +86,23 @@ def new_instance(k, a: dict, role: str, program: str | None = None, workspace: P
     return dataclasses.replace(inst, program=program, login_dir=k.login_dir(program))
 
 
+def _cleared(a: dict, state: Path) -> list[str]:
+    """This state folder keeps its agent's conversation (agents.conversations) and loses the rest, which the next call makes
+    anew, also one that resumes the session (launcher.prepare_state): program copies, caches, temp files. A folder whose program
+    the Run does not name (no agent ran in it, or an older Kernel made it) keeps its whole home. Returns what stayed, with why."""
+    keep = agents.conversations(a.get("state_programs", {}).get(state.name), state / "home")
+    return [f"{state.name}: {why}" for why in launcher.clear_ended(state, keep)]
+
+
 def clean_ended(k, a: dict) -> None:
-    """A Run that has ended resumes no session. So each of its state folders under run/<Run>/ keeps its agent's
-    conversation (agents.SESSIONS) and loses the rest, which a call makes anew: program copies, caches, temp files, the
-    Workflow's code. A folder whose program the Run does not name (no agent ran in it, or an older Kernel made it)
-    keeps its whole home. The Run has its result by now: what stayed is recorded, and nothing is raised."""
+    """Clears the state folders under run/<Run>/ once the Run has ended: those of its Workflow, whose code goes too, and of a
+    call that broke off with the Kernel. The Run has its result by now: what stayed is recorded, and nothing is raised."""
     run_dir, stayed = k.home / "run" / a["id"], []
     try:
         if not re.fullmatch(r"a-[0-9]+", a["id"]) or run_dir.is_symlink():  # ".." or a link would clear another folder
             raise ValueError(f"{run_dir} is not a Run's own folder")
         for state in sorted(p for p in run_dir.glob("*") if p.is_dir()):
-            keep = agents.SESSIONS.get(a.get("state_programs", {}).get(state.name), ".")
-            stayed += [f"{state.name}: {why}" for why in launcher.clear_ended(state, keep)]
+            stayed += _cleared(a, state)
     except Exception as e:  # noqa: BLE001 -- whatever an agent left there must not change the Run or stop the dispatcher
         stayed.append(repr(e))
     if stayed:
@@ -134,7 +139,10 @@ def call_agent(k, a: dict, team, role: str, prompt: str, budget: Decimal,
         ending, result = call(k, a, adapter, inst, prompt, budget, cfg, time_left, resume["session"] if resume else None, hosts=hosts)
     except limits.ConfigError as e:  # e.g. a skill copy changed during the Run, or the model gateway would not start
         return "error", agents.CallOutcome(False, Decimal("0"), str(e)), 0.0, inst.state_dir
-    return ending, result, time.monotonic() - started, inst.state_dir
+    took = time.monotonic() - started
+    with contextlib.suppress(Exception):  # what stays here goes, or is recorded, when the Run has ended (clean_ended)
+        _cleared(a, inst.state_dir)
+    return ending, result, took, inst.state_dir
 
 
 class NotStarted(limits.ConfigError):

@@ -698,10 +698,20 @@ def codex_home(inst: launcher.Instance) -> Path:
     return inst.home / launcher.SECRETS[CODEX_LOGIN].at
 
 
-# Where each program family keeps its conversations: a path under the instance's home. A Run that has ended keeps only
-# this of the home (calls.clean_ended). None: MiniMax Code keeps them in its own data directory (mcode.data_dir).
+# Where each program family keeps its conversations: a path under the instance's home. None: MiniMax Code keeps them in
+# its own data directory (mcode.data_dir).
 SESSIONS = {"claude-code": ".claude/projects", "codex": ".codex/sessions", "opencode": ".local/share/opencode",
             "cursor": ".grok/agent-host/sessions", "mcode": None}
+CODEX_INDEX = "state*.sqlite*"  # in CODEX_HOME, the database by which Codex finds a conversation
+
+
+def conversations(program: str | None, home: Path) -> list[str]:
+    """What stays of an instance's home when its call is over (calls.call_agent), as paths under it: all that resuming a
+    session there may keep (Launch.keep). "." is the whole home, for a program that is not known."""
+    if program not in SESSIONS:
+        return ["."]
+    index = [p.relative_to(home).as_posix() for p in (home / ".codex").glob(CODEX_INDEX)] if program == "codex" else []
+    return [x for x in (SESSIONS[program], *index) if x]
 
 
 def _claude_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
@@ -727,7 +737,7 @@ def _codex_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
     sessions = inst.home / SESSIONS["codex"]
     keep = [p for p in sessions.rglob(f"*{sid}*") if p.is_file() and not p.is_symlink()] \
         if sessions.is_dir() and not sessions.is_symlink() else []
-    keep += [p for p in home.glob("state*.sqlite*") if p.is_file() and not p.is_symlink()]
+    keep += [p for p in home.glob(CODEX_INDEX) if p.is_file() and not p.is_symlink()]
     return keep
 
 
