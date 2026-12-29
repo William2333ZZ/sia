@@ -1,4 +1,4 @@
-"""#724：选活按主人的目标仓库来选——规矩文档写明了 planning/goal.md 和 planning/owner.md 怎么用。"""
+"""#724: picking chooses by the owner's goal repository; the rules page states how planning/goal.md and planning/owner.md are used."""
 
 import re
 import unittest
@@ -13,7 +13,7 @@ SECTION = "## 材料包与交回格式"
 
 
 def rule(text: str, n: int) -> str:
-    """第 n 条的全文：从“n. ”开头的那一行，到下一条顶格编号或下一个二级标题之前。"""
+    """Full text of rule n: from the line starting with "n. " up to the next top-level numbered item or the next level-two heading."""
     lines = text.splitlines()
     start = [i for i, ln in enumerate(lines) if ln.startswith(f"{n}. ")]
     assert len(start) == 1, f"第 {n} 条应当恰好有一处，找到 {len(start)} 处"
@@ -26,7 +26,7 @@ def rule(text: str, n: int) -> str:
 
 
 def bullet(rule_text: str, head: str) -> str:
-    """第 12 条里以某个粗体小标题开头的那一点。"""
+    """The bullet in rule 12 that starts with the given bold heading."""
     hit = [ln for ln in rule_text.splitlines() if ln.strip().startswith(f"- **{head}")]
     assert len(hit) == 1, f"“{head}”这一点应当恰好有一处，找到 {len(hit)} 处"
     return hit[0]
@@ -72,7 +72,7 @@ class OwnerGoalRule(unittest.TestCase):
         for s in ("`GOAL.md`", "底线、优先级、范围", "不问技术问题", "一次一个问题",
                   "每轮最多写一条 `needs_decision`", "大白话", "每个选项写明选了会怎样"):
             self.assertIn(s, b)
-        # 第 5、8 条原有的“写 needs_decision”在本条生效时收窄，不是两套说法并存
+        # The old instruction to write needs_decision in rules 5 and 8 is narrowed when this rule applies, not two sets of wording side by side
         self.assertIn("第 5 条和第 8 条", b)
         self.assertIn("收窄", b)
 
@@ -108,7 +108,7 @@ SQUEEZE = re.compile(r"合计超过 (\d+) 字就先压缩写给主人看的那�
 
 
 class Rule12AlignedWithOlderRules(unittest.TestCase):
-    """#729（修 #726）：第 12 条里写明 note 的长度、和第 3、8、9 条的五处关系、没能读到时怎么办。"""
+    """#729 (fixes #726): rule 12 states the note length limits, its five links to rules 3, 8 and 9, and what happens when the files cannot be read."""
 
     @classmethod
     def setUpClass(cls):
@@ -174,7 +174,7 @@ class Rule12AlignedWithOlderRules(unittest.TestCase):
                   "在 `note` 最前面写一句“这一轮没读到主人的目标，是按仓库里的目标选的”",
                   "不因此空轮", "也不因此写 `needs_decision`"):
             self.assertIn(s, b)
-        # 与事实不符的原话不再出现：那两处并不保存上一轮读到的主人目标
+        # The untrue wording no longer appears: those two files do not keep the owner's goal read in the last round
         self.assertNotIn("按上一轮的理解（`planning/carry-over.md` 和仓库里的 `docs/goal.md`）照常选", self.r12)
         self.assertNotIn("按上一轮的理解", self.text)
         start = self.section.index("### 目标仓库开着时多递的两份")
@@ -185,7 +185,7 @@ class Rule12AlignedWithOlderRules(unittest.TestCase):
 
 
 class WithoutGoalFileUnchanged(unittest.TestCase):
-    """不带 planning/goal.md 的选活行为不变：五份材料的规定原样还在，判据没动。"""
+    """Picking without planning/goal.md is unchanged: the five-file rule still stands as before and the judge is untouched."""
 
     @classmethod
     def setUpClass(cls):
@@ -195,7 +195,7 @@ class WithoutGoalFileUnchanged(unittest.TestCase):
         r3 = rule(self.text, 3)
         for s in ("内核递进来五份 Markdown", "只依据这五份材料和仓库", "五份缺任何一份", "材料不全：缺 <哪份>"):
             self.assertIn(s, r3)
-        # 必备的五份里没有混进这两份
+        # The two extra files are not among the five required ones
         self.assertNotIn("planning/goal.md", r3)
         self.assertNotIn("planning/owner.md", r3)
         five = self.text[self.text.index("### 递进来的五份材料"):self.text.index("### 目标仓库开着时多递的两份")]
@@ -211,7 +211,7 @@ class WithoutGoalFileUnchanged(unittest.TestCase):
     def test_judge_unchanged_for_picking_draft(self):
         j = judge(PICKING)
         self.assertTrue(j.ok, j.explain())
-        # 判据仍只认仓库里 docs/goal.md 的条号，不读 planning/ 下的文件
+        # The judge still accepts only condition numbers from the repo's docs/goal.md and does not read files under planning/
         self.assertIn(order.NO_GOAL_REF, judge({**PICKING, "raw_request": "选活 Run 自提：planning/goal.md 第一条"}).codes())
 
 
