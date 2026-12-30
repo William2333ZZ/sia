@@ -797,7 +797,7 @@ class Launch:
     packages: tuple[str, ...] = ()
     stdin: str | None = None                 # written to the program's standard input (a prompt too long for argv)
     # The port the model gateway boot listens on inside the sandbox (ADR-0030, ADR-0042). OpenCode keeps GATEWAY_PORT.
-    # A cursor launch names the port cursor_port picks for this instance, so two calls of one Run listen apart.
+    # A cursor or antigravity launch names the port cursor_port picks for this instance, so two calls of one Run listen apart.
     port: int = 8765  # GATEWAY_PORT: OpenCode, and every launch that does not name its own
 
     def __post_init__(self) -> None:
@@ -825,7 +825,9 @@ def _login(launch: Launch) -> Secret | None:
 # The variables a launch may add to the base environment, by program family: exactly these names, nothing else.
 LAUNCH_ENV = {"codex": ("CODEX_HOME",),  # Codex's home is the .codex of its fake home
               "mcode": ("MINIMAX_DATA_DIR",),  # MiniMax Code's own data directory (mcode.data_dir in the Kernel config)
-              "cursor": ("GROK_HOME",)}  # the instance's own .grok: its config, sessions and background service
+              "cursor": ("GROK_HOME",),  # the instance's own .grok: its config, sessions and background service
+              # where Antigravity finds its model, the key that is none, and no new version of itself in the middle of the work
+              "antigravity": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "AGY_CLI_DISABLE_AUTO_UPDATE")}
 # In the environment of every agent call (Launch.agent), never of a check the Kernel runs itself: bin/test reads it to
 # refuse a whole-suite run, which outlasts one call. It saves a call's time; it is no safety limit.
 AGENT_MARK = "SIA_AGENT"
@@ -1012,18 +1014,18 @@ def fixed_settings(inst: Instance) -> list[Path]:
 
 # The model gateway of a launch that relays (Launch.relay, ADR-0030): the port its boot listens on inside the sandbox and the socket in the
 # instance's state folder that the Kernel serves for the length of the call. Each is defined here alone: the rules below and the boot use them.
-# OpenCode always listens on GATEWAY_PORT. A cursor launch listens on the port cursor_port picks from the instance's state folder, which is
-# different for every call of one Run, so two cursor calls on macOS no longer share one port of this machine (ADR-0042).
+# OpenCode always listens on GATEWAY_PORT. A cursor or antigravity launch listens on the port cursor_port picks from the instance's state
+# folder, which is different for every call of one Run, so two such calls on macOS do not share one port of this machine (ADR-0042).
 GATEWAY_PORT = 8765
 GATEWAY_SOCKET = "model.sock"
-# The high ports a cursor call may listen on. The port is only calculated: nothing here binds a socket or holds a descriptor.
+# The high ports such a call may listen on. The port is only calculated: nothing here binds a socket or holds a descriptor.
 CURSOR_PORTS = range(20000, 50000)
 
 
 def cursor_port(state_dir: Path) -> int:
-    """The port this cursor instance's gateway boot listens on, worked out from its state folder and nothing else.
+    """The port the gateway boot of this cursor or antigravity instance listens on, worked out from its state folder and nothing else.
 
-    One Run gives every call its own state folder, so two cursor calls of one Run get two ports and never meet on
+    One Run gives every call its own state folder, so two such calls of one Run get two ports and never meet on
     macOS, where the sandbox shares the machine's ports (ADR-0042). The same folder always gives the same port, so a
     call relaunched from its own state keeps the port its config and its rules already name. Nothing is bound."""
     n = int.from_bytes(hashlib.sha256(os.fsencode(state_dir)).digest()[:8], "big")

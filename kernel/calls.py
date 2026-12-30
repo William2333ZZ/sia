@@ -224,6 +224,8 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
                 out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended, fix="")
             elif out.stop is None and not out.own_cause:  # what the program itself reported says more
                 out = gw.not_served(out)
+        elif kind == "finished" and not out.ok and out.stop is None:
+            out = gw.turned_away(out)
     elif out.tokens:  # it asks its model past the Kernel, and says what that took once it is over
         agents.TokenLog(k.kernel_dir, a["id"], inst.role).add(since, out.tokens)
     if not out.ok:  # these words go into the Run's reason and the event log
@@ -251,7 +253,7 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
 
     No agent program, process, sandbox or tool: all the model can do is answer. The gateway puts in the key and counts
     the tokens against the program's caps. The caller names the model: there is no default here. The reply is kept in
-    the process log, without the key. A reply that is no whole plain text ends as error (agents.chat_answer), and so does
+    the process log, without the key. A reply that is no whole plain text ends as error (agents.answered), and so does
     no reply at all, with a stop: no work was done that could be at fault. That is what the gateway says (a cap, a refused
     key), else Unavailable: HTTP 429 or 500 and above, no connection, or nothing within timeout seconds.
     It ends as refused, an ending `call` does not have, when the endpoint turned the request down as it is set up: any
@@ -259,13 +261,13 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
     by any status (agents.Gone)."""
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program, role, model)
     gw.unseen = REASONING_MAX
-    body = json.dumps({"model": model, "messages": messages}).encode()
+    path, asked = gw.wire.question(model, messages)
     came, late, refused = [], [], False
 
     def send() -> None:
         gw.serving(1)
         try:
-            reply = gw.handle("POST", "/chat/completions", body, gw.upstream)
+            reply = gw.handle("POST", path, json.dumps(asked).encode(), gw.upstream)
             said = bytearray()
             try:
                 for chunk in reply.chunks:
@@ -302,7 +304,7 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         (code, said), log = came[0], Path(a["log_dir"])
         log.mkdir(parents=True, exist_ok=True)
         (log / f"001-{role}.out").write_bytes(said)
-        out = agents.chat_answer(code, said)
+        out = agents.answered(gw.wire, code, said)
         out = out if out.ok else dataclasses.replace(out, error=agents.service_words(out.error, gw.key))
         stop = gw.ended_by() or (agents.Unavailable() if gw.refused else None)
         gone = isinstance(stop, agents.Gone)

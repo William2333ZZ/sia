@@ -97,9 +97,11 @@ FROZEN = (
     "kernel/processes.py",  # which process a recorded number stands for: only SIA's own is ended
     "kernel/zone_copy.py",  # copies the work copy into the Kernel's hands
     "kernel/agents.py",
+    "kernel/gemini.py",  # how Google's Gemini service speaks: what the gateway passes on to it
     "kernel/supply.py",  # the agent programs and the supplier each belongs to
     "kernel/egress.py",  # the Linux sandbox's way out: the hosts a start lists, on 443, nothing else (ADR-0039)
     "kernel/own_commands.py",
+    "kernel/command_tool.py",  # the tool that a program runs its commands with where the sandbox closes terminals
     "kernel/workflow_host.py",
     "kernel/review_copy.py",  # the workspace baseline and the review copy: what the reviewer reads is what is stored
     "kernel/order_ops.py",  # orchestrator ops that write Orders, and approve_and_lock
@@ -194,9 +196,9 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 75 of the 87 .py files under kernel/ are in the base (including the 10 credentials files below). The only
+# Size now: 76 of the 89 .py files under kernel/ are in the base (including the 10 credentials files below). The only
 # ones outside are query.py (open tier),
-# own_commands.py (other core) and fake_agent.py (part of the existing tests, must not change).
+# own_commands.py and command_tool.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only cli.py, start.py and status.py import it; guard class, ADR-0031) and
 # console.py, desktop.py, doctor.py, demo.py, start.py, status.py and changes.py (only kernel/cli.py reaches them;
 # listed with the gate, as the entry is).
@@ -222,6 +224,7 @@ CORE_GATE = (
     "kernel/processes.py",  # which process a recorded number stands for: runs imports it
     "kernel/workflow_host.py",
     "kernel/supply.py",  # the agent programs: agents, records and plan_usage import it
+    "kernel/gemini.py",  # how Google's Gemini service speaks: agents imports it
     "kernel/egress.py",  # the Linux sandbox's way out: launcher imports it
     "kernel/review_copy.py", "kernel/order_ops.py", "kernel/order_queue.py", "kernel/ops.py",  # split out of workflow_host
     "kernel/order_moves.py",

@@ -91,6 +91,10 @@ On `master` since 0.3.0:
 - When SIA picks its own work, it asks you for no evidence of something that has not happened yet.
 - The note on finished work for a project names files as you have them. One of the first told its reader to open
   `copy/index.html`, and that folder is there only while SIA works.
+- Google's Gemini can do the work now, as one more choice beside Cursor and Claude Code: `sia start --agent antigravity`
+  sets SIA up with Google's program for it, Antigravity. You give SIA a Gemini API key, which that program never sees. A key
+  without billing works too, within what Google allows in a day. A first Order was done with the real program and a
+  scripted model on a Mac. Gemini itself has not answered yet.
 
 ## 0.3.0 (2026-12-28)
 

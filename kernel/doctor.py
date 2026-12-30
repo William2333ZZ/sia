@@ -171,7 +171,9 @@ def _tool(name: str, required: bool, fix: str, found: launcher.Found | None = No
     found = found or launcher.find(name)
     if not found.path:
         return Check(False if required else None, found.missing(), fix)
-    return Check(True, f"{launcher.version(found) or found.plain} at {found.path}")
+    said = launcher.version(found)
+    number = said[:1].isdigit() and found.plain not in said  # and no name with it
+    return Check(True, f"{f'{found.plain} {said}' if number else said or found.plain} at {found.path}")
 
 
 def _gh(raw: dict | None) -> list[Check]:

@@ -43,7 +43,7 @@ class Case(unittest.TestCase):
         native = self.d / "tools" / "bin" / "native"
         native.write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 60)
         native.chmod(0o755)
-        self.tools = dict.fromkeys(("cursor", "claude-code", "codex"), str(native))  # it stands for each of these programs
+        self.tools = dict.fromkeys(("cursor", "claude-code", "codex", "antigravity"), str(native))  # it stands for each of these programs
         self.addCleanup(launcher.use_tools, dict(launcher._tools))
         self.mcode = {"node": str(node), "cli": str(cli), "data_dir": str(data), "model": "minimax/MiniMax-M4"}
 
@@ -61,21 +61,21 @@ class Case(unittest.TestCase):
 
 class EverySupplierAnswersTheSameQuestion(Case):
     def test_set_up_and_logged_in_every_program_can_start(self):
-        # Cursor's program is a native build the sandbox may read where it is hidden, and its section names the model
-        # endpoint and the key file (this folder is in the system's temporary directory, which the sandbox hides).
-        cursor = {"base_url": "https://gw.invalid/v1", "key_file": str(self.d / "home" / "kernel" / "model.key"),
+        # Cursor's program and Antigravity's are native builds the sandbox may read where they are hidden, and their sections name the
+        # model endpoint and the key file (this folder is in the system's temporary directory, which the sandbox hides).
+        relayed = {"base_url": "https://gw.invalid/v1", "key_file": str(self.d / "home" / "kernel" / "model.key"),
                   "limits": {"per_call": 1000, "per_run": 2000, "per_day": 3000}}
         launcher.use_tools(self.tools)  # the Kernel config's tools, which startable reads the same way
         for name in supply.PROGRAMS:
             # MiniMax Code's programs are named in its section and must be where the sandbox reads them: this folder is
-            # in the system's temporary directory, which the sandbox hides. Cursor wants the other way round: its key
-            # file must be hidden from the sandbox.
-            hidden = {"mcode": False, "cursor": True}.get(name)
+            # in the system's temporary directory, which the sandbox hides. Cursor and Antigravity want the other way round: their
+            # key file must be hidden from the sandbox.
+            hidden = {"mcode": False, "cursor": True, "antigravity": True}.get(name)
             readable = mock.patch.object(launcher, "hidden", lambda path, hidden=hidden: hidden) \
                 if hidden is not None else nullcontext()
             with self.subTest(name), readable, \
                     mock.patch.object(launcher, "SYSTEM", "linux" if "opencode" in name else "darwin"):
-                k = self.kernel(name, **({"cursor": cursor} if name == "cursor" else {}))
+                k = self.kernel(name, **({name: relayed} if hidden else {}))
                 self.store_codex_login(k)
                 adapter = agents.from_config(k.config.checked().agent).adapters[name]
                 self.assertIsNone(adapter.unready(k))

@@ -74,8 +74,9 @@ sia demo
 | 跑演示，并在浏览器里看 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
 | 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目就是这台电脑上的一个文件夹。它还不是 git 仓库也没关系，SIA 可以帮你变成仓库。最好有一条能测试它的命令：没有测试的话，每个改动只有 Review 会看。请留出 2 GB 的空闲磁盘空间。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
+| 换用 Gemini | Google 的命令行程序 [Antigravity](https://github.com/google-antigravity/antigravity-cli)，命令叫 `agy`，再加一个在 [Google AI Studio](https://aistudio.google.com/apikey) 里创建的 Gemini API key，用 `sia start --agent antigravity` 设置。不需要 Antigravity 账号。这项功能很新：2026 年 12 月 30 日，在一台 Mac 上，用真正的程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。还没有用过 Gemini 真正的回答。 |
 | 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。如果仓库是公开的，SIA 会先问你：它在那里写的内容，是不是谁都可以看。 |
-| 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 26 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，凡是能在那里运行的测试全部通过了。在同一台机器上，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。SIA 装在服务器上时，`sia open` 会告诉你怎样在自己电脑的浏览器里看它的页面。在 Linux 上用 Claude Code 是一项要你自己打开的实验。 |
+| 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 26 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，凡是能在那里运行的测试全部通过了。在同一台机器上，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。SIA 装在服务器上时，`sia open` 会告诉你怎样在自己电脑的浏览器里看它的页面。在 Linux 上用 Claude Code 或 Antigravity 是要你自己打开的实验。 |
 
 **Cursor** 负责干活，用的是 SIA 自带的 pstack 指南。这个程序来自 x.ai，自称 grok。cursor.com 安装的 Cursor 程序是另外一个，SIA 用不了。如果你还没装对的那个，`sia start` 会给出安装它的那一行命令。不需要 Cursor 账号。
 
@@ -114,7 +115,7 @@ SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写�
 ## 安全限制
 
 - 干活的程序在操作系统的沙箱里运行。除了一小份列明的路径，它读不了你的个人文件夹，也只能往自己的文件夹里写。在 macOS 上它能上网，所以它读得到的东西，也就发得出去。沙箱拦得住什么、拦不住什么，见 [SECURITY.md](SECURITY.md)。
-- 每次 Run 到了你设的时间上限就停，每次调用程序最长 30 分钟，每个程序在一次 Run 里最多调用 80 次。用 Cursor 时，一次 Run 用的 token 到了你设的上限也会停；一天的 token 用完了，新的活就等到第二天。用 Claude Code 时，你设的是花费上限，单独一次调用可能先超过它，然后才被 Kernel 停下。连续 5 次 Run 失败之后，新的活会一直等到你运行 `sia unpause`。
+- 每次 Run 到了你设的时间上限就停，每次调用程序最长 30 分钟，每个程序在一次 Run 里最多调用 80 次。用 Cursor 或 Antigravity 时，一次 Run 用的 token 到了你设的上限也会停；一天的 token 用完了，新的活就等到第二天。用 Claude Code 时，你设的是花费上限，单独一次调用可能先超过它，然后才被 Kernel 停下。连续 5 次 Run 失败之后，新的活会一直等到你运行 `sia unpause`。
 - 只有你能放宽限制：要么亲手改 `~/sia-home/kernel/config.json`，要么批准一次对 Kernel 的改动。沙箱里碰不到这个文件，Order、Line 包和 SIA 自己的代码里写什么都改不了它。
 - SIA 的网页只认 `sia open` 打印出来的链接。每次启动链接都会换新的，SIA 不会让干活的 AI 看到它。如果你让别的 AI 程序操作你自己的浏览器，它也能在那个网页上替你开始工作。
 - 在 GitHub 上，SIA 开完 pull request 就停。只有你设置了 [`merge_projects`](docs/operator-guide.md#config)，它才会自己合并。
@@ -133,7 +134,7 @@ SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写�
 |---|---|---|
 | 开始使用 | [Docker 和 Python 3][lf-start]。脚本会启动数据库和网络服务，你再注册一个账号 | `git` 和 Python，再加一行安装 SIA 的命令。不用运行服务器，也不用账号 |
 | 没有模型时能试什么 | [一条由脚本和审批组成的工作流][lf-demo] | 一条完整的请求，从批准到合并，改动和审查由脚本给出 |
-| 能干活的程序 | [十种][lf-agents]，从 Claude Code、Codex 到 Kimi Code 和 Pi | Cursor 或 Claude Code。多做一些设置，在 Mac 上还能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode |
+| 能干活的程序 | [十种][lf-agents]，从 Claude Code、Codex 到 Kimi Code 和 Pi | Cursor、Claude Code 或 Antigravity。多做一些设置，在 Mac 上还能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode |
 | 自己的工作流 | [可视化设计器][lf-designer]，有脚本、审批和四条自带的工作流可以起步 | 自己写 JSON 文件，没有设计器 |
 | 另外单独审查 | [四条自带的工作流里都有][lf-review]，自己的工作流里也可以加 | 每次交付改动之前都有 |
 | 你的测试 | 三条自带的编程工作流里[由 agent 运行][lf-steps]。你可以加上不靠 agent 的[脚本步骤][lf-script]或[命令检查][lf-check] | 交付之前由 Kernel 运行 |
@@ -144,7 +145,7 @@ SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写�
 | 沙箱 | [Docker 容器][lf-sandbox]，或者[你自己机器上][lf-native]操作系统的沙箱 | 操作系统自带的沙箱 |
 | 使用的人 | [一个团队][lf-team]，有账号、项目和成员 | 一个人，一台电脑 |
 | 能连接 | [GitHub、GitLab 等 Git 平台][lf-git]，以及[企业微信、飞书和钉钉里的聊天][lf-chats] | GitHub 的 issue 和 pull request |
-| 花费 | [token 和费用报表][lf-cost] | 用 Cursor 时限制 token；用 Claude Code 时限制花费，还能看到订阅额度用了多少。没有报表 |
+| 花费 | [token 和费用报表][lf-cost] | 用 Cursor 和 Antigravity 时限制 token；用 Claude Code 时限制花费，还能看到订阅额度用了多少。没有报表 |
 | 自我改进 | 打开之后，根据以往的运行[改写角色的提示词和规则][lf-better]。先拿以往的运行回放验证，再由人确认，先在一部分任务上试，然后发布。可以回退 | 用 Order 修改自己的代码和提示词，要经过审查和 SIA 自己的测试。可以回退 |
 | 运行环境 | [Linux 和 macOS][lf-start] | macOS。Linux 还是实验性的 |
 
@@ -175,7 +176,7 @@ SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写�
 
 ### 要花多少钱？
 
-SIA 免费，要付钱的是模型。用 Cursor 时，你的模型服务按它自己的价格收 token 的钱。token 用得很快：有一次 Run 只做了一个很小的改动，就用了四百多万 token，其中大部分是从服务的缓存里读的，很多服务对这部分收费更低。用 Claude Code 时，Run 用的是你的 Claude 订阅，用 `sia status --all` 能看到额度用了多少。
+SIA 免费，要付钱的是模型。用 Cursor 时，你的模型服务按它自己的价格收 token 的钱。token 用得很快：有一次 Run 只做了一个很小的改动，就用了四百多万 token，其中大部分是从服务的缓存里读的，很多服务对这部分收费更低。用 Antigravity 时，Google 按你的 Gemini key 收费。没有开通付费的 key 不花钱，但一天能用多少由 Google 定，而且 Google 可能会用发过去的内容来改进它的产品。用 Claude Code 时，Run 用的是你的 Claude 订阅，用 `sia status --all` 能看到额度用了多少。
 
 ### 一次 Run 要多久？
 
@@ -218,6 +219,6 @@ SIA 不会自己去改你的文件夹。做好的改动先放在 SIA 的副本�
 
 ## 致谢与许可证
 
-SIA 沿用了 Lauren Tan（poteto）的思路，尤其是她的 pstack 技能：规则先落到结构和检查里，然后才写成文字。Kernel 会给 Cursor 和 Claude Code 加载它自带的固定版本的 pstack，给 Claude Code 再加上 Matt Pocock 的 mattpocock-skills。两者的 MIT 许可证都保留在 `kernel/vendor/` 里。本项目与两位作者没有隶属关系，也没有得到他们的背书。
+SIA 沿用了 Lauren Tan（poteto）的思路，尤其是她的 pstack 技能：规则先落到结构和检查里，然后才写成文字。Kernel 会给 Cursor、Claude Code 和 Antigravity 加载它自带的固定版本的 pstack，给 Claude Code 再加上 Matt Pocock 的 mattpocock-skills。两者的 MIT 许可证都保留在 `kernel/vendor/` 里。本项目与两位作者没有隶属关系，也没有得到他们的背书。
 
 SIA 使用 MIT 许可证，见 [LICENSE](LICENSE)。第三方代码列在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -34,7 +34,7 @@ from unittest import mock
 from kernel import demo, doctor, runs, sandbox_run, service, start
 from kernel.supervisor import Kernel
 from tests import at_terminal, linux_pretend, model_service
-from tests.model_service import KEY, MODEL
+from tests.model_service import GEMINI, KEY, MODEL
 
 REPO = Path(__file__).resolve().parent.parent
 TOKEN = "sk-ant-oat01-" + "a-made-up-token-" * 3
@@ -176,9 +176,10 @@ class Case(unittest.TestCase):
         return json.loads(((home or self.home) / "kernel" / "config.json").read_text())
 
     def opt_in(self, home: Path) -> None:
-        """What Claude Code needs on Linux before SIA uses it there; elsewhere it changes nothing."""
+        """What a program other than Cursor needs on Linux before SIA uses it there; elsewhere it changes nothing."""
         file = home / "kernel" / "config.json"
-        file.write_text(json.dumps({**json.loads(file.read_text()), "linux": {"experimental": ["claude-code"]}}))
+        raw = json.loads(file.read_text())
+        file.write_text(json.dumps({**raw, "linux": {"experimental": [raw["agent"]["slots"][0]["implementer"]]}}))
 
     def settled(self) -> dict[str, bytes]:
         """The home, without what the live check leaves: the count of its tokens, and the empty folder it worked in."""
@@ -778,12 +779,13 @@ class AnExistingHome(Case):
 
 
 class AnotherAgent(Case):
-    """--agent claude-code: Claude Code does the work, with a login in place of a model."""
+    """--agent: Claude Code does the work, with a login in place of a model, or Antigravity, with a key for Google's one service."""
     AGENT = ("start", "--agent", "claude-code")
 
     def test_the_first_lines_say_how_to_choose_it_and_the_command_leads_to_a_connected_project(self):
         code, out = self.start("start", str(self.app), answers=[(WHERE, "n")])
-        choose = re.search(r"^Cursor does the work\. To use Claude Code instead, stop and run: (.+)$", out, re.M).group(1)
+        choose = re.search(r"^Cursor does the work\. To use another program instead, stop and run its line:\n  Claude Code \(Claude\): (.+)$",
+                           out, re.M).group(1)
         words = shlex.split(choose)[2:]
         if sys.platform == "linux":
             code, out = self.start(*words, answers=self.answered(*SIGNED))
@@ -801,6 +803,28 @@ class AnotherAgent(Case):
         self.assertEqual((self.home / "kernel/credentials/claude-oauth-token").read_text().strip(), TOKEN)
         self.assertEqual(self.service.asked, [])
         self.assertIn("60 minutes or $5", out)
+
+    def test_antigravity_asks_for_the_way_to_google_a_model_and_a_key_and_no_address(self):
+        model_service.install(self.person, "antigravity")
+        _, out = self.start("start", str(self.app), answers=[(WHERE, "n")])
+        words = shlex.split(re.search(r"^  Antigravity \(Gemini\): (.+)$", out, re.M).group(1))[2:]
+        code, out = self.start(*words, GOOGLE=self.service.google, answers=[
+            *self.answered(WHERE, MINUTES), ("HTTP proxy", ""), (NAMED, ""), *self.answered(SECRET, A_RUN, A_DAY),
+            *(self.answered(TEST, CONNECT) if sys.platform != "linux" else ())])
+        self.assertIn("  ok    Antigravity 1.6.6 at ", out)  # it says a number alone, and git and Cursor their names too
+        self.assertIn("  Some machines reach generativelanguage.googleapis.com only through an HTTP proxy.", out)
+        self.assertNotIn(SERVICE, out)
+        if sys.platform == "linux":
+            self.assertEqual((code, "Antigravity on Linux is experimental" in out), (runs.EXIT_FAILED, True), out)
+            self.opt_in(self.home)
+            code, out = self.start(*self.to_go_on(out), GOOGLE=self.service.google, answers=self.answered(TEST, CONNECT))
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertRegex(out, r"ok    all \d+ checks passed")
+        raw = self.raw()
+        self.assertEqual((raw["agent"], raw["antigravity"]["model"], raw["network"], "cursor" in raw),
+                         ({"slots": [{"implementer": "antigravity", "reviewer": "antigravity"}]}, GEMINI, {"proxy": None}, False))
+        self.assertEqual({model for model, _ in self.service.asked}, {GEMINI})
+        self.assertGreater(len(self.service.asked), 1, "the program itself asked too")
 
     def test_it_is_named_until_the_home_is_there_and_the_home_keeps_its_own_agent(self):
         code, out = self.start(*self.AGENT, answers=[(WHERE, ""), (MINUTES, "60"), (DOLLARS, "n")])
