@@ -3477,8 +3477,8 @@
  "review/after1/bad_skill/work/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/after1/bad_skill/work/empty/impl=done": {
   "continue": true,
@@ -3545,8 +3545,8 @@
  "review/after1/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/after1/empty/impl=done": {
   "continue": true,
@@ -3613,8 +3613,8 @@
  "review/after1/prefixed_skill/work/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/after1/prefixed_skill/work/empty/impl=done": {
   "continue": true,
@@ -3681,8 +3681,8 @@
  "review/after1/report_only": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/after1/report_only/impl=done": {
   "continue": true,
@@ -3715,8 +3715,8 @@
  "review/after1/skill/skill:code-review/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/after1/skill/skill:code-review/empty/impl=done": {
   "continue": true,
@@ -3800,8 +3800,8 @@
  "review/after1/wrong_role_skill/work/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/after1/wrong_role_skill/work/empty/impl=done": {
   "continue": true,
@@ -3886,7 +3886,7 @@
   "continue": true,
   "kind": "next",
   "role": "reviewer",
-  "step": "wrapup:fail"
+  "step": "review"
  },
  "review/at_cap/bad_skill/work/empty/impl=done": {
   "continue": true,
@@ -3954,7 +3954,7 @@
   "continue": true,
   "kind": "next",
   "role": "reviewer",
-  "step": "wrapup:fail"
+  "step": "review"
  },
  "review/at_cap/empty/impl=done": {
   "continue": true,
@@ -4022,7 +4022,7 @@
   "continue": true,
   "kind": "next",
   "role": "reviewer",
-  "step": "wrapup:fail"
+  "step": "review"
  },
  "review/at_cap/prefixed_skill/work/empty/impl=done": {
   "continue": true,
@@ -4090,7 +4090,7 @@
   "continue": true,
   "kind": "next",
   "role": "reviewer",
-  "step": "wrapup:fail"
+  "step": "review"
  },
  "review/at_cap/report_only/impl=done": {
   "continue": true,
@@ -4124,7 +4124,7 @@
   "continue": true,
   "kind": "next",
   "role": "reviewer",
-  "step": "wrapup:fail"
+  "step": "review"
  },
  "review/at_cap/skill/skill:code-review/empty/impl=done": {
   "continue": true,
@@ -4209,7 +4209,7 @@
   "continue": true,
   "kind": "next",
   "role": "reviewer",
-  "step": "wrapup:fail"
+  "step": "review"
  },
  "review/at_cap/wrong_role_skill/work/empty/impl=done": {
   "continue": true,
@@ -4293,8 +4293,8 @@
  "review/first/bad_skill/work/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/first/bad_skill/work/empty/impl=done": {
   "continue": true,
@@ -4361,8 +4361,8 @@
  "review/first/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/first/empty/impl=done": {
   "continue": true,
@@ -4429,8 +4429,8 @@
  "review/first/prefixed_skill/work/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/first/prefixed_skill/work/empty/impl=done": {
   "continue": true,
@@ -4497,8 +4497,8 @@
  "review/first/report_only": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/first/report_only/impl=done": {
   "continue": true,
@@ -4531,8 +4531,8 @@
  "review/first/skill/skill:code-review/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/first/skill/skill:code-review/empty/impl=done": {
   "continue": true,
@@ -4616,8 +4616,8 @@
  "review/first/wrong_role_skill/work/empty": {
   "continue": true,
   "kind": "next",
-  "role": "implementer",
-  "step": "fix"
+  "role": "reviewer",
+  "step": "review"
  },
  "review/first/wrong_role_skill/work/empty/impl=done": {
   "continue": true,
@@ -4706,6 +4706,48 @@
   "step": "fix"
  },
  "verdict/fail3": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "wrapup:fail"
+ },
+ "verdict/none1": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "verdict/none1+fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "verdict/none1+pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "verdict/none2": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "verdict/none2+fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "verdict/none2+pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "verdict/none3": {
   "continue": true,
   "kind": "next",
   "role": "reviewer",

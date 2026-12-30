@@ -235,9 +235,21 @@ def _skill_only(e: dict) -> bool:
     return isinstance(r.get("skill"), str) and "verdict" not in r
 
 
-def _conclusion(e: dict) -> bool:
-    """把关方的一次审查结论：审查轮，或请求技能之后（step 为 skill:/work）的回复；只请求技能的轮、收尾轮、内核记录都不算。"""
+def _verdict_due(e: dict) -> bool:
+    """A round of the review stage that should have brought a verdict: it asked for neither a skill nor an amend. The
+    reply after a skill request (step skill:/work) is one; a wrap-up round and a Kernel record are not."""
     return _review_turn(e) and not _skill_only(e) and not _amend_only(e)
+
+
+def _conclusion(e: dict) -> bool:
+    """A verdict the reviewer gave: pass or fail."""
+    r = e.get("result") if isinstance(e.get("result"), dict) else {}
+    return _verdict_due(e) and r.get("verdict") in ("pass", "fail")
+
+
+def _no_verdict(e: dict) -> bool:
+    """A round that should have brought a verdict and brought none. Nobody judged the change in it, so it is no fail."""
+    return _verdict_due(e) and not _conclusion(e)
 
 
 def _review_turn(e: dict) -> bool:
@@ -339,6 +351,10 @@ def _builder_end(ok: bool, summary: str) -> str:
     return ("It passed: " if ok else "The builder gave up: ") + summary
 
 
+def _no_verdict_text(node_id: str) -> str:
+    return f'The Line did not pass: station "{node_id}" gave no verdict.'
+
+
 def _skill_cap_text(node_id: str) -> str:
     return (f'The Line did not pass: station "{node_id}" asked for a skill more than '
             f"{MAX_SKILL_REQUESTS} times in a row.")
@@ -393,7 +409,7 @@ def _review_passed(h: list[dict]) -> bool:
     for e in reversed(h):
         if e.get("kernel") == "review_copy":
             return False
-        if _conclusion(e):
+        if _verdict_due(e):
             return (e.get("result") or {}).get("verdict") == "pass"
     return False
 
@@ -778,7 +794,7 @@ def _advance(defn, h, item, request) -> dict | None:
                 why = (f'The Line did not pass: station "{n.id}" gave its verdict, but did not hand over its '
                        f"artifacts ({', '.join(n.produces)}).")
             else:
-                why = f'The Line did not pass: station "{n.id}" gave no verdict.'
+                why = _no_verdict_text(n.id)
             return _finish(defn, False, why, h[-1].get("role"))
         skill_turn = bool(st.get("skill_verdict") or st.get("skill_turn"))
         if note and skill_turn:
@@ -969,7 +985,7 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
     if "done" in r or "give_up" in r:
         ok = "done" in r
         summary = str(r.get("done") if ok else r.get("give_up"))
-        reviews = [e for e in h if _conclusion(e) or e.get("step") == "review"] if legacy else []
+        reviews = [e for e in h if _verdict_due(e) or e.get("step") == "review"] if legacy else []
         if ok and reviews and (reviews[-1].get("result") or {}).get("verdict") != "pass":
             # 最近一次审查没通过，动手方没修复、没再交审查就报 done：不能当作通过收尾。
             _record_end(False, f'The Line did not pass: the work was reported as done before station '
@@ -1035,7 +1051,7 @@ def _merge_rewrites(h: list[dict], item: dict | None = None) -> list[dict]:
         res = e.get("result") if isinstance(e.get("result"), dict) else {}
         if _round_start(e):
             pending = None
-        elif _conclusion(e):  # 技能请求、只带 amend 的轮不是结论，原来的通过仍等着
+        elif _verdict_due(e):  # 技能请求、只带 amend 的轮不是结论，原来的通过仍等着
             if pending is not None and res.get("verdict", "pass") == "pass":
                 res = {**{k: pending[k] for k in INHERITED if k in pending and k not in res}, **res}
                 e = {**e, "result": res}
@@ -1053,6 +1069,18 @@ def _note_tries(h: list[dict], item: dict | None = None) -> int:
             break
         res = e.get("result") if isinstance(e.get("result"), dict) else {}
         if _conclusion(e) and res.get("verdict") == "pass" and _bad_note(res, item, h[:i]):
+            n += 1
+    return n
+
+
+def _no_verdict_rounds(h: list[dict]) -> int:
+    """How many rounds of this review ended without a verdict. A skill round or an amend between them does not start the
+    count again, or a reviewer that alternates would never reach the limit."""
+    n = 0
+    for e in reversed(h):
+        if _round_start(e):
+            break
+        if _no_verdict(e):
             n += 1
     return n
 
@@ -1091,6 +1119,12 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
                              _wrapup_text(f"fail (the reviewer asked for a skill more than {MAX_SKILL_REQUESTS} times in a row)",
                                             False), True)
             return req
+    if _no_verdict(h[-1]):
+        if _no_verdict_rounds(h) > MAX_IDLE_TURNS:
+            _record_end(False, _no_verdict_text(_review_station(defn)))
+            return _next(REVIEWER, "wrapup:fail", _wrapup_text(
+                f"fail (the reviewer was asked for its verdict {MAX_IDLE_TURNS} times and gave none)", False), True)
+        return _next(REVIEWER, "review", kickoff.no_verdict(REVIEW_COPY), True)
     if r.get("verdict") == "pass":
         bad = _bad_note(r, item, h[:-1])
         if bad:

@@ -442,6 +442,96 @@ class ReviewerAmendChannel(unittest.TestCase):
             self.assertIn('You wrote "amend" and "verdict" together, so neither counts.', out["next"]["prompt"])
 
 
+class ReviewWithoutVerdict(unittest.TestCase):
+    """A review round that ends with no verdict, no amend and no skill request has judged nothing: the reviewer is asked
+    for the verdict, the builder hears nothing, and no return is used up."""
+
+    # The reviewer thinks it is done, but its result is inside the copy under review. SIA gets only these words: no verdict.
+    SAID = 'I wrote {"verdict": "pass", "report": "all met"} to copy/.sia/result.json.'
+    ASKED = (REV, "review", True)
+    ENDED = (REV, "wrapup:fail", True)
+    NO_VERDICT = ({}, {"report": "all met"}, {"verdict": None}, {"verdict": ""}, {"verdict": "PASS"},
+                  {"verdict": ["pass"]}, {"amend": "the new text"}, {"skill": None})
+
+    def opened(self, step="work"):
+        return [call(IMPL, {"handoff": "review"}, step=step), kernel("review_copy")]
+
+    def silent(self, result=None, step="review"):
+        return call(REV, result, step=step, output=self.SAID)
+
+    def judged(self, verdict, **more):
+        return call(REV, {"verdict": verdict, **more}, step="review")
+
+    def route(self, *history, item=None):
+        nxt = decide(*history, item=item)["next"]
+        return nxt["role"], nxt["step"], nxt["continue"]
+
+    def test_the_reviewer_is_asked_again_in_the_same_session(self):
+        rounds = [self.silent(result) for result in self.NO_VERDICT]
+        rounds.append({**self.silent(), "result": None})  # what the Kernel records when there is no result file
+        for item in (None, {"number": 7, "title": "t", "body": "b"}, KL):
+            for last in rounds:
+                with self.subTest(result=last["result"], item=item):
+                    self.assertEqual(self.route(*self.opened(), last, item=item), self.ASKED)
+
+    def test_the_request_starts_a_review_round_that_the_kernel_counts(self):
+        # The Kernel takes a verdict only from a round whose prompt starts with this command (review_copy.done_gate):
+        # without it a pass given now would be refused at the end.
+        nxt = decide(*self.opened(), self.silent())["next"]
+        self.assertTrue(nxt["prompt"].startswith("/mattpocock-skills:code-review "), nxt["prompt"])
+
+    def test_a_pass_after_it_ends_the_work_as_passed(self):
+        from sia.tests.test_change_note import SAMPLE
+        h = self.opened() + [self.silent(), self.judged("pass", report="all met", change_note=SAMPLE)]
+        self.assertEqual(self.route(*h), (IMPL, "work", True))
+        h += [call(IMPL, {"done": "d"}), call(REV, {"done": True}, step="wrapup:ok")]
+        self.assertEqual(decide(*h)["done"], {"ok": True, "summary": "It passed: d"})
+
+    def test_a_fail_after_it_goes_to_the_builder_as_the_first_return(self):
+        nxt = decide(*self.opened(), self.silent(), self.judged("fail", report="the list still crashes"))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "fix"))
+        self.assertIn("The reviewer failed the change. Report:\nthe list still crashes\n", nxt["prompt"])
+        self.assertNotIn("this return is the last", nxt["prompt"])
+        self.assertNotIn(self.SAID, nxt["prompt"])
+
+    def test_it_uses_up_no_return_and_each_review_counts_its_own(self):
+        h = []
+        for n in range(workflow.MAX_RETURNS + 1):
+            h += self.opened(step="fix" if n else "work")
+            for _ in range(workflow.MAX_IDLE_TURNS):
+                h.append(self.silent())
+                self.assertEqual(self.route(*h), self.ASKED, n)
+            h.append(self.judged("fail", report=f"R{n}"))
+            self.assertEqual(self.route(*h), self.ENDED if n == workflow.MAX_RETURNS else (IMPL, "fix", True), n)
+            self.assertEqual("this return is the last" in decide(*h)["next"]["prompt"], n == workflow.MAX_RETURNS - 1, n)
+
+    def test_the_next_review_is_not_told_that_it_failed_the_change(self):
+        h = self.opened() + [self.silent(), self.judged("fail", report="R1")] + self.opened(step="fix")
+        prompt = decide(*h)["next"]["prompt"]
+        self.assertIn("Your earlier fail reports:\n[1]\nR1\nCheck each first", prompt)
+        self.assertNotIn("This is the last look", prompt)
+
+    def test_after_the_last_request_the_run_ends_and_says_that_there_was_no_verdict(self):
+        h = self.opened() + [self.silent()] * workflow.MAX_IDLE_TURNS
+        self.assertEqual(self.route(*h), self.ASKED)
+        h.append(self.silent())
+        self.assertEqual(self.route(*h), self.ENDED)
+        for last in ({"done": True}, {}):
+            self.assertEqual(decide(*h, call(REV, last, step="wrapup:fail"))["done"],
+                             {"ok": False, "summary": 'The Line did not pass: station "review" gave no verdict.'})
+
+    def test_a_skill_between_does_not_start_the_count_again(self):
+        h = self.opened()
+        for n in range(workflow.MAX_IDLE_TURNS + 1):
+            h += [call(REV, {"skill": "triage"}, step="review"), self.silent(step="skill:triage")]
+            self.assertEqual(self.route(*h), self.ENDED if n == workflow.MAX_IDLE_TURNS else self.ASKED, n)
+
+    def test_a_round_asked_only_for_the_change_note_owes_no_verdict(self):
+        nxt = decide(*self.opened(), self.judged("pass", report="all met"), self.silent())["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
+        self.assertIn("You passed the change, but the change note is not acceptable (rewrite 2 of at most 2)", nxt["prompt"])
+
+
 class Entry(unittest.TestCase):
     def test_kernel_can_run_the_entry_and_read_one_json_line(self):
         msg = json.dumps({"mode": "work", "request": "加一条命令", "item": None, "history": []})

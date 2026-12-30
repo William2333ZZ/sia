@@ -509,6 +509,15 @@ def fix(report: str, bugfix: bool = False, last: bool = False) -> str:
             + ("\n" + FIX_REPRO if bugfix else ""))
 
 
+def no_verdict(copy: str = "copy") -> str:
+    """Sent to a reviewer whose round ended without a verdict. It starts with the review command, because the Kernel
+    takes a verdict only from a round that does. It names the folder, because a reviewer that works inside the copy
+    writes its result there, and what is in the copy is data under review, never an answer."""
+    return (f'{REVIEW_SKILL} Your review ended without a verdict: write the whole result, with "verdict": "pass" or '
+            f'"fail", to .sia/result.json in the root of the review area (the folder that holds {copy}/), '
+            f"not inside {copy}/.")
+
+
 def kernel_reply(output: str, data) -> str:
     return f"Kernel reply: {output}\n{json.dumps(data or {}, ensure_ascii=False)}"
 

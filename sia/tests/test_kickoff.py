@@ -102,6 +102,7 @@ NOTE = ("## What changed\nsia versions prints a line for an empty list.\n\n## Wh
         "## What did not run\nNone: the change has one test and it ran.\n\n## Returns\n0\n")
 OLD_NOTE = "## 改了什么\n空清单时打印一行。\n\n## 跑了什么\n- 新测试：通过\n\n## 没跑什么\n无：都跑了。\n\n## 退回几次\n0\n"
 FAIL = call(REV, {"verdict": "fail", "report": "Reason 1: the empty list still crashes."}, step="review")
+NO_VERDICT = call(REV, {}, step="review", output="The change is good; I wrote the result.")
 COPY = kernel("review_copy")
 
 
@@ -449,6 +450,16 @@ class ResumedTurns(unittest.TestCase):
         self.assertEqual(nxt["prompt"], "You wrote no next step in .sia/result.json. "
                                         "Write one: handoff, done, give_up, amend, or a question.")
 
+    def test_no_verdict(self):
+        for extra in ({}, {"project": PROJECT}):
+            for n in range(1, workflow.MAX_IDLE_TURNS + 1):
+                nxt = decide(handoff(), COPY, *[NO_VERDICT] * n, **extra)["next"]
+                self.assertEqual((nxt["role"], nxt["step"], nxt["continue"]), (REV, "review", True))
+                self.assertEqual(nxt["prompt"], "/mattpocock-skills:code-review Your review ended without a verdict: "
+                                                'write the whole result, with "verdict": "pass" or "fail", to '
+                                                ".sia/result.json in the root of the review area (the folder that "
+                                                "holds copy/), not inside copy/.")
+
     def test_kernel_reply(self):
         refused = {"step": "amend", "kernel": "amend", "ok": False, "data": {"why": "no reason given"}, "output": "not sent"}
         nxt = decide(call(IMPL, {"amend": {"body": TEXT + " And more.", "reason": ""}}), refused)["next"]
@@ -472,6 +483,7 @@ class ResumedTurns(unittest.TestCase):
         limit = [e for _ in range(workflow.MAX_RETURNS + 1) for e in (handoff(), COPY, FAIL)]
         skills = [handoff(), COPY] + [call(REV, {"skill": "code-review"}, step="review")] * (workflow.MAX_SKILL_REQUESTS + 1)
         notes = [handoff(), COPY] + [passed(note="")] * (workflow.MAX_NOTE_RETRIES + 1)
+        silent = [handoff(), COPY] + [NO_VERDICT] * (workflow.MAX_IDLE_TURNS + 1)
         cases = {
             "the builder gave up": [handoff(), COPY, FAIL, call(IMPL, {"give_up": "cannot"}, step="fix")],
             "fail (the last review failed and the builder wrapped up without fixing it)":
@@ -479,6 +491,7 @@ class ResumedTurns(unittest.TestCase):
             f"fail (returned to the builder {workflow.MAX_RETURNS} times, the limit)": limit,
             f"fail (the reviewer asked for a skill more than {workflow.MAX_SKILL_REQUESTS} times in a row)": skills,
             f"fail (the change note was sent back {workflow.MAX_NOTE_RETRIES} times and is still not acceptable)": notes,
+            f"fail (the reviewer was asked for its verdict {workflow.MAX_IDLE_TURNS} times and gave none)": silent,
         }
         for verdict, h in cases.items():
             nxt = decide(*h)["next"]
@@ -501,6 +514,7 @@ class ResumedTurns(unittest.TestCase):
 
     def test_no_resumed_turn_repeats_the_long_protocol(self):
         turns = [prompt(handoff(), COPY, FAIL), prompt(handoff(), COPY, passed()), prompt(call(IMPL, {})),
+                 prompt(handoff(), COPY, NO_VERDICT),
                  prompt(handoff(), COPY, passed(), call(IMPL, {"done": "done"}))]
         for p in turns:
             self.assertLess(len(p), 500)

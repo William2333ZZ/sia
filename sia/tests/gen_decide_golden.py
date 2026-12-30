@@ -145,6 +145,8 @@ IMPL_FINAL = {"done": {"done": "做完了"}, "handoff": {"handoff": "review"}}
 # A turn that only requests a skill is not a review verdict: it does not count as a return, and the cap on consecutive skill requests covers it (#86)
 NO_PASS_WRITES = tuple(k for k in REVIEW_WRITES if k != "pass" and k not in REVIEW_SKILL_WRITES)
 LOOP_WRITES = tuple(k for k in REVIEW_WRITES if k not in REVIEW_SKILL_WRITES)
+# A turn without a verdict is not a return either: the reviewer is asked for the verdict, and the cap on those requests covers it
+NO_VERDICT_WRITES = ("empty", "report_only")
 
 
 def review_starts():
@@ -244,6 +246,13 @@ def cases():
     cs["verdict/pass"] = (review_round("pass"), ITEM)
     cs["verdict/pass+fu"] = (review_round("pass", FOLLOWUPS), ITEM)
     cs["verdict/pass_after_fail"] = (failing_loop(1) + review_round("pass", step="fix"), ITEM)
+    # Turns without a verdict in one review: asked again up to the cap; a verdict that comes then counts as usual
+    for n in range(1, workflow.MAX_IDLE_TURNS + 2):
+        h = [call(IMPL, {"handoff": "review"}), kernel("review_copy", "review-copy")] + [call(REV, {}, step="review")] * n
+        cs[f"verdict/none{n}"] = (h, ITEM)
+        if n <= workflow.MAX_IDLE_TURNS:
+            for verdict in ("pass", "fail"):
+                cs[f"verdict/none{n}+{verdict}"] = (h + [review(verdict)], ITEM)
     cs.update(review_cases())
     # Wrap-up stage: every start x every request combination
     for wname, (base, verdict) in wrapup_histories().items():

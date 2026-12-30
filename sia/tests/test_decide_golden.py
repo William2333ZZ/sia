@@ -174,7 +174,8 @@ class ReviewInvariants(unittest.TestCase):
         """The reviewer answers by cycling through writes, and the implementer hands off for review each fix (or work after a pass); it is finite only when wrapup:fail is reached.
         Returns the number of decide calls; wrapup:ok at any point fails immediately.
         The bound follows from MAX_RETURNS: each review round takes at most 3 decide calls (to the reviewer, to the implementer, review_copy),
-        and each cycle of writes has at least one fail, so MAX_RETURNS+1 fails are needed to end, with the last decide giving wrapup:fail."""
+        and each cycle of writes has at least one fail, so MAX_RETURNS+1 fails are needed to end, with the last decide giving wrapup:fail.
+        A cycle of nothing but turns without a verdict ends sooner, at the cap on asking for it."""
         h, i, calls = [], 0, 0
         bound = 3 * (workflow.MAX_RETURNS + 1) * len(writes) + 1
         while calls < bound:
@@ -205,15 +206,22 @@ class ReviewInvariants(unittest.TestCase):
     def test_loops_containing_pass_end_in_wrapup_fail(self):
         for k in (2, 3):
             for writes in itertools.product(gen.LOOP_WRITES, repeat=k):
-                if any(w != "pass" for w in writes):
+                if "fail" in writes:  # only a fail uses up a return; a review that is asked for its verdict and passes uses up none
                     self.drive(writes)
 
     def test_return_limit_is_exact(self):
         exact = 3 * (workflow.MAX_RETURNS + 1) + 1
-        for w in gen.NO_PASS_WRITES:
-            self.assertEqual(self.drive((w,)), exact, w)
+        self.assertEqual(self.drive(("fail",)), exact)
         # alternating pass,fail: only every two rounds count as one return, with no fewer or more
         self.assertEqual(self.drive(("pass", "fail")), 2 * exact - 1)
+        # a turn without a verdict before each fail: one more decide call in each review, and no return used up
+        for w in gen.NO_VERDICT_WRITES:
+            self.assertEqual(self.drive((w, "fail")), exact + workflow.MAX_RETURNS + 1, w)
+
+    def test_turns_without_a_verdict_hit_their_own_cap_not_the_return_limit(self):
+        for w in gen.NO_VERDICT_WRITES:
+            # the first 3 decide calls are the opening, and after that each turn without a verdict takes one
+            self.assertEqual(self.drive((w,)), 3 + workflow.MAX_IDLE_TURNS + 1, w)
 
     def test_review_skill_only_loops_hit_the_streak_cap_not_the_return_limit(self):
         for w in gen.REVIEW_SKILL_WRITES:
