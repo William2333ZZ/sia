@@ -113,8 +113,9 @@ You can check each of these in the code.
 | Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a folder on this computer. If it is no git repository yet, SIA offers to make it one. A command that tests it is best: without tests, only Review looks at a change. Have 2 GB of disk space free. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
+| Use Gemini instead | Google's [Antigravity](https://github.com/google-antigravity/antigravity-cli) for the command line, called `agy`, and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey), with `sia start --agent antigravity`. You need no Antigravity account. This is new. On 30 December 2026, on a Mac, a new home went from `sia start` to a merged first Order with the real program and a scripted model. Gemini itself has not answered yet. |
 | Get pull requests on GitHub | Also `gh`, logged in. For a public repository, SIA first asks whether everyone may read what it writes there. |
-| Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. On a server, `sia open` says how to see the page in the browser on your own computer. Claude Code on Linux is an experiment that you turn on yourself. |
+| Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. On a server, `sia open` says how to see the page in the browser on your own computer. Claude Code and Antigravity on Linux are experiments that you turn on yourself. |
 
 **Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
 grok. The Cursor program that cursor.com installs is another one, and SIA cannot use it. If you do not have the right one,
@@ -175,10 +176,10 @@ To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#ord
 - The program that does the work runs in a sandbox of the operating system. It cannot read your home folder, apart from
   a short list of paths, and it writes only in its own folders. On macOS it can reach the internet, so what it can read,
   it can also send. [SECURITY.md](SECURITY.md) says what the sandbox stops and what it does not.
-- Each Run stops at the minutes that you set, each call of a program at 30 minutes, and each program at 80 calls per Run.
-  With Cursor, a Run also stops at the tokens that you set, and new work waits for tomorrow once the day's are used up.
-  With Claude Code you set a spend cap instead, and one call can go past it before the Kernel stops it. After 5 failed
-  Runs in a row, new work waits until you run `sia unpause`.
+- Each Run stops at the minutes that you set, each call of a program at 30 minutes, and each program at 80 calls per
+  Run. With Cursor or Antigravity, a Run also stops at the tokens that you set, and new work waits for tomorrow once the
+  day's are used up. With Claude Code you set a spend cap instead, and one call can go past it before the Kernel stops
+  it. After 5 failed Runs in a row, new work waits until you run `sia unpause`.
 - Only you can loosen a limit: by editing `~/sia-home/kernel/config.json` yourself, or by approving a change to the
   Kernel. The sandbox keeps that file out of reach, and nothing in an Order, a Line package or SIA's own code can change it.
 - SIA's page opens only with the link that `sia open` prints. The link is new at each start, and SIA keeps it from the
@@ -210,7 +211,7 @@ project's own tests, with nothing to host.
 |---|---|---|
 | To start | [Docker and Python 3][lf-start]. A script starts a database and a web service, and you create an account | `git` and Python, and one line that installs SIA. No server to run, and no account |
 | To try it without a model | [A workflow of a script and an approval][lf-demo] | A whole request, from approval to merge, with a change and a review from a script |
-| Programs that can do the work | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Cursor or Claude Code. With more settings, Codex or MiniMax Code on a Mac, and OpenCode on Linux |
+| Programs that can do the work | [Ten][lf-agents], from Claude Code and Codex to Kimi Code and Pi | Cursor, Claude Code or Antigravity. With more settings, Codex or MiniMax Code on a Mac, and OpenCode on Linux |
 | Your own workflow | [A visual designer][lf-designer], with scripts, approvals and four built-in workflows to start from | JSON files that you write. No designer |
 | A separate review | [In all four built-in workflows][lf-review], and where you add one | Always, before it delivers a change |
 | Your tests | [An agent runs them][lf-steps] in the three built-in coding workflows. You can add [a script step][lf-script] or [a command check][lf-check], which need no agent | The Kernel runs them, before it delivers |
@@ -221,7 +222,7 @@ project's own tests, with nothing to host.
 | Sandbox | [Docker containers][lf-sandbox], or the operating system's sandbox [on a machine of your own][lf-native] | The operating system's own sandbox |
 | People | [A team][lf-team], with accounts, projects and members | One person, one computer |
 | Connects to | [GitHub, GitLab and other Git hosts][lf-git], and [chat in WeCom, Feishu and DingTalk][lf-chats] | GitHub issues and pull requests |
-| Cost | [Reports of tokens and cost][lf-cost] | Limits on the tokens of Cursor, or the spend of Claude Code and how much of your plan is used. No reports |
+| Cost | [Reports of tokens and cost][lf-cost] | Limits on the tokens of Cursor and Antigravity, or the spend of Claude Code and how much of your plan is used. No reports |
 | Getting better | When you turn it on, [rewrites the prompts and rules][lf-better] of its roles from past runs. It replays past runs with them first, and a person confirms the trial on part of the work and then the release. It can go back | Changes its own code and prompts as Orders, behind a review and SIA's own tests. It can go back |
 | Runs on | [Linux and macOS][lf-start] | macOS. Linux is experimental |
 
@@ -257,8 +258,9 @@ it is based on. Both are free, under the MIT license. If something here is wrong
 
 SIA is free. You pay for the model. With Cursor, your model service charges you for the tokens at its own prices. Tokens
 add up fast: a Run for one very small change took over four million, most of them read from the service's cache, which many
-services charge less for. With Claude Code, Runs use your Claude subscription, and `sia status --all` shows how much of
-your plan is used.
+services charge less for. With Antigravity, Google charges for your Gemini key. A key without billing costs nothing, but
+Google sets how much it may be used in a day, and may use what is sent to improve its products. With Claude Code, Runs use
+your Claude subscription, and `sia status --all` shows how much of your plan is used.
 
 ### How long does a Run take?
 
@@ -315,7 +317,7 @@ Run the line that installs it again. A home that has done work keeps its Kernel 
 ## Credits and license
 
 SIA follows ideas from Lauren Tan (poteto), above all her pstack skills: rules go into structure and checks before
-prose. The Kernel loads its own pinned copy of pstack into Cursor and Claude Code, and one of Matt Pocock's
+prose. The Kernel loads its own pinned copy of pstack into Cursor, Claude Code and Antigravity, and one of Matt Pocock's
 mattpocock-skills into Claude Code. Both keep their MIT licenses in `kernel/vendor/`. This project is not affiliated with
 or endorsed by either author.
 

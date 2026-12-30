@@ -903,3 +903,40 @@ Each second Run counts for the failure-streak gate (ADR-0021), so a program that
 Runs of that home the gate would have closed about three times instead of four, as most second Runs succeed and end such a streak.
 SIA's own picking stops after two Orders that failed (ADR-0024), so there an Order counts once it has failed for good.
 Enforced by `order_queue.settle_item`, `desks.Items.again` and `tests/test_once_more.py`.
+
+## ADR-0053. Antigravity works with a Gemini key, and runs its commands by a tool of SIA's
+
+A seat may name `antigravity`, Google's Antigravity for the command line (`agy`) run headless, as its implementer or reviewer. So a home
+can work with Google's Gemini models. The program gets what Cursor gets (ADR-0043): an instance of its own, the pstack copy as a plugin
+there, its prompt on standard input, and the Kernel's gateway as its one way to a model. Cursor stays what a new home starts with.
+The way in is a Gemini API key, in the file that `antigravity.key_file` names. A Google account is no way in. Antigravity keeps that login in
+the login keychain, which no instance of this program may read (ADR-0010), and Google's terms let no other program use it. Starting the
+program through its headless mode is what those terms allow.
+How a model service is spoken to is one object in the settings, `wire`: `agents.Chat` for OpenAI's way and `gemini.Gemini` for Google's. It
+says which requests pass, how the key goes into one, how a refusal reads, what an answer used, and how the Kernel asks a question of its
+own. The gateway names neither service. Google says with HTTP 400 that a key is none, names a day's quota that is used up in an HTTP 429, and
+says with HTTP 402 that the credit paid in is used up. Each of its models has a quota of its own. The program asks small models beside the
+work, for a title or a search, so a refusal of one of those stops nothing. After a refusal that will not pass soon, such as a limit on the
+spending, `agy` ends by itself. That is no failure of the work, and the call waits as for a quota (`gives_up`).
+`agy` works only with models that it knows by itself. One that it does not know is not there, whether Google has it or not: the login
+asks the program too (`own_models`), and a Run waits for another name instead of failing (`agents.Gone`). A name may end
+in a level of effort, which `agy` takes off and sends as a setting of its own, so the gateway compares names without it. One of its
+models has another name at Google's service, and `kernel/gemini.py` holds that name. The tests with the installed `agy` ask for each model
+that it lists, and so find the next one.
+Some networks reach Google only through a proxy. So for this program alone (`by_proxy`) the gateway goes through the proxy that `network`
+names. It asks the proxy for a tunnel and checks the service's certificate at its own end, so the proxy learns the service's name and
+neither the key nor the work. The model services of Cursor and OpenCode are reached directly, as before.
+`agy` opens a terminal for every command, and has no setting against it. The macOS sandbox closes terminals, and it stays that way. The
+program's settings deny its own tool for commands by name, and `kernel/command_tool.py` takes that one's place. It is a tool server (Model
+Context Protocol) which `agy` starts beside itself, in the same sandbox. A command gets no terminal and no input, the environment without
+what is there for `agy` alone, and a time limit. What it prints goes into a file of at most 256 MB, of which the model sees both ends.
+`agy` cuts a message of more than 192,000 bytes and works with the rest, without an error. So the Kernel starts it with none over 190,000.
+At each start it wants to report its use to Google, and has no setting against that in this mode. On macOS it is therefore started with
+proxies that lead nowhere, and the tool for commands gets the real ones back. On Linux it has no network.
+The tool servers and hooks in the folder where it starts begin by themselves (`.agents/`). A reviewer starts one folder above the change
+(`review_copy`), so a change begins nothing in its own review. A change may not move that start into the copy.
+On Linux the program stands behind the opt-in of ADR-0039, until somebody has seen it work there.
+A change may not open a terminal or the keychain to this program, nor send its requests past the gateway, nor have the Kernel use a login
+that belongs to Google's own programs.
+Enforced by `kernel/gemini.py`, `kernel/command_tool.py`, `kernel/agents.py` (`Chat`, `Antigravity`, `AntigravityAdapter`),
+`kernel/supply.py`, `tests/test_gemini.py`, `tests/test_command_tool.py` and `tests/test_antigravity.py`.
