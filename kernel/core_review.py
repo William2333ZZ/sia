@@ -361,6 +361,16 @@ CHECKLIST = {
                  "the Kernel store or anything writable?",),
         "tests": ("tests.test_own_commands",),
     },
+    "kernel/command_tool.py": {
+        "prevents": "What runs an agent's commands inside the sandbox keeps nothing alive after the call and tells the agent how "
+                    "each command really ended.",
+        "asks": ("Does every command still end with all that it started: at its time limit, when it is called off, and when the "
+                 "program that uses the tool is done?",
+                 "Are a failed command, one that was stopped and one that never ran still told apart, and is it still said when "
+                 "output is left out?",
+                 "Does it still open no network connection and need the standard library alone?"),
+        "tests": ("tests.test_command_tool",),
+    },
     "kernel/desks.py": {
         "prevents": "An Order's number is only valid in its own repo; approval and lock records never cross to an Order with the same number in another repo; "
                     "an Order that is not approved and locked cannot start; finishing steps that failed on GitHub go on a to-do list and are done later. "
