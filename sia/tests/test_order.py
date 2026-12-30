@@ -310,7 +310,47 @@ class CliTest(unittest.TestCase):
 
 
 class SourceLanguage(unittest.TestCase):
-    """Orders #1347, #1349, #1352, #1355 and #1358: no comment or docstring in these files holds Chinese or a full-width sign."""
+    """Names the files whose comments or docstrings still hold Chinese or a full-width sign; this list only gets shorter as files are translated."""
+
+    STILL_CHINESE = [
+        "__init__.py",
+        "change_note.py",
+        "definition.py",
+        "kickoff.py",
+        "target.py",
+        "tests/test_absorbed_code.py",
+        "tests/test_change_note.py",
+        "tests/test_custom_done.py",
+        "tests/test_decision_cases_full.py",
+        "tests/test_definition.py",
+        "tests/test_goal_doc.py",
+        "tests/test_lessons_premise.py",
+        "tests/test_lessons_squash.py",
+        "tests/test_line_package.py",
+        "tests/test_orchestrate_args.py",
+        "tests/test_order.py",
+        "tests/test_order_kernel_picking.py",
+        "tests/test_order_picking.py",
+        "tests/test_order_title_why.py",
+        "tests/test_protocol_tickets_rule.py",
+        "tests/test_pstack_default_line.py",
+        "tests/test_remote_check.py",
+        "tests/test_second_line.py",
+        "tests/test_stations.py",
+        "tests/test_target.py",
+        "tests/test_triage_bench_1.py",
+        "tests/test_triage_bench_2.py",
+        "tests/test_triage_bench_3.py",
+        "tests/test_triage_bench_archive.py",
+        "tests/test_triage_bench_questions.py",
+        "tests/test_triage_bench_questions_runstate.py",
+        "tests/test_triage_bench_retired.py",
+        "tests/test_triage_bench_runstate_2.py",
+        "tests/test_triage_rehearsal_doc.py",
+        "tests/test_workflow.py",
+        "tests/test_wrapup_gates.py",
+        "workflow.py",
+    ]
 
     def test_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
         import ast
@@ -318,27 +358,30 @@ class SourceLanguage(unittest.TestCase):
         import tokenize
         from sia.han import CJK
 
+        allowed = set(self.STILL_CHINESE)
         found = []
-        names = ("order.py", "bootstrap_check.py", "tests/gen_decide_golden.py", "tests/test_decide_golden.py",
-                 "tests/test_picking_owner_goal.py", "tests/test_picking_keep_tests_wording.py",
-                 "tests/test_picking_evidence_rule.py", "tests/test_review_driven.py",
-                 "tests/test_bootstrap_check.py",
-                 "tests/test_triage_bench_summary.py",
-                 "tests/test_triage_rehearsal_2_doc.py",
-                 "tests/test_triage_role.py")
-        for name in names:
-            source = (SIA / name).read_text(encoding="utf-8")
+        stale = []
+        for path in sorted(SIA.rglob("*.py")):
+            name = path.relative_to(SIA).as_posix()
+            source = path.read_text(encoding="utf-8")
+            hits = []
             for tok in tokenize.generate_tokens(io.StringIO(source).readline):
                 if tok.type == tokenize.COMMENT and CJK.search(tok.string):
-                    found.append(f"sia/{name} line {tok.start[0]} comment: {tok.string}")
+                    hits.append(f"sia/{name} line {tok.start[0]} comment: {tok.string}")
             tree = ast.parse(source)
             for node in ast.walk(tree):
                 if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                     doc = ast.get_docstring(node, clean=False)
                     if doc is not None and CJK.search(doc):
                         node_name = getattr(node, "name", "<module>")
-                        found.append(f"sia/{name} {node_name} docstring: {doc}")
+                        hits.append(f"sia/{name} {node_name} docstring: {doc}")
+            if name in allowed:
+                if not hits:
+                    stale.append(name)
+            else:
+                found.extend(hits)
         self.assertEqual(found, [], "Files have Chinese or full-width signs in comments or docstrings: " + " | ".join(found))
+        self.assertEqual(stale, [], "These files have no Chinese or full-width signs left; take them off the list: " + ", ".join(stale))
 
 
 if __name__ == "__main__":
