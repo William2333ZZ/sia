@@ -43,29 +43,12 @@ class RuleAvsG(unittest.TestCase):
                   "docs/goal.md", "不影响正在做的事"):
             self.assertIn(w, g)
 
-    def test_role_names_four_kinds(self):
-        line = [l for l in ROLE.splitlines() if l.startswith("- “攒着”必须写明")]
-        self.assertEqual(len(line), 1)
-        for w in ("四种", "某个功能下次被改", "阶段结束", "一张工作项", "上交给人"):
-            self.assertIn(w, line[0])
-        fmt = ROLE.split("## 答复的固定格式", 1)[1].split("```", 2)[1]
-        self.assertNotIn("等 <哪个功能下次被改>", fmt)
-        self.assertNotIn("等 <阶段名> 结束", fmt)
-        self.assertIn("不批准并攒着（等 #编号）", fmt)
-
-
-class MergeLimits(unittest.TestCase):
-    def test_merge_limits_in_role(self):
-        line = [l for l in ROLE.splitlines() if l.startswith("- “并入 #N”")]
-        self.assertEqual(len(line), 1)
-        for w in ("已批准、还没开工", "不能并入自己的来源单", "没人排期", "还没批准",
-                  "缺材料：当前未关闭工作项清单", "不许答并入"):
-            self.assertIn(w, line[0])
-
     def test_opening_fact(self):
-        head = ROLE.split("## 内核递给你的材料", 1)[0]
-        for w in ("多用一个 Run", "把关和检查", "缺陷留着", "规则 L", "永远上交"):
+        head = ROLE.split("## The answer", 1)[0]
+        for w in ("costs one Run", "review and checks", "leaves a fault in place",
+                  "goes to a person"):
             self.assertIn(w, head)
+        self.assertIn("Rule L", ROLE)
 
 
 if __name__ == "__main__":

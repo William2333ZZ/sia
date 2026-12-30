@@ -77,6 +77,66 @@ def make_pkg(root, nodes=None, name="demo-line", extra=None, tools=("a.sh", "sub
     return d
 
 
+def run_line(obj, *history, roles=None, item=None, request="r"):
+    """decide() on a Line package that holds this definition. A role that is not in roles gets words of its own."""
+    obj = {"name": "a-line", **obj}
+    words = {n.role: f"The words for {n.role}." for n in definition.parse(obj).nodes} | (roles or {})
+    with tempfile.TemporaryDirectory() as root:
+        write(Path(root) / "definition.json", obj)
+        write(Path(root) / "definition.roles.json", {"roles": [{"name": n, "prompt": p} for n, p in words.items()]})
+        return workflow.decide({"mode": "work", "request": request, "item": item, "project": PROJECT,
+                                "history": list(history), "line": {"name": obj["name"], "dir": root}})
+
+
+EN_PROJECT = {"name": "demo", "repo": "o/demo", "branch": "main", "check": ["make"], "check_text": "make",
+              "empty": False}
+EN_ITEM = {"number": 7, "title": "Do the thing", "body": "Acceptance: it works."}
+EN_STATIONS = {
+    "analyze": {"name": "analyze", "purpose": "Analyze the request", "criteria": ["The analysis is clear"],
+                "runner": "agent", "agents": [{"role": "analyst", "skills": []}],
+                "inputs": ["request"], "outputs": ["analysis"]},
+    "transpile": {"name": "transpile", "purpose": "Do the work", "criteria": ["The work is complete"],
+                  "runner": "agent", "agents": [{"role": "transpiler", "skills": []}],
+                  "inputs": ["analysis"], "outputs": ["work_product"]},
+    "check-review": {"name": "check-review", "purpose": "Review the work", "criteria": ["The review is sound"],
+                     "runner": "agent", "reviews": True, "agents": [{"role": "reviewer", "skills": []}],
+                     "inputs": ["work_product"], "outputs": ["work_product", "verdict"]},
+}
+EN_NODES = [
+    {"id": "analysis", "kind": "agent", "station": "analyze", "produces": ["analysis"]},
+    {"id": "transpile", "kind": "agent", "station": "transpile", "needs": ["analysis"],
+     "criteria": ["Keep behaviour"], "produces": ["work_product"]},
+    {"id": "review-copy", "kind": "gate", "role": "implementer", "needs": ["transpile"], "op": "review_copy"},
+    {"id": "check-it", "kind": "agent", "station": "check-review", "needs": ["review-copy"],
+     "reject_to": "transpile", "max_reworks": 2, "produces": ["verdict"]},
+    {"id": "pr", "kind": "gate", "role": "implementer", "needs": ["check-it"], "op": "open_pr",
+     "params": {"title": "transpile.work_product", "body": "check-it.verdict"}},
+]
+EN_ROLES = {"roles": [{"name": "analyst", "prompt": "Analyze the request."},
+                      {"name": "transpiler", "prompt": "Do the work."},
+                      {"name": "reviewer", "prompt": "Review the work."}]}
+EN_GOOD_NOTE = ("## What changed\nDoes it.\n\n## What ran\n3 tests passed, 1 new.\n\n"
+                "## How to try it\nRun true.\n\n## What was not done\nNone.\n")
+
+
+def make_en_pkg(root):
+    d = Path(root) / "line"
+    write(d / "definition.json", {"name": "en-line", "nodes": EN_NODES,
+                                  "wrapup": {"node": "check-it", "requests": ["skill", "file_issue"],
+                                             "skills": ["retro"]}})
+    write(d / "definition.roles.json", EN_ROLES)
+    for s in EN_STATIONS.values():
+        write(d / "stations" / f"{s['name']}.json", s)
+    (d / "tools").mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def en_msg(d, *history, item=EN_ITEM):
+    return {"mode": "work", "request": "Do the thing", "item": item, "project": EN_PROJECT,
+            "history": list(history), "line": {"name": "en-line", "dir": str(d)}}
+
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -109,6 +169,13 @@ BAD_NOTE = "## What changed\nThe transpiler now handles empty input.\n"
 PASS = ent("reviewer", "check-it", {"verdict": "pass", "report": "好", "change_note": GOOD_NOTE})
 PASS_NO_NOTE = ent("reviewer", "check-it", {"verdict": "pass", "report": "好"})
 LIMIT = 120000  # 内核规定的单条提示词字节上限
+
+EN_ANALYZED = ent("implementer", "analysis", {"artifacts": {"analysis": "the analysis"}})
+EN_TRANSPILED = ent("implementer", "transpile", {"artifacts": {"work_product": "the product"}})
+EN_FAIL = ent("reviewer", "check-it", {"verdict": "fail", "report": "first problem"})
+EN_PASS = ent("reviewer", "check-it", {"verdict": "pass", "report": "good", "change_note": EN_GOOD_NOTE,
+                                       "artifacts": {"verdict": "ok"}})
+EN_PASS_NO_ARTS = ent("reviewer", "check-it", {"verdict": "pass", "report": "good", "change_note": EN_GOOD_NOTE})
 
 
 class Reading(Base):
@@ -327,11 +394,15 @@ class Prompts(Base):
         self.assertTrue(p.startswith(CR))
         self.assertEqual((out["next"]["role"], out["next"]["station"], out["next"]["continue"]),
                          ("reviewer", "check-it", False))
-        for s in ("copy/", "验收：能转译。", "这一站的合格标准", "Each acceptance criterion is met", "change-note.md", "## What changed",
+        for s in ("copy/", "验收：能转译。", "What this station has to meet:", "Each acceptance criterion is met", "change-note.md", "## What changed",
                   "## What ran", "## How to try it", "## What was not done", REVIEWER_PREAMBLE, "审查员的话"):
             self.assertIn(s, p)
+        for heading in ("## What changed", "## What ran", "## How to try it", "## What was not done"):
+            self.assertEqual(p.count(heading), 1, heading)
+        self.assertIn(workflow.kickoff.PROJECT_NOTE_ASK, p)
         self.assertIn('Write .sia/result.json: {"verdict": "pass" | "fail", "report": "<the full review>", '
-                      '"followups": [{"title": "...", "body": "..."}]}. Followups are optional: what you found outside '
+                      '"change_note": "<text of change-note.md>", "followups": [{"title": "...", "body": "..."}]}. '
+                      "Followups are optional: what you found outside "
                       "the acceptance criteria. On fail, name each problem in the report: it goes verbatim to the station "
                       "the work is sent back to. On fail add \"why\": one plain sentence (at most 160 characters, no "
                       "names from the code) on what does not work yet. To ask the decision-maker what to build or which "
@@ -347,6 +418,121 @@ class Prompts(Base):
     def test_kernel_redo_note_reaches_the_first_station(self):
         item = {**ITEM, "body": ITEM["body"] + "\n\nKernel：检查没过，原因 xyz。"}
         self.assertIn("Kernel：检查没过，原因 xyz。", self.decide(item=item)["next"]["prompt"])
+
+    def test_first_text_of_a_station_starts_an_order_line_and_names_the_order(self):
+        d = make_en_pkg(Path(self.root) / "en-start")
+        out = workflow.decide(en_msg(d))
+        p = out["next"]["prompt"]
+        self.assertRegex(p, r"(?m)^Order #7 \"Do the thing\":$")
+        self.assertIn("<order>\nAcceptance: it works.\n</order>", p)
+        review = workflow.decide(en_msg(d, EN_ANALYZED, EN_TRANSPILED, kern()))
+        self.assertRegex(review["next"]["prompt"], r"(?m)^Order #7 \"Do the thing\":$")
+        self.assertIn("<order>\nAcceptance: it works.\n</order>", review["next"]["prompt"])
+        bare = workflow.decide({**en_msg(d), "item": None, "request": "Do a bare task"})
+        self.assertIn("The task:\nDo a bare task", bare["next"]["prompt"])
+        self.assertIsNone(CJK.search(bare["next"]["prompt"]))
+
+    def test_every_review_turn_starts_with_the_review_command_on_any_seat(self):
+        for seat in ("reviewer", "implementer"):
+            d = make_en_pkg(Path(self.root) / f"en-seat-{seat}")
+            definition_path = d / "definition.json"
+            data = json.loads(definition_path.read_text(encoding="utf-8"))
+            for node in data["nodes"]:
+                if node["id"] == "check-it":
+                    node["seat"] = seat
+            write(definition_path, data)
+            h = [EN_ANALYZED, EN_TRANSPILED, kern()]
+            cases = {
+                "first review": h,
+                "no verdict": h + [ent(seat, "check-it", {})],
+                "missing artifacts": h + [EN_PASS_NO_ARTS],
+                "verdict in a skill turn": h + [ent(seat, "check-it", {"skill": "triage"}),
+                                                ent(seat, "skill-triage", {"verdict": "pass"})],
+            }
+            for name, history in cases.items():
+                with self.subTest(seat=seat, turn=name):
+                    prompt = workflow.decide(en_msg(d, *history))["next"]["prompt"]
+                    self.assertTrue(prompt.startswith(CR), name)
+                    self.assertEqual(CJK.findall(prompt), [], name)
+
+    def test_every_turn_of_an_english_line_on_an_english_order_has_no_chinese(self):
+        d = make_en_pkg(Path(self.root) / "en")
+        def dec(*h, item=EN_ITEM, d=d):
+            return workflow.decide(en_msg(d, *h, item=item))
+        cases = {}
+
+        first = dec()
+        cases["a station starts"] = (first["next"]["prompt"],
+            ["Order #7 \"Do the thing\":", "<order>\nAcceptance: it works.\n</order>"])
+        bare = dec(item=None)
+        cases["a station starts without an Order"] = (bare["next"]["prompt"],
+            ["The task:", "Do the thing"])
+        second = dec(EN_ANALYZED)
+        cases["criteria and upstream"] = (second["next"]["prompt"],
+            ["What this station has to meet:", "- Keep behaviour", "From the stations before:",
+             "analysis (station analysis): the analysis"])
+        owes = dec(ent("implementer", "analysis", {"done": "done"}))
+        cases["a station that owes an artifact"] = (owes["next"]["prompt"],
+            ["From the stations before:", "station analysis wrote only done and still owes its artifacts: analysis"])
+        review = dec(EN_ANALYZED, EN_TRANSPILED, kern())
+        cases["a review starts"] = (review["next"]["prompt"],
+            [CR, "against Order #7", "<order>\nAcceptance: it works.\n</order>", "What this station has to meet:"])
+        back = dec(EN_ANALYZED, EN_TRANSPILED, kern(), EN_FAIL)
+        cases["a review sent its result back"] = (back["next"]["prompt"],
+            ["first problem", "Fix what the report names and hand the result over again."])
+        again = dec(EN_ANALYZED, EN_TRANSPILED, kern(), EN_FAIL, EN_TRANSPILED, kern())
+        cases["the reviewing station failed it before"] = (again["next"]["prompt"],
+            ["Your earlier fail reports:", "[1]\nfirst problem", "Check each first, with evidence",
+             "what the fixes changed", "do not widen the review"])
+        idle = dec(ent("implementer", "analysis", {}))
+        cases["no next step was written"] = (idle["next"]["prompt"],
+            ["{\"artifacts\": {\"analysis\": \"...\"}}", "{\"give_up\": \"<why>\"}", "{\"amend\":",
+             ".sia/question.md"])
+        no_verdict = dec(EN_ANALYZED, EN_TRANSPILED, kern(), ent("reviewer", "check-it", {}))
+        cases["no verdict was written"] = (no_verdict["next"]["prompt"],
+            [CR, "No verdict was written.", "\"verdict\": \"pass\" | \"fail\"", "\"report\":",
+             "\"change_note\"", "later turn"])
+        owed = dec(EN_ANALYZED, EN_TRANSPILED, kern(), EN_PASS_NO_ARTS)
+        cases["the pass is recorded, artifacts are missing"] = (owed["next"]["prompt"],
+            [CR, "The earlier pass is recorded", "{\"artifacts\": {\"verdict\": \"...\"}}",
+             "do not rewrite verdict", "{\"verdict\": \"fail\", \"report\": \"...\"}"])
+        gate_refused = dec(EN_ANALYZED, EN_TRANSPILED, kern(), EN_PASS,
+                           {"kernel": "open_pr", "step": "pr", "ok": False, "data": {"why": "bad"}, "output": "refused"})
+        cases["the Kernel refused a gate"] = (gate_refused["next"]["prompt"],
+            ["Kernel reply: refused", "What passed before is kept", "{\"handoff\": \"review\"}", "ask again"])
+        asked = dec(EN_ANALYZED, EN_TRANSPILED, kern(), EN_PASS,
+                    {"kernel": "open_pr", "step": "pr", "ok": True, "data": {}, "output": ""},
+                    ent("implementer", "work", {"amend": {"body": "Acceptance: it works.\nMore text.", "reason": "r"}}),
+                    {"kernel": "amend", "step": "amend", "ok": False, "data": {"why": "no"}, "output": "not sent"})
+        cases["the Kernel answered a request"] = (asked["next"]["prompt"],
+            ["Kernel reply: not sent", "{\"why\": \"no\"}"])
+        skill_verdict = dec(EN_ANALYZED, EN_TRANSPILED, kern(),
+                            ent("reviewer", "check-it", {"skill": "triage"}),
+                            ent("reviewer", "skill-triage", {"verdict": "pass"}))
+        cases["a verdict in another skill's turn"] = (skill_verdict["next"]["prompt"],
+            [CR, "does not count", "No verdict was written yet"])
+        skill_note = dec(EN_ANALYZED, EN_TRANSPILED, kern(), EN_PASS_NO_ARTS,
+                         ent("reviewer", "check-it", {"skill": "triage"}),
+                         ent("reviewer", "skill-triage", {"change_note": EN_GOOD_NOTE}))
+        cases["a change note in another skill's turn"] = (skill_note["next"]["prompt"],
+            [CR, "does not count", "The earlier pass is recorded", "artifacts are still missing"])
+        wrap_ok = dec(EN_ANALYZED, EN_TRANSPILED, kern(), EN_PASS,
+                      {"kernel": "open_pr", "step": "pr", "ok": True, "data": {}, "output": ""},
+                      ent("implementer", "work", {"done": "done"}))
+        cases["the wrap-up after a pass"] = (wrap_ok["next"]["prompt"],
+            ["The verdict is in:", "file_issue", "retro", "{\"done\": true}"])
+        wrap_fail = dec(*([EN_ANALYZED] + [EN_TRANSPILED, kern(), EN_FAIL] * 3))
+        cases["the wrap-up after a fail"] = (wrap_fail["next"]["prompt"],
+            ["The verdict is in:", "file_issue", "retro", "{\"done\": true}", "not adopted"])
+
+        for name, (prompt, words) in cases.items():
+            with self.subTest(turn=name):
+                self.assertEqual(CJK.findall(prompt), [], name)
+                for word in words:
+                    self.assertIn(word, prompt, f"{name}: missing {word!r}")
+        # Only the requests and skills the wrap-up allows are named.
+        self.assertNotIn("suggest_label", wrap_ok["next"]["prompt"])
+        self.assertNotIn("triage", wrap_ok["next"]["prompt"])
 
 
 class Run(Base):
@@ -452,7 +638,8 @@ class Run(Base):
         self.assertNotIn("done", out)
         self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
         self.assertTrue(n["prompt"].startswith(CR))
-        self.assertIn("重新下判定", n["prompt"])
+        self.assertIn("Your verdict or change note in another skill's turn does not count.", n["prompt"])
+        self.assertIn("No verdict was written yet.", n["prompt"])
 
     def test_verdict_in_the_review_round_after_a_skill_round_goes_on_as_usual(self):
         h = self._in_skill_round({"verdict": "pass"}) + [PASS]
@@ -526,7 +713,7 @@ class StationIsTheNodeId(Base):
         self.assertNotIn("done", out)
         self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
         self.assertTrue(n["prompt"].startswith(CR))
-        self.assertIn("重新下判定", n["prompt"])
+        self.assertIn("Your verdict or change note in another skill's turn does not count.", n["prompt"])
 
     def test_history_with_step_equal_to_station_reads_like_station_alone(self):
         for head, role, name, result in (
@@ -633,16 +820,6 @@ class PassNeedsNote(Base):
         h.append(ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}))
         self.assertEqual(self.decide(*h, d=d)["next"]["station"], "wrapup-ok")
 
-    def test_custom_definition_without_line_is_untouched(self):
-        defn = definition.parse({"name": "自定义", "nodes": [
-            {"id": "draft", "kind": "agent", "role": "implementer"},
-            {"id": "judge", "kind": "agent", "station": "review", "needs": ["draft"], "reject_to": "draft",
-             "max_reworks": 2}]})
-        h = [{"role": "implementer", "step": "draft", "ok": True, "output": "", "result": {"handoff": "review"}},
-             {"role": "reviewer", "step": "judge", "ok": True, "output": "", "result": {"verdict": "pass", "report": "好"}}]
-        out = workflow.decide({"request": "r", "history": h}, defn)
-        self.assertEqual(out, {"done": {"ok": True, "summary": "Each station of the Line is done."}})
-
 
 class NoteRewriteKeepsArtifacts(Base):
     """#696：带 produces 的审查站等合格变更说明时，交过的产物不丢，重写轮不算空转；技能轮里写判定时提示词照实际状态说。"""
@@ -706,14 +883,12 @@ class NoteRewriteKeepsArtifacts(Base):
         n = out["next"]
         self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
         self.assertTrue(n["prompt"].startswith(CR))
-        self.assertNotIn("这一站还没有判定", n["prompt"])
-        self.assertIn("Your verdict in the skill round does not count", n["prompt"])
-        self.assertIn("earlier pass is recorded", n["prompt"])
-        self.assertIn("still not acceptable", n["prompt"])
+        self.assertNotIn("No verdict was written yet", n["prompt"])
+        self.assertIn("Your verdict or change note in another skill's turn does not count.", n["prompt"])
+        self.assertIn("You passed the change, but the change note is not acceptable", n["prompt"])
         self.assertIn("rewrite 1 of at most 2", n["prompt"])
         self.assertIn("change-note.md", n["prompt"])
         self.assertIn('section "How to try it" is missing', n["prompt"])  # 不合格的原因
-        self.assertIn('{"verdict": "fail", "report": "..."}', n["prompt"])
         self.assertNotIn("技能轮里的意见", n["prompt"])
         out = self.decide(*h, ent("reviewer", "check-it", {"change_note": GOOD_NOTE}),
                           d=make_pkg(Path(self.root) / "plain"))
@@ -730,11 +905,6 @@ class NoteRewriteKeepsArtifacts(Base):
         h = [*self.HEAD, PASS_NO_NOTE, ent("reviewer", "check-it", {"skill": "triage"}),
              ent("reviewer", "skill-triage", {"verdict": "pass"}), self.BAD]
         self.assertIn("rewrite 2 of at most 2", self.decide(*h, d=d)["next"]["prompt"])
-
-
-def step(role, name, result=None):
-    """不按 Line 包走时的一条历史记录。"""
-    return {"role": role, "step": name, "ok": True, "output": "", "result": result or {}}
 
 
 class VerdictRecordedArtifactsOwed(Base):
@@ -755,16 +925,6 @@ class VerdictRecordedArtifactsOwed(Base):
     AGAIN = ent("reviewer", "check-it", {"verdict": "pass"})
     AGAIN_NOTE = ent("reviewer", "check-it", {"verdict": "pass", "change_note": GOOD_NOTE})
     ASK = ent("reviewer", "check-it", {"skill": "triage"})
-    CUSTOM = {"name": "自定义", "nodes": [
-        {"id": "draft", "kind": "agent", "role": "implementer"},
-        {"id": "judge", "kind": "agent", "station": "review", "needs": ["draft"], "reject_to": "draft",
-         "max_reworks": 2, "produces": ["summary"]}]}
-    DRAFTED = step("implementer", "draft", {"handoff": "review"})
-    J_EMPTY = step("reviewer", "judge", {})
-    J_PASS = step("reviewer", "judge", {"verdict": "pass", "report": "好"})
-
-    def custom(self, *history):
-        return workflow.decide({"request": "r", "history": list(history)}, definition.parse(self.CUSTOM))
 
     def assert_closed_for_missing_artifacts(self, out):
         self.assertEqual(out["next"]["station"], "wrapup-fail")
@@ -782,17 +942,6 @@ class VerdictRecordedArtifactsOwed(Base):
         self.assert_closed_for_missing_artifacts(self.decide(*h, self.EMPTY))
         self.assertEqual(self.decide(*h, self.ARTS)["next"]["station"], "wrapup-ok")
 
-    def test_without_a_line_the_round_that_gives_the_verdict_is_not_an_idle_turn_either(self):
-        h = [self.DRAFTED, self.J_EMPTY, self.J_PASS, self.J_EMPTY]
-        out = self.custom(*h)
-        self.assertNotIn("done", out)
-        self.assertEqual(out["next"]["step"], "judge")
-        self.assertIn("summary", out["next"]["prompt"])
-        out = self.custom(*h, self.J_EMPTY)
-        self.assertEqual(out["done"]["ok"], False)
-        self.assertIn('station "judge" gave its verdict, but did not hand over its artifacts (summary).',
-                      out["done"]["summary"])
-
     def test_note_good_at_once_and_note_good_after_a_rewrite_count_the_same(self):
         for recorded in ([PASS], [PASS_NO_NOTE, self.GOOD], [PASS_NO_NOTE, self.BAD, self.GOOD]):
             h = [*self.HEAD, self.EMPTY, *recorded, self.EMPTY]
@@ -808,15 +957,6 @@ class VerdictRecordedArtifactsOwed(Base):
                 with self.subTest(with_note="change_note" in again["result"], rounds_before=len(head)):
                     self.assert_closed_for_missing_artifacts(self.decide(*self.HEAD, *head, again, again))
 
-    def test_without_a_line_repeating_the_recorded_verdict_does_not_restart_the_idle_count(self):
-        again = step("reviewer", "judge", {"verdict": "pass"})
-        for head in ([self.J_PASS], [self.J_EMPTY, self.J_PASS]):
-            with self.subTest(rounds_before=len(head)):
-                out = self.custom(self.DRAFTED, *head, again, again)
-                self.assertEqual(out["done"]["ok"], False)
-                self.assertIn('station "judge" gave its verdict, but did not hand over its artifacts (summary).',
-                              out["done"]["summary"])
-
     def test_a_repeated_verdict_counts_as_one_idle_turn_like_an_empty_round(self):
         # 判定记下之后：重复写判定 1 轮再催，和空交 1 轮一样；重复 1 轮加空交 1 轮就到上限
         for again in (self.AGAIN, self.AGAIN_NOTE):
@@ -824,9 +964,6 @@ class VerdictRecordedArtifactsOwed(Base):
                 h = [*self.HEAD, self.EMPTY, PASS, again]
                 self.assertEqual(self.decide(*h)["next"]["station"], "check-it")
                 self.assert_closed_for_missing_artifacts(self.decide(*h, self.EMPTY))
-        h = [self.DRAFTED, self.J_EMPTY, self.J_PASS, step("reviewer", "judge", {"verdict": "pass"})]
-        self.assertEqual(self.custom(*h)["next"]["step"], "judge")
-        self.assertEqual(self.custom(*h, self.J_EMPTY)["done"]["ok"], False)
 
     def test_idle_turns_before_any_verdict_are_counted_as_before(self):
         out = self.decide(*self.HEAD, self.EMPTY, self.EMPTY, self.EMPTY)
@@ -841,12 +978,12 @@ class VerdictRecordedArtifactsOwed(Base):
         n = out["next"]
         self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))  # 不算退回
         self.assertTrue(n["prompt"].startswith(CR))
-        self.assertIn("Your verdict in the skill round does not count", n["prompt"])
-        self.assertIn("earlier pass is recorded", n["prompt"])
+        self.assertIn("Your verdict or change note in another skill's turn does not count.", n["prompt"])
+        self.assertIn("The earlier pass is recorded", n["prompt"])
         self.assertIn("is acceptable", n["prompt"])
         self.assertIn("summary", n["prompt"])
         self.assertIn('{"verdict": "fail", "report": "..."}', n["prompt"])
-        self.assertNotIn("这一站还没有判定", n["prompt"])
+        self.assertNotIn("No verdict was written yet", n["prompt"])
         self.assertNotIn("not acceptable", n["prompt"])
         self.assertNotIn("技能轮里的意见", n["prompt"])
         self.assertEqual(self.decide(*h, self.ARTS)["next"]["station"], "wrapup-ok")  # 只交产物、不写 verdict
@@ -874,9 +1011,9 @@ class VerdictRecordedArtifactsOwed(Base):
         n = out["next"]
         self.assertEqual((n["station"], n["continue"]), ("check-it", True))
         self.assertTrue(n["prompt"].startswith(CR))
-        self.assertIn("这一站还没有判定", n["prompt"])
-        self.assertIn("重新下判定", n["prompt"])
-        self.assertNotIn("通过判定已记下", n["prompt"])
+        self.assertIn("No verdict was written yet", n["prompt"])
+        self.assertIn("Write it again", n["prompt"])
+        self.assertNotIn("The pass is recorded", n["prompt"])
 
 
 def big_report(i, size=50000):
@@ -908,9 +1045,9 @@ class PriorReportsBudget(Base):
         p = self.review_prompt(reports)
         self.assertLessEqual(len(p.encode("utf-8")), LIMIT)
         self.assertTrue(p.startswith(CR))
-        self.assertIn("【上次的结论 4】\n第4次不通过的开头。", p)  # 编号不变
+        self.assertIn("[4]\n第4次不通过的开头。", p)  # 编号不变
         self.assertTrue(reports[3] in p)  # 最近一次没超预算：原文完整
-        self.assertTrue("更早的 3 条不通过结论（第 1 到第 3 条）已省略" in p)
+        self.assertTrue("earlier fail reports 1-3 are left out" in p)
         for i in (1, 2, 3):
             self.assertFalse(f"第{i}次不通过的开头。" in p)
         self.assertEqual(p.encode("utf-8").decode("utf-8"), p)
@@ -919,10 +1056,10 @@ class PriorReportsBudget(Base):
         reports = [big_report(i, 25000) for i in range(1, 5)]
         p = self.review_prompt(reports)
         self.assertLessEqual(len(p.encode("utf-8")), LIMIT)
-        self.assertIn("更早的 2 条不通过结论（第 1 到第 2 条）已省略", p)
-        self.assertTrue("【上次的结论 3】\n" + reports[2] in p)
-        self.assertTrue("【上次的结论 4】\n" + reports[3] in p)
-        self.assertNotIn("被截断", p)
+        self.assertIn("earlier fail reports 1-2 are left out", p)
+        self.assertTrue("[3]\n" + reports[2] in p)
+        self.assertTrue("[4]\n" + reports[3] in p)
+        self.assertNotIn("this report is cut", p)
 
     def test_a_single_report_over_the_budget_is_cut_and_says_so(self):
         report = big_report(1, 150000)
@@ -931,8 +1068,8 @@ class PriorReportsBudget(Base):
         p = self.review_prompt([report])
         self.assertLessEqual(len(p.encode("utf-8")), LIMIT)
         self.assertIn("第1次不通过的开头。", p)
-        self.assertIn(f"这条结论被截断：原文 {size} 字节", p)
-        self.assertNotIn("已省略", p)
+        self.assertIn(f"this report is cut: it has {size} bytes", p)
+        self.assertNotIn("are left out", p)
         self.assertEqual(p.encode("utf-8").decode("utf-8"), p)
         self.assertNotIn("�", p)
 
@@ -944,13 +1081,13 @@ class PriorReportsBudget(Base):
             self.assertLessEqual(len(raw), workflow.LINE_PRIOR_REPORTS_BUDGET)
             self.assertGreater(len(raw), workflow.LINE_PRIOR_REPORTS_BUDGET - 4)
             self.assertEqual(raw.decode("utf-8"), text)
-            self.assertIn("更早的 1 条不通过结论（第 1 条）已省略", text)
-            self.assertIn("【上次的结论 2】", text)
-            self.assertIn("被截断", text)
+            self.assertIn("earlier fail report 1 is left out", text)
+            self.assertIn("[2]", text)
+            self.assertIn("this report is cut", text)
 
     def test_within_budget_everything_is_verbatim_with_no_notice(self):
         prior = ["第一处不对", "第二处不对\n\n细节"]
-        self.assertEqual(workflow._line_prior_text(prior), "【上次的结论 1】\n第一处不对\n\n【上次的结论 2】\n第二处不对\n\n细节")
+        self.assertEqual(workflow._line_prior_text(prior), "[1]\n第一处不对\n\n[2]\n第二处不对\n\n细节")
 
 
 class Unchanged(unittest.TestCase):

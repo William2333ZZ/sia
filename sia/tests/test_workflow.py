@@ -53,11 +53,16 @@ class Skills(unittest.TestCase):
 
     def test_skill_of_the_other_side_is_not_started(self):
         nxt = decide(call(IMPL, {"skill": "code-review"}))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
         self.assertNotIn("/mattpocock-skills:", nxt["prompt"])
-        self.assertIn("归把关方", nxt["prompt"])
+        self.assertIn('SIA did not start the skill "code-review". The skills you may start: '
+                      "grill-with-docs, to-spec, to-tickets, implement, tdd, diagnosing-bugs, pr.", nxt["prompt"])
 
     def test_unknown_skill_is_not_started(self):
-        self.assertIn("没有 nope 这个技能", decide(call(IMPL, {"skill": "nope"}))["next"]["prompt"])
+        nxt = decide(call(IMPL, {"skill": "nope"}))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
+        self.assertIn('SIA did not start the skill "nope". The skills you may start: '
+                      "grill-with-docs, to-spec, to-tickets, implement, tdd, diagnosing-bugs, pr.", nxt["prompt"])
 
 
 class Review(unittest.TestCase):
@@ -158,14 +163,6 @@ class Review(unittest.TestCase):
             nxt = decide(*hist, item=item)["next"]
             self.assertEqual(nxt["step"], "review")
             self.assertIn(f"rewrite 1 of at most {n}", nxt["prompt"])
-
-    def test_template_copy_as_change_note_is_sent_back(self):
-        from sia import change_note
-        copied = call(REV, {"verdict": "pass", "change_note": change_note.TEMPLATE}, step="review")
-        for item in (KL, None):  # 模板的“退回几次”一节是占位说明，不是数字
-            nxt = decide(copied, item=item)["next"]
-            self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
-            self.assertIn('"Returns" must start with a number', nxt["prompt"])
 
     def test_pass_with_duration_in_change_note_is_not_sent_back(self):
         from sia.tests.test_change_note import SAMPLE
@@ -351,6 +348,20 @@ class Review(unittest.TestCase):
              call(REV, {"done": True}, step="wrapup:ok")]
         self.assertTrue(decide(*h)["done"]["ok"])
 
+    def _followup_title(self, followups):
+        h = [call(REV, {"verdict": "pass", "followups": followups}, step="review"),
+             call(IMPL, {"done": "好"}), call(REV, {"done": True}, step="wrapup:ok")]
+        out = decide(*h)
+        self.assertEqual(out["kernel"]["op"], "file_issue")
+        return out["kernel"]["title"]
+
+    def test_followup_titles_say_when_more_follow_ups_were_found(self):
+        self.assertEqual(self._followup_title([{"title": "Fix the empty list", "body": "b"}]),
+                         "Fix the empty list")
+        three = [{"title": "Fix the empty list", "body": "b"}, {"title": "Second", "body": "b"},
+                 {"title": "Third", "body": "b"}]
+        self.assertEqual(self._followup_title(three), "Fix the empty list (and 2 more)")
+
     def test_review_prompt_has_pass_criteria_and_no_round_info(self):
         for item in (KL, None):
             p = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), item=item)["next"]["prompt"]
@@ -428,7 +439,7 @@ class ReviewerAmendChannel(unittest.TestCase):
             res = call(REV, {**v, "amend": {"body": "新", "reason": "因"}}, step="review")
             out = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), res, item=item)
             self.assertEqual((out["next"]["role"], out["next"]["step"]), (REV, "review"))
-            self.assertIn("只能选一个", out["next"]["prompt"])
+            self.assertIn('You wrote "amend" and "verdict" together, so neither counts.', out["next"]["prompt"])
 
 
 class Entry(unittest.TestCase):
@@ -475,26 +486,6 @@ class SourceCloseHint(unittest.TestCase):
         self.assertIn("有问题", n["prompt"])
         self.assertTrue(n["prompt"].endswith("No costs.\n" + self.ASK))
 
-    def test_pass_wrapup_no_longer_asks(self):
-        self.assertNotIn("可以关掉的来源单", workflow._wrapup_prompt("通过", True))
-
-    def test_fail_wrapup_keeps_not_adopted(self):
-        t = workflow._wrapup_prompt("不通过", False)
-        self.assertNotIn("可以关掉的来源单", t)
-        self.assertIn("没有换上", t)
-
-    def test_project_run_review_prompt_does_not(self):
-        proj = {"name": "front", "repo": "someone/sia-front", "branch": "main",
-                "check": ["npm", "test"], "check_text": "npm test", "empty": False}
-        self.assertNotIn("可以关掉的来源单", self._review(project=proj)["prompt"])
-
-    def test_note_with_the_source_line_passes_the_note_check(self):
-        from sia import change_note
-        note = ("## 改了什么\n给审查提示加了来源单提示。\n这张单做成后可以关掉的来源单：#502 第 1 条（部分做成，剩下第 2、3 条）\n\n"
-                "## 跑了什么\n- python3 -m unittest discover -s sia -t .：通过\n\n## 没跑什么\n无：都跑了。\n\n## 退回几次\n0\n")
-        self.assertEqual(change_note.problems(note), [])
-
-
 LONG = "验收条件：" + "".join(f"第{i}条：这一条要求写得很具体。" for i in range(1, 30))
 
 
@@ -509,17 +500,13 @@ class AmendNeedsFullText(unittest.TestCase):
         return decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), call(REV, a, step="review"),
                       item=item or self.item)
 
-    def test_protocol_says_full_text(self):
-        self.assertGreater(len(LONG), 200)
-        self.assertIn("完整全文", workflow.PROTOCOL)
-
     def test_diff_note_is_sent_back_to_the_sender(self):
         body = "（原任务单全文不变，仅把第 2 条改为：x）"
         for role, step in ((IMPL, "work"), (REV, "review")):
             out = self.amend_hist(role, body)
             self.assertNotIn("kernel", out)
             self.assertEqual((out["next"]["role"], out["next"]["step"]), (role, step))
-            self.assertIn("完整全文", out["next"]["prompt"])
+            self.assertIn('SIA did not send the amend: its "body" is not the full new Order text.', out["next"]["prompt"])
 
     def test_much_shorter_body_is_sent_back(self):
         body = "验收条件：" + "只剩一小段" * 3

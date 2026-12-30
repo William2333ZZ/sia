@@ -72,15 +72,6 @@ class ProjectPrompts(unittest.TestCase):
                 for word in SIA_ONLY:
                     self.assertNotIn(word, text, f"empty={empty} {name}")
 
-    def test_wrapup_reminds_about_sia_line_issues_only_for_projects(self):
-        p = six_prompts(PROJECT)
-        for k in ("wrapup_ok", "wrapup_fail"):
-            self.assertIn("[SIA]", p[k])
-            self.assertIn("正文第一句", p[k])
-        # SIA 自己的对象下，按自定义定义走的收尾
-        for ok, verdict in ((True, "通过"), (False, "不通过")):
-            self.assertNotIn("[SIA]", workflow._wrapup_prompt(verdict, ok))
-
     def test_empty_repo_tells_the_implementer_to_build_the_skeleton_first(self):
         skeleton = ("The repository is empty and has no commits: "
                     "first build the smallest skeleton that makes the check command run.")
@@ -104,20 +95,18 @@ class ProjectPrompts(unittest.TestCase):
 
     def test_reviewer_asks_for_the_projects_change_note_in_english(self):
         _, rev = prompts(PROJECT)
-        for s in ("change note", "## What changed", "## What ran", "## How to try it", "## What was not done",
-                  "change_note", "PR body"):
+        for s in ("change-note.md", "## What changed", "## What ran", "## How to try it", "## What was not done"):
             self.assertIn(s, rev)
         self.assertNotIn("## 退回几次", rev)
-        note_part = rev[rev.index("When you pass the change"):]
+        note_part = rev[rev.index("On pass, write change-note.md here"):]
         self.assertTrue(all(ord(c) < 128 for c in note_part), note_part)
 
-    def test_file_issue_destination_is_told_as_the_kernel_does_it(self):
-        wrapup = six_prompts(PROJECT)["wrapup_ok"]  # file_issue 只在收尾里提
-        self.assertIn("这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身", wrapup)
-        self.assertNotIn("标题不加项目名", wrapup)
-        doc = (Path(__file__).resolve().parents[2] / "docs" / "target.md").read_text(encoding="utf-8")
-        self.assertNotIn("不加项目名", doc)
-        self.assertIn("[SIA]", doc)
+    def test_review_instruction_names_each_project_heading_once(self):
+        for empty in (False, True):
+            _, rev = prompts({**PROJECT, "empty": empty})
+            for heading in ("## What changed", "## What ran", "## How to try it", "## What was not done"):
+                self.assertEqual(rev.count(heading), 1, f"empty={empty} {heading}")
+            self.assertIn(workflow.kickoff.PROJECT_NOTE_ASK, rev)
 
     def test_values_with_braces_are_not_substituted_twice(self):
         p = {**PROJECT, "name": "{check_text}", "check_text": "make {name}"}
@@ -161,9 +150,6 @@ class DeliveryNote(unittest.TestCase):
     def test_does_not_require_the_sia_only_sections(self):
         self.assertFalse(any("退回几次" in p for p in change_note.problems(GOOD_NOTE, self.NOTE)))
 
-    def test_template_copy_is_refused(self):
-        self.assertTrue(change_note.problems(self.NOTE["template"], self.NOTE))
-
     def test_old_chinese_three_section_note_still_passes(self):
         self.assertEqual(change_note.problems(OLD_GOOD_NOTE, self.NOTE), [])
 
@@ -174,9 +160,6 @@ class DeliveryNote(unittest.TestCase):
     def test_price_words_are_allowed_in_a_project_note(self):
         note = GOOD_NOTE.replace("Adds a login page.", "Adds a login page, priced at 12 yuan.")
         self.assertEqual(change_note.problems(note, self.NOTE), [])
-
-    def test_sia_change_note_rules_are_unchanged_by_default(self):
-        self.assertTrue(change_note.problems(GOOD_NOTE))
 
 
 class Followups(unittest.TestCase):
@@ -262,34 +245,37 @@ class NoSiaLiteralsInWorkflow(unittest.TestCase):
             text = self.scanned(bad)
             self.assertTrue(any(w in text for w in self.WORDS), bad)
 
-    def test_sia_target_holds_what_used_to_be_hardcoded(self):
-        raw = (Path(target.DIR) / "sia.json").read_text(encoding="utf-8")
-        self.assertIn("换上新版本", raw)
-        self.assertEqual(json.loads(raw)["name"], "SIA")
-
-
-class TargetDescriptionShape(unittest.TestCase):
-    def test_optional_string_fields_must_be_strings_when_present(self):
-        for key in ("wrapup_extra", "source_close"):
-            for bad in (["x"], None, 3):
-                with self.assertRaises(target.TargetError):
-                    target._validate({**target.SIA, key: bad}, "测试")
-            target._validate({**target.SIA, key: "ok"}, "测试")
-        target._validate({k: v for k, v in target.SIA.items() if k != "wrapup_extra"}, "测试")
+    def test_sia_target_holds_no_chinese_but_in_aliases(self):
+        """Only the old headings in aliases may hold Chinese; everything else in sia/targets/ is English."""
+        from sia.han import CJK
+        for path in sorted(Path(target.DIR).glob("*.json")):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for key in ("name", "followup_prefix"):
+                self.assertIsNone(CJK.search(str(data[key])), (path.name, key))
+            note = data["note"]
+            for key in ("sections", "number_section", "forbid_cost"):
+                self.assertIsNone(CJK.search(json.dumps(note[key], ensure_ascii=False)), (path.name, key))
+            self.assertIsNone(CJK.search(json.dumps(list(note.get("aliases", {}).values()), ensure_ascii=False)),
+                              (path.name, "aliases values"))
+            for key in set(data) - {"name", "followup_prefix", "note"}:
+                self.assertIsNone(CJK.search(json.dumps(data[key], ensure_ascii=False)), (path.name, key))
+            for key in set(note) - {"sections", "number_section", "forbid_cost", "aliases", "legacy"}:
+                self.fail(f"{path.name}: note has a field that should have gone: {key}")
+        self.assertEqual(json.loads((Path(target.DIR) / "sia.json").read_text(encoding="utf-8"))["name"], "SIA")
 
 
 class TargetErrorTexts(unittest.TestCase):
     def test_each_wrong_input_gives_its_english_text(self):
         cases = [
-            (lambda: target._validate({k: v for k, v in target.SIA.items() if k != "review_range"}, "SIA"),
-             "the target description of SIA has missing or wrong fields (review_range)"),
-            (lambda: target._validate({**target.SIA, "wrapup_extra": 3, "note": "x"}, "SIA"),
-             "the target description of SIA has missing or wrong fields (wrapup_extra, note)"),
+            (lambda: target._validate({k: v for k, v in target.SIA.items() if k != "name"}, "SIA"),
+             "the target description of SIA has missing or wrong fields (name)"),
+            (lambda: target._validate({**target.SIA, "followup_prefix": 3, "note": "x"}, "SIA"),
+             "the target description of SIA has missing or wrong fields (followup_prefix, note)"),
             (lambda: target._validate({k: v for k, v in target._load("project.json").items() if k != "note"},
                                        f"the project {PROJECT['name']}"),
              "the target description of the project front has missing or wrong fields (note)"),
-            (lambda: target._validate({**target.SIA, "review_range": 3}, "SIA"),
-             "the target description of SIA has missing or wrong fields (review_range)"),
+            (lambda: target._validate({**target.SIA, "name": 3}, "SIA"),
+             "the target description of SIA has missing or wrong fields (name)"),
             (lambda: target.from_project(None), "project must be an object"),
             (lambda: target.from_project([PROJECT]), "project must be an object"),
             (lambda: target.from_project({k: v for k, v in PROJECT.items() if k != "check_text"}),

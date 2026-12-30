@@ -52,7 +52,6 @@ LEFT_OUT = {
         "sia/tests/test_order_picking.py::test_picking_can_cite_new_item_4_and_serve_b7",
         "sia/tests/test_order_picking.py::test_real_only_read_from_checklist",
         "sia/tests/test_order_picking.py::test_docs_describe_second_class",
-        "sia/tests/test_picking_evidence_rule.py::test_rule_12_untouched",
         "sia/tests/test_picking_evidence_rule.py::ChecklistAndGoalHonest"),
     "a test that counts on files which only the whole version has": (
         "sia/tests/test_glossary.py::test_unused_words_are_left_out",),
@@ -71,26 +70,10 @@ def judge(o):
 # {files: ((what the version says, what a new home gets), ...)}, applied in order.
 REWORDED = {
     "sia/workflow.py": ((r"；用户本人的方向：\n\"[^\"]*\"）", "）"),),
-    "docs/agents/issue-tracker.md": (
-        (r"The repo is `William2333ZZ/sia`\. Pass `-R William2333ZZ/sia` to every",
-         "The repository is the one this home's Orders live in, and your task names it. If it names none, run no `gh` command. "
-         "Otherwise pass `-R <owner>/<repo>` to every"),),
     "docs/agents/domain.md": ((r"real cases in", "cases in"),),
     "docs/agents/decision-policy.md": (
-        (r"用户指示（原话：“[^”]*”），", ""),
         (r"(?m)^- \*\*例子\*\*：.*#\d.*$", "- **例子**：暂无案例，等有了再补。"),
         (r"无。原 \d+ 处[^\n]*", "无。")),
-    "docs/agents/triage-role.md": (
-        (r"前四例取自 `sia/tests/decision_cases\.json`[^\n]*", "以下示例和编号都是虚构的。"),
-        (r"（借演练 #\d+ 的情形：", "（虚构："),
-        (r"（工作项 #\d+）", ""),
-        (r"#(\d{3})\b", r"#9\1")),
-    "docs/agents/picking-work.md": (
-        (r"依据：\[选活演练\]\([^)]*\) 和工作项 #\d+。", ""),
-        (r"\*\*Kernel 侧的活也可以提成单（#\d+）。\*\* `kernel_line\.scope` 已是 `all`，",
-         "**Kernel 侧的活，只有 Kernel Line 开着才提成单。** 目标页写着它关着时，本条不用，只写 `needs_kernel`：内核会直接退回这样的单。"),
-        (r"选活缺的只是“谁来提”。所以自举清单里内核一侧的未满足条件（如 [^（）]*）不再只写",
-         "所以验收清单里内核一侧的未满足条件不只写")),
     "docs/order-format.md": (
         (r"Work item #\d+ \(step 1 of #\d+\)\. ", ""),
         (r"; cases are in \[[^\n]*?\]\([^)]*\); the research behind it is in \[order-intake\.md\]\([^)]*\)", ""),
@@ -103,21 +86,16 @@ REWORDED = {
         (r"（[^（）\n]*(?<!`)#(?!9\d{3})\d{2,}[^（）\n]*）", ""),
         (r" \([^()\n]*(?<!`)#(?!9\d{3})\d{2,}[^()\n]*\)", ""),
         (r"(?<!`)#(?!9\d{3})(\d{3,})\b", r"#9\1")),
-    "sia/tests/test_triage_role.py": ((r"#(162|520)\b", r"#9\1"),),
     "sia/tests/test_decision_policy.py": (
         (r'(?m)^ +self\.assertIn\("#214", rules\["L"\]\)\n +case1 = .*\n +self\.assertIn\("#190".*\n', ""),
         (r', "docs/research"\)', ")")),
-    "sia/tests/test_lessons_premise.py": ((r'"#\d+", ', ""),),
-    "sia/tests/test_lessons_squash.py": ((r'"#\d+", ', ""),),
-    "sia/tests/test_picking_owner_goal.py": ((r'"#\d+",', ""),),
-    "sia/tests/test_picking_evidence_rule.py": (
-        (r"(?m)^# #\d+: the keeper half .*\n", ""),
-        (r"from sia\.tests\.test_goal_doc import RULE_12_SHA256\n", "")),
+    "sia/tests/test_picking_evidence_rule.py": ((r"(?m)^# #\d+: the keeper half .*\n", ""),),
+    "sia/tests/test_picking_work.py": ((r"order\.goal_items\(\)\[\(3, 2\)\]", '"第二条的原文。"'),),
+    "sia/tests/test_lessons_premise.py": ((r'(?m)^ +self\.assertNotIn\("\w+", text\)\n(?= +names = )', ""),),
     "sia/tests/test_order_picking.py": (
         (r"第三节第 2 条 “An Agent approves[^”]*”", "第三节第 2 条 第二条的原文。"),
         (r"def judge\(o\):\n    return order\.judge\(o, LINES\)\n", PICKING_TESTS_PAGES),
-        (r"goal=goal, conditions=COND\)", "goal=goal or GOAL, conditions=COND, real_only=REAL_ONLY)"),
-        (r"（p1）#452", "（p1）#9452")),
+        (r"goal=goal, conditions=COND\)", "goal=goal or GOAL, conditions=COND, real_only=REAL_ONLY)")),
     "sia/tests/test_order_title_why.py": (
         (r"import PICKING\n", "import PICKING, judge\n"),
         (r"def judge\(o\):\n    return order\.judge\(o, LINES\)\n\n\n", "")),

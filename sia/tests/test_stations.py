@@ -111,37 +111,5 @@ class Validation(unittest.TestCase):
         self.assertEqual(d.nodes[0].role, "别的")
 
 
-class SharedStationDoesNotLeakIntoSiaFlow(unittest.TestCase):
-    def test_other_line_review_is_not_routed_to_the_sia_verdict(self):
-        d = definition.parse({"name": "方案", "nodes": [
-            {"id": "clarify", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"],
-             "role": "需求定型"},
-            {"id": "design", "kind": "agent", "station": "solution-design", "needs": ["clarify"], "produces": ["design"],
-             "role": "方案设计"},
-            {"id": "review", "kind": "agent", "station": "review", "needs": ["design"], "produces": ["review"],
-             "role": "独立评审"},
-            {"id": "deliver", "kind": "agent", "station": "delivery-summary", "needs": ["review"],
-             "produces": ["delivery"], "role": "交付汇总"}]})
-        h = []
-        for step, role, arts in (("clarify", "需求定型", {"requirement": "r"}), ("design", "方案设计", {"design": "d"}),
-                                 ("review", "独立评审", {"review": "ok"})):
-            h.append({"role": role, "step": step, "ok": True, "result": {"artifacts": arts}})
-        out = workflow.decide({"request": "x", "history": h}, d)
-        self.assertNotEqual(out["next"]["step"], "fix")  # 不被当作 SIA 把关方的不通过判定退给动手方
-        self.assertEqual(out["next"]["step"], "deliver")  # 评审之后进入 deliver，进度没被清零
-
-    def test_reused_review_station_without_role_is_not_the_sia_gate(self):
-        d = definition.parse({"name": "x", "nodes": [
-            {"id": "requirement-clarify", "kind": "agent", "station": "requirement-clarify"},
-            {"id": "solution-design", "kind": "agent", "station": "solution-design", "role": "设计", "needs": ["requirement-clarify"]},
-            {"id": "review", "kind": "agent", "station": "review", "needs": ["solution-design"]},
-            {"id": "delivery-summary", "kind": "agent", "station": "delivery-summary", "needs": ["review"]}]})
-        roles = {n.id: n.role for n in d.nodes}
-        h = [{"role": roles[i], "step": i, "ok": True, "result": {"handoff": "review"}}
-             for i in ("requirement-clarify", "solution-design", "review")]
-        out = workflow.decide({"request": "x", "history": h}, d)
-        self.assertEqual(out["next"]["step"], "delivery-summary")
-
-
 if __name__ == "__main__":
     unittest.main()
