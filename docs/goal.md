@@ -1,6 +1,6 @@
 # 目标
 
-**主人的目标以目标仓库里的 `GOAL.md` 为准。** 本文件是这份仓库里照它写的一份，用来给选活和 `judge` 提供可引用的条号（`judge` 只看得到仓库里的文件）。照的是内核 2026-12-11 读到的那一版 `GOAL.md`；两者不一致时以 `GOAL.md` 为准。
+**主人的目标以目标仓库里的 `GOAL.md` 为准。** 本文件是这份仓库里照它写的一份，用来给选活和 `judge` 提供可引用的条号（`judge` 只看得到仓库里的文件）。照的是主人在 2026-12-24 改过的那一版 `GOAL.md`；两者不一致时以 `GOAL.md` 为准。
 
 SIA 选下一件事时读这份文档（规矩见 [选活的规矩](agents/picking-work.md)）。
 
@@ -47,9 +47,9 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 只把不变的底线写死（上限、叫停、换上前的审查和检查、记录），顺序和用什么技能交给 Agent。
 - 懂技术或懂行的人设计 Line；不懂技术的人下 Order、验收 Deliverable。
 
-## 三、当前阶段的唯一优先：照主人 GOAL.md 的六项 Current priorities，按顺序
+## 三、当前阶段的唯一优先：照主人 GOAL.md 的七项 Current priorities，按顺序
 
-共六条，按顺序。每条开头的英文是主人在 `GOAL.md` 里的原句，逐字照抄；后面的中文是解释。选活草稿引用某一条时，整条（英文加中文）照抄。
+共七条，按顺序。每条开头的英文是主人在 `GOAL.md` 里的原句，逐字照抄；后面的中文是解释。选活草稿引用某一条时，整条（英文加中文）照抄。
 
 1. Keep running unattended: always on, self-resume, the guard rolls back by itself. 无人值守时一直运行：一直开着、停下后自己恢复、看护程序自己退回。
 2. An Agent approves Orders; the owner is asked only for exceptions. 由一个 Agent 批准 Order，只有例外才问主人。
@@ -57,6 +57,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 4. SIA's agents work with pstack skills. SIA 的 Agent 用 pstack 的技能干活。
 5. Each project names its own Line; onboarding a project is one command. 每个项目写明自己走哪条 Line；接入一个项目只要一条命令。
 6. The console becomes the front door: place an Order, answer a question, stop and resume. 控制台成为入口：下 Order、回答问题、停下和恢复。
+7. Easy for others to install and use. 方便其他人安装和使用：只照 README 就能装上，用一条命令接上自己的项目，下 Order 后拿到检查过的改动。
 
 每条怎么算做成见 [验收清单](bootstrap-acceptance.md)，各条对应哪些 B 大组见清单的“Groups and the goal items”一段。
 
@@ -66,7 +67,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 
 ## 附录：离闭环还差什么
 
-只依据仓库里查得到的；内核、看护程序和控制台那边的东西仓库里没有，写“查不到”。仓库里的文档记了内核一侧的事时，只当“记载”引用，不当已证实的事实。盘点基于基线提交。前六节与第三节六条一一对应；后面两节不带编号，是旧附录里不单独对应某一项优先的内容（属于 GOAL.md 的“It also improves itself the same way”）。
+只依据仓库里查得到的；内核、看护程序和控制台那边的东西仓库里没有，写“查不到”。仓库里的文档记了内核一侧的事时，只当“记载”引用，不当已证实的事实。盘点基于基线提交。前七节与第三节七条一一对应；后面两节不带编号，是旧附录里不单独对应某一项优先的内容（属于 GOAL.md 的“It also improves itself the same way”）。
 
 ### 1. 无人值守时一直运行
 
@@ -117,6 +118,14 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有（仓库里的记载）：`docs/build-your-own-line.md` 写了一个只读控制台，在控制台仓库里，不在这份仓库也不在 Kernel 里。
 - 已有（控制台项目，2026-12-12 决定方回填，内核 seed-launch-46）：控制台项目已交付一块面板（2026-12-11 合并），能下 Order（在列出的仓库里提单，只提不批准）、回答问题、停下和恢复（对每个 Run 恢复或放弃），后三样走的是 sia 命令行（B9.1 到 B9.3）。控制台项目不在这份仓库里。
 - 没有（同上）：这几样都只用假的 sia 测过，还没有人真实用过；还没有真实通过控制台下过一张 Order。`README.md` 记的这几件事现在走命令行（`order add`、`answer`、`stop`、`resume`）。
+
+### 7. 方便其他人安装和使用
+
+- 已有（仓库里的记载，没法在仓库里证实）：`README.md` 和 `README.zh-CN.md` 写了只照 README 就能装上的办法（`install.sh` 装在 `~/.local/share/sia`，不需要账号和模型）；`sia demo` 不需要模型和账号就能跑完一个小改动；`sia start` 一条命令接上自己的项目；`docs/operator-guide.md` 写了日常使用和升级，`install.sh` 的注释写升级用同一份脚本再跑一次、不碰已有的 home。
+- 没有：仓库里没有别人只照 README 装上、看到它做并检查一个小改动的记录（B10.1）；新 home 从哪儿拿到 SIA 自己那一部分的副本、和正在用的版本比过什么，仓库里查不到，那份副本在内核一侧（B10.2）。
+- 没有：SIA 的 Agent 读的页面还不都能在别的 home 里用：`docs/agents/issue-tracker.md` 写了要操作的仓库 `William2333ZZ/sia`，`docs/agents/decision-policy.md` 规则 O 引用了人的原话，`docs/agents/lessons.md` 把这份 home 的 Order 当作规矩的由来（B10.3）。
+- 没有：SIA 写给人的文字还不都是英文：`sia/targets/sia.json` 里 SIA 自己的变更说明标题、模板和提示是中文，`sia/change_note.py` 的标题和提示是中文，`sia/workflow.py` 的收尾文字也还有中文（B10.4）。
+- 没有：不是主人的人用一条例行步骤更新 SIA 并保住 Order、项目和设置的记录（B10.5）；也不是主人的人只照 README 装上、接上自己的项目、下 Order 并拿到检查过的改动的端到端记录（B10.6）。
 
 ### SIA 自己选下一件事（不单独对应某一项优先）
 

@@ -222,8 +222,8 @@ class GoalText(unittest.TestCase):
     def test_real_goal_items(self):
         items = order.goal_items()
         self.assertTrue(items[(3, 2)].startswith("An Agent approves Orders; the owner is asked only for exceptions."))
-        self.assertEqual(sorted(k for k in items if k[0] == 3), [(3, i) for i in range(1, 7)])
-        self.assertEqual(sorted(k for k in items if k[0] == "附录"), [("附录", i) for i in range(1, 7)])
+        self.assertEqual(sorted(k for k in items if k[0] == 3), [(3, i) for i in range(1, 8)])
+        self.assertEqual(sorted(k for k in items if k[0] == "附录"), [("附录", i) for i in range(1, 8)])
 
     def test_picking_can_cite_new_item_4_and_serve_b7(self):
         """#737 新测试七：选活能引第三节第 4 条、serves 写 B7 组里的编号，用仓库里的真实文档判可派。"""
@@ -238,8 +238,8 @@ class GoalText(unittest.TestCase):
             self.assertTrue(j.ok, j.explain())
             half = with_(draft, raw_request="选活 Run 自提：goal.md 第三节第 4 条 " + item4[:len(item4) // 2])
             self.assertEqual(judge(half).codes(), [order.GOAL_TEXT_MISMATCH])
-        # 六条都引得到；B7 的端到端条件在“只能靠真实运行”一节里，第一类单引不了
-        for n in range(1, 7):
+        # 七条都引得到；B7 的端到端条件在“只能靠真实运行”一节里，第一类单引不了
+        for n in range(1, 8):
             rr = f"选活 Run 自提：goal.md 第三节第 {n} 条 " + order.goal_items()[(3, n)]
             self.assertTrue(judge(with_(PICKING, raw_request=rr)).ok, n)
         e2e = [c for c in conds if c.startswith("B7.") and c in real]
@@ -466,7 +466,7 @@ class SecondClass(unittest.TestCase):
 
     def test_real_only_read_from_checklist(self):
         self.assertEqual(order.real_run_only_conditions(),
-                         {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7", "B5.5", "B6.4", "B7.4", "B8.4", "B9.4"})
+                         {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7", "B5.5", "B6.4", "B7.4", "B8.4", "B9.4", "B10.6"})
 
     def test_second_class_ok(self):
         j = judge(self.draft())

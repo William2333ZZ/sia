@@ -24,7 +24,7 @@ OWNER_QUOTES = [
     "SIA is a kind of auto coding agent as potato use the bot, and sia should have an agent approve the orders as potato use pstack",
     "I also want somewhere to see and set the factory goal, maybe a github repo? and the sia leader agent should use as potato's agent ask me and make issues",
 ]
-# GOAL.md 的 Current priorities 六句原句
+# GOAL.md 的 Current priorities 七句原句
 PRIORITIES = [
     "Keep running unattended: always on, self-resume, the guard rolls back by itself.",
     "An Agent approves Orders; the owner is asked only for exceptions.",
@@ -32,6 +32,7 @@ PRIORITIES = [
     "SIA's agents work with pstack skills.",
     "Each project names its own Line; onboarding a project is one command.",
     "The console becomes the front door: place an Order, answer a question, stop and resume.",
+    "Easy for others to install and use.",
 ]
 NOT_NOW = [
     "New product features or new Lines that do not serve a priority above.",
@@ -47,10 +48,10 @@ def goal_text():
 
 
 def priorities_problem(text):
-    """第三节是否恰为第 1 到 6 条、依次以六句原句开头；不是就返回说明，是就返回 None。"""
+    """第三节是否恰为第 1 到 7 条、依次以七句原句开头；不是就返回说明，是就返回 None。"""
     items = order.goal_items(text)
     keys = sorted(k for k in items if k[0] == 3)
-    if keys != [(3, i) for i in range(1, 7)]:
+    if keys != [(3, i) for i in range(1, 8)]:
         return f"第三节读出的条号是 {keys}"
     for i, sentence in enumerate(PRIORITIES, 1):
         if not items[(3, i)].startswith(sentence):
@@ -59,9 +60,9 @@ def priorities_problem(text):
 
 
 class OwnerGoal(unittest.TestCase):
-    """#737：docs/goal.md 照主人 GOAL.md 的六项 Current priorities 写。"""
+    """#737：docs/goal.md 照主人 GOAL.md 的七项 Current priorities 写。"""
 
-    def test_section_three_is_the_six_priorities_verbatim(self):
+    def test_section_three_is_the_seven_priorities_verbatim(self):
         self.assertIsNone(priorities_problem(goal_text()))
 
     def test_changing_one_word_of_any_priority_fails(self):
@@ -72,13 +73,13 @@ class OwnerGoal(unittest.TestCase):
             changed = text.replace(sentence, sentence.replace(word, word + "x", 1))
             self.assertIsNotNone(priorities_problem(changed), sentence)
         # 多一条、少一条也不行
-        self.assertIsNotNone(priorities_problem(text.replace("\n6. The console", "\n6. The console x\n7. The console")))
-        self.assertIsNotNone(priorities_problem(text.replace("\n6. The console", "\n- The console")))
+        self.assertIsNotNone(priorities_problem(text.replace("\n7. Easy for others", "\n7. Easy for others x\n8. Easy for others")))
+        self.assertIsNotNone(priorities_problem(text.replace("\n7. Easy for others", "\n- Easy for others")))
 
-    def test_appendix_has_exactly_six_numbered_sections(self):
+    def test_appendix_has_exactly_seven_numbered_sections(self):
         items = order.goal_items(goal_text())
-        self.assertEqual(sorted(k for k in items if k[0] == "附录"), [("附录", i) for i in range(1, 7)])
-        self.assertTrue(all(items[("附录", i)].strip() for i in range(1, 7)))
+        self.assertEqual(sorted(k for k in items if k[0] == "附录"), [("附录", i) for i in range(1, 8)])
+        self.assertTrue(all(items[("附录", i)].strip() for i in range(1, 8)))
 
     def test_owner_words_and_limits_verbatim(self):
         text = goal_text()
@@ -92,8 +93,9 @@ class OwnerGoal(unittest.TestCase):
 
     def test_head_says_goal_md_is_the_authority(self):
         head = goal_text().partition("## 一、用户的原话")[0]
-        for part in ("以目标仓库里的 `GOAL.md` 为准", "2026-12-11", "两者不一致时以 `GOAL.md` 为准", "条号"):
+        for part in ("以目标仓库里的 `GOAL.md` 为准", "2026-12-24", "两者不一致时以 `GOAL.md` 为准", "条号"):
             self.assertIn(part, head)
+        self.assertNotIn("2026-12-11", head)
 
     def test_done_paragraph_follows_goal_md(self):
         text = goal_text()
@@ -111,13 +113,14 @@ class OwnerGoal(unittest.TestCase):
             self.assertIn(part, done, part)
 
     def test_old_picking_and_kernel_sections_kept_unnumbered(self):
-        """旧附录“自己选下一件事”“自己改内核”两节的内容不丢，放在六节之后、不带编号。"""
+        """旧附录“自己选下一件事”“自己改内核”两节的内容不丢，放在七节之后、不带编号。"""
         appendix = goal_text().partition("## 附录：离闭环还差什么")[2]
         heads = [ln for ln in appendix.splitlines() if ln.startswith("### ")]
-        self.assertEqual(len(heads), 8)
-        self.assertTrue(heads[6].startswith("### SIA 自己选下一件事"))
-        self.assertTrue(heads[7].startswith("### SIA 自己改内核"))
-        kernel = appendix.split(heads[7], 1)[1]
+        self.assertEqual(len(heads), 9)
+        self.assertTrue(heads[6].startswith("### 7. "))
+        self.assertTrue(heads[7].startswith("### SIA 自己选下一件事"))
+        self.assertTrue(heads[8].startswith("### SIA 自己改内核"))
+        kernel = appendix.split(heads[8], 1)[1]
         for k in ("0004", "0006", "0007", "0019", "内核代码不在这份仓库里", "更严的检查", "自动退回"):
             self.assertIn(k, kernel)
 
@@ -127,10 +130,12 @@ class OwnerGoal(unittest.TestCase):
             self.assertNotIn("四条", text, rel)
             self.assertNotIn("1 到 4", text, rel)
             self.assertNotIn("第 3、4 条", text, rel)
+            self.assertNotIn("六条", text, rel)
+            self.assertNotIn("1 到 6", text, rel)
         text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        for part in ("属于第三节六条里的哪一条", "的六条之一", "六条里某一条", "条号（1 到 6，", "为第 3 到 6 条提的第一类单"):
+        for part in ("属于第三节七条里的哪一条", "的七条之一", "七条里某一条", "条号（1 到 7，", "为第 3 到 7 条提的第一类单"):
             self.assertIn(part, text)
-        self.assertIn("属于第三节六条里的哪一条", (ROOT / "docs" / "order-format.md").read_text(encoding="utf-8"))
+        self.assertIn("属于第三节七条里的哪一条", (ROOT / "docs" / "order-format.md").read_text(encoding="utf-8"))
 
     def test_picking_work_rule_12_untouched(self):
         text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
@@ -179,9 +184,12 @@ class GoalDoc(unittest.TestCase):
         appendix = text.partition("## 附录：离闭环还差什么")[2]
         parts = appendix.split("### ")
         self.assertTrue(parts[1].startswith("1. ") and parts[2].startswith("2. "))
-        # #737：附录改成六节后，“自己选下一件事”的内容在六节之后那个不带编号的小节里
+        # #737：附录改成七节后，“自己选下一件事”的内容在七节之后那个不带编号的小节里
         one, two = parts[1], parts[2]
         three = next(p for p in parts if p.startswith("SIA 自己选下一件事"))
+        seven = next(p for p in parts if p.startswith("7. "))
+        for k in ("install.sh", "sia demo", "README.md", "B10.1", "B10.3", "B10.4"):
+            self.assertIn(k, seven)
         for k in ("连续失败暂停", "额度", "sia unpause", "已在内核换上"):
             self.assertIn(k, one)
         for k in ("sia/tests/triage_bench/", "docs/research/triage-bench-summary.md", "分诊 Agent 已换上", "只给建议"):
@@ -189,6 +197,48 @@ class GoalDoc(unittest.TestCase):
         for k in ("serves", "goal 原文", "out_of_scope", "sia bootstrap-check", "选活 Run 已换上", "不自动批准"):
             self.assertIn(k, three)
         self.assertTrue((ROOT / "docs" / "research" / "triage-bench-summary.md").exists())
+
+
+class SeventhPriority(unittest.TestCase):
+    """Order #1373: 选活的 judge 认第三节第 7 条，认它服务的 B10.3、B10.4，拦下 B10.6 和换了说法的第 7 条。"""
+
+    def draft(self, raw_request, serves):
+        o = {
+            "source": "picking",
+            "status": "draft",
+            "raw_request": raw_request,
+            "serves": serves,
+            "deliverable": "SIA 的 Agent 读的页面在任何 home 里都成立，测试核对。",
+            "qa": [],
+            "out_of_scope": ["不改任何规则决定什么"],
+            "acceptance": ["测试通过并核对了页面"],
+            "line": {"name": "default", "reason": "只改 SIA 自己的文档和测试"},
+            "depends_on": [],
+            "references": [],
+            "title": "SIA's pages work in any home",
+            "why": "Pages that SIA's agents read name this repository, quote a person and cite Orders of this home.",
+        }
+        return {**o, "raw_request": raw_request, "serves": serves}
+
+    def test_item_7_can_serve_b10_3_and_b10_4(self):
+        items = order.goal_items()
+        self.assertTrue(items[(3, 7)].startswith("Easy for others to install and use."))
+        rr = "选活 Run 自提：goal.md 第三节第 7 条 " + items[(3, 7)]
+        for serves in ("B10.3", "B10.4"):
+            j = order.judge(self.draft(rr, serves))
+            self.assertTrue(j.ok, j.explain())
+
+    def test_b10_6_refused_as_real_only(self):
+        items = order.goal_items()
+        rr = "选活 Run 自提：goal.md 第三节第 7 条 " + items[(3, 7)]
+        codes = order.judge(self.draft(rr, "B10.6")).codes()
+        self.assertEqual(codes, [order.REAL_ONLY_NOT_B28])
+
+    def test_item_7_in_other_words_refused(self):
+        for rr in ("选活 Run 自提：goal.md 第三节第 7 条 方便其他人安装和使用。",
+                   "选活 Run 自提：goal.md 第三节第 7 条 Others can install and use it easily."):
+            codes = order.judge(self.draft(rr, "B10.3")).codes()
+            self.assertEqual(codes, [order.GOAL_TEXT_MISMATCH], rr)
 
 
 if __name__ == "__main__":
