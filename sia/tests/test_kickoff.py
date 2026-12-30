@@ -487,10 +487,10 @@ class ResumedTurns(unittest.TestCase):
 
     def test_the_long_wrapup_ends_with_the_same_sentence_and_no_approval(self):
         sentence = self.WRAPUP[self.WRAPUP.index("You may suggest"):]
-        self.assertTrue(workflow.WRAPUP.endswith('{{"done": true}}。' + sentence))
-        for text in (workflow.WRAPUP, kickoff.WRAPUP):
-            for old in ("决定方", "分诊只给建议", "approval", "decision-maker"):
-                self.assertNotIn(old, text)
+        text = kickoff.wrapup("pass", True)
+        self.assertTrue(text.endswith('{"done": true}. ' + sentence))
+        for old in ("决定方", "分诊只给建议", "approval", "decision-maker"):
+            self.assertNotIn(old, text)
 
     def test_a_suggested_ready_for_agent_label_is_passed_on_unchanged(self):
         ask = {"issue": 912, "label": "ready-for-agent", "note": "small, and its criteria are written"}

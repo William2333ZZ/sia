@@ -25,8 +25,7 @@ Each node:
 An agent node:
 - `station`: the Station that it uses (`sia/station.py`). What the Station needs must come from the Stations before it.
 - `criteria`: what this Line asks for on top of the Station's own criteria.
-- `brief`: instructions for this node alone. A Line package adds them to the role's prompt, any other definition uses them
-  in its place.
+- `brief`: instructions for this node alone. A Line package adds them to the role's prompt.
 - `seat`: "implementer" or "reviewer", which decides where it may write. Left out, a Line package takes the role where
   that is one of the two, else "reviewer" for a Station that reviews and "implementer" for any other.
 - `produces`: the names of what it hands on, its artifacts.
@@ -467,8 +466,8 @@ def _roles_file(path: str) -> Path:
 
 def check_roles_wired(defn: Definition, path: str) -> None:
     """When a same-name role file sits beside the definition (foo.json with foo.roles.json), an agent node without a brief
-    takes the role prompt for its role (workflow._enter); if the role file is unreadable or lacks that role, the agent would
-    get only the role name, so this refuses at entry."""
+    takes the role prompt for its role (sia/linepackage.py and workflow._enter_line); if the role file is unreadable or
+    lacks that role, the agent would get only the role name, so this refuses at entry."""
     f = _roles_file(path)
     bare = [n for n in defn.nodes if n.kind == "agent" and not n.brief]
     if not f.exists() or not bare:

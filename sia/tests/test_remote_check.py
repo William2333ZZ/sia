@@ -108,9 +108,6 @@ class Prompt(unittest.TestCase):
         for body in ("没有", "正文里提到 远程检查：mac-full 不算", "远程检查：Bad_Name"):
             self.assertNotIn("remote_check", decide(item=item(body))["next"]["prompt"])
 
-    def test_not_in_protocol(self):
-        self.assertNotIn("remote_check", workflow.PROTOCOL)
-
 
 if __name__ == "__main__":
     unittest.main()

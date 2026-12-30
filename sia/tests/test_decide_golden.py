@@ -1,4 +1,4 @@
-"""Checks for the decide golden table (#63 / #80): the table matches the generator, and the generator covers every request key in PROTOCOL / WRAPUP.
+"""Checks for the decide golden table (#63 / #80): the table matches the generator, and the generator covers every request key that the builder's instructions and kickoff.wrapup name.
 A changed table means changed behavior: regenerate it (python3 -m sia.tests.gen_decide_golden) and explain the route change in the commit.
 """
 
@@ -11,25 +11,35 @@ from unittest.mock import patch
 from sia import kickoff, workflow
 from sia.tests import gen_decide_golden as gen
 
-# A key is matched after a line-start bullet or one of the prompt's list separators (the ideographic comma or colon, or the Chinese words for "or" and "write"); field names like [{"key" do not count.
-KEY_RE = re.compile(r'(?:^- |^|、|或 |写 |：)\{+"(\w+)"', re.M)
+# A key is the first key of an object written in the prompt; field names of nested objects do not count.
+OBJECT_KEY_RE = re.compile(r'\{\s*"(\w+)"')
 
 
 def keys_of(text):
-    return set(KEY_RE.findall(text))
+    keys, depth, i = set(), 0, 0
+    while i < len(text):
+        if text[i] == "{":
+            if depth == 0:
+                m = OBJECT_KEY_RE.match(text, i)
+                if m:
+                    keys.add(m.group(1))
+            depth += 1
+        elif text[i] == "}":
+            depth = max(0, depth - 1)
+        i += 1
+    return keys
 
 
 class RequestKeyCoverage(unittest.TestCase):
     def test_parser_finds_the_known_keys(self):
-        self.assertEqual(keys_of(workflow.PROTOCOL), {"skill", "handoff", "submit_spec", "submit_tickets",
-                                                      "amend", "open_pr", "done", "give_up"})
-        self.assertEqual(keys_of(workflow.WRAPUP), {"skill", "file_issue", "suggest_label", "done"})
+        self.assertEqual(keys_of(kickoff.builder(None)), {"handoff", "amend", "done", "give_up"})
+        self.assertEqual(keys_of(kickoff.wrapup("pass", True)), {"skill", "file_issue", "suggest_label", "done"})
 
-    def test_requests_match_protocol(self):
-        self.assertEqual(set(gen.REQUESTS), keys_of(workflow.PROTOCOL))
+    def test_requests_cover_the_builder_instructions(self):
+        self.assertLessEqual(keys_of(kickoff.builder(None)), set(gen.REQUESTS))
 
     def test_reviewer_requests_match_wrapup(self):
-        self.assertEqual(set(gen.REVIEWER_REQUESTS), keys_of(workflow.WRAPUP))
+        self.assertEqual(set(gen.REVIEWER_REQUESTS), keys_of(kickoff.wrapup("pass", True)))
 
     def test_each_request_uses_its_own_key(self):
         for table in (gen.REQUESTS, gen.REVIEWER_REQUESTS):

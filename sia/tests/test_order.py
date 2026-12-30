@@ -323,7 +323,6 @@ class SourceLanguage(unittest.TestCase):
         "tests/test_order_kernel_picking.py",
         "tests/test_order_picking.py",
         "tests/test_order_title_why.py",
-        "tests/test_protocol_tickets_rule.py",
         "tests/test_pstack_default_line.py",
         "tests/test_remote_check.py",
         "tests/test_stations.py",

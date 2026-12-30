@@ -1,4 +1,4 @@
-"""编排方案定义（#64）：读取校验、默认定义推出下一步、自写定义经 workflow.decide 跑通。"""
+"""编排方案定义（#64）：读取校验、默认定义推出下一步、Line 包里的定义经 workflow.decide 跑通。"""
 
 import json
 import re

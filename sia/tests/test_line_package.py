@@ -816,16 +816,6 @@ class PassNeedsNote(Base):
         h.append(ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}))
         self.assertEqual(self.decide(*h, d=d)["next"]["station"], "wrapup-ok")
 
-    def test_custom_definition_without_line_is_untouched(self):
-        defn = definition.parse({"name": "自定义", "nodes": [
-            {"id": "draft", "kind": "agent", "role": "implementer"},
-            {"id": "judge", "kind": "agent", "station": "review", "needs": ["draft"], "reject_to": "draft",
-             "max_reworks": 2}]})
-        h = [{"role": "implementer", "step": "draft", "ok": True, "output": "", "result": {"handoff": "review"}},
-             {"role": "reviewer", "step": "judge", "ok": True, "output": "", "result": {"verdict": "pass", "report": "好"}}]
-        out = workflow.decide({"request": "r", "history": h}, defn)
-        self.assertEqual(out, {"done": {"ok": True, "summary": "Each station of the Line is done."}})
-
 
 class NoteRewriteKeepsArtifacts(Base):
     """#696：带 produces 的审查站等合格变更说明时，交过的产物不丢，重写轮不算空转；技能轮里写判定时提示词照实际状态说。"""
@@ -915,11 +905,6 @@ class NoteRewriteKeepsArtifacts(Base):
         self.assertIn("rewrite 2 of at most 2", self.decide(*h, d=d)["next"]["prompt"])
 
 
-def step(role, name, result=None):
-    """不按 Line 包走时的一条历史记录。"""
-    return {"role": role, "step": name, "ok": True, "output": "", "result": result or {}}
-
-
 class VerdictRecordedArtifactsOwed(Base):
     """#700：带 produces 的审查站“判定已记下、还差产物”这一段。给出判定的那一轮不算空转（第 2 条）；
     技能轮里写判定时提示词照实际状态说（第 1 条）。"""
@@ -938,16 +923,6 @@ class VerdictRecordedArtifactsOwed(Base):
     AGAIN = ent("reviewer", "check-it", {"verdict": "pass"})
     AGAIN_NOTE = ent("reviewer", "check-it", {"verdict": "pass", "change_note": GOOD_NOTE})
     ASK = ent("reviewer", "check-it", {"skill": "triage"})
-    CUSTOM = {"name": "自定义", "nodes": [
-        {"id": "draft", "kind": "agent", "role": "implementer"},
-        {"id": "judge", "kind": "agent", "station": "review", "needs": ["draft"], "reject_to": "draft",
-         "max_reworks": 2, "produces": ["summary"]}]}
-    DRAFTED = step("implementer", "draft", {"handoff": "review"})
-    J_EMPTY = step("reviewer", "judge", {})
-    J_PASS = step("reviewer", "judge", {"verdict": "pass", "report": "好"})
-
-    def custom(self, *history):
-        return workflow.decide({"request": "r", "history": list(history)}, definition.parse(self.CUSTOM))
 
     def assert_closed_for_missing_artifacts(self, out):
         self.assertEqual(out["next"]["station"], "wrapup-fail")
@@ -965,17 +940,6 @@ class VerdictRecordedArtifactsOwed(Base):
         self.assert_closed_for_missing_artifacts(self.decide(*h, self.EMPTY))
         self.assertEqual(self.decide(*h, self.ARTS)["next"]["station"], "wrapup-ok")
 
-    def test_without_a_line_the_round_that_gives_the_verdict_is_not_an_idle_turn_either(self):
-        h = [self.DRAFTED, self.J_EMPTY, self.J_PASS, self.J_EMPTY]
-        out = self.custom(*h)
-        self.assertNotIn("done", out)
-        self.assertEqual(out["next"]["step"], "judge")
-        self.assertIn("summary", out["next"]["prompt"])
-        out = self.custom(*h, self.J_EMPTY)
-        self.assertEqual(out["done"]["ok"], False)
-        self.assertIn('station "judge" gave its verdict, but did not hand over its artifacts (summary).',
-                      out["done"]["summary"])
-
     def test_note_good_at_once_and_note_good_after_a_rewrite_count_the_same(self):
         for recorded in ([PASS], [PASS_NO_NOTE, self.GOOD], [PASS_NO_NOTE, self.BAD, self.GOOD]):
             h = [*self.HEAD, self.EMPTY, *recorded, self.EMPTY]
@@ -991,15 +955,6 @@ class VerdictRecordedArtifactsOwed(Base):
                 with self.subTest(with_note="change_note" in again["result"], rounds_before=len(head)):
                     self.assert_closed_for_missing_artifacts(self.decide(*self.HEAD, *head, again, again))
 
-    def test_without_a_line_repeating_the_recorded_verdict_does_not_restart_the_idle_count(self):
-        again = step("reviewer", "judge", {"verdict": "pass"})
-        for head in ([self.J_PASS], [self.J_EMPTY, self.J_PASS]):
-            with self.subTest(rounds_before=len(head)):
-                out = self.custom(self.DRAFTED, *head, again, again)
-                self.assertEqual(out["done"]["ok"], False)
-                self.assertIn('station "judge" gave its verdict, but did not hand over its artifacts (summary).',
-                              out["done"]["summary"])
-
     def test_a_repeated_verdict_counts_as_one_idle_turn_like_an_empty_round(self):
         # 判定记下之后：重复写判定 1 轮再催，和空交 1 轮一样；重复 1 轮加空交 1 轮就到上限
         for again in (self.AGAIN, self.AGAIN_NOTE):
@@ -1007,9 +962,6 @@ class VerdictRecordedArtifactsOwed(Base):
                 h = [*self.HEAD, self.EMPTY, PASS, again]
                 self.assertEqual(self.decide(*h)["next"]["station"], "check-it")
                 self.assert_closed_for_missing_artifacts(self.decide(*h, self.EMPTY))
-        h = [self.DRAFTED, self.J_EMPTY, self.J_PASS, step("reviewer", "judge", {"verdict": "pass"})]
-        self.assertEqual(self.custom(*h)["next"]["step"], "judge")
-        self.assertEqual(self.custom(*h, self.J_EMPTY)["done"]["ok"], False)
 
     def test_idle_turns_before_any_verdict_are_counted_as_before(self):
         out = self.decide(*self.HEAD, self.EMPTY, self.EMPTY, self.EMPTY)
