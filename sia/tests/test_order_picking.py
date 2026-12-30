@@ -302,7 +302,7 @@ class SecondClass(unittest.TestCase):
 
     def test_real_only_read_from_checklist(self):
         self.assertEqual(order.real_run_only_conditions(),
-                         {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7", "B5.5", "B6.4", "B7.4", "B8.4", "B9.4", "B10.6"})
+                         {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7", "B5.5", "B6.4", "B7.4", "B8.4", "B9.4", "B10.1", "B10.5", "B10.6"})
 
     def test_second_class_ok(self):
         j = judge(self.draft())
