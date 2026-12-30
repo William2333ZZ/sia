@@ -79,8 +79,6 @@ On `master` since 0.3.0:
   between because nothing was to be proposed. That break made it forget the first failure.
 - What SIA tells you about a finished change is the note that it checked. Where a reviewer had left two that differ, you saw the
   other one.
-- When a model's answer grows too long and is cut off, SIA goes on from where the work was, with Cursor and with Claude Code. It
-  used to begin that step from nothing, which could lose more than an hour.
 
 ## 0.3.0 (2026-12-28)
 

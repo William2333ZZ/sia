@@ -32,12 +32,6 @@ Ending = runs.Paused | runs.Finished
 ENDED_BY_LINE = "ended_by_line"
 
 SAID_MAX = 300  # characters of what a failed call said in a Run's reason, when the Kernel knows the cause
-
-# What a session hears whose last reply was cut (agents.CallOutcome.cut), and how often it goes on so at one step.
-GO_ON = ("Your last reply grew longer than the model can give in one piece, so it was cut off and lost. Everything before it "
-         "stands, also what you wrote into files. Carry on with the same work in smaller steps: put each part down with your "
-         "tools as soon as you know it, instead of thinking all of it through in one reply.")
-MOST_CUTS = 3
 MONEY_REASON = ("This Run reached its cost limit (a backstop: Kernel config per_attempt_usd, at public prices; you do not pay "
                 "by it). The Kernel stopped the work and kept the workspace. To carry on, raise per_attempt_usd, then run `sia resume`.")
 
@@ -81,14 +75,12 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
         if isinstance(budget, Ending):
             end = budget
             break
-        nxt, words = step["next"], step["next"]["prompt"]
-        if cut := cut_session(a):
-            nxt, words = {**nxt, "_resume": cut}, GO_ON
+        nxt = step["next"]
         resume = nxt.get("_resume")
         station = {"station": nxt["station"]} if "station" in nxt else {}
-        ending, result, seconds, inst_dir = calls.call_agent(k, a, team, nxt["role"], words, budget, cfg, time_left, resume,
-                                                             station)
-        again = once_more(a, ending, result, inst_dir)
+        ending, result, seconds, inst_dir = calls.call_agent(k, a, team, nxt["role"], nxt["prompt"], budget, cfg,
+                                                             time_left, resume, station)
+        again = once_more(a, ending, result)
         if "_answers" in nxt and result.stop is None:  # else the same session gets the answer when the call is made again
             runs.ctx(a)["history"][-1]["resumed"] = True
         program = record_call(k, a, nxt, budget, ending, result, seconds, inst_dir, again)
@@ -176,34 +168,15 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
     return login_holds(k, station_of(a, nxt), a.get("programs", {}).get(role, ""), team) or budget
 
 
-def once_more(a: dict, ending: str, result, state_dir) -> bool:
+def once_more(a: dict, ending: str, result) -> bool:
     """Whether this step is done again: its program broke off, which says little about the work. When it does so twice at the same
-    step, the Run ends. A reply that was cut counts only after MOST_CUTS of them: until then its session goes on (cut_session),
-    because all that the agent read and did before that reply is still there. A hand-back begins the history anew, and its steps
-    are others."""
-    c, here = runs.ctx(a), _here(a)
-    if ending != "error" or result.stop is not None:
-        return False  # a session that goes on outlives a stop
-    cut = c.get("cut", {})
-    times = cut["times"] if cut.get("at") == here else 0
-    if result.cut and times < MOST_CUTS:
-        c["cut"] = {"at": here, "times": times + 1, "session": {"session": result.session_id, "state_dir": str(state_dir)}}
-        return True
-    cut.pop("session", None)  # the step begins anew
-    if c.get("again") == here:
+    step, the Run ends. A hand-back begins the history anew, and its steps are others."""
+    c = runs.ctx(a)
+    here = workflow_host.key(a, "again", len(c["history"]))
+    if ending != "error" or result.stop is not None or c.get("again") == here:
         return False
     c["again"] = here
     return True
-
-
-def cut_session(a: dict) -> dict | None:
-    """The session at this step whose reply was cut (once_more), or None. The next call goes on there."""
-    cut = runs.ctx(a).get("cut")
-    return cut.get("session") if cut and cut["at"] == _here(a) else None
-
-
-def _here(a: dict) -> str:
-    return workflow_host.key(a, "again", len(runs.ctx(a)["history"]))
 
 
 def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, seconds: float, inst_dir, again: bool = False) -> str:
@@ -239,10 +212,8 @@ def record_call(k, a: dict, nxt: dict, budget: Decimal, ending: str, result, sec
                        cost_usd=str(cost))
     if again or result.stop is not None or ending in ("stopped", "time_limit"):
         # A call that broke off, or that a stop or the time limit cut off (result.stop: its plan, login, cap or model service), is
-        # only booked, not passed to the Workflow, which then asks for this step once more. What it wrote goes with it, unless
-        # its session goes on, which knows of it.
-        if not cut_session(a):
-            workflow_host.drop_replies(a, role)
+        # only booked, not passed to the Workflow, which then asks for this step once more. What it wrote goes with it.
+        workflow_host.drop_replies(a, role)
     else:
         entry = {"step": nxt.get("step", ""), "role": role, "ok": ending == "ok",
                  "output": result.output, "skill": workflow_host.skill_of(prompt) or nxt.get("_skill", ""), **station}
@@ -274,7 +245,7 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, station: str, progra
                                     "into smaller ones.")
     if ending == "error" and not again:
         said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
-        return runs.Finished.failed(f"{who} reported an error more than once at the {station} station, so this Run ends as failed. {said}")
+        return runs.Finished.failed(f"{who} reported an error twice at the {station} station, so this Run ends as failed. {said}")
     return None
 
 

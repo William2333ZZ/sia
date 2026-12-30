@@ -21,7 +21,7 @@ import unittest
 from decimal import Decimal
 from unittest import mock
 
-from kernel import agents, calls, launcher, step
+from kernel import agents, calls, launcher
 from tests.test_prompt_prereqs import PSTACK, Case
 
 TOLD = re.compile(r"/[^\s\\]+/skills/poteto-mode/(?:worker|SKILL)\.md")  # the guide paths in a prompt
@@ -155,18 +155,6 @@ class TheRealProgram(Case):
         second = self.ask(inst, "What did you try?", model, first.session_id)
         self.assertEqual((second.ok, second.output), (True, "going on"), second)
         self.assertIn("it is ready", heard[-1])
-
-    def test_a_talk_goes_on_from_before_a_reply_that_was_cut(self):
-        inst, heard = calls.new_instance(self.k, self.a, "implementer", "cursor"), []
-        steps = [asks_for(("Shell", {"command": "echo A'-FACT'"})), streamed({"content": "half a rep"}, "length")]
-        model = plays(steps, heard)
-        first = self.ask(inst, "Try it.", model)
-        self.assertEqual((first.ok, first.cut), (False, True), first)
-        steps[:] = [streamed({"content": "going on"}, "stop")]
-        second = self.ask(inst, step.GO_ON, model, first.session_id)
-        self.assertEqual((second.ok, second.output, second.session_id), (True, "going on", first.session_id), second)
-        for words in ("Try it.", "A-FACT", "cut off"):
-            self.assertIn(words, heard[2])
 
     def test_a_call_goes_on_after_a_reply_that_held_only_thoughts(self):
         """Cursor tells the model to go on, and sends its reply along as a message without a word."""
