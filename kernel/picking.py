@@ -64,8 +64,8 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from kernel import (agents, calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
-                    projects, runs, sandbox_run, supply, version_flow, workflow_host)
+from kernel import (agents, calls, decision, desks, filelock, gates, kernel_gate, landing, launcher, merge, ops, order_drafts,
+                    order_ops, projects, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
 from kernel.records import Follower, brief, exactly_now, follow, now, warnings
 
@@ -318,7 +318,7 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
         k.record.event("dispatch_unpaused", None, program=KIND, by=gates.LIFTED, changed=changed)  # before gates.clear: see there
         gates.clear(k, [KIND])
     queued = [approvals[str(i["number"])] for i in issues if i["state"] == "open" and i["number"] not in taken
-              and approvals.get(str(i["number"]), {}).get("approved")]
+              and approvals.get(str(i["number"]), {}).get("approved") and not kernel_gate.holds(k, i)]
     if any(not elsewhere((rec.get("lock") or {}).get("project")) for rec in queued):
         return None  # real approved Orders are queued (blocked ones too): do them first
     open_now = {i["number"] for i in issues if i["state"] == "open"}

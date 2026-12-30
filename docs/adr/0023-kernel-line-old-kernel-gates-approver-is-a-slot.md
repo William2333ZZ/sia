@@ -1,9 +1,8 @@
 # ADR-0023. The Kernel Line: SIA changes its own Kernel, judged by the old one
 
 A Run can change Kernel files only on the Kernel Line. The running Kernel judges every candidate, an approver
-approves one exact fingerprint, and the guard watches the new Kernel after the swap. A test of SIA's own part
-on the `sia-live` branch, `sia/tests/test_kernel_line_test_scope.py`, reads the character list below from this
-file, so the record keeps its own file. The other decisions in force are in [README.md](README.md).
+approves one exact fingerprint, and the guard watches the new Kernel after the swap. The other decisions in
+force are in [README.md](README.md).
 
 ## What holds
 
@@ -25,9 +24,8 @@ file, so the record keeps its own file. The other decisions in force are in [REA
     starts from (ADR-0045), and the README's pictures in `docs/assets/`, which no diff can show.
 - Every scope: at most 20 files and 200,000 bytes per file, no links or special files, and a diff short enough
   to read (600 lines, 900 in core or `all`, 160 columns a line). A candidate's `.py` files hold only printable
-  ASCII, newlines (no tabs), CJK ideographs (U+4E00 to U+9FFF) and 15 Chinese punctuation marks, which is
-  `kernel_line.ALLOWED_PUNCTUATION` and the list SIA's test reads:
-  （、。，：；（）“”‘’—…《》）
+  ASCII, newlines (no tabs), CJK ideographs (U+4E00 to U+9FFF) and the 15 Chinese punctuation marks in
+  `kernel_line.ALLOWED_PUNCTUATION`.
 - Approval: a person, or a role the owner configured, approves every Kernel change, for its exact fingerprint.
   `kernel_line.approver` in the Kernel config says which: `coordinator` (default), `shadow` or `checks`. A
   person approves with `sia approve-kernel <Run> <fingerprint>`, at least 12 characters of it, or refuses with
@@ -61,8 +59,10 @@ file, so the record keeps its own file. The other decisions in force are in [REA
   trial period the guard rolls back to the last good Kernel if the dispatcher is not up 180 seconds after the
   switch, or its heartbeat is 600 seconds old on two ticks. A rollback closes the Line and bans the fingerprint
   until `sia reopen-kernel-line`. A new Kernel passes after 5 good Runs, or after 24 hours with at least one.
-- Limits: `max_waiting` 1 candidate waiting, `per_day` 3, `checks_timeout_seconds` 3600 for each check after
-  approval.
+- Limits: `max_waiting` 1 Run of the Line at a time, from its first step until it is over, `per_day` 3 changes that go
+  to wait for approval or fail their core review, `checks_timeout_seconds` 3600 for each check after approval. Each
+  change is made from the Kernel in use, so the first one that is switched in makes every other void. An approved Order
+  that meets one of the first two limits, or a closed Line, waits in line and starts by itself later.
 
 ## Which docs the Kernel Line may change
 

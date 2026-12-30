@@ -870,6 +870,7 @@ def _idle_report(k, dm, touched: list[str], held: bool) -> None:
     """held: no free slot may take new work now (Pool.kept_from). Why was told when that began."""
     done, failed = _came_of([k.runs.get(i) for i in dict.fromkeys(touched)])
     lines = [gates.pause_text(k) or ("SIA can start no new work now, so what you approve waits. `sia status` says why, and what to do." if held else
+             f"{dispatch.HELD} Every slot is free, so other work that you approve starts at once." if dispatch.in_line(k) else
              "The queue is empty and every slot is free. SIA stays and waits for new work: approve it with "
              "`sia approve <number>`, and a free slot takes it at once.")]
     if done:

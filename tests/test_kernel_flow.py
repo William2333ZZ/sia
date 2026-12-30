@@ -514,14 +514,12 @@ class RolledBackByTheGuard(Case):
         self.assertEqual(self.home.events("guard_rolled_back"), [])
         self.assertIn("Kernel Line is closed", self.home.sia("kernel-pending").stdout)
         self.serve()
-        a = self.run_()
-        self.assertEqual(a["status"], "failed", a["reason"])
-        self.assertIn("Kernel Line is closed", a["reason"])
+        self.assertEqual(self.home.attempts(), [])  # its Order waits in line
         self.assertEqual(self.home.sia("reopen-kernel-line").returncode, 0)
         self.assertNotIn("Kernel Line is closed", self.home.sia("kernel-pending").stdout)  # the same mark does not close the Line again
 
     def test_the_line_closes_and_that_fingerprint_is_never_switched_in_again(self):
-        self.home.setup({n: impl_writes({"tests/added/test_added.py": ADDED}) for n in (1, 2, 3)}, parallel=2)
+        self.home.setup({n: impl_writes({"tests/added/test_added.py": ADDED}) for n in (1, 2)}, parallel=2)
         self.start(None)
         self.serve()
         fp = self.run_()["kernel_line"]["fingerprint"]
@@ -546,28 +544,23 @@ class RolledBackByTheGuard(Case):
         self.assertEqual(self.run_()["status"], "failed")
         self.assertIn("rolled back", self.run_()["reason"])
 
-        # Two: this Line closes: a new Order does not start changing the Kernel, and the report tells the decision maker
+        # Two: this Line closes: a new Order waits in line, and the report tells the decision maker
         n2 = self.home.gh.create_issue("add one more check", "Acceptance: one more test file.", labels=("kernel-line",))
         self.assertEqual(self.home.sia("approve", str(n2)).returncode, 0)
         self.serve()
-        second = self.home.attempts()[1]
-        self.assertEqual(second["status"], "failed", second["reason"])
-        self.assertIn("Kernel Line is closed", second["reason"])
-        self.assertIn("reopen-kernel-line", second["reason"])
-        self.assertEqual(self.waiting(), [])
+        self.assertEqual(len(self.home.attempts()), 1)
         self.assertIn("Kernel Line is closed", (self.home.kernel / "channel" / "reports.md").read_text())
         self.assertIn("Kernel Line is closed", self.home.sia("kernel-pending").stdout)
 
-        # Three: a person deals with it and opens the Line; a candidate with the same content (the same fingerprint) is still not swapped in
+        # Three: a person deals with it and opens the Line, and the Order starts; a candidate with the same content (the same
+        # fingerprint) is still not swapped in
         r = self.home.sia("reopen-kernel-line")
         self.assertEqual(r.returncode, 0, r.stdout)
-        n3 = self.home.gh.create_issue("add yet another check", "Acceptance: one more test file.", labels=("kernel-line",))
-        self.assertEqual(self.home.sia("approve", str(n3)).returncode, 0)
         self.serve()
-        third = self.home.attempts()[2]
-        self.assertEqual(third["status"], "failed", third["reason"])
-        self.assertIn("rolled back", third["reason"])
-        self.assertEqual(third["kernel_line"].get("fingerprint", fp), fp)
+        second = self.home.attempts()[1]
+        self.assertEqual(second["status"], "failed", second["reason"])
+        self.assertIn("rolled back", second["reason"])
+        self.assertEqual(second["kernel_line"].get("fingerprint", fp), fp)
         self.assertEqual(self.current(), self.base)
         self.assertEqual(self.waiting(), [])
 

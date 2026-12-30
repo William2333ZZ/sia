@@ -11,9 +11,14 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 
 from kernel import filelock, kernel_approval, kernel_line, launcher, publish
+
+KIND = "kernel"  # of a Run that the Kernel Line makes
+LABEL = "kernel-line"  # on an Order: its Run may change the Kernel, and nothing else
+DAY_SECONDS = 86400
 
 
 @dataclass(frozen=True)
@@ -24,7 +29,7 @@ class Settings:
     publish: bool = True
     base_branch: str = "master"
     branch_prefix: str = "kernel/"
-    max_waiting: int = 1  # at most this many candidates wait for approval at once
+    max_waiting: int = 1  # at most this many of its Runs at a time, from the first step until each is over
     per_day: int = 3  # at most this many candidates go to wait for approval in 24 hours
     require_guard: bool = True  # no swap while the guard is not in place (the approval is still recorded; it waits for the guard)
     checks_timeout_seconds: int = 3600  # how long each check after approval may run at most
@@ -125,6 +130,37 @@ def settings_in_force(k) -> Settings:
 
 def state_dir(k) -> Path:
     return kernel_approval.state_dir(k.kernel_dir)
+
+
+def holds(k, issue: dict) -> str:
+    """Why the Kernel Line cannot begin this Order yet: a change of its own is under way, it is closed, or it handed in as much
+    within a day as it may. The Order keeps its yes and waits in line (order_queue.take_next). "" for one that is not the
+    Line's, and with the Line off, which does not pass by itself: kernel_flow.prepare refuses it.
+    A change is made from the Kernel in use, so the first one that is switched in makes every other void. That is why a Run
+    counts until it is over, and not only while it waits for approval."""
+    st = settings_in_force(k)
+    if not st.enabled or LABEL not in issue["labels"]:
+        return ""
+    under_way = [a["id"] for a in k.runs.current() if a.get("kind") == KIND]
+    if len(under_way) >= st.max_waiting:
+        return (f"the Kernel Line is busy with {', '.join(under_way)}, and it makes {st.max_waiting} "
+                f"change{'s' * (st.max_waiting > 1)} at a time")
+    if closed := gate_state(k)["closed"]:
+        return closed_text(closed)
+    today = [r for r in kernel_approval.records(state_dir(k)) if time.time() - _written(r) < DAY_SECONDS]
+    handed_in = sum(r.get("kind") == "submitted" for r in today)
+    failed = sum(r.get("kind") == "core_review" and r.get("outcome") != "pass" for r in today)
+    if handed_in + failed >= st.per_day:
+        return (f"in the last 24 hours {handed_in} Kernel changes went to wait for approval and {failed} core reviews failed, "
+                f"and the limit is {st.per_day} in all")
+    return ""
+
+
+def _written(rec: dict) -> float:
+    try:
+        return datetime.fromisoformat(str(rec.get("time"))).timestamp()
+    except ValueError:
+        return 0.0
 
 
 def _scope_all(k) -> bool:

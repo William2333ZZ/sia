@@ -142,6 +142,13 @@ class Looks(unittest.TestCase):
         gates.clear(self.k, [picking.KIND])
         self.assertIsNone(picking.gate(self.k), "a person's word starts both counts anew")
 
+    def test_an_order_that_waits_for_the_kernel_line_holds_no_round_back(self):
+        self.gh.add(labels=["kernel-line"])
+        self.approvals["1"] = {"approved": True}
+        self.assertEqual(self.looks(1), 0, "it is the next piece of work")
+        with mock.patch.object(picking.kernel_gate, "holds", lambda k, issue: "another change is under way"):
+            self.assertEqual(self.looks(1), 1)
+
     def test_a_pause_for_picked_orders_failing_is_not_lifted_alone_or_behind_an_empty_round_pause(self):
         for empty_rounds, shown in ((0, "picking-failed"), (2, "picking-empty")):
             self.setUp()
