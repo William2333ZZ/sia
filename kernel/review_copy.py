@@ -440,13 +440,10 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
 
 
 def change_note(a: dict) -> str:
-    """The reviewer's change note: change-note.md at the review area's root, else the last change_note in the results
-    the reviewer gave from its last verdict on, when that verdict is a pass (a note sent back is rewritten without the
-    verdict: sia/kickoff.py). The reviewer is asked for both, and a program may refuse its agent a file at the root while
-    .sia/result.json still gets out. "" when the reviewer gave neither."""
-    note = filelock.read_note(Path(a["workspace"]), "review/change-note.md")
-    if note:
-        return note
+    """The reviewer's change note: the last change_note in the results the reviewer gave from its last verdict on, when
+    that verdict is a pass (a note sent back is rewritten without the verdict: sia/kickoff.py), else change-note.md at the
+    review area's root. The reviewer is asked for the same text in both, and SIA's own part checks the one in the results:
+    so where they differ, a person reads the one that was checked. "" when the reviewer gave neither."""
     passed, text = False, None
     for h in a.get("history", []):
         said = h.get("result")
@@ -456,4 +453,4 @@ def change_note(a: dict) -> str:
             passed, text = said["verdict"] == "pass", None
         if passed and "change_note" in said:
             text = said["change_note"]
-    return text.strip() if isinstance(text, str) else ""
+    return text.strip() if isinstance(text, str) and text.strip() else filelock.read_note(Path(a["workspace"]), "review/change-note.md")
