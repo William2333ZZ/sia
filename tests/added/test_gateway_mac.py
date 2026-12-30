@@ -110,7 +110,7 @@ class TheSettings(Case):
     def test_the_cap_text_names_the_settings_it_read(self):
         class Other:
             """Settings of another relaying program: what its cap says must name it, not OpenCode."""
-            section, key_file, limits = "other", self.key, {**self.opencode["limits"], "per_call": 1}
+            section, key_file, limits, wire = "other", self.key, {**self.opencode["limits"], "per_call": 1}, agents.Chat()
 
         def cap_text(settings):
             gw = agents.Gateway(settings, self.d / "kernel", "a-1")

@@ -259,6 +259,16 @@ CHECKLIST = {
         "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls", "tests.test_oldest_python",
                   "tests.test_finding_programs", "tests.test_prompt_prereqs"),
     },
+    "kernel/gemini.py": {
+        "prevents": "Only the three requests that Google's own program sends for a model pass through the gateway to Google's "
+                    "service, and its answers are read truly: the tokens, a refused key, a quota that is used up.",
+        "asks": ("Can any other request pass, such as one that lists or stores something under the person's key?",
+                 "Could the tokens of an answer be counted too low, or a count for nothing be taken for a small answer?",
+                 "Is a refused key, a used-up quota or a missing model read only from the service's own fields, never from "
+                 "the words of its message or of the model?",
+                 "Does this file still send nothing, write no file and start no process?"),
+        "tests": ("tests.test_gemini",),
+    },
     "kernel/supply.py": {
         "prevents": "Each agent program has exactly one row: which family it counts as (instance state, plan and "
                     "plan usage go by it), its name for people, whether it reports dollars; "

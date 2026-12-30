@@ -259,6 +259,7 @@ LAYERS = {
     "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ("supply",)),
     "supply": (0, ()),  # not in the table: the agent programs and the supplier each belongs to
     "egress": (0, ()),  # not in the table: the Linux sandbox's way out (ADR-0039); standard library only
+    "gemini": (0, ("records",)),  # not in the table: how Google's Gemini service speaks; the gateway in agents asks it
     "boundaries": (0, (PEERS,)), "survivors": (0, (PEERS,)), "zone_copy": (0, (PEERS,)), "merge": (0, (PEERS,)),
     "ownership": (0, (PEERS,)), "versions": (0, (PEERS,)), "plan_usage": (0, (PEERS,)),
     "processes": (0, ()),  # not in the table: which process a recorded number stands for

@@ -50,7 +50,7 @@ from typing import Callable, Iterator, Protocol
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import claude_login, doing, filelock, kernel_line, launcher, plan_usage, supply
+from kernel import claude_login, doing, filelock, gemini, kernel_line, launcher, plan_usage, supply
 from kernel.limits import ConfigError
 from kernel.records import brief, now, once, wiped
 
@@ -967,10 +967,60 @@ class FakeCodexAdapter(FakeAdapter):
         return codex_outcome(inst, stdout, exit_code)
 
 
+class Chat:
+    """How a model service speaks that takes OpenAI's requests, Chat Completions and Responses: OpenCode's and Cursor's do. The
+    gateway asks this about every request and every answer, or gemini.Gemini for a service that takes Google's own requests."""
+
+    only = "SIA only passes on POST /responses and POST /chat/completions"
+    quota_by_model = False  # whether the service counts what each model may do by itself, so that a refusal says nothing of another one
+
+    def takes(self, target: str) -> bool:
+        return target in PATHS
+
+    def headers(self, key: str) -> dict:
+        return {"Authorization": f"Bearer {key}"}
+
+    def sent(self, body: bytes) -> bytes:
+        return without_empty_turns(body)
+
+    def asks_for(self, model: str, target: str, body: bytes) -> bool:
+        return _json_object(body).get("model") == model
+
+    def refusal(self, status: int, text: str) -> dict:
+        return {"error": {"message": text, "type": "sia"}}
+
+    def key_refused(self, status: int, body: bytes) -> bool:
+        return status == 401
+
+    def gone(self, status: int, body: bytes) -> bool:
+        return says_gone(body)
+
+    def used_up(self, status: int, body: bytes, now: float) -> tuple[float, str] | None:
+        return None
+
+    def worth_reading(self, line: bytes) -> bool:
+        return b'"usage"' in line or b'"delta"' in line
+
+    def usage(self, data) -> dict | None:
+        return usage_of(data)
+
+    def written(self, data) -> int:
+        return written_in(data)
+
+    def question(self, model: str, messages: list[dict]) -> tuple[str, dict]:
+        return "/chat/completions", {"model": model, "messages": messages}
+
+    def answer(self, status: int, body: bytes) -> tuple[str | None, str, str]:
+        return chat_answer(status, body)
+
+
 @dataclass(frozen=True)
 class OpenCode:
     """The Kernel config's "opencode"."""
     section = "opencode"  # the Kernel config's section these settings are read from (the name the gateway's table keys it by)
+    wire = Chat()
+    by_proxy = False
+    gives_up = False
     binary: Path
     provider: str
     model: str
@@ -1295,26 +1345,47 @@ CURSOR_PREAMBLE = ("(Kernel note: you are Cursor; the instructions below were wr
 
 @dataclass(frozen=True)
 class Cursor:
-    """The Kernel config's "cursor": the endpoint and the key file only the Kernel's gateway uses, its token limits, the
-    model that endpoint is asked for, and the model each role asks for when cursor.models names one (the keeper's:
-    asked_model)."""
+    """The Kernel config's "cursor", and the form of "antigravity": the endpoint and the key file only the Kernel's gateway uses,
+    its token limits, the model that endpoint is asked for, and the model each role asks for when models names one (the
+    keeper's: asked_model)."""
     section = "cursor"  # the section these settings are read from (the name the gateway's table keys it by)
+    wire = Chat()  # how the endpoint speaks
+    by_proxy = False  # whether the gateway takes the proxy that the config's "network" names, if it names one, to the endpoint
+    gives_up = False  # whether the program may end its work by itself after one refusal of the endpoint (Gateway.turned_away)
+    first = CURSOR_MODEL_NAME  # the model of a section that names none
     base_url: str
     key_file: Path
     limits: dict
     model: str
     models: dict = dataclasses.field(default_factory=dict)  # role -> model; a role not written uses model
 
+    @staticmethod
+    def model_name(name, where: str) -> str:
+        """A model name that goes into a TOML string as it is: one line of printable text. where names the config field."""
+        bad = (not isinstance(name, str) or not 1 <= len(name) <= CURSOR_MODEL_MAX
+               or any(c.isspace() or c in "\"\\'" or not c.isprintable() for c in name))
+        if bad:
+            raise ConfigError(f"SIA did not start: the Kernel config's {where} must be the name of a model the endpoint "
+                              f"serves: 1 to {CURSOR_MODEL_MAX} characters, with no spaces, quotes, backslashes or control "
+                              "characters.")
+        return name
 
-def _cursor_model_name(name, where: str) -> str:
-    """A model name that goes into a TOML string as it is: one line of printable text. where names the config field."""
-    bad = (not isinstance(name, str) or not 1 <= len(name) <= CURSOR_MODEL_MAX
-           or any(c.isspace() or c in "\"\\'" or not c.isprintable() for c in name))
-    if bad:
-        raise ConfigError(f"SIA did not start: the Kernel config's {where} must be the name of a model the endpoint "
-                          f"serves: 1 to {CURSOR_MODEL_MAX} characters, with no spaces, quotes, backslashes or control "
-                          "characters.")
-    return name
+
+@dataclass(frozen=True)
+class Antigravity(Cursor):
+    """The Kernel config's "antigravity": the same for Google's Gemini service, which speaks in its own way."""
+    section = "antigravity"
+    wire = gemini.Gemini()
+    by_proxy = True  # some machines reach Google through a proxy alone
+    gives_up = True  # at a limit on the spending, for one, whose answer SIA cannot tell from that of a minute's quota
+    first = supply.program("antigravity").model
+
+    @staticmethod
+    def model_name(name, where: str) -> str:
+        if not isinstance(name, str) or not gemini.MODEL.fullmatch(name):
+            raise ConfigError(f"SIA did not start: the Kernel config's {where} must be the name of a model as Google's Gemini "
+                              f"service lists it, such as {Antigravity.first}.")
+        return name
 
 
 class NoModel(ConfigError):
@@ -1327,32 +1398,37 @@ class NoModel(ConfigError):
         self.program = program
 
 
-def cursor_settings(raw) -> Cursor:
-    """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Where the key file is and whether it
-    can be read is for cursor_problem to check before work starts. cursor.models, when written, names the model of a role
-    (the roles MODELS knows); a role it leaves out uses cursor.model, except the keeper (asked_model)."""
+def cursor_settings(raw, kind: type[Cursor] = Cursor) -> Cursor:
+    """Read the section of the Kernel config that kind is; raise ConfigError when it is written wrong. Where the key file is
+    and whether it can be read is for cursor_problem to check before work starts. models, when written, names the model of a
+    role (the roles MODELS knows); a role it leaves out uses model, except the keeper (asked_model)."""
+    section = kind.section
     if not isinstance(raw, dict):
-        raise NoModel("cursor")
-    _base_url(raw.get("base_url"), "cursor.base_url")
+        raise NoModel(section)
+    _base_url(raw.get("base_url"), f"{section}.base_url")
     if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
-        raise ConfigError("SIA did not start: the Kernel config's cursor.key_file must be the absolute path of the file that "
+        raise ConfigError(f"SIA did not start: the Kernel config's {section}.key_file must be the absolute path of the file that "
                           "holds the model key.")
     caps = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
     if any(isinstance(caps.get(key), bool) or not isinstance(caps.get(key), int) or caps[key] < 1 for key in CAPS):
-        raise ConfigError(f"SIA did not start: the Kernel config's cursor.limits must give the token limits "
+        raise ConfigError(f"SIA did not start: the Kernel config's {section}.limits must give the token limits "
                           f"{', '.join(CAPS.values())} ({', '.join(CAPS)}; each a whole number above 0).")
-    model = _cursor_model_name(raw.get("model", CURSOR_MODEL_NAME), "cursor.model")
-    written = raw.get("models", {})  # omitted: every role uses cursor.model
+    model = kind.model_name(raw.get("model", kind.first), f"{section}.model")
+    written = raw.get("models", {})  # omitted: every role uses the one model
     if not isinstance(written, dict):
-        raise ConfigError("SIA did not start: the Kernel config's cursor.models must be an object of role to model name, "
+        raise ConfigError(f"SIA did not start: the Kernel config's {section}.models must be an object of role to model name, "
                           "for example {\"implementer\": \"model\", \"reviewer\": \"model\"}.")
     models = {}
     for role, name in written.items():
         if role not in MODELS:
-            raise ConfigError(f"SIA did not start: the Kernel config's cursor.models has {role!r}, which it does not know; "
+            raise ConfigError(f"SIA did not start: the Kernel config's {section}.models has {role!r}, which it does not know; "
                               f"it knows only {sorted(MODELS)}.")
-        models[role] = _cursor_model_name(name, f"cursor.models.{role}")
-    return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model, models)
+        models[role] = kind.model_name(name, f"{section}.models.{role}")
+    return kind(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model, models)
+
+
+def antigravity_settings(raw) -> Antigravity:
+    return cursor_settings(raw, Antigravity)
 
 
 def asked_for(settings: OpenCode | Cursor, role: str) -> tuple[str, str]:
@@ -1369,9 +1445,10 @@ def cursor_model_for(settings: Cursor, role: str) -> str:
 
 
 def asked_model(adapter: Adapter, role: str) -> str | None:
-    """The model the Kernel may ask itself for this role (calls.ask): the one cursor.models names, "" when it names none.
-    Never cursor.model: whoever judges for a person is named by one. None: this program's model cannot be asked so."""
-    return adapter.settings.models.get(role, "") if isinstance(adapter, CursorAdapter) else None
+    """The model the Kernel may ask itself for this role (calls.ask): the one the settings' models name, "" when they name none.
+    Never their model: whoever judges for a person is named by one. None: this program's model cannot be asked so."""
+    settings = getattr(adapter, "settings", None)
+    return settings.models.get(role, "") if isinstance(settings, Cursor) else None
 
 
 def cursor_config(settings: Cursor, port: int, role: str = "") -> str:
@@ -1412,7 +1489,7 @@ def cursor_problem(settings: Cursor, sia_home: Path) -> str:
     except ConfigError as e:
         return str(e).rstrip(".")
     try:
-        _base_url(settings.base_url, "cursor.base_url")
+        _base_url(settings.base_url, f"{settings.section}.base_url")
     except ConfigError as e:
         return str(e)
     return ""
@@ -1750,7 +1827,7 @@ class CursorAdapter:
 
 
 # The settings each program that may relay reads from the Kernel config: by program name, the section is its own. A new one is added here.
-GATEWAY_SETTINGS = {"opencode": opencode_settings, "cursor": cursor_settings}
+GATEWAY_SETTINGS = {"opencode": opencode_settings, "cursor": cursor_settings, "antigravity": antigravity_settings}
 
 
 def gateway(kernel_dir: Path, run: str, config: dict, program: str, role: str = "", model: str = "") -> Gateway:
@@ -1880,7 +1957,7 @@ GONE_IN_A_ROW = 2  # such answers that end the call: the first, and one repeat i
 # Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
 # s / sec / seconds, or ms / millis / milliseconds (the number is then milliseconds). retry_after, retry_in,
 # resets_in, reset_after are a time from now; resets_at, reset_at, reset_time are a point in time.
-_WAIT_KEY = re.compile(r"(?:retryafter|retryin|resetsin|resetin|resetafter|(?P<at>resetsat|resetat|resettime))"
+_WAIT_KEY = re.compile(r"(?:retryafter|retryin|retrydelay|resetsin|resetin|resetafter|(?P<at>resetsat|resetat|resettime))"
                        r"(?P<unit>s|sec|seconds|ms|millis|milliseconds)?")
 _WAIT_ISO = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})[T ](?P<minute>[0-9]{2}:[0-9]{2})"
                        r"(?::(?P<second>[0-9]{2})(?:\.(?P<fraction>[0-9]{1,9}))?)?"
@@ -1959,10 +2036,10 @@ def _field_time(named: re.Match, value, now: float) -> float | None:
                                           ).timestamp()
         except (ValueError, OverflowError):
             return None
-    n = _number(value)
+    unit = named["unit"] or ""
+    n = _number(value.removesuffix("s") if isinstance(value, str) and not unit and not named["at"] else value)  # Google's "36s"
     if n is None:
         return None
-    unit = named["unit"] or ""
     n = n / 1000 if unit.startswith("m") or (named["at"] and not unit and n > 1e11) else n
     return n if named["at"] else now + n
 
@@ -2057,32 +2134,34 @@ def _cap_text(settings: OpenCode, cap: str, used: int) -> str:
             f"(the Kernel config's {settings.section}.limits.{cap}, now {settings.limits[cap]}).")
 
 
-def cursor_login_problem(k) -> str:
-    """What stops cursor before a Run: its Kernel config section and its key file. No call is made."""
+def cursor_login_problem(k, kind: type[Cursor] = Cursor) -> str:
+    """What stops a program with these settings before a Run: its Kernel config section and its key file. No call is made."""
     try:
-        settings = cursor_settings(k.config.raw().get("cursor"))
+        settings = cursor_settings(k.config.raw().get(kind.section), kind)
     except ConfigError as e:
         return str(e)
     return cursor_problem(settings, k.home)
 
 
-def cursor_what_to_do(k) -> str:
-    """What a person does when cursor cannot start: its login is the endpoint, the model and the key of its section."""
-    return (f"Run `sia --home {shlex.quote(str(k.home))} cursor-login` in a terminal: it asks for the service's base URL, the "
-            "model and the key again, and tries them. Or correct them in the Kernel config: cursor.base_url, cursor.model "
-            "and the file that cursor.key_file names.\n")
+def cursor_what_to_do(k, kind: type[Cursor] = Cursor) -> str:
+    """What a person does when it cannot start: its login is the endpoint, the model and the key of its section."""
+    p, s = supply.program(kind.section), kind.section
+    asks, named = (("the model", f"{s}.model") if p.service else
+                   ("the service's base URL, the model", f"{s}.base_url, {s}.model"))
+    return (f"Run `sia --home {shlex.quote(str(k.home))} {p.login}` in a terminal: it asks for {asks} and the key again, and "
+            f"tries them. Or correct them in the Kernel config: {named} and the file that {s}.key_file names.\n")
 
 
-RELAY_LOGIN = {Cursor.section: (cursor_login_problem, cursor_what_to_do)}
+RELAY_LOGIN = {kind.section: kind for kind in (Cursor, Antigravity)}
 
 
 def relay_login(k, program: str, what: str) -> str | None:
     """The login problem or the fix for a program in RELAY_LOGIN, None for any other program. what is "problem" or
     "fix"."""
-    pair = RELAY_LOGIN.get(supply.program(program).settings)
-    if pair is None:
+    kind = RELAY_LOGIN.get(supply.program(program).settings)
+    if kind is None:
         return None
-    return pair[0](k) if what == "problem" else pair[1](k)
+    return cursor_login_problem(k, kind) if what == "problem" else cursor_what_to_do(k, kind)
 
 
 def _usage_line(read, name: str, kernel_dir: Path, raw) -> str:
@@ -2097,13 +2176,11 @@ def _usage_line(read, name: str, kernel_dir: Path, raw) -> str:
 
 def token_status(kernel_dir: Path, raw: dict) -> str:
     """The token lines of `sia status`: one per gateway program the Kernel config names, joined by a newline.
-    An empty string when it names neither."""
+    An empty string when it names none."""
     if not isinstance(raw, dict):
         return ""
-    lines = [_usage_line(read, name, kernel_dir, raw[section])
-             for section, read, name in (("opencode", opencode_settings, "OpenCode"), ("cursor", cursor_settings, "Cursor"))
-             if isinstance(raw.get(section), dict)]
-    return "\n".join(lines)
+    return "\n".join(_usage_line(read, supply.program(name).plain, kernel_dir, raw[name])
+                     for name, read in GATEWAY_SETTINGS.items() if isinstance(raw.get(name), dict))
 
 
 def tomorrow() -> float:
@@ -2148,10 +2225,16 @@ def written_in(data) -> int:
     return sum(size(x.get("delta")) for x in (data, *choices) if isinstance(x, dict))
 
 
-def chat_answer(status: int, body: bytes) -> CallOutcome:
-    """What a Chat Completions reply says to a question asked with no tools (calls.ask). ok only for one text the
-    assistant finished by itself, in a reply that says nothing against it; else output is the Kernel's words for what was
-    wrong, and error the endpoint's own: those can name an account, an address or a path, so they stay in local records."""
+def answered(wire: Chat | gemini.Gemini, status: int, body: bytes) -> CallOutcome:
+    """What a reply says to a question asked with no tools (calls.ask). ok only for one text the model finished by itself, in
+    a reply that says nothing against it; else output is the Kernel's words for what was wrong, and error the endpoint's own:
+    those can name an account, an address or a path, so they stay in local records."""
+    text, why, said = wire.answer(status, body)
+    return CallOutcome(False, None, why, error=wiped(said, CURSOR_REPORT_MAX)) if text is None else CallOutcome(True, None, text)
+
+
+def chat_answer(status: int, body: bytes) -> tuple[str | None, str, str]:
+    """A Chat Completions reply: its text, or None, what was wrong with it, and the endpoint's words for that (answered)."""
     try:
         data = json.loads(body, object_pairs_hook=once)
     except (ValueError, RecursionError):
@@ -2174,8 +2257,8 @@ def chat_answer(status: int, body: bytes) -> CallOutcome:
     elif not isinstance(message.get("content"), str) or not message["content"].strip():
         why = "the model's answer is empty"
     else:
-        return CallOutcome(True, None, message["content"])
-    return CallOutcome(False, None, why, error=wiped(str(said or ""), CURSOR_REPORT_MAX))
+        return message["content"], "", ""
+    return None, why, str(said or "")
 
 
 def spent(t: dict) -> int:
@@ -2201,8 +2284,9 @@ class _UsageReader:
     """Finds the usage in a response as it passes: a stream line by line, anything else once it is all in. Of several,
     it takes the largest. Of a stream it also counts the characters that the model wrote so far."""
 
-    def __init__(self, stream: bool) -> None:
-        self.stream, self.rest, self.best, self.size, self.characters = stream, b"", None, 0, 0
+    def __init__(self, stream: bool, wire: Chat | gemini.Gemini) -> None:
+        self.stream, self.wire = stream, wire
+        self.rest, self.best, self.size, self.characters = b"", None, 0, 0
 
     def feed(self, chunk: bytes) -> None:
         self.size += len(chunk)
@@ -2226,16 +2310,16 @@ class _UsageReader:
         return round(self.characters / CHARACTERS_OF_A_TOKEN)
 
     def _line(self, line: bytes) -> None:
-        if line.startswith(b"data:") and (b'"usage"' in line or b'"delta"' in line):
+        if line.startswith(b"data:") and self.wire.worth_reading(line):
             self._take(line[5:])
 
     def _take(self, text: bytes) -> None:
         try:
             data = json.loads(text)
-            found = usage_of(data)
+            found = self.wire.usage(data)
             if found and (self.best is None or spent(found) > spent(self.best)):
                 self.best = found
-            self.characters += written_in(data)
+            self.characters += self.wire.written(data)
         except (ValueError, RecursionError):
             pass
 
@@ -2313,8 +2397,8 @@ def _turned_down(body: bytes, key: str) -> bytes:
     if not any(service_words(x, key) == LEFT_OUT for x in texts):
         return body
     error = _json_object(body).get("error")
-    code = error.get("code") if isinstance(error, dict) else None
-    kept = {"code": code} if isinstance(code, str) and service_words(code, key) == code else {}
+    kept = {name: error[name] for name in ("code", "status") if isinstance(error, dict)
+            and type(error.get(name)) in (str, int) and service_words(error[name], key) == str(error[name])}
     return json.dumps({"error": {"message": LEFT_OUT, **kept}}).encode()
 
 
@@ -2346,15 +2430,23 @@ class Reply:
     done: Callable[[], None]   # call it once at the end, whether or not all was sent: the tokens are booked here
 
 
-def _refusal(status: int, text: str) -> Reply:
-    body = json.dumps({"error": {"message": text, "type": "sia"}}, ensure_ascii=False).encode()
-    return Reply(status, "application/json", iter([body]), lambda: None)
+def _refusal(status: int, said: dict) -> Reply:
+    return Reply(status, "application/json", iter([json.dumps(said, ensure_ascii=False).encode()]), lambda: None)
 
 
 # The gateway's own words for an answer that it does not pass on.
 POINTS_ELSEWHERE = ("The service's address redirects to another one, which SIA does not follow. Its settings have to name "
                     "the final address")
 COMPRESSED = "The service sends its answers compressed, though SIA asks for them plain, so SIA cannot read them"
+
+
+class NoProxy(OSError):
+    """Nothing answers at the proxy that the config names."""
+
+
+class ProxyRefused(OSError):
+    """The proxy did not connect to the service, so nothing was sent there."""
+
 
 # Sends upstream: (path, headers, body) -> (status, response headers, the response body in chunks)
 Send = Callable[[str, dict, bytes], "tuple[int, dict, Iterator[bytes]]"]
@@ -2366,6 +2458,7 @@ class Gateway:
 
     def __init__(self, settings: OpenCode, kernel_dir: Path, run: str, role: str = "", model: str = "") -> None:
         self.settings, self.kernel_dir, self.run, self.role, self.model = settings, kernel_dir, run, role, model
+        self.wire = settings.wire
         self.key = read_key(settings.key_file)
         self.ledger = TokenLedger(kernel_dir)
         self.ledger.used(run)  # a broken record is reported before the program starts
@@ -2375,6 +2468,7 @@ class Gateway:
         # Upstream 429s in this call; the streak since the last success and when it began; once they read as the
         # quota used up (_heard), when to try again. hit_text then says why the call ended.
         self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
+        self.again_at = 0.0  # when the last refusal of the streak says to ask again
         # Answers of 500 and up, or no connection at all, since the service last answered anything else; and the last one.
         self.unserved, self.unserved_last = 0, ""
         self.gone = 0  # answers in a row that the endpoint does not have this call's model
@@ -2387,34 +2481,34 @@ class Gateway:
     # ---- one request
 
     def handle(self, method: str, target: str, body: bytes, send: Send) -> Reply:
-        """No header the instance sent goes upstream (Authorization included)."""
-        if method != "POST" or target not in PATHS:
-            return _refusal(403, "SIA only passes on POST /responses and POST /chat/completions")
+        """No header the instance sent goes upstream (its key's included)."""
+        if method != "POST" or not self.wire.takes(target):
+            return self.refuse(403, self.wire.only)
         if self._over():
-            return _refusal(429, self.hit_text)
-        came, body = body, without_empty_turns(body)
+            return self.refuse(429, self.hit_text)
+        came, body = body, self.wire.sent(body)
         self.left_out = self.left_out or body is not came
-        headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "*/*",
+        headers = {**self.wire.headers(self.key), "Content-Type": "application/json", "Accept": "*/*",
                    "Accept-Encoding": "identity", "User-Agent": "sia"}
         since = time.time()
         try:
             status, got, chunks = send(target, headers, body)
         except Exception as e:  # noqa: BLE001 - say only which kind, never its words
-            if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError)):
+            if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError, NoProxy, ProxyRefused)):
                 sent = _estimate(len(body), 0)  # already sent, so it may be billed: count more, not less
                 self._charge(sent)
                 self.log.add(since, sent)
             if not self.closed:  # closed: the Kernel cut this connection itself
                 with self._lock:
                     self.unserved, self.unserved_last = self.unserved + 1, f"could not be reached ({type(e).__name__})"
-            return _refusal(502, f"Cannot reach the model gateway ({type(e).__name__})")
+            return self.refuse(502, f"Cannot reach the model gateway ({type(e).__name__})")
         got = {k.lower(): v for k, v in got.items()}
         if 300 <= status < 400:
-            return _refusal(502, POINTS_ELSEWHERE)
+            return self.refuse(502, POINTS_ELSEWHERE)
         if got.get("content-encoding", "identity").lower() != "identity":
-            return _refusal(502, COMPRESSED)
+            return self.refuse(502, COMPRESSED)
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
-        reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
+        reader, scrub = _UsageReader("event-stream" in kind, self.wire), _Scrub(self.key)
         head = bytearray()  # the start of the answer, read for a 429's reset time and an error's code only: never kept or written
 
         def relay() -> Iterator[bytes]:
@@ -2437,7 +2531,7 @@ class Gateway:
             if charged:
                 return
             charged.append(1)
-            self._heard(status, got, bytes(head), body)
+            self._heard(status, got, bytes(head), target, body)
             if status < 300:  # what the gateway turned down does not count
                 said, by_size = _possible(reader.end(), len(body), reader.size, self.unseen), _estimate(len(body), reader.size)
                 self._charge(said or by_size)
@@ -2445,38 +2539,50 @@ class Gateway:
                 self.log.add(since, said or {**by_size, "output": reader.about() or by_size["output"]})
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
 
-    def _heard(self, status: int, headers: dict, body: bytes, asked: bytes) -> None:
+    def refuse(self, status: int, text: str) -> Reply:
+        """The gateway's own no, in the form in which the program reads one of the service."""
+        return _refusal(status, self.wire.refusal(status, text))
+
+    def _heard(self, status: int, headers: dict, body: bytes, target: str, asked: bytes) -> None:
         """One answer from upstream to the request asked. A success ends a streak of 429s; other failures neither count
-        nor end it. REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up: the call ends (cut) and
-        the Run waits until refused_until. Only the status, the count and that time are kept.
+        nor end it. REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up, and so does one answer that
+        says it by itself (used_up): the call ends (cut) and the Run waits until refused_until. Only the status, the count
+        and that time are kept.
         An answer that the model is not there comes from a service that is, whatever its status. It counts only of the
-        model this call asks for: the agent can ask for any other itself."""
+        model this call asks for: the agent can ask for any other itself, and some programs ask a small one for a title. So
+        does a key that may not (HTTP 403), which may hold for one model alone, and every refusal of a service in which each
+        model has a quota of its own."""
         with self._lock:
-            absent = says_gone(body)
+            absent = self.wire.gone(status, body)
             self.unserved, self.unserved_last = (self.unserved + 1, f"answered HTTP {status}") \
                 if status >= 500 and not absent else (0, "")
             if not absent:
                 self.gone = 0
-            elif _json_object(asked).get("model") == self.model:
+            elif self.wire.asks_for(self.model, target, asked):
                 self.gone += 1
                 if not self.hit:
-                    self.hit_text = f"The endpoint answered HTTP {status} with the error code {MODEL_GONE} for the model {self.model}"
+                    self.hit_text = f"The endpoint answered HTTP {status}, that it does not have the model {self.model}"
             if status < 300:
                 self.streak = 0
-            if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
-                self._mark("login", "The model service refused the key (HTTP 401)")
-            if status != 429:
+            if not self.hit and self.wire.key_refused(status, body) and (
+                    status != 403 or self.wire.asks_for(self.model, target, asked)):
+                # a login problem, nothing more goes upstream (ADR-0042)
+                self._mark("login", f"The model service refused the key (HTTP {status})")
+            alone = self.wire.used_up(status, body, time.time())
+            if not (alone or status == 429) or (self.wire.quota_by_model and not self.wire.asks_for(self.model, target, asked)):
                 return
             now = time.monotonic()
-            self.refused += 1
+            self.refused += status == 429
             if not self.streak:
                 self.streak_at = now
             self.streak += 1
-            if self.refused_until is None and self.streak >= REFUSALS_IN_A_ROW \
-                    and now - self.streak_at >= REFUSAL_SPAN_SECONDS:
-                self.refused_until = refusal_until(headers, body, time.time())
+            self.again_at = alone[0] if alone else refusal_until(headers, body, time.time())
+            if self.refused_until is None and (alone or self.streak >= REFUSALS_IN_A_ROW
+                                               and now - self.streak_at >= REFUSAL_SPAN_SECONDS):
+                self.refused_until = self.again_at
                 if not self.hit:  # the gateway's own token cap came first: it stays the reason
-                    self.hit_text = f"The model gateway answered HTTP 429 {self.streak} times in a row: the plan usage is used up"
+                    self.hit_text = (f"The model service answered HTTP {status}: {alone[1]}" if alone else
+                                     f"The model gateway answered HTTP 429 {self.streak} times in a row: the plan usage is used up")
 
     def _over(self) -> bool:
         with self._lock:
@@ -2540,6 +2646,11 @@ class Gateway:
         return dataclasses.replace(out, stop=Unavailable(), output=f"Its endpoint {self.unserved_last} {times}. {out.output}",
                                    fix=f"If it keeps happening, check {endpoint_settings(self.settings.section)}.")
 
+    def turned_away(self, out: CallOutcome) -> CallOutcome:
+        """out, a failed call. When the service refused the program's last request and the program gave up by itself (gives_up), the
+        work is not at fault: the call waits as for a quota, and the program's own words say what it is."""
+        return dataclasses.replace(out, stop=Quota(self.again_at), fix="") if self.streak and self.settings.gives_up else out
+
     # ---- the socket side
 
     def start(self, path: Path) -> None:
@@ -2564,13 +2675,24 @@ class Gateway:
             self._idle.wait_for(lambda: self._busy == 0, STOP_WAIT_SECONDS)
 
     def upstream(self, path: str, headers: dict, body: bytes) -> tuple[int, dict, Iterator[bytes]]:
-        """Connect to the real gateway: HTTPS, certificate checked, no redirect followed, no proxy setting read."""
+        """Connect to the real gateway: HTTPS, certificate checked, no redirect followed. Through a proxy only for settings that
+        say so (by_proxy), and then inside a tunnel: the proxy learns the service's name, and neither the key nor the talk."""
         u = _base_url(self.settings.base_url, f"{self.settings.section}.base_url")
-        conn = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=UPSTREAM_TIMEOUT_SECONDS,
+        there, proxy = (u.hostname, u.port or 443), launcher.network().proxy if self.settings.by_proxy else None
+        conn = http.client.HTTPSConnection(*((proxy.host, proxy.port) if proxy else there), timeout=UPSTREAM_TIMEOUT_SECONDS,
                                            context=ssl.create_default_context())
+        if proxy:
+            conn.set_tunnel(*there)
         sock = None
         try:
-            conn.connect()
+            try:
+                conn.connect()
+            except OSError as e:
+                if proxy and isinstance(e, (ConnectionRefusedError, socket.gaierror)):
+                    raise NoProxy from e
+                if str(e).startswith("Tunnel connection failed"):
+                    raise ProxyRefused from e
+                raise
             sock = conn.sock  # conn forgets it when the service says it will close after its answer
             self._socks.add(sock)
             if self.closed:
@@ -2653,12 +2775,12 @@ class _GatewayRequest(BaseHTTPRequestHandler):
 
     def _answer(self, gw: Gateway) -> Reply:
         if sum(len(k) + len(v) for k, v in self.headers.items()) > MAX_HEADERS:
-            return _refusal(431, "Request headers too large")
+            return gw.refuse(431, "Request headers too large")
         length = self.headers.get("Content-Length", "0" if self.command != "POST" else "")
         if "Transfer-Encoding" in self.headers or not re.fullmatch(r"[0-9]{1,9}", length):
-            return _refusal(411, "The request must give Content-Length")
+            return gw.refuse(411, "The request must give Content-Length")
         if int(length) > MAX_BODY:
-            return _refusal(413, "Request too large")
+            return gw.refuse(413, "Request too large")
         body = self.rfile.read(int(length))
         if len(body) != int(length):
             raise OSError("short")

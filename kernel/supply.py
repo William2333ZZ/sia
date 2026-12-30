@@ -40,6 +40,11 @@ class Program:
     # over TLS on port 443 only. The one list for a program; what a person names for a project's packages is apart
     # (projects.packages). Empty: none.
     egress: tuple[str, ...] = ()
+    # A program that works with a model through the Kernel's gateway: what `sia <login>` says a person needs for it, the
+    # address when it can work with one service alone, and the model that Enter takes there.
+    needs: tuple[str, ...] = ()
+    service: str = ""
+    model: str = ""
 
 
 YES, EXPERIMENTAL, NO = "yes", "experimental", "no"  # Program.linux
@@ -70,17 +75,31 @@ _CURSOR = Program("cursor", "cursor", "Cursor", "Cursor", False, linux=YES, limi
                   known=("~/.local/bin/agent-host", "~/.local/bin/cursor-agent"),
                   install="curl -fsSL https://x.ai/cli/unified/install.sh | bash",
                   whose="This program comes from x.ai and calls itself grok. The Cursor program that cursor.com installs is "
-                        "another one, and SIA cannot use it.")
+                        "another one, and SIA cannot use it.",
+                  needs=("Cursor does the work with a model that you choose. You need no Cursor account. You need a model service that",
+                         "takes OpenAI's \"chat completions\" requests, and three things from it: its base URL, the name of a model, an API key."))
+# Google's Antigravity for the command line (agy), run headless with a Gemini API key: its model requests go through the Kernel's
+# gateway to Google's Gemini service (ADR-0053). A Google account is no way in here: that login lies in the keychain, which
+# no instance of this program may read, and Google lets no other program use it.
+_ANTIGRAVITY = Program("antigravity", "antigravity", "Antigravity", "Gemini", False, linux=EXPERIMENTAL, limits_tools=False,
+                       settings="antigravity", login="antigravity-login", command="agy", known=("~/.local/bin/agy",),
+                       install="curl -fsSL https://antigravity.google/cli/install.sh | bash",
+                       whose="This is Google's Antigravity for the command line, called agy. The Antigravity app does not bring it.",
+                       needs=("Antigravity does the work with one of Google's Gemini models. You need no Antigravity account. You need a Gemini",
+                              "API key, which Google gives you at https://aistudio.google.com/apikey.",
+                              "A key without billing works too. Google then sets how much it may be used in a day, and may use what is sent to",
+                              "improve its products. With billing you pay for what you use, and Google does not."),
+                       service="https://generativelanguage.googleapis.com", model="gemini-4-hydrogen")
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
-    _CLAUDE, _CODEX, _OPENCODE, _MCODE, _CURSOR,
+    _CLAUDE, _CODEX, _OPENCODE, _MCODE, _CURSOR, _ANTIGRAVITY,
     replace(_CLAUDE, name="fake", plain="fake Claude", linux=YES, fake=True, egress=()),
     replace(_CODEX, name="fake-codex", plain="fake Codex", linux=YES, fake=True),
     replace(_OPENCODE, name="fake-opencode", plain="fake OpenCode", settings="", fake=True, opens_paths=True),
 )}
 SETTINGS = tuple(sorted({p.settings for p in PROGRAMS.values() if p.settings}))
 # The programs `sia init` and `sia start` can put in a new home's one slot; the first one unless the person names another.
-STARTERS = (_CURSOR.name, _CLAUDE.name)
+STARTERS = (_CURSOR.name, _CLAUDE.name, _ANTIGRAVITY.name)
 FIRST = STARTERS[0]
 LOGINS = {p.login: p.name for p in PROGRAMS.values() if p.login and not p.fake}  # the `sia` command: whose login it stores
 
