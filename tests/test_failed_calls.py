@@ -282,6 +282,26 @@ class CursorCall(unittest.TestCase):
     def test_a_call_past_its_timeout_says_what_a_person_can_do(self):
         self.failed("timed out", "process log", "smaller", process=lambda launch, gw, keep: ("timeout", "", -9))
 
+    def test_a_reply_that_was_cut_is_named_and_its_session_can_go_on(self):
+        self.stderr = "Error: Internal error: " + json.dumps(
+            {"message": "response truncated by max_tokens", "error_kind": "max_tokens_truncation"}, indent=2) + "\n"
+        self.failed("The model's reply grew longer than it can give in one piece", "Split the Order into smaller ones")
+        for session, can in ((json.dumps(INIT), True), ("", False)):  # none was begun, or its name is not printed
+            self.assertEqual(agents.cursor_outcome(session, 1, self.stderr).cut, can)
+        for other in (api_error(NO_CHANNEL, 503), self.stderr.replace("max_tokens_truncation", "another_kind")):
+            self.assertFalse(agents.cursor_outcome(json.dumps(INIT), 1, other).cut)
+
+    def test_a_session_whose_reply_was_cut_goes_on_at_its_own_step_alone(self):
+        """A Kernel from before this change may do the step in between, and then it is another agent's turn."""
+        cut = agents.CallOutcome(False, None, "", session_id=SID, cut=True)
+        self.assertTrue(step.once_more(self.a, "error", cut, "/its/folder"))
+        self.assertEqual(step.cut_session(self.a), {"session": SID, "state_dir": "/its/folder"})
+        self.a["history"].append({"role": "implementer", "ok": True})
+        self.assertIsNone(step.cut_session(self.a))
+        for _ in range(step.MOST_CUTS):  # each step has as many
+            self.assertTrue(step.once_more(self.a, "error", cut, "/another"))
+            self.assertEqual(step.cut_session(self.a), {"session": SID, "state_dir": "/another"})
+
     def test_a_port_in_use_is_named(self):
         def boots(launch, gw, keep):
             """The real boot in front of cursor-agent, on a port another program listens on."""
@@ -445,6 +465,12 @@ class ClaudeWords(unittest.TestCase):
                 with self.subTest(said, is_error=is_error):
                     out = agents.claude_outcome(json.dumps({"type": "result", "is_error": is_error, "result": said, "session_id": SID}), int(is_error))
                     self.assertEqual((out.stop, bool(out.fix)), (stop if is_error else None, is_error and stop == agents.Unavailable()))
+
+    def test_a_reply_that_was_cut_can_go_on_in_its_session(self):
+        said = "API Error: Claude's response exceeded the 32000 output token maximum."  # Claude Code 2.1.337
+        for is_error in (True, False):
+            out = agents.claude_outcome(json.dumps({"type": "result", "is_error": is_error, "result": said, "session_id": SID}), int(is_error))
+            self.assertEqual((out.cut, out.stop, bool(out.fix)), (is_error, None, is_error))
 
 
 class CarriesOn(CodexCase):
