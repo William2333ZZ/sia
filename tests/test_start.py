@@ -90,7 +90,8 @@ OVER_SSH = {"DISPLAY": ":0", "SSH_CONNECTION": "10.0.0.2 50000 10.0.0.1 22"}  # 
 AT_HOME = {"SSH_CONNECTION": ""}
 KEEP = "Keep SIA running in the background?"
 OWN = "Do that?"  # keep where their folder is, for a project connected before SIA kept it
-HOME = (WHERE, MINUTES, SERVICE, NAMED, SECRET, A_RUN, A_DAY)  # what a new home asks for
+TAKES_OVER = "do all the work from now on?"  # a home that is there already, where --agent names another program than its own
+HOME = (WHERE, MINUTES, SERVICE, SECRET, NAMED, A_RUN, A_DAY)  # what a new home asks for
 QUESTIONS = (*HOME, FOLDER, TEST, CONNECT)
 DOLLARS, SIGN_IN, CODE = "Dollars", "Sign in now?", "paste the code: "  # with --agent claude-code, in place of the model's
 SIGNED = (WHERE, MINUTES, DOLLARS, SIGN_IN, CODE)
@@ -511,7 +512,7 @@ class CarryingOn(Case):
 
     def test_ctrl_c_stops_it_and_it_goes_on_later(self):
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.SIG_IGN))  # as under nohup
-        code, out = self.start(answers=[*self.answered(WHERE, MINUTES, SERVICE, NAMED), (SECRET, "\x03")])
+        code, out = self.start(answers=[*self.answered(WHERE, MINUTES, SERVICE), (SECRET, "\x03")])
         self.assertEqual(code, runs.EXIT_PAUSED, out)
         self.assertIn("Nothing was stored", out)
         code, out = self.start(*self.to_go_on(out), answers=self.answered(*HOME[2:], FOLDER, TEST, CONNECT))
@@ -809,7 +810,7 @@ class AnotherAgent(Case):
         _, out = self.start("start", str(self.app), answers=[(WHERE, "n")])
         words = shlex.split(re.search(r"^  Antigravity \(Gemini\): (.+)$", out, re.M).group(1))[2:]
         code, out = self.start(*words, GOOGLE=self.service.google, answers=[
-            *self.answered(WHERE, MINUTES), ("HTTP proxy", ""), (NAMED, ""), *self.answered(SECRET, A_RUN, A_DAY),
+            *self.answered(WHERE, MINUTES), ("HTTP proxy", ""), *self.answered(SECRET), (NAMED, ""), *self.answered(A_RUN, A_DAY),
             *(self.answered(TEST, CONNECT) if sys.platform != "linux" else ())])
         self.assertIn("  ok    Antigravity 1.6.6 at ", out)  # it says a number alone, and git and Cursor their names too
         self.assertIn("  Some machines reach generativelanguage.googleapis.com only through an HTTP proxy.", out)

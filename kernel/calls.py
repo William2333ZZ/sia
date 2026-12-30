@@ -244,6 +244,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
 
 
 ANSWER_MAX = 8 * 1024 * 1024  # bytes of one answer to a question of the Kernel's own
+LATE = "it did not answer in time"
 REASONING_MAX = 200_000  # tokens it may cost beyond what was sent and came: all else in such a question is plain text
 
 
@@ -295,7 +296,7 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
     if cut and k.stop_requested():
         return "stopped", agents.CallOutcome(False, None, "", model=model, tokens=dict(gw.tokens))
     if cut or late:
-        out = agents.CallOutcome(False, None, "it did not answer in time", stop=agents.Unavailable())
+        out = agents.CallOutcome(False, None, LATE, stop=agents.Unavailable())
     elif not came:
         out = agents.CallOutcome(False, None, "the connection was lost inside the model's answer")
     elif len(came[0][1]) > ANSWER_MAX:

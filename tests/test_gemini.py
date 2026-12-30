@@ -227,6 +227,12 @@ class AQuestion(unittest.TestCase):
             {"role": "user", "parts": [{"text": "ok?"}]}, {"role": "model", "parts": [{"text": "ok"}]},
             {"role": "user", "parts": [{"text": "why?"}]}]})
 
+    def test_a_model_of_googles_list_is_called_as_its_program_calls_it(self):
+        self.assertEqual(gemini.Gemini().listed({"models": [
+            {"name": f"models/{name}", "supportedGenerationMethods": [does]} for name, does in (
+                ("gemini-3.1-pro-preview", "generateContent"), (MODEL, "generateContent"), ("gemini-embedding-2", "embedContent"))]}),
+            ["gemini-3.1-pro", MODEL])
+
     def test_only_a_whole_text_of_the_model_is_an_answer(self):
         def read(data, status=200):
             out = agents.answered(gemini.Gemini(), status, data if isinstance(data, bytes) else json.dumps(data).encode())
