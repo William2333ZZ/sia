@@ -102,7 +102,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 没有：别的 Line、Line 包、Station 库没有带这些做法（ADR-1005 写明只动默认 Line 的两站；同一份测试钉着 `sia/stations/` 下的文件不提 pstack）。
 - 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：每个 Claude Code 实例都加载 pstack 0.15.51——Kernel 自己留一份只读的，启动时核对版本和校验和，从 seed-launch-45 起在用（B7.2）。
 - 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。
-- 已有 (Kernel, 2026-12-14, Order #883, Kernel record excerpts given by the decision-maker; this repository cannot confirm them): the approving Agent's kickoff starts with the pstack `worker.md` line, and in round k-0033 (Kernel seed-launch-75-0f342572) its first tool call read that file; the picking Run's rules carry a pstack practice (`docs/agents/picking-work.md` 第 13 条, #754). Both halves are recorded, so B7.3 is met（B7.3）; the approving Agent has approved 2 Orders by itself, both built and switched on, and most Orders are still handed to a person (2026-12-13 决定方回填).
+- 已有 (Kernel, 2026-12-14, Order #883, Kernel record excerpts given by the decision-maker; this repository cannot confirm them): the approving Agent's kickoff starts with the pstack `worker.md` line, and in round k-0033 (Kernel seed-launch-75-0f342572) its first tool call read that file; the picking Run's rules carry a pstack practice (`docs/agents/picking-work.md` 第 10 条, #754). Both halves are recorded, so B7.3 is met（B7.3）; the approving Agent has approved 2 Orders by itself, both built and switched on, and most Orders are still handed to a person (2026-12-13 决定方回填).
 
 ### 5. 每个项目自己的 Line，一条命令接入
 

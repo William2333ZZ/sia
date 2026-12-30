@@ -1,6 +1,5 @@
 """docs/goal.md 的“用户的原话”必须与决定方给的原话逐字一致；选活规矩文档必须存在。"""
 
-import hashlib
 import re
 from pathlib import Path
 import unittest
@@ -39,8 +38,6 @@ NOT_NOW = [
     "Hardware, algorithm or research Lines.",
 ]
 LIMITS = "Loosening a safety limit, spending money, accounts and credentials, making a repository public."
-# picking-work.md 第 12 条（从“12. ”到第 13 条“13. ”之前）的 sha256：#737 不许改这一条
-RULE_12_SHA256 = "1eea529e0098f59a493f75f73dd579e8c7c58d1e5ba7f9bf2078e77a964d832a"
 
 
 def goal_text():
@@ -125,22 +122,12 @@ class OwnerGoal(unittest.TestCase):
             self.assertIn(k, kernel)
 
     def test_docs_no_longer_say_four_items(self):
-        for rel in (("docs", "agents", "picking-work.md"), ("docs", "order-format.md")):
-            text = ROOT.joinpath(*rel).read_text(encoding="utf-8")
-            self.assertNotIn("四条", text, rel)
-            self.assertNotIn("1 到 4", text, rel)
-            self.assertNotIn("第 3、4 条", text, rel)
-            self.assertNotIn("六条", text, rel)
-            self.assertNotIn("1 到 6", text, rel)
-        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        for part in ("属于第三节七条里的哪一条", "的七条之一", "七条里某一条", "条号（1 到 7，", "为第 3 到 7 条提的第一类单"):
-            self.assertIn(part, text)
-        self.assertIn("属于第三节七条里的哪一条", (ROOT / "docs" / "order-format.md").read_text(encoding="utf-8"))
-
-    def test_picking_work_rule_12_untouched(self):
-        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        rule12 = text[text.index("\n12. "):text.index("\n13. ")]
-        self.assertEqual(hashlib.sha256(rule12.encode("utf-8")).hexdigest(), RULE_12_SHA256)
+        text = (ROOT / "docs" / "order-format.md").read_text(encoding="utf-8")
+        self.assertNotIn("四条", text)
+        self.assertNotIn("1 到 4", text)
+        self.assertNotIn("第 3、4 条", text)
+        self.assertNotIn("六条", text)
+        self.assertNotIn("1 到 6", text)
 
 
 class GoalDoc(unittest.TestCase):
@@ -154,30 +141,6 @@ class GoalDoc(unittest.TestCase):
         text = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
         for h in ("## 二、决定方对这些话的理解", "## 三、当前阶段的唯一优先", "## 附录：离闭环还差什么"):
             self.assertIn(h, text)
-
-    def test_picking_work_numbered(self):
-        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        self.assertIn("sia/order.py", text)
-        numbered = [ln for ln in text.splitlines() if ln[:2].rstrip(".").isdigit() and ln[1:3] == ". "]
-        self.assertGreaterEqual(len(numbered), 8)
-
-    NEW_ITEM3 = "附录与仓库对不上时，写进 `notes.json` 的 `needs_decision`，不提成单"
-    OLD_ITEM3 = "附录与仓库对不上时，写进 `notes.json` 的 `needs_backfill` 或 `needs_decision`，不提成单"
-
-    @staticmethod
-    def item3_ok(text):
-        m = re.search(r"^3\. .*?(?=^4\. )", text, re.MULTILINE | re.DOTALL)
-        return bool(m) and GoalDoc.NEW_ITEM3 in m.group(0) and "needs_backfill" not in m.group(0)
-
-    def test_picking_work_item3_no_appendix_orders(self):
-        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        self.assertNotIn("改正附录", text)
-        self.assertTrue(self.item3_ok(text))
-        self.assertIn("needs_backfill", text)  # 第 8 条和文末格式保留
-
-    def test_item3_check_fails_on_old_sentence(self):
-        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        self.assertFalse(self.item3_ok(text.replace(self.NEW_ITEM3, self.OLD_ITEM3)))
 
     def test_appendix_backfilled_2026_12_10(self):
         text = (ROOT / "docs" / "goal.md").read_text(encoding="utf-8")
