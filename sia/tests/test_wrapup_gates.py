@@ -303,19 +303,23 @@ class ParameterisedGate(unittest.TestCase):
         d = line(wrapup={"node": "review", "role": "收尾员"})
         base = [DESIGNED, PASSED, DELIVERED]
         out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "ghost"}))  # 不存在的技能
-        self.assertIn("SIA 没有启动它", out["next"]["prompt"])
+        self.assertEqual(nxt(out), ("收尾员", "work"))
+        self.assertIn("SIA did not start the skill", out["next"]["prompt"])
         for k in ("tdd", "pr", "implement"):  # 默认名单只含把关方技能：动手方技能在收尾里被拒
             out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": k}))
-            self.assertIn("SIA 没有启动它", out["next"]["prompt"], k)
+            self.assertEqual(nxt(out), ("收尾员", "work"), k)
+            self.assertIn("SIA did not start the skill", out["next"]["prompt"], k)
         self.assertEqual(nxt(decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "retro"}))), ("收尾员", "skill:retro"))
         d = line(wrapup={"node": "review", "role": "收尾员", "skills": []})
         out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "tdd"}))
-        self.assertIn("SIA 没有启动它", out["next"]["prompt"])
+        self.assertEqual(nxt(out), ("收尾员", "work"))
+        self.assertIn("SIA did not start the skill", out["next"]["prompt"])
         d = line(wrapup={"node": "review", "role": "收尾员", "skills": ["tdd"]})
         out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "tdd"}))
         self.assertEqual(nxt(out), ("收尾员", "skill:tdd"))
         out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "retro"}))
-        self.assertIn("SIA 没有启动它", out["next"]["prompt"])
+        self.assertEqual(nxt(out), ("收尾员", "work"))
+        self.assertIn("SIA did not start the skill", out["next"]["prompt"])
         with self.assertRaises(definition.DefinitionError):
             line(wrapup={"node": "review", "skills": "tdd"})
 
@@ -348,8 +352,9 @@ class FollowUps192(unittest.TestCase):  # #192
     def test_rejected_skill_not_in_allow_list_says_so(self):
         d = line(wrapup={"node": "review", "role": "乙", "skills": ["code-review"]})
         out = decide(d, DESIGNED, PASSED, DELIVERED, entry("乙", "wrapup:ok", {"skill": "retro"}))
+        self.assertEqual(nxt(out), ("乙", "work"))
         p = out["next"]["prompt"]
-        self.assertIn("不在这条 Line 收尾允许的技能名单里", p)
+        self.assertIn("SIA did not start the skill \"retro\". The skills you may start: code-review.", p)
         self.assertNotIn("归", p)
 
     def test_wrapup_skills_must_exist(self):

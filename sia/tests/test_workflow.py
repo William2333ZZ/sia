@@ -53,11 +53,16 @@ class Skills(unittest.TestCase):
 
     def test_skill_of_the_other_side_is_not_started(self):
         nxt = decide(call(IMPL, {"skill": "code-review"}))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
         self.assertNotIn("/mattpocock-skills:", nxt["prompt"])
-        self.assertIn("归把关方", nxt["prompt"])
+        self.assertIn('SIA did not start the skill "code-review". The skills you may start: '
+                      "grill-with-docs, to-spec, to-tickets, implement, tdd, diagnosing-bugs, pr.", nxt["prompt"])
 
     def test_unknown_skill_is_not_started(self):
-        self.assertIn("没有 nope 这个技能", decide(call(IMPL, {"skill": "nope"}))["next"]["prompt"])
+        nxt = decide(call(IMPL, {"skill": "nope"}))["next"]
+        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
+        self.assertIn('SIA did not start the skill "nope". The skills you may start: '
+                      "grill-with-docs, to-spec, to-tickets, implement, tdd, diagnosing-bugs, pr.", nxt["prompt"])
 
 
 class Review(unittest.TestCase):
@@ -351,6 +356,20 @@ class Review(unittest.TestCase):
              call(REV, {"done": True}, step="wrapup:ok")]
         self.assertTrue(decide(*h)["done"]["ok"])
 
+    def _followup_title(self, followups):
+        h = [call(REV, {"verdict": "pass", "followups": followups}, step="review"),
+             call(IMPL, {"done": "好"}), call(REV, {"done": True}, step="wrapup:ok")]
+        out = decide(*h)
+        self.assertEqual(out["kernel"]["op"], "file_issue")
+        return out["kernel"]["title"]
+
+    def test_followup_titles_say_when_more_follow_ups_were_found(self):
+        self.assertEqual(self._followup_title([{"title": "Fix the empty list", "body": "b"}]),
+                         "Fix the empty list")
+        three = [{"title": "Fix the empty list", "body": "b"}, {"title": "Second", "body": "b"},
+                 {"title": "Third", "body": "b"}]
+        self.assertEqual(self._followup_title(three), "Fix the empty list (and 2 more)")
+
     def test_review_prompt_has_pass_criteria_and_no_round_info(self):
         for item in (KL, None):
             p = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), item=item)["next"]["prompt"]
@@ -428,7 +447,7 @@ class ReviewerAmendChannel(unittest.TestCase):
             res = call(REV, {**v, "amend": {"body": "新", "reason": "因"}}, step="review")
             out = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), res, item=item)
             self.assertEqual((out["next"]["role"], out["next"]["step"]), (REV, "review"))
-            self.assertIn("只能选一个", out["next"]["prompt"])
+            self.assertIn('You wrote "amend" and "verdict" together, so neither counts.', out["next"]["prompt"])
 
 
 class Entry(unittest.TestCase):
@@ -519,7 +538,7 @@ class AmendNeedsFullText(unittest.TestCase):
             out = self.amend_hist(role, body)
             self.assertNotIn("kernel", out)
             self.assertEqual((out["next"]["role"], out["next"]["step"]), (role, step))
-            self.assertIn("完整全文", out["next"]["prompt"])
+            self.assertIn('SIA did not send the amend: its "body" is not the full new Order text.', out["next"]["prompt"])
 
     def test_much_shorter_body_is_sent_back(self):
         body = "验收条件：" + "只剩一小段" * 3
