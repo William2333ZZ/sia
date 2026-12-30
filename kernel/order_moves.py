@@ -100,7 +100,7 @@ def _drop(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
         if runs.is_pending(a):
             reason = f"The decision maker dropped {shown}{f': {why}' if why else ''}."
             said = f" {run} is given up, and its workspace is kept.{k.give_up(a, reason, reason)}"
-    said += _settle_inbox(desk, n)
+    said += settle_inbox(desk, n, "reject", "The decision maker dropped this Order.")
     try:
         desks.close(desk, n, f"The decision maker dropped this Order{f': {why}' if why else ''}. SIA does not do it.", None,
                     not_planned=True)
@@ -161,20 +161,20 @@ def _first(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str
                           "and for the Orders it depends on.")
 
 
-def _settle_inbox(desk: desks.Desk, n: int) -> str:
-    """Nothing that asks whether to approve Order n needs an answer any more. Returns what there is to say."""
+def settle_inbox(desk: desks.Desk, n: int, reply: str, note: str = "") -> str:
+    """The person approved or dropped Order n itself, so nothing that asks whether to approve it needs an answer any more.
+    A Run that waits for one gets this reply. Returns what there is to say."""
     k = desk.k
     ref = "" if desk.is_sia else desk.show(n)
     try:
         dm = workflow_host.decision_maker(k)
         gone = picking.settle_items(dm, n) if desk.is_sia else []
         for i in dm.open_items():
-            # A Run waits for this one, so it gets its answer.
-            if i.get("what") == decision.LABEL_APPROVAL and (i.get("issue"), i.get("ref") or "") == (n, ref) \
+            if i.get("what") == decision.LABEL_APPROVAL and (i.get("issue"), i.get("ref") or "") == (desk.issue(n), ref) \
                     and dm.item(i["key"])["status"] == "open":
-                dm.reply(i["number"], "reject", "The decision maker dropped this Order.")
+                dm.reply(i["number"], reply, note)
                 gone.append(i["number"])
-    except ConfigError:
+    except (ConfigError, ValueError):
         return ""
     except decision.Damaged as e:
         return f"\n{e}"

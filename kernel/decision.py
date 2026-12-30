@@ -199,8 +199,11 @@ class CommandLineDecisionMaker(_Channel):
         return item["answer"]
 
     def approve(self, what: str, content: str, key: str, attempt: dict | None = None, escalate: str = "", screen: str = "",
-                matter: str = "", open_items: dict | None = None, **fields) -> tuple[bool, str]:
-        """fields: more for the record (request). The rest is for the triage agent alone (triage.TriageDecisionMaker)."""
+                matter: str = "", open_items: dict | None = None, decided=None, **fields) -> tuple[bool, str]:
+        """decided: says what was decided on the Order itself by now (order_ops._decided). Then nobody is asked.
+        fields: more for the record (request). The rest is for the triage agent alone (triage.TriageDecisionMaker)."""
+        if decided and (word := decided()):
+            return word == "approve", ""
         item = self._settled(key, "approval", request(what, content, key, **fields))
         return bool(item["approved"]), item.get("note", "")
 

@@ -174,6 +174,10 @@ Enforced by `kernel/limits.py`, `kernel/gates.py`, `kernel/plan_usage.py`, `kern
 `decision_maker.triage` sets `labels`, `questions` and `projects`, each `off`, `shadow` or `on`; all are off by
 default. An answer that is not exactly the decision, rules and reason lines goes to a person.
 Shadow mode measures agreement before the agent decides anything.
+What a person decides on an Order itself stands, whether they approve, hold or drop it, open it again, or overrule the agent.
+They can do so while the agent thinks about the reviewer's suggestion for it. So the Kernel looks at the Order once more right
+before it approves, closes or merges it for the agent, and when something was decided there it only records the agent's answer.
+An Order that the person took back is neither judged nor asked about again: it waits for their own yes.
 Triage never decides credentials, limits, publishing or the Kernel.
 Enforced by `kernel/triage.py` and `tests/test_triage.py`.
 

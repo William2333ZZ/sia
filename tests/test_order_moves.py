@@ -873,6 +873,18 @@ class Hazards(Case):
         self.assertEqual(dm.item("a-0008:label")["approved"], False, "the Run that waits for it gets its answer")
         self.assertEqual([x["key"] for x in keeper.open_escalations(k)], ["other"])
 
+    def test_what_is_decided_on_a_projects_order_settles_only_what_asks_about_that_one(self):
+        self.home.setup({}, parallel=2, decision=CLI)
+        k = self.kernel()
+        dm = workflow_host.decision_maker(k)
+        for key, about in (("a-0008:label", {"issue": 2}), ("a-0009:label", {"ref": "my-app#2"}), ("a-0010:label", {"ref": "my-app#3"})):
+            with self.assertRaises(decision.Waiting):
+                dm.approve(decision.LABEL_APPROVAL, "small", key, **about)
+        said = order_moves.settle_inbox(desks.Desk(k, name="my-app", repo="someone/my-app"), 2, "accept")
+        self.assertIn("Inbox item 2 asked about it and is settled.", said)
+        self.assertEqual([i["key"] for i in dm.open_items()], ["a-0008:label", "a-0010:label"])
+        self.assertTrue(dm.item("a-0009:label")["approved"], "the Run that waits for it gets its answer")
+
     def handed_up(self, n: int) -> None:
         """The keeper leaves Order n to the person."""
         keeper.escalate(self.kernel(), f'#{n} "tiny" is yours to decide: unsure', f"order:{n}", None)

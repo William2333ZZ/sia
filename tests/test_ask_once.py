@@ -12,26 +12,31 @@ Rerun: bin/test tests.test_ask_once
 
 from __future__ import annotations
 
+import contextlib
+import copy
+import itertools
 import json
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import decision, desks, github_channel, inbox, landing, ops, order_ops, order_queue, picking, runs, workflow_host
+from kernel import calls, decision, desks, github_channel, inbox, landing, ops, order_moves, order_ops, order_queue, picking, runs, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
 from tests import test_picking
 from tests.test_picking import CLI, order, picker
+from tests.test_triage import POLICY
 
 
 class Outage:
-    """Between start and end, counts the calls to the fake GitHub and answers none from call down_from on (None: all)."""
+    """Between start and end, counts the calls to the fake GitHub and answers none from call down_from on (None: all).
+    first: (the number of a call, what happens right before GitHub answers it; it is given the call's name)."""
     CALLS = ("create_issue", "get_issue", "list_issues", "edit_body", "add_label", "remove_label", "comment", "close")
 
     def __init__(self, case: unittest.TestCase) -> None:
-        self.on, self.count, self.down_from = False, 0, None
+        self.on, self.count, self.down_from, self.first = False, 0, None, (0, None)
         for name in self.CALLS:
             patch = mock.patch.object(FakeGitHub, name, self._counted(name, getattr(FakeGitHub, name)))
             patch.start()
@@ -45,11 +50,15 @@ class Outage:
             self.count += self.on
             if self.on and self.down_from and self.count >= self.down_from:
                 raise ConfigError(f"GitHub operation did not succeed ({name}): EOF")
+            if self.on and self.count == self.first[0]:
+                self.on = False
+                self.first[1](name)
+                self.on = True
             return real(gh, *args, **kw)
         return call
 
-    def start(self, down_from: int | None) -> None:
-        self.on, self.count, self.down_from = True, 0, down_from
+    def start(self, down_from: int | None, first: tuple = (0, None)) -> None:
+        self.on, self.count, self.down_from, self.first = True, 0, down_from, first
 
     def end(self) -> None:
         self.on = False
@@ -398,6 +407,172 @@ class RequestsOfOrdinaryRuns(Case):
         desks.sia(k).items.hold(n)
         self.assertIn("the decision maker holds it", ops.perform(k, a, {**op, "issue": n})["output"])
         self.assertEqual(len(self.asked()), 1, "a held Order is not put to the person")
+
+    def suggested(self, says: str = "", meanwhile=lambda k, n: None) -> tuple:
+        """The review of a Run suggests to do the follow-up that the Run filed. With `says`, SIA judges that by itself: this is its
+        answer, and `meanwhile` happens while it thinks. Returns (the Kernel, the Run, the follow-up, the request)."""
+        self.home.setup_picking(picker(), decision={**CLI, "triage": {"labels": "on" if says else "off", "questions": "on"}})
+        k = Kernel(self.home.path)
+        a, _, n = self.run_on_an_order(k)
+        answer = f"Decision: {says}\nRules: rule A\nReason: it is small", POLICY, ""
+        sia = mock.patch.object(calls, "run_triage", side_effect=lambda *_: (meanwhile(k, n), answer)[1])
+        sia.start()
+        self.addCleanup(sia.stop)
+        return k, a, n, {"op": "suggest_label", "issue": n, "label": "ready-for-agent", "note": "small"}
+
+    def orders_now(self) -> dict:
+        """What GitHub and SIA's own records say about each Order, but for the comments."""
+        gh, items = self.home.gh, desks.Items(self.home.kernel)
+        return {n: ([gh.get_issue(n)[x] for x in ("title", "body", "state", "state_reason", "labels")], items.get(n)) for n in (1, 2, 3)}
+
+    JUDGES, CUT, DURING = "while SIA judges it", "once the step was cut off at this call to GitHub", "right before GitHub answers this call"
+
+    def decided_meanwhile(self, outage: Outage, says: str, word: str, when: str, call: int) -> bool:
+        """A review suggests to do Order 2. SIA judges that by itself and answers `says`; with "" it asks the person. They decide on the
+        Order itself (word) at that moment. Their word stands: SIA is not asked after it, its answer changes nothing about any
+        Order, and the person is asked nothing. Returns whether they could decide so then."""
+        self.home.cleanup()
+        self.home = test_picking.Home()
+        self.addCleanup(self.home.cleanup)
+        left = []
+
+        def decide(name: str = "") -> None:
+            if when == self.DURING and (name in ("edit_body", "close") or self.home.gh.get_issue(n)["state"] == "closed"):
+                return  # too late: SIA's answer is carried out by this call, or was before it
+            outage.end()
+            if word == "approve":
+                code = k.approve([n])[0]
+            elif word == "overrule":
+                code = k.overrule(1, "no")[0]
+            else:
+                for move in ("drop", "back") if word == "back" else (word,):
+                    code = order_moves.command(k, move, n)[0]
+            if code == runs.EXIT_OK:
+                left.append(self.orders_now())
+        k, a, n, op = self.suggested(says, lambda *_: decide() if when == self.JUDGES else None)
+        self.assertEqual((n, k.approve([self.home.gh.create_issue("another Order", "body")])[0]), (2, runs.EXIT_OK))
+        outage.start(call if when == self.CUT else None, (call, decide) if when == self.DURING else (0, None))
+        with contextlib.suppress(decision.Waiting):
+            done = ops.perform(k, a, op)
+            if when == self.CUT and not done["ok"]:
+                decide()
+        outage.end()
+        if not left:
+            return False
+        judged = calls.run_triage.call_count
+        if when == self.CUT:
+            done = ops.perform(k, a, op)
+        self.assertEqual(self.orders_now(), left[0])
+        if when == self.JUDGES:
+            self.assertNotIn(f'on "label #{n}', "\n".join(self.home.gh.get_issue(n)["comments"]), "that is what an answer is said with")
+        self.assertEqual((calls.run_triage.call_count, self.asked()), (judged, []))
+        (_, _, state, *_), record = left[0][n]
+        self.assertEqual(bool(done["ok"] and done["data"]["applied"]), record["approved"], done["output"])
+        became = "approve" if record["approved"] else "" if state == "open" else "merge" if "Merged from #2" in left[0][3][0][1] else "reject"
+        for r in workflow_host.decision_maker(k).decided():
+            self.assertEqual(r["final"]["decision"], became, "the inbox says that SIA decided this, and it is not what became of the Order")
+        return True
+
+    def test_what_the_person_decides_on_the_order_itself_stands(self):
+        outage, reject, merge, tried = Outage(self), "reject and close", "merge into #3", set()
+        for when, answers in {
+            self.JUDGES: ("approve", reject, merge, "escalate"),
+            self.CUT: ("", "approve", reject, merge, "escalate"),
+            self.DURING: ("", reject, merge, "escalate"),  # a yes of SIA's is one write of its own records, which looks at them itself
+        }.items():
+            words = ("approve", "hold", "drop", "back", "overrule")
+            for says, word in itertools.product(answers, words):
+                for call in range(1, 2 if when == self.JUDGES else 100):
+                    with self.subTest(sia=says, person=word, when=when, call=call):
+                        if self.decided_meanwhile(outage, says, word, when, call):
+                            tried.add((when, says, word))
+                    if outage.count < call:  # the step has no such call: it was tried with each one
+                        break
+                could = word != "overrule" or when != self.JUDGES and says not in ("", "escalate")  # SIA has decided nothing yet, or never does
+                self.assertEqual((when, says, word) in tried, could, (when, says, word))
+
+    def test_a_yes_that_the_person_took_back_counts_no_more_when_the_step_is_done_again(self):
+        """They approve the Order while SIA judges it. The process is killed right after that, and they take the yes back."""
+        k, a, n, op = self.suggested("approve", lambda k, n: k.approve([n]))
+        before = copy.deepcopy(a)
+        self.assertTrue(ops.perform(k, a, op)["data"]["applied"])
+        for then in ("drop", "back"):
+            self.assertEqual(order_moves.command(k, then, n)[0], runs.EXIT_OK)
+        self.assertFalse(ops.perform(k, before, op)["data"]["applied"])
+        self.assertIsNone(self.lock(n))
+
+    def test_an_order_that_the_person_holds_stays_held_when_they_overrule_sias_yes_to_it(self):
+        k, a, n, op = self.suggested("approve")
+        self.assertTrue(ops.perform(k, a, op)["data"]["applied"])
+        self.assertEqual((order_moves.command(k, "hold", n)[0], k.overrule(1, "no")[0]), (runs.EXIT_OK, runs.EXIT_OK))
+        self.assertTrue(desks.sia(k).items.held(n))
+
+    def test_an_order_is_not_merged_into_one_that_the_person_dropped_meanwhile(self):
+        k, a, n, op = self.suggested("merge into #3", lambda k, n: order_moves.command(k, "drop", 3))
+        self.home.gh.create_issue("another Order", "body")
+        self.assertFalse(ops.perform(k, a, op)["data"]["applied"])
+        self.assertEqual([(self.home.gh.get_issue(x)["state"], self.home.gh.get_issue(x)["body"]) for x in (n, 3)], [("open", "body"), ("closed", "body")])
+
+    def test_an_order_that_sia_closes_is_closed_before_it_says_so(self):
+        """So a yes of who reads that is refused, with what to do. It is said also when the process was killed right after the Order was closed."""
+        k, a, n, op = self.suggested("reject and close")
+        close, comment, tried = FakeGitHub.close, FakeGitHub.comment, []
+
+        class Killed(BaseException):
+            pass
+
+        def closed_and_killed(gh, *args, **kw):
+            close(gh, *args, **kw)
+            raise Killed
+
+        def commented(gh, number, body):
+            comment(gh, number, body)
+            if "SIA decided" in body:
+                tried.append(k.approve([n]))
+        with mock.patch.object(FakeGitHub, "comment", commented):
+            with mock.patch.object(FakeGitHub, "close", closed_and_killed), self.assertRaises(Killed):
+                ops.perform(k, a, op)
+            self.assertTrue(ops.perform(k, a, op)["ok"])
+        [(code, said)] = tried
+        self.assertEqual(code, runs.EXIT_REFUSED)
+        self.assertIn(f"`sia order back {n}` opens it again", said)
+        self.assertEqual([r["final"]["decision"] for r in workflow_host.decision_maker(k).decided()], ["reject"])
+
+    def test_an_order_that_sia_approved_gets_its_label_when_github_did_not_take_it_at_first(self):
+        k, a, n, op = self.suggested("approve")
+        with mock.patch.object(FakeGitHub, "add_label", side_effect=ConfigError("EOF")):
+            self.assertFalse(ops.perform(k, a, op)["ok"])
+        self.assertTrue(ops.perform(k, a, op)["data"]["applied"])
+        self.assertIn("ready-for-agent", self.home.gh.get_issue(n)["labels"])
+
+    def test_a_yes_to_the_order_itself_answers_what_its_run_asked(self):
+        k, a, n, op = self.suggested()
+        item = self.waiting(k, a, op)
+        self.assertEqual(k.approve([n, 99])[0], runs.EXIT_REFUSED)
+        self.assertEqual([i["number"] for i in workflow_host.decision_maker(k).open_items()], [item["number"]], "a yes that is refused answers nothing")
+        self.assertIn(f"Inbox item {item['number']} asked about it and is settled", k.approve([n], "never at night")[1])
+        self.assertEqual(k.reply(item["number"], "reject", "too risky")[0], runs.EXIT_REFUSED, "a no that changes nothing is not taken")
+        self.assertTrue(ops.perform(k, a, op)["data"]["applied"])
+        self.assertIn("never at night", self.lock(n)[1])
+        self.assertEqual(len(self.asked()), 1)
+        (self.home.kernel / "channel" / "inbox.json").write_text('{"next":')
+        self.assertEqual(k.approve([1]), (runs.EXIT_OK, "#1 approved and locked."), "a yes counts also while the inbox cannot be read")
+
+    def test_what_the_person_adds_to_a_yes_counts_also_when_they_approve_the_order_itself_after_it(self):
+        k, a, n, op = self.suggested()
+        workflow_host.decision_maker(k).reply(self.waiting(k, a, op)["number"], "accept", "never at night")
+        self.assertEqual(k.approve([n])[0], runs.EXIT_OK)
+        self.assertTrue(ops.perform(k, a, op)["data"]["applied"])
+        self.assertIn("never at night", self.lock(n)[1])
+
+    def test_a_yes_after_a_hold_counts_also_when_the_person_was_asked_only_about_the_changed_text(self):
+        k, a, n, op = self.suggested("approve", lambda k, n: self.home.gh.edit_body(n, "other text"))
+        item = self.waiting(k, a, op)
+        self.assertEqual(order_moves.command(k, "hold", n)[0], runs.EXIT_OK)
+        time.sleep(1.1)  # the inbox keeps whole seconds
+        self.accept(k, item["number"])
+        self.assertTrue(ops.perform(k, a, op)["data"]["applied"])
+        self.assertEqual(self.lock(n), ("a follow-up", "other text"))
 
     def test_a_title_or_a_note_cannot_pass_for_the_items_own_lines(self):
         self.home.setup_picking(picker(), decision=CLI)

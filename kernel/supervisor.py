@@ -174,15 +174,8 @@ class Kernel:
             ok, text = order_ops.approve(self, numbers, note)
         except (limits.ConfigError, runs.Refused) as e:
             return runs.EXIT_REFUSED, str(e)
-        if ok:
-            try:
-                dm = workflow_host.decision_maker(self)
-                gone = [i for name, n in map(desks.parse, numbers) if name == desks.SIA for i in picking.settle_items(dm, n)]
-            except limits.ConfigError:
-                gone = []  # approved even with a broken decision-maker channel; no channel means no inbox items
-            except decision.Damaged as e:  # the approval stands: say so first
-                return runs.EXIT_OK, f"{text}\n{e}"
-            text += picking.settled_text(gone)
+        for name, n in map(desks.parse, numbers) if ok else ():
+            text += order_moves.settle_inbox(desks.named(self, name), n, "accept")
         return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
 
     def inbox(self, as_json: bool = False, columns: int = 0,
@@ -364,7 +357,7 @@ class Kernel:
             n, gh = desk.number(rec), desk.gh
             issue = gh.get_issue(n)
             if rec["final"]["decision"] == "approve":
-                desk.items.set_approved(n, False)
+                desk.items.take_back(n)
                 done = f"The approval of {desk.show(n)} is withdrawn."
                 try:
                     gh.remove_label(n, order_ops.READY)

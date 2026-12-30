@@ -83,6 +83,9 @@ On `master` since 0.3.0:
   used to begin that step from nothing, which could lose more than an hour.
 - Where the keeper judges Orders by itself (`keeper.screen` is `agent`), it no longer leaves one to you only because it quoted
   more of a long sentence than SIA had shown it.
+- What you decide on an Order stands, whether you approve it, hold it, drop it or open it again. Where SIA decides on Review's
+  suggestions by itself (`decision_maker.triage`), it could still close, merge or approve one that you decided on while it
+  judged the suggestion. And when you approve such an Order, the Run that asks about it needs no answer from you any more.
 - What SIA says to a station of a Line of your own is in English. The frame around your own words used to be Chinese, and so
   were some of the pages by which SIA picks and judges its own work.
 - When SIA picks its own work, it asks you for no evidence of something that has not happened yet.

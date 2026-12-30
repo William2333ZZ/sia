@@ -476,8 +476,8 @@ class Items:
 
     - "first": it goes before the others that wait, from put_first until its Run begins or the approval ends.
     - "held": SIA leaves it alone now, and a Run on it stops. hold writes it; let_go or a yes that counts takes it out.
-    - "no": when they last took the Order back. hold and wait_for_yes write it, and only a yes that counts takes it out,
-      so that a yes from before does not count after the hold is over either (takes_yes)."""
+    - "no": when they last took the Order back. hold, take_back and wait_for_yes write it, and only a yes that counts takes it
+      out, so that a yes from before does not count after the hold is over either (takes_yes)."""
 
     def __init__(self, kernel_dir: Path, where: Path | None = None) -> None:
         where = where or kernel_dir / "state"  # a project's own queue is kept apart (ADR-0027)
@@ -638,6 +638,10 @@ class Items:
         """The person has SIA leave Order n alone. One write, so whoever sees that the approval is gone sees who took it."""
         at = exactly_now()
         self._set(n, approved=False, first=None, held=at, no=at)
+
+    def take_back(self, n: int) -> None:
+        """The person takes back a yes that SIA gave Order n by itself. What else they said of it stands."""
+        self._set(n, approved=False, first=None, no=exactly_now())
 
     def wait_for_yes(self, n: int) -> None:
         """The person has Order n open again: nothing is held, and no yes from before counts."""
