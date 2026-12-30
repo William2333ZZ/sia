@@ -11,7 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sia import change_note, kickoff, orchestrate, workflow
+from sia import change_note, kickoff, orchestrate, target, workflow
+from sia.tests.test_line_package import run_line
 from sia.tests.test_workflow import IMPL, REV, call, kernel
 
 P = "{pstack}"
@@ -91,8 +92,8 @@ PROJECT_NOTE_ASK = (
     "On pass, write change-note.md here in English with exactly: ## What changed (first line: what somebody who uses "
     "it will notice, in one plain sentence without code; more below where it is needed; new dependencies are listed "
     "here), ## What ran (first line: how many tests passed and how many of them are new), ## How to try it (one "
-    "command, or which file to open, and what to see then), ## What was not done (each thing with its reason, or "
-    "\"None: ...\"; never empty).")
+    "command, or which file to open, with paths as in the project and never copy/, and what to see then), "
+    "## What was not done (each thing with its reason, or \"None: ...\"; never empty).")
 PROJECT_NOTE = ("## What changed\nThe login page is now available.\n\n## What ran\n12 tests passed, 2 new.\n\n"
                 "## How to try it\nRun npm start and open http://localhost:3000.\n\n"
                 "## What was not done\nNone: everything asked for was done.\n")
@@ -486,10 +487,10 @@ class ResumedTurns(unittest.TestCase):
 
     def test_the_long_wrapup_ends_with_the_same_sentence_and_no_approval(self):
         sentence = self.WRAPUP[self.WRAPUP.index("You may suggest"):]
-        self.assertTrue(workflow.WRAPUP.endswith('{{"done": true}}。' + sentence))
-        for text in (workflow.WRAPUP, kickoff.WRAPUP):
-            for old in ("决定方", "分诊只给建议", "approval", "decision-maker"):
-                self.assertNotIn(old, text)
+        text = kickoff.wrapup("pass", True)
+        self.assertTrue(text.endswith('{"done": true}. ' + sentence))
+        for old in ("决定方", "分诊只给建议", "approval", "decision-maker"):
+            self.assertNotIn(old, text)
 
     def test_a_suggested_ready_for_agent_label_is_passed_on_unchanged(self):
         ask = {"issue": 912, "label": "ready-for-agent", "note": "small, and its criteria are written"}
@@ -536,9 +537,11 @@ class NoteFirstLines(unittest.TestCase):
         for part in ("## What changed (first line: what somebody who uses it will notice, in one plain sentence "
                      "without code", "new dependencies are listed here",
                      "## What ran (first line: how many tests passed and how many of them are new)",
-                     "## How to try it (one command, or which file to open, and what to see then)",
+                     "## How to try it (one command, or which file to open, with paths as in the project and never "
+                     "copy/, and what to see then)",
                      "## What was not done (each thing with its reason, or \"None: ...\"; never empty)"):
             self.assertIn(part, p)
+        self.assertIn(kickoff.PROJECT_NOTE_ASK, p)
         tail = p[p.index("On pass, write change-note.md here"):]
         self.assertTrue(all(ord(c) < 128 for c in tail), tail)
 
@@ -547,19 +550,19 @@ class ChangeNote(unittest.TestCase):
     """Criterion 3: the note's section names are English now; the Chinese names are still read."""
 
     def test_the_english_note_the_kickoff_asks_for_is_accepted(self):
-        self.assertEqual(change_note.problems(NOTE, kickoff.NOTE), [])
+        self.assertEqual(change_note.problems(NOTE, target.SIA["note"]), [])
         self.assertEqual(decide(handoff(), COPY, passed())["next"]["role"], IMPL)
 
     def test_the_old_chinese_note_is_still_accepted(self):
-        self.assertEqual(change_note.problems(OLD_NOTE, kickoff.NOTE), [])
+        self.assertEqual(change_note.problems(OLD_NOTE, target.SIA["note"]), [])
         self.assertEqual(decide(handoff(), COPY, passed(OLD_NOTE))["next"]["role"], IMPL)
         mixed = NOTE.replace("## What ran", "## 跑了什么").replace("## Returns", "## 退回几次：")
-        self.assertEqual(change_note.problems(mixed, kickoff.NOTE), [])
+        self.assertEqual(change_note.problems(mixed, target.SIA["note"]), [])
 
     def test_headings_are_read_whatever_their_case_or_trailing_text(self):
         note = NOTE.replace("## What changed\n", "## what changed: ").replace("## Returns", "### RETURNS")
-        self.assertEqual(change_note.problems(note, kickoff.NOTE), [])
-        self.assertEqual(change_note.parse(note, kickoff.NOTE["sections"], kickoff.NOTE["aliases"])["What changed"],
+        self.assertEqual(change_note.problems(note, target.SIA["note"]), [])
+        self.assertEqual(change_note.parse(note, target.SIA["note"]["sections"], target.SIA["note"]["aliases"])["What changed"],
                          "sia versions prints a line for an empty list.")
 
     def test_what_is_wrong_is_said_in_english_by_section_name(self):
@@ -570,7 +573,7 @@ class ChangeNote(unittest.TestCase):
                  (NOTE + "\nIt cost $3.\n", "the change note must not say what anything cost"),
                  (OLD_NOTE.replace("## 跑了什么\n- 新测试：通过\n\n", ""), 'section "What ran" is missing'))
         for note, why in cases:
-            self.assertEqual(change_note.problems(note, kickoff.NOTE), [why])
+            self.assertEqual(change_note.problems(note, target.SIA["note"]), [why])
             nxt = decide(handoff(), COPY, passed(note))["next"]
             self.assertEqual((nxt["role"], nxt["step"], nxt["continue"]), (REV, "review", True), why)
             self.assertIn("(rewrite 1 of at most 2):\n- " + why + "\n", nxt["prompt"])
@@ -764,14 +767,14 @@ class HeldBugFixPass(unittest.TestCase):
 
 class WhoGetsIt(unittest.TestCase):
     def test_other_lines_do_not(self):
-        from sia import definition
-        two_steps = definition.parse({"name": "two", "nodes": [
-            {"id": "work", "kind": "agent", "role": "implementer", "brief": "照做。"},
-            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["work"], "station": "review",
-             "reject_to": "work", "max_reworks": 1, "brief": "看一遍。"}]})
-        first = workflow.decide({"mode": "work", "request": "", "item": ORDER, "history": []}, two_steps)["next"]["prompt"]
+        two_steps = {"nodes": [
+            {"id": "draft", "kind": "agent", "role": "implementer", "brief": "Do it."},
+            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["draft"], "station": "review",
+             "reject_to": "draft", "max_reworks": 1, "brief": "Look once."}]}
+        first = run_line(two_steps, item=ORDER)["next"]["prompt"]
         self.assertNotIn(P, first)
-        self.assertTrue(first.startswith("照做。"))
+        self.assertIn("Do it.", first)
+        self.assertLess(first.index("Your role: implementer."), first.index("Do it."))
 
 
 class FailWhy(unittest.TestCase):
@@ -786,14 +789,17 @@ class FailWhy(unittest.TestCase):
         self.assertIn(self.WHY, kickoff.line_review_result())
 
     def test_a_reviewing_station_with_its_own_prompt_asks_for_why_on_a_fail(self):
-        from sia import definition
-        two_steps = definition.parse({"name": "two", "nodes": [
-            {"id": "work", "kind": "agent", "role": "implementer", "brief": "照做。"},
-            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["work"], "station": "review",
-             "reject_to": "work", "max_reworks": 1, "brief": "看一遍。"}]})
-        out = workflow.decide({"mode": "work", "request": "", "item": ORDER,
-                               "history": [handoff()]}, two_steps)
+        two_steps = {"nodes": [
+            {"id": "draft", "kind": "agent", "role": "implementer", "brief": "Do it."},
+            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["draft"], "station": "review",
+             "reject_to": "draft", "max_reworks": 1, "brief": "Look once."}]}
+        out = run_line(two_steps, call(IMPL, {"handoff": "review"}, step="draft"), item=ORDER)
+        self.assertEqual((out["next"]["role"], out["next"]["step"]), ("reviewer", "check"))
         self.assertIn(self.WHY, out["next"]["prompt"])
+        self.assertIn("followups", out["next"]["prompt"])
+        bad_amend = run_line(two_steps, call(IMPL, {"handoff": "review"}, step="draft"),
+                             call(REV, {"amend": {"body": "x", "reason": "r"}}, step="check"), item=ORDER)
+        self.assertIn("amend", bad_amend["next"]["prompt"])
 
     def test_the_words_are_written_once_in_the_code(self):
         root = Path(kickoff.__file__).parent

@@ -3,8 +3,8 @@
 decide_golden.json records the route of each case (role/step/continue, kernel op and fields, done).
 Tests check the protocol keys and key prompt content directly, so independent wording edits can merge on their own.
 
-Request keys are not generated from PROTOCOL: REQUESTS / REVIEWER_REQUESTS are written by hand, and
-test_decide_golden.py compares them with the keys parsed from workflow.PROTOCOL / WRAPUP; a new key in PROTOCOL that is missing here fails the test.
+Request keys are not generated from the prompts: REQUESTS / REVIEWER_REQUESTS are written by hand, and
+test_decide_golden.py compares them with the keys named in the builder's instructions and kickoff.wrapup; a new key that is missing here fails the test.
 Histories follow a real sequence of steps, request then kernel reply, with review-copy in the review loop; a fix round after a fail and the first round after a pass both start with the request itself, with no idle turn in between.
 """
 
@@ -23,7 +23,7 @@ REGENERATE = "python3 -m sia.tests.gen_decide_golden"
 IMPL, REV = workflow.IMPLEMENTER, workflow.REVIEWER
 ITEM = {"number": 80, "title": "示例工作项", "body": "验收：示例"}
 
-# Implementer request keys -> one representative result; the key set must equal the keys in PROTOCOL
+# Implementer request keys -> one representative result; the builder instructions must not name a key missing here
 REQUESTS = {
     "skill": {"skill": "tdd", "args": "先写测试"},
     "handoff": {"handoff": "review"},
@@ -34,10 +34,10 @@ REQUESTS = {
     "done": {"done": "做完了"},
     "give_up": {"give_up": "做不了"},
 }
-# Extra inputs that do not map to a PROTOCOL key
+# Extra inputs that do not map to a request key
 IMPL_EXTRA = {"empty": {}, "bad_skill": {"skill": "nope"}, "wrong_role_skill": {"skill": "retro"}}
 
-# Reviewer request keys in the wrap-up stage; the key set must equal the keys in WRAPUP
+# Reviewer request keys in the wrap-up stage; the key set must equal the keys in kickoff.wrapup
 REVIEWER_REQUESTS = {
     "skill": {"skill": "retro", "args": "复盘"},
     "file_issue": {"file_issue": {"title": "问题", "body": "正文"}},

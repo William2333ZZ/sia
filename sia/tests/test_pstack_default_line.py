@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 
 from sia import definition, workflow
+from sia.tests.test_line_package import GOOD_NOTE, run_line
 from sia.tests.test_change_note import SAMPLE
 from sia.tests.test_workflow import IMPL, REV, TOP, call, kernel
 
@@ -211,7 +212,7 @@ SENT_BACK = "You passed the change, but the change note is not acceptable (rewri
 END = "\nRewrite change-note.md here"
 COST = "the change note must not say what anything cost"
 RETURNS_NUMBER = '"Returns" must start with a number'
-NOT_RUN_SECTION = "## 没跑什么\n- 没在真实内核里换版本试跑：这里没有内核环境。\n"
+NOT_RUN_SECTION = "## What did not run\n- 没在真实内核里换版本试跑：这里没有内核环境。\n"
 
 
 def fenced(before=BEFORE2, after=AFTER, inside="", outside=""):
@@ -539,20 +540,19 @@ class OtherStationsUnchanged(unittest.TestCase):
     """别的 Line 上的站不带这些做法：修毛病的单走到那里，提示里也没有，判定也不受那两段输出影响。"""
 
     def test_custom_definition_prompts_do_not_carry_either_rule(self):
-        defn = definition.parse({"name": "两步", "nodes": [
-            {"id": "work", "kind": "agent", "role": "implementer", "brief": "照做。"},
-            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["work"], "station": "review",
-             "reject_to": "work", "max_reworks": 1, "brief": "看一遍。"}]})
-        first = workflow.decide({"mode": "work", "request": "", "item": BUG, "history": []}, defn)["next"]
-        second = workflow.decide({"mode": "work", "request": "", "item": BUG,
-                                  "history": [call(IMPL, {"handoff": "review"}, step="work")]}, defn)["next"]
+        obj = {"nodes": [
+            {"id": "draft", "kind": "agent", "role": "implementer", "brief": "Do it."},
+            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["draft"], "station": "review",
+             "reject_to": "draft", "max_reworks": 1, "brief": "Look once."}]}
+        first = run_line(obj, item=BUG)["next"]
+        second = run_line(obj, call(IMPL, {"handoff": "review"}, step="draft"), item=BUG)["next"]
         self.assertEqual(second["step"], "check")
         for p in (first["prompt"], second["prompt"]):
             self.assertNotIn("repro", p)
             self.assertNotIn("弄坏这次改动", p)
             self.assertNotIn("pstack", p)
-        done = workflow.decide({"mode": "work", "request": "", "item": BUG, "history": [
-            call(IMPL, {"handoff": "review"}, step="work"), call(REV, {"verdict": "pass"}, step="check")]}, defn)
+        done = run_line(obj, call(IMPL, {"handoff": "review"}, step="draft"),
+                        call(REV, {"verdict": "pass", "change_note": GOOD_NOTE}, step="check"), item=BUG)
         self.assertTrue(done["done"]["ok"])
 
     def test_station_library_does_not_mention_pstack(self):

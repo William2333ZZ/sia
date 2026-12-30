@@ -62,7 +62,7 @@ On `master` since 0.3.0:
 - What Review finds only at its second look becomes an Order of its own, unless it breaks something that worked, can do harm
   or shows that a condition of the Order is not met at all. An Order that Review suggests has a title in plain words.
 - The form of a Line's definition is described on one screen, at the top of `sia/definition.py`.
-- A new home starts from version 356 of SIA's own part. A home whose own part nobody changed gets it with the update.
+- A new home starts from version 369 of SIA's own part. A home whose own part nobody changed gets it with the update.
 - A press on the page waits out a short break of GitHub, for about 20 seconds, before it says that SIA was not reached.
 - `sia status` after `sia demo` no longer says that the change of the demo is not in its folder yet.
 - On macOS, a program that crashes in SIA's sandbox opens no window on your screen any more. Google Chrome did so when an agent
@@ -83,6 +83,11 @@ On `master` since 0.3.0:
   used to begin that step from nothing, which could lose more than an hour.
 - Where the keeper judges Orders by itself (`keeper.screen` is `agent`), it no longer leaves one to you only because it quoted
   more of a long sentence than SIA had shown it.
+- What SIA says to a station of a Line of your own is in English. The frame around your own words used to be Chinese, and so
+  were some of the pages by which SIA picks and judges its own work.
+- When SIA picks its own work, it asks you for no evidence of something that has not happened yet.
+- The note on finished work for a project names files as you have them. One of the first told its reader to open
+  `copy/index.html`, and that folder is there only while SIA works.
 
 ## 0.3.0 (2026-12-28)
 

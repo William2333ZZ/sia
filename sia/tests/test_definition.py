@@ -1,4 +1,4 @@
-"""编排方案定义（#64）：读取校验、默认定义推出下一步、自写定义经 workflow.decide 跑通。"""
+"""编排方案定义（#64）：读取校验、默认定义推出下一步、Line 包里的定义经 workflow.decide 跑通。"""
 
 import json
 import re
@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from sia import definition, workflow
+from sia.tests.test_line_package import run_line
 from sia.han import CJK
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,22 +87,23 @@ class DefaultDefinition(unittest.TestCase):
 
 class DefinitionThroughDecide(unittest.TestCase):
     def test_design_then_analysis_then_done(self):
-        d = definition.parse(SAMPLE)
-        msg = {"mode": "work", "request": "比较两种教学方法的效果", "history": []}
-        first = workflow.decide(msg, d)["next"]
-        self.assertEqual((first["role"], first["step"], first["continue"]), ("设计员", "design", False))
-        self.assertIn("比较两种教学方法的效果", first["prompt"])
+        obj = {"nodes": [
+            {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]},
+            {"id": "analyze", "kind": "agent", "role": "analyst", "needs": ["design"], "produces": ["analysis"]}]}
+        first = run_line(obj, request="Compare two teaching methods")["next"]
+        self.assertEqual((first["role"], first["step"], first["continue"]), ("implementer", "design", False))
+        self.assertIn("Compare two teaching methods", first["prompt"])
 
-        msg["history"] = [{"role": "设计员", "step": "design", "ok": True,
-                           "result": {"artifacts": {"design": "双盲对照，每组 30 人"}}}]
-        second = workflow.decide(msg, d)["next"]
-        self.assertEqual((second["role"], second["step"], second["continue"]), ("分析员", "analyze", False))
-        self.assertIn("比较两种教学方法的效果", second["prompt"])
-        self.assertIn("双盲对照，每组 30 人", second["prompt"])
+        h = [{"role": "implementer", "step": "design", "ok": True,
+              "result": {"artifacts": {"design": "double-blind, 30 per group"}}}]
+        second = run_line(obj, *h, request="Compare two teaching methods")["next"]
+        self.assertEqual((second["role"], second["step"], second["continue"]), ("implementer", "analyze", False))
+        self.assertIn("Compare two teaching methods", second["prompt"])
+        self.assertIn("double-blind, 30 per group", second["prompt"])
 
-        msg["history"].append({"role": "分析员", "step": "analyze", "ok": True,
-                               "result": {"artifacts": {"analysis": "用双样本 t 检验"}}})
-        end = workflow.decide(msg, d)
+        h.append({"role": "implementer", "step": "analyze", "ok": True,
+                  "result": {"artifacts": {"analysis": "two-sample t-test"}}})
+        end = run_line(obj, *h, request="Compare two teaching methods")
         self.assertTrue(end["done"]["ok"])
 
     def test_entry_does_not_take_a_line_from_arguments_or_input(self):
@@ -118,18 +120,20 @@ class DefinitionThroughDecide(unittest.TestCase):
         self.assertEqual(out.returncode, 2)
 
     def test_node_incomplete_artifacts_do_not_advance(self):
-        d = definition.parse(SAMPLE)
-        msg = {"request": "r", "history": [{"role": "设计员", "step": "design", "ok": True, "result": {}}]}
-        got = workflow.decide(msg, d)["next"]
-        self.assertEqual(got["role"], "设计员")
+        obj = {"nodes": [
+            {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]},
+            {"id": "analyze", "kind": "agent", "role": "analyst", "needs": ["design"], "produces": ["analysis"]}]}
+        got = run_line(obj, {"role": "implementer", "step": "design", "ok": True, "result": {}})["next"]
+        self.assertEqual(got["role"], "implementer")
         self.assertTrue(got["continue"])
 
     def test_requests_inside_a_node_still_work(self):
-        d = definition.parse(SAMPLE)
-        msg = {"request": "r", "history": [{"role": "设计员", "step": "design", "ok": True,
-               "result": {"skill": "tdd", "args": "x", "artifacts": {"design": "d"}}}]}
-        got = workflow.decide(msg, d)["next"]
-        self.assertEqual((got["role"], got["step"]), ("设计员", "skill:tdd"))
+        obj = {"nodes": [
+            {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]},
+            {"id": "analyze", "kind": "agent", "role": "analyst", "needs": ["design"], "produces": ["analysis"]}]}
+        got = run_line(obj, {"role": "implementer", "step": "design", "ok": True,
+                             "result": {"skill": "tdd", "args": "x", "artifacts": {"design": "d"}}})["next"]
+        self.assertEqual((got["role"], got["step"]), ("implementer", "skill-tdd"))
 
     def test_bad_definition_is_refused_by_parse_and_by_the_entry(self):
         with self.assertRaises(definition.DefinitionError) as cm:
@@ -137,7 +141,7 @@ class DefinitionThroughDecide(unittest.TestCase):
         self.assertIn("form a cycle", str(cm.exception))
         with self.assertRaises(definition.DefinitionError):
             definition.parse({"nodes": []})
-        # 输入里带的 definition 不再生效：照默认 Line 走
+        # a definition in the input has no effect: it runs the default Line
         out = run_entry({"request": "r", "history": [], "definition": {"nodes": []}})
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(json.loads(out.stdout)["next"]["role"], workflow.IMPLEMENTER)
@@ -145,17 +149,11 @@ class DefinitionThroughDecide(unittest.TestCase):
 
 class UnsupportedFieldsFailLoudly(unittest.TestCase):
     def test_definition_with_roles_file_runs_through_decide(self):
-        # 定义里节点没写 brief 时，同目录角色文件按 role 取提示词（definition.check_roles_wired）
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "x.json").write_text(json.dumps(defn(node("a"))), encoding="utf-8")
-            (Path(d) / "x.roles.json").write_text(
-                json.dumps({"roles": [{"name": "甲", "prompt": "你是甲。"}]}), encoding="utf-8")
-            defn_loaded = definition.load(str(Path(d) / "x.json"))
-            definition.check_roles_wired(defn_loaded, str(Path(d) / "x.json"))
-        got = workflow.decide({"request": "r", "history": []}, defn_loaded)["next"]
-        self.assertEqual(got["role"], "甲")
-        self.assertIn("你是甲。", got["prompt"])
+        # when a node has no brief, the role file in the same folder gives the prompt by role (definition.check_roles_wired)
+        obj = {"nodes": [{"id": "a", "kind": "agent", "role": "writer"}]}
+        got = run_line(obj, roles={"writer": "You are the writer."})["next"]
+        self.assertEqual(got["role"], "implementer")
+        self.assertIn("You are the writer.", got["prompt"])
 
 
 class BadNodeStopsParse(unittest.TestCase):

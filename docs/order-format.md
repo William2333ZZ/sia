@@ -18,8 +18,8 @@ An Order is a JSON object. It must have these nine fields (each may be empty), a
 | `references` | Other work items cited: `[{ref, content}]`, where `content` is the copied text. |
 | `status` | `draft`, `ready`, or `blocked`. |
 | `source` | Optional. Where the draft came from: `requester` (a Requester's Order; the default) or `picking` (proposed by a picking Run). |
-| `labels` | Optional. Labels for the draft; currently only `["kernel-line"]` is allowed. An Order with this label is done by the Kernel Line and still needs the decision maker's approval before dispatch. Picking rules for these Orders are in [picking-work.md](agents/picking-work.md) item 11. |
-| `serves` | Optional; required when `source` is `picking`. One condition ID from [docs/bootstrap-acceptance.md](bootstrap-acceptance.md), such as `B2.3`: the condition this Order changes. It is separate from the goal.md item number in `raw_request`: the item number says `属于第三节六条里的哪一条` (which of the six items of section 3 the Order belongs to); `serves` says which condition it changes. |
+| `labels` | Optional. Labels for the draft; currently only `["kernel-line"]` is allowed. An Order with this label is done by the Kernel Line and still needs the decision maker's approval before dispatch. Picking rules for these Orders are in [picking-work.md](agents/picking-work.md) rule 12. |
+| `serves` | Optional; required when `source` is `picking`. One condition ID from [docs/bootstrap-acceptance.md](bootstrap-acceptance.md), such as `B2.3`: the condition this Order changes. It is separate from the goal.md item number in `raw_request`: the item number says which item of section 3 the Order belongs to; `serves` says which condition it changes. |
 | `title` | Optional; required when `source` is `picking`. One sentence saying what gets better for people using SIA after the Order is done. |
 | `why` | Optional; required when `source` is `picking`. One paragraph saying what is wrong today and for whom; include counts when records have them. |
 

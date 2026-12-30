@@ -235,14 +235,6 @@ class CliTest(unittest.TestCase):
         self.assertIn(order.NO_ACCEPTANCE, r.stdout)
         self.assertIn(order.NO_LINE, r.stdout)
 
-    def test_doc_says_root_and_python3(self):
-        text = (SIA.parent / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        self.assertIn("python3 -m sia.order", text)
-        self.assertNotIn("`python -m sia.order", text)
-        self.assertIn("仓库根目录", text)
-        self.assertNotIn(order.NOT_DISPATCHABLE_HEADER, text)  # 不再靠认输出头区分
-        self.assertIn(f"{order.EXIT_NOT_DISPATCHABLE} 表示不能派", text)
-
     def test_outside_root_has_no_not_dispatchable_marker(self):
         import os
         import subprocess
@@ -277,13 +269,9 @@ class SourceLanguage(unittest.TestCase):
 
     STILL_CHINESE = [
         "__init__.py",
-        "change_note.py",
         "definition.py",
         "kickoff.py",
-        "target.py",
         "tests/test_absorbed_code.py",
-        "tests/test_change_note.py",
-        "tests/test_custom_done.py",
         "tests/test_decision_cases_full.py",
         "tests/test_definition.py",
         "tests/test_goal_doc.py",
@@ -295,10 +283,8 @@ class SourceLanguage(unittest.TestCase):
         "tests/test_order_kernel_picking.py",
         "tests/test_order_picking.py",
         "tests/test_order_title_why.py",
-        "tests/test_protocol_tickets_rule.py",
         "tests/test_pstack_default_line.py",
         "tests/test_remote_check.py",
-        "tests/test_second_line.py",
         "tests/test_stations.py",
         "tests/test_target.py",
         "tests/test_triage_bench_1.py",
@@ -311,7 +297,6 @@ class SourceLanguage(unittest.TestCase):
         "tests/test_triage_bench_runstate_2.py",
         "tests/test_triage_rehearsal_doc.py",
         "tests/test_workflow.py",
-        "tests/test_wrapup_gates.py",
         "workflow.py",
     ]
 

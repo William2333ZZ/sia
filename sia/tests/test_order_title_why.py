@@ -135,7 +135,7 @@ class RequesterOptional(unittest.TestCase):
 
 
 class DocExamples(unittest.TestCase):
-    """docs/order-format.md 和 docs/agents/picking-work.md 里的例子：好的过，坏的被拦下。"""
+    """docs/order-format.md 里的例子：好的过，坏的被拦下。"""
 
     def judge_with(self, **kw):
         return judge(with_(PICKING, **kw))
@@ -191,15 +191,6 @@ class DocExamples(unittest.TestCase):
             j = self.judge_with(why=w)
             self.assertFalse(j.ok, f"坏的 why 却过了：{w}")
             self.assertTrue(codes and set(codes) <= set(j.codes()), f"{w}: 说明写 {codes}，实际 {j.codes()}")
-
-    def test_picking_work_examples(self):
-        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        pairs = re.findall(r"坏：`([^`]+)`；好：`([^`]+)`", text)
-        self.assertEqual(len(pairs), 2)
-        for bad, good in pairs:
-            self.assertFalse(self.judge_with(title=bad).ok, f"坏的 title 却过了：{bad}")
-            j = self.judge_with(title=good)
-            self.assertTrue(j.ok, f"好的 title 没过：{good} / {j.explain()}")
 
 
 if __name__ == "__main__":

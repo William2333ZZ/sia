@@ -16,7 +16,7 @@ Edit the "Label in our tracker" column to match whatever vocabulary you actually
 
 ## Priority labels
 
-Besides the five triage labels above, each issue also has one priority label. Picking work uses the priority to decide order (see points 6 and 7 of rule 8 in [picking-work.md](picking-work.md)).
+Besides the five triage labels above, each issue also has one priority label. Picking work uses the priority to decide order (see rules 5 and 6 in [picking-work.md](picking-work.md)).
 
 | Label | What it is for |
 | ----- | -------------- |
@@ -25,7 +25,7 @@ Besides the five triage labels above, each issue also has one priority label. Pi
 | `p2` | Wording, tidying up, or optional |
 
 - An issue has one priority label. An issue with no priority label counts as `p2`.
-- The decision maker sets the priority. Triage may suggest one (see the "Priority" line in [triage-role.md](triage-role.md)); the decision maker sets the label.
+- The decision maker sets the priority.
 
 ## Issues about a fault
 

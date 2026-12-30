@@ -52,10 +52,20 @@ class DecisionPolicy(unittest.TestCase):
         for rid, words in (("N", ("观察什么", "到期没有复现就关掉")), ("O", ("空位小修", "不算小修"))):
             for w in words:
                 self.assertIn(w, rules[rid])
+        self.assertNotIn("原话", rules["O"])
+        self.assertNotIn("如果串行那种", rules["O"])
+        self.assertNotIn("不要浪费主线", rules["O"])
         self.assertIn("判不出是哪种 → 按内因办", rules["F"])
         self.assertIn("三、当前阶段的唯一优先", rules["G"])
         goal = (Path(__file__).resolve().parents[2] / "docs/goal.md").read_text(encoding="utf-8")
         self.assertRegex(goal, r"(?m)^## 三、当前阶段的唯一优先")
+
+    def test_rule_o_has_no_han_quoted_personal_speech(self):
+        o = policy_rules()["O"]
+        self.assertNotIn("原话", o, "规则 O 里还有“原话”标记")
+        for quoted in re.findall(r"“([^”]*)”", o):
+            self.assertNotRegex(quoted, r"[，。；：！？]",
+                                f"规则 O 里有用中文引号括起来的一句话：{quoted}")
 
     def test_agent_doc_list_files_exist(self):
         a = policy_rules()["A"]
