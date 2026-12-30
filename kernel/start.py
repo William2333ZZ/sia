@@ -1,9 +1,9 @@
 """`sia start [project folder]` (protected Kernel): from a fresh clone to a person's own project on SIA, one question
 at a time.
 
-Each step is the code of the command that does it alone, with its questions asked: doctor's checks, `sia init`, `sia
-cursor-login` or `sia claude-login`, `sia project onboard`. Whether a step is done is read from the home each time and
-never noted down, so running it again carries on where the last run stopped.
+Each step is the code of the command that does it alone, with its questions asked: doctor's checks, `sia init`, the login
+of the program that works (`sia cursor-login` for one), `sia project onboard`. Whether a step is done is read from the home
+each time and never noted down, so running it again carries on where the last run stopped.
 
 What stays the person's: the caps, the model, the test command, every yes, and the first Order. It approves nothing,
 starts no Run and turns nothing on. "n" at any question stops it, and so does a shell without a terminal, where nothing
@@ -19,6 +19,7 @@ import shlex
 import sys
 import textwrap
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from kernel import agents, console, desks, desktop, doctor, kernels, launcher, limits, login_check, model_login, onboard
 from kernel import new_folder, project_tree, projects, questions, runs, service, supply
@@ -75,9 +76,9 @@ class Guide:
         say("sia start sets SIA up for one of your projects. It asks before it changes anything.",
             "Answer n to any question to stop. It then prints the command that carries on.")
         if not self.there() and not self.named:
-            for other in supply.STARTERS[1:]:
-                say(f"{self.agent.plain} does the work. To use {supply.program(other).plain} instead, stop and run: "
-                    f"{doctor.sia(self.home, *self.words(other))}")
+            say(f"{self.agent.plain} does the work. To use another program instead, stop and run its line:",
+                *(f"  {p.plain} ({p.family_plain}): {doctor.sia(self.home, *self.words(p.name))}"
+                  for p in map(supply.program, supply.STARTERS[1:])))
         self.check_machine()
         self.make_home()
         self.sign_in()
@@ -158,9 +159,10 @@ class Guide:
         if self.agent.dollars:
             say("  The other cap counts tokens at public prices. What you spend is your plan's usage, not these dollars.")
             usd = ask("  Dollars a Run may reach, such as 5: ", positive)
-        proxy = None
-        if names := doctor.shell_proxy_names():
-            say("", f"  Your shell sets {', '.join(names)}. SIA uses only a proxy that you name here.")
+        proxy, names = None, doctor.shell_proxy_names()
+        if names or self.agent.service:
+            say("", f"  Your shell sets {', '.join(names)}. SIA uses only a proxy that you name here." if names else
+                f"  Some machines reach {urlsplit(self.agent.service).hostname} only through an HTTP proxy.")
             proxy = ask("  HTTP proxy, as http://HOST:PORT (Enter to connect directly): ", _proxy)
         try:
             doctor.make_home(self.home, usd, minutes, proxy, self.agent.name)

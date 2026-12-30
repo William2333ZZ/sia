@@ -20,13 +20,15 @@ import tempfile
 import threading
 import time
 import unittest
+from http.client import HTTPConnection
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from kernel import agents, doctor, filelock, launcher, model_login, runs
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
-from tests.model_service import KEY, MODEL
+from tests.model_service import GEMINI, KEY, MODEL, NEWER, PREVIEW
 from tests.test_start import A_DAY, A_RUN, NAMED, SECRET, SERVICE, SIA, tree
 
 FAIL = "FAIL"
@@ -44,20 +46,22 @@ class Case(unittest.TestCase):
         self.person = Path(os.path.realpath(tmp.name))
         self.home = self.person / "a home"
         self.service = model_service.Service(self)
-        self.program = model_service.install(self.person)
-        self.config = doctor.make_home(self.home, None, 60, None)
+        self.program = model_service.install(self.person, self.PROGRAM)
+        self.config = doctor.make_home(self.home, None, 60, None, self.PROGRAM)
         self.credentials = self.home / "kernel/credentials"
+
+    PROGRAM = "cursor"
 
     @property
     def stored(self) -> Path:
-        return Path(self.raw()["cursor"]["key_file"])
+        return Path(self.raw()[self.PROGRAM]["key_file"])
 
     def raw(self) -> dict:
         return json.loads(self.config.read_text())
 
-    def change(self, **cursor) -> None:
+    def change(self, **settings) -> None:
         raw = self.raw()
-        raw["cursor"].update(cursor)
+        raw[self.PROGRAM].update(settings)
         self.config.write_text(json.dumps(raw))
 
     def everything(self) -> str:
@@ -66,12 +70,20 @@ class Case(unittest.TestCase):
 
     def login(self, *answers: tuple[str, str], **env: str) -> tuple[int, str]:
         env = {"HOME": str(self.person), "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8", **env}
-        code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], list(answers), env, self.person)
+        code, out = at_terminal.run([*SIA, "--home", str(self.home), f"{self.PROGRAM}-login"], list(answers), env, self.person)
         self.assertNotIn("Traceback", out)
         for text in (out, self.everything()):
             for i in range(len(bare(KEY)) - 7):
                 self.assertNotIn(bare(KEY)[i:i + 8], bare(text), "a part of the key was shown or written")
         return code, out
+
+    def doctor(self) -> tuple[int, str]:
+        p = subprocess.run([*SIA, "--home", str(self.home), "doctor"], capture_output=True, text=True,
+                           env={"HOME": str(self.person), "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8", "GOOGLE": self.service.google})
+        self.assertNotIn("Traceback", p.stdout + p.stderr)
+        self.assertNotIn(KEY, p.stdout + p.stderr)
+        self.assertEqual(list((self.home / "run").glob("*")), [])
+        return p.returncode, p.stdout
 
     def answers(self, address: str = "", model: str = "", key: str = "") -> list[tuple[str, str]]:
         return [(SERVICE, address), (NAMED, model), (SECRET, key)]
@@ -300,6 +312,114 @@ class Asking(Case):
         self.assertIn("no terminal to ask in", p.stdout)
 
 
+class WithGoogle(Case):
+    """`sia antigravity-login`: there is one service, so no address is asked for, and Google words its refusals in its own way."""
+    PROGRAM = "antigravity"
+
+    def setUp(self) -> None:
+        super().setUp()
+        if sys.platform == "linux":  # else SIA does not start this program there, and stores what the service takes
+            self.config.write_text(json.dumps({**self.raw(), "linux": {"experimental": ["antigravity"]}}))
+
+    def login(self, *answers: tuple[str, str], **env: str) -> tuple[int, str]:
+        return super().login(*answers, **{"GOOGLE": self.service.google, **env})
+
+    def test_it_asks_for_no_address_and_enter_takes_the_usual_model(self):
+        code, out = self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS)
+        self.assertEqual((code, SERVICE in out), (runs.EXIT_OK, False), out)
+        self.assertEqual(([model for model, _ in self.service.asked], self.service.asked[0][1]), ([GEMINI] * 2, model_login.ONE_WORD),
+                         "SIA itself asks the service, and then the program does")
+        self.assertEqual(self.raw()["antigravity"], {
+            "base_url": "https://generativelanguage.googleapis.com", "key_file": str(self.stored), "model": GEMINI,
+            "limits": {"per_call": 500_000, "per_run": 500_000, "per_day": 30_000_000}})
+        self.assertIn("https://aistudio.google.com/apikey", out)
+        self.assertIn(f"Antigravity works with {GEMINI} from now on.", out)
+        self.assertIn("`sia antigravity-login` changes the model or the key.", out)
+
+    def test_a_refused_key_and_a_model_that_is_none_are_said_so_and_asked_again(self):
+        code, out = self.login((NAMED, "gemini 4"), ("with no spaces", ""), (SECRET, KEY + "x"), *self.LIMITS,
+                               (NAMED, "gemini-0"), (SECRET, KEY), (NAMED, GEMINI), (SECRET, ""))
+        self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, GEMINI), out)
+        self.assertEqual([x.split("\n")[0].strip() for x in out.split(FAIL)[1:]], [
+            "The service refused the key (HTTP 400). Is it whole, still valid, and a key for this service? "
+            "It said: API key not valid. Please pass a valid API key.",
+            "The service does not have that model (HTTP 404). It said: models/gemini-0 is not found for API version v1beta"])
+        self.assertEqual(out.count("Answer the two again."), 2)
+
+    def test_a_model_that_google_has_and_its_program_does_not_know_is_asked_again(self):
+        code, out = self.login((NAMED, NEWER), (SECRET, KEY), *self.LIMITS, (NAMED, PREVIEW), (SECRET, ""), (NAMED, "gemini-3.1-pro"), (SECRET, ""))
+        self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, "gemini-3.1-pro"), out)
+        self.assertEqual([x.split("\n")[0].strip() for x in out.split(FAIL)[1:]], [
+            f"Antigravity does not know the model {name}, only gemini-4-neon, gemini-4-hydrogen, gemini-3.1-pro. "
+            "After `agy update` it may know more." for name in (NEWER, PREVIEW)])
+        self.assertEqual(list((self.home / "run").glob("*")), [])
+
+    def test_the_doctor_tries_each_model_that_an_order_needs_in_the_program_too(self):
+        self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS)
+        for models, asked in (({}, [GEMINI]), ({"reviewer": "gemini-3.1-pro"}, [GEMINI, PREVIEW])):
+            self.change(models=models)
+            self.service.asked.clear()
+            code, out = self.doctor()
+            self.assertEqual((code, [model for model, _ in self.service.asked]), (0, asked * 2), out)
+        config, command = re.escape(str(self.config)), rf"Run `sia --home '{re.escape(str(self.home))}' antigravity-login` in a terminal"
+        for changed, fix in (({"model": NEWER, "models": {}}, command),
+                             *(({"model": GEMINI, "models": {role: NEWER}}, rf"Name another model in antigravity\.models\.{role}, in {config}\.")
+                               for role in model_login.ORDER_ROLES)):
+            with self.subTest(changed):
+                self.change(**changed)
+                code, out = self.doctor()
+                self.assertRegex(out, rf"FAIL  Antigravity cannot work: Antigravity does not know the model {NEWER}, only .*\n        fix: {fix}")
+                self.assertEqual(code, 1, out)
+
+    def test_one_at_a_time_asks_the_program(self):
+        """Each clears what an earlier one left behind, so a doctor beside the login would take its folder away."""
+        alone = ("import fcntl; from kernel import calls; call = calls.call\n"
+                 "def watched(k, *rest):\n"
+                 "    with open(k.kernel_dir / 'state' / 'doctor.lock') as f:\n"
+                 "        try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                 "        except BlockingIOError: return call(k, *rest)\n"
+                 "    raise SystemExit('another one could ask now')\n"
+                 "calls.call = watched")
+        code, out = self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS, FIRST=alone)
+        self.assertEqual((code, len(self.service.asked)), (runs.EXIT_OK, 2), out)
+
+    def test_a_program_that_cannot_start_keeps_no_settings_from_being_stored(self):
+        """`sia doctor` says what is wrong with it."""
+        stops = "from kernel import calls, limits\ndef stop(*a, **kw): raise {}\ncalls.call = stop"
+        code, out = self.login((NAMED, NEWER), (SECRET, KEY), *self.LIMITS, FIRST=stops.format("limits.NoRunMayStart('no sandbox')"))
+        self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, NEWER), out)
+        code, out = self.login((NAMED, GEMINI), (SECRET, ""), FIRST=stops.format("FileNotFoundError(2, 'No such file')"))
+        self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, GEMINI), out)
+        self.program.unlink()
+        code, out = self.login((NAMED, NEWER), (SECRET, ""))
+        self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, NEWER), out)
+
+    def test_a_connection_that_fails_says_which_way_sia_took(self):
+        nothing = socket.create_server(("127.0.0.1", 0))
+        closed = f"127.0.0.1:{nothing.getsockname()[1]}"
+        nothing.close()
+        config = re.escape(str(self.config))
+        for proxy, words in ((None, rf'nothing answers there\. SIA connects to it directly\. If this machine needs an HTTP proxy for that, .*'
+                                    rf'"network": \{{"proxy": "http://HOST:PORT"\}} into {config}'),
+                             (f"http://{closed}", rf"nothing answers at the proxy\. SIA goes there through http://{closed}, the proxy that {config} names\.")):
+            self.config.write_text(json.dumps({**self.raw(), "network": {"proxy": proxy}}))
+            code, out = self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS, (NAMED, "n"), GOOGLE=closed)
+            self.assertRegex(out, f"FAIL  The service cannot be reached: {words}")
+            self.assertEqual((code, "antigravity" in self.raw()), (runs.EXIT_PAUSED, False), out)
+
+    def test_a_key_that_google_no_longer_takes_stays_a_login_problem(self):
+        self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS)
+        k = Kernel(self.home)
+        k.config.read_machine()
+        settings = agents.antigravity_settings(self.raw()["antigravity"])
+        adapter = SimpleNamespace(name="antigravity", settings=settings)
+        host, _, port = self.service.google.partition(":")
+        with mock.patch("http.client.HTTPSConnection", lambda *there, timeout, context: HTTPConnection(host, int(port), timeout=timeout)):
+            self.assertEqual(model_login.key_works(k, adapter), ("", False))
+            self.stored.write_text("zz-a-key-from-last-year\n")
+            self.assertEqual(model_login.key_works(k, adapter), ("The model service refused the key (HTTP 400)", True))
+
+
 class ANewHome(Case):
     def test_where_the_path_leaves_no_room_for_a_call_no_home_is_made(self):
         for far, fits in ((61, True), (62, False)):
@@ -331,14 +451,6 @@ class OneWord(Case):
         code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         self.assertEqual(code, runs.EXIT_OK, out)
         self.service.asked.clear()
-
-    def doctor(self) -> tuple[int, str]:
-        p = subprocess.run([*SIA, "--home", str(self.home), "doctor"], capture_output=True, text=True,
-                           env={"HOME": str(self.person), "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8"})
-        self.assertNotIn("Traceback", p.stdout + p.stderr)
-        self.assertNotIn(KEY, p.stdout + p.stderr)
-        self.assertEqual(list((self.home / "run").glob("*")), [])
-        return p.returncode, p.stdout
 
     def test_the_program_reaches_its_model_from_the_sandbox_and_gets_no_real_key(self):
         self.program.write_text(self.program.read_text().replace(

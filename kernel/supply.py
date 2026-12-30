@@ -45,6 +45,7 @@ class Program:
     needs: tuple[str, ...] = ()
     service: str = ""
     model: str = ""
+    own_models: bool = False  # it works only with the models that it knows by itself, and its service may have others
 
 
 YES, EXPERIMENTAL, NO = "yes", "experimental", "no"  # Program.linux
@@ -89,7 +90,7 @@ _ANTIGRAVITY = Program("antigravity", "antigravity", "Antigravity", "Gemini", Fa
                               "API key, which Google gives you at https://aistudio.google.com/apikey.",
                               "A key without billing works too. Google then sets how much it may be used in a day, and may use what is sent to",
                               "improve its products. With billing you pay for what you use, and Google does not."),
-                       service="https://generativelanguage.googleapis.com", model="gemini-4-hydrogen")
+                       service="https://generativelanguage.googleapis.com", model="gemini-4-hydrogen", own_models=True)
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE, _MCODE, _CURSOR, _ANTIGRAVITY,
