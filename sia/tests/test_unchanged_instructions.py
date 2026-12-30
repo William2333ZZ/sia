@@ -22,8 +22,7 @@ class UnchangedInstructions(unittest.TestCase):
     def test_the_cases_cover_a_line_package(self):
         prompts = {name: out["next"] for name, out in self.saved.items() if isinstance(out, dict) and "next" in out}
         self.assertIn("line-package/note-rewrite", prompts)
-        self.assertIn("role-brief/implementer", self.saved)
-        self.assertIn("role-brief/reviewer", self.saved)
+        self.assertIn("line-package/wrapup", prompts)
 
 
 if __name__ == "__main__":

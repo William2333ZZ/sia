@@ -94,10 +94,10 @@ class FormatNotes(unittest.TestCase):
     def test_doc_text(self):
         self.assertNotIn("续单见 #36", SRC)
         self.assertNotIn("续单见 #36", Path(workflow.__file__).read_text(encoding="utf-8"))
-        self.assertIn("节点 id 取 review 没有特殊含义，审查判定按 Station 的 reviews 认", SRC)
-        self.assertIn("只表示这个节点做完，不结束整条 Line", SRC)
-        self.assertIn("请求（skill、open_pr", SRC)
-        self.assertIn("只写了 done、没有交产物", SRC)
+        self.assertIn("The node id `review` means nothing by itself, because a verdict is read where the Station has `reviews`", SRC)
+        self.assertIn("says that this node is done, and does not end the Line", SRC)
+        self.assertIn("A request such as `skill` or `open_pr` may stand beside the artifacts", SRC)
+        self.assertIn("the next node is told that it wrote only `done` and handed over nothing", SRC)
 
 
 if __name__ == "__main__":

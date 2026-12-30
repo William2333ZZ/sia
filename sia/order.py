@@ -1,26 +1,4 @@
-"""Order 草稿：字段、读取和“可派判据”（工作项 #191，#178 的第 1 步）。属于 SIA 可改部分。
-
-格式说明见 docs/order-format.md。一份 Order 是一个 JSON 对象，字段（全部必须出现，可以是空的）：
-
-- raw_request：Requester 的原话（非空字符串）；
-- qa：问答记录，[{"question", "answer", "status"}]，status 是 "answered"（已答）、"inferred"（推断，写进摘要请对方确认）
-  或 "pending"（待答）；已答必须有 answer；
-- deliverable：要交什么（字符串）；
-- out_of_scope：不含什么（字符串列表）；
-- acceptance：验收条件（字符串列表，写成能观察到的结果）；
-- line：选的 Line {"name", "reason"}，没有合适的 Line 就写 null；
-- depends_on：前置依赖 [{"ref", "landed", "evidence"}]；landed 是 true / false，必须明确写出（null 表示没写明）；
-- references：引用的别的工作项 [{"ref", "content"}]，content 是把内容抄进来的正文；
-- status：状态，"draft" / "ready" / "blocked"；
-- source：来源（可选，缺省按 "requester"）："requester"（有 Requester 的需求）或 "picking"（选活 Run 自提，#289）；
-- serves：这张单让哪个自举验收条件变化（可选；选活来源必填，#341），写 docs/bootstrap-acceptance.md 里的编号如 "B2.3"；
-- labels：草稿的标签（可选，目前只许 "kernel-line"，#676）；
-- title：做完以后对用 SIA 的人好在哪里（可选；选活来源必填），一句话；
-- why：今天哪里不行、对谁不行、记录里有次数就写次数（可选；选活来源必填），一段话。
-
-读取时报缺什么、类型对不对（check_format）。能不能派由 judge 回答：不能派时列出每一条原因（Reason）。
-本模块只判断，不派单：真正由 Intake 派单是 #178 的后续步骤。
-"""
+"""Checks an Order draft and says whether it can be dispatched; it only judges and leaves dispatch to Intake. The fields of an Order and when each reason code appears are in docs/order-format.md. Part of SIA's own changeable part."""
 
 from __future__ import annotations
 
@@ -39,25 +17,25 @@ FIELDS = ("raw_request", "qa", "deliverable", "out_of_scope", "acceptance", "lin
           "status")
 OPTIONAL_FIELDS = ("source", "serves", "labels", "title", "why")
 KERNEL_LINE_LABEL = "kernel-line"
-LABELS = (KERNEL_LINE_LABEL,)  # 草稿目前只许带这一个标签（#676）
-MAX_TITLE = 70  # 字
-MAX_WHY = 400  # 字
+LABELS = (KERNEL_LINE_LABEL,)  # The only label a draft may carry today (#676)
+MAX_TITLE = 70  # characters
+MAX_WHY = 400  # characters
 TITLE_BAD_CHARS = ("`", "/", "\\", "_", "#", "(", ")")
-_TITLE_DOT_ALNUM = re.compile(r"[.。](?=[^\W_])")  # 句号后面紧跟字母或数字（Unicode 字母算字母）
+_TITLE_DOT_ALNUM = re.compile(r"[.。](?=[^\W_])")  # A full stop followed by a letter or digit (Unicode letters count)
 _LINE_BREAKS = ("\n", "\r", "\v", "\f", "\x85", "\u2028", "\u2029")
-NO_KERNEL_FILES = "kernel_names_file"  # kernel-line 草稿写了改哪个文件：选活读不到 Kernel 代码，只写行为和验收
-# 文件路径的样子：带目录的路径，或常见代码/配置后缀的文件名
-# 只按 ASCII 判边界：汉字算 \w，会让“在kernel/keeper.py里”这类夹在中文中间的路径漏过。
+NO_KERNEL_FILES = "kernel_names_file"  # A kernel-line draft names the file to change: a picking Run cannot read Kernel code, so it states behavior and acceptance only
+# The shape of a file path: a path with a directory, or a file name with a common code or config suffix
+# Boundaries are ASCII only: Han characters count as \w, so a path between Han characters would slip through
 _FILE_LIKE = re.compile(
     r"(?<![A-Za-z0-9_])(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.[A-Za-z0-9_]{1,5}"
     r"|[A-Za-z0-9_-]+\.(?:py|json|md|sh|toml|ya?ml|txt))(?![A-Za-z0-9_])"
 )
 SOURCES = ("requester", "picking")
-MIN_DELIVERABLE = 10  # 字
-MIN_ACCEPTANCE = 6  # 字，每一条
-MIN_REF_CONTENT = 10  # 字
+MIN_DELIVERABLE = 10  # characters
+MIN_ACCEPTANCE = 6  # characters, each item
+MIN_REF_CONTENT = 10  # characters
 
-# 不能派的原因代码
+# Reason codes for a draft that cannot be dispatched
 NO_DELIVERABLE = "no_deliverable"
 NO_ACCEPTANCE = "no_acceptance"
 PENDING_QUESTION = "pending_question"
@@ -71,42 +49,42 @@ PLACEHOLDER_REFERENCE = "placeholder_reference"
 STATUS_BLOCKED = "status_blocked"
 PICKING_NOT_DRAFT = "picking_not_draft"
 NO_GOAL_REF = "no_goal_ref"
-NO_SERVES = "no_serves"  # 选活来源没写 serves，或写的编号在验收清单里不存在
-SERVES_VOID = "serves_void"  # serves 指向已作废的条件
-EMPTY_OUT_OF_SCOPE = "empty_out_of_scope"  # 选活来源的 out_of_scope 为空
-GOAL_TEXT_MISMATCH = "goal_text_mismatch"  # raw_request 没照抄 goal.md 那一条的原文
-REAL_ONLY_NOT_B28 = "real_only_not_b28"  # serves 指向“只能靠真实运行满足”的条件，但不是 B2.8
-NO_PICKED_REFERENCE = "no_picked_reference"  # 第二类单要抄进所取的攒着的工作项（references 里带 #编号）
-NO_PRIORITY = "no_priority"  # 第二类单要在 references 里写明所取工作项的优先级（p0/p1/p2）
+NO_SERVES = "no_serves"
+SERVES_VOID = "serves_void"
+EMPTY_OUT_OF_SCOPE = "empty_out_of_scope"
+GOAL_TEXT_MISMATCH = "goal_text_mismatch"
+REAL_ONLY_NOT_B28 = "real_only_not_b28"
+NO_PICKED_REFERENCE = "no_picked_reference"
+NO_PRIORITY = "no_priority"
 SECOND_CLASS_SERVES = "B2.8"
-NO_TITLE = "no_title"  # 选活来源没写 title 或为空
-NO_WHY = "no_why"  # 选活来源没写 why 或为空
-TITLE_MULTILINE = "title_multiline"  # title 不是一行
-TITLE_TOO_LONG = "title_too_long"  # title 超过 70 个字
-TITLE_ENDS_FULL_STOP = "title_ends_full_stop"  # title 以句号结尾
-TITLE_BAD_CHAR = "title_bad_char"  # title 含反引号、/、\、_、#、(、) 之一
-TITLE_DOT_IN_WORD = "title_dot_in_word"  # title 里句号后面紧跟字母或数字
-TITLE_HAS_EVIDENCE = "title_has_evidence"  # title 含“实测”
-WHY_MULTILINE = "why_multiline"  # why 有换行
-WHY_TOO_LONG = "why_too_long"  # why 超过 400 个字
+NO_TITLE = "no_title"
+NO_WHY = "no_why"
+TITLE_MULTILINE = "title_multiline"
+TITLE_TOO_LONG = "title_too_long"
+TITLE_ENDS_FULL_STOP = "title_ends_full_stop"
+TITLE_BAD_CHAR = "title_bad_char"
+TITLE_DOT_IN_WORD = "title_dot_in_word"
+TITLE_HAS_EVIDENCE = "title_has_evidence"
+WHY_MULTILINE = "why_multiline"
+WHY_TOO_LONG = "why_too_long"
 BAD_FORMAT = "bad_format"
 
-# 命令行退出码：Python 自己不会用 3（找不到模块、读不了脚本是 1 或 2），所以 3 只可能是“不能派”。
+# Command line exit codes: Python itself does not use 3 (a missing module or unreadable script is 1 or 2), so 3 can only mean "cannot be dispatched"
 EXIT_OK = 0
 EXIT_UNREADABLE = 2
 EXIT_NOT_DISPATCHABLE = 3
-NOT_DISPATCHABLE_HEADER = "还不能派："
+NOT_DISPATCHABLE_HEADER = "It cannot be dispatched yet:"
 
 _REF = re.compile(r"#\d+")
 _NUM = r"[一二三四五六七八九十0-9]+"
-# 只认紧跟在 goal.md 后的“第N节第M条”或“附录第M条”，不认原文里碰巧出现的“第 1 条”
+# Only accepts the item reference right after goal.md, not an incidental item mention in the text
 _GOAL_ITEM = re.compile(rf"goal\.md\s*(?:第\s*{_NUM}\s*节|附录)\s*第\s*{_NUM}(?:\s*[、，,]\s*{_NUM})*\s*条")
 
 
 _GOAL_ITEM_PARTS = re.compile(
     rf"goal\.md\s*(?P<where>第\s*(?P<sec>{_NUM})\s*节|附录)\s*第\s*(?P<nums>{_NUM}(?:\s*[、，,]\s*{_NUM})*)\s*条")
 _SERVES = re.compile(r"B\d+\.\d+")
-_PRIORITY_LEAD = re.compile(r"（p[012]）")  # 条目内容开头的优先级，如“（p1）#452 …”
+_PRIORITY_LEAD = re.compile(r"（p[012]）")  # Priority at the start of an item's content, such as a p1 in fullwidth parentheses before #452
 _CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
@@ -124,15 +102,16 @@ def _nospace(t: str) -> str:
 
 
 def goal_items(text: str | None = None) -> dict:
-    """goal.md 里可被引用的“条”：{(节号, 序号) 或 ("附录", 序号): 原文}。
-    “第N节第M条”取第 N 节（“## 三、…”）里的编号条目“M. 原文”（原文不含序号）；
-    “附录第M条”取附录里“### M. 标题”的标题文字。
-    编号条目折成多行写时，紧跟其后的非空续行并入原文（遇空行、标题、列表或下一条为止）。"""
+    """The items of goal.md that can be cited: {(section number, item number) or ("appendix", item number): text}.
+    A section item takes the numbered item "M. text" (text without the number) in that section ("## <number>...");
+    an appendix item takes the heading text of "### M. title" in the appendix.
+    When a numbered item is folded over several lines, the non-blank lines that follow it join its text (until a blank
+    line, a heading, a list or the next item)."""
     if text is None:
         text = GOAL_PATH.read_text(encoding="utf-8")
     out: dict = {}
     sec = None
-    cur = None  # 正在接续的条目 key：折成多行写的条，后面的行并入原文
+    cur = None  # Key of the item being continued: lines after an item folded over several lines are appended to its text
     for ln in text.splitlines():
         if cur is not None:
             st = ln.strip()
@@ -160,7 +139,7 @@ def goal_items(text: str | None = None) -> dict:
 
 
 def _goal_text_problem(raw: str, items: dict):
-    """raw_request 里每个“goal.md 第N节第M条”之后，是否包含那一条的原文（去空白后比较）。返回问题文字或 None。"""
+    """Whether the text of each item cited in raw_request follows the citation (compared with whitespace removed). Returns a problem text, or None."""
     flat = _nospace(raw)
     for m in _GOAL_ITEM_PARTS.finditer(raw):
         sec = "附录" if m.group("where") == "附录" else _num(m.group("sec"))
@@ -174,7 +153,7 @@ def _goal_text_problem(raw: str, items: dict):
 
 
 def acceptance_conditions(text: str | None = None) -> dict:
-    """docs/bootstrap-acceptance.md 里的条件：{编号: 是否作废}。作废标题的写法与 sia/bootstrap_check.py 同一规则。"""
+    """The conditions in docs/bootstrap-acceptance.md: {ID: whether void}. A void title is recognised by the same rule as in sia/bootstrap_check.py."""
     from sia.bootstrap_check import is_void_title
     if text is None:
         text = ACCEPTANCE_PATH.read_text(encoding="utf-8")
@@ -183,7 +162,7 @@ def acceptance_conditions(text: str | None = None) -> dict:
 
 
 def real_run_only_conditions(text: str | None = None) -> set:
-    """验收清单“只能靠真实运行满足的条件”一节里列出的 B 编号（从清单读，不写死）。"""
+    """The B IDs listed in the "conditions that only a real run can satisfy" section of the acceptance list (read from the list, not hard-coded)."""
     if text is None:
         text = ACCEPTANCE_PATH.read_text(encoding="utf-8")
     sec = text.partition("## 只能靠真实运行满足的条件")[2].partition("\n## ")[0]
@@ -191,7 +170,7 @@ def real_run_only_conditions(text: str | None = None) -> set:
 
 
 def _norm_ref(ref: str) -> str:
-    """"10"、" #10 " 都归成 "#10"；不是编号的原样去空白。"""
+    """Both "10" and " #10 " become "#10"; a value that is not a number is stripped as it is."""
     r = ref.strip()
     m = re.fullmatch(r"#?(\d+)", r)
     return f"#{m.group(1)}" if m else r
@@ -217,8 +196,8 @@ class Judgement:
 
     def explain(self) -> str:
         if self.ok:
-            return "可以派。"
-        return NOT_DISPATCHABLE_HEADER + "；".join(r.text for r in self.reasons)
+            return "It can be dispatched."
+        return NOT_DISPATCHABLE_HEADER + " " + "; ".join(r.text for r in self.reasons)
 
 
 def _is_strs(v) -> bool:
@@ -230,74 +209,74 @@ def _is_text(v) -> bool:
 
 
 def check_format(obj) -> list:
-    """格式问题的列表：缺字段、多余字段、类型不对。空列表表示读得出来。"""
+    """The list of problems with the form: missing fields, unknown fields, wrong types. An empty list means it can be read."""
     if not isinstance(obj, dict):
-        return ["Order 必须是一个 JSON 对象"]
-    out = [f"缺字段 {k}" for k in FIELDS if k not in obj]
-    out += [f"不支持的字段 {k}" for k in sorted(set(obj) - set(FIELDS) - set(OPTIONAL_FIELDS))]
+        return ["An Order is one JSON object"]
+    out = [f"{k} is missing" for k in FIELDS if k not in obj]
+    out += [f"{k} is not a field of an Order" for k in sorted(set(obj) - set(FIELDS) - set(OPTIONAL_FIELDS))]
 
     def bad(k, why):
         out.append(f"{k} {why}")
     if "raw_request" in obj and not _is_text(obj["raw_request"]):
-        bad("raw_request", "必须是非空字符串（Requester 的原话）")
+        bad("raw_request", "must be text that is not empty: the requester's own words")
     if "deliverable" in obj and not isinstance(obj["deliverable"], str):
-        bad("deliverable", "必须是字符串")
+        bad("deliverable", "must be text")
     for k in ("out_of_scope", "acceptance"):
         if k in obj and not _is_strs(obj[k]):
-            bad(k, "必须是字符串列表")
+            bad(k, "must be a list of texts")
     if "status" in obj and obj["status"] not in STATUSES:
-        bad("status", f"必须是 {'、'.join(STATUSES)} 之一")
+        bad("status", f"must be one of {', '.join(STATUSES)}")
     if "source" in obj and obj["source"] not in SOURCES:
-        bad("source", f"必须是 {'、'.join(SOURCES)} 之一")
+        bad("source", f"must be one of {', '.join(SOURCES)}")
     if "serves" in obj and not (isinstance(obj["serves"], str) and _SERVES.fullmatch(obj["serves"].strip())):
-        bad("serves", "必须是验收清单里的条件编号，如 B2.3")
+        bad("serves", "must be the number of a condition in docs/bootstrap-acceptance.md, such as B2.3")
     if "labels" in obj and not (isinstance(obj["labels"], list) and all(x in LABELS for x in obj["labels"])):
-        bad("labels", f"必须是列表，只能写 {'、'.join(LABELS)}")
+        bad("labels", f"must be a list, and may hold only {', '.join(LABELS)}")
     for k in ("title", "why"):
         if k in obj and not isinstance(obj[k], str):
-            bad(k, "必须是字符串")
+            bad(k, "must be text")
     if "qa" in obj:
         qa = obj["qa"]
         if not isinstance(qa, list):
-            bad("qa", "必须是列表")
+            bad("qa", "must be a list")
         else:
             for i, q in enumerate(qa, 1):
                 if not isinstance(q, dict) or not _is_text(q.get("question")) or q.get("status") not in QA_STATUSES \
                         or not isinstance(q.get("answer", ""), str):
-                    bad(f"qa 第 {i} 条", f"必须有 question，status 取 {'、'.join(QA_STATUSES)}，answer 是字符串")
+                    bad(f"qa entry {i}", f"needs a question, one of the statuses {', '.join(QA_STATUSES)}, and an answer that is text")
                 elif q["status"] == "answered" and not _is_text(q.get("answer")):
-                    bad(f"qa 第 {i} 条", "标为已答却没有 answer")
+                    out.append(f"qa entry {i} is marked as answered and has no answer")
     if "line" in obj and obj["line"] is not None:
         ln = obj["line"]
         if not isinstance(ln, dict) or not isinstance(ln.get("name", ""), str) \
                 or not isinstance(ln.get("reason", ""), str):
-            bad("line", "必须是 null 或 {name, reason}")
+            bad("line", "must be null or {name, reason}")
     for k, need in (("depends_on", "ref"), ("references", "ref")):
         if k in obj:
             v = obj[k]
             if not isinstance(v, list) or not all(isinstance(x, dict) and _is_text(x.get(need)) for x in v):
-                bad(k, f"必须是列表，每项有 {need}")
+                bad(k, f"must be a list, and each entry needs a {need}")
     if isinstance(obj.get("depends_on"), list):
         for x in obj["depends_on"]:
             if isinstance(x, dict) and x.get("landed") not in (True, False, None):
-                bad("depends_on", "的 landed 必须是 true、false 或 null")
+                out.append("depends_on needs true, false or null for landed")
     if isinstance(obj.get("references"), list):
         for x in obj["references"]:
             if isinstance(x, dict) and not isinstance(x.get("content", ""), str):
-                bad("references", "的 content 必须是字符串")
+                out.append("references needs text for content")
     return out
 
 
 def load(path: str) -> dict:
-    """从文件读出 Order；读不了或格式不对就报 OrderError，并列出缺什么。"""
+    """Read an Order from a file; raise OrderError with the problems when it cannot be read or its form is wrong."""
     try:
         with open(path, encoding="utf-8") as f:
             obj = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        raise OrderError(f"读不了 Order 文件 {path}：{e}") from e
+        raise OrderError(f"Cannot read the Order file {path}: {e}") from e
     problems = check_format(obj)
     if problems:
-        raise OrderError("Order 格式有问题：" + "；".join(problems))
+        raise OrderError("The Order is written wrong: " + "; ".join(problems))
     return obj
 
 
@@ -305,8 +284,9 @@ _ITEM_LINE = re.compile(r"^\s*-\s*#(\d+)\s")
 
 
 def open_kernel_items(open_items_md: str) -> list:
-    """planning/open-items.md 里带 kernel-line 标签、还没关闭的工作项编号（该文件列的都是未关闭的）。
-    选活提 Kernel 单之前用它核对：非空就不再提，Kernel 改动只能一张一张换上（#676）。"""
+    """Numbers of the open work items in planning/open-items.md that have the kernel-line label (that file lists only open items).
+    A picking Run checks this before filing a Kernel Order: when it is not empty it files no more, as Kernel changes
+    go in one at a time (#676)."""
     out = []
     for ln in open_items_md.splitlines():
         m = _ITEM_LINE.match(ln)
@@ -324,7 +304,7 @@ def _has_line_break(s: str) -> bool:
 
 
 def _title_why_reasons(obj: dict) -> list:
-    """title、why 的检查：选活来源必填且非空；写了就查规则 2 到 4。"""
+    """Checks on title and why: required and non-blank for a picking source; when given, rules 2 to 4 are checked."""
     out: list[Reason] = []
     picking = obj.get("source") == "picking"
     title, why = obj.get("title"), obj.get("why")
@@ -362,12 +342,13 @@ def _title_why_reasons(obj: dict) -> list:
 
 def judge(obj, lines: set | None = None, goal: str | None = None, conditions: dict | None = None,
           real_only: set | None = None) -> Judgement:
-    """给一份 Order 草稿，回答能不能派；不能派时列出每一条原因。lines：现有 Line 的键，不给就只有 default；
-    goal、conditions：goal.md 全文、{条件编号: 是否作废}，不给就读仓库里的 docs。"""
+    """Given an Order draft, answers whether it can be dispatched; when it cannot, lists every reason. lines: the keys
+    of the existing Lines, only default when not given; goal and conditions: the full text of goal.md and
+    {condition ID: whether void}; when not given, the docs in the repository are read."""
     reasons: list[Reason] = []
     problems = check_format(obj)
     if problems:
-        reasons.append(Reason(BAD_FORMAT, "Order 格式有问题：" + "；".join(problems)))
+        reasons.append(Reason(BAD_FORMAT, "The Order is written wrong: " + "; ".join(problems)))
     if not isinstance(obj, dict):
         return Judgement(False, tuple(reasons))
     known = known_lines() if lines is None else lines
@@ -424,7 +405,7 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
     reasons += _title_why_reasons(obj)
 
     if obj.get("source") == "picking" and isinstance(obj.get("labels"), list) and KERNEL_LINE_LABEL in obj["labels"]:
-        # 选活读不到 Kernel 代码：deliverable、acceptance 只写行为和可观察的验收，不写改哪个文件
+        # A picking Run cannot read Kernel code: deliverable and acceptance state behavior and observable acceptance only, never the file to change
         parts = [obj.get("deliverable")]
         parts += obj["acceptance"] if _is_strs(obj.get("acceptance")) else []
         hit = [m.group(0) for p in parts if isinstance(p, str) for m in _FILE_LIKE.finditer(p)]
@@ -435,7 +416,7 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
         if isinstance(q, dict) and q.get("status") == "pending":
             reasons.append(Reason(PENDING_QUESTION, f"有待答问题：{q.get('question', '')}"))
 
-    # 引用了别的工作项（#编号），却没把内容抄进来：动手方读不到那张单
+    # Another work item is cited but its content is not copied in: the Station that takes the Order cannot read that item
     refs = obj.get("references") if isinstance(obj.get("references"), list) else []
     refs = [r for r in refs if isinstance(r, dict) and isinstance(r.get("ref"), str)]
     copied = {_norm_ref(r["ref"]) for r in refs if _is_text(r.get("content"))}
@@ -488,17 +469,17 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
 
 
 def main(argv: list | None = None) -> int:
-    """命令行入口（须在仓库根目录运行）：python3 -m sia.order 草稿.json。可派退出 0，不能派退出 3（逐条列原因），读不了退出 2；退出 1 是 Python 自己没跑起来（如找不到模块）。"""
+    """Command line entry (run from the repository's top folder): python3 -m sia.order draft.json. Exit 0 when it can be dispatched, 3 when it cannot (each reason listed), 2 when the file cannot be read; exit 1 is Python failing to start (for example, module not found)."""
     import sys
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1:
-        print("用法（在仓库根目录）：python3 -m sia.order <Order 草稿.json>", file=sys.stderr)
+        print("Usage, in the repository's top folder: python3 -m sia.order <draft.json>", file=sys.stderr)
         return EXIT_UNREADABLE
     try:
         with open(args[0], encoding="utf-8") as f:
             obj = json.load(f)
     except (OSError, ValueError) as e:
-        print(f"读不了 Order 文件 {args[0]}：{e}", file=sys.stderr)
+        print(f"Cannot read the Order file {args[0]}: {e}", file=sys.stderr)
         return EXIT_UNREADABLE
     j = judge(obj)
     if j.ok:

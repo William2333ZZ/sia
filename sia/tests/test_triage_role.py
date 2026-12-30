@@ -97,7 +97,7 @@ def section_of(text, title, end="\n## "):
 def answer_blocks():
     """(heading, decision, rules, reason) for every answer in the examples.
 
-    An optional fourth line “范围限定：…” is allowed (examples 12, 13)."""
+    An optional fourth "scope limit" line is allowed (examples 12, 13)."""
     examples = section_of(ROLE, "\n## 示例")
     out = []
     for part in examples.split("\n### ")[1:]:
@@ -108,8 +108,8 @@ def answer_blocks():
 
 
 def material_names(role):
-    """Names in the “内核递给你的材料” list: no “- ”, no trailing ；/。, no （…），
-    and cut at the first fullwidth colon (the rest is an explanation)."""
+    """Names in the materials list the Kernel hands you: no leading dash, no trailing fullwidth semicolon or full stop,
+    no parenthetical note, and cut at the first fullwidth colon (the rest is an explanation)."""
     names = []
     for l in section_of(role, "## 内核递给你的材料").splitlines():
         if l.startswith("- "):
@@ -119,7 +119,7 @@ def material_names(role):
 
 
 def missing_material_errors(role):
-    """Every item of every example “缺材料：” decision must equal a material name."""
+    """Every item of every example missing-material decision must equal a material name."""
     names = material_names(role)
     errs = []
     for part in section_of(role, "\n## 示例").split("\n### ")[1:]:
@@ -131,7 +131,7 @@ def missing_material_errors(role):
 
 
 def quoted_missing_material_errors(role):
-    """Every quoted “缺材料：…” anywhere in the role doc: each item must equal a material name."""
+    """Every quoted missing-material phrase anywhere in the role doc: each item must equal a material name."""
     names = material_names(role)
     errs = []
     for q in re.findall(r"“(缺材料：[^”]*)”", role):
@@ -350,7 +350,7 @@ class RehearsalGaps(unittest.TestCase):
 
 
 class SelfHostingThreeGaps(unittest.TestCase):
-    """#435：上交给人、衡量手段可信度优先、范围限定。"""
+    """#435: escalate to a person, credibility of the measure comes first, scope limit."""
 
     def test_template_has_scope_limit_line(self):
         tpl = section_of(ROLE, "## 答复的固定格式", "\n## ")
@@ -391,7 +391,7 @@ class SelfHostingThreeGaps(unittest.TestCase):
 
 
 class PriorityLine(unittest.TestCase):
-    """#491：批准时多给一行“优先级”；内核现在不读，由决定方打标签。"""
+    """#491: an approval adds a priority line; the Kernel does not read it yet, the decision maker sets the label."""
 
     def test_template_has_priority_line(self):
         tpl = section_of(ROLE, "## 答复的固定格式", "\n## ")
@@ -438,7 +438,7 @@ class PriorityLine(unittest.TestCase):
 
 
 class ProtectedOnlyEscalates(unittest.TestCase):
-    """#903：全部要改的都是受保护路径时，决定写内核认的“上交给人”。"""
+    """#903: when everything to change is a protected path, the decision uses the escalate-to-a-person kind the Kernel accepts."""
 
     REFUSED = "不派，转决定方"
     KINDS = ["批准", "不批准并关掉", "不批准并攒着", "并入 #N",
@@ -487,8 +487,8 @@ class ProtectedOnlyEscalates(unittest.TestCase):
 
 
 # The six decision kinds SIA's core accepts on a follow-up, in order.
-# "不批准并攒着" names a #number; a watch or a wait with no item number is
-# written "上交给人" instead, and the Rules line always cites a rule letter.
+# "do not approve, keep it" names a #number; a watch or a wait with no item number is
+# written "escalate to a person" instead, and the Rules line always cites a rule letter.
 ACCEPTED_KINDS = [
     "批准", "不批准并关掉", "不批准并攒着", "并入 #N",
     "缺材料：<第一样>；<第二样>…", "上交给人",
@@ -503,8 +503,8 @@ class AcceptedAnswerForms(unittest.TestCase):
     """#911: the two documents triage reads teach only answer forms the core accepts."""
 
     def test_kinds_list_is_the_six_accepted(self):
-        # The template offers only a wait for #编号 after 不批准并攒着, so the
-        # text before the first （ is the kind itself.
+        # The parenthetical after the "keep it" kind only holds the "#number" wait, so
+        # the text before the first fullwidth left parenthesis is the kind itself.
         m = re.search(r"^决定：<(.*)>$", ROLE, flags=re.MULTILINE)
         self.assertIsNotNone(m, "找不到三行格式模板里的“决定：<…>”行")
         template = [k.strip().split("（")[0] for k in m.group(1).split(" | ")]
@@ -537,7 +537,7 @@ class AcceptedAnswerForms(unittest.TestCase):
 
 
 class MainBlockLast(unittest.TestCase):
-    """#502 第 3 条：if __name__ 块之后不许再有 class/def，否则直接运行时那些测试被悄悄跳过。"""
+    """#502 point 3: no class/def may follow the if __name__ block, or running the file directly would silently skip those tests."""
 
     def test_nothing_defined_after_main_block(self):
         tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))

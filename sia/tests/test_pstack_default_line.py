@@ -5,7 +5,7 @@
 - 退回修复的那一轮提醒动手方再带 repro；
 - 变更说明里照抄进围栏的 repro 行不当说明正文查（金额、小节标题）；围栏照通用 Markdown 认；
   围栏在输出自带的反引号行上提前收尾时，退回重写的提示里说出原因和改法；
-- pstack 的 interrogate 做法（PROVE_RULE）只在角色说明里，默认 Line 的说明、别的 Line、Line 包都不带它。
+- pstack 的做法（interrogate）只在默认 Line 的短说明里，别的 Line、Line 包都不带它。
 
 默认 Line 各条说明的原文在 test_kickoff.py 里逐字查，这里只查上面这些行为。
 这里的单不带 kernel-line 标签：那个标签只给 SIA 自己对象下动手方的第一条说明多加一段（kickoff.BUILDER_KERNEL_LINE），
@@ -84,34 +84,12 @@ class PstackPointers(unittest.TestCase):
         prompts = [decide()["next"]["prompt"], review_prompt(handoff(REPRO)), review_prompt(handoff()),
                    review_prompt(handoff(), item=None)]
         for p in prompts:
-            self.assertFalse(p.startswith(f"/{workflow.PSTACK}:"))
+            self.assertFalse(p.startswith("/pstack:"))
             self.assertNotRegex(p, r"(?m)^/pstack:")
         self.assertTrue(prompts[1].startswith("/mattpocock-skills:code-review "))
-        self.assertNotIn(workflow.PSTACK, workflow.SKILL_ROLES)
+        self.assertNotIn("pstack", workflow.SKILL_ROLES)
         for name in ("tdd", "interrogate", "poteto-mode"):
-            self.assertNotEqual(workflow.slash(name, "x").split(":")[0], f"/{workflow.PSTACK}")
-
-    def test_implementer_role_text_does_not_mention_pstack(self):
-        self.assertNotIn(workflow.PSTACK, workflow.ROLE_BRIEF[IMPL])
-
-    def test_the_prove_rule_says_how_to_read_the_files_and_that_it_is_optional(self):
-        for f in ("skills/interrogate/SKILL.md", "docs/harness/claude-code.md"):
-            self.assertIn(f"<pstack>/{f}", workflow.PROVE_RULE)
-        for part in ("disable-model-invocation", "Skill 工具调不了", "用 Read 直接读文件", "Base directory for this skill",
-                     "/vendor/pstack", "Codex、OpenCode", "不要为此停下来"):
-            self.assertIn(part, workflow.PROVE_RULE)
-
-    def test_subagents_get_an_explicit_type_model_and_path(self):
-        self.assertIn(workflow.PSTACK_SUBAGENT_MODEL, ("opus", "sonnet", "haiku", "fable"))  # Agent 工具认的值，不是 Cursor 的模型名
-        text = workflow.PROVE_RULE
-        self.assertIn(f"subagent_type 写 {workflow.PSTACK_SUBAGENT_TYPE}", text)
-        self.assertIn(f"model 明写 {workflow.PSTACK_SUBAGENT_MODEL}", text)
-        self.assertIn("技能文件的绝对路径", text)
-        self.assertIn("不用 pstack:poteto-agent", text)
-        self.assertNotRegex(text, r"claude-(opus|fable|sonnet)-\d")
-
-    def test_no_absolute_kernel_path_is_written_into_the_prove_rule(self):
-        self.assertNotRegex(workflow.PROVE_RULE, r"/Users/|/home/|kernels/")
+            self.assertNotEqual(workflow.slash(name, "x").split(":")[0], "/pstack")
 
 
 class ReviewerPrompt(unittest.TestCase):
@@ -140,40 +118,6 @@ class ReviewerPrompt(unittest.TestCase):
             p = review_prompt(handoff(REPRO), item=it)
             self.assertNotIn(SHOWN, p)
             self.assertNotIn(REPRO["check"], p)
-
-
-class FollowupCarriesItsScript(unittest.TestCase):
-    """后续单要自己带上复现脚本的全文，不能只写把关区里的路径：下一次 Run 读不到把关区。这句话在 PROVE_RULE 里。"""
-    RULE = ("A follow-up must stand on its own: the next Run cannot read your review area. "
-            "When a follow-up relies on a script you wrote, paste the script's full text into that follow-up's body "
-            "as a fenced code block and say how to run it; do not give only a path. "
-            "If the script is longer than 60 lines, paste the part that shows the fault and say what was left out.")
-    PHRASES = ("A follow-up must stand on its own", "paste the script's full text into that follow-up's body",
-               "do not give only a path", "longer than 60 lines", "say what was left out")
-    WHERE = "复现用的脚本写在把关区根目录（审查副本之外）。"
-
-    def test_it_is_part_of_the_prove_rule_right_after_where_scripts_are_written(self):
-        self.assertEqual(workflow.PROVE_RULE.count(self.WHERE), 1)
-        self.assertEqual(workflow.PROVE_RULE.count(self.RULE), 1)
-        self.assertIn(self.WHERE + self.RULE + "\n", workflow.PROVE_RULE)
-        for it in (BUG, PLAIN, None):
-            self.assertNotIn(self.PHRASES[0], decide(item=it)["next"]["prompt"], it)
-        self.assertNotIn(self.PHRASES[0], workflow.ROLE_BRIEF[IMPL])
-
-    def test_lines_without_the_prove_rule_do_not_carry_it(self):
-        from sia.tests.test_second_line import HAPPY, replay
-        here = Path(workflow.__file__).parent
-        files = [f for d in ("definitions", "stations") for f in sorted((here / d).rglob("*"))
-                 if f.is_file() and f.suffix != ".pyc"]
-        self.assertIn("review.json", [f.name for f in files])
-        for path in files:
-            if path.name != "default.roles.json":
-                self.assertNotIn(self.PHRASES[0], path.read_text(encoding="utf-8"), path.name)
-        _, turns = replay(HAPPY)
-        packaged = {step: prompt for _, step, prompt in turns}
-        self.assertIn("review", packaged)
-        for step, prompt in packaged.items():
-            self.assertNotIn(self.PHRASES[0], prompt, step)
 
 
 class ReviewerDoesNotLetItThrough(unittest.TestCase):
@@ -375,13 +319,17 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
         self.assertEqual(entry["result"]["change_note"], note)
 
     def test_project_run_bugfix_item(self):
-        """项目的单查同样的四节说明：照抄进围栏的输出照样不当正文查，缺节照样拦。"""
-        nxt = after_pass(fenced(), project=PROJECT)
+        """项目的单查项目的四节说明：照抄进围栏的输出照样不当正文查，缺节照样拦。"""
+        pasted = f"## What ran\nThe new test passes, 1 new.\n```\n{BEFORE2}\n```\n"
+        project_note = ("## What changed\nAn empty list no longer crashes.\n\n" + pasted +
+                        "\n## How to try it\nRun python3 -m unittest and see it pass.\n\n"
+                        "## What was not done\nNone: everything was done.\n")
+        nxt = after_pass(project_note, project=PROJECT)
         self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
         self.assertEqual(nxt["prompt"], PASS)
-        nxt = after_pass(fenced().replace(NOT_RUN_SECTION, ""), project=PROJECT)
+        nxt = after_pass(project_note.replace("## What was not done\nNone: everything was done.\n", ""), project=PROJECT)
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
-        self.assertEqual(sent_back(nxt), SENT_BACK + 'section "What did not run" is missing')
+        self.assertEqual(sent_back(nxt), SENT_BACK + 'section "What was not done" is missing')
 
     def test_through_the_real_entry(self):
         msg = {"mode": "work", "request": "", "item": BUG,
@@ -607,18 +555,16 @@ class OtherStationsUnchanged(unittest.TestCase):
             call(IMPL, {"handoff": "review"}, step="work"), call(REV, {"verdict": "pass"}, step="check")]}, defn)
         self.assertTrue(done["done"]["ok"])
 
-    def test_packaged_lines_and_station_library_do_not_mention_pstack(self):
-        for path in sorted((Path(workflow.__file__).parent).glob("definitions/*.json")) + sorted(
-                (Path(workflow.__file__).parent).glob("stations/*.json")):
+    def test_station_library_does_not_mention_pstack(self):
+        for path in sorted((Path(workflow.__file__).parent).glob("stations/*.json")):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("pstack", text, path.name)
-            if path.name != "default.roles.json":
-                self.assertNotIn("@@PROVE@@", text, path.name)
+            self.assertNotIn("@@PROVE@@", text, path.name)
 
     def test_decision_record_exists_and_names_the_choice(self):
         doc = (TOP / "docs" / "adr" / "1005-pstack-in-default-line.md").read_text(encoding="utf-8")
         for part in ("disable-model-invocation", "read the skill files", "slash command", "poteto-agent",
-                     "~/.cursor/plugins", workflow.PSTACK_SUBAGENT_MODEL, "Codex", "OpenCode",
+                     "~/.cursor/plugins", "opus", "Codex", "OpenCode",
                      f"`{workflow.BUGFIX_LABEL}`", "类型：修毛病", "Type: fix"):
             self.assertIn(part, doc)
 

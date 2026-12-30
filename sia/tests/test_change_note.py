@@ -1,6 +1,8 @@
 """变更说明固定格式的检查（工作项 #49）：模板各节齐全，样例通过，缺“没跑什么”的样例不通过。"""
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from sia import change_note
 
@@ -101,6 +103,73 @@ class EnglishNoteOnDefaultSpec(unittest.TestCase):
     def test_default_spec_still_requires_numeric_returns(self):
         bad = self.note.replace("## Returns\n0", "## Returns\nnone")
         self.assertEqual(change_note.problems(bad), ["“退回几次”要写数字"])
+
+
+class ProjectChangeNote(unittest.TestCase):
+    """Item 3: a project's change note is English with four headings; the old Chinese three-heading note still passes."""
+
+    @classmethod
+    def setUpClass(cls):
+        from sia import target
+        cls.spec = target.from_project({"name": "front", "repo": "someone/sia-front", "branch": "main",
+                                        "check": ["npm", "test"], "check_text": "npm test", "empty": False})["note"]
+
+    NEW = ("## What changed\nThe login page is available.\n\n## What ran\n12 tests passed, 2 new.\n\n"
+           "## How to try it\nRun npm start and open http://localhost:3000.\n\n"
+           "## What was not done\nNone: everything was done.\n")
+    OLD = "## 做了什么\n做了一个登录页。\n\n## 怎么试\n运行 npm start。\n\n## 没做什么\n无：都做了。\n"
+
+    def test_four_english_headings_are_required(self):
+        self.assertEqual(self.spec["sections"], ["What changed", "What ran", "How to try it", "What was not done"])
+        self.assertEqual(self.spec["lang"], "en")
+        self.assertEqual(change_note.problems(self.NEW, self.spec), [])
+
+    def test_missing_or_empty_heading_is_named_in_english(self):
+        for section in ("What changed", "What ran", "How to try it", "What was not done"):
+            body = {"What changed": "The login page is available.", "What ran": "12 tests passed, 2 new.",
+                    "How to try it": "Run npm start and open http://localhost:3000.",
+                    "What was not done": "None: everything was done."}[section]
+            blank = self.NEW.replace(f"## {section}\n{body}\n", "")
+            self.assertIn(f'section "{section}" is missing', change_note.problems(blank, self.spec), section)
+            empty = self.NEW.replace(f"## {section}\n{body}\n", f"## {section}\n")
+            self.assertIn(f'section "{section}" is empty', change_note.problems(empty, self.spec), section)
+
+    def test_empty_what_was_not_done_is_refused(self):
+        self.assertIn('section "What was not done" is empty',
+                      change_note.problems(self.NEW.replace("None: everything was done.\n", ""), self.spec))
+
+    def test_old_chinese_three_headings_still_pass(self):
+        self.assertEqual(change_note.problems(self.OLD, self.spec), [])
+
+    def test_old_chinese_note_missing_a_heading_still_fails(self):
+        bad = self.OLD.replace("## 怎么试\n运行 npm start。\n\n", "")
+        self.assertEqual(change_note.problems(bad, self.spec), ['section "How to try it" is missing'])
+
+    def test_a_note_mixing_old_and_new_headings_is_not_taken_as_the_old_form(self):
+        mixed = self.OLD.replace("## 怎么试", "## What ran")
+        self.assertEqual(change_note.problems(mixed, self.spec), ['section "How to try it" is missing'])
+
+    def test_reviewer_prompt_template_and_check_all_speak_english(self):
+        from sia import target
+        from sia.tests.test_line_package import ANALYZED, ITEM, TRANSPILED, make_pkg
+        from sia import workflow
+        raw = (Path(target.DIR) / "project.json").read_text(encoding="utf-8")
+        for heading in ("What changed", "What ran", "How to try it", "What was not done"):
+            self.assertIn(heading, raw)
+        with tempfile.TemporaryDirectory() as root:
+            line = {"name": "demo-line", "dir": str(make_pkg(root))}
+            msg = {"mode": "work", "request": "做一个登录页", "item": ITEM,
+                   "project": {"name": "front", "repo": "someone/sia-front", "branch": "main",
+                               "check": ["npm", "test"], "check_text": "npm test", "empty": False},
+                   "history": [ANALYZED, TRANSPILED, {"step": "review-copy", "kernel": "review_copy", "ok": True,
+                                                        "data": {}, "output": ""}], "line": line}
+            p = workflow.decide(msg)["next"]["prompt"]
+        note_part = p[p.index("When you pass the change"):]
+        for heading in ("## What changed", "## What ran", "## How to try it", "## What was not done"):
+            self.assertIn(heading, note_part)
+        self.assertTrue(all(ord(c) < 128 for c in note_part), note_part)
+        for zh in ("交付说明", "做了什么", "怎么试", "没做什么"):
+            self.assertNotIn(zh, p)
 
 
 if __name__ == "__main__":

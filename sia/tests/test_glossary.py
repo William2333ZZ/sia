@@ -17,6 +17,16 @@ CHANGE_WORDS = (
     "version", "candidate", "the check before the swap", "change note", "review copy",
     "follow-up", "triage",
 )
+PAGE_WORDS = {
+    "issue": "An Order.",
+    "project": "An Agency.",
+    "suggestion": "An Order that waits for a yes.",
+    "up next": "An Order that has its yes and has not started yet.",
+    "SIA itself": "The Agency that changes SIA.",
+}
+PAGE_SENTENCE = 'When SIA writes a sentence for somebody who reads the page, it says "issue".'
+PAGE_HEADING = "## Words of SIA's page"
+CHANGE_HEADING = "## Words of SIA's own change"
 # Chinese words the old glossary defined, or named in bold as names for a product word.
 OLD_CHINESE_WORDS = (
     "智能体", "需求方", "成品", "验收", "自举", "种子", "自举阶段", "版本", "运行版本",
@@ -34,6 +44,12 @@ def text():
 def entries():
     """Map each bold entry term to its definition text."""
     return dict(re.findall(r"^\*\*([^*\n]+)\*\*: ([^\n]+)$", text(), re.MULTILINE))
+
+
+def page_part():
+    """The part of the glossary between the product words and SIA's own change."""
+    body = text()
+    return body[body.index(PAGE_HEADING):body.index(CHANGE_HEADING)]
 
 
 def table():
@@ -70,8 +86,21 @@ def chinese_in_use():
 
 
 class Glossary(unittest.TestCase):
-    def test_at_most_90_lines(self):
-        self.assertLessEqual(len(text().splitlines()), 90)
+    def test_at_most_70_lines_of_text(self):
+        lines = [line for line in text().splitlines() if line.strip()]
+        self.assertLessEqual(len(lines), 70)
+
+    def test_blank_lines_around_headings_and_entries(self):
+        lines = text().splitlines()
+        for i, line in enumerate(lines):
+            where = f"line {i + 1}: {line}"
+            if line.startswith("#"):
+                if i > 0:
+                    self.assertEqual(lines[i - 1], "", f"no empty line before heading at {where}")
+                self.assertTrue(i + 1 < len(lines) and lines[i + 1] == "", f"no empty line after heading at {where}")
+            if line.startswith("**"):
+                self.assertGreater(i, 0, f"entry on first line at {where}")
+                self.assertEqual(lines[i - 1], "", f"no empty line before entry at {where}")
 
     def test_agent_only_in_file_and_setting_names(self):
         for line in text().splitlines():
@@ -106,6 +135,19 @@ class Glossary(unittest.TestCase):
             self.assertIn(word, listed, f"{word} is still used in {places[:3]}, add it to the table")
         for word in listed:
             self.assertIn(word, OLD_CHINESE_WORDS, f"{word} was not a word of the old glossary")
+
+    def test_page_words_are_in_their_own_part_between_product_and_change_words(self):
+        body = text()
+        product = body.index("## Words of the product")
+        page = body.index(PAGE_HEADING)
+        change = body.index(CHANGE_HEADING)
+        self.assertLess(product, page)
+        self.assertLess(page, change)
+        part = page_part()
+        found = dict(re.findall(r"^\*\*([^*\n]+)\*\*: ([^\n]+)$", part, re.MULTILINE))
+        for word, meaning in PAGE_WORDS.items():
+            self.assertEqual(found.get(word), meaning, f"missing page word or meaning: {word}")
+        self.assertIn(PAGE_SENTENCE, part)
 
     def test_no_count_of_seats(self):
         self.assertNotRegex(text(), r"\d", "the glossary gives a number a setting can change")
