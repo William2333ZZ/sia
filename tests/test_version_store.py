@@ -203,7 +203,9 @@ class ChangeNoteTest(VersionTestCase):
             self.assertEqual(note(passed, role="implementer"), "")  # the builder cannot supply it
             self.assertEqual(note(passed, ok=False), "")
             (root / "review" / "change-note.md").write_text("from the file")
-            self.assertEqual(note(passed), "from the file")
+            self.assertEqual(note(passed), "from the verdict")  # the one that SIA's own part checked
+            for none in ({"verdict": "pass"}, {**passed, "change_note": " \n"}, {**passed, "change_note": ["x"]}):
+                self.assertEqual(note(none), "from the file", none)
 
     def test_attempt_that_changed_nothing_has_no_candidate_and_keeps_the_version(self):
         self.configure({}, reviewer={})

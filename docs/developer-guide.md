@@ -31,8 +31,9 @@ and ran. `kernel/seed.json` names that version and lists its files.
   `sia/tests/decision_cases.json`. The first two say what SIA works toward when it picks its own work, before the home's
   owner says more. Edit these three on `master`.
 
-The Kernel never imports SIA's own part, and SIA's own part never imports the Kernel. Both use the Python
-standard library only. `tests/test_boundaries.py` checks this.
+The Kernel never imports SIA's own part, and SIA's own part never imports the Kernel. Both use the Python standard
+library only. `tests/test_boundaries.py` checks this. SIA and its tests need Python 3.10 or newer. The `python3` that
+comes with macOS is older.
 
 ## Work on a copy, never on a running home
 

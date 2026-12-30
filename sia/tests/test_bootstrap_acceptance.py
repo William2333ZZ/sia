@@ -16,7 +16,7 @@ from sia.han import IDEOGRAPHS
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = (ROOT / "docs" / "bootstrap-acceptance.md").read_text(encoding="utf-8")
-GROUPS = list(range(1, 10))
+GROUPS = list(range(1, 11))
 REAL_ONLY_HEADING = "只能靠真实运行满足的条件"
 REPO_HEADING = "Conditions a change to a file can meet"
 GROUPS_HEADING = "Groups and the goal items"
@@ -53,7 +53,7 @@ class BootstrapAcceptance(unittest.TestCase):
         for g in GROUPS:
             group = [c for c in items if c[1] == g]
             self.assertEqual([c[2] for c in group], list(range(1, len(group) + 1)), f"B{g}")
-        self.assertEqual(ids, sorted(ids, key=lambda c: (int(c[1]), int(c.split(".")[1]))))
+        self.assertEqual(ids, sorted(ids, key=lambda c: (int(c.split(".")[0][1:]), int(c.split(".")[1]))))
         self.assertEqual(sorted({c[1] for c in items}), GROUPS)
 
     def test_living_condition_has_three_parts_and_a_readable_state(self):
@@ -112,7 +112,7 @@ class BootstrapAcceptance(unittest.TestCase):
         mapping = section(GROUPS_HEADING)
         for g in GROUPS:
             self.assertRegex(mapping, rf"B{g}(?!\d)")
-        for n in range(1, 7):
+        for n in range(1, 8):
             self.assertRegex(mapping, rf"(?i)item {n}\b")
         self.assertIn("It also improves itself the same way", mapping)
 
@@ -129,7 +129,7 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertEqual(code, 1)
         data = json.loads(out)
         self.assertEqual([c["id"] for c in data["conditions"]], [c[0] for c in conditions() if not bc.is_void_title(c[3])])
-        self.assertEqual(data["total"]["共"], 47)
+        self.assertEqual(data["total"]["共"], 53)
         self.assertEqual(data["total"]["满足"], 43)
         met = [c["id"] for c in data["conditions"] if c["recorded_ok"] or c["status"] == bc.OK]
         self.assertEqual(len(met), 43)
@@ -137,7 +137,7 @@ class BootstrapAcceptance(unittest.TestCase):
     def test_file_is_english_except_the_one_heading(self):
         chinese = [ln for ln in TEXT.splitlines() if IDEOGRAPHS.search(ln)]
         self.assertEqual(chinese, ["## " + REAL_ONLY_HEADING])
-        self.assertLess(len(TEXT.encode("utf-8")), 29000)
+        self.assertLess(len(TEXT.encode("utf-8")), 32000)
 
     def test_void_condition_with_english_title_is_refused_as_serves(self):
         text = "- **B1.1 Void: replaced by B1.2** Now: void.\n- **B1.2 A thing.** How to check: x. Now: met.\n"

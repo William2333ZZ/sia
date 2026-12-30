@@ -52,6 +52,17 @@ On `master` since 0.3.0:
 - On the page all of this goes by clicks: Connect a Project…, then your folder. You type no command, and need no account on GitHub.
 - On the page a question begins with the title that its agent gave it, and nothing of it stands there twice. What SIA says beside
   a question is written for you, without the letters of its own rules.
+- When SIA asks you something, it is one plain question now, with what decides it and two to four answers, SIA's own pick
+  first. On the page each answer is a button.
+- What SIA finished for a project is told in English under four headings: What changed, What ran, How to try it and What was
+  not done. The first sentence says what you will notice. `sia status`, the page and the pull request show the same text.
+- When a piece of work ends, SIA says why in English, on every Line.
+- On macOS a station can look at a web page that it made. It downloads a small browser without a window for that, and uses
+  it only for a page that is a file.
+- What Review finds only at its second look becomes an Order of its own, unless it breaks something that worked, can do harm
+  or shows that a condition of the Order is not met at all. An Order that Review suggests has a title in plain words.
+- The form of a Line's definition is described on one screen, at the top of `sia/definition.py`.
+- A new home starts from version 356 of SIA's own part. A home whose own part nobody changed gets it with the update.
 - A press on the page waits out a short break of GitHub, for about 20 seconds, before it says that SIA was not reached.
 - `sia status` after `sia demo` no longer says that the change of the demo is not in its folder yet.
 - On macOS, a program that crashes in SIA's sandbox opens no window on your screen any more. Google Chrome did so when an agent
@@ -59,6 +70,15 @@ On `master` since 0.3.0:
 - The page shows at one glance that work goes on: where an issue is in work, its mark blinks softly, on the Lines, in the
   last hours, in the lists and on its own page. "Lines" in the navigation blinks with them, on every view. When SIA stands
   still, nothing blinks. At a station, what is in work stands first.
+- The page no longer stands still because of one record or one setting in a form that it does not know. It leaves that one
+  out and says that something may be missing.
+- An Order for the Kernel that you approved keeps your yes and waits in line while another change to the Kernel is under way.
+  It starts by itself after that. Two at the same time could not both go in, as each is made from the Kernel in use.
+- When everything that you approved has to wait for something else first, SIA says so. It used to say that the queue is empty.
+- Where SIA picks its own work: two of its Orders that fail in a row stop it until you say so, also when it had taken a break in
+  between because nothing was to be proposed. That break made it forget the first failure.
+- What SIA tells you about a finished change is the note that it checked. Where a reviewer had left two that differ, you saw the
+  other one.
 
 ## 0.3.0 (2026-12-28)
 

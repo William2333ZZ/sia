@@ -42,13 +42,12 @@ from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
 
 
-KIND = "kernel"
-LABEL = "kernel-line"
+KIND = kernel_gate.KIND
+LABEL = kernel_gate.LABEL
 HANDOFF_REFUSED = "handoff_refused"  # in kernel_line: what the gate refused at the last handoff
 HANDOFF_REFUSALS = "handoff_refusals"  # in kernel_line: how many handoffs in a row the gate refused
 MAX_HANDOFF_REFUSALS = 3  # then the Run ends, whatever the workflow would do (SIA's caps it there too)
 BASE_DIR = "kernel-base"  # beside impl/: the Kernel this Run started from, which no instance writes (prepare)
-DAY_SECONDS = 86400
 
 
 # ====================================================================== Starting work: the work copy becomes a full copy of the Kernel
@@ -60,7 +59,8 @@ def claims(k, a: dict) -> bool:
 
 
 def prepare(k, a: dict, cfg) -> None:
-    """A new Run the Kernel Line takes on (claims), after SIA's fresh copy: the work copy becomes a full copy of the running Kernel."""
+    """A new Run the Kernel Line takes on (claims), after SIA's fresh copy: the work copy becomes a full copy of the running Kernel.
+    Whatever passes by itself kept its Order in line before this (kernel_gate.holds)."""
     st, off = kernel_gate.settings(k.config.raw())
     a.update(kind=KIND, kernel_line={"approver": st.approver})
     if not st.enabled:
@@ -70,28 +70,11 @@ def prepare(k, a: dict, cfg) -> None:
                                   "The Kernel Line is off in this home. To turn it on, set kernel_line.enabled in the "
                                   "Kernel config; else close this Order"))
         return
-    closed = kernel_gate.gate_state(k)["closed"]
-    if closed:
-        a["kernel_refused"] = kernel_gate.closed_text(closed)
-        return
     base = kernels.current(k)
     root = kernels.path_of(k, base)
     if root is None:
         a["kernel_refused"] = ("The Kernel Line starts from the running copy in the Kernel store, but the running Kernel is not in the store. "
                                "Decision maker: run `sia switch-kernel <version> --repo <Kernel repo>` once first")
-        return
-    waiting = [p for p in kernel_approval.pending(kernel_gate.state_dir(k))]
-    if len(waiting) >= st.max_waiting:
-        a["kernel_refused"] = (f"{len(waiting)} Kernel changes are already waiting for approval (limit {st.max_waiting}): "
-                               + ", ".join(p["run"] for p in waiting) + ". Do this Order after the approver has dealt with them")
-        return
-    recent = [r for r in kernel_approval.records(kernel_gate.state_dir(k))
-              if r.get("kind") == "submitted" and time.time() - kernels_time(r) < DAY_SECONDS]
-    failed = [r for r in kernel_approval.records(kernel_gate.state_dir(k)) if r.get("kind") == "core_review"
-              and r.get("outcome") != "pass" and time.time() - kernels_time(r) < DAY_SECONDS]
-    if len(recent) + len(failed) >= st.per_day:
-        a["kernel_refused"] = (f"In the last 24 hours {len(recent)} Kernel changes went to wait for approval and {len(failed)} core reviews failed"
-                               f" (limit {st.per_day} in all). Do this Order tomorrow")
         return
     for name in ("impl", BASE_DIR):  # BASE_DIR: the old Kernel's own gate for the builder to run (gate_command)
         shutil.rmtree(Path(a["workspace"]) / name, ignore_errors=True)
@@ -100,14 +83,6 @@ def prepare(k, a: dict, cfg) -> None:
     a.pop("kernel_visible", None)
     a["kernel_line"]["base"] = base
     k.record.event("kernel_line_started", a["id"], kernel=base)
-
-
-def kernels_time(rec: dict) -> float:
-    from datetime import datetime
-    try:
-        return datetime.fromisoformat(str(rec.get("time"))).timestamp()
-    except ValueError:
-        return 0.0
 
 
 # ====================================================================== One Kernel Line Run
