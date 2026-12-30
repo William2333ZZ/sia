@@ -198,9 +198,11 @@ class Reading(Base):
 
     def test_format_doc_states_the_review_station_constraint_the_package_enforces(self):
         doc = definition.__doc__ or ""
-        sentences = re.split(r"[。\n]", doc)
-        self.assertTrue(any(all(w in s for w in ("reject_to", "Line 包", "审查站", "必须")) for s in sentences),
-                        "格式说明里没写明 Line 包里审查站必须写 reject_to")
+        sentences = re.split(r"\.\s+|\n", doc)
+        self.assertTrue(
+            any(all(w in s for w in ("Line package", "review Station", "reject_to", "max_reworks", "must"))
+                for s in sentences),
+            "the format text does not say that a review Station in a Line package must have reject_to and max_reworks")
         nodes = json.loads(json.dumps(NODES))
         del nodes[3]["reject_to"], nodes[3]["max_reworks"]
         d = make_pkg(self.root, nodes)

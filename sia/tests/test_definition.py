@@ -1,12 +1,14 @@
 """编排方案定义（#64）：读取校验、默认定义推出下一步、自写定义经 workflow.decide 跑通。"""
 
 import json
+import re
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 from sia import definition, workflow
+from sia.han import CJK
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -209,6 +211,28 @@ class BadNodeStopsParse(unittest.TestCase):
             node("w", station="review", needs=["x"], produces=["work_product", "verdict"]),
             node("r", station="review", needs=["w"], produces=["work_product", "verdict"])))
         self.assertIn("cannot review what the same station made", msg)
+
+
+class FormatDoc(unittest.TestCase):
+    """Order #1273: the format text at the top of sia/definition.py is plain English and names every field."""
+
+    def test_definition_file_has_no_chinese_except_the_remark_key(self):
+        text = Path(definition.__file__).read_text(encoding="utf-8")
+        self.assertEqual(set(CJK.findall(text)), set("说明"),
+                         "sia/definition.py contains Chinese characters other than the key 说明")
+        self.assertIsNone(CJK.search(text.replace("说明", "")),
+                          "sia/definition.py contains Chinese outside the key 说明")
+        self.assertIn("说明", definition.TOP_KEYS)
+
+    def test_format_doc_names_every_field_of_both_tables(self):
+        doc = definition.__doc__ or ""
+        fields = [k for k in definition.TOP_KEYS if k != "说明"]
+        for kind, names in definition._FIELDS.items():
+            fields += [f for f in names if f != "说明"]
+        for field in fields:
+            with self.subTest(field=field):
+                self.assertRegex(doc, rf"(?<![A-Za-z0-9_]){re.escape(field)}(?![A-Za-z0-9_])",
+                                 f"the format text does not name the field {field!r}")
 
 
 if __name__ == "__main__":
