@@ -509,17 +509,35 @@ def fix(report: str, bugfix: bool = False, last: bool = False) -> str:
             + ("\n" + FIX_REPRO if bugfix else ""))
 
 
-def no_verdict(copy: str = "copy") -> str:
-    """Sent to a reviewer whose round ended without a verdict. It starts with the review command, because the Kernel
-    takes a verdict only from a round that does. It names the folder, because a reviewer that works inside the copy
-    writes its result there, and what is in the copy is data under review, never an answer."""
-    return (f'{REVIEW_SKILL} Your review ended without a verdict: write the whole result, with "verdict": "pass" or '
-            f'"fail", to .sia/result.json in the root of the review area (the folder that holds {copy}/), '
-            f"not inside {copy}/.")
+def _write_result(copy: str) -> str:
+    """It names the folder, because a reviewer that works inside the copy writes its result there, and what is in the
+    copy is data under review, never an answer."""
+    return ('write the whole result, with "verdict": "pass" or "fail", to .sia/result.json in the root of the review '
+            f"area (the folder that holds {copy}/), not inside {copy}/.")
+
+
+def no_verdict(copy: str = "copy", other_skill: bool = False) -> str:
+    """Sent to a reviewer whose round ended without a verdict that counts. other_skill: it passed the change in the turn
+    of another skill."""
+    why = "Your pass in another skill's turn does not count" if other_skill else "Your review ended without a verdict"
+    return f"{why}: {_write_result(copy)}"
 
 
 def kernel_reply(output: str, data) -> str:
     return f"Kernel reply: {output}\n{json.dumps(data or {}, ensure_ascii=False)}"
+
+
+def order_changed(reply: str, item: dict | None, request: str = "", copy: str = "copy") -> str:
+    """Sent to a reviewer whose amend was approved. It holds the Order text, because the decision maker's note became
+    part of it: the reviewer has not seen all that it judges the change against now."""
+    return (f"{reply}\nReview the repo in {copy}/ again, against the Order as it reads now (below), and "
+            f"{_write_result(copy)}\n{_order_block(item, request)}")
+
+
+def order_stays(reply: str) -> str:
+    """Sent to a reviewer whose amend was not made."""
+    return (f'{reply}\nThe Order stays as it was. Write a "verdict" on the change, another "amend", '
+            "or put your question in .sia/question.md.")
 
 
 def skill_not_started(skill: str, allowed) -> str:

@@ -4273,6 +4273,126 @@
   "op": "review_copy",
   "step": "review-copy"
  },
+ "review/first/amend+fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/amend+fail/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/amend+fail/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/amend+fail/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/first/amend+pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/amend+pass/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/amend+pass/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/amend+pass/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/first/amend_approved": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/first/amend_approved/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/amend_approved/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/amend_approved/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/first/amend_not_full": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/amend_not_full/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/amend_not_full/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/amend_not_full/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
+ "review/first/amend_refused": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "work"
+ },
+ "review/first/amend_refused/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/amend_refused/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/amend_refused/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "work"
+ },
  "review/first/bad_skill": {
   "continue": true,
   "kind": "next",
@@ -4511,6 +4631,30 @@
   "op": "review_copy",
   "step": "review-copy"
  },
+ "review/first/retro": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:retro"
+ },
+ "review/first/retro/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/retro/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/retro/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
  "review/first/skill": {
   "continue": true,
   "kind": "next",
@@ -4595,6 +4739,30 @@
   "kind": "kernel",
   "op": "review_copy",
   "step": "review-copy"
+ },
+ "review/first/triage": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "skill:triage"
+ },
+ "review/first/triage/empty": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
+ },
+ "review/first/triage/fail": {
+  "continue": true,
+  "kind": "next",
+  "role": "implementer",
+  "step": "fix"
+ },
+ "review/first/triage/pass": {
+  "continue": true,
+  "kind": "next",
+  "role": "reviewer",
+  "step": "review"
  },
  "review/first/wrong_role_skill": {
   "continue": true,

@@ -192,6 +192,31 @@ def review_cases():
     return cs
 
 
+# What a reviewer can write before it judges the change, with the Kernel's answer where SIA passes the request on
+AMEND = call(REV, REQUESTS["amend"], step="review")
+BEFORE_THE_VERDICT = {
+    "amend_approved": [AMEND, kernel("amend", "amend")],
+    "amend_refused": [AMEND, kernel("amend", "amend", ok=False)],
+    "amend_not_full": [call(REV, {"amend": {"body": f"{workflow.DIFF_NOTE_PREFIX}，只改第 1 条）", "reason": "理由"}}, step="review")],
+    "amend+pass": [call(REV, {**REQUESTS["amend"], **REVIEW_WRITES["pass"]}, step="review")],
+    "amend+fail": [call(REV, {**REQUESTS["amend"], **REVIEW_WRITES["fail"]}, step="review")],
+    "triage": [call(REV, {"skill": "triage"}, step="review")],
+    "retro": [call(REV, {"skill": "retro"}, step="review")],
+}
+
+
+def before_the_verdict_cases():
+    """Each of these, and the verdict or the empty turn in the round that SIA sends the reviewer after it."""
+    cs, base = {}, review_starts()["first"]
+    for name, rounds in BEFORE_THE_VERDICT.items():
+        h = base + rounds
+        cs[f"review/first/{name}"] = (h, ITEM)
+        step = decide(h, ITEM)["next"]["step"]
+        for wname in ("pass", "fail", "empty"):
+            cs[f"review/first/{name}/{wname}"] = (h + [call(REV, REVIEW_WRITES[wname], step=step)], ITEM)
+    return cs
+
+
 def combos(requests, extra):
     """Single requests, extra inputs, and every pair of requests combined into one result."""
     out = {**requests, **extra}
@@ -254,6 +279,7 @@ def cases():
             for verdict in ("pass", "fail"):
                 cs[f"verdict/none{n}+{verdict}"] = (h + [review(verdict)], ITEM)
     cs.update(review_cases())
+    cs.update(before_the_verdict_cases())
     # Wrap-up stage: every start x every request combination
     for wname, (base, verdict) in wrapup_histories().items():
         step = f"wrapup:{verdict}"
