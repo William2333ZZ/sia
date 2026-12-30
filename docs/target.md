@@ -35,15 +35,18 @@ A description that lacks a field, or has one of a wrong type, raises `TargetErro
 
 | Field of `note` | What it is for |
 | --- | --- |
-| `label` | What messages call the note: `变更说明` for SIA, `交付说明` for a project. |
-| `sections` | Its headings. SIA: `改了什么`, `跑了什么`, `没跑什么`, `退回几次`. A project: `做了什么`, `怎么试`, `没做什么`. |
+| `label` | What messages call the note: `变更说明` for SIA, `change note` for a project. |
+| `sections` | Its headings. SIA: `改了什么`, `跑了什么`, `没跑什么`, `退回几次`. A project: `What changed`, `What ran`, `How to try it`, `What was not done`. |
 | `aliases` | Optional. Other spellings of a heading. Capital and small letters count as the same. |
+| `legacy` | Optional. The old three headings of a project's delivery note `交付说明` (`做了什么`, `怎么试`, `没做什么`); a note with them still passes. Each must be an alias in `aliases`. |
+| `lang` | Optional. When `en`, a reason a note fails is said in English. |
 | `template` | What the reviewer is shown. `sia/change_note.py` refuses a section that still holds this text. |
 | `prompt` | How the reviewer hands the note over: as `change-note.md` in the review area and as `change_note` in `.sia/result.json`. |
 | `number_section` | The section that has to begin with a number, or `null`. |
 | `forbid_cost` | Whether the note may not say what anything cost: `true` for SIA, `false` for a project. |
 
 The default Line asks for a note of its own, in English and with four sections: `What changed`, `What ran`, `What did not run` and `Returns`. The Kernel reads the note under the key `change_note`, and puts a project's note into the text of its pull request.
+A project's note is in English with its four headings, `What changed`, `What ran`, `How to try it` and `What was not done`; a note with the old three Chinese headings still passes (its `legacy` field).
 
 ## What a project's change must not hold
 

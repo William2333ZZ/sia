@@ -1,6 +1,6 @@
 """对象说明的检查（工作项 #497）：编排输入里 `project` 键的形状，和项目那份对象说明（target.from_project）。
 
-项目里按 Line 包走时，两方的提示词带着项目的名字、仓库和检查命令，审查范围、交付说明和收尾的说法取自项目的对象说明；
+项目里按 Line 包走时，两方的提示词带着项目的名字、仓库和检查命令，审查范围、change note 和收尾的说法取自项目的对象说明；
 这里就在 Line 包的提示词上查：两方只看到项目的话，不出现 SIA 专有的文件名、命令和说法。
 默认 Line 上（项目的单也算）两方收到的是 sia/kickoff.py 的英文短说明，全文钉在 test_kickoff.py。
 """
@@ -19,7 +19,10 @@ PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
            "check": ["npm", "test"], "check_text": "npm test", "empty": False}
 SIA_ONLY = ("docs/agents/lessons.md", "CODING_STANDARDS.md", "python3 -m unittest", "防砖化", "换上新版本",
             "运行版本", "变更说明", "退回几次", "换上", "怎么收尾由你决定")
-GOOD_NOTE = "## 做了什么\n做了一个登录页。\n\n## 怎么试\n运行 npm start，打开 http://localhost:3000。\n\n## 没做什么\n无：都做了。\n"
+GOOD_NOTE = ("## What changed\nAdds a login page.\n\n## What ran\n12 tests passed, 2 new.\n\n"
+             "## How to try it\nRun npm start and open http://localhost:3000.\n\n"
+             "## What was not done\nNone: everything was done.\n")
+OLD_GOOD_NOTE = "## 做了什么\n做了一个登录页。\n\n## 怎么试\n运行 npm start，打开 http://localhost:3000。\n\n## 没做什么\n无：都做了。\n"
 
 
 def decide(*history, project=PROJECT, item=None):
@@ -99,11 +102,14 @@ class ProjectPrompts(unittest.TestCase):
         self.assertIn("Check command: npm test\nA change to the scripts or settings it runs, or to .github/, "
                       "is a change to the check: review it as one and name it in the report.", rev)
 
-    def test_reviewer_asks_for_a_delivery_note_not_a_change_note(self):
+    def test_reviewer_asks_for_the_projects_change_note_in_english(self):
         _, rev = prompts(PROJECT)
-        for s in ("交付说明", "## 做了什么", "## 怎么试", "## 没做什么", "change_note", "PR 正文"):
+        for s in ("change note", "## What changed", "## What ran", "## How to try it", "## What was not done",
+                  "change_note", "PR body"):
             self.assertIn(s, rev)
         self.assertNotIn("## 退回几次", rev)
+        note_part = rev[rev.index("When you pass the change"):]
+        self.assertTrue(all(ord(c) < 128 for c in note_part), note_part)
 
     def test_file_issue_destination_is_told_as_the_kernel_does_it(self):
         wrapup = six_prompts(PROJECT)["wrapup_ok"]  # file_issue 只在收尾里提
@@ -149,8 +155,8 @@ class DeliveryNote(unittest.TestCase):
         self.assertEqual(change_note.problems(GOOD_NOTE, self.NOTE), [])
 
     def test_missing_section_is_named(self):
-        bad = GOOD_NOTE.replace("## 怎么试\n运行 npm start，打开 http://localhost:3000。\n\n", "")
-        self.assertEqual(change_note.problems(bad, self.NOTE), ["缺少“怎么试”一节"])
+        bad = GOOD_NOTE.replace("## How to try it\nRun npm start and open http://localhost:3000.\n\n", "")
+        self.assertEqual(change_note.problems(bad, self.NOTE), ['section "How to try it" is missing'])
 
     def test_does_not_require_the_sia_only_sections(self):
         self.assertFalse(any("退回几次" in p for p in change_note.problems(GOOD_NOTE, self.NOTE)))
@@ -158,8 +164,15 @@ class DeliveryNote(unittest.TestCase):
     def test_template_copy_is_refused(self):
         self.assertTrue(change_note.problems(self.NOTE["template"], self.NOTE))
 
-    def test_price_words_are_allowed_in_a_delivery_note(self):
-        note = GOOD_NOTE.replace("做了一个登录页。", "做了一个登录页，会员价 12 元。")
+    def test_old_chinese_three_section_note_still_passes(self):
+        self.assertEqual(change_note.problems(OLD_GOOD_NOTE, self.NOTE), [])
+
+    def test_missing_section_in_old_chinese_note_is_named(self):
+        bad = OLD_GOOD_NOTE.replace("## 怎么试\n运行 npm start，打开 http://localhost:3000。\n\n", "")
+        self.assertEqual(change_note.problems(bad, self.NOTE), ['section "How to try it" is missing'])
+
+    def test_price_words_are_allowed_in_a_project_note(self):
+        note = GOOD_NOTE.replace("Adds a login page.", "Adds a login page, priced at 12 yuan.")
         self.assertEqual(change_note.problems(note, self.NOTE), [])
 
     def test_sia_change_note_rules_are_unchanged_by_default(self):

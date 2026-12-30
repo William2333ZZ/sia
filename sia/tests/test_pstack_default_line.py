@@ -319,13 +319,17 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
         self.assertEqual(entry["result"]["change_note"], note)
 
     def test_project_run_bugfix_item(self):
-        """项目的单查同样的四节说明：照抄进围栏的输出照样不当正文查，缺节照样拦。"""
-        nxt = after_pass(fenced(), project=PROJECT)
+        """项目的单查项目的四节说明：照抄进围栏的输出照样不当正文查，缺节照样拦。"""
+        pasted = f"## What ran\nThe new test passes, 1 new.\n```\n{BEFORE2}\n```\n"
+        project_note = ("## What changed\nAn empty list no longer crashes.\n\n" + pasted +
+                        "\n## How to try it\nRun python3 -m unittest and see it pass.\n\n"
+                        "## What was not done\nNone: everything was done.\n")
+        nxt = after_pass(project_note, project=PROJECT)
         self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
         self.assertEqual(nxt["prompt"], PASS)
-        nxt = after_pass(fenced().replace(NOT_RUN_SECTION, ""), project=PROJECT)
+        nxt = after_pass(project_note.replace("## What was not done\nNone: everything was done.\n", ""), project=PROJECT)
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
-        self.assertEqual(sent_back(nxt), SENT_BACK + 'section "What did not run" is missing')
+        self.assertEqual(sent_back(nxt), SENT_BACK + 'section "What was not done" is missing')
 
     def test_through_the_real_entry(self):
         msg = {"mode": "work", "request": "", "item": BUG,

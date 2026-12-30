@@ -5,11 +5,27 @@
  "followup_prefix": "[{name}] ",
  "not_adopted": "\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
  "note": {
-  "label": "交付说明",
-  "sections": ["做了什么", "怎么试", "没做什么"],
+  "label": "change note",
+  "lang": "en",
+  "sections": [
+   "What changed",
+   "What ran",
+   "How to try it",
+   "What was not done"
+  ],
+  "aliases": {
+   "做了什么": "What changed",
+   "怎么试": "How to try it",
+   "没做什么": "What was not done"
+  },
+  "legacy": [
+   "做了什么",
+   "怎么试",
+   "没做什么"
+  ],
   "number_section": null,
   "forbid_cost": false,
-  "prompt": "判定通过时，在把关区根目录写 change-note.md：交付说明，给需求方看的大白话——做了什么、怎么试（一条命令或打开哪个文件）、没做什么；新增的依赖要列出来。格式固定为下面三节；内核会把它放进项目仓库的 PR 正文。同样的全文还要放进 result.json 的 change_note 字段，格式不合格会被退回重写。",
-  "template": "## 做了什么\n一句大白话说明做出了什么，需要的话再往下展开；新增了依赖就列在这里。\n\n## 怎么试\n一条命令，或者打开哪个文件，写明应该看到什么。\n\n## 没做什么\n逐条写没做的事和原因；确实都做了就写“无：……”，不能留空。\n"
+  "prompt": "When you pass the change, write change-note.md in the review area root: the change note, in plain English for the person who will use the project. Use exactly the four headings below: ## What changed (first line: what somebody who uses it will notice, in one plain sentence without code; then more where it is needed; new dependencies are listed here), ## What ran (first line: how many tests passed and how many of them are new), ## How to try it (one command, or which file to open, and what to see then), ## What was not done (each thing with its reason, or \"None: ...\"; never empty). Put the same full text in change_note in result.json. The Kernel puts it in the project repository's PR body. A note that fails the check is sent back for rewrite.",
+  "template": "## What changed\nWhat somebody who uses it will notice, in one plain sentence without code. More below where it is needed; new dependencies are listed here.\n\n## What ran\nHow many tests passed and how many of them are new.\n\n## How to try it\nOne command, or which file to open, and what to see then.\n\n## What was not done\nEach thing with its reason, or \"None: ...\". Never empty.\n"
  }
 }
