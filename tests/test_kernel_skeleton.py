@@ -24,7 +24,7 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import kernels
+from kernel import kernels, step
 
 REPO = Path(__file__).resolve().parent.parent
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
@@ -438,7 +438,7 @@ class HungAndFailingAgents(KernelTestCase):
         self.home.write_config(behaviors={"implementer": {"error": True, "cost": 0.05}})
         r = self.home.sia("run", "给 SIA 加一条命令")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("reported an error twice at the Implement station", r.stdout)
+        self.assertIn("reported an error more than once at the Implement station", r.stdout)
         self.assertIn("failed", r.stdout)
         self.assertEqual([c["role"] for c in self.home.fake_calls()], ["implementer"] * 2)
         calls = [e for e in self.home.events() if e["event"] == "call_finished"]
@@ -465,6 +465,39 @@ class HungAndFailingAgents(KernelTestCase):
         self.assertEqual([e for e in self.home.events() if e["event"] == "question_asked"], [])
         first = json.loads((self.home.path / "kernel/state/attempts/a-0001.json").read_text())["history"][0]
         self.assertEqual((first["role"], first["result"]), ("implementer", None))
+
+    def test_a_step_whose_reply_was_cut_goes_on_in_its_session(self):
+        wrote = {".sia/result.json": '{"done": "all of it"}'}  # before the cut: the session knows of it
+        self.home.write_config(behaviors={"implementer": {"turns": [{"cut": True, "write_files": wrote}, {}]}})
+        r = self.home.sia("run", "add a command")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        first, second = [c for c in self.home.fake_calls() if c["role"] == "implementer"][:2]
+        self.assertEqual((first["resumed"], second["resumed"], second["prompt"]), (None, first["session"], step.GO_ON))
+        done = json.loads((self.home.path / "kernel/state/attempts/a-0001.json").read_text())["history"][0]
+        self.assertEqual((done["role"], done["ok"], done["result"]), ("implementer", True, {"done": "all of it"}))
+
+    def test_a_step_whose_reply_was_cut_goes_on_in_its_session_after_a_stop_too(self):
+        self.home.write_config(call_timeout_seconds=600, behaviors={"implementer": {"turns": [{"cut": True}, {"hang": True}, {}]}})
+        run = self.home.sia_background("run", "add a command")
+        self.addCleanup(lambda: run.poll() is None and run.kill())
+        deadline = time.monotonic() + 20
+        while len(self.home.fake_calls()) < 2:
+            self.assertLess(time.monotonic(), deadline, "the session never went on")
+            time.sleep(0.05)
+        self.home.sia("stop", timeout=30)
+        run.communicate(timeout=10)
+        r = self.home.sia("resume")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        first, *more = [c for c in self.home.fake_calls() if c["role"] == "implementer"]
+        self.assertEqual([(c["resumed"], c["prompt"]) for c in more], [(first["session"], step.GO_ON)] * 2)
+
+    def test_a_step_whose_replies_are_cut_again_and_again_begins_anew_once_and_then_fails(self):
+        self.home.write_config(behaviors={"implementer": {"cut": True}})
+        r = self.home.sia("run", "add a command")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("Split the Order into smaller ones", r.stdout)
+        calls = self.home.fake_calls()
+        self.assertEqual([c["resumed"] for c in calls], [None, *[calls[0]["session"]] * step.MOST_CUTS, None])
 
 
 # ====================================================================== acceptance 6: the delivery record
