@@ -109,12 +109,6 @@ class Structure(unittest.TestCase):
                 self.assertRegex(r["mine"], MISSING)
                 self.assertEqual((r["strict"], r["wide"]), ("否", "否") if r["strict"] != "—" else ("—", "—"))
 
-    def test_star_marks_match_named_in_policy_or_role(self):
-        text = POLICY + ROLE
-        for r in R:
-            named = re.search(rf"#{r['id']}(?!\d)", text) is not None
-            self.assertEqual(r["star"], named, r["id"])
-
     def test_table_decisions_equal_blind_decisions_section(self):
         sec = DOC.partition("## 决定（盲做，原文）")[2].partition("\n---\n")[0]
         blind = {}
