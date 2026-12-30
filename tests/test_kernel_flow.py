@@ -217,8 +217,7 @@ class Refused(Case):
         # The refusal reason is kept in this Run's own record; the next picking round takes its material from the Run records and quotes it.
         self.assertIn("static gate failed", a["kernel_line"]["rejected"])
         ws = self.home.path / "next-picking"
-        picking._write_materials(types.SimpleNamespace(kernel_dir=self.home.kernel), {"id": "a-0099", "workspace": str(ws)},
-                                 [], self.home.attempts(), {}, None, "")
+        picking._write_materials(Kernel(self.home.path), {"id": "a-0099", "workspace": str(ws)}, [], self.home.attempts(), {}, None, "")
         recent = (ws / "review" / picking.PLANNING_DIR / "recent-runs.md").read_text().splitlines()
         quoted = [line for line in recent if line.startswith("  > ")]
         self.assertEqual(len(quoted), 1, recent)
