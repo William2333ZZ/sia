@@ -177,8 +177,8 @@ To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#ord
 
 ## Use SIA with Gemini
 
-Google's own coding program, Antigravity, can do the work in place of Cursor, with a Gemini model. You need no Antigravity
-account, only a key for Gemini.
+Google's own coding program, Antigravity, can do the work in place of Cursor, with a Gemini model. SIA gives it the same guide
+as Cursor, poteto's [pstack](#credits-and-license). You need no Antigravity account, only a key for Gemini.
 
 1. Install Antigravity for the command line. Its command is `agy`.
 
@@ -331,7 +331,7 @@ No. Run `sia service start`. SIA is then back after a crash, and when you log in
 
 ### How finished is it?
 
-It is young. The newest release is `v0.3.0`, and this page describes the code on `master`, which can be ahead of it.
+It is young. The newest release is `v0.4.0`, and this page describes the code on `master`, which can be ahead of it.
 Some messages, mostly from the part that SIA changes itself, are still in Chinese.
 
 ### How do I upgrade or remove it?
