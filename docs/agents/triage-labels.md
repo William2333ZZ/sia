@@ -16,7 +16,7 @@ Edit the "Label in our tracker" column to match whatever vocabulary you actually
 
 ## Priority labels
 
-Besides the five triage labels above, each issue also has one priority label (issue #491). Picking work uses the priority to decide order (see rules 5 and 6 in [picking-work.md](picking-work.md)).
+Besides the five triage labels above, each issue also has one priority label (issue #491). Picking work uses the priority to decide order (see points 6 and 7 of rule 8 in [picking-work.md](picking-work.md)).
 
 | Label | What it is for |
 | ----- | -------------- |
