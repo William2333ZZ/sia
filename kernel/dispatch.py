@@ -41,8 +41,12 @@ def in_line(k) -> set[str]:
             for n, rec in desk.items.load().items() if rec.get("approved") and int(n) not in desks.on(desk, taken)}
 
 
+HELD = "What you approved waits for something else first: `sia status` shows what is in line."
+
+
 def nothing_to_do(k) -> str:
-    """What the serve loop says when it ends by itself and nothing kept it from an Order in line."""
+    """What the serve loop says when it ends by itself and no seat is kept from the Orders in line."""
     return gates.pause_text(k) or "\n".join([
+        f"{HELD} Nothing else is left to do, so SIA stops." if in_line(k) else
         "No approved work is left to do. SIA stops and waits for you to approve new work (`sia approve <number>`).",
         *(x for d in desks.of_projects(k) if (x := project_queues.trouble_text(d)))])

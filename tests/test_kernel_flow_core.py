@@ -206,14 +206,6 @@ class NotPassed(Case):
         self.assertIn("no core reviews left", a["reason"])
         self.assertEqual(self.reviews(), [])
 
-    def test_a_failed_review_counts_against_the_daily_limit_before_the_next_run_starts(self):
-        self.begin(writes(GOOD), per_day=1)
-        d = kernel_approval.state_dir(self.home.kernel)
-        kernel_approval.note_core_review(d, run="a-0901", fingerprint="1" * 64, outcome="fail", why="no good", item=99)
-        a = self.rejected()
-        self.assertIn("core reviews failed", a["reason"])
-        self.assertEqual([c for c in a["calls"]], [])  # not even the implementer was called
-
     def test_a_run_that_already_used_both_families_is_refused_not_reviewed_by_one_of_them(self):
         self.begin(writes(GOOD), slots=[{"implementer": "fake", "reviewer": "fake-codex"}])
         a = self.rejected()

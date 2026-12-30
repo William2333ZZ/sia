@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from kernel import desks, filelock, order_ops, runs, workflow_host
+from kernel import desks, filelock, kernel_gate, order_ops, runs, workflow_host
 from kernel.limits import ConfigError
 from kernel.records import attempt_text, brief
 
@@ -61,7 +61,10 @@ def take_next(desk: desks.Desk, taken=(), seated=None) -> dict | None:
         if not desk.is_sia and issue.get("blocked_elsewhere"):
             _tell_once(desk, issue["number"],
                        "it has a prerequisite in another repository (or its repository is unclear), "
-                       "and prerequisites across repositories are not read yet")
+                       "and prerequisites across repositories are not read yet", "Remove that prerequisite and it will be dispatched")
+            continue
+        if why := kernel_gate.holds(k, issue):
+            _tell_once(desk, issue["number"], why, "It is dispatched by itself after that")
             continue
         blockers = [gh.get_issue(b) for b in issue["blocked_by"]]
         if any(b is None or b["state"] != "closed" for b in blockers):
@@ -89,15 +92,15 @@ def front(k, item: dict | None) -> float:
     return desks.of_order(k, item).items.firsts().get(item["number"], 0.0) if item else -1.0
 
 
-def _tell_once(desk: desks.Desk, n: int, why: str) -> None:
-    """A project's Order is not dispatched: tell the decision maker once (again if the dispatcher restarts)."""
+def _tell_once(desk: desks.Desk, n: int, why: str, then: str) -> None:
+    """An approved Order is not dispatched: tell the decision maker once (again if the dispatcher restarts)."""
     told = desk.k.__dict__.setdefault("told_not_dispatched", set())
     if (desk.name, n) in told:
         return
     told.add((desk.name, n))
     desk.k.record.event("order_not_dispatched", None, **desk.ref(n), why=why)
     workflow_host.decision_maker(desk.k).report(
-        f"{desk.show(n)} is approved but was not dispatched: {why}. Remove that prerequisite and it will be dispatched.")
+        f"{desk.show(n)} is approved but was not dispatched: {why}. {then}.")
 
 
 def names(places: list[tuple[str, int]]) -> str:
