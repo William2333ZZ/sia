@@ -2644,7 +2644,7 @@ class Gateway:
         # quota used up (_heard), when to try again. hit_text then says why the call ended.
         self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
         self.again_at = 0.0  # when the last refusal of the streak says to ask again
-        # Answers of 500 and up, or no connection at all, since the service last answered anything else; and the last one.
+        # Answers of 500 and up or broken off, or no connection at all, since the service last answered anything else; and the last one.
         self.unserved, self.unserved_last = 0, ""
         self.gone = 0  # answers in a row that the endpoint does not have this call's model
         self.unseen = UNSEEN_TOKENS
@@ -2686,18 +2686,24 @@ class Gateway:
         reader, scrub = _UsageReader("event-stream" in kind, self.wire), _Scrub(self.key)
         head = bytearray()  # the start of the answer, read for a 429's reset time and an error's code only: never kept or written
 
+        broke: list[bool] = []
+
         def relay() -> Iterator[bytes]:
             told = since
-            for chunk in chunks:
-                reader.feed(chunk)
-                if status < 300 and time.time() - told >= TELL_SECONDS:
-                    told = time.time()
-                    self.log.add(since, {"output": reader.about()})
-                head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
-                if status < 300:
-                    yield scrub.feed(chunk)
-                elif len(head) >= REFUSAL_BODY_BYTES:
-                    break
+            try:
+                for chunk in chunks:
+                    reader.feed(chunk)
+                    if status < 300 and time.time() - told >= TELL_SECONDS:
+                        told = time.time()
+                        self.log.add(since, {"output": reader.about()})
+                    head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
+                    if status < 300:
+                        yield scrub.feed(chunk)
+                    elif len(head) >= REFUSAL_BODY_BYTES:
+                        break
+            except (OSError, http.client.HTTPException):
+                broke.append(not self.closed)  # closed: the Kernel cut this connection itself
+                raise
             yield scrub.end() if status < 300 else _turned_down(bytes(head), self.key)
 
         charged: list[int] = []
@@ -2706,7 +2712,7 @@ class Gateway:
             if charged:
                 return
             charged.append(1)
-            self._heard(status, got, bytes(head), target, body)
+            self._heard(status, got, bytes(head), target, body, any(broke))
             if status < 300:  # what the gateway turned down does not count
                 said, by_size = _possible(reader.end(), len(body), reader.size, self.unseen), _estimate(len(body), reader.size)
                 self._charge(said or by_size)
@@ -2718,7 +2724,7 @@ class Gateway:
         """The gateway's own no, in the form in which the program reads one of the service."""
         return _refusal(status, self.wire.refusal(status, text))
 
-    def _heard(self, status: int, headers: dict, body: bytes, target: str, asked: bytes) -> None:
+    def _heard(self, status: int, headers: dict, body: bytes, target: str, asked: bytes, broke: bool) -> None:
         """One answer from upstream to the request asked. A success ends a streak of 429s; other failures neither count
         nor end it. REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up, and so does one answer that
         says it by itself (used_up): the call ends (cut) and the Run waits until refused_until. Only the status, the count
@@ -2729,8 +2735,8 @@ class Gateway:
         model has a quota of its own."""
         with self._lock:
             absent = self.wire.gone(status, body)
-            self.unserved, self.unserved_last = (self.unserved + 1, f"answered HTTP {status}") \
-                if status >= 500 and not absent else (0, "")
+            lost = f"answered HTTP {status}" if status >= 500 and not absent else "broke off in the middle of an answer" if broke else ""
+            self.unserved, self.unserved_last = (self.unserved + 1, lost) if lost else (0, "")
             if not absent:
                 self.gone = 0
             elif self.wire.asks_for(self.model, target, asked):
@@ -2883,6 +2889,8 @@ class Gateway:
             try:
                 while not self.closed and (data := r.read1(65536)):  # what already arrived is still there after a stop
                     yield data
+                if r.length:  # read1 says nothing about an answer that ends before its length
+                    raise http.client.IncompleteRead(b"", r.length)
             finally:
                 self._socks.discard(sock)
                 r.close()
@@ -2938,9 +2946,12 @@ class _GatewayRequest(BaseHTTPRequestHandler):
                 self.send_response_only(reply.status)
                 self.send_header("Content-Type", reply.kind)
                 self.send_header("Connection", "close")
+                # In pieces, whose end is marked: some programs take an answer that breaks off for a whole one otherwise.
+                self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
-                for chunk in reply.chunks:
-                    self.wfile.write(chunk)
+                for chunk in filter(None, reply.chunks):
+                    self.wfile.write(b"%x\r\n%b\r\n" % (len(chunk), chunk))
+                self.wfile.write(b"0\r\n\r\n")
             finally:
                 reply.done()
         except (OSError, http.client.HTTPException):

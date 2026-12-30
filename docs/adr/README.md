@@ -267,6 +267,7 @@ Enforced by `kernel/desks.py`, `kernel/seats.py`, `tests/test_desks.py`, `tests/
 
 On Linux agents run under `bwrap`. `"github": {"kind": "local"}` with `sia order add` is a queue with no
 GitHub. OpenCode runs on Linux with its model key outside the sandbox, in a Kernel gateway that counts tokens.
+The gateway passes an answer on in pieces and marks its end, so that a program can tell a whole answer from one that broke off.
 A service is not trusted with the key it holds or with the count. The gateway takes the key out of an answer in every
 spelling of JSON. A refusal that shows a part of the key, as a masked one does, passes on its code only, and all its words
 reach a record or a terminal through `agents.service_words`. A count above what one request can use is cut to that.

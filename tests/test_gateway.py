@@ -1,8 +1,10 @@
-"""The model gateway (ADR-0030): the key never enters the sandbox, and it stops at the token caps. No sockets here;
-the real socket and HTTPS are checked on Linux."""
+"""The model gateway (ADR-0030): the key never enters the sandbox, and it stops at the token caps. No sockets here but the
+gateway's own one in TheEndOfAnAnswer; HTTPS is checked on Linux."""
 
+import http.client
 import json
 import re
+import socket
 import tempfile
 import time
 import unittest
@@ -411,6 +413,58 @@ class TheLog(Case):
         gw = self.gateway()
         self.assertEqual(self.ask(gw, self.json_usage())[0].status, 200)
         self.assertEqual((gw.hit, agents.spent(gw.tokens)), ("", 120))
+
+
+class TheEndOfAnAnswer(Case):
+    """A program has to see that it got half an answer only: the gateway passes on where an answer ends, and that one broke off."""
+
+    def breaks(self, *chunks, status=200):
+        """An answer that begins so, and then the connection to the service is lost."""
+        def came():
+            yield from chunks
+            raise http.client.IncompleteRead(b"")
+        return lambda *a: (status, {"Content-Type": "text/event-stream"}, came())
+
+    def reads(self, send) -> bytes:
+        """What a program gets by the gateway's socket when the service answers so."""
+        gw = self.gateway()
+        with tempfile.TemporaryDirectory(dir="/tmp") as d, socket.socket(socket.AF_UNIX) as sock, \
+                mock.patch.object(agents.Gateway, "upstream", lambda gw, *a: send(*a)):
+            gw.start(Path(d) / "s")
+            try:
+                sock.settimeout(10)
+                sock.connect(str(Path(d) / "s"))
+                asks = http.client.HTTPConnection("gateway.invalid")
+                asks.sock = sock
+                asks.request("POST", "/responses", ASK)
+                return asks.getresponse().read()
+            finally:
+                gw.stop()
+
+    def test_an_answer_comes_whole_or_is_seen_to_be_broken(self):
+        for chunks in ((b"data: 1\n\n", b"", b"data: [DONE]\n\n"), (b"x" * 100_000, b"y"), ()):
+            self.assertEqual(self.reads(self.upstream(*chunks)), b"".join(chunks))
+        for chunks in ((b"data: 1\n\n",), ()):
+            with self.assertRaises(http.client.IncompleteRead):
+                self.reads(self.breaks(*chunks))
+
+    def lost(self, gw, status=200, by_the_kernel=False) -> None:
+        r = gw.handle("POST", "/responses", ASK, self.breaks(b"data: 1\n\n", status=status))
+        gw.closed = by_the_kernel
+        with self.assertRaises(http.client.IncompleteRead):
+            list(r.chunks)
+        r.done()
+
+    def test_a_service_that_broke_off_was_not_there(self):
+        gw, failed = self.gateway(), agents.CallOutcome(False, None, "It gave up.")
+        for status, words in ((200, "broke off in the middle of an answer once, and the program gave up"),
+                              (200, "broke off in the middle of an answer 2 times in a row"), (503, "answered HTTP 503 3 times in a row")):
+            self.lost(gw, status)
+            self.assertEqual((gw.ended_by(), gw.not_served(failed).output), (agents.Unavailable(), f"Its endpoint {words}. It gave up."))
+        self.ask(gw, self.json_usage())
+        self.assertIsNone(gw.ended_by(), "it answered since")
+        self.lost(gw, by_the_kernel=True)
+        self.assertIsNone(gw.ended_by(), "the Kernel itself ended the call")
 
 
 class Caps(Case):
