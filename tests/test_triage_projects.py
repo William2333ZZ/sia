@@ -116,11 +116,13 @@ class On(Case):
         self.assertFalse(self.front_items().get("2", {}).get("approved"))
 
     def test_a_new_order_still_needs_a_person(self):
-        self.own({1: writes(1)}, reviewers={1: suggests_ready(1, issue=1)})  # approve the very Order it is working on
+        self.own({1: writes(1)}, reviewers={1: suggests_ready(1, issue=2)})
         self.triage(ON, answers())
         self.front_item()
+        self.assertEqual(self.project_gh().create_issue("an Order that nobody has approved", "body"), 2)
         self.serve(expect=3)
         self.assertIn("was not filed by this Run", self.records()[0]["human_only"])
+        self.assertIn("Inbox item 1 asked about it and is settled", self.home.sia("approve", "front#2").stdout)
 
     def test_a_question_still_goes_to_a_person(self):
         self.own({1: writes(1, ask="Which color?")})

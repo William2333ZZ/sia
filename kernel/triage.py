@@ -55,6 +55,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Callable
 
 from kernel import calls, desks, filelock, workflow_host
 from kernel.decision import LABEL_APPROVAL, NO_OPINION, CommandLineDecisionMaker, request
@@ -437,7 +438,7 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
 
     def decided_by(self, key: str) -> str | None:
         """Who decided this in the end: "triage" (the triage agent, in on mode) / "human" (the decision maker, in the
-        inbox) / None."""
+        inbox) / None (also when it was decided on the Order itself: stands)."""
         rec = self.record_for(key)
         if rec and (rec.get("final") or {}).get("by") == "triage":
             return "triage"
@@ -533,25 +534,38 @@ class TriageDecisionMaker(CommandLineDecisionMaker):
 
     def approve(self, what: str, content: str, key: str, attempt: dict | None = None,
                 escalate: str = "", screen: str = "", matter: str = "", open_items: dict | None = None,
-                issue: int | None = None, ref: str = "", **more) -> tuple[bool, str]:
-        fields = request(what, content, key, issue=issue, ref=ref, **more)
+                issue: int | None = None, ref: str = "", decided: Callable[[], str] | None = None,
+                **more) -> tuple[bool, str]:
+        """decided: says what was decided on the Order itself by now (order_ops._decided). That can happen while the triage
+        agent thinks, or before its answer is carried out. It stands then, the agent's answer is only kept, and nobody is asked."""
         # Only the reviewer's ready-for-agent suggestion. Picking drafts (picking.APPROVAL_WHAT), specs and locked
         # Orders go to the inbox only, as before.
-        if what == LABEL_APPROVAL and attempt is not None and self.modes["labels"] in ("shadow", "on") \
-                and self._inbox_item(key) is None:
-            rec = self.record_for(key)
-            if rec and (rec.get("final") or {}).get("by") == "triage":
-                return rec["final"]["decision"] == "approve", rec["final"]["note"]
+        if what != LABEL_APPROVAL or attempt is None or self.modes["labels"] == "off" or self._inbox_item(key):
+            return super().approve(what, content, key, decided=decided, issue=issue, ref=ref, **more)
+        rec = self.record_for(key)
+        final = (rec or {}).get("final")
+        if not final:
             rec = self._propose("approval", matter or f"{what}\n\n{content}", screen or content, key, attempt,
                                 issue, escalate, open_items, ref)
-            if self._auto(rec):
-                p = rec["proposal"]
-                self.update(rec["number"], final={"by": "triage", "decision": p["decision"], "note": p["note"],
-                                                  "at": now()})
-                return p["decision"] == "approve", p["note"]
-            fields.update(triage=rec["number"], triage_note=self._note(rec))
-        item = self._settled(key, "approval", fields)
+        ours = "" if not final else "approve" if final["decision"] == "approve" else "close"
+        word = decided() if decided else ""
+        if word not in ("", ours):
+            return self.stands(rec, word)
+        if final:
+            return ours == "approve", final["note"]
+        if self._auto(rec):
+            p = rec["proposal"]
+            self.update(rec["number"], final={"by": "triage", "decision": p["decision"], "note": p["note"], "at": now()})
+            return p["decision"] == "approve", p["note"]
+        item = self._settled(key, "approval", {**request(what, content, key, issue=issue, ref=ref, **more),
+                                               "triage": rec["number"], "triage_note": self._note(rec)})
         return bool(item["approved"]), item.get("note", "")
+
+    def stands(self, rec: dict, word: str) -> tuple[bool, str]:
+        """This was decided on the Order itself (order_ops._decided), so it stands, and the triage agent's answer is only kept."""
+        ok = word == "approve"
+        self.update(rec["number"], final={"by": "order", "decision": "approve" if ok else "reject", "note": "", "at": now()})
+        return ok, ""
 
     def reply(self, number: int, kind: str, text: str, labels: list[str] | None = None) -> str:
         out = super().reply(number, kind, text, labels)
