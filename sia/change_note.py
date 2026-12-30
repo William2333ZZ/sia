@@ -1,7 +1,9 @@
 """变更说明的固定格式（工作项 #49）。属于 SIA 可改部分；内核只要求变更说明存在。
 
-固定四节：改了什么 / 跑了什么 / 没跑什么 / 退回几次。目的：把“没报错”和“测过了”分开，
-并给以后按工作项汇总的指标命令提供数据。不写花费（用量按订阅额度看，不报美元）。
+SIA 自己的变更说明固定四节：改了什么 / 跑了什么 / 没跑什么 / 退回几次（默认 Line 用英文节名）。
+项目交付说明固定四节：What changed / What ran / How to try it / What was not done。
+目的：把“没报错”和“测过了”分开，并给以后按工作项汇总的指标命令提供数据。
+不写花费（用量按订阅额度看，不报美元；项目的 change note 允许写价格）。
 """
 
 import re
@@ -10,7 +12,8 @@ from sia import target
 from sia.han import IDEOGRAPH_RANGES as _HAN
 
 # 收尾材料的节名和模板属于“对象说明”（sia/target.py）：这里的常量是 SIA 自己那一份；
-# 外部项目的“交付说明”用同一套解析和检查，只是把对象说明里的 note 传进来。
+# 外部项目的 change note 用同一套解析和检查，只是把对象说明里的 note 传进来。
+# 项目旧的交付说明（做了什么 / 怎么试 / 没做什么）用 note.legacy 识别，仍算合格。
 SIA_NOTE = target.SIA["note"]
 SECTIONS = tuple(SIA_NOTE["sections"])
 TEMPLATE = SIA_NOTE["template"]
@@ -28,6 +31,20 @@ def _names(sections, aliases) -> dict:
     known = {s.casefold(): s for s in sections}
     known.update({a.casefold(): s for a, s in (aliases or {}).items() if s in sections})
     return known
+
+
+def _heading_names(text):
+    """标题行里写出的节名（冒号前那段）和整段标题，已折叠大小写，用来认旧写法。"""
+    out = set()
+    for line in str(text).splitlines():
+        m = _HEAD.match(line)
+        if not m:
+            continue
+        title = m.group(1)
+        name = re.split(r"[:：]", title, maxsplit=1)[0]
+        out.add(title.strip().casefold())
+        out.add(name.strip().casefold())
+    return out
 
 
 def parse(text, sections=SECTIONS, aliases=None):
@@ -60,17 +77,28 @@ def problems(text, note=None):
     """返回收尾材料不合格的原因列表；空列表表示合格。note 是对象说明里的 note（默认 SIA 的变更说明）。"""
     note = note or SIA_NOTE
     sections, num = tuple(note["sections"]), note["number_section"]
-    found = parse(text, sections, note.get("aliases"))
+    aliases = note.get("aliases") or {}
+    found = parse(text, sections, aliases)
+    legacy = tuple(note.get("legacy") or ())  # 项目旧的交付说明只有三节，仍认
+    used = _heading_names(text)
+    new_names = {s.casefold() for s in sections}
+    old_form = legacy and any(h.casefold() in used for h in legacy) and not (used & new_names)
+    required = tuple(aliases.get(h, h) for h in legacy) if old_form else sections
     if note.get("lang") == "en":  # #828：英文的说明，原因也用英文说
-        bad = [f'section "{s}" is missing' for s in sections if s not in found]
-        bad += [f'section "{s}" is empty' for s in sections if s in found and not found[s]]
+        bad = [f'section "{s}" is missing' for s in required if s not in found]
+        bad += [f'section "{s}" is empty' for s in required if s in found and not found[s]]
         if num and found.get(num) and not re.match(r"\s*\d+", found[num]):
             bad.append(f'"{num}" must start with a number')
+        tmpl = parse(note["template"], sections, aliases) if note.get("template") else {}
+        copied = [s for s in sections if s in found and found[s] == tmpl.get(s)]
+        if copied:
+            bad.append("sections still hold the template text: " + ", ".join(copied)
+                       + "; write what actually happened")
         if note["forbid_cost"] and _COST.search(str(text)):
             bad.append(f"the {note['label']} must not say what anything cost")
         return bad
-    bad = [f"缺少“{s}”一节" for s in sections if s not in found]
-    bad += [f"“{s}”一节是空的" for s in sections if s in found and not found[s]]
+    bad = [f"缺少“{s}”一节" for s in required if s not in found]
+    bad += [f"“{s}”一节是空的" for s in required if s in found and not found[s]]
     if num and num in found and found[num] and not re.match(r"\s*\d+", found[num]):
         bad.append(f"“{num}”要写数字")
     tmpl = parse(note["template"], sections)

@@ -3,8 +3,6 @@ import re
 import unittest
 from pathlib import Path
 
-from sia import workflow
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -15,10 +13,6 @@ class LessonsPremise(unittest.TestCase):
         self.assertIsNotNone(m)
         for word in ("asks first", "change note", "wrong fact"):
             self.assertIn(word, m.group(0))
-
-    def test_role_briefs(self):
-        self.assertIn("基线实际是", workflow.ROLE_BRIEF[workflow.IMPLEMENTER])
-        self.assertNotIn("基线实际是", workflow.ROLE_BRIEF[workflow.REVIEWER])
 
 
 if __name__ == "__main__":

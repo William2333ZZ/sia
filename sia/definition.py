@@ -1,77 +1,55 @@
-"""编排方案定义：格式与读取（任务单 #64，Part of #36）。属于 SIA 可改部分。
+"""The form of a Line's definition. `docs/build-your-own-line.md` on SIA's `master` branch shows one step by step.
 
-定义是一个 JSON 对象：{"name": "...", "nodes": [节点, ...]}。节点字段：
+A definition is one JSON object. This text says what each field holds. What a field must not hold is said by the
+DefinitionError that refuses it. A field may be left out unless it says "required".
 
-- id：唯一的非空字符串，也是这一步在记录里的步骤名。
-- kind："agent"（智能体节点）或 "gate"（闸门）。
-- role：谁来做。智能体节点是它的会话角色；闸门是请求它的一方。必填。
-- needs：依赖的节点 id 列表（可省略）；必须存在，不能成环。
-- produces：智能体节点声明的产物名列表（可省略）。节点在 .sia/result.json 里用
-  {"artifacts": {"产物名": "内容"}} 给全声明的产物才算做完；没声明产物的节点以 {"handoff": "review"} 为准。
-  自定义定义里节点声明了产物却只写 {"done": ...}、没交产物：按这个节点做完算，产物为空，下游节点的提示里写明“只写了 done、没有交产物”。
-  后面的节点提示里会带上它所依赖节点的产物。
-- station：智能体节点引用的 Station（sia/station.py，库在 sia/stations/）。role 省略时取站里 Agent 的角色；
-  Line 可以写自己的 role 换成这条 Line 的角色（站描述位置，角色文件给具体角色）。引用不存在的站、节点与站的 runner 不符都拒绝。
-- criteria：Line 自己加在这一站上的要求（可省略，非空字符串列表）。Station 的要求分两层：通用层写在站定义的 criteria 里，
-  任何 Line 复用都成立；只对这条 Line 成立的要求写在这里。只能写在引用了 Station 的智能体节点上（没写 station 或
-  引用的站不存在都报错）。合起来的结果用 effective_criteria 取：先通用层，后这条 Line 加的，并标明各自来自哪一层；
-  sia lines 的显示和非默认 Line 节点的提示词都用它。
-- brief：智能体节点的角色说明（可省略）。没写 brief 时，同目录有同名角色文件（foo.json 配 foo.roles.json）就取节点 role
-  对应的角色提示词；节点最终的说明 = 角色定义 + Station 通用要求 + Line 加的要求（workflow._enter），角色文件缺这个角色在入口报错。
-- seat：智能体节点的沙箱身份，只能是 implementer 或 reviewer（可省略）。内核只认这两个身份；role 只用来取角色文件里的提示词。
-  没写 seat 的推法见 sia/linepackage.py（按现场里的 Line 包走时才用到 seat）。
-- reject_to / max_reworks：智能体节点审不过时指名退回到哪一步、最多退回几次（可省略，写 max_reworks 必须写 reject_to）。
-  写了 reject_to 就必须写 max_reworks，且不小于 1；写了 max_reworks 必须写 reject_to。
-  按现场里的 Line 包（sia/linepackage.py）走时更严：每个审查站（引用审查类 Station 的智能体节点）必须写 reject_to 和 max_reworks，
-  没写的包在入口就被拒（报错、退出码 2）；默认 Line 和 sia/definitions/ 里的定义仍可省略。
-  reject_to 必须是本节点的严格上游（沿 needs 能走到）。来源：LoopForge 的 rejectTo / maxReworks，见研究记录的来源表。
-  只有引用审查类 Station 的节点才能写；运行时按它退回（sia/workflow.py）：判定为不通过时目标站及其下游回到待办，
-  只给目标站记一次退回，超过 max_reworks 就收尾为不通过。审查节点在 result.json 里写
-  {"verdict": "pass" 或 "fail", "report": "...", "artifacts": {...}}；判定可以先写、产物之后补交。
-- op：闸门要执行的内核操作，闸门必填，见 GATE_OPS（操作名 -> 它必须有的参数名）。
-- params：闸门的参数，{参数名: 来源或来源列表}，来源写 "节点id.产物名"，必须是闸门上游节点声明的产物；
-  一个参数可以有多个来源（按顺序用空行连起来）。参数名必须正好是该操作要的那些。
-  需要人点头的闸门要内核配合，不在这里（另行安排）。闸门也不能带别的字段。
+Top level:
+- `nodes`: required. The steps of the Line, at least one. A node starts when every node that it `needs` is done.
+- `name`: the Line's name. In a Line package it must be the package's name.
+- `purpose`: one sentence on what the Line does. `sia lines` shows it.
+- `deliverable`: the id of a last node with `produces`. What it hands on is what the Line is for, and the Line does not
+  pass without it.
+- `after`: Stations that the Kernel runs in this order after the last node. What each one needs must come from the one
+  before it.
+- `wrapup`: who closes the work once it passed or failed. `node`, required, is an agent node. Left out, `role` is the role
+  of that node, `requests` is all of WRAPUP_REQUESTS, and `skills` is the reviewer's skills.
+- `说明`: ignored, for packages that have it.
 
-自定义定义（不是默认 Line）里节点结果的约定：
-- {"done": "..."} 只表示这个节点做完，不结束整条 Line；后面还有节点就轮到下一个，只有最后一个节点写 done（或任一节点写 give_up）才结束，
-  结束摘要取 done 的文字；写了 wrapup 的 Line 照旧先收尾，收尾节点没通过就报 done 按不通过收尾。评审节点（写了 reject_to）以 verdict 为准，done 不代替判定。
-- 请求（skill、open_pr、amend、submit_spec、submit_tickets 等）与产物可以放在同一份结果里：产物保留，内核答复交回后这个节点按做完算，
-  不必再交一次；答复交回给实例时步骤名是当前节点的 id。
-- 节点 id 取 review 没有特殊含义，审查判定按 Station 的 reviews 认。
+Each node:
+- `id`: required. Its name in the history of the Run. A Line package refuses the names that SIA uses for steps itself.
+- `kind`: required. "agent" for a node that a program works on, "gate" for one that the Kernel does.
+- `role`: required, but an agent node can have it from its Station. For an agent node it also picks the prompt in the
+  roles file, `foo.roles.json` beside `foo.json`.
+- `needs`: the ids of the nodes before it.
 
-顶层还可以有 purpose：一句话说明这条 Line 干什么（可省略，必须是字符串；sia lines 会读它）。
+An agent node:
+- `station`: the Station that it uses (`sia/station.py`). What the Station needs must come from the Stations before it.
+- `criteria`: what this Line asks for on top of the Station's own criteria.
+- `brief`: instructions for this node alone. A Line package adds them to the role's prompt, any other definition uses them
+  in its place.
+- `seat`: "implementer" or "reviewer", which decides where it may write. Left out, a Line package takes the role where
+  that is one of the two, else "reviewer" for a Station that reviews and "implementer" for any other.
+- `produces`: the names of what it hands on, its artifacts.
+- `reject_to` and `max_reworks`: the node before it that a failed review goes back to, and how often it may. Only for a
+  Station that reviews.
+  In a Line package each node with a review Station must have both `reject_to` and `max_reworks`.
 
-顶层还可以有 wrapup：{"node": 节点id, "role": 角色, "requests": [...]}。该节点通过、所有节点做完（或按不通过收尾）后，
-由 role 做收尾（role 省略取该节点的角色）；requests 是收尾里可以请求的东西，取自 WRAPUP_REQUESTS，省略则都可以；
-skills 是收尾里可请求的技能名（只看这份名单，不按角色放行），省略则只有把关方的技能。
-写了 wrapup 的 Line 不能跳过收尾：动手方自己报 done 也要先收尾。
+A gate:
+- `op`: required. What the Kernel does, one of GATE_OPS.
+- `params`: what the op needs, each from an artifact of a node before it, as "<node>.<artifact>" or a list of those.
 
-顶层还可以有 after：内核在所有节点做完之后依次做的站名列表（如检查、换上），站的 runner 必须是 kernel。
-相邻站的进出必须对得上（后一站的每个 input 出现在前面相邻站的 outputs 里；闸门不算站，直接穿过；
-没有前驱的站只能要 Line 自带的 request）；审查类的站不能和它审的站（前驱或 reject_to 目标）是同一个 Station。
-只有写了 station 的节点参与这些校验。
+What a node writes to `.sia/result.json`, except on the default Line:
+- `{"artifacts": {"<name>": "<text>"}}` with each name in `produces`. The nodes that need it get these texts.
+- `{"done": "..."}` says that this node is done, and does not end the Line. It is for a node without `produces`, which may
+  also write `{"handoff": "review"}`. When a node with `produces` writes it and leaves out an artifact,
+  the next node is told that it wrote only `done` and handed over nothing. The node in `deliverable` is asked again.
+- `{"verdict": "pass" or "fail", "report": "..."}` for a node with `reject_to`. Its artifacts may come later. After a fail,
+  the node in `reject_to` and all after it are done again. One fail more than `max_reworks` ends the Line as failed.
+- `{"give_up": "..."}` ends the Line as failed.
+- A request such as `skill` or `open_pr` may stand beside the artifacts. It is answered first, and the artifacts stay.
 
-顶层还可以有 deliverable：Deliverable 节点的 id（可省略；必须是声明了产物的尾节点，即没有别的节点依赖它）。
-没写就不附 Deliverable：例如 Deliverable 是换上的新版本时，尾节点 review 的 verdict 不是文档。
-
-Deliverable 的约定（#199，#214 起由 deliverable 字段显式标出）：一条 Line 的 Deliverable 是 deliverable 指名的尾节点声明的产物，
-一份 Markdown 文本：节点在 .sia/result.json 的 {"artifacts": {产物名: "全文"}} 里交出，同时写到工作区的同名文档。Line 正常做完时，运行的结束摘要（done.summary）后面附上它的全文，需求方看到的就是这份；
-中间产物（requirement、design、review）是支撑材料，不算 Deliverable。没写 deliverable 的 Line（如默认 Line，
-Deliverable 是换上的新版本）不附。内容要求写在尾节点引用的 Station 的 criteria 里（delivery-summary：验收结论、待确认问题、
-已知限制、交付物清单），程序不检查正文格式。这份约定只覆盖“Deliverable 是一份文档”的 Line；检查、交付怎样对待
-不是候选版本的 Deliverable 需要内核配合，见 docs/research/second-line.md。
-
-已知限制（#214）：delivery-summary 站的提示词里只有 review 的产物（deliver 只 needs review），而角色提示词让它核对
-requirement.md、design.md。需求和方案原文能否在各站之间留在工作区取决于内核（docs/research/second-line.md 第 3 节），
-在内核落实之前，交付汇总站只保证拿得到 review 的产物，可能看不到需求和方案原文。
-
-取舍（不做的事）：
-- 脚本节点：不做。节点里能跑的东西由实例自己决定，不在定义里再开一条执行路径；现在没有排期。
-- 子流程：不做。定义是一张平的图，嵌套留到有真实需求时；现在没有排期。
-
-读取在数据进来的地方一次校验：重复 id、未知 kind、缺 role、依赖不存在、有环、不支持的闸门操作、多余字段都拒绝，
-报 DefinitionError。执行（由定义推出下一步）见 sia/workflow.py。
+The node id `review` means nothing by itself, because a verdict is read where the Station has `reviews`.
+`sia/workflow.py` runs a definition.
 """
 
 from __future__ import annotations
@@ -85,9 +63,9 @@ from sia import station as stationlib
 
 GATE_OPS = {"review_copy": (), "open_pr": ("title", "body")}
 WRAPUP_REQUESTS = ("skill", "file_issue", "suggest_label")
-TOP_KEYS = ("name", "purpose", "nodes", "after", "wrapup", "deliverable", "说明")  # 顶层认的键，只此一份
+TOP_KEYS = ("name", "purpose", "nodes", "after", "wrapup", "deliverable", "说明")  # the only list of top-level keys
 KINDS = ("agent", "gate")
-SEATS = ("implementer", "reviewer")  # 内核认的沙箱身份；智能体节点的 seat 只能是它们
+SEATS = ("implementer", "reviewer")  # the sandbox identities the Kernel knows; an agent node's seat must be one of them
 _FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks", "station", "criteria", "seat"},
            "gate": {"id", "kind", "role", "needs", "op", "params"}}
 
@@ -108,10 +86,10 @@ class Node:
     reject_to: str = ""
     max_reworks: int = 0
     station: str = ""
-    reviews: bool = False  # 引用的 Station 是审查类（从站定义读，不按名字认）
-    params: tuple = ()  # 闸门参数：((参数名, ("节点.产物", ...)), ...)
-    criteria: tuple = ()  # 这条 Line 在这一站上加的要求（通用层在 Station 里）
-    seat: str = ""  # 沙箱身份（SEATS 之一）；没写就空，按现场里的 Line 包走时由 sia/linepackage.py 推出
+    reviews: bool = False  # the Station is a review Station (read from the Station, not from its name)
+    params: tuple = ()  # gate parameters: ((name, ("node.artifact", ...)), ...)
+    criteria: tuple = ()  # requirements this Line adds to the Station (the general layer is in the Station)
+    seat: str = ""  # sandbox identity (one of SEATS); empty when omitted, derived by sia/linepackage.py for a Line package
 
 
 @dataclass(frozen=True)
@@ -119,21 +97,21 @@ class Wrapup:
     node: str
     role: str
     requests: tuple = WRAPUP_REQUESTS
-    skills: tuple | None = None  # 收尾里可请求的技能名；None 表示只能请求把关方的技能
+    skills: tuple | None = None  # skills that may be requested during wrapup; None means only the reviewer's skills
 
 
 @dataclass(frozen=True)
 class Definition:
     name: str
-    nodes: tuple  # 按依赖排好序：每个节点都排在它依赖的节点之后
-    after: tuple = ()  # 节点都做完之后由内核依次做的站
-    wrapup: Wrapup | None = None  # 通过（或按不通过收尾）之后的收尾；没写就没有
-    purpose: str = ""  # 一句话用途；没写就是空
-    deliverable: str = ""  # 产出 Deliverable 的节点 id；没写就不附 Deliverable
-    roles: tuple = ()  # 同名角色文件里的角色：((角色名, 提示词), ...)；由 load 填，从消息里 parse 的定义没有
+    nodes: tuple  # sorted by dependency: each node comes after the nodes it needs
+    after: tuple = ()  # Stations the Kernel runs in order after all nodes are done
+    wrapup: Wrapup | None = None  # closing step after passing (or closing as failed); none when omitted
+    purpose: str = ""  # one-sentence purpose; empty when omitted
+    deliverable: str = ""  # id of the node that produces the Deliverable; none appended when omitted
+    roles: tuple = ()  # roles from the same-name role file: ((role name, prompt), ...); filled by load, not by parse from a message
 
 
-ENTRY_INPUTS = frozenset({"request"})  # Line 自己提供给第一站的东西
+ENTRY_INPUTS = frozenset({"request"})  # what the Line itself provides to the first Station
 
 
 def _str_list(node: dict, key: str, nid: str, source: str) -> tuple:
@@ -144,7 +122,7 @@ def _str_list(node: dict, key: str, nid: str, source: str) -> tuple:
 
 
 def _parse_node(raw, i: int, lib: dict, seen: set, source: str) -> Node:
-    """一个节点的全部检查，遇到第一处不合格就抛 DefinitionError。"""
+    """All checks for one node; raises DefinitionError at the first problem."""
     if not isinstance(raw, dict):
         raise DefinitionError(f"{source}: the node at position {i + 1} must be an object.")
     nid = raw.get("id")
@@ -216,7 +194,7 @@ def _parse_node(raw, i: int, lib: dict, seen: set, source: str) -> Node:
 
 
 def _check_top_keys(obj: dict, source: str) -> None:
-    """顶层不认识的键：运行时也拒绝（写错的 afterr 之类不能悄悄不生效）。"""
+    """Unknown top-level keys are refused at run time too (a typo such as afterr must not silently do nothing)."""
     for k in obj:
         if k not in TOP_KEYS:
             raise DefinitionError(f'{source}: unknown top-level key "{k}"; '
@@ -224,7 +202,7 @@ def _check_top_keys(obj: dict, source: str) -> None:
 
 
 def parse(obj, library: dict | None = None, source: str = "definition.json") -> Definition:
-    """library：{站名: Station}；不给就用 sia/stations/ 里的库。检查到第一处不合格就抛 DefinitionError。"""
+    """library: {Station name: Station}; defaults to the library in sia/stations/. Raises DefinitionError at the first problem."""
     lib = stationlib.default_library() if library is None else library
     if not isinstance(obj, dict) or not isinstance(obj.get("nodes"), list) or not obj["nodes"]:
         raise DefinitionError(f'{source}: a definition must be an object with a non-empty "nodes" list.')
@@ -283,8 +261,8 @@ def _deliverable_node(raw, nodes: dict, source: str) -> str:
 
 
 def order_by_needs(items: list, id_of, needs_of):
-    """按依赖排序（每项排在它依赖的项之后，同时可选时保持原来的先后）。返回 (排好的, 有环排不进去的)。
-    parse 和 sia lines（定义有问题时尽量照读）共用这一份，排序规则只有一处。"""
+    """Sort by dependency (each item after the items it needs, keeping original order when several are ready).
+    Returns (sorted, items left out by a cycle). Shared by parse and sia lines so the ordering rule lives in one place."""
     ordered: list = []
     placed: set = set()
     while len(ordered) < len(items):
@@ -348,8 +326,7 @@ def _wrapup(raw, nodes: dict, source: str):
     if skills is not None and (not isinstance(skills, list) or not all(isinstance(k, str) and k for k in skills)):
         raise DefinitionError(f'{source}: "wrapup" needs "skills" to be a list of skill names.')
     if skills:
-        known = rolelib.skill_roles(rolelib.load(str(Path(__file__).parent / "definitions" / "default.roles.json")),
-                                    source="default.roles.json")
+        known = stationlib.skill_roles()
         bad = [k for k in skills if k not in known]
         if bad:
             raise DefinitionError(f'{source}: "wrapup" names skills that do not exist: {", ".join(bad)}; '
@@ -370,7 +347,7 @@ def _after(raw, lib: dict, source: str):
 
 
 def _upstream_stations(nodes: dict, nid: str):
-    """节点上游最近的站节点（闸门直接穿过）；上游碰到没引用站的智能体节点返回 None（无从校验）。"""
+    """The nearest upstream Station nodes of a node (gates are passed through); None when an upstream agent node names no Station (nothing to check)."""
     out: list[str] = []
     for d in nodes[nid].needs:
         if nodes[d].station:
@@ -386,20 +363,20 @@ def _upstream_stations(nodes: dict, nid: str):
 
 
 def effective_criteria(st, extra=()) -> list:
-    """一站的合格标准 = 通用层（Station 的）+ 这条 Line 加的。返回 [(要求, 是否这条 Line 加的)]。"""
+    """A Station's effective criteria = general layer (from the Station) + this Line's. Returns [(criterion, added_by_this_line)]."""
     return [(c, False) for c in st.criteria] + [(c, True) for c in extra]
 
 
 def missing_inputs(st, provided: set) -> list:
-    """Station 要的、前面相邻的站没交出的东西。"""
+    """What a Station needs that the Stations before it did not hand on."""
     return [i for i in st.inputs if i not in provided]
 
 
 def after_flow(items, after, lib: dict) -> list:
-    """after 里每一站拿到什么、缺什么：[(站名, 拿到的集合或 None, 缺的列表)]（parse 和 sia lines 共用，只此一份）。
-    items：[(节点 id, needs, 站名, kind)]。第一站拿到的是尾节点（智能体节点里没人依赖的）产出的并集，
-    之后每站拿到前一站的 outputs。尾节点没写站或库里没有的站、或 after 里某站库里没有时，
-    拿到什么无从知道：拿到的是 None，缺的是空。"""
+    """What each Station in `after` gets and misses: [(name, set of inputs or None, missing list)] (shared by parse and sia lines).
+    items: [(node id, needs, Station name, kind)]. The first Station gets the union of what the tail agent nodes (agent nodes no other
+    node needs) produce; each later Station gets the outputs of the one before. When a tail node names no Station or a Station is
+    not in the library, what it gets cannot be known: it gets None and misses nothing."""
     needed = {d for _, needs, _, _ in items for d in needs}
     tails = [sname for nid, _, sname, kind in items if nid not in needed and kind == "agent"]
     provided = set().union(*(lib[t].outputs for t in tails)) if all(t in lib for t in tails) else None
@@ -455,7 +432,7 @@ def _ancestors(nodes: dict, nid: str) -> set:
 
 
 def _check_reject_target(nodes: dict, n: Node, source: str) -> None:
-    # 改写自 LoopForge internal/domain/workflow_reject.go：只能退回到严格上游，退回才不会成环。
+    # Adapted from LoopForge internal/domain/workflow_reject.go: only a strict upstream target is allowed, so sending work back cannot form a cycle.
     if not n.reject_to:
         return
     if n.reject_to not in nodes:
@@ -476,9 +453,9 @@ def _check_executable_node(n: Node, source: str) -> None:
 
 
 def check_executable(defn: Definition, source: str = "definition.json") -> None:
-    """运行时（sia/workflow.py）不会执行的字段：遇到就明确报错，不静默忽略。
-    reject_to / max_reworks 只对审查类 Station 的节点有执行；写在别的节点上不会生效，拒绝。
-    角色文件的同类检查见 check_roles_wired。"""
+    """Fields the runtime (sia/workflow.py) does not execute: refuse them loudly instead of ignoring them.
+    reject_to / non-zero max_reworks only take effect on a node whose Station reviews; refusing them on other nodes.
+    The matching check for role files is check_roles_wired."""
     for n in defn.nodes:
         _check_executable_node(n, source)
 
@@ -489,8 +466,9 @@ def _roles_file(path: str) -> Path:
 
 
 def check_roles_wired(defn: Definition, path: str) -> None:
-    """同目录有同名角色文件（foo.json 配 foo.roles.json）时，没写 brief 的智能体节点按它的角色取角色提示词
-    （workflow._enter）；角色文件读不了、或缺这个角色，智能体就只拿到角色名，所以在入口报错。"""
+    """When a same-name role file sits beside the definition (foo.json with foo.roles.json), an agent node without a brief
+    takes the role prompt for its role (workflow._enter); if the role file is unreadable or lacks that role, the agent would
+    get only the role name, so this refuses at entry."""
     f = _roles_file(path)
     bare = [n for n in defn.nodes if n.kind == "agent" and not n.brief]
     if not f.exists() or not bare:
@@ -513,7 +491,7 @@ def check_roles_wired(defn: Definition, path: str) -> None:
 
 
 def load(path: str, library: dict | None = None) -> Definition:
-    """library：站库；不给就用 sia/stations/ 里的（按现场里的 Line 包走时给包里的站叠上去的那份）。"""
+    """library: the Station library; defaults to sia/stations/ (for a Line package, the package's Stations layered on top)."""
     p = Path(path)
     try:
         with open(path, encoding="utf-8") as f:
@@ -524,5 +502,5 @@ def load(path: str, library: dict | None = None) -> Definition:
     try:
         roles = tuple((r.name, r.prompt) for r in rolelib.load(str(_roles_file(path))).values())
     except rolelib.RoleError:
-        roles = ()  # 没有或不合格的角色文件由 check_roles_wired 在入口报告（只在有节点要用它时）
+        roles = ()  # a missing or bad role file is reported at entry by check_roles_wired (only when a node needs it)
     return replace(defn, roles=roles)

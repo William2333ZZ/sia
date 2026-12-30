@@ -1,5 +1,5 @@
-"""decide 特征表的检查（#63 / #80）：表和生成器同步，且生成器覆盖 PROTOCOL / WRAPUP 里的全部请求键。
-表变了说明行为变了：重新生成（python3 -m sia.tests.gen_decide_golden）并在提交里解释路由变化。
+"""Checks for the decide golden table (#63 / #80): the table matches the generator, and the generator covers every request key in PROTOCOL / WRAPUP.
+A changed table means changed behavior: regenerate it (python3 -m sia.tests.gen_decide_golden) and explain the route change in the commit.
 """
 
 import itertools
@@ -11,7 +11,7 @@ from unittest.mock import patch
 from sia import kickoff, workflow
 from sia.tests import gen_decide_golden as gen
 
-# 请求键出现在行首的“- {”、或“、{”“或 {”“写 {”“：{”之后；[{"key" 之类的字段名不算。
+# A key is matched after a line-start bullet or one of the prompt's list separators (the ideographic comma or colon, or the Chinese words for "or" and "write"); field names like [{"key" do not count.
 KEY_RE = re.compile(r'(?:^- |^|、|或 |写 |：)\{+"(\w+)"', re.M)
 
 
@@ -77,7 +77,7 @@ class GoldenTable(unittest.TestCase):
 
     def test_wrapup_order_is_locked(self):
         r = self.routes
-        # skill 最先；其次待提 followups；然后 file_issue、suggest_label；都没有才收尾
+        # skill first; then pending followups; then file_issue and suggest_label; wrap up only when none apply
         self.assertEqual(r["wrapup/ok+fu/file_issue"]["step"], "wrapup-followup")
         self.assertEqual(r["wrapup/ok+fu/suggest_label"]["step"], "wrapup-followup")
         self.assertEqual(r["wrapup/ok+fu/done"]["step"], "wrapup-followup")
@@ -89,7 +89,7 @@ class GoldenTable(unittest.TestCase):
 
     def test_histories_use_the_real_review_loop(self):
         steps = [e["step"] for e in gen.failing_loop(2)]
-        # fix 轮直接写 handoff，中间没有空轮
+        # a fix round writes handoff directly, with no idle turn in between
         self.assertEqual(steps, ["work", "review-copy", "review", "fix", "review-copy", "review"])
         self.assertNotIn({}, [e["result"] for e in gen.failing_loop(2) if e.get("role") == gen.IMPL])
         self.assertIn("review", [e["step"] for e in gen.review_round("pass")])
@@ -123,7 +123,7 @@ class GoldenTable(unittest.TestCase):
             self.assertEqual((r["role"], r["step"]), (workflow.REVIEWER, "review"), s)
 
     def test_repeated_review_copy_failures_are_capped(self):
-        """#106：review_copy 连续被拒超过 MAX_RETURNS 次就按不通过收尾，之前每次都交回动手方。"""
+        """#106: review_copy refused more than MAX_RETURNS times in a row ends as a fail, and before that each refusal goes back to the implementer."""
         for n in range(1, workflow.MAX_RETURNS + 1):
             r = self.routes[f"kernel/handoff/ok=False/x{n}"]
             self.assertEqual((r["kind"], r["role"]), ("next", workflow.IMPLEMENTER), n)
@@ -132,12 +132,12 @@ class GoldenTable(unittest.TestCase):
         self.assertFalse(r.get("ok", False))
 
     def test_refused_count_resets_after_a_gate_succeeds(self):
-        """#467：r,r,ok,审查不通过,r 不会累计成封顶，走到动手方 work/fix。"""
+        """#467: r,r,ok,failed review,r does not accumulate to the cap and goes to the implementer at work/fix."""
         r = self.routes["kernel/handoff/refused_count_resets_after_ok"]
         self.assertEqual((r["kind"], r["role"]), ("next", workflow.IMPLEMENTER))
 
     def test_refused_count_restarts_after_a_returned_round_and_caps(self):
-        """#467：…,审查不通过,r,r,r 封顶，done ok:false。"""
+        """#467: ...,failed review,r,r,r hits the cap and ends done with ok:false."""
         r = self.routes["kernel/handoff/refused_x3_after_fail_caps"]
         self.assertEqual(r["kind"], "done")
         self.assertFalse(r.get("ok", False))
@@ -149,8 +149,8 @@ class GoldenTable(unittest.TestCase):
 
 
 def _latest_review(h):
-    """最近一次审查的记录：以 step==review 的记录为准（和 workflow._implementer 一致），没有则 None。
-    请求技能之后（step 为 skill:/work）给出结论的把关方记录也算。"""
+    """The latest review record: the record with step==review (same as workflow._implementer), or None if there is none.
+    A reviewer record that gives a verdict after a skill request (step skill:/work) also counts."""
     recs = [e for e in h if e.get("step") == "review"
             or (e.get("role") == gen.REV and not e.get("kernel") and not str(e.get("step", "")).startswith("wrapup")
                 and "verdict" in (e.get("result") or {}))]
@@ -158,13 +158,13 @@ def _latest_review(h):
 
 
 class ReviewInvariants(unittest.TestCase):
-    """只经过 decide 断言（#107）：审查循环有上限，且没通过的审查不会被 done 当成通过。"""
+    """Assert only through decide (#107): the review loop has a cap, and a review that did not pass is never taken as a pass by done."""
 
     def drive(self, writes):
-        """把关方按 writes 循环回应，动手方每次 fix（或 pass 后的 work）再交审查；到达 wrapup:fail 才算有限。
-        返回 decide 次数；中途出现 wrapup:ok 直接失败。
-        上界由 MAX_RETURNS 推出：每轮审查最多 3 次 decide（给把关方、给动手方、review_copy），
-        写法每循环一遍至少有一条不通过，要 MAX_RETURNS+1 条才收尾，最后一次 decide 给出 wrapup:fail。"""
+        """The reviewer answers by cycling through writes, and the implementer hands off for review each fix (or work after a pass); it is finite only when wrapup:fail is reached.
+        Returns the number of decide calls; wrapup:ok at any point fails immediately.
+        The bound follows from MAX_RETURNS: each review round takes at most 3 decide calls (to the reviewer, to the implementer, review_copy),
+        and each cycle of writes has at least one fail, so MAX_RETURNS+1 fails are needed to end, with the last decide giving wrapup:fail."""
         h, i, calls = [], 0, 0
         bound = 3 * (workflow.MAX_RETURNS + 1) * len(writes) + 1
         while calls < bound:
@@ -202,12 +202,12 @@ class ReviewInvariants(unittest.TestCase):
         exact = 3 * (workflow.MAX_RETURNS + 1) + 1
         for w in gen.NO_PASS_WRITES:
             self.assertEqual(self.drive((w,)), exact, w)
-        # pass,fail 交替：每两轮才算一次退回，同样不多不少
+        # alternating pass,fail: only every two rounds count as one return, with no fewer or more
         self.assertEqual(self.drive(("pass", "fail")), 2 * exact - 1)
 
     def test_review_skill_only_loops_hit_the_streak_cap_not_the_return_limit(self):
         for w in gen.REVIEW_SKILL_WRITES:
-            # 只请求技能的轮次不算退回：前面 3 次 decide 是开场，之后只数连续请求
+            # skill-only turns do not count as returns: the first 3 decide calls are the opening, and after that only consecutive requests are counted
             self.assertEqual(self.drive((w,)), 3 + workflow.MAX_SKILL_REQUESTS + 1, w)
 
     def test_done_after_non_pass_review_is_wrapup_fail(self):
@@ -220,14 +220,14 @@ class ReviewInvariants(unittest.TestCase):
                 continue
             last = _latest_review(h[:-1])
             if last is None or (last.get("result") or {}).get("verdict") == "pass":
-                continue  # 只有结论==pass（或根本没审过）才跳过；没有 verdict 的审查照样要检查
+                continue  # skip only when the verdict is pass (or there was no review at all); a review without a verdict is still checked
             n += 1
             checked.add(cid)
             self.assertEqual(gen.decide(h, item).get("next", {}).get("step"), "wrapup:fail", cid)
         self.assertGreater(n, 60)
         for w in ("empty", "report_only", "bad_skill"):
             self.assertIn(f"review/first/{w}/impl=done", checked)
-        # 技能请求之后的 done 看的仍是 step==review 那条记录：先 pass 后请求技能，不是 fail
+        # done after a skill request still looks at the step==review record: pass then a skill request is not a fail
         self.assertNotIn("review/first/pass/impl=done", checked)
 
     def test_review_matrix_is_present(self):

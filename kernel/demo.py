@@ -80,18 +80,18 @@ class Version(unittest.TestCase):
         out = subprocess.run([sys.executable, "app.py", "--version"], capture_output=True, text=True)
         self.assertEqual(out.stdout.strip(), "1.0")
 '''}
-# The change note as SIA's own part asks every reviewer for it (sia/kickoff.py): four sections, in a file and in the result.
+# The change note as SIA's own part asks for it in a project (sia/kickoff.py): four sections, in a file and in the result.
 NOTE = """## What changed
-app.py takes --version and prints the version.
+`python3 app.py --version` prints the version now.
 
 ## What ran
-python3 -m unittest, on the reviewed copy: 1 test passed, 1 new.
+2 tests passed, and 1 of them is new.
 
-## What did not run
-Nothing.
+## How to try it
+Run `python3 app.py --version`. It prints 1.0.
 
-## Returns
-0
+## What was not done
+None: all that the Order asks for is in.
 """
 AGENT = {"adapter": "fake-opencode", "behaviors": {
     "implementer": {"turns": [{"result": {"skill": "implement", "args": "do the Order"}},

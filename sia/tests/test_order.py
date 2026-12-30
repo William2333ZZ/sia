@@ -38,7 +38,7 @@ class Format(unittest.TestCase):
     def test_good_order_is_dispatchable(self):
         j = judge(GOOD)
         self.assertTrue(j.ok, j.explain())
-        self.assertEqual(j.explain(), "可以派。")
+        self.assertEqual(j.explain(), "It can be dispatched.")
 
     def test_missing_fields_are_reported_from_file(self):
         bad = {k: v for k, v in GOOD.items() if k not in ("acceptance", "line")}
@@ -47,8 +47,8 @@ class Format(unittest.TestCase):
             p.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
             with self.assertRaises(order.OrderError) as cm:
                 order.load(str(p))
-        self.assertIn("缺字段 acceptance", str(cm.exception))
-        self.assertIn("缺字段 line", str(cm.exception))
+        self.assertIn("acceptance is missing", str(cm.exception))
+        self.assertIn("line is missing", str(cm.exception))
         self.assertIn(order.BAD_FORMAT, judge(bad).codes())
 
     def test_unreadable_and_wrong_types(self):
@@ -59,8 +59,69 @@ class Format(unittest.TestCase):
                      ("qa", [{"question": "q", "status": "answered", "answer": ""}]),
                      ("depends_on", [{"ref": "#1", "landed": "yes"}])):
             self.assertTrue(order.check_format({**GOOD, k: v}), k)
-        self.assertEqual(order.check_format({**GOOD, "extra": 1}), ["不支持的字段 extra"])
+        self.assertEqual(order.check_format({**GOOD, "extra": 1}), ["extra is not a field of an Order"])
         self.assertEqual(order.check_format(GOOD), [])
+
+
+class FormatTexts(unittest.TestCase):
+    """Order #1318: the words about the form are in English; each row of the table holds over wrong drafts."""
+
+    def test_dispatchable_and_header_texts(self):
+        j = judge(GOOD)
+        self.assertEqual(j.explain(), "It can be dispatched.")
+        bad = judge({**GOOD, "acceptance": [], "line": None})
+        self.assertEqual(bad.explain(), "It cannot be dispatched yet: 验收条件缺失：没写怎么算做成; 没有合适的 Line：没选 Line（能力缺口要如实显示）")
+        self.assertEqual(order.NOT_DISPATCHABLE_HEADER, "It cannot be dispatched yet:")
+
+    def test_wrong_draft_texts(self):
+        cases = [
+            ([], "An Order is one JSON object"),
+            ({k: v for k, v in GOOD.items() if k != "status"}, "status is missing"),
+            ({**GOOD, "extra": 1}, "extra is not a field of an Order"),
+            ({**GOOD, "raw_request": ""}, "raw_request must be text that is not empty: the requester's own words"),
+            ({**GOOD, "deliverable": 5}, "deliverable must be text"),
+            ({**GOOD, "title": 5}, "title must be text"),
+            ({**GOOD, "why": 5}, "why must be text"),
+            ({**GOOD, "out_of_scope": "x"}, "out_of_scope must be a list of texts"),
+            ({**GOOD, "acceptance": "x"}, "acceptance must be a list of texts"),
+            ({**GOOD, "status": "done"}, "status must be one of draft, ready, blocked"),
+            ({**GOOD, "source": "robot"}, "source must be one of requester, picking"),
+            ({**GOOD, "serves": "三.2"}, "serves must be the number of a condition in docs/bootstrap-acceptance.md, such as B2.3"),
+            ({**GOOD, "labels": ["other"]}, "labels must be a list, and may hold only kernel-line"),
+            ({**GOOD, "qa": "x"}, "qa must be a list"),
+            ({**GOOD, "qa": [{"question": "q", "status": "bogus", "answer": ""}]},
+             "qa entry 1 needs a question, one of the statuses answered, inferred, pending, and an answer that is text"),
+            ({**GOOD, "qa": [{"question": "q", "status": "answered", "answer": ""}]},
+             "qa entry 1 is marked as answered and has no answer"),
+            ({**GOOD, "line": "default"}, "line must be null or {name, reason}"),
+            ({**GOOD, "depends_on": "x"}, "depends_on must be a list, and each entry needs a ref"),
+            ({**GOOD, "references": "x"}, "references must be a list, and each entry needs a ref"),
+            ({**GOOD, "depends_on": [{"ref": "#1", "landed": "yes"}]}, "depends_on needs true, false or null for landed"),
+            ({**GOOD, "references": [{"ref": "#1", "content": 5}]}, "references needs text for content"),
+        ]
+        for draft, text in cases:
+            self.assertIn(text, order.check_format(draft), draft)
+            j = judge(draft)
+            self.assertIn(order.BAD_FORMAT, j.codes(), draft)
+            self.assertIn("The Order is written wrong: " + text, j.explain(), draft)
+
+    def test_load_wrong_draft_text(self):
+        bad = {k: v for k, v in GOOD.items() if k != "status"}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "o.json"
+            p.write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaises(order.OrderError) as cm:
+                order.load(str(p))
+        self.assertTrue(str(cm.exception).startswith("The Order is written wrong: "), str(cm.exception))
+        self.assertIn("status is missing", str(cm.exception))
+
+    def test_load_and_main_unreadable_text(self):
+        missing = "/不存在/o.json"
+        with self.assertRaises(order.OrderError) as cm:
+            order.load(missing)
+        self.assertTrue(str(cm.exception).startswith(f"Cannot read the Order file {missing}: "), str(cm.exception))
+        self.assertEqual(order.main([missing, "extra"]), order.EXIT_UNREADABLE)
+        self.assertEqual(order.main([missing]), order.EXIT_UNREADABLE)
 
 
 class NotDispatchable(unittest.TestCase):
@@ -209,6 +270,81 @@ class CliTest(unittest.TestCase):
         good["line"]["name"] = "default"
         r = self._run(json.dumps(good))
         self.assertEqual(r.returncode, 0, r.stdout)
+
+
+class SourceLanguage(unittest.TestCase):
+    """Names the files whose comments or docstrings still hold Chinese or a full-width sign; this list only gets shorter as files are translated."""
+
+    STILL_CHINESE = [
+        "__init__.py",
+        "change_note.py",
+        "definition.py",
+        "kickoff.py",
+        "target.py",
+        "tests/test_absorbed_code.py",
+        "tests/test_change_note.py",
+        "tests/test_custom_done.py",
+        "tests/test_decision_cases_full.py",
+        "tests/test_definition.py",
+        "tests/test_goal_doc.py",
+        "tests/test_lessons_premise.py",
+        "tests/test_lessons_squash.py",
+        "tests/test_line_package.py",
+        "tests/test_orchestrate_args.py",
+        "tests/test_order.py",
+        "tests/test_order_kernel_picking.py",
+        "tests/test_order_picking.py",
+        "tests/test_order_title_why.py",
+        "tests/test_protocol_tickets_rule.py",
+        "tests/test_pstack_default_line.py",
+        "tests/test_remote_check.py",
+        "tests/test_second_line.py",
+        "tests/test_stations.py",
+        "tests/test_target.py",
+        "tests/test_triage_bench_1.py",
+        "tests/test_triage_bench_2.py",
+        "tests/test_triage_bench_3.py",
+        "tests/test_triage_bench_archive.py",
+        "tests/test_triage_bench_questions.py",
+        "tests/test_triage_bench_questions_runstate.py",
+        "tests/test_triage_bench_retired.py",
+        "tests/test_triage_bench_runstate_2.py",
+        "tests/test_triage_rehearsal_doc.py",
+        "tests/test_workflow.py",
+        "tests/test_wrapup_gates.py",
+        "workflow.py",
+    ]
+
+    def test_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
+        import ast
+        import io
+        import tokenize
+        from sia.han import CJK
+
+        allowed = set(self.STILL_CHINESE)
+        found = []
+        stale = []
+        for path in sorted(SIA.rglob("*.py")):
+            name = path.relative_to(SIA).as_posix()
+            source = path.read_text(encoding="utf-8")
+            hits = []
+            for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+                if tok.type == tokenize.COMMENT and CJK.search(tok.string):
+                    hits.append(f"sia/{name} line {tok.start[0]} comment: {tok.string}")
+            tree = ast.parse(source)
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    doc = ast.get_docstring(node, clean=False)
+                    if doc is not None and CJK.search(doc):
+                        node_name = getattr(node, "name", "<module>")
+                        hits.append(f"sia/{name} {node_name} docstring: {doc}")
+            if name in allowed:
+                if not hits:
+                    stale.append(name)
+            else:
+                found.extend(hits)
+        self.assertEqual(found, [], "Files have Chinese or full-width signs in comments or docstrings: " + " | ".join(found))
+        self.assertEqual(stale, [], "These files have no Chinese or full-width signs left; take them off the list: " + ", ".join(stale))
 
 
 if __name__ == "__main__":

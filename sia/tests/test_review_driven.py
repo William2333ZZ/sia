@@ -1,5 +1,6 @@
-"""审查判定和退回由定义驱动（#155）：谁是审查站、退回到哪、最多退几次都读定义，不按角色名或节点名认。
-另有一条自拟的 Line 让评审和后续站用同一个角色（上次漏掉的相接情形）。"""
+"""Review verdicts and rejections are driven by the definition (#155): which node is the reviewer, where work goes back,
+and the most times work may go back all come from the definition, not from role or node names.
+Another custom Line lets the reviewer and a later station share one role (a connection the earlier code missed)."""
 
 import unittest
 
@@ -33,7 +34,7 @@ def nxt(out):
 
 
 def upto_review(*, rounds=0):
-    """clarify → design 做完（每个退回再多做一遍 design）。"""
+    """clarify and design done (each rejection adds one more design pass)."""
     h = [entry(CLARIFY, "clarify", {"artifacts": {"requirement": "r"}}),
          entry(DESIGN, "design", {"artifacts": {"design": "d"}})]
     return h
@@ -66,7 +67,7 @@ class RejectToTarget(unittest.TestCase):
         self.assertEqual(nxt(out), (DESIGN, "design"))
         self.assertIn("缺少边界场景", out["next"]["prompt"])
         h.append(redo_design())
-        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))  # 目标站的下游（评审）回到待办；上游不重做
+        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))  # downstream of the target (review) returns to todo; upstream is not redone
 
     def test_downstream_of_the_target_returns_to_todo(self):
         nodes = [{"id": "a", "kind": "agent", "station": "requirement-clarify", "produces": ["requirement"]},
@@ -81,13 +82,13 @@ class RejectToTarget(unittest.TestCase):
              entry(REVIEW, "r", {"verdict": "fail", "report": "x"})]
         self.assertEqual(nxt(decide(d, *h)), (DESIGN, "b"))
         h.append(entry(DESIGN, "b", {"artifacts": {"design": "d2"}}))
-        self.assertEqual(nxt(decide(d, *h)), (DESIGN, "m"))  # 中间站也回到待办
+        self.assertEqual(nxt(decide(d, *h)), (DESIGN, "m"))  # intermediate stations return to todo too
         h.append(entry(DESIGN, "m", {"artifacts": {"mid": "m2"}}))
         self.assertEqual(nxt(decide(d, *h)), (REVIEW, "r"))
 
     def test_exceeding_max_reworks_ends_as_not_passed(self):
         h = upto_review() + [fail("一"), redo_design(), fail("二"), redo_design()]
-        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))  # 退回两次还在范围内
+        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))  # two rejections are still within the limit
         h.append(fail("三"))
         out = decide(PD, *h)
         self.assertFalse(out["done"]["ok"])
@@ -109,18 +110,18 @@ class RejectToTarget(unittest.TestCase):
     def test_judgement_then_artifacts_later(self):
         h = upto_review() + [entry(REVIEW, "review", {"verdict": "pass"})]
         out = decide(PD, *h)
-        self.assertEqual(nxt(out), (REVIEW, "review"))  # 判定记下了，还差产物
+        self.assertEqual(nxt(out), (REVIEW, "review"))  # verdict recorded, artifacts still missing
         h.append(entry(REVIEW, "review", {"artifacts": {"review": "ok"}}))
         self.assertEqual(nxt(decide(PD, *h)), (DELIVER, "deliver"))
 
     def test_judgement_pass_is_forgotten_after_a_rework(self):
         h = upto_review() + [entry(REVIEW, "review", {"verdict": "pass"}), fail(), redo_design(),
                              entry(REVIEW, "review", {"artifacts": {"review": "ok"}})]
-        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))  # 新一轮评审没写判定，不沿用旧的通过
+        self.assertEqual(nxt(decide(PD, *h)), (REVIEW, "review"))  # the new review round has no verdict, so the old pass is not reused
 
 
 class SameRoleJudgesThenContinues(unittest.TestCase):
-    """评审和后续站同一个角色，且角色名恰好是旧代码认的 reviewer。"""
+    """The reviewer and a later station share a role, and the role name happens to be reviewer, which the old code matched."""
 
     @classmethod
     def setUpClass(cls):
@@ -139,7 +140,7 @@ class SameRoleJudgesThenContinues(unittest.TestCase):
         self.assertEqual(nxt(decide(self.d, *h)), ("reviewer", "deliver"))
         h.append(entry("reviewer", "deliver", {"artifacts": {"delivery": "x"}}))
         out = decide(self.d, *h)
-        self.assertEqual(out, {"done": {"ok": True, "summary": out["done"]["summary"]}})  # 不进旧的收尾
+        self.assertEqual(out, {"done": {"ok": True, "summary": out["done"]["summary"]}})  # it does not enter the old wrap-up
 
     def test_judgement_then_artifacts_then_ordinary_station(self):
         h = self.base() + [entry("reviewer", "review", {"verdict": "pass"})]

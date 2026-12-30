@@ -1,9 +1,9 @@
-"""sia bootstrap-check：对着 docs/bootstrap-acceptance.md 自动查能查的条件。
+"""sia bootstrap-check: checks the conditions in docs/bootstrap-acceptance.md that code can check.
 
-状态三种：满足 / 不满足 / 查不了（写明缺什么）。
-检查表 CHECKS 是“编号 → 检查函数”；清单里有而表里没有的编号一律“查不了”，绝不默认满足。
-只为仓库内能证实的条件写检查函数；需要内核记录的条件不写，保持“查不了”。
-退出码：全部满足 0，否则 1，读不了清单 2。命令登记在 sia/commands.py（调用这里的 cli）。
+States: met, not met, cannot check (saying what is missing).
+CHECKS maps an id to a check function; an id in the list with no function in CHECKS is always "cannot check", never met.
+Only conditions provable in the repository get a check function; conditions needing Kernel records stay "cannot check".
+Exit codes: 0 when all are met, otherwise 1, and 2 when the list cannot be read. The command is registered in sia/commands.py, which calls cli here.
 """
 
 import json
@@ -47,9 +47,9 @@ def check(cond_id):
     return register
 
 
-EXTRA = {}  # 用户点名（--file=）并由内核送入的文件：相对路径 → 文字；优先于现场里的副本
+EXTRA = {}  # Files named by the user (--file=) and handed in by the Kernel: relative path -> text; used before a copy in the working copy
 
-# 各检查要读的文件：编号 → (通过时的说明, [(相对路径, 要出现的文字或 None)])。能点名的路径由它推出。
+# Files each check reads: id -> (note when met, [(relative path, text that must appear or None)]). Nameable paths are derived from it.
 NEEDS = {
     "B1.1": ("常量与测试文件都在", [("sia/workflow.py", "MAX_IDLE_TURNS"),
                                    ("sia/tests/test_workflow.py", "def test")]),
@@ -64,7 +64,7 @@ NEEDS = {
     "B3.2": ("judge 与测试文件都在", [("sia/order.py", "def judge"),
                                     ("sia/tests/test_order.py", "def test")]),
 }
-# 现场里没有、靠点名送入的文件：sia/ 下的现场里已经有，其余都要点名
+# Files not in the working copy that come by naming: files under sia/ are already in the working copy; the rest must be named.
 NAMEABLE = tuple(sorted({rel for _, needs in NEEDS.values() for rel, _ in needs if not rel.startswith("sia/")}))
 
 
@@ -78,7 +78,7 @@ def _read(root, rel):
 
 
 def _verdict(root, needs, ok_note):
-    """needs: [(相对路径, 要出现的文字或 None)]；缺哪样就说哪样，全在才满足。"""
+    """needs: [(relative path, text that must appear or None)]; report the first missing item; met only when all are present."""
     for rel, token in needs:
         text = _read(root, rel)
         if text is None:
@@ -100,7 +100,7 @@ def _b2_7(root):
         return FAIL, "sia/tests/triage_bench/ 不存在或是空的"
     research = Path(root) / "docs" / "research"
     if not (Path(root) / "docs").is_dir() and not (Path(root) / ".git").exists():
-        # 现场里只有 sia/（没有 docs/ 也没有 .git）；完整仓库里 docs/research/ 被删则是“不满足”
+        # The working copy has only sia/ (no docs/ and no .git); in a full repository a deleted docs/research/ is "not met"
         return UNKNOWN, "读不到 docs/（命令现场里只有 sia/，报告也不能点名送入；请在完整仓库里查）"
     if not research.is_dir():
         return FAIL, "docs/research/ 不存在"
@@ -128,7 +128,7 @@ RUNSTATE_BASELINE = "triage-bench-questions.md"
 
 
 def _case_problem(cases, name):
-    """案例数据不合格时返回原因，合格返回 None：非空列表，每条带 source_run_status 和各前提的状态。"""
+    """Return why the case data is invalid, or None when valid: a non-empty list, each case with source_run_status and every prerequisite's status."""
     if not isinstance(cases, list) or not cases:
         return f"{name} 不是非空的案例列表"
     for i, case in enumerate(cases, 1):
@@ -223,7 +223,7 @@ FIXTURE_TOTAL = "3 个条件里满足 2 个（其中自动查出 1 个，清单�
 
 
 def _b1_7(root, runner=None):
-    """检查本模块自己的输出格式：用夹具清单跑一遍，看末行总数和汇总行分类。"""
+    """Check this module's own output format: run it on fixture lists and check the last-line total and the summary line's three kinds."""
     runner = runner or run_text
     for doc in (FIXTURE_DOC, FIXTURE_DOC_EN):
         out, _ = runner(doc, "fixture", root, False, {"B9.1": lambda r: (OK, "好")})
@@ -239,12 +239,12 @@ check("B1.7")(_b1_7)
 
 
 def parse(text):
-    """未作废的条件：[(编号, 标题)]；标题里含“作废”或以 Void: 开头的跳过。"""
+    """Live conditions: [(id, title)]; a title holding the void marker or starting with Void: is skipped."""
     return [(m.group(1), m.group(4)) for m in ITEM.finditer(text) if not is_void_title(m.group(4))]
 
 
 def recorded_now(text):
-    """清单里每个条件的“现在”：{编号: 状态词}；只在没有检查函数时提示，不当作检查结果。"""
+    """Each condition's recorded "Now" state: {id: state word}; only shown when there is no check function, never used as a check result."""
     found = {}
     for line in text.splitlines():
         m = ITEM.match(line)
@@ -268,7 +268,7 @@ def evaluate(items, root=ROOT, checks=None, recorded=None):
         else:
             try:
                 status, note = function(root)
-            except Exception as error:  # 检查自己出错不能当满足
+            except Exception as error:  # A check that raises must not count as met
                 status, note = UNKNOWN, f"检查出错：{type(error).__name__}"
         results.append({"id": cond_id, "title": title, "status": status, "note": note,
                         "recorded_ok": recorded_ok})
@@ -284,7 +284,7 @@ def summarize(results):
         if r["status"] == OK:
             step["自动"] += 1
         elif r.get("recorded_ok"):
-            step["清单"] += 1  # 无检查函数、清单记录“现在：满足”
+            step["清单"] += 1  # No check function, and the list records "Now: met"
         else:
             step["其余"] += 1
     return steps
@@ -298,19 +298,19 @@ def totals(steps):
 
 
 def run(doc=DOC, root=ROOT, as_json=False, checks=None):
-    """从文件读清单（测试和仓库里直接用）。返回 (输出文字, 退出码)。"""
+    """Read the list from a file (used directly by tests and the repository). Return (output text, exit code)."""
     try:
         text = Path(doc).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return f"读不了验收清单：{doc}", 2
+        return f"Cannot read the list of conditions {doc}.", 2
     return run_text(text, doc, root, as_json, checks)
 
 
 def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
     items = parse(text)
     if not items:
-        return f"验收清单里没有读到任何条件：{name}", 2
-    outer = dict(EXTRA)  # B1.7 的检查会在检查里再跑一遍 run_text，不能把外层点名送入的文件清掉
+        return f"The list {name} holds no condition.", 2
+    outer = dict(EXTRA)  # B1.7's check runs run_text again inside a check, so it must not clear the files named by the outer run
     EXTRA.clear()
     EXTRA.update(extra or {})
     try:
@@ -342,24 +342,23 @@ def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
 
 
 def _bad_location(rel, entry, cwd, what):
-    """路径必须是仓库根下的相对写法，且条目里的 path 等于 cwd 下的这个相对路径；否则返回说明。"""
-    hint = (f"{what} {rel} 的写法不对：请在仓库根目录运行，并用仓库根下的相对路径"
-            f"（如 docs/bootstrap-acceptance.md），不要用绝对路径、./ 或 ..；")
+    """The path must be a relative spelling from the repository root, and the entry's path must equal that relative path under cwd; otherwise return an explanation."""
     if posixpath.isabs(rel) or posixpath.normpath(rel) != rel or rel.startswith("../"):
-        return hint + "请改成相对路径"
+        return f"The path {rel} does not lead to {what} from here."
     path = entry.get("path") if isinstance(entry, dict) else None
     if not isinstance(cwd, str) or not isinstance(path, str) \
             or not posixpath.isabs(cwd) or not posixpath.isabs(path) \
             or posixpath.normpath(path) != posixpath.normpath(posixpath.join(cwd, rel)):
-        return hint + "内核给的路径和当前目录下的这个路径对不上"
+        return f"The path {rel} does not lead to {what} from here."
     return None
 
 
-USAGE = "用法：sia bootstrap-check [--json] [--file=<其他要查的文件路径>]… <验收清单路径>（例如 docs/bootstrap-acceptance.md）"
+USAGE = "Usage: sia bootstrap-check [--json] [--file=<another file to look at>]... <list of conditions>, for example docs/bootstrap-acceptance.md"
+ROOT_ADVICE = "Run this at the top of the repository, and write each path as it is from there."
 
 
 def cli(args, data=None):
-    """命令行为。清单内容只认内核放在 data.files 里的（用户点名的那份）；返回退出码。"""
+    """Command behaviour. The list text is accepted only from data.files as placed there by the Kernel (the one the user named); returns the exit code."""
     as_json = "--json" in args
     named = [a[len("--file="):] for a in args if a.startswith("--file=")]
     rest = [a for a in args if a != "--json" and not a.startswith("--file=")]
@@ -371,34 +370,37 @@ def cli(args, data=None):
     text = entry.get("text") if isinstance(entry, dict) else None
     if not isinstance(text, str):
         reason = entry.get("error") if isinstance(entry, dict) else None
-        print(f"读不了验收清单：{rest[0]}" + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）")
-              + "。请在仓库根目录运行，并用仓库根下的相对路径")
+        reason = reason if isinstance(reason, str) else "there is no such file"
+        print(f"Cannot read the list of conditions {rest[0]} ({reason}). {ROOT_ADVICE}")
         print(USAGE)
         return 2
-    # 现场里只有 sia/；用户点名的其他文件（--file=）也经 data.files 送入。
-    # 键只有一种：用户敲的路径本身（ADR-1004）。点名只认仓库根下的相对写法：
-    # 必须逐字等于 NAMEABLE 里的一条，且值里的 path 必须等于 cwd 下的那个相对路径。
+    # The working copy has only sia/; other files the user names (--file=) also arrive through data.files.
+    # There is only one key form: the path the user typed itself (ADR-1004). Naming accepts only a relative spelling from the repository root:
+    # it must equal a NAMEABLE entry exactly, and the value's path must equal that relative path under cwd.
     cwd = data.get("cwd") if isinstance(data, dict) else None
-    problem = _bad_location(rest[0], entry, cwd, "验收清单")
+    problem = _bad_location(rest[0], entry, cwd, "the list of conditions")
+    if problem:
+        problem += " " + ROOT_ADVICE
     extra = {}
     for rel in named:
         if problem:
             break
         if rel.startswith("sia/"):
-            problem = f"点名的文件 {rel}：sia/ 下的文件现场里已经有，不用点名"
+            problem = f"--file={rel} is not needed: the files in sia/ are there without it."
         elif rel not in NAMEABLE:
-            problem = (f"点名的文件 {rel} 不认。只认仓库根下的相对路径，能点名的写法："
-                       + "、".join("--file=" + n for n in NAMEABLE) + "；请在仓库根目录运行")
+            problem = (f"--file={rel} is not a file that a condition needs. These are: "
+                       + ", ".join("--file=" + n for n in NAMEABLE) + f". {ROOT_ADVICE}")
         else:
             item = files.get(rel)
             body = item.get("text") if isinstance(item, dict) else None
             if not isinstance(body, str):
                 reason = item.get("error") if isinstance(item, dict) else None
-                problem = (f"读不了点名的文件：{rel}"
-                           + (f"（{reason}）" if isinstance(reason, str) else "（没有找到这个文件）")
-                           + "。请在仓库根目录运行，并用仓库根下的相对路径")
+                reason = reason if isinstance(reason, str) else "there is no such file"
+                problem = f"Cannot read the file {rel} ({reason}). {ROOT_ADVICE}"
             else:
-                problem = _bad_location(rel, item, cwd, "点名的文件")
+                problem = _bad_location(rel, item, cwd, "the file")
+                if problem:
+                    problem += " " + ROOT_ADVICE
                 extra[rel] = body
     if problem:
         print(problem)
