@@ -41,7 +41,7 @@ class TwoLayers(unittest.TestCase):
     def test_default_line_agents_prompt_is_not_extended(self):
         d = workflow.DEFAULT_DEFINITION
         p = workflow._enter(d, d.nodes[0], None, "r", [], {})["next"]["prompt"]
-        self.assertNotIn("这一站的合格标准", p)
+        self.assertNotIn("What this station has to meet:", p)
 
     def test_errors_are_clear(self):
         for node, frag in (

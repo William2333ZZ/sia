@@ -372,6 +372,16 @@ def _wrapup_prompt(verdict: str, ok: bool, defn=None) -> str:
     return text + ("" if ok else _tgt()["not_adopted"])
 
 
+def _wrapup_text(verdict: str, ok: bool, defn=None) -> str:
+    """The closing instruction a run sends: the default Line keeps its words; any other Line its wrap-up's requests."""
+    if defn is DEFAULT_DEFINITION:
+        return kickoff.wrapup(verdict, ok)
+    w = defn.wrapup if defn is not None else None
+    if w is None:
+        return kickoff.wrapup(verdict, ok)
+    return kickoff.wrapup(verdict, ok, w.requests, _wrapup_skills(defn))
+
+
 def _record_end(ok: bool, text: str) -> None:
     cap = _CAPTURE_END.get()
     if cap is not None:
@@ -403,7 +413,7 @@ def _finish(defn, ok: bool, verdict: str, last_role: str | None = None) -> dict:
     if w is None or defn is DEFAULT_DEFINITION:
         return _done(ok, verdict)
     _record_end(ok, verdict)
-    return _next(w.role, "wrapup:" + ("ok" if ok else "fail"), _wrapup_prompt(verdict, ok, defn), w.role == last_role)
+    return _next(w.role, "wrapup:" + ("ok" if ok else "fail"), _wrapup_text(verdict, ok, defn), w.role == last_role)
 
 
 def _current(defn, done: set):
@@ -526,12 +536,16 @@ def _walk(defn, h: list[dict], item: dict | None):
         st["awaiting"] = st["retry"] = st["note"] = None
         st["by_done"] = False
         st["skill_verdict"] = False
+        st["skill_turn"] = False
         st["deliverable_missing"] = None
         if cur and cur.kind == "agent" and _data_review(defn, cur) and e.get("role") == cur.role \
                 and e.get("ok") and not e.get("kernel"):
             r = e.get("result") if isinstance(e.get("result"), dict) else {}
             if _pre_request(cur.role, r, item):
                 continue
+            if _LINE.get() is not None and str(e.get("step", "")).startswith("skill:") \
+                    and "change_note" in r:
+                st["skill_turn"] = True
             if _LINE.get() is not None and str(e.get("step", "")).startswith("skill:") \
                     and r.get("verdict") in ("pass", "fail"):
                 # 按 Line 包走时，技能轮里写的判定不作数（内核只认 code-review 开头的审查轮）：不通过也不算退回，催审查方回审查轮重下
@@ -540,7 +554,7 @@ def _walk(defn, h: list[dict], item: dict | None):
                 continue
             if str(e.get("step", "")).startswith("skill:") and _note_pending(notes, cur):
                 # 等变更说明时的技能轮：这一轮交的不作数也不计次数（理由同上），回审查轮再交
-                st["awaiting"], st["note"] = cur, _note_pending(notes, cur)
+                st["awaiting"], st["note"], st["skill_turn"] = cur, _note_pending(notes, cur), True
                 continue
             verdict = r.get("verdict") if r.get("verdict") in ("pass", "fail") else verdicts.get(cur.id)
             if verdict == "pass" and _LINE.get() is not None and not notes.get(cur.id, {}).get("ok"):
@@ -717,42 +731,20 @@ def _line_prior_reports(h: list[dict], node) -> list[str]:
 # 给其余部分（锁定正文、项目说明、工具清单、规则、合格标准、上一步产物、变更说明模板）留 60000 字节：
 # 测试里的 Line 包不带历次结论时整条审查提示词约 4500 字节，其中固定的规则和模板约 4000 字节；
 # 锁定正文是其余部分里最长的，按 2 万字节上下的长任务单算也有一倍以上的余量。其余部分本身不设上限（不在 #695 内）。
-LINE_PRIOR_REPORTS_BUDGET = 60000
+LINE_PRIOR_REPORTS_BUDGET = kickoff.LINE_PRIOR_BUDGET
 
 
 def _line_prior_text(prior: list[str]) -> str:
-    """把历次不通过结论拼成“【上次的结论 i】\\n原文”。没超预算时全部原文照附；超了先保最近的：
-    从最早的开始整条省略并写明省略了哪几条（编号不变）；只剩最近一条仍超，就把它截到预算内（不截半个字符）并写明原文多长。"""
-    def size(parts: list[str]) -> int:
-        return len("\n\n".join(parts).encode("utf-8"))
-
-    entries = [f"【上次的结论 {i}】\n{t}" for i, t in enumerate(prior, 1)]
-    if size(entries) <= LINE_PRIOR_REPORTS_BUDGET:
-        return "\n\n".join(entries)
-    total = len(prior)
-
-    def omitted(k: int) -> str:
-        span = "第 1 条" if k == 1 else f"第 1 到第 {k} 条"
-        return f"（为了不超过提示词的长度上限，更早的 {k} 条不通过结论（{span}）已省略，下面从第 {k + 1} 条起。）"
-
-    for k in range(1, total):
-        parts = [omitted(k)] + entries[k:]
-        if size(parts) <= LINE_PRIOR_REPORTS_BUDGET:
-            return "\n\n".join(parts)
-    raw = prior[-1].encode("utf-8")
-    head = (omitted(total - 1) + "\n\n" if total > 1 else "") + (
-        f"【上次的结论 {total}】（这条结论被截断：原文 {len(raw)} 字节，下面只是开头的一部分）\n")
-    room = max(LINE_PRIOR_REPORTS_BUDGET - len(head.encode("utf-8")), 0)
-    return head + raw[:room].decode("utf-8", errors="ignore")  # 末尾不完整的字符丢掉
+    return kickoff.line_prior_reports(prior, LINE_PRIOR_REPORTS_BUDGET)
 
 
 def _enter_line(defn, node, item, request, h, arts, st=None) -> dict:
-    """按 Line 包走时一个智能体节点的提示词：项目和它的检查命令（kickoff.line_preamble）、角色提示词、这一站的合格标准、
-    要做的工作、怎样交回结果。SIA 自己说的话是英文短说明（#897）；怎么做由 Line 的角色提示词说。
-    审查站的提示词以 /mattpocock-skills:code-review 开头（内核只认这样的审查轮）。"""
+    """A station's prompt on a Line package: the project and its check (kickoff.line_preamble), the role prompt,
+    the station's criteria, the work (kickoff.line_station_start), what the stations before handed over, and how to
+    answer. A reviewing station begins with the review skill's command (the Kernel counts only such a review turn)."""
     ctx, tgt, seat = _LINE.get(), _tgt(), node.role
-    work = _work(request, item)
-    head = [kickoff.line_preamble(tgt["project"], seat == REVIEWER, REVIEW_COPY, ctx.tools)]
+    work = kickoff.line_station_start(item, request)
+    head = [kickoff.line_preamble(tgt["project"], node.reviews, REVIEW_COPY, ctx.tools)]
     rname = ctx.role_of.get(node.id, seat)
     rprompt = ctx.role_prompts.get(rname)
     head.append(f"Your role: {rname}." + (f"\n{rprompt}" if rprompt else ""))
@@ -761,41 +753,37 @@ def _enter_line(defn, node, item, request, h, arts, st=None) -> dict:
     st_def = ctx.library.get(node.station)
     crit = ""
     if st_def is not None:
-        crit = "这一站的合格标准：\n" + "\n".join(
-            f"- {c}" for c, _ in definition.effective_criteria(st_def, node.criteria))
-    upstream = [f"- {name}（来自 {src}）：{val}" for src in node.needs for name, val in arts.get(src, {}).items()]
-    upstream += [f"- 节点 {src} 只写了 done、没有交它声明的产物（{', '.join(up.produces)}）"
-                 for src in node.needs for up in defn.nodes if up.id == src and up.produces and not arts.get(src)]
+        crit = kickoff.line_criteria([c for c, _ in definition.effective_criteria(st_def, node.criteria)])
+    upstream_arts = [(name, src, val) for src in node.needs for name, val in arts.get(src, {}).items()]
+    upstream_missing = [(src, up.produces) for src in node.needs for up in defn.nodes
+                        if up.id == src and up.produces and not arts.get(src)]
+    upstream = kickoff.line_upstream(upstream_arts, upstream_missing) if (upstream_arts or upstream_missing) else ""
     if _data_review(defn, node):
-        locked = (f"工作项 #{item['number']} 的锁定内容（对照其中的验收条件）：\n{item['body']}"
-                  if item else f"需求：\n{work}")
         prior = _line_prior_reports(h, node)
-        if prior:
-            locked += "\n\n你此前给出过下面的不通过结论（原文）：\n" + _line_prior_text(prior) + (
-                "\n\n请先逐条判断上面每条理由这次是否已处理（已处理/未处理，并说明依据），再核对修复有没有带来新问题；"
-                "不借复审扩大范围。")
-        body = [f"审查 {REVIEW_COPY}/ 目录里的仓库：{tgt['review_range']}。", locked]
+        body = [kickoff.line_review_start(item, request, REVIEW_COPY, bool(tgt.get("project", {}).get("empty")))]
+        body += head
         if crit:
             body.append(crit)
         if upstream:
-            body.append("上一步产物：\n" + "\n".join(upstream))
-        body += head
+            body.append(upstream)
+        if prior:
+            body.append(kickoff.line_prior_section(prior))
         body.append(kickoff.line_review_result(node.produces))
         body.append(tgt.get("source_close", "") + tgt["note"]["prompt"] + "\n" + tgt["note"]["template"])
-        return _next(node.role, node.id, slash("code-review", "\n\n".join(b for b in body if b)), False)
-    parts = head + ([crit] if crit else []) + [f"要做的工作：\n{work}"]
+        return _next(node.role, node.id, "\n\n".join(b for b in body if b), False)
+    parts = head + ([crit] if crit else []) + [work]
     if upstream:
-        parts.append("上一步产物：\n" + "\n".join(upstream))
+        parts.append(upstream)
     feedback = (st or {}).get("feedback", {}).get(node.id)
     if feedback:
-        parts.append(f"上一次交出的成果被评审退回了，评审结论原文如下，请据此修改后重新交出：\n{feedback}")
+        parts.append(kickoff.line_feedback(feedback, node.produces))
     parts.append(kickoff.line_work_result(node.produces, tuple(s for s, r in SKILL_ROLES.items() if r == seat)))
     return _next(node.role, node.id, "\n\n".join(parts), False)
 
 
 def _deliverable(defn, arts: dict) -> str:
     """Deliverable 约定（definition 模块说明）：definition.deliverable 指名的尾节点的产物全文附在结束摘要后；没指名就不附。"""
-    parts = [f"{name}：\n{val}" for name, val in arts.get(defn.deliverable, {}).items()] if defn.deliverable else []
+    parts = [f"{name}:\n{val}" for name, val in arts.get(defn.deliverable, {}).items()] if defn.deliverable else []
     return ("\n\nDeliverable\n" + "\n\n".join(parts)) if parts else ""
 
 
@@ -844,9 +832,7 @@ def _advance(defn, h, item, request) -> dict | None:
             return _finish(defn, False,
                            f"The Line did not pass: the Kernel could not do {g.op} {st['gate_fails']} times in a row: "
                            f"{h[-1].get('output', '')}", h[-1].get("role"))
-        return _next(g.role, g.id, f"内核没有办成闸门 {g.id}（{g.op}）：{h[-1].get('output', '')}\n"
-                     f"{json.dumps(h[-1].get('data') or {}, ensure_ascii=False)}\n"
-                     "上游已通过的成果保留；处理后在 .sia/result.json 里写任意内容（例如 {\"handoff\": \"review\"}），我会再试一次。", True)
+        return _next(g.role, g.id, kickoff.line_gate_refused(h[-1].get("output", ""), h[-1].get("data")), True)
     gr = st["gate_refused"]
     if gr and h[-1].get("kernel") == gr.op and h[-1].get("step") in (gr.id, gr.op, None) and st["refusals"] > MAX_RETURNS:
         # 无参数闸门（review_copy）一直被内核拒绝：既不是空转也没经过审查，不封顶会无限循环（#106）
@@ -881,64 +867,25 @@ def _advance(defn, h, item, request) -> dict | None:
             else:
                 why = f'The Line did not pass: station "{n.id}" gave no verdict.'
             return _finish(defn, False, why, h[-1].get("role"))
-        if st.get("skill_verdict") and note:
+        skill_turn = bool(st.get("skill_verdict") or st.get("skill_turn"))
+        if note and skill_turn:
             label = _tgt()["note"]["label"]
-            if _project():
-                return _next(n.role, n.id,
-                             f"Your verdict in the skill round does not count. The earlier pass is recorded, but the {label} "
-                             f"is still not acceptable (rewrite {note['tries']} of at most {MAX_NOTE_RETRIES}):\n- "
-                             + "\n- ".join(note["bad"])
-                             + "\nGo back to the review round, rewrite change-note.md in the review area root, and put the "
-                             "same full text in change_note in .sia/result.json. The recorded pass is kept; do not rewrite "
-                             'verdict; to change it to fail, write {"verdict": "fail", "report": "..."} in the review round. '
-                             "Submit it in the review round, not the skill round.\n" + _tgt()["note"]["template"], True)
-            return _next(n.role, n.id,
-                         f"你刚才在技能轮里写的判定不作数。此前的通过判定已记下，但{label}仍不合格"
-                         f"（第 {note['tries']} 次退回重写，最多 {MAX_NOTE_RETRIES} 次）：\n- "
-                         + "\n- ".join(note["bad"])
-                         + "\n请回到审查轮，重写把关区根目录的 change-note.md，并把同样的全文放进 .sia/result.json 的 change_note 字段。"
-                         "已记下的通过判定保留，不用重写 verdict；要改成不通过就在审查轮里明确写 {\"verdict\": \"fail\", \"report\": \"...\"}。"
-                         "这一轮请在审查轮里直接交，不要放在技能轮里。\n" + _tgt()["note"]["template"], True)
-        if st.get("skill_verdict") and st["verdicts"].get(n.id) == "pass":
+            return _next(n.role, n.id, kickoff.line_note_rewrite(
+                note["bad"], note["tries"], MAX_NOTE_RETRIES, _tgt()["note"]["template"],
+                skill_round=True, label=label), True)
+        if skill_turn and st["verdicts"].get(n.id) == "pass":
             # 通过已记下、变更说明已合格（还不合格的在上一个分支）、只欠产物：照这个状态说（#700 第 1 条）
-            if _project():
-                return _next(n.role, n.id,
-                             f"Your verdict in the skill round does not count. The earlier pass is recorded, and the "
-                             f"{_tgt()['note']['label']} is acceptable; only the artifacts are missing. "
-                             "Go back to the review round and add the artifacts " + ", ".join(n.produces or ("(none)",))
-                             + " to .sia/result.json: {\"artifacts\": {" + ", ".join(f"\"{k}\": \"...\"" for k in n.produces) + "}}. "
-                             "The recorded pass is kept; do not rewrite verdict; to change it to fail, write "
-                             '{"verdict": "fail", "report": "..."} in the review round. '
-                             "Submit it in the review round, not the skill round.", True)
-            return _next(n.role, n.id,
-                         f"你刚才在技能轮里写的判定不作数。此前的通过判定已记下，{_tgt()['note']['label']}已合格，只差产物。"
-                         "请回到审查轮，在 .sia/result.json 里补交产物 " + ", ".join(n.produces or ("（无）",))
-                         + "：{\"artifacts\": {" + ", ".join(f"\"{k}\": \"...\"" for k in n.produces) + "}}。"
-                         "已记下的通过判定保留，不用重写 verdict；要改成不通过就在审查轮里明确写 {\"verdict\": \"fail\", \"report\": \"...\"}。"
-                         "这一轮请在审查轮里直接交，不要放在技能轮里。", True)
-        if st.get("skill_verdict"):
-            return _next(n.role, n.id, f"你刚才在技能轮里写的判定不作数，这一站还没有判定。请回到审查轮，在 .sia/result.json 里重新下判定："
-                         "{\"verdict\": \"pass\" 或 \"fail\", \"report\": \"审查结论全文\"}，并给全产物 "
-                         + ", ".join(n.produces or ("（无）",)) + "。", True)
+            return _next(n.role, n.id, kickoff.line_recorded_pass(n.produces, note_ok=True, skill_round=True), True)
+        if skill_turn:
+            return _next(n.role, n.id, kickoff.line_no_verdict(n.produces, skill_round=True), True)
         if note:
             label = _tgt()["note"]["label"]
-            if _project():
-                return _next(n.role, n.id,
-                             f"You passed the change, but the {label} is not acceptable (rewrite {note['tries']} of at most "
-                             f"{MAX_NOTE_RETRIES}):\n- " + "\n- ".join(note["bad"])
-                             + "\nRewrite change-note.md in the review area root and put the same full text in change_note "
-                             "in .sia/result.json. The recorded pass is kept; do not rewrite verdict; to change it to fail, "
-                             'write {"verdict": "fail", "report": "..."}. '
-                             "Submit it in the review round, not the skill round.\n" + _tgt()["note"]["template"], True)
-            return _next(n.role, n.id,
-                         f"你判定通过，但{label}不合格（第 {note['tries']} 次退回重写，最多 {MAX_NOTE_RETRIES} 次）：\n- "
-                         + "\n- ".join(note["bad"])
-                         + "\n请重写把关区根目录的 change-note.md，并把同样的全文放进 .sia/result.json 的 change_note 字段。"
-                         "已记下的通过判定保留，不用重写 verdict；要改成不通过就明确写 {\"verdict\": \"fail\", \"report\": \"...\"}。"
-                         "这一轮请在审查轮里直接交，不要放在技能轮里。\n" + _tgt()["note"]["template"], True)
-        return _next(n.role, n.id, f"节点 {n.id} 还没做完：需要在 .sia/result.json 里写 "
-                     "{\"verdict\": \"pass\" 或 \"fail\"}（已记下通过的判定则不用重写），并给全产物 "
-                     + ", ".join(n.produces or ("（无）",)) + "。", True)
+            return _next(n.role, n.id, kickoff.line_note_rewrite(
+                note["bad"], note["tries"], MAX_NOTE_RETRIES, _tgt()["note"]["template"],
+                skill_round=False, label=label), True)
+        if st["verdicts"].get(n.id) == "pass":
+            return _next(n.role, n.id, kickoff.line_recorded_pass(n.produces, note_ok=True), True)
+        return _next(n.role, n.id, kickoff.line_no_verdict(n.produces), True)
     if not newly:
         return None
     nxt = _current(defn, done)
@@ -1006,8 +953,8 @@ def _line_output(out: dict, line, h: list[dict]) -> dict:
             last[e["role"]] = _owner(e.get("step"), ids, last.get(e["role"]))
     owner = _owner(n["step"], ids, last.get(seat))
     prompt = n["prompt"]
-    if seat == REVIEWER and owner in reviewing and not prompt.startswith(f"/{PLUGIN}:"):
-        prompt = slash("code-review", f"审查 {REVIEW_COPY}/ 目录里的仓库。\n{prompt}")
+    if owner in reviewing and not prompt.startswith(f"/{PLUGIN}:"):
+        prompt = kickoff.line_review_prefix(REVIEW_COPY, prompt)
     step = _encode_station(n["step"])
     out["next"] = {"role": seat, "station": owner if owner in ids else step, "step": step, "prompt": prompt,
                    "continue": bool(n["continue"]) and owner is not None and last.get(seat) == owner}
@@ -1056,10 +1003,7 @@ def _decide(msg: dict, defn=None) -> dict:
             cur = _current(defn, _walk(defn, h, item)[0])
             if cur and cur.kind == "agent" and cur.role == role:
                 step = cur.id
-        if _ordinary():
-            return _next(role, step, kickoff.kernel_reply(last.get("output", ""), last.get("data")), True)
-        return _next(role, step, f"内核的答复：{last.get('output', '')}\n"
-                                   f"{json.dumps(last.get('data') or {}, ensure_ascii=False)}", True)
+        return _next(role, step, kickoff.kernel_reply(last.get("output", ""), last.get("data")), True)
     r = last.get("result") if isinstance(last.get("result"), dict) else {}
     if wrapping:
         return _reviewer_wrapup(h, r, wrapping, defn,
@@ -1124,7 +1068,7 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
             _record_end(False, f'The Line did not pass: the work was reported as done before station '
                                f'"{defn.wrapup.node}" passed it: {summary}')
             return _next(REVIEWER, "wrapup:fail",
-                         _wrapup_prompt("fail (the last review failed and the builder wrapped up without fixing it)",
+                         _wrapup_text("fail (the last review failed and the builder wrapped up without fixing it)",
                                         False), True)
         if ok and legacy and _walk(defn, h, item)[3]["gate_refused"]:
             # review_copy 被内核拒绝后没有再办成、没经过审查，动手方就报 done：不能当作通过，按不通过收尾
@@ -1133,7 +1077,7 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
         if legacy and any(e.get("role") == REVIEWER for e in h):
             _record_end(ok, _builder_end(ok, summary))
             return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
-                         _wrapup_prompt("pass, and the builder wrapped up" if ok else "the builder gave up", ok), True)
+                         _wrapup_text("pass, and the builder wrapped up" if ok else "the builder gave up", ok), True)
         if not legacy:  # 声明了收尾的 Line，动手方自己报 done 也不能跳过收尾
             done_set, _n, arts, gst = _walk(defn, h, item)
             pending = gst["gate_failed"] or gst["gate_refused"]
@@ -1160,7 +1104,8 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
         return _finish(defn, False, f"The Line did not pass: {idle} turns in a row ended without a result.", role)
     if _ordinary():
         return _next(role, "work", kickoff.IDLE, True)
-    return _next(role, "work", f"你这一轮没有在 .sia/result.json 里写下一步。\n{PROTOCOL}", True)
+    cur = _current(defn, _walk(defn, h, item)[0])
+    return _next(role, "work", kickoff.line_idle(cur.produces if cur is not None else ()), True)
 
 
 def _bad_note(r: dict, item: dict | None = None, before: list[dict] | None = None) -> list[str]:
@@ -1236,7 +1181,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
             if _skill_streak(h, REVIEWER) > MAX_SKILL_REQUESTS:
                 _record_end(False, _skill_cap_text(_review_station(defn)))
                 return _next(REVIEWER, "wrapup:fail",
-                             _wrapup_prompt(f"fail (the reviewer asked for a skill more than {MAX_SKILL_REQUESTS} times in a row)",
+                             _wrapup_text(f"fail (the reviewer asked for a skill more than {MAX_SKILL_REQUESTS} times in a row)",
                                             False), True)
             return req
     if r.get("verdict") == "pass":
@@ -1247,7 +1192,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
             tries = _note_tries(h, item)
             if tries > MAX_NOTE_RETRIES:
                 _record_end(False, _note_cap_text(_review_station(defn), bad))
-                return _next(REVIEWER, "wrapup:fail", _wrapup_prompt(
+                return _next(REVIEWER, "wrapup:fail", _wrapup_text(
                     f"fail (the change note was sent back {MAX_NOTE_RETRIES} times and is still not acceptable)", False), True)
             # 修毛病的单（#744、#748）：说明里有围栏在输出自带的反引号行上提前收尾时，说出原因和改法。
             short = _fence_too_short(r.get("change_note"), _repro(h[:-1])) if is_bugfix(item) else 0
@@ -1261,7 +1206,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
     if fails > MAX_RETURNS:
         _record_end(False, _return_cap_text(_review_station(defn), MAX_RETURNS, report))
         return _next(REVIEWER, "wrapup:fail",
-                     _wrapup_prompt(f"fail (returned to the builder {MAX_RETURNS} times, the limit)", False), True)
+                     _wrapup_text(f"fail (returned to the builder {MAX_RETURNS} times, the limit)", False), True)
     return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item), last=fails == MAX_RETURNS), True)
 
 
