@@ -409,3 +409,9 @@ def cli(args, data=None):
     out, code = run_text(text, rest[0], as_json=as_json, extra=extra)
     print(out)
     return code
+
+
+if __name__ == "__main__":
+    out, code = run()
+    print(out)
+    raise SystemExit(code)
