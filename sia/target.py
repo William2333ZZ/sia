@@ -10,10 +10,9 @@ DIR = Path(__file__).parent / "targets"
 REVIEW_COPY = "copy"  # Directory name of the review copy in the review area.
 
 _PROJECT_KEYS = {"name": str, "repo": str, "branch": str, "check": list, "check_text": str, "empty": bool}
-_NOTE_KEYS = {"label", "sections", "template", "prompt", "number_section", "forbid_cost"}
-_NOTE_OPTIONAL_KEYS = {"aliases", "legacy", "lang"}  # aliases: 别的标题写法 -> 小节名；legacy: 旧版交付说明的三节标题，仍算合格；lang: "en" 时不合格原因用英文说
-_STR_KEYS = ("name", "review_range", "followup_prefix", "not_adopted")
-_OPTIONAL_STR_KEYS = ("wrapup_extra", "source_close")
+_NOTE_KEYS = {"sections", "number_section", "forbid_cost"}
+_NOTE_OPTIONAL_KEYS = {"aliases", "legacy"}  # aliases: other heading spellings -> section name; legacy: old delivery-note headings that still pass
+_STR_KEYS = ("name", "followup_prefix")
 
 
 class TargetError(ValueError):
@@ -22,7 +21,6 @@ class TargetError(ValueError):
 
 def _validate(t: dict, whose: str) -> dict:
     bad = [k for k in _STR_KEYS if not isinstance(t.get(k), str)]
-    bad += [k for k in _OPTIONAL_STR_KEYS if k in t and not isinstance(t[k], str)]
     n = t.get("note")
     aliases = n.get("aliases", {}) if isinstance(n, dict) else None
     legacy = n.get("legacy", []) if isinstance(n, dict) else None
@@ -30,9 +28,7 @@ def _validate(t: dict, whose: str) -> dict:
             and isinstance(aliases, dict)
             and all(isinstance(k, str) and isinstance(v, str) for k, v in aliases.items())
             and isinstance(legacy, list) and all(isinstance(h, str) and h in aliases for h in legacy)
-            and ("lang" not in n or n["lang"] in ("en", "zh"))
             and isinstance(n["sections"], list) and n["sections"]
-            and isinstance(n["template"], str) and isinstance(n["prompt"], str) and isinstance(n["label"], str)
             and isinstance(n["forbid_cost"], bool)
             and (n["number_section"] in n["sections"] or n["number_section"] is None)):
         bad.append("note")

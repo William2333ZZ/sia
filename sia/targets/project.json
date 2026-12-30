@@ -1,12 +1,7 @@
 {
  "name": "{name}",
- "wrapup_extra": "\n项目 Run 里提的单（file_issue）都建在 SIA 仓库，并自动带这个项目的标签，默认算这个项目的后续。只有问题确实出在 SIA 的 Line 本身时才用 file_issue 提，这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身。",
- "review_range": "这次的全部改动（起点是说明为\"基线\"的提交；找不到就把仓库里的全部内容当作改动）",
  "followup_prefix": "[{name}] ",
- "not_adopted": "\n注意：这一项没有交付。审查副本里的 HEAD 是没被采用的候选，不是项目现状。\n提新 issue 之前，先在起点提交上复现现象；不要以审查副本的 HEAD 为准。",
  "note": {
-  "label": "change note",
-  "lang": "en",
   "sections": [
    "What changed",
    "What ran",
@@ -24,8 +19,6 @@
    "没做什么"
   ],
   "number_section": null,
-  "forbid_cost": false,
-  "prompt": "When you pass the change, write change-note.md in the review area root: the change note, in plain English for the person who will use the project. Use exactly the four headings below: ## What changed (first line: what somebody who uses it will notice, in one plain sentence without code; then more where it is needed; new dependencies are listed here), ## What ran (first line: how many tests passed and how many of them are new), ## How to try it (one command, or which file to open, and what to see then), ## What was not done (each thing with its reason, or \"None: ...\"; never empty). Put the same full text in change_note in result.json. The Kernel puts it in the project repository's PR body. A note that fails the check is sent back for rewrite.",
-  "template": "## What changed\nWhat somebody who uses it will notice, in one plain sentence without code. More below where it is needed; new dependencies are listed here.\n\n## What ran\nHow many tests passed and how many of them are new.\n\n## How to try it\nOne command, or which file to open, and what to see then.\n\n## What was not done\nEach thing with its reason, or \"None: ...\". Never empty.\n"
+  "forbid_cost": false
  }
 }

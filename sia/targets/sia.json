@@ -1,26 +1,20 @@
 {
  "name": "SIA",
- "review_range": "从提交\"基线\"到 HEAD 的改动",
  "followup_prefix": "",
- "not_adopted": "\n注意：这一项没有换上。运行版本仍是“基线”提交；审查副本里的 HEAD 是没被采用的候选，不是现状。\n提新 issue 之前，先用基线复现现象：用 git log --oneline 找到说明为\"基线\"的提交号，\n再用 git show <提交号>:路径 看基线里的文件；不要以审查副本的 HEAD 为准。",
- "source_close": "\n如果任务单里写明“取自 #N”（来源单），请在变更说明的“改了什么”一节里列出一行：\n“这张单做成后可以关掉的来源单：#N（全部做成）/ #N 第 x 条（部分做成，剩下哪条）”。\n只列出来，关单本身由决定方做；任务单没写“取自 #N”就不用写。\n",
  "note": {
-  "label": "变更说明",
   "sections": [
-   "改了什么",
-   "跑了什么",
-   "没跑什么",
-   "退回几次"
+   "What changed",
+   "What ran",
+   "What did not run",
+   "Returns"
   ],
   "aliases": {
-   "What changed": "改了什么",
-   "What ran": "跑了什么",
-   "What did not run": "没跑什么",
-   "Returns": "退回几次"
+   "改了什么": "What changed",
+   "跑了什么": "What ran",
+   "没跑什么": "What did not run",
+   "退回几次": "Returns"
   },
-  "template": "## 改了什么\n第一行写使用它的人会注意到什么，一句大白话，不带代码（sia versions 会取这一句）；需要的话再往下展开。\n\n## 跑了什么\n第一行写通过了多少个测试、其中有多少个是新的；下面逐条写实际跑过的检查和结果，例如：python3 -m unittest discover -s sia -t .：通过。\n\n## 没跑什么\n逐条写没跑的检查和原因；确实都跑了就写“无：……”，不能留空。\n\n## 退回几次\n一个数字：把关方判不通过、退回给动手方的次数，例如 0。\n",
-  "number_section": "退回几次",
-  "forbid_cost": true,
-  "prompt": "判定通过时，在把关区根目录写 change-note.md：给决定方看的大白话变更说明，格式固定为下面四节：第一行写使用它的人会注意到什么，一句不带代码的大白话；跑了什么的第一行写通过了多少个测试、有多少个是新的（没跑的检查必须写出来；不写花了多少钱）；没有它，内核不会换上新版本。同样的全文还要放进 result.json 的 change_note 字段，格式不合格会被退回重写。"
+  "number_section": "Returns",
+  "forbid_cost": true
  }
 }

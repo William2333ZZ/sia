@@ -104,10 +104,11 @@ LINE_ASK = ('To start a skill write {"skill": "<name>", "args": "..."} (yours: @
 VERDICT_WHY = ('On fail add "why": one plain sentence (at most 160 characters, no names from the code) '
                "on what does not work yet.")
 LINE_VERDICT = ('Write .sia/result.json: {"verdict": "pass" | "fail", "report": "<the full review>", '
-                '"followups": [{"title": "...", "body": "..."}]}. Followups are optional: what you found outside '
-                "the acceptance criteria. On fail, name each problem in the report: it goes verbatim to the station "
-                "the work is sent back to. " + VERDICT_WHY + " To ask the decision-maker what to build or which "
-                "tradeoff to take, not technical facts: " + QUESTION + ".")
+                '"change_note": "<text of change-note.md>", "followups": [{"title": "...", "body": "..."}]}. '
+                "Followups are optional: what you found outside the acceptance criteria. On fail, name each "
+                "problem in the report: it goes verbatim to the station the work is sent back to. " + VERDICT_WHY
+                + " To ask the decision-maker what to build or which tradeoff to take, not technical facts: "
+                + QUESTION + ".")
 
 REVIEWER_HEAD = f"""\
 {REVIEW_SKILL} {WORKER} Then review the way {PSTACK}/skills/interrogate/SKILL.md says, alone (no panel/worktrees): try to break the change, report only findings you ran, rerun each before reporting, and say what else its cause reaches.
@@ -129,11 +130,14 @@ REVIEWER_LESSONS = ("The Kernel put ./lessons.md (the running version's) in the 
 NOTE_ASK = ("On pass, write change-note.md here with exactly: ## What changed (first line: what somebody who uses "
             "it will notice, in one plain sentence without code), ## What ran (first line: how many tests passed "
             "and how many of them are new), ## What did not run (never empty), ## Returns (a number). No costs.")
+# The reviewer works beside copy/, and one of the first notes in this form told its reader to open copy/index.html;
+# the person who reads the note has no such folder, so paths are as in the project and never copy/.
 PROJECT_NOTE_ASK = ("On pass, write change-note.md here in English with exactly: ## What changed (first line: what "
                     "somebody who uses it will notice, in one plain sentence without code; more below where it is "
                     "needed; new dependencies are listed here), ## What ran (first line: how many tests passed and "
-                    "how many of them are new), ## How to try it (one command, or which file to open, and what to "
-                    "see then), ## What was not done (each thing with its reason, or \"None: ...\"; never empty).")
+                    "how many of them are new), ## How to try it (one command, or which file to open, with paths as "
+                    "in the project and never copy/, and what to see then), ## What was not done (each thing with "
+                    "its reason, or \"None: ...\"; never empty).")
 REVIEWER_TAIL = """\
 Fail only for (1) an acceptance criterion not met or (2) the change breaking behaviour that worked before; label each reason 1 or 2. All else, and what no user would hit, goes in followups.
 If a criterion cannot be met with the builder's actions, do not fail for it: write {"amend": {"body": "...", "reason": "..."}} or .sia/question.md instead of a verdict.
@@ -146,16 +150,6 @@ REVIEWER_LAST = ("This is the last look: a fail ends the work and throws the who
                  "earlier finding is still there, for a reason 2, when a criterion is not met at all, or when what is "
                  "left can do harm. When all that is left are single cases in which a criterion is not met, pass: put "
                  "them first in followups, each with the command that shows it, and say so under What changed.")
-
-# The change note the reviewer kickoff asks for, in the shape of a target's "note" (sia/target.py).
-# aliases: the Chinese section names used before #828 are still read as these sections.
-NOTE = {
-    "label": "change note", "lang": "en",
-    "sections": ["What changed", "What ran", "What did not run", "Returns"],
-    "aliases": {"改了什么": "What changed", "跑了什么": "What ran", "没跑什么": "What did not run", "退回几次": "Returns"},
-    "number_section": "Returns", "forbid_cost": True,
-    "prompt": NOTE_ASK,
-}
 
 PASS = 'The reviewer passed the change. Write {"done": "<one paragraph>"}.'
 IDLE = "You wrote no next step in .sia/result.json. Write one: handoff, done, give_up, amend, or a question."
@@ -184,9 +178,6 @@ WRAPUP = """\
 The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place ({{"file_issue": {{"title","body"}}}}; the title says in plain words what gets better, in at most 70 characters), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}), or {{"skill": "retro"|"triage"}}. Nothing left: {{"done": true}}. """ + READY_FOR_AGENT
 # #44, #46: after a fail the review copy holds a candidate nobody adopted, and reviewers took it for the present state.
 NOT_ADOPTED = 'This change was not adopted: the running version is still "start". Reproduce on start before you file anything.'
-# A Line package's wrap-up on a failed review: the target descriptions' not_adopted is no longer read.
-LINE_NOT_ADOPTED = ('This change was not adopted: the candidate in the review copy was not taken. '
-                    "Reproduce a fault on the start commit before you file anything.")
 
 
 def _outside_fences(lines: list[str]) -> list[int]:
@@ -417,8 +408,8 @@ def line_review_prefix(copy: str, text: str) -> str:
 
 def line_no_verdict(produces=(), skill_round: bool = False) -> str:
     ask = ('Write .sia/result.json: {"verdict": "pass" | "fail", "report": "<the full review>", '
-           '"followups": [{"title": "...", "body": "..."}]}. On a pass add "change_note" with the full text of '
-           'change-note.md. Artifacts may come with it or in a later turn'
+           '"change_note": "<text of change-note.md>", "followups": [{"title": "...", "body": "..."}]}. '
+           'Artifacts may come with it or in a later turn'
            + (": " + _artifacts(produces) if produces else "") + ".")
     if skill_round:
         return f"{LINE_SKILL_NOT_COUNT} No verdict was written yet. Write it again in the review round. {ask}"
@@ -435,23 +426,6 @@ def line_recorded_pass(produces=(), note_ok: bool = False, skill_round: bool = F
         text = f"{LINE_SKILL_NOT_COUNT} {text} Submit it in the review round, not the skill round."
     return text
 
-
-
-def line_note_rewrite(bad, tries: int, most: int, template: str, skill_round: bool = False,
-                      label: str = "change note") -> str:
-    if skill_round:
-        text = (f"{LINE_SKILL_NOT_COUNT} The earlier pass is recorded, but the {label} is still not acceptable "
-                f"(rewrite {tries} of at most {most}):\n- " + "\n- ".join(bad)
-                + "\nGo back to the review round, rewrite change-note.md in the review area root, and put the "
-                  "same full text in change_note in .sia/result.json.")
-    else:
-        text = (f"You passed the change, but the {label} is not acceptable (rewrite {tries} of at most {most}):\n- "
-                + "\n- ".join(bad)
-                + "\nRewrite change-note.md in the review area root and put the same full text in change_note in "
-                  ".sia/result.json.")
-    return (text + " The recorded pass is kept; do not rewrite verdict; to change it to fail, write "
-            '{"verdict": "fail", "report": "..."} in the review round. '
-            "Submit it in the review round, not the skill round.\n" + template)
 
 
 def line_idle(produces=()) -> str:
@@ -548,9 +522,9 @@ def followups_title(first: str, count: int) -> str:
     return first if count == 1 else f"{first} (and {count - 1} more)"
 
 
-def note_rewrite(bad: list[str], tries: int, most: int, has_order: bool, hint: str = "", note=None) -> str:
+def note_rewrite(bad: list[str], tries: int, most: int, has_order: bool, hint: str = "",
+                 project: bool = False) -> str:
     """Sent to a reviewer whose pass came with a change note that does not hold up. A bare request cannot be amended."""
-    note = note or NOTE
     way_out = ('If the Order itself is the problem, write {"amend": {"body": "...", "reason": "..."}} or '
                ".sia/question.md instead." if has_order else
                "If the task itself is the problem, write .sia/question.md instead.")
@@ -558,5 +532,5 @@ def note_rewrite(bad: list[str], tries: int, most: int, has_order: bool, hint: s
             + "\n- ".join(bad) + hint
             + '\nRewrite change-note.md here and put the same text in "change_note" in .sia/result.json. '
             "Your verdict, report and followups are kept; write a key again only to change it.\n"
-            + way_out + "\n" + note["prompt"])
+            + way_out + "\n" + (PROJECT_NOTE_ASK if project else NOTE_ASK))
 

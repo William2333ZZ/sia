@@ -306,12 +306,9 @@ class SourceLanguage(unittest.TestCase):
 
     STILL_CHINESE = [
         "__init__.py",
-        "change_note.py",
         "definition.py",
         "kickoff.py",
-        "target.py",
         "tests/test_absorbed_code.py",
-        "tests/test_change_note.py",
         "tests/test_decision_cases_full.py",
         "tests/test_definition.py",
         "tests/test_goal_doc.py",

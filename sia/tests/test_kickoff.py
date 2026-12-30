@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sia import change_note, kickoff, orchestrate, workflow
+from sia import change_note, kickoff, orchestrate, target, workflow
 from sia.tests.test_line_package import run_line
 from sia.tests.test_workflow import IMPL, REV, call, kernel
 
@@ -92,8 +92,8 @@ PROJECT_NOTE_ASK = (
     "On pass, write change-note.md here in English with exactly: ## What changed (first line: what somebody who uses "
     "it will notice, in one plain sentence without code; more below where it is needed; new dependencies are listed "
     "here), ## What ran (first line: how many tests passed and how many of them are new), ## How to try it (one "
-    "command, or which file to open, and what to see then), ## What was not done (each thing with its reason, or "
-    "\"None: ...\"; never empty).")
+    "command, or which file to open, with paths as in the project and never copy/, and what to see then), "
+    "## What was not done (each thing with its reason, or \"None: ...\"; never empty).")
 PROJECT_NOTE = ("## What changed\nThe login page is now available.\n\n## What ran\n12 tests passed, 2 new.\n\n"
                 "## How to try it\nRun npm start and open http://localhost:3000.\n\n"
                 "## What was not done\nNone: everything asked for was done.\n")
@@ -537,9 +537,11 @@ class NoteFirstLines(unittest.TestCase):
         for part in ("## What changed (first line: what somebody who uses it will notice, in one plain sentence "
                      "without code", "new dependencies are listed here",
                      "## What ran (first line: how many tests passed and how many of them are new)",
-                     "## How to try it (one command, or which file to open, and what to see then)",
+                     "## How to try it (one command, or which file to open, with paths as in the project and never "
+                     "copy/, and what to see then)",
                      "## What was not done (each thing with its reason, or \"None: ...\"; never empty)"):
             self.assertIn(part, p)
+        self.assertIn(kickoff.PROJECT_NOTE_ASK, p)
         tail = p[p.index("On pass, write change-note.md here"):]
         self.assertTrue(all(ord(c) < 128 for c in tail), tail)
 
@@ -548,19 +550,19 @@ class ChangeNote(unittest.TestCase):
     """Criterion 3: the note's section names are English now; the Chinese names are still read."""
 
     def test_the_english_note_the_kickoff_asks_for_is_accepted(self):
-        self.assertEqual(change_note.problems(NOTE, kickoff.NOTE), [])
+        self.assertEqual(change_note.problems(NOTE, target.SIA["note"]), [])
         self.assertEqual(decide(handoff(), COPY, passed())["next"]["role"], IMPL)
 
     def test_the_old_chinese_note_is_still_accepted(self):
-        self.assertEqual(change_note.problems(OLD_NOTE, kickoff.NOTE), [])
+        self.assertEqual(change_note.problems(OLD_NOTE, target.SIA["note"]), [])
         self.assertEqual(decide(handoff(), COPY, passed(OLD_NOTE))["next"]["role"], IMPL)
         mixed = NOTE.replace("## What ran", "## 跑了什么").replace("## Returns", "## 退回几次：")
-        self.assertEqual(change_note.problems(mixed, kickoff.NOTE), [])
+        self.assertEqual(change_note.problems(mixed, target.SIA["note"]), [])
 
     def test_headings_are_read_whatever_their_case_or_trailing_text(self):
         note = NOTE.replace("## What changed\n", "## what changed: ").replace("## Returns", "### RETURNS")
-        self.assertEqual(change_note.problems(note, kickoff.NOTE), [])
-        self.assertEqual(change_note.parse(note, kickoff.NOTE["sections"], kickoff.NOTE["aliases"])["What changed"],
+        self.assertEqual(change_note.problems(note, target.SIA["note"]), [])
+        self.assertEqual(change_note.parse(note, target.SIA["note"]["sections"], target.SIA["note"]["aliases"])["What changed"],
                          "sia versions prints a line for an empty list.")
 
     def test_what_is_wrong_is_said_in_english_by_section_name(self):
@@ -571,7 +573,7 @@ class ChangeNote(unittest.TestCase):
                  (NOTE + "\nIt cost $3.\n", "the change note must not say what anything cost"),
                  (OLD_NOTE.replace("## 跑了什么\n- 新测试：通过\n\n", ""), 'section "What ran" is missing'))
         for note, why in cases:
-            self.assertEqual(change_note.problems(note, kickoff.NOTE), [why])
+            self.assertEqual(change_note.problems(note, target.SIA["note"]), [why])
             nxt = decide(handoff(), COPY, passed(note))["next"]
             self.assertEqual((nxt["role"], nxt["step"], nxt["continue"]), (REV, "review", True), why)
             self.assertIn("(rewrite 1 of at most 2):\n- " + why + "\n", nxt["prompt"])

@@ -164,14 +164,6 @@ class Review(unittest.TestCase):
             self.assertEqual(nxt["step"], "review")
             self.assertIn(f"rewrite 1 of at most {n}", nxt["prompt"])
 
-    def test_template_copy_as_change_note_is_sent_back(self):
-        from sia import change_note
-        copied = call(REV, {"verdict": "pass", "change_note": change_note.TEMPLATE}, step="review")
-        for item in (KL, None):  # 模板的“退回几次”一节是占位说明，不是数字
-            nxt = decide(copied, item=item)["next"]
-            self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
-            self.assertIn('"Returns" must start with a number', nxt["prompt"])
-
     def test_pass_with_duration_in_change_note_is_not_sent_back(self):
         from sia.tests.test_change_note import SAMPLE
         note = SAMPLE.replace("：通过", "：通过，花了 3 秒，2 元组用例也过")
@@ -493,18 +485,6 @@ class SourceCloseHint(unittest.TestCase):
         self.assertEqual(n["step"], "review")
         self.assertIn("有问题", n["prompt"])
         self.assertTrue(n["prompt"].endswith("No costs.\n" + self.ASK))
-
-    def test_project_run_review_prompt_does_not(self):
-        proj = {"name": "front", "repo": "someone/sia-front", "branch": "main",
-                "check": ["npm", "test"], "check_text": "npm test", "empty": False}
-        self.assertNotIn("可以关掉的来源单", self._review(project=proj)["prompt"])
-
-    def test_note_with_the_source_line_passes_the_note_check(self):
-        from sia import change_note
-        note = ("## 改了什么\n给审查提示加了来源单提示。\n这张单做成后可以关掉的来源单：#502 第 1 条（部分做成，剩下第 2、3 条）\n\n"
-                "## 跑了什么\n- python3 -m unittest discover -s sia -t .：通过\n\n## 没跑什么\n无：都跑了。\n\n## 退回几次\n0\n")
-        self.assertEqual(change_note.problems(note), [])
-
 
 LONG = "验收条件：" + "".join(f"第{i}条：这一条要求写得很具体。" for i in range(1, 30))
 
