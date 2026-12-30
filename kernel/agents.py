@@ -100,6 +100,9 @@ class CallOutcome:
     pstack_unreadable: str = ""
     # None when none of its tools was to write a file, or the program's output does not show it.
     writes: Writes | None = None
+    # The model's last reply was cut at its greatest length and is lost, but its session can go on from before it
+    # (step.once_more).
+    cut: bool = False
 
     def __post_init__(self) -> None:
         if self.ok and self.stop is not None:
@@ -366,6 +369,13 @@ LOGIN_FAILED = re.compile(
     r"|Please log ?in|not logged in|access token could not be refreshed", re.I)
 # How Claude Code says that its model service was not there for it, or had no room (likewise).
 CLAUDE_CUT_OFF = re.compile(r"Unable to connect|Connection error|timed out|overloaded|temporarily limiting|API Error: (?:5\d\d|429)\b", re.I)
+CLAUDE_CUT = re.compile(r"response exceeded the \d+ output token maximum")  # that its model's reply was cut (CallOutcome.cut)
+CUT_FIX = "Split the Order into smaller ones."
+
+
+def can_go_on(session: str) -> bool:
+    """Whether a session of this name can be asked again: the name goes into a command line and a file name."""
+    return bool(launcher.SESSION_ID.fullmatch(session or ""))
 
 
 def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOutcome:
@@ -390,6 +400,8 @@ def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
                 plan_usage.claude_tokens(stdout))
     if out.stop is None and CLAUDE_CUT_OFF.search(out.error):
         out = dataclasses.replace(out, stop=Unavailable(), fix=CUT_OFF_FIX)
+    if out.stop is None and CLAUDE_CUT.search(out.error):
+        out = dataclasses.replace(out, fix=CUT_FIX, cut=can_go_on(out.session_id))
     return dataclasses.replace(out, pstack_reads=claude_tool_calls_under(stdout, launcher.PLUGINS["pstack"].copy))
 
 
@@ -1408,6 +1420,7 @@ def cursor_problem(settings: Cursor, sia_home: Path) -> str:
 
 CURSOR_REPORT = "Error: "
 CURSOR_REPORT_MAX = 500  # characters of its report kept in the record
+CURSOR_CUT = "max_tokens_truncation"  # its error_kind when the model's reply was cut at its greatest length
 # How EGRESS_BOOT ends when it cannot listen on the call's port: cursor-agent never started.
 PORT_IN_USE = re.compile(r"OSError: \[Errno \d+\] Address already in use \(while attempting to bind on address "
                          r"\('127\.0\.0\.1', (\d+)\)\)\Z")
@@ -1418,16 +1431,17 @@ def endpoint_settings(section: str) -> str:
     return f"{section}.base_url and the model names in the Kernel config's {section} section"
 
 
-def cursor_failure(stderr: str, started: bool, exit_code: int) -> tuple[str, str, bool]:
-    """Why a call with no result line failed, what a person can do, and whether that is a cause of the program's own
-    (CallOutcome.own_cause). cursor-agent prints no result line then: its reason is its last report on standard error,
-    `Error: <why>` on one line or `Error: ... {"message", "http_status"}`. Only a report that ends the text counts, so
-    what a command printed after one is not taken for the program's words."""
+def cursor_failure(stderr: str, session: str, exit_code: int) -> dict:
+    """What the outcome of a call with no result line says (fields of CallOutcome): why it failed (output) and what a person
+    can do (fix), with own_cause and cut where they hold. cursor-agent prints no result line then: its reason is its last
+    report on standard error, `Error: <why>` on one line or `Error: ... {"message", "http_status", "error_kind"}`. Only a
+    report that ends the text counts, so what a command printed after one is not taken for the program's words."""
     lines = filelock.json_lines(stderr.strip())
-    if not started and lines and (port := PORT_IN_USE.search(lines[-1])):
-        return (f"Cursor did not start: port {port[1]}, its way to the model gateway, was in use by another program on "
-                f"this machine.", f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who "
-                                  "uses this one.", True)
+    if not session and lines and (port := PORT_IN_USE.search(lines[-1])):
+        return {"output": f"Cursor did not start: port {port[1]}, its way to the model gateway, was in use by another program "
+                          "on this machine.",
+                "fix": f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who uses this one.",
+                "own_cause": True}
     at = max((i for i, line in enumerate(lines) if line.startswith(CURSOR_REPORT)), default=None)
     report = "" if at is None else "\n".join(lines[at:])[len(CURSOR_REPORT):]
     said = report if at == len(lines) - 1 else ""
@@ -1436,16 +1450,20 @@ def cursor_failure(stderr: str, started: bool, exit_code: int) -> tuple[str, str
             refused = json.loads(report[report.index("{"):])
         except (ValueError, RecursionError):
             refused = {}
+        if refused.get("error_kind") == CURSOR_CUT:
+            return {"output": "The model's reply grew longer than it can give in one piece, so it was cut off and lost.",
+                    "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session)}
         if refused.get("message"):
             status = refused.get("http_status")
-            return (f"Cursor said: {wiped(str(refused['message']), CURSOR_REPORT_MAX)}.",
-                    f"Check {endpoint_settings(Cursor.section)}.", isinstance(status, int) and status < 500)
+            return {"output": f"Cursor said: {wiped(str(refused['message']), CURSOR_REPORT_MAX)}.",
+                    "fix": f"Check {endpoint_settings(Cursor.section)}.", "own_cause": isinstance(status, int) and status < 500}
     if said == "max turns reached":
-        return (f"Cursor reached its cap of {CURSOR_MAX_TURNS} turns for one call before it finished.",
-                "What it wrote is kept in the workspace; the Kernel takes no result from it, because nothing says a call "
-                "that was cut off had finished its work. Split the Order into smaller ones.", True)
-    return (f"Cursor said: {wiped(said, CURSOR_REPORT_MAX)}." if said else
-            f"Cursor gave no result (it exited with code {exit_code})."), "Read its full output in this Run's process log.", False
+        return {"output": f"Cursor reached its cap of {CURSOR_MAX_TURNS} turns for one call before it finished.",
+                "fix": "What it wrote is kept in the workspace; the Kernel takes no result from it, because nothing says a call "
+                       "that was cut off had finished its work. Split the Order into smaller ones.", "own_cause": True}
+    return {"output": f"Cursor said: {wiped(said, CURSOR_REPORT_MAX)}." if said else
+                      f"Cursor gave no result (it exited with code {exit_code}).",
+            "fix": "Read its full output in this Run's process log."}
 
 
 def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
@@ -1455,8 +1473,7 @@ def cursor_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome
     only the gateway decides for a program that relays (ADR-0035)."""
     out, usage = parse_claude_json(stdout, exit_code), {}
     if out.session_total_usd is None:
-        why, fix, own = cursor_failure(stderr, bool(out.session_id), exit_code)
-        out = dataclasses.replace(out, output=why, fix=fix, own_cause=own)
+        out = dataclasses.replace(out, **cursor_failure(stderr, out.session_id or "", exit_code))
     for line in filelock.json_lines(stdout):
         try:
             ev = json.loads(line)
