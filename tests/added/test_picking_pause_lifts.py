@@ -126,6 +126,22 @@ class Looks(unittest.TestCase):
         self.assertEqual(self.looks(50), 0, "what a later look reads is not new against a round that read nothing")
         self.assertEqual(self.lifts(), [])
 
+    def test_a_lift_forgets_no_picked_order_that_failed(self):
+        self.looks(1)
+        self.runs[0]["picking"].update(qualified=1, results=[{"issue": 1}, {"issue": 2}])
+
+        def fails(n: int) -> None:
+            self.end(self.start(self.k, f"Order {n}", None, item={"number": n}), "failed")
+        fails(1)
+        self.assertEqual(self.looks(5), 2)
+        self.gh.add()
+        self.assertEqual((self.looks(1), len(self.lifts())), (1, 1))
+        fails(2)
+        self.assertEqual(picking.gate(self.k).kind, "picking-failed", "two in a row, with the lift between them")
+        self.k.record.event("dispatch_unpaused", None, program=picking.KIND)  # what `sia unpause` does
+        gates.clear(self.k, [picking.KIND])
+        self.assertIsNone(picking.gate(self.k), "a person's word starts both counts anew")
+
     def test_a_pause_for_picked_orders_failing_is_not_lifted_alone_or_behind_an_empty_round_pause(self):
         for empty_rounds, shown in ((0, "picking-failed"), (2, "picking-empty")):
             self.setUp()
