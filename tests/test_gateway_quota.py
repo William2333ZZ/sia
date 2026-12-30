@@ -344,6 +344,15 @@ class OneCall(unittest.TestCase):
         self.assertEqual((refused["count"], refused["until"]), (2, None))
         self.assertEqual(gates.exhausted_until(self.k), {})
 
+    def test_a_message_that_said_nothing_is_written_down(self):
+        self.replies = [(200, {}, {"usage": {"input_tokens": 5}})]
+        self.call()
+        self.assertEqual(self.events("empty_message_left_out"), [])
+        with mock.patch(f"{__name__}.ASK", b'{"messages": [{"role": "assistant", "content": ""}, {"role": "user", "content": "go on"}]}'):
+            self.assertEqual(self.call()[0], "ok")
+        (left,) = self.events("empty_message_left_out")
+        self.assertEqual((left["attempt"], left["role"], left["program"]), ("a-0001", "implementer", "opencode"))
+
     def test_the_answers_secrets_reach_no_record(self):
         said = {"error": {"message": f"quota used up for {SECRET}, you sent Bearer {KEY}", "account": SECRET}}
         self.replies = [(429, {"Retry-After": "300", "X-Account": SECRET, "X-Echo": f"Bearer {KEY}"}, said)]
