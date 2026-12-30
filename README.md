@@ -7,6 +7,9 @@ as a change that is reviewed and tested. SIA runs your tests itself before anyth
 
 SIA is young. It runs on a Mac or on Linux, with nothing to host, and nothing starts before you approve it. Linux is still [experimental](#what-you-need).
 
+You choose what does the work: Cursor with almost any model service, Google's Antigravity
+[with Gemini](#use-sia-with-gemini), or Claude Code with your Claude subscription.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/today-dark.webp">
   <img src="docs/assets/today-light.webp" width="1040" alt="The first view of SIA's page. It begins with: SIA runs well. 2 issues are in work, and 1 thing waits for you. Below that is the last hour of the Default Line. Each station has a row: Implement, Review, Check, Deliver and Finished. Bars show the Orders that passed there. On the same clock stand the tokens that SIA wrote, how busy the processor was and how much of that was SIA, and the memory in use. Beside all this a question waits for an answer.">
@@ -112,8 +115,8 @@ You can check each of these in the code.
 |---|---|
 | Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a folder on this computer. If it is no git repository yet, SIA offers to make it one. A command that tests it is best: without tests, only Review looks at a change. Have 2 GB of disk space free. |
+| Use Gemini instead | Google's [Antigravity](https://github.com/google-antigravity/antigravity-cli) for the command line, and a Gemini API key with billing. [Use SIA with Gemini](#use-sia-with-gemini) has the steps. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
-| Use Gemini instead | Google's [Antigravity](https://github.com/google-antigravity/antigravity-cli) for the command line, called `agy`, and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey), with `sia start --agent antigravity`. You need no Antigravity account. This is new. On 30 December 2026, on a Mac, a new home went from `sia start` to a merged first Order with the real program and a scripted model. Gemini itself has not answered yet. |
 | Get pull requests on GitHub | Also `gh`, logged in. For a public repository, SIA first asks whether everyone may read what it writes there. |
 | Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. On a server, `sia open` says how to see the page in the browser on your own computer. Claude Code and Antigravity on Linux are experiments that you turn on yourself. |
 
@@ -140,7 +143,8 @@ has none, it first says what a first one would hold and what stays out, such as 
 it asks:
 
 1. Where to make SIA's own folder, `~/sia-home` unless you name another, and how many minutes a Run may take.
-2. The base URL of your model service, the name of the model, and the API key, which does not show as you type.
+2. The base URL of your model service and the API key, which does not show as you type. SIA then asks the service which
+   models it has, and you choose one.
 3. How many million tokens a Run may use, and how many a day. If you pay by the token, the limit for a day is what bounds
    your bill. SIA then asks the model for one word, and stores nothing until it answers.
 4. Which command tests your project. SIA offers the one that it finds, and tries it once. While there are no tests yet, press Enter.
@@ -170,6 +174,40 @@ answer its questions, and ask for the next thing and start it. With **Connect a 
 there, by clicks alone. If you let `sia start` put SIA among your apps, a click on it opens the page without a terminal.
 On a Mac, press ⌘ and Space, type SIA, and press Enter.
 To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
+
+## Use SIA with Gemini
+
+Google's own coding program, Antigravity, can do the work in place of Cursor, with a Gemini model. You need no Antigravity
+account, only a key for Gemini.
+
+1. Install Antigravity for the command line. Its command is `agy`.
+
+   ```bash
+   curl -fsSL https://antigravity.google/cli/install.sh | bash
+   ```
+
+2. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey), and set up billing for it. Google then
+   charges you for what SIA uses. A key without billing costs nothing, but Google allows it few requests a day, and one
+   small Run can need more.
+3. Have SIA work with it.
+
+   ```bash
+   sia start --agent antigravity
+   ```
+
+SIA asks for the key and for your limits. If your computer reaches Google only through an HTTP proxy, it asks for that too. It
+offers up to three of the Gemini models that Google has for the key. Press Enter, and it takes the first one that answers, or
+type the name of another. Antigravity never sees the key. SIA keeps it, and puts it into each request itself.
+
+In a SIA that you use already, the command is the same. It tries Gemini first, and asks before Gemini takes over. Your
+projects, Orders and limits stay as they are. To change back, run the command once more with the name of the program from
+before, `cursor` or `claude-code`. A SIA that is older than this page needs an [upgrade](docs/operator-guide.md#upgrade) first.
+
+This is new. On 30 December 2026, on a Mac, SIA took a first Order from approval to merge with the real Antigravity and a
+script in place of Google's model. No Gemini model has done work in SIA yet. If you try it, please
+[say how it went](https://github.com/William2333ZZ/sia/issues). On Linux, Antigravity is an experiment that you
+[turn on yourself](docs/operator-guide.md#linux). The operator guide has
+[more on Antigravity](docs/operator-guide.md#antigravity-as-the-worker).
 
 ## Safety limits
 
@@ -259,8 +297,8 @@ it is based on. Both are free, under the MIT license. If something here is wrong
 SIA is free. You pay for the model. With Cursor, your model service charges you for the tokens at its own prices. Tokens
 add up fast: a Run for one very small change took over four million, most of them read from the service's cache, which many
 services charge less for. With Antigravity, Google charges for your Gemini key. A key without billing costs nothing, but
-Google sets how much it may be used in a day, and may use what is sent to improve its products. With Claude Code, Runs use
-your Claude subscription, and `sia status --all` shows how much of your plan is used.
+Google allows it too few requests a day for regular work, and may use what is sent to improve its products. With Claude
+Code, Runs use your Claude subscription, and `sia status --all` shows how much of your plan is used.
 
 ### How long does a Run take?
 

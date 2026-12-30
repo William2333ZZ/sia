@@ -31,9 +31,9 @@ anything. A folder without a git commit gets its [first commit](#a-folder-withou
    Cursor program that cursor.com installs is another one, and SIA cannot use it.
 2. It makes a home for SIA, `~/sia-home` unless you name another folder outside your git repositories. You set how many
    minutes a Run may take.
-3. It asks which model to work with: a model service's base URL, the name of a model there, and an API key.
-   Then you set two limits in tokens, for one Run and for a day. If you pay for what you use, the limit for a day is
-   what bounds your bill. SIA asks the model for one word before it stores anything, and says in plain words what is
+3. It asks which model to work with: a model service's base URL and an API key, and then one of the models that the service
+   says it has. Then you set two limits in tokens, for one Run and for a day. If you pay for what you use, the limit for a
+   day is what bounds your bill. SIA asks the model for one word before it stores anything, and says in plain words what is
    wrong when no answer comes.
 4. It runs `sia doctor`, and stops at the first thing that is wrong, with the fix. The last check asks the model for one
    word, which uses a little of your plan.
@@ -50,11 +50,30 @@ public prices beside the minutes. That cap is a backstop; what you spend is your
 Claude Code signs you in, in your browser, and makes a token for SIA. SIA never sees your password, and your own Claude
 Code login stays as it is.
 
-`sia start --agent antigravity` makes a home where Google's Antigravity does the work, with a Gemini model. It asks for the
-model's name and a Gemini API key, and no address. It also asks for an HTTP proxy, because some machines reach Google only
-through one. See [Antigravity as the worker](#antigravity-as-the-worker).
+`sia start --agent antigravity` makes a home where Google's Antigravity does the work, with a Gemini model. It asks for a
+Gemini API key and offers the models that Google has for it. It asks for no address, but for an HTTP proxy, because some
+machines reach Google only through one. See [Antigravity as the worker](#antigravity-as-the-worker).
 
-A home that is there already keeps the program it works with.
+### Change the program that works
+
+In a home that is there already, the same option changes the program: `sia start --agent antigravity`, `--agent claude-code`
+or `--agent cursor`. SIA first stores a login for that program where it has none. Then it makes the checks of `sia doctor` as
+if the program worked there already, says what goes with the change, and asks. Until your yes the program from before goes on
+with the work. A SIA that is running goes by the change from its next Run on.
+
+- A Run ends with the programs that it began with. While such a Run is not over, its program keeps a seat behind the new ones,
+  and new work goes there only while the new program can do none. The same command takes that seat away later. Type it before
+  you raise `parallel_attempts`, because a place more would give that seat new work.
+- The keeper gets the new program's model where none of the programs that new work goes to first could judge Orders any more. SIA
+  says so when another program or model will judge them from then on.
+- Claude Code asks for a limit in dollars, which the other two do not need. Enter keeps the one that is there.
+- In two cases SIA refuses the change while a Run that began with another program is not over: where projects have seats of their
+  own (`agency` in `agent.slots`), because no seat can be added there, and where that program cannot start any more or has no
+  login. It names the Runs. `sia abandon <number>` gives one up. Then type the command again.
+
+The program from before keeps its settings, so the same command with its name changes back, and SIA prints it. No command brings
+back seats that you set by hand: two programs side by side, a seat behind the others, or a program other than these three. SIA
+then shows you `agent.slots` as it was before it asks, to be kept.
 
 ## Set up by hand
 
@@ -79,10 +98,12 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   its homes need no such cap: nothing there can reach it. Then `sia claude-login` takes the place of `sia cursor-login`.
 - `sia init "$SIA_HOME" --agent antigravity --minutes 60` makes a home where Antigravity does the work. It reports no
   dollars either. Then `sia antigravity-login` takes the place of `sia cursor-login`.
-- `sia cursor-login` asks which model Cursor works with: the service's base URL, the model's name, the API key and two
-  limits in millions of tokens. The key does not show as you type; you can also name a file that holds it, and SIA copies
-  it. SIA then asks the model for one word, and stores nothing until it answers. Run it again to change the model, the URL
-  or the key: Enter keeps what is there, and the limits stay.
+- `sia cursor-login` asks which model Cursor works with: the service's base URL, the API key, the model and two limits in
+  millions of tokens. The key does not show as you type; you can also name a file that holds it, and SIA copies it. With the
+  key SIA asks the service which models it has, and you choose one by its number or its name. Where the service gives no list,
+  you type the name. A wrong key or an address that cannot be reached shows then, before you answer more. SIA then asks the
+  model for one word, and stores nothing until it answers. Run it again to change the model, the URL or the key: Enter keeps
+  what is there, and the limits stay.
 - **Choose the limits**: every request sends the whole conversation again, so tokens add up fast. A Run for one very small
   change took 14 requests and about 4.4 million tokens, most of them read from the service's cache. The limit for a
   day is what bounds the bill of a service that you pay by use. It cannot be lower than the limit for a Run.
@@ -252,7 +273,7 @@ tests`. When nothing changed, it makes none. In every other folder it makes none
 
 | Command | What it does |
 |---|---|
-| `start [--agent claude-code] [<project folder>]` | Set SIA up for your own project, one question at a time. When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
+| `start [--agent <program>] [<project folder>]` | Set SIA up for your own project, one question at a time, or [change the program that works](#change-the-program-that-works). When it stops, it prints the command that carries on. It needs a terminal while there is something to ask |
 | `demo [--yes]` | One Order goes through a Line to a merged result, in a new temporary folder. No AI works in it: a script gives the change and its review. It takes no `--home` |
 | `open [--port <port>] [--no-browser] [--console <folder>]` | Show the home in your browser until Ctrl+C; SIA goes on without the page |
 | `status` | [How SIA stands](#how-sia-stands) now, on one screen |
@@ -725,17 +746,23 @@ its own:
 - **Install it**: `curl -fsSL https://antigravity.google/cli/install.sh | bash`. That puts `agy` into `~/.local/bin`,
   where the Kernel looks first. The Antigravity app does not bring it. An installed `agy` updates itself, but not while
   it works for SIA.
-- **The key**: Google gives you one at https://aistudio.google.com/apikey. `sia antigravity-login` asks for the model
-  and the key, has the model answer with one word, and then stores both. SIA puts the key into each request itself.
+- **The key**: Google gives you one at https://aistudio.google.com/apikey. `sia antigravity-login` asks for the key and
+  the model, has the model answer with one word, and then stores both. SIA puts the key into each request itself.
   `agy` gets a key that is none.
-- **The model**: Enter takes `gemini-4-hydrogen`, which a key without billing may use too. `agy` works only with models
-  that it knows by itself, and Google's service has more. Version 1.6.6 knows `gemini-4-neon`, `gemini-4-hydrogen`,
-  `gemini-4-carbon`, `gemini-4-argon`, `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash` and `gemini-3.1-pro`.
-  When you name another, `sia antigravity-login` and `sia doctor` say so and list those that your `agy` knows. After
-  `agy update` it may know more. A name may end in how hard the model shall think: `-low`, `-medium`, `-high` or
-  `-xhigh`, as in `gemini-4-hydrogen-high`. Not every model has all four. Without one, `agy` takes what Google chose.
-- **What Google charges**: with billing you pay for what you use. A key without billing costs nothing. Google then sets
-  how much it may be used in a day, and may use what is sent to improve its products. When a day's use is up, SIA starts
+- **The model**: SIA asks Google which models it has for your key, and offers `gemini-4-hydrogen`, `gemini-3.8-flash` and
+  `gemini-3.6-flash` of them. Enter takes the first that answers. SIA waits 45 seconds for one while there is another to ask.
+  You can also type a name, such as `gemini-4-neon`. [Google's list of prices](https://ai.google.dev/gemini-api/docs/pricing)
+  says what each costs, and which ones need billing.
+- **The models that `agy` knows**: it works only with these, and Google's service has more. Version 1.6.6 knows
+  `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-4-argon`, `gemini-3.8-flash`, `gemini-3.7-flash`,
+  `gemini-3.6-flash` and `gemini-3.1-pro`. When you name another, `sia antigravity-login` and `sia doctor` say so and list
+  those that your `agy` knows. After `agy update` it may know more. A name may end in how hard the model shall think: `-low`,
+  `-medium`, `-high` or `-xhigh`, as in `gemini-4-hydrogen-high`. Not every model has all four. Without one, `agy` takes what
+  Google chose.
+- **What Google charges**: with billing you pay for what you use. A key without billing costs nothing, but it is not enough
+  to work with. In December 2026 people reported about 20 requests a day for each model, and three small Runs of one project
+  took 24, 35 and 37 requests, with another program and model. https://aistudio.google.com/rate-limit shows what your key may
+  do. Google may also use what is sent with such a key to improve its products. When a day's use is up, SIA starts
   nothing new with it until midnight in California, when Google counts anew. When the credit you paid in is used up, or a
   limit you set on your spending at Google is reached, SIA tries again every ten minutes until you have changed that.
 - **Your Google account is no way in.** Antigravity keeps that login in the login keychain, which also holds other
@@ -743,7 +770,8 @@ its own:
   allow no other program to use it.
 - **The way to Google** goes through the proxy that `network` names, when it names one. The proxy learns the name of
   Google's service and nothing of the key or the work, because the connection is encrypted from SIA to Google. Cursor's
-  model service is still reached directly.
+  model service is still reached directly. When `sia antigravity-login` cannot connect, it asks for a proxy, and stores that one
+  in `network` once the model has answered through it.
 - **Commands** go through a tool of SIA's (`mcp_sia_run`), and `agy`'s own is switched off. It opens a terminal for each
   command, and the macOS sandbox closes terminals. A command gets no terminal and no input. It may take ten minutes, or
   up to two hours when the agent asks for them, and it may print 256 MB. Of a long output the model sees both ends.
@@ -756,7 +784,8 @@ its own:
 - **On Linux** it is experimental, as Claude Code is: it needs `"linux": {"experimental": ["antigravity"]}` in the
   config and `kernel.yama.ptrace_scope` set to 1 or more. It has not run there yet.
 - **What has been tried**: on 30 December 2026, `agy` 1.6.6 on a Mac, with a script in the place of Google's model. A new
-  home went from `sia start` to a merged first Order. A refused key, a quota that is used up, a connection that broke and
+  home went from `sia start` to a merged first Order. A home made for Cursor changed over by the one command, and its next
+  Order was done the same way. A refused key, a proxy that did not answer, a quota that is used up, a connection that broke and
   an answer that grew too long ended as they should. No Gemini model has answered it in SIA yet.
 
 ## Cursor as the worker
@@ -784,7 +813,8 @@ as a plugin it finds by itself).
   a model per role: `{"base_url": "https://HOST/v1", "key_file": "/absolute/path/model.key",
   "model": "model-a", "models": {"reviewer": "model-b"},
   "limits": {"per_call": N, "per_run": N, "per_day": N}}`. `sia cursor-login` writes it, all but `models`. Each limit is a
-  whole number of tokens above 0, and tokens the service read from its cache count too. The Kernel connects to the
+  whole number of tokens above 0, and tokens the service read from its cache count too. `per_day` counts what this program
+  used that day, and nothing of another program. The Kernel connects to the
   endpoint directly, over `https` only, and never through a proxy.
   A config from before `sia cursor-login` may leave `model` out; it is then `MiniMax-M4`. `models` is optional. It is an object whose keys are role names and whose values
   are model names, and the Kernel knows the roles `implementer`, `reviewer`, `triage` and `keeper`. A call in a role

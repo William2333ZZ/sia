@@ -42,6 +42,7 @@ class Gemini:
 
     only = "SIA only passes on POST /v1beta/models/<model>:streamGenerateContent?alt=sse, :generateContent and :countTokens"
     quota_by_model = True
+    listing = "/v1beta/models?pageSize=1000"  # more than it has, so that one page holds them all
 
     def takes(self, target: str) -> bool:
         return bool(_ASKS.fullmatch(target))
@@ -115,6 +116,13 @@ class Gemini:
         return f"/v1beta/models/{_served(model)}:generateContent", {
             "contents": said, **({"systemInstruction": {"parts": rules}} if rules else {})}
 
+    def listed(self, data: dict) -> list[str]:
+        """The names, as Antigravity takes them, of the models in Google's list that answer such a question."""
+        its = {google: name for name, google in _OTHERWISE.items()}
+        names = [str(m.get("name")).removeprefix("models/") for m in _list(data.get("models"))
+                 if isinstance(m, dict) and "generateContent" in _list(m.get("supportedGenerationMethods"))]
+        return [its.get(name, name) for name in names]
+
     def answer(self, status: int, body: bytes) -> tuple[str | None, str, str]:
         """What came back to such a question: the model's text when it finished one by itself, else None, what was wrong in
         the Kernel's words, and the service's own words for it."""
@@ -153,8 +161,11 @@ def _error(body: bytes) -> dict:
 
 
 def _details(body: bytes) -> list[dict]:
-    details = _error(body).get("details")
-    return [x for x in details if isinstance(x, dict)] if isinstance(details, list) else []
+    return [x for x in _list(_error(body).get("details")) if isinstance(x, dict)]
+
+
+def _list(x) -> list:
+    return x if isinstance(x, list) else []
 
 
 def _parts(data) -> list[dict]:

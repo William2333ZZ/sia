@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, processes, project_flow, seats
+from kernel import agents, keeper, limits, processes, project_flow, seats, start
 from kernel.limits import ConfigError
 from tests import test_picking, test_projects
 from tests.test_orchestration import REPO
@@ -226,6 +226,75 @@ class GatesPerAgency(Case):
         out, err = serve.communicate(timeout=60)
         self.assertEqual((serve.returncode, self.home.attempts()), (0, []), out + err)
         self.assertIn("paused new work for fake Claude", self.serve(expect=3).stdout)
+
+
+class AnotherProgramTakesOver(unittest.TestCase):
+    """`sia start --agent` in a home that is there: which seats it gets, and what else in the config goes with them."""
+    CURSOR, GEMINI, MIXED = ({"implementer": x, "reviewer": y} for x, y in (("cursor",) * 2, ("antigravity",) * 2, ("cursor", "claude-code")))
+    OWN = {"base_url": "https://generativelanguage.googleapis.com", "key_file": "/k", "model": "gemini-4-hydrogen",
+           "limits": {"per_call": 1, "per_run": 1, "per_day": 1}}
+
+    def begun(self, *pairs, status="stopped") -> list[dict]:
+        return [{"id": f"a-{i:04}", "status": status, "programs": pair} for i, pair in enumerate(pairs, 1)]
+
+    def test_it_gets_a_seat_for_each_place_and_what_began_before_keeps_one_behind_them(self):
+        cursor, gemini, mixed = self.CURSOR, self.GEMINI, self.MIXED
+        for places, had, not_over, then in (
+                (1, [cursor], [], [gemini]), (3, [cursor], [], [gemini] * 3), (3, [gemini], [], [gemini]), (1, [cursor, mixed], [], [gemini]),
+                (2, [cursor, mixed], self.begun(cursor, gemini, cursor, mixed), [gemini, gemini, cursor, mixed]),
+                (1, [cursor], self.begun(mixed), [gemini]),  # Claude Code has no seat, so that Run cannot go on now either
+                (1, [cursor], self.begun({"implementer": "cursor"}), [gemini, {"implementer": "cursor", "reviewer": "antigravity"}]),
+                (1, [cursor], self.begun(cursor, status="failed"), [gemini]),
+                (1, [mixed, gemini], [{"id": "a-0001", "status": "running"}], [gemini, mixed])):  # which of them it takes is not written down yet
+            with self.subTest(places=places, had=had, not_over=not_over):
+                for seats_now in (had, then):  # a second time changes nothing
+                    self.assertEqual(seats.handed_to("antigravity", places, seats_now, seats.others_of("antigravity", not_over, seats_now)), then)
+
+    def test_seats_of_agencies_stay_as_many_and_stay_theirs(self):
+        had = [self.CURSOR, {**self.MIXED, "agency": "front"}]
+        self.assertEqual(seats.handed_to("antigravity", 2, had, [self.CURSOR]), [self.GEMINI, {**self.GEMINI, "agency": "front"}])
+
+    def test_new_work_takes_a_seat_kept_for_an_old_run_only_while_the_program_can_do_none(self):
+        team = agents.Team(seats.handed_to("antigravity", 2, [self.CURSOR], [self.CURSOR]), {"antigravity": None, "cursor": None})
+        self.assertEqual((team.first(1), team.first(2), team.first(3)), ({"antigravity"}, {"antigravity"}, {"antigravity", "cursor"}))
+        for busy, spent, program in ((set(), set(), "antigravity"), ({0}, set(), "antigravity"), ({1}, set(), "antigravity"),
+                                     ({0}, {"antigravity"}, "cursor")):
+            team.assign(run := {}, busy, spent)
+            self.assertEqual(run["programs"]["implementer"], program, (busy, spent))
+
+    def then(self, raw: dict, *not_over) -> dict:
+        return start.handed_to(SimpleNamespace(runs=SimpleNamespace(current=lambda: self.begun(*not_over))), "antigravity", raw)
+
+    def test_the_keeper_is_asked_with_its_model_when_nobody_else_could_judge_any_more(self):
+        claude = {"slots": [dict.fromkeys(("implementer", "reviewer"), "claude-code")]}
+        for judging, own, models in (({"mode": "on"}, self.OWN, {"keeper": "gemini-4-hydrogen"}), ({"mode": "off"}, self.OWN, None), (None, self.OWN, None),
+                                    ({"mode": "on"}, {**self.OWN, "models": {"reviewer": "x"}}, {"reviewer": "x", "keeper": "gemini-4-hydrogen"}),
+                                    ({"mode": "on"}, {**self.OWN, "models": {"keeper": "x"}}, {"keeper": "x"}), ({"mode": "on"}, {"models": 7}, 7)):
+            with self.subTest(judging=judging, own=own):
+                raw = {"agent": claude, "antigravity": own, "keeper": judging, "limits": {"x": 1}}
+                now = self.then(raw)
+                self.assertEqual(now, {**raw, "agent": {"slots": [self.GEMINI]}, "antigravity": {**own, "models": models} if models else own})
+                self.assertEqual(self.then(now), now)
+        self.assertNotIn("antigravity", self.then({"agent": claude, "keeper": {"mode": "on"}}))
+        now = self.then({"agent": claude, "antigravity": self.OWN, "keeper": {"mode": "on"}}, *claude["slots"])  # a seat is kept for a Run of Claude's
+        self.assertEqual(now["agent"]["slots"], [self.GEMINI, *claude["slots"]])
+        for places, judge in ((1, ("antigravity", "gemini-4-hydrogen")), (2, ("claude-code", ""))):
+            self.assertEqual(keeper.judge(SimpleNamespace(agent=limits.agent_of(now), parallel_attempts=places)), judge)
+        now["antigravity"] = self.OWN  # nobody of those that new work takes first can judge
+        self.assertEqual(keeper.judge(SimpleNamespace(agent=limits.agent_of(now), parallel_attempts=1)), ("claude-code", ""))
+        unjudged = {"agent": {"slots": [self.CURSOR]}, "keeper": {"mode": "on"}, "antigravity": self.OWN}  # Cursor without a model for it
+        self.assertEqual(self.then(unjudged)["antigravity"], self.OWN)
+
+    def test_a_config_that_is_written_wrong_is_left_as_it_is(self):
+        for raw in ({"agent": {"slots": []}}, {"agent": {"slots": [{"implementer": 3}]}}, {"agent": {"slots": [self.CURSOR]}, "parallel_attempts": "2"}):
+            self.assertIs(self.then(raw), raw)
+        self.assertIs(self.then(raw := {"agent": {"adapter": "antigravity"}}), raw, "it does all the work already, in the older form")
+        with self.assertRaisesRegex(ConfigError, "that it does not know"):
+            agents.from_config({"adapter": ["cursor"]})
+        self.assertEqual(self.then({"agent": {"adapter": "cursor", "behaviors": {}}, "parallel_attempts": 2}),
+                         {"agent": {"behaviors": {}, "slots": [self.GEMINI] * 2}, "parallel_attempts": 2})
+        for agent in (None, "cursor", {}):
+            self.assertEqual(self.then({"agent": agent})["agent"], {"slots": [self.GEMINI]})
 
 
 class BadConfig(Case):

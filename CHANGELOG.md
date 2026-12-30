@@ -92,9 +92,16 @@ On `master` since 0.3.0:
 - The note on finished work for a project names files as you have them. One of the first told its reader to open
   `copy/index.html`, and that folder is there only while SIA works.
 - Google's Gemini can do the work now, as one more choice beside Cursor and Claude Code: `sia start --agent antigravity`
-  sets SIA up with Google's program for it, Antigravity. You give SIA a Gemini API key, which that program never sees. A key
-  without billing works too, within what Google allows in a day. A first Order was done with the real program and a
-  scripted model on a Mac. Gemini itself has not answered yet.
+  sets SIA up with Google's program for it, Antigravity. You give SIA a Gemini API key, which that program never sees. The key
+  needs billing: without it Google allows few requests a day, and one small Run can need more. A first Order was done with the
+  real program and a scripted model on a Mac. Gemini itself has not answered yet. The README has the steps.
+- One command changes the program that works in a SIA that you use already: `sia start --agent antigravity`, `claude-code` or
+  `cursor`. It tries the new program first and asks before that one takes over. Before, you had to edit SIA's settings by hand.
+- When you name a model service, SIA asks it which models it has, and you choose one by its number. For Gemini, Enter is
+  enough: SIA takes the first of its models that answers. A model that your key may not use is no longer called a bad key. Where
+  Google cannot be reached, SIA asks for an HTTP proxy.
+- The limit on tokens for a day counts each program by itself. After a change of program on a busy day, the new one had
+  nothing left before.
 
 ## 0.3.0 (2026-12-28)
 

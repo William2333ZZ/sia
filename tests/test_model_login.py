@@ -25,14 +25,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, doctor, filelock, launcher, model_login, runs
+from kernel import agents, doctor, filelock, launcher, model_login, runs, supply
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
-from tests.model_service import GEMINI, KEY, MODEL, NEWER, PREVIEW
+from tests.model_service import FLASH, GEMINI, KEY, MODEL, NEWER, PREVIEW, google_says
+from tests.test_gemini import Proxy
 from tests.test_start import A_DAY, A_RUN, NAMED, SECRET, SERVICE, SIA, tree
 
 FAIL = "FAIL"
 LEFT_OUT = "its words are left out"
+PROXY = "HTTP proxy for SIA"
 
 
 def bare(text: str) -> str:
@@ -69,7 +71,7 @@ class Case(unittest.TestCase):
         return "".join(v.decode(errors="replace") for k, v in tree(self.home).items() if not k.startswith("kernel/credentials"))
 
     def login(self, *answers: tuple[str, str], **env: str) -> tuple[int, str]:
-        env = {"HOME": str(self.person), "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8", **env}
+        env = {"HOME": str(self.person), "PATH": model_service.WITHOUT_THEM, "LANG": "en_US.UTF-8", **env}
         code, out = at_terminal.run([*SIA, "--home", str(self.home), f"{self.PROGRAM}-login"], list(answers), env, self.person)
         self.assertNotIn("Traceback", out)
         for text in (out, self.everything()):
@@ -79,24 +81,24 @@ class Case(unittest.TestCase):
 
     def doctor(self) -> tuple[int, str]:
         p = subprocess.run([*SIA, "--home", str(self.home), "doctor"], capture_output=True, text=True,
-                           env={"HOME": str(self.person), "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8", "GOOGLE": self.service.google})
+                           env={"HOME": str(self.person), "PATH": model_service.WITHOUT_THEM, "LANG": "en_US.UTF-8", "GOOGLE": self.service.google})
         self.assertNotIn("Traceback", p.stdout + p.stderr)
         self.assertNotIn(KEY, p.stdout + p.stderr)
         self.assertEqual(list((self.home / "run").glob("*")), [])
         return p.returncode, p.stdout
 
     def answers(self, address: str = "", model: str = "", key: str = "") -> list[tuple[str, str]]:
-        return [(SERVICE, address), (NAMED, model), (SECRET, key)]
+        return [(SERVICE, address), (SECRET, key), (NAMED, model)]
 
     LIMITS = [(A_RUN, "0.5"), (A_DAY, "30")]
 
 
 class Asking(Case):
     def test_nothing_is_written_before_the_model_answered_and_then_all_of_it(self):
-        before = tree(self.home)
-        code, out = self.login(*self.answers(self.service.address, MODEL, "zz-another-key"), *self.LIMITS, (SERVICE, "n"))
-        self.assertEqual((code, self.raw()), (runs.EXIT_PAUSED, json.loads(before["kernel/config.json"])), out)
-        self.assertEqual(list(self.credentials.iterdir()), [], "the refused key is left behind")
+        before = self.raw()
+        code, out = self.login((SERVICE, self.service.address), (SECRET, "zz-another-key"), *self.answers(model=MODEL), *self.LIMITS, (SERVICE, "n"))
+        self.assertEqual((code, self.raw(), out.count("The service refused the key (HTTP 401)")), (runs.EXIT_PAUSED, before, 3), out)
+        self.assertFalse(self.credentials.exists(), "the refused key is left behind")
         code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertEqual(self.raw()["cursor"], {"base_url": self.service.address, "key_file": str(self.stored), "model": MODEL,
@@ -114,17 +116,33 @@ class Asking(Case):
         a = self.service.address
         code, out = self.login(
             (SERVICE, a.replace("https", "http")), ("starting with https://", a + "?key=" + "x" * 9),
-            ("starting with https://", closed), (NAMED, "a model"), ("with no spaces", MODEL),
+            ("starting with https://", "https://api..example.invalid/v1"), (SECRET, KEY), (SERVICE, closed), (SECRET, ""), (SERVICE, closed + "/x"),
             *((SECRET, x) for x in ("short", KEY[:12] + " " + KEY[12:], KEY + "\u00e9", "~/no-such-file", "~/two.txt", f'"{KEY}"')),
-            (A_RUN, "many"), ("'many' is not a number", "20000000"), ("20,000,000 million tokens", "2"),
-            (A_DAY, "1"), ("a day needs at least that", "2"),
-            *self.answers(), *self.answers(a))
+            (SERVICE, a), (SECRET, ""),
+            (NAMED, "a model"), ("with no spaces", MODEL), (A_RUN, "many"), ("'many' is not a number", "20000000"), ("20,000,000 million tokens", "2"),
+            (A_DAY, "1"), ("a day needs at least that", "2"))
         self.assertEqual((code, self.raw()["cursor"]["base_url"]), (runs.EXIT_OK, a), out)
         self.assertEqual(self.raw()["cursor"]["limits"], dict.fromkeys(("per_call", "per_run", "per_day"), 2 * 10 ** 6))
         self.assertEqual(out.count("That is no key"), 3, out)
         self.assertIn("That file cannot be read (No such file", out)
         self.assertIn("That file does not hold a key alone", out)
-        self.assertEqual(out.count("The URL cannot be reached: nothing answers there"), 2, out)
+        self.assertEqual(out.count("FAIL  The URL cannot be reached: nothing answers there"), 2, out)
+        self.assertIn("FAIL  The URL cannot be reached: no such host name was found. SIA connects to it directly, not through a proxy.", out)
+
+    def test_what_is_wrong_with_the_key_is_said_before_the_next_question_and_the_same_one_again_goes_on(self):
+        """A service may keep only its list of models from a key."""
+        self.service.lists = (401, {"error": {"message": "not for you"}})
+        code, out = self.login((SERVICE, self.service.address), (SECRET, KEY), (SERVICE, ""), (SECRET, ""), (NAMED, MODEL), *self.LIMITS)
+        self.assertEqual((code, self.raw()["cursor"]["model"]), (runs.EXIT_OK, MODEL), out)
+        first, again = out.split("  FAIL  The service refused the key (HTTP 401). Is it whole, still valid, and a key for this URL?\n\n")[1:]
+        self.assertTrue(first.startswith("  Answer again. Enter keeps what you gave, and n stops.\n"), out)
+        self.assertNotIn("Answer again", again)
+
+    def test_a_service_that_says_nothing_when_it_is_asked_for_its_models_is_asked_for_the_one_word(self):
+        self.service.has = lambda *a: (self.service.over.wait(9), (200, {}))[1]
+        code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS,
+                               FIRST="from kernel import model_login; model_login.LIST_SECONDS = 1")
+        self.assertEqual((code, "It gave no list." in out, FAIL in out), (runs.EXIT_OK, True, False), out)
 
     def test_each_refusal_is_said_in_plain_words_with_what_the_service_said_of_it(self):
         ok = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]}
@@ -145,14 +163,43 @@ class Asking(Case):
                 ((503, {"error": {"message": "in repair"}}), "a fault of its own (HTTP 503)", "in repair"),
                 ((200, {"choices": [{**ok["choices"][0], "finish_reason": "length"}]}), "gave no answer that SIA can use", "finish_reason length")):
             with self.subTest(status=broken[0], words=words):
-                self.service.broken = broken
+                self.service.lists, self.service.closed = (404, "no such page"), {MODEL: broken}
                 code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS, (SERVICE, "n"))
                 told = out.split(FAIL)[1].split("\n")[0] + "\n"
                 self.assertIn(words, told)
                 self.assertIn(f" It said: {said}" if said else ".", told)
                 self.assertEqual("It said" in told, bool(said), told)
-                self.assertEqual("in a while" in told, broken[0] == 503, told)
                 self.assertEqual((code, "cursor" in self.raw()), (runs.EXIT_PAUSED, False))
+
+    def test_a_model_is_chosen_by_its_number_among_those_that_the_service_says_it_has(self):
+        code, out = self.login((SERVICE, self.service.address), (SECRET, KEY), (NAMED, "3"), ("Write a number from 1 to 2", "0"),
+                               ("Write a number from 1 to 2", "2"), *self.LIMITS)
+        self.assertEqual((code, self.raw()["cursor"]["model"]), (runs.EXIT_OK, MODEL), out)
+        self.assertRegex(out, rf"\n +1  another-1 +2  {MODEL}\n")
+        many = {"data": [{"id": f"m-{i}"} for i in range(model_login.MOST_SHOWN)] + [{"id": MODEL}, {"id": "two words"}, {"id": 5}, "x", {}]}
+        none = "It gave no list."
+        for says, told in (((200, {**many, "data": many["data"][1:]}), f"60  {MODEL}"), ((200, many), "It has 61, too many to show here."),
+                           ((404, "no"), none), ((200, {"data": 7}), none), ((200, {"data": [{"id": MODEL}], "more": "x" * 9_000_000}), none)):
+            self.service.lists = says
+            code, out = self.login((SERVICE, ""), (SECRET, ""), (NAMED, MODEL))
+            self.assertEqual((code, "two words" in out, "or its number" in out), (runs.EXIT_OK, False, MODEL in told), out)
+            self.assertIn(told, out)
+            self.assertLessEqual(max((len(x) for x in out.splitlines() if re.match(" +[0-9]+  m-", x)), default=0), 80)
+
+    def test_enter_takes_the_only_model_that_a_service_has_and_none_of_several(self):
+        for has, enter, answers in (([MODEL], f" (Enter takes {MODEL})", [""]), (["m-1", MODEL], "", ["", MODEL])):
+            self.service.lists = (200, {"data": [{"id": x} for x in has]})
+            self.config.write_text(json.dumps({x: v for x, v in self.raw().items() if x != "cursor"}))
+            code, out = self.login((SERVICE, self.service.address), (SECRET, KEY), *((NAMED, x) for x in answers), *self.LIMITS)
+            self.assertEqual((code, self.raw()["cursor"]["model"]), (runs.EXIT_OK, MODEL), out)
+            self.assertEqual(out.count(f"The model's name or its number{enter}: "), len(answers), out)
+
+    def test_a_key_that_may_not_use_one_model_is_not_called_a_bad_key(self):
+        self.service.closed = {MODEL: (403, {"error": {"message": "no access to this one"}})}
+        code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS,
+                               (SERVICE, ""), (SECRET, ""), (f"(Enter keeps {MODEL})", ""), (SERVICE, "n"))
+        self.assertEqual(out.count(f"FAIL  The service does not let this key use {MODEL} (HTTP 403). It said: no access to this one\n"), 2, out)
+        self.assertEqual((code, "refused the key" in out), (runs.EXIT_PAUSED, False), out)
 
     def test_a_key_can_come_from_a_file_which_is_copied(self):
         theirs = self.person / "my key.txt"
@@ -177,7 +224,7 @@ class Asking(Case):
     def test_what_the_config_reader_refuses_is_asked_for_and_not_kept(self):
         self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         self.change(limits={"per_call": 0, "per_run": 2, "per_day": 3}, model="two words", base_url="http://plain")
-        code, out = self.login((SERVICE, ""), ("starting with https://", self.service.address), (NAMED, MODEL), (SECRET, ""), *self.LIMITS)
+        code, out = self.login((SERVICE, ""), ("starting with https://", self.service.address), (SECRET, ""), (NAMED, MODEL), *self.LIMITS)
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertEqual(agents.cursor_settings(self.raw()["cursor"]).limits["per_run"], 500_000)
 
@@ -204,7 +251,7 @@ class Asking(Case):
     def test_stopped_at_the_switch_the_home_has_all_of_the_old_or_all_of_the_new(self):
         self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         write, other = filelock.replace_text, "zz-the-next-key-9876543210"
-        answers = (self.service.address + "/two", "stand-in-2", other)
+        answers = (self.service.address + "/two", other, ["stand-in-2"])
 
         def stops(before: bool, error: type):
             def replace(path, text):
@@ -215,7 +262,8 @@ class Asking(Case):
                     raise error
             return replace
         for before, error in ((True, KeyboardInterrupt), (True, OSError), (False, KeyboardInterrupt)):
-            with self.subTest(before=before, error=error.__name__), mock.patch.object(model_login, "_refusal", lambda *a: None), \
+            with self.subTest(before=before, error=error.__name__), mock.patch.object(model_login, "_one_word", lambda *a, **kw: model_login._Heard(200)), \
+                    mock.patch.object(model_login, "_listed", lambda *a: agents.Listed()), \
                     mock.patch.object(model_login, "ask", side_effect=answers), mock.patch.object(model_login, "say"), \
                     mock.patch.object(filelock, "replace_text", stops(before, error)):
                 was = self.raw(), self.stored
@@ -247,10 +295,11 @@ class Asking(Case):
         self.service.answer = lambda path, login, body: (  # the wrong one is refused while the right one is still tried
             time.sleep(3 if login == f"Bearer {KEY}" else 0), right(self.service, path, login, body))[1]
 
-        def login(key: str, wait: float, *more) -> None:
+        def login(key: str, wait: float, *rest) -> None:
             time.sleep(wait)
-            answers.append((key, *self.login(*self.answers(self.service.address, MODEL, key), *self.LIMITS, *more)))
-        both = [threading.Thread(target=login, args=x) for x in ((KEY, 0), ("zz-a-key-that-is-wrong", 0.5, (SERVICE, "n")))]
+            answers.append((key, *self.login((SERVICE, self.service.address), (SECRET, key), *rest)))
+        both = [threading.Thread(target=login, args=x) for x in (
+            (KEY, 0, (NAMED, MODEL), *self.LIMITS), ("zz-a-key-that-is-wrong", 0.5, *self.answers(model=MODEL), *self.LIMITS, (SERVICE, "n")))]
         for t in both:
             t.start()
         for t in both:
@@ -260,7 +309,7 @@ class Asking(Case):
         self.assertEqual((self.stored.read_text(), list(self.credentials.iterdir())), (KEY + "\n", [self.stored]))
 
     def test_a_key_longer_than_a_terminals_line_can_be_pasted(self):
-        key = "zz-" + "0123456789abcdef" * 200
+        key, self.service.lists = "zz-" + "0123456789abcdef" * 200, (404, "no such page")
         self.service.answer = lambda path, login, body: model_service.Service.answer(
             self.service, path, f"Bearer {KEY}" if login == f"Bearer {key}" else "Bearer another", body)
         code, out = self.login(*self.answers(self.service.address, MODEL, "zz-typed\x15wrong\x7f\x7f\x7f\x7f\x7f" + key), *self.LIMITS)
@@ -287,7 +336,7 @@ class Asking(Case):
         self.config.write_text(json.dumps(raw))
         code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         self.assertEqual(code, runs.EXIT_OK, out)
-        self.assertIn("But Cursor works at no station of this home", out)
+        self.assertIn("But Cursor does no work in this home yet. `sia start --agent cursor` has it take over.", out)
 
     def test_a_redirect_is_named_and_not_followed(self):
         other = model_service.Service(self)
@@ -324,8 +373,65 @@ class WithGoogle(Case):
     def login(self, *answers: tuple[str, str], **env: str) -> tuple[int, str]:
         return super().login(*answers, **{"GOOGLE": self.service.google, **env})
 
+    def test_a_model_that_does_not_answer_is_no_fault_of_the_key_and_the_next_one_is_asked(self):
+        soon = "from kernel import model_login; model_login.NEXT_SECONDS = 1"
+        for model, words in ((None, f"{GEMINI} did not answer within 1 seconds. The service itself answers, so this model may be too busy."),
+                             (google_says(403, "PERMISSION_DENIED", "not for this project"),
+                              f"The service does not let this key use {GEMINI} (HTTP 403). It said: not for this project"),
+                             (google_says(429, "RESOURCE_EXHAUSTED", "limit: 0"), "The service takes no request now (HTTP 429)."),
+                             (google_says(503, "UNAVAILABLE", "overloaded"), "The service had a fault of its own (HTTP 503).")):
+            with self.subTest(words):
+                self.service.closed = {GEMINI: model}
+                self.config.write_text(json.dumps({x: v for x, v in self.raw().items() if x != "antigravity"}))
+                code, out = self.login((SECRET, KEY), (NAMED, ""), *self.LIMITS, FIRST=soon)
+                self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, FLASH), out)
+                self.assertIn(words.strip(), out.split(FAIL)[1])
+                self.assertLess(out.index(f"SIA now asks {GEMINI}"), out.index(f"SIA now asks {FLASH}"))
+                self.assertIn(f"Antigravity works with {FLASH} from now on.", out)
+
+    def test_when_none_of_them_answers_enter_asks_them_once_more(self):
+        self.service.closed = dict.fromkeys((GEMINI, FLASH), google_says(503, "UNAVAILABLE", "overloaded"))
+        code, out = self.login((SECRET, KEY), (NAMED, ""), *self.LIMITS, (SECRET, ""), (f"(Enter takes {GEMINI}, or the next", "n"))
+        self.assertEqual((code, out.count(FAIL), "antigravity" in self.raw()), (runs.EXIT_PAUSED, 2, False), out)
+
+    def test_a_model_that_was_chosen_is_the_only_one_asked(self):
+        self.service.closed = {GEMINI: google_says(503, "UNAVAILABLE", "overloaded")}
+        for chosen in ("1", GEMINI):
+            code, out = self.login((SECRET, KEY), (NAMED, chosen), *self.LIMITS, (SECRET, "n"))
+            self.assertEqual((code, out.count("SIA now asks"), "takes 90 seconds at most" in out), (runs.EXIT_PAUSED, 1, True), out)
+
+    def test_it_offers_what_google_has_for_this_key_and_what_suits_when_google_does_not_say(self):
+        code, out = self.login((SECRET, KEY), (NAMED, "2"), *self.LIMITS)
+        self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, FLASH), out)
+        self.assertRegex(out, rf"\n +1  {GEMINI}\s+2  {FLASH}\s*\n(?!.*gemini-3\.6-flash)")
+        for says in ((503, "no"), (200, "<html>"), (200, {"models": {"name": 1}}), (200, {"models": [3, {"name": None, "supportedGenerationMethods": 7}]})):
+            self.service.lists = says
+            code, out = self.login((SECRET, ""), (f"(Enter keeps {FLASH})", "1"))
+            self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, GEMINI), out)
+            self.assertIn("3  gemini-3.6-flash", out)
+            self.change(model=FLASH)
+        self.service.lists = None
+        code, out = self.login((SECRET, ""), (f"(Enter keeps {FLASH})", ""))
+        self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, FLASH), out)
+        self.assertNotIn("But Antigravity does no work in this home yet", out)
+        self.config.write_text(json.dumps({**self.raw(), "agent": {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]}}))
+        self.assertIn("But Antigravity does no work in this home yet. `sia start --agent antigravity` has it take over.",
+                      self.login((SECRET, ""), (NAMED, ""))[1])
+
+    def test_none_of_several_others_is_taken_by_itself(self):
+        """Google renamed them all, say: which one shall do the work is for the person to say."""
+        self.service.lists = (200, {"models": [{"name": f"models/{x}", "supportedGenerationMethods": ["generateContent"]} for x in (NEWER, PREVIEW)]})
+        code, out = self.login((SECRET, KEY), ("The model's name or its number: ", ""), ("The model's name or its number: ", "2"), *self.LIMITS)
+        self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, "gemini-3.1-pro"), out)
+
+    def test_a_model_that_its_program_does_not_know_leads_on_to_the_next(self):
+        code, out = self.login((SECRET, KEY), (NAMED, ""), *self.LIMITS, FIRST="import dataclasses; from kernel import supply; supply.PROGRAMS["
+                               f"'antigravity'] = dataclasses.replace(supply.PROGRAMS['antigravity'], models=('{NEWER}', '{GEMINI}'))")
+        self.assertEqual((code, self.raw()["antigravity"]["model"], out.count(FAIL)), (runs.EXIT_OK, GEMINI, 1), out)
+        self.assertIn(f"FAIL  Antigravity does not know the model {NEWER}, only ", out)
+
     def test_it_asks_for_no_address_and_enter_takes_the_usual_model(self):
-        code, out = self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS)
+        code, out = self.login((SECRET, KEY), (NAMED, ""), *self.LIMITS)
         self.assertEqual((code, SERVICE in out), (runs.EXIT_OK, False), out)
         self.assertEqual(([model for model, _ in self.service.asked], self.service.asked[0][1]), ([GEMINI] * 2, model_login.ONE_WORD),
                          "SIA itself asks the service, and then the program does")
@@ -337,31 +443,39 @@ class WithGoogle(Case):
         self.assertIn("`sia antigravity-login` changes the model or the key.", out)
 
     def test_a_refused_key_and_a_model_that_is_none_are_said_so_and_asked_again(self):
-        code, out = self.login((NAMED, "gemini 4"), ("with no spaces", ""), (SECRET, KEY + "x"), *self.LIMITS,
-                               (NAMED, "gemini-0"), (SECRET, KEY), (NAMED, GEMINI), (SECRET, ""))
+        refused = ("The service refused the key (HTTP 400). Is it whole, still valid, and a key for this service? "
+                   "It said: API key not valid. Please pass a valid API key.")
+        code, out = self.login((SECRET, KEY + "x"), (SECRET, ""), (NAMED, "gemini 4"), ("with no spaces", ""), *self.LIMITS,
+                               (SECRET, KEY), (NAMED, "gemini-0"), (SECRET, ""), (NAMED, GEMINI))
         self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, GEMINI), out)
         self.assertEqual([x.split("\n")[0].strip() for x in out.split(FAIL)[1:]], [
-            "The service refused the key (HTTP 400). Is it whole, still valid, and a key for this service? "
-            "It said: API key not valid. Please pass a valid API key.",
-            "The service does not have that model (HTTP 404). It said: models/gemini-0 is not found for API version v1beta"])
-        self.assertEqual(out.count("Answer the two again."), 2)
+            refused, refused, refused, "The service does not have that model (HTTP 404). It said: models/gemini-0 is not found for API version v1beta"])
+        self.assertEqual(out.count("Answer again."), 3)
+
+    def test_what_google_says_of_a_key_is_shown_with_the_whole_address_to_go_to(self):
+        there = "https://console.example.invalid/" + "x" * 200 + "?project=1"
+        self.service.lists = google_says(403, "PERMISSION_DENIED", f"This project may not use it yet. Allow it at {there} and try again.")
+        code, out = self.login((SECRET, KEY), (SECRET, "n"))
+        self.assertEqual((code, f"(HTTP 403). Is it whole, still valid, and a key for this service? It said: This project may not use it yet. "
+                                f"Allow it at {there} and try again." in out), (runs.EXIT_PAUSED, True), out)
 
     def test_a_model_that_google_has_and_its_program_does_not_know_is_asked_again(self):
-        code, out = self.login((NAMED, NEWER), (SECRET, KEY), *self.LIMITS, (NAMED, PREVIEW), (SECRET, ""), (NAMED, "gemini-3.1-pro"), (SECRET, ""))
+        code, out = self.login((SECRET, KEY), (NAMED, NEWER), *self.LIMITS, (SECRET, ""), (NAMED, PREVIEW), (SECRET, ""), (NAMED, "gemini-3.1-pro"))
         self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, "gemini-3.1-pro"), out)
         self.assertEqual([x.split("\n")[0].strip() for x in out.split(FAIL)[1:]], [
-            f"Antigravity does not know the model {name}, only gemini-4-neon, gemini-4-hydrogen, gemini-3.1-pro. "
+            f"Antigravity does not know the model {name}, only gemini-4-neon, gemini-4-hydrogen, gemini-3.8-flash, gemini-3.1-pro. "
             "After `agy update` it may know more." for name in (NEWER, PREVIEW)])
         self.assertEqual(list((self.home / "run").glob("*")), [])
 
     def test_the_doctor_tries_each_model_that_an_order_needs_in_the_program_too(self):
-        self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS)
+        self.login((SECRET, KEY), (NAMED, ""), *self.LIMITS)
         for models, asked in (({}, [GEMINI]), ({"reviewer": "gemini-3.1-pro"}, [GEMINI, PREVIEW])):
             self.change(models=models)
             self.service.asked.clear()
             code, out = self.doctor()
             self.assertEqual((code, [model for model, _ in self.service.asked]), (0, asked * 2), out)
-        config, command = re.escape(str(self.config)), rf"Run `sia --home '{re.escape(str(self.home))}' antigravity-login` in a terminal"
+        config, command = re.escape(str(self.config)), (
+            rf"Run `sia --home '{re.escape(str(self.home))}' antigravity-login` in a terminal: it asks for the key and the model again, and for an HTTP proxy")
         for changed, fix in (({"model": NEWER, "models": {}}, command),
                              *(({"model": GEMINI, "models": {role: NEWER}}, rf"Name another model in antigravity\.models\.{role}, in {config}\.")
                                for role in model_login.ORDER_ROLES)):
@@ -380,35 +494,67 @@ class WithGoogle(Case):
                  "        except BlockingIOError: return call(k, *rest)\n"
                  "    raise SystemExit('another one could ask now')\n"
                  "calls.call = watched")
-        code, out = self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS, FIRST=alone)
+        code, out = self.login((SECRET, KEY), (NAMED, ""), *self.LIMITS, FIRST=alone)
         self.assertEqual((code, len(self.service.asked)), (runs.EXIT_OK, 2), out)
 
     def test_a_program_that_cannot_start_keeps_no_settings_from_being_stored(self):
         """`sia doctor` says what is wrong with it."""
         stops = "from kernel import calls, limits\ndef stop(*a, **kw): raise {}\ncalls.call = stop"
-        code, out = self.login((NAMED, NEWER), (SECRET, KEY), *self.LIMITS, FIRST=stops.format("limits.NoRunMayStart('no sandbox')"))
+        code, out = self.login((SECRET, KEY), (NAMED, NEWER), *self.LIMITS, FIRST=stops.format("limits.NoRunMayStart('no sandbox')"))
         self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, NEWER), out)
-        code, out = self.login((NAMED, GEMINI), (SECRET, ""), FIRST=stops.format("FileNotFoundError(2, 'No such file')"))
+        code, out = self.login((SECRET, ""), (NAMED, GEMINI), FIRST=stops.format("FileNotFoundError(2, 'No such file')"))
         self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, GEMINI), out)
         self.program.unlink()
-        code, out = self.login((NAMED, NEWER), (SECRET, ""))
+        code, out = self.login((SECRET, ""), (NAMED, NEWER))
         self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, NEWER), out)
 
     def test_a_connection_that_fails_says_which_way_sia_took(self):
-        nothing = socket.create_server(("127.0.0.1", 0))
-        closed = f"127.0.0.1:{nothing.getsockname()[1]}"
+        nothing, silent = (socket.create_server(("127.0.0.1", 0)) for _ in range(2))
+        self.addCleanup(silent.close)
+        closed, mute = (f"127.0.0.1:{x.getsockname()[1]}" for x in (nothing, silent))
         nothing.close()
-        config = re.escape(str(self.config))
-        for proxy, words in ((None, rf'nothing answers there\. SIA connects to it directly\. If this machine needs an HTTP proxy for that, .*'
-                                    rf'"network": \{{"proxy": "http://HOST:PORT"\}} into {config}'),
-                             (f"http://{closed}", rf"nothing answers at the proxy\. SIA goes there through http://{closed}, the proxy that {config} names\.")):
+        for proxy, words, asks in (
+                (None, "nothing answers there. SIA connects to it directly, and some machines need an HTTP proxy for that.", "Enter to connect directly"),
+                (f"http://{closed}", f"nothing answers at the proxy. SIA goes there through the proxy http://{closed}.", f"Enter keeps http://{closed}"),
+                (f"http://{mute}", f"nothing answered in time. SIA goes there through the proxy http://{mute}.", f"Enter keeps http://{mute}")):
             self.config.write_text(json.dumps({**self.raw(), "network": {"proxy": proxy}}))
-            code, out = self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS, (NAMED, "n"), GOOGLE=closed)
-            self.assertRegex(out, f"FAIL  The service cannot be reached: {words}")
-            self.assertEqual((code, "antigravity" in self.raw()), (runs.EXIT_PAUSED, False), out)
+            code, out = self.login((SECRET, KEY), (f"HTTP proxy for SIA, as http://HOST:PORT ({asks}", "n"), GOOGLE=closed,
+                                   FIRST="from kernel import model_login; model_login.LIST_SECONDS = 1")
+            self.assertIn(f"FAIL  The service cannot be reached: {words}\n", out)
+            self.assertEqual((code, self.raw()["network"], "antigravity" in self.raw()), (runs.EXIT_PAUSED, {"proxy": proxy}, False), out)
+
+    def test_where_the_connection_fails_it_asks_for_the_proxy_and_stores_it_with_the_rest(self):
+        gone, proxy = socket.create_server(("127.0.0.1", 0)), Proxy(self, self.service.server.server_port)
+        closed, was = f"127.0.0.1:{gone.getsockname()[1]}", self.raw()
+        gone.close()
+        code, out = self.login((SECRET, KEY), (PROXY, "socks5://x:1"), ("A SOCKS proxy does not work", proxy.url), (SECRET, "n"), GOOGLE=closed)
+        self.assertEqual((code, self.raw()), (runs.EXIT_PAUSED, was), out)
+        code, out = self.login((SECRET, KEY), (PROXY, proxy.url), (SECRET, ""), (NAMED, ""), *self.LIMITS, GOOGLE=closed)
+        self.assertEqual((code, self.raw()), (runs.EXIT_OK, {**was, "network": {"proxy": proxy.url}, "antigravity": self.raw()["antigravity"]}), out)
+        self.assertIn(f"  SIA goes out through the proxy {proxy.url} from now on.\n", out)
+        self.assertEqual({line.split()[1] for line, _ in proxy.asked}, {"generativelanguage.googleapis.com:443"})
+        self.config.write_text(json.dumps({**self.raw(), "network": {"proxy": f"http://{closed}"}}))
+        code, out = self.login((SECRET, ""), (f"Enter keeps http://{closed}; type none", "none"), (SECRET, ""), (NAMED, ""))
+        self.assertEqual((code, self.raw()["network"], "  SIA goes out directly from now on.\n" in out), (runs.EXIT_OK, {"proxy": None}, True), out)
+        code, out = self.login((SECRET, ""), (NAMED, ""))
+        self.assertEqual((code, "SIA goes out" in out), (runs.EXIT_OK, False), out)
+
+    def test_the_same_proxy_and_key_again_go_on_to_the_model(self):
+        """A service may be out of reach for its list alone."""
+        gone = socket.create_server(("127.0.0.1", 0))
+        closed = f"127.0.0.1:{gone.getsockname()[1]}"
+        gone.close()
+        code, out = self.login((SECRET, KEY), (PROXY, ""), (SECRET, ""), (NAMED, GEMINI), *self.LIMITS, (PROXY, "n"), GOOGLE=closed)
+        self.assertEqual((code, out.count("FAIL  The service cannot be reached: nothing answers there.")), (runs.EXIT_PAUSED, 3), out)
+
+    def test_settings_that_a_person_wrote_wrong_are_named(self):
+        self.config.write_text(json.dumps({**self.raw(), "antigravity": {"models": 5}}))
+        code, out = self.login((SECRET, KEY))
+        self.assertEqual((code, self.credentials.exists()), (runs.EXIT_REFUSED, False), out)
+        self.assertIn("antigravity.models", out)
 
     def test_a_key_that_google_no_longer_takes_stays_a_login_problem(self):
-        self.login((NAMED, ""), (SECRET, KEY), *self.LIMITS)
+        self.login((SECRET, KEY), (NAMED, ""), *self.LIMITS)
         k = Kernel(self.home)
         k.config.read_machine()
         settings = agents.antigravity_settings(self.raw()["antigravity"])
@@ -576,7 +722,7 @@ if "--version\"""", 1)
         self.assertEqual((code, [m for m, _ in self.service.asked]), (0, [MODEL] * 2), out)
         code, out = self.login((SERVICE, "\x03"))
         self.assertEqual((code, (self.config.read_bytes(), theirs.read_bytes())), (runs.EXIT_PAUSED, before), out)
-        code, out = self.login((SERVICE, ""), (NAMED, MODEL), (SECRET, ""))
+        code, out = self.login((SERVICE, ""), (SECRET, ""), (NAMED, MODEL))
         self.assertEqual((code, theirs.read_text(), self.stored.parent), (runs.EXIT_OK, KEY + "\n", self.credentials), out)
 
     def test_a_program_that_does_not_answer_is_ended(self):

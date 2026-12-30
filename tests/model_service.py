@@ -11,6 +11,7 @@ asks again when an answer breaks off, gives up when its replies grow too long, a
 from __future__ import annotations
 
 import json
+import os
 import re
 import ssl
 import subprocess
@@ -19,9 +20,15 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from kernel import supply
+
+# The programs that this machine may really have are not for a test: with this PATH only the stand-ins in the person's home are found.
+WITHOUT_THEM = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if not any(
+    os.path.exists(os.path.join(d, p.command)) for p in supply.PROGRAMS.values() if p.command))
 KEY, MODEL, GEMINI = "zz-a-made-up-key-0123456789", "stand-in-1", "gemini-4-hydrogen"
 NEWER = "gemini-helium"  # Google's service has it too, and its program does not know it
 PREVIEW = "gemini-3.1-pro-preview"  # Google's service has this one too, and its program calls it gemini-3.1-pro
+FLASH = "gemini-3.8-flash"  # and this one, by the same name
 # For a process of its own: the Kernel's gateway speaks https and nothing else, and this service speaks plain http. No test
 # reaches Google: GOOGLE names the host and port of a service here that stands in for it.
 PLAIN_HTTP = """import http.client, os
@@ -69,7 +76,7 @@ if "--conversation" in given and not os.path.exists(kept):
 def say(event, **more):
     print(json.dumps({{"event": event, **more}}, separators=(",", ":")), flush=True)
 
-known = [f"{{x}} ({{level}})" for x in ("Gemini 4 Neon", "Gemini 4 Hydrogen", "Gemini 3.1 Pro") for level in ("High", "Low")]
+known = [f"{{x}} ({{level}})" for x in ("Gemini 4 Neon", "Gemini 4 Hydrogen", "Gemini 3.8 Flash", "Gemini 3.1 Pro") for level in ("High", "Low")]
 name, level = re.fullmatch("(.+?)(-(?:low|medium|high|xhigh))?", model).groups()
 if name + (level or "-high") not in [x.lower().strip(")").replace(" (", "-").replace(" ", "-") for x in known]:
     why = f'invalid model selection (--model "{{model}}" --effort ""): model {{model}} is not recognized as a known model or custom model in settings'
@@ -172,21 +179,29 @@ while True:
 class Service:
     """Its answers. asked: what each request it served was, as (model, the last message). broken: what it answers instead,
     as (status, body). points: where a redirect says to go. plays: as Google, what the model answers next, one part each; "ok" when
-    there is nothing more."""
+    there is nothing more. closed: what it answers for one model instead, by the model's name; None: nothing at all. lists: what it
+    says when it is asked which models it has, if not those that it has."""
 
     def __init__(self, test=None, certificate: Path | None = None) -> None:
         """test: ends with it. certificate: speaks https with that one (made by certify), else plain http."""
-        self.asked, self.broken, self.points, self.plays = [], None, "", []
+        self.asked, self.broken, self.points, self.plays, self.closed, self.lists = [], None, "", [], {}, None
+        self.over = threading.Event()
         service = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args) -> None:
                 pass
 
+            def do_GET(self) -> None:
+                self.reply(*service.has(self.path, self.login()))
+
             def do_POST(self) -> None:
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                login = self.headers.get("Authorization") or self.headers.get("x-goog-api-key", "")
-                status, said = service.answer(self.path, login, body)
+                self.reply(*service.answer(self.path, self.login(), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+
+            def login(self) -> str:
+                return self.headers.get("Authorization") or self.headers.get("x-goog-api-key", "")
+
+            def reply(self, status: int, said: dict | str) -> None:
                 said = said.encode() if isinstance(said, str) else json.dumps(said).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "text/event-stream" if self.path.endswith("alt=sse") and status == 200 else "application/json")
@@ -204,12 +219,30 @@ class Service:
         if test:
             test.addCleanup(self.server.server_close)
             test.addCleanup(self.server.shutdown)
+            test.addCleanup(self.over.set)
         self.google = f"127.0.0.1:{self.server.server_port}"  # what GOOGLE is for a process that shall reach it as Google
         self.address = f"https://{self.google}/v1"
+
+    def has(self, path: str, login: str) -> tuple[int, dict | str]:
+        """Which models it has, as each of the two says it."""
+        if self.broken or self.lists:
+            return self.broken or self.lists
+        if path == "/v1/models":
+            return (200, {"object": "list", "data": [{"id": x, "object": "model"} for x in ("another-1", MODEL)]}) if login == f"Bearer {KEY}" else (
+                401, {"error": {"message": "no such key"}})
+        if path != "/v1beta/models?pageSize=1000":
+            return 404, "<html>no such page</html>"
+        if login != KEY:
+            return self.bad_key()
+        return 200, {"models": [{"name": f"models/{x}", "supportedGenerationMethods": [how, "countTokens"]} for x, how in (
+            ("gemini-embedding-2", "embedContent"), (NEWER, "generateContent"), (FLASH, "generateContent"), (GEMINI, "generateContent"),
+            (PREVIEW, "generateContent"))]}
 
     def answer(self, path: str, login: str, body: dict) -> tuple[int, dict | str]:
         if self.broken:
             return self.broken
+        if (model := body.get("model") or path.rpartition("/")[2].partition(":")[0]) in self.closed:
+            return self.closed[model] or (self.over.wait() and (503, ""))
         if asked := re.fullmatch(r"/v1beta/models/(.+):(generateContent|streamGenerateContent\?alt=sse)", path):
             status, said = self.as_google(asked[1], login, body)
             return status, f"data: {json.dumps(said)}\n\n" if status == 200 and asked[2] != "generateContent" else said
@@ -223,17 +256,23 @@ class Service:
         return 200, {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
                      "usage": {"prompt_tokens": 12, "completion_tokens": 1, "total_tokens": 13}}
 
+    def bad_key(self) -> tuple[int, dict]:
+        return google_says(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.", {"reason": "API_KEY_INVALID"})
+
     def as_google(self, model: str, key: str, body: dict) -> tuple[int, dict]:
-        def no(code: int, status: str, message: str, *details: dict) -> tuple[int, dict]:
-            return code, {"error": {"code": code, "message": message, "status": status, "details": list(details)}}
         if key != KEY:
-            return no(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.", {"reason": "API_KEY_INVALID"})
-        if model not in (GEMINI, NEWER, PREVIEW):
-            return no(404, "NOT_FOUND", f"models/{model} is not found for API version v1beta")
+            return self.bad_key()
+        if model not in (GEMINI, NEWER, PREVIEW, FLASH):
+            return google_says(404, "NOT_FOUND", f"models/{model} is not found for API version v1beta")
         last = body["contents"][-1]["parts"][-1]
         self.asked.append((model, last["text"] if "text" in last else last["functionResponse"]["response"]["output"]))
         return 200, {"candidates": [{"content": {"role": "model", "parts": [self.plays.pop(0) if self.plays else {"text": "ok"}]}, "finishReason": "STOP"}],
                      "usageMetadata": {"promptTokenCount": 12, "candidatesTokenCount": 1, "totalTokenCount": 13}}
+
+
+def google_says(code: int, status: str, message: str, *details: dict) -> tuple[int, dict]:
+    """An error in Google's form."""
+    return code, {"error": {"code": code, "message": message, "status": status, "details": list(details)}}
 
 
 def certify(file: Path) -> None:

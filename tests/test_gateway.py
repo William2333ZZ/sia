@@ -491,6 +491,35 @@ class Caps(Case):
         self.assertEqual(self.ask(self.gateway("a-2", per_run=200), self.json_usage())[0].status, 200)
         self.assertEqual(self.ask(self.gateway("a-3", per_day=200), self.json_usage())[0].status, 429)
 
+    def test_each_program_has_the_day_to_itself(self):
+        folder = self.d / "kernel"
+        cursor, other = agents.TokenLedger(folder, "cursor"), agents.TokenLedger(folder, "antigravity")
+        cursor.add("a-1", 300)
+        other.add("a-1", 40)
+        self.assertEqual((cursor.used("a-1"), other.used("a-1"), agents.TokenLedger(folder).used("a-1")), ((340, 300), (340, 40), (340, 340)))
+        f = folder / "state" / "tokens.json"
+        kept = json.loads(f.read_text())
+        f.write_text(json.dumps({x: kept[x] for x in ("day", "used", "runs")}))  # as a Kernel writes it that counts for all together
+        self.assertEqual((cursor.used("")[1], other.used("")[1]), (340, 340), "nobody knows whose they were")
+        other.add("a-2", 5)
+        self.assertEqual((cursor.used("")[1], other.used("")[1]), (340, 345))
+        for _ in range(2):
+            cursor.add("a-2", 1)
+        self.assertEqual((cursor.used("")[1], other.used("")[1]), (342, 345))
+        f.write_text(json.dumps({**json.loads(f.read_text()), "day": "2020-01-01"}))
+        self.assertEqual((cursor.used("")[1], other.used("")[1]), (0, 0))
+
+    def test_what_another_program_used_today_stops_neither_a_request_nor_a_run_and_is_not_said_of_this_one(self):
+        agents.TokenLedger(self.d / "kernel", "cursor").add("a-9", 5000)
+        gw = self.gateway(per_day=200)
+        for status in (200, 200, 429):
+            self.assertEqual(self.ask(gw, self.json_usage())[0].status, status)
+        for cap, reached in ((240, "per_day"), (241, "")):
+            self.assertEqual(agents.token_gate(self.gateway(per_day=cap).settings, self.d / "kernel", "a-1")[0], reached)
+        raw = {"opencode": {"binary": "/b", "provider": "gw", "model": "m", "base_url": "https://g.invalid", "key_file": str(self.key),
+                            "limits": {"per_call": 1, "per_run": 1, "per_day": 500}}}
+        self.assertEqual(agents.token_status(self.d / "kernel", raw), "OpenCode used 240 tokens today (daily limit 500).")
+
     def test_a_new_day_starts_from_zero_but_a_run_does_not(self):
         self.ask(self.gateway(), self.json_usage())
         f = self.d / "kernel" / "state" / "tokens.json"

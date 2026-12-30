@@ -521,6 +521,12 @@ in the sandbox, so what fails only the second time is the program, and the fix i
 A home that is there keeps its programs. On the Linux machine named above, the same day, a new home went from `sia start`
 to a merged first Order this way, with the real program and a scripted model.
 
+Since 2026-12-30 `sia start --agent` has the program that it names take over in a home that is there. It makes doctor's
+checks on the config as it would be (`config.Config`'s `change`), asks, and writes `agent.slots` once. A Run that is not over
+keeps a slot of the programs that it began with, behind the new ones (`seats.others_of`, `seats.handed_to`). So doctor, the
+keeper and this command look first at the programs that new work takes first (`Team.first`). Without `--agent` a home still
+keeps its programs.
+
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
 Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `cursor_settings`, `cursor_problem`,

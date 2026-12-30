@@ -41,10 +41,10 @@ class Program:
     # (projects.packages). Empty: none.
     egress: tuple[str, ...] = ()
     # A program that works with a model through the Kernel's gateway: what `sia <login>` says a person needs for it, the
-    # address when it can work with one service alone, and the model that Enter takes there.
+    # address when it can work with one service alone, and the models that Enter takes there, one after the other until one answers.
     needs: tuple[str, ...] = ()
     service: str = ""
-    model: str = ""
+    models: tuple[str, ...] = ()
     own_models: bool = False  # it works only with the models that it knows by itself, and its service may have others
 
 
@@ -87,10 +87,11 @@ _ANTIGRAVITY = Program("antigravity", "antigravity", "Antigravity", "Gemini", Fa
                        install="curl -fsSL https://antigravity.google/cli/install.sh | bash",
                        whose="This is Google's Antigravity for the command line, called agy. The Antigravity app does not bring it.",
                        needs=("Antigravity does the work with one of Google's Gemini models. You need no Antigravity account. You need a Gemini",
-                              "API key, which Google gives you at https://aistudio.google.com/apikey.",
-                              "A key without billing works too. Google then sets how much it may be used in a day, and may use what is sent to",
-                              "improve its products. With billing you pay for what you use, and Google does not."),
-                       service="https://generativelanguage.googleapis.com", model="gemini-4-hydrogen", own_models=True)
+                              "API key with billing, from https://aistudio.google.com/apikey. You then pay Google for what you use.",
+                              "A key without billing is not enough to work with. It costs nothing, but Google allows it few requests a day, and one",
+                              "small Run can need more. Google may also use what is sent with it to improve its products."),
+                       service="https://generativelanguage.googleapis.com", own_models=True,
+                       models=("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"))
 # The test programs count as the supplier they imitate, and run anywhere.
 PROGRAMS = {p.name: p for p in (
     _CLAUDE, _CODEX, _OPENCODE, _MCODE, _CURSOR, _ANTIGRAVITY,

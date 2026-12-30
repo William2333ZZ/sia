@@ -651,13 +651,10 @@ def _saves_step(plan: Plan) -> list[Step]:
 
 def _check_whole(k, raw: dict) -> None:
     """The dispatcher would take the Kernel config `raw` (config.check), else Refused."""
-    with tempfile.TemporaryDirectory(prefix="sia-onboard-") as tmp:
-        f = Path(tmp) / "config.json"
-        f.write_text(json.dumps(raw, ensure_ascii=False))
-        try:
-            config.check(f)
-        except ConfigError as e:
-            raise Refused(refusal_reason(e).replace(str(f), str(k.config.real)).rstrip("。.")) from None
+    try:
+        config.check(k.config.real, lambda _: raw)
+    except ConfigError as e:
+        raise Refused(refusal_reason(e).rstrip("。.")) from None
 
 
 def _label(k, plan: Plan) -> Step:

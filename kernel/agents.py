@@ -977,6 +977,7 @@ class Chat:
 
     only = "SIA only passes on POST /responses and POST /chat/completions"
     quota_by_model = False  # whether the service counts what each model may do by itself, so that a refusal says nothing of another one
+    listing = "/models"  # where the service says which models it has
 
     def takes(self, target: str) -> bool:
         return target in PATHS
@@ -1013,6 +1014,10 @@ class Chat:
 
     def question(self, model: str, messages: list[dict]) -> tuple[str, dict]:
         return "/chat/completions", {"model": model, "messages": messages}
+
+    def listed(self, data: dict) -> list[str]:
+        found = data.get("data") if isinstance(data.get("data"), list) else []
+        return [m["id"] for m in found if isinstance(m, dict) and isinstance(m.get("id"), str)]
 
     def answer(self, status: int, body: bytes) -> tuple[str | None, str, str]:
         return chat_answer(status, body)
@@ -1382,7 +1387,7 @@ class Antigravity(Cursor):
     wire = gemini.Gemini()
     by_proxy = True  # some machines reach Google through a proxy alone
     gives_up = True  # at a limit on the spending, for one, whose answer SIA cannot tell from that of a minute's quota
-    first = supply.program("antigravity").model
+    first = supply.program("antigravity").models[0]
 
     @staticmethod
     def model_name(name, where: str) -> str:
@@ -2127,6 +2132,7 @@ REFUSAL_WAIT = (60, 86400)
 # A quota that is really used up pauses again after ten minutes, at the cost of three requests.
 REFUSAL_FALLBACK_SECONDS = 600
 REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body that is read and passed on
+LIST_MAX = 8 << 20  # the most of a service's list of its models that is read
 MODEL_GONE = "model_not_found"  # the code of an endpoint's error when it does not have the model asked for
 GONE_IN_A_ROW = 2  # such answers that end the call: the first, and one repeat in case it was a slip
 # Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
@@ -2241,32 +2247,38 @@ def read_key(path: Path) -> str:
 
 
 class TokenLedger:
-    """The tokens the gateway programs spent: today in all, and per Run. Kept in the Kernel's storage, so a Kernel restart does not
-    reset them; today's count starts from zero on a new day (this machine's date)."""
+    """The tokens the gateway programs spent: today, and per Run. Kept in the Kernel's storage, so a Kernel restart does not reset
+    them; today's count starts from zero on a new day (this machine's date). Each program has a limit of its own for the day, so
+    today is counted for each too: program is the one that this ledger asks and adds for, "" for all of them together."""
 
-    def __init__(self, kernel_dir: Path) -> None:
-        self.file = Path(kernel_dir) / "state" / "tokens.json"
+    def __init__(self, kernel_dir: Path, program: str = "") -> None:
+        self.file, self.program = Path(kernel_dir) / "state" / "tokens.json", program
 
     def _load(self) -> dict:
         today = time.strftime("%Y-%m-%d")
         try:
             data = json.loads(self.file.read_text())
-            kept = {"day": data["day"], "used": int(data["used"]), "runs": {str(k): int(v) for k, v in data["runs"].items()}}
+            kept = {"day": data["day"], "used": int(data["used"]), "runs": {str(k): int(v) for k, v in data["runs"].items()},
+                    "by": {str(k): int(v) for k, v in data.get("by", {}).items()}}
         except FileNotFoundError:
-            kept = {"day": today, "used": 0, "runs": {}}
+            kept = {"day": today, "used": 0, "runs": {}, "by": {}}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             raise ConfigError(f"The token record {self.file} is broken: today's usage is unknown, so a program that "
                               "counts by it does not run for now. Fix it, or delete it to count from zero.") from None
-        return kept if kept["day"] == today else {**kept, "day": today, "used": 0}
+        return kept if kept["day"] == today else {**kept, "day": today, "used": 0, "by": {}}
 
     def used(self, run: str) -> tuple[int, int]:
-        """(tokens this Run used, tokens used today)."""
+        """(tokens this Run used, tokens this program used today). What was booked today for no program, as by a Kernel from
+        before there was a count for each, stands against every one."""
         data = self._load()
-        return data["runs"].get(run, 0), data["used"]
+        others = sum(n for name, n in data["by"].items() if self.program and name != self.program)
+        return data["runs"].get(run, 0), data["used"] - others
 
     def add(self, run: str, n: int) -> None:
         with filelock.rewriting(self.file, self._load) as data:
             data["used"] += n
+            if self.program:
+                data["by"][self.program] = data["by"].get(self.program, 0) + n
             total = data["runs"].pop(run, 0) + n
             data["runs"] = dict([*data["runs"].items(), (run, total)][-KEEP_RUNS:])
 
@@ -2296,7 +2308,7 @@ class TokenLog:
 
 def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str]:
     """Whether the per-Run or the daily token limit is reached: (which one, in plain words), both empty when not."""
-    of_run, today = TokenLedger(kernel_dir).used(run)
+    of_run, today = TokenLedger(kernel_dir, settings.section).used(run)
     if today >= settings.limits["per_day"]:
         return "per_day", _cap_text(settings, "per_day", today)
     if of_run >= settings.limits["per_run"]:
@@ -2321,9 +2333,9 @@ def cursor_login_problem(k, kind: type[Cursor] = Cursor) -> str:
 def cursor_what_to_do(k, kind: type[Cursor] = Cursor) -> str:
     """What a person does when it cannot start: its login is the endpoint, the model and the key of its section."""
     p, s = supply.program(kind.section), kind.section
-    asks, named = (("the model", f"{s}.model") if p.service else
-                   ("the service's base URL, the model", f"{s}.base_url, {s}.model"))
-    return (f"Run `sia --home {shlex.quote(str(k.home))} {p.login}` in a terminal: it asks for {asks} and the key again, and "
+    asks, named = (("the key and the model again, and for an HTTP proxy where it cannot connect", f"{s}.model") if p.service else
+                   ("the service's base URL, the key and the model again", f"{s}.base_url, {s}.model"))
+    return (f"Run `sia --home {shlex.quote(str(k.home))} {p.login}` in a terminal: it asks for {asks}, and "
             f"tries them. Or correct them in the Kernel config: {named} and the file that {s}.key_file names.\n")
 
 
@@ -2341,8 +2353,8 @@ def relay_login(k, program: str, what: str) -> str | None:
 
 def _usage_line(read, name: str, kernel_dir: Path, raw) -> str:
     try:
-        settings, (_, today) = read(raw), TokenLedger(kernel_dir).used("")
-        cap = settings.limits["per_day"]
+        settings = read(raw)
+        (_, today), cap = TokenLedger(kernel_dir, settings.section).used(""), settings.limits["per_day"]
         return f"{name} used {today} tokens today (daily limit {cap})" + (
             "; limit reached, it carries on tomorrow." if today >= cap else ".")
     except ConfigError as e:
@@ -2623,8 +2635,21 @@ class ProxyRefused(OSError):
     """The proxy did not connect to the service, so nothing was sent there."""
 
 
+class NeverThere(TimeoutError):
+    """No connection to the service was made in time, so nothing was sent there."""
+
+
 # Sends upstream: (path, headers, body) -> (status, response headers, the response body in chunks)
 Send = Callable[[str, dict, bytes], "tuple[int, dict, Iterator[bytes]]"]
+
+
+@dataclass(frozen=True)
+class Listed:
+    """What came of asking a service which models it has. Nothing at all when it only does not say: some have no such list."""
+    names: tuple[str, ...] = ()
+    refused: int = 0  # the HTTP status by which it refused the key, and its own words for that
+    said: str = ""
+    lost: str = ""  # the name of the error by which the connection failed
 
 
 class Gateway:
@@ -2635,7 +2660,7 @@ class Gateway:
         self.settings, self.kernel_dir, self.run, self.role, self.model = settings, kernel_dir, run, role, model
         self.wire = settings.wire
         self.key = read_key(settings.key_file)
-        self.ledger = TokenLedger(kernel_dir)
+        self.ledger = TokenLedger(kernel_dir, settings.section)
         self.ledger.used(run)  # a broken record is reported before the program starts
         self.log = TokenLog(kernel_dir, run, role)
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
@@ -2669,7 +2694,7 @@ class Gateway:
         try:
             status, got, chunks = send(target, headers, body)
         except Exception as e:  # noqa: BLE001 - say only which kind, never its words
-            if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError, NoProxy, ProxyRefused)):
+            if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError, NoProxy, ProxyRefused, NeverThere)):
                 sent = _estimate(len(body), 0)  # already sent, so it may be billed: count more, not less
                 self._charge(sent)
                 self.log.add(since, sent)
@@ -2855,12 +2880,34 @@ class Gateway:
         with self._idle:
             self._idle.wait_for(lambda: self._busy == 0, STOP_WAIT_SECONDS)
 
-    def upstream(self, path: str, headers: dict, body: bytes) -> tuple[int, dict, Iterator[bytes]]:
+    def models(self, seconds: float) -> Listed:
+        """The models that the service says it has, in about so many seconds, for SIA's own question: a program's never comes here. No
+        tokens are used."""
+        until, said = time.monotonic() + seconds, bytearray()
+        try:
+            status, _, chunks = self.upstream(self.wire.listing, {**self.wire.headers(self.key), "Accept": "application/json",
+                                                                  "Accept-Encoding": "identity", "User-Agent": "sia"}, None, "GET", seconds)
+        except Exception as e:  # noqa: BLE001 - as in handle: no address can have some host names (UnicodeError)
+            return Listed(lost="" if type(e) is TimeoutError else type(e).__name__)
+        try:
+            with contextlib.closing(chunks):
+                for chunk in chunks:
+                    said += chunk
+                    if len(said) > LIST_MAX or time.monotonic() > until:
+                        return Listed()
+        except (OSError, http.client.HTTPException):
+            return Listed()
+        if status == 200:
+            return Listed(tuple(self.wire.listed(_json_object(bytes(said)))))
+        return Listed(refused=status, said=answered(self.wire, status, bytes(said)).error) if self.wire.key_refused(status, bytes(said)) else Listed()
+
+    def upstream(self, path: str, headers: dict, body: bytes | None, method: str = "POST",
+                 seconds: float = UPSTREAM_TIMEOUT_SECONDS) -> tuple[int, dict, Iterator[bytes]]:
         """Connect to the real gateway: HTTPS, certificate checked, no redirect followed. Through a proxy only for settings that
         say so (by_proxy), and then inside a tunnel: the proxy learns the service's name, and neither the key nor the talk."""
         u = _base_url(self.settings.base_url, f"{self.settings.section}.base_url")
         there, proxy = (u.hostname, u.port or 443), launcher.network().proxy if self.settings.by_proxy else None
-        conn = http.client.HTTPSConnection(*((proxy.host, proxy.port) if proxy else there), timeout=UPSTREAM_TIMEOUT_SECONDS,
+        conn = http.client.HTTPSConnection(*((proxy.host, proxy.port) if proxy else there), timeout=seconds,
                                            context=ssl.create_default_context())
         if proxy:
             conn.set_tunnel(*there)
@@ -2873,12 +2920,14 @@ class Gateway:
                     raise NoProxy from e
                 if str(e).startswith("Tunnel connection failed"):
                     raise ProxyRefused from e
+                if isinstance(e, TimeoutError):
+                    raise NeverThere from e
                 raise
             sock = conn.sock  # conn forgets it when the service says it will close after its answer
             self._socks.add(sock)
             if self.closed:
                 raise OSError("closed")
-            conn.request("POST", u.path.rstrip("/") + path, body, headers)
+            conn.request(method, u.path.rstrip("/") + path, body, headers)
             r = conn.getresponse()
         except BaseException:
             self._socks.discard(sock)
@@ -3040,6 +3089,11 @@ class Team:
         mine = [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == agency]
         return mine or [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == seats.SIA]
 
+    def first(self, places: int) -> set[str]:
+        """The programs that new work takes before any other: those of as many slots as there are places, in the order they stand. One
+        behind them gets new work only while they can do none (assign). With slots for Agencies there is none behind (seats.check)."""
+        return {s[r] for s in self.slots[:places] for r in ROLES}
+
     def programs_at(self, i: int) -> dict[str, str]:
         return {r: self.slots[i % len(self.slots)][r] for r in ROLES}
 
@@ -3113,21 +3167,24 @@ def _adapter(kind, behaviors: dict, sections: dict) -> Adapter:
                       f"(only {', '.join(known)}, or for tests {', '.join(fakes)}).")
 
 
+def slots_of(agent) -> list[dict]:
+    """The slots that the Kernel config's agent names, each with a program for both roles (Team); ConfigError when it is written wrong."""
+    if not isinstance(agent, dict) or "slots" not in agent:
+        name = agent.get("adapter") if isinstance(agent, dict) else None
+        return [dict.fromkeys(ROLES, name if name is None else str(name))]  # _adapter says that it knows none of that name
+    slots = agent["slots"]
+    if not isinstance(slots, list) or not slots or not all(
+            isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES)
+            and ("agency" not in x or (isinstance(x["agency"], str) and x["agency"])) for x in slots):
+        raise ConfigError("SIA did not start: the Kernel config's agent.slots must be a list of slots, each naming the program "
+                          "for Implement (implementer) and for Review (reviewer), for example [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}].")
+    return slots
+
+
 def from_config(agent) -> Team:
-    if not isinstance(agent, dict):
-        agent = {}
-    behaviors = agent.get("behaviors") or {}
-    if "slots" in agent:
-        slots = agent["slots"]
-        if not isinstance(slots, list) or not slots or not all(
-                isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES)
-                and ("agency" not in x or (isinstance(x["agency"], str) and x["agency"])) for x in slots):
-            raise ConfigError("SIA did not start: the Kernel config's agent.slots must be a list of slots, each naming the program "
-                              "for Implement (implementer) and for Review (reviewer), for example [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}].")
-    else:
-        kind = agent.get("adapter")
-        slots = [{r: kind for r in ROLES}]
-    adapters = {}
+    slots = slots_of(agent)
+    agent = agent if isinstance(agent, dict) else {}
+    behaviors, adapters = agent.get("behaviors") or {}, {}
     for slot in slots:
         for role in ROLES:
             if slot[role] not in adapters:
