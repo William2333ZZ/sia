@@ -77,6 +77,17 @@ def make_pkg(root, nodes=None, name="demo-line", extra=None, tools=("a.sh", "sub
     return d
 
 
+def run_line(obj, *history, roles=None, item=None, request="r"):
+    """decide() on a Line package that holds this definition. A role that is not in roles gets words of its own."""
+    obj = {"name": "a-line", **obj}
+    words = {n.role: f"The words for {n.role}." for n in definition.parse(obj).nodes} | (roles or {})
+    with tempfile.TemporaryDirectory() as root:
+        write(Path(root) / "definition.json", obj)
+        write(Path(root) / "definition.roles.json", {"roles": [{"name": n, "prompt": p} for n, p in words.items()]})
+        return workflow.decide({"mode": "work", "request": request, "item": item, "project": PROJECT,
+                                "history": list(history), "line": {"name": obj["name"], "dir": root}})
+
+
 EN_PROJECT = {"name": "demo", "repo": "o/demo", "branch": "main", "check": ["make"], "check_text": "make",
               "empty": False}
 EN_ITEM = {"number": 7, "title": "Do the thing", "body": "Acceptance: it works."}

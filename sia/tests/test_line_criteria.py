@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from sia import definition, role, station, workflow
+from sia.tests.test_line_package import run_line
 
 SPECIFIC = ("followups", "amend", "复审", "会让结果出错")
 LIB = station.default_library()
@@ -22,25 +23,27 @@ class TwoLayers(unittest.TestCase):
             self.assertEqual(specific_in(text), [], name)
 
     def test_other_line_prompt_has_no_default_specific_text(self):
-        other = definition.parse({"name": "别的", "nodes": [
+        other = {"nodes": [
             {"id": "a", "kind": "agent", "station": "implement", "produces": ["work_product"]},
-            {"id": "b", "kind": "agent", "station": "review", "needs": ["a"], "produces": ["review"]}]})
-        node = next(n for n in other.nodes if n.station == "review")
-        p = workflow._enter(other, node, None, "需求", [], {})["next"]["prompt"]
+            {"id": "b", "kind": "agent", "station": "review", "needs": ["a"], "produces": ["review"],
+             "reject_to": "a", "max_reworks": 1}]}
+        h = [{"role": "implementer", "step": "a", "ok": True,
+              "result": {"artifacts": {"work_product": "the work"}}}]
+        p = run_line(other, *h, request="need")["next"]["prompt"]
         self.assertIn("Each acceptance criterion is met", p)
-        self.assertEqual(specific_in(p), [])
+        self.assertIn("followups", p)
+        criteria = p.split("What this station has to meet:", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(specific_in(criteria), [])
 
     def test_line_additions_reach_the_prompt_of_other_lines(self):
-        obj = {"name": "x", "nodes": [{"id": "a", "kind": "agent", "station": "requirement-clarify",
-                                       "criteria": ["只对这条 Line 成立的话"]}]}
-        d = definition.parse(obj)
-        p = workflow._enter(d, d.nodes[0], None, "需求", [], {})["next"]["prompt"]
-        self.assertIn("只对这条 Line 成立的话", p)
+        obj = {"nodes": [{"id": "a", "kind": "agent", "station": "requirement-clarify",
+                          "criteria": ["Only true for this Line"]}]}
+        p = run_line(obj, request="need")["next"]["prompt"]
+        self.assertIn("Only true for this Line", p)
         self.assertIn("The goal, what is part of it and what is not are clear", p)
 
     def test_default_line_agents_prompt_is_not_extended(self):
-        d = workflow.DEFAULT_DEFINITION
-        p = workflow._enter(d, d.nodes[0], None, "r", [], {})["next"]["prompt"]
+        p = workflow.decide({"request": "r", "history": []})["next"]["prompt"]
         self.assertNotIn("What this station has to meet:", p)
 
     def test_errors_are_clear(self):

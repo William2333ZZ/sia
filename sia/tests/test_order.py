@@ -312,7 +312,6 @@ class SourceLanguage(unittest.TestCase):
         "target.py",
         "tests/test_absorbed_code.py",
         "tests/test_change_note.py",
-        "tests/test_custom_done.py",
         "tests/test_decision_cases_full.py",
         "tests/test_definition.py",
         "tests/test_goal_doc.py",
@@ -327,7 +326,6 @@ class SourceLanguage(unittest.TestCase):
         "tests/test_protocol_tickets_rule.py",
         "tests/test_pstack_default_line.py",
         "tests/test_remote_check.py",
-        "tests/test_second_line.py",
         "tests/test_stations.py",
         "tests/test_target.py",
         "tests/test_triage_bench_1.py",
@@ -340,7 +338,6 @@ class SourceLanguage(unittest.TestCase):
         "tests/test_triage_bench_runstate_2.py",
         "tests/test_triage_rehearsal_doc.py",
         "tests/test_workflow.py",
-        "tests/test_wrapup_gates.py",
         "workflow.py",
     ]
 
