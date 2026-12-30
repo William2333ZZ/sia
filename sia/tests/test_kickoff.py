@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from sia import change_note, kickoff, orchestrate, workflow
+from sia.tests.test_line_package import run_line
 from sia.tests.test_workflow import IMPL, REV, call, kernel
 
 P = "{pstack}"
@@ -764,14 +765,14 @@ class HeldBugFixPass(unittest.TestCase):
 
 class WhoGetsIt(unittest.TestCase):
     def test_other_lines_do_not(self):
-        from sia import definition
-        two_steps = definition.parse({"name": "two", "nodes": [
-            {"id": "work", "kind": "agent", "role": "implementer", "brief": "照做。"},
-            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["work"], "station": "review",
-             "reject_to": "work", "max_reworks": 1, "brief": "看一遍。"}]})
-        first = workflow.decide({"mode": "work", "request": "", "item": ORDER, "history": []}, two_steps)["next"]["prompt"]
+        two_steps = {"nodes": [
+            {"id": "draft", "kind": "agent", "role": "implementer", "brief": "Do it."},
+            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["draft"], "station": "review",
+             "reject_to": "draft", "max_reworks": 1, "brief": "Look once."}]}
+        first = run_line(two_steps, item=ORDER)["next"]["prompt"]
         self.assertNotIn(P, first)
-        self.assertTrue(first.startswith("照做。"))
+        self.assertIn("Do it.", first)
+        self.assertLess(first.index("Your role: implementer."), first.index("Do it."))
 
 
 class FailWhy(unittest.TestCase):
@@ -786,14 +787,17 @@ class FailWhy(unittest.TestCase):
         self.assertIn(self.WHY, kickoff.line_review_result())
 
     def test_a_reviewing_station_with_its_own_prompt_asks_for_why_on_a_fail(self):
-        from sia import definition
-        two_steps = definition.parse({"name": "two", "nodes": [
-            {"id": "work", "kind": "agent", "role": "implementer", "brief": "照做。"},
-            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["work"], "station": "review",
-             "reject_to": "work", "max_reworks": 1, "brief": "看一遍。"}]})
-        out = workflow.decide({"mode": "work", "request": "", "item": ORDER,
-                               "history": [handoff()]}, two_steps)
+        two_steps = {"nodes": [
+            {"id": "draft", "kind": "agent", "role": "implementer", "brief": "Do it."},
+            {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["draft"], "station": "review",
+             "reject_to": "draft", "max_reworks": 1, "brief": "Look once."}]}
+        out = run_line(two_steps, call(IMPL, {"handoff": "review"}, step="draft"), item=ORDER)
+        self.assertEqual((out["next"]["role"], out["next"]["step"]), ("reviewer", "check"))
         self.assertIn(self.WHY, out["next"]["prompt"])
+        self.assertIn("followups", out["next"]["prompt"])
+        bad_amend = run_line(two_steps, call(IMPL, {"handoff": "review"}, step="draft"),
+                             call(REV, {"amend": {"body": "x", "reason": "r"}}, step="check"), item=ORDER)
+        self.assertIn("amend", bad_amend["next"]["prompt"])
 
     def test_the_words_are_written_once_in_the_code(self):
         root = Path(kickoff.__file__).parent

@@ -1,9 +1,14 @@
-"""Workflow 写成数据（三之二，#162）：收尾由定义驱动、闸门带参数、#159 的评审残留判定。
-重点是两项功能相接的情形：判定后补参、同一角色先判定再在普通站续做、独立收尾角色。"""
+"""Workflow written as data (#162): the wrap-up is driven by the definition, gates take parameters, and #159's
+review residue verdict. Focus: two features meeting: adding params after a verdict, the same role judging then
+continuing at an ordinary station, an independent wrap-up role."""
 
 import unittest
 
 from sia import definition, kickoff, workflow
+from sia.tests.test_line_package import run_line
+
+GOOD_NOTE = ("## What changed\nDoes it.\n\n## What ran\n3 tests passed, 1 new.\n\n"
+             "## How to try it\nRun true.\n\n## What was not done\nNone.\n")
 
 
 def entry(role, step, result=None, ok=True, output=""):
@@ -14,185 +19,184 @@ def kern(op, step, ok=True, output="", data=None):
     return {"kernel": op, "step": step, "ok": ok, "output": output, "data": data or {}}
 
 
-def decide(defn, *history):
-    return workflow.decide({"request": "做方案", "history": list(history)}, defn)
-
-
 def nxt(out):
     n = out["next"]
     return n["role"], n["step"]
 
 
 def line(**extra):
-    """甲出方案 → 乙评审（不通过退回方案、最多 1 次）→ 丙交付。"""
-    return definition.parse({"nodes": [
-        {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]},
-        {"id": "review", "kind": "agent", "station": "review", "role": "乙", "needs": ["design"],
+    """Design -> review (fail goes back to design, at most once) -> deliver."""
+    return {"nodes": [
+        {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]},
+        {"id": "review", "kind": "agent", "station": "review", "role": "checker", "needs": ["design"],
          "produces": ["review"], "reject_to": "design", "max_reworks": 1},
-        {"id": "deliver", "kind": "agent", "role": "丙", "needs": ["review"], "produces": ["delivery"]}], **extra})
+        {"id": "deliver", "kind": "agent", "role": "writer", "needs": ["review"], "produces": ["delivery"]}], **extra}
 
 
-DESIGNED = entry("甲", "design", {"artifacts": {"design": "d"}})
-PASSED = entry("乙", "review", {"verdict": "pass", "artifacts": {"review": "ok"}})
-DELIVERED = entry("丙", "deliver", {"artifacts": {"delivery": "x"}})
+DESIGNED = entry("implementer", "design", {"artifacts": {"design": "d"}})
+PASSED = entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE, "artifacts": {"review": "ok"}})
+DELIVERED = entry("implementer", "deliver", {"artifacts": {"delivery": "x"}})
 
 
 class TwoReviewStations(unittest.TestCase):
-    """两个评审站审同一份方案：被退回范围里另一个评审站不能带着旧的“通过”。"""
+    """Two review stations judge one plan: after a return, the other review station must not keep its old pass."""
 
     def setUp(self):
-        self.d = definition.parse({"nodes": [
-            {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]},
-            {"id": "r1", "kind": "agent", "station": "review", "role": "乙", "needs": ["design"],
+        self.d = {"nodes": [
+            {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]},
+            {"id": "r1", "kind": "agent", "station": "review", "role": "checker", "needs": ["design"],
              "produces": ["a"], "reject_to": "design", "max_reworks": 2},
-            {"id": "r2", "kind": "agent", "station": "review", "role": "乙", "needs": ["design"],
-             "produces": ["b"], "reject_to": "design", "max_reworks": 2}]})
+            {"id": "r2", "kind": "agent", "station": "review", "role": "checker", "needs": ["design"],
+             "produces": ["b"], "reject_to": "design", "max_reworks": 2}]}
 
     def test_second_review_failing_sends_both_reviews_through_again(self):
-        h = [DESIGNED, entry("乙", "r1", {"verdict": "pass", "artifacts": {"a": "1"}}),
-             entry("乙", "r2", {"verdict": "fail", "report": "不行"}),
-             entry("甲", "design", {"artifacts": {"design": "d2"}})]
-        self.assertEqual(nxt(decide(self.d, *h)), ("乙", "r1"))  # 第一个评审站也要重审
-        h.append(entry("乙", "r1", {"artifacts": {"a": "1b"}}))  # 没写判定，不能沿用旧的通过
-        out = decide(self.d, *h)
-        self.assertEqual(nxt(out), ("乙", "r1"))
+        h = [DESIGNED, entry("reviewer", "r1", {"verdict": "pass", "change_note": GOOD_NOTE, "artifacts": {"a": "1"}}),
+             entry("reviewer", "r2", {"verdict": "fail", "report": "no"}),
+             entry("implementer", "design", {"artifacts": {"design": "d2"}})]
+        self.assertEqual(nxt(run_line(self.d, *h)), ("reviewer", "r1"))  # the first review station is judged again too
+        h.append(entry("reviewer", "r1", {"artifacts": {"a": "1b"}}))  # no verdict, so the old pass does not stand
+        out = run_line(self.d, *h)
+        self.assertEqual(nxt(out), ("reviewer", "r1"))
         self.assertIn("verdict", out["next"]["prompt"])
 
     def test_pending_pass_does_not_survive_a_rework_triggered_elsewhere(self):
-        h = [DESIGNED, entry("乙", "r1", {"verdict": "pass"})]  # r1 只记下判定，产物没交
-        h.append(entry("乙", "r1", {"verdict": "fail", "report": "又发现问题"}))
-        h.append(entry("甲", "design", {"artifacts": {"design": "d2"}}))
-        h.append(entry("乙", "r1", {"artifacts": {"a": "x"}}))
-        self.assertEqual(nxt(decide(self.d, *h)), ("乙", "r1"))
-        self.assertIn("verdict", decide(self.d, *h)["next"]["prompt"])
+        h = [DESIGNED, entry("reviewer", "r1", {"verdict": "pass", "change_note": GOOD_NOTE})]  # r1 recorded a pass only, no artifacts
+        h.append(entry("reviewer", "r1", {"verdict": "fail", "report": "found another problem"}))
+        h.append(entry("implementer", "design", {"artifacts": {"design": "d2"}}))
+        h.append(entry("reviewer", "r1", {"artifacts": {"a": "x"}}))
+        self.assertEqual(nxt(run_line(self.d, *h)), ("reviewer", "r1"))
+        self.assertIn("verdict", run_line(self.d, *h)["next"]["prompt"])
 
 
 class ReviewerSkipsReJudgement(unittest.TestCase):
-    """#159 原始形状：clarify → r1 → design → r2；r2 退回 clarify 后，r1 只回 note、不给判定，不能被放行。"""
+    """#159 original shape: clarify -> r1 -> design -> r2; after r2 sends work back to clarify, r1 gives only a note,
+    no verdict, and must not be let through."""
 
     def test_r1_must_pass_again_after_r2_sends_work_back(self):
-        d = definition.parse({"nodes": [
-            {"id": "clarify", "kind": "agent", "station": "implement", "role": "甲", "produces": ["c"]},
-            {"id": "r1", "kind": "agent", "station": "review", "role": "乙", "needs": ["clarify"],
+        d = {"nodes": [
+            {"id": "clarify", "kind": "agent", "station": "implement", "role": "designer", "produces": ["c"]},
+            {"id": "r1", "kind": "agent", "station": "review", "role": "checker", "needs": ["clarify"],
              "produces": ["a"], "reject_to": "clarify", "max_reworks": 2},
-            {"id": "design", "kind": "agent", "role": "丙", "needs": ["r1"], "produces": ["d"]},
-            {"id": "r2", "kind": "agent", "station": "review", "role": "乙", "needs": ["design"],
-             "produces": ["b"], "reject_to": "clarify", "max_reworks": 2}]})
-        h = [entry("甲", "clarify", {"artifacts": {"c": "1"}}),
-             entry("乙", "r1", {"verdict": "pass", "artifacts": {"a": "1"}}),
-             entry("丙", "design", {"artifacts": {"d": "1"}}),
-             entry("乙", "r2", {"verdict": "fail", "report": "退回"}),
-             entry("甲", "clarify", {"artifacts": {"c": "2"}})]
-        self.assertEqual(nxt(decide(d, *h)), ("乙", "r1"))
-        h.append(entry("乙", "r1", {"note": "看过了"}))
-        out = decide(d, *h)
-        self.assertEqual(nxt(out), ("乙", "r1"))  # 不推进到 design
+            {"id": "design", "kind": "agent", "role": "writer", "needs": ["r1"], "produces": ["d"]},
+            {"id": "r2", "kind": "agent", "station": "review", "role": "checker", "needs": ["design"],
+             "produces": ["b"], "reject_to": "clarify", "max_reworks": 2}]}
+        h = [entry("implementer", "clarify", {"artifacts": {"c": "1"}}),
+             entry("reviewer", "r1", {"verdict": "pass", "change_note": GOOD_NOTE, "artifacts": {"a": "1"}}),
+             entry("implementer", "design", {"artifacts": {"d": "1"}}),
+             entry("reviewer", "r2", {"verdict": "fail", "report": "return"}),
+             entry("implementer", "clarify", {"artifacts": {"c": "2"}})]
+        self.assertEqual(nxt(run_line(d, *h)), ("reviewer", "r1"))
+        h.append(entry("reviewer", "r1", {"note": "looked"}))
+        out = run_line(d, *h)
+        self.assertEqual(nxt(out), ("reviewer", "r1"))  # does not advance to design
         self.assertIn("verdict", out["next"]["prompt"])
-        h.append(entry("乙", "r1", {"verdict": "pass", "artifacts": {"a": "2"}}))
-        self.assertEqual(nxt(decide(d, *h)), ("丙", "design"))
+        h.append(entry("reviewer", "r1", {"verdict": "pass", "change_note": GOOD_NOTE, "artifacts": {"a": "2"}}))
+        self.assertEqual(nxt(run_line(d, *h)), ("implementer", "design"))
 
 
 class Wrapup(unittest.TestCase):
     def test_the_declared_wrapup_role_runs_after_the_last_node(self):
-        d = line(wrapup={"node": "review", "role": "收尾员"})
-        out = decide(d, DESIGNED, PASSED, DELIVERED)
-        self.assertEqual(nxt(out), ("收尾员", "wrapup:ok"))
-        self.assertFalse(out["next"]["continue"])  # 独立角色，新会话
+        d = line(wrapup={"node": "review", "role": "reviewer"})
+        out = run_line(d, DESIGNED, PASSED, DELIVERED)
+        self.assertEqual(nxt(out), ("reviewer", "wrapup-ok"))
+        self.assertFalse(out["next"]["continue"])  # independent role, new session
 
     def test_wrapup_role_defaults_to_the_node_role(self):
         d = line(wrapup={"node": "review"})
-        self.assertEqual(nxt(decide(d, DESIGNED, PASSED, DELIVERED)), ("乙", "wrapup:ok"))
+        self.assertEqual(nxt(run_line(d, DESIGNED, PASSED, DELIVERED)), ("reviewer", "wrapup-ok"))
 
     def test_without_a_wrapup_the_line_ends_as_before(self):
-        self.assertTrue(decide(line(), DESIGNED, PASSED, DELIVERED)["done"]["ok"])
+        self.assertTrue(run_line(line(), DESIGNED, PASSED, DELIVERED)["done"]["ok"])
 
     def test_an_independent_wrapup_cannot_be_skipped_by_done(self):
-        d = line(wrapup={"node": "review", "role": "收尾员"})
-        out = decide(d, DESIGNED, entry("乙", "review", {"verdict": "pass", "artifacts": {"review": "ok"}}),
-                     entry("丙", "deliver", {"done": "我做完了"}))
-        self.assertEqual(nxt(out), ("收尾员", "wrapup:ok"))  # 声明收尾的站已通过
-        out = decide(d, entry("甲", "design", {"give_up": "放弃"}))
-        self.assertEqual(nxt(out), ("收尾员", "wrapup:fail"))
+        d = line(wrapup={"node": "review", "role": "reviewer"})
+        out = run_line(d, DESIGNED, entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE,
+                                                                 "artifacts": {"review": "ok"}}),
+                       entry("implementer", "deliver", {"done": "done"}))
+        self.assertEqual(nxt(out), ("reviewer", "wrapup-ok"))  # the declared wrap-up station passed
+        out = run_line(d, entry("implementer", "design", {"give_up": "give up"}))
+        self.assertEqual(nxt(out), ("reviewer", "wrapup-fail"))
         self.assertIn(kickoff.LINE_NOT_ADOPTED, out["next"]["prompt"])
 
     def test_wrapup_is_a_pass_only_if_the_declared_node_passed(self):
-        for node in ("design", "review", "deliver"):  # 非最后节点的 done 只算本节点做完（#91-1）：不跳过后面的节点，也不跳过收尾
-            d = line(wrapup={"node": node, "role": "W"})
-            out = decide(d, entry("甲", "design", {"done": "x"}))
-            self.assertEqual(nxt(out), ("乙", "review"), node)
-        d = line(wrapup={"node": "review", "role": "W"})  # 评审没过就报 done：不算通过
-        out = decide(d, DESIGNED, entry("乙", "review", {"verdict": "fail", "report": "r"}),
-                     entry("甲", "design", {"done": "x"}))
-        self.assertEqual(nxt(out), ("乙", "review"))
-        # 评审站已通过、交付站没做完就报 done：按评审站算，是通过
-        d = line(wrapup={"node": "review", "role": "W"})
-        out = decide(d, DESIGNED, PASSED, entry("丙", "deliver", {"done": "x"}))
-        self.assertEqual(nxt(out), ("W", "wrapup:ok"))
+        for node in ("design", "review", "deliver"):  # done on a non-last node only finishes that node (#91-1): skips neither later nodes nor wrap-up
+            d = line(wrapup={"node": node, "role": "reviewer"})
+            out = run_line(d, entry("implementer", "design", {"done": "x"}))
+            self.assertEqual(nxt(out), ("reviewer", "review"), node)
+        d = line(wrapup={"node": "review", "role": "reviewer"})  # review failed and wrote done: not a pass
+        out = run_line(d, DESIGNED, entry("reviewer", "review", {"verdict": "fail", "report": "r"}),
+                       entry("implementer", "design", {"done": "x"}))
+        self.assertEqual(nxt(out), ("reviewer", "review"))
+        # review passed, deliver not finished and wrote done: counted by review, a pass
+        d = line(wrapup={"node": "review", "role": "reviewer"})
+        out = run_line(d, DESIGNED, PASSED, entry("implementer", "deliver", {"done": "x"}))
+        self.assertEqual(nxt(out), ("reviewer", "wrapup-ok"))
 
     def test_failing_for_good_also_wraps_up(self):
-        d = line(wrapup={"node": "review", "role": "收尾员"})
-        h = [DESIGNED, entry("乙", "review", {"verdict": "fail", "report": "一"}),
-             entry("甲", "design", {"artifacts": {"design": "d2"}}),
-             entry("乙", "review", {"verdict": "fail", "report": "二"})]
-        self.assertEqual(nxt(decide(d, *h)), ("收尾员", "wrapup:fail"))
+        d = line(wrapup={"node": "review", "role": "reviewer"})
+        h = [DESIGNED, entry("reviewer", "review", {"verdict": "fail", "report": "one"}),
+             entry("implementer", "design", {"artifacts": {"design": "d2"}}),
+             entry("reviewer", "review", {"verdict": "fail", "report": "two"})]
+        self.assertEqual(nxt(run_line(d, *h)), ("reviewer", "wrapup-fail"))
 
     def test_the_final_summary_after_wrapup_keeps_the_ordered_failure_text(self):
-        d = line(wrapup={"node": "review", "role": "收尾员"})
-        h = [DESIGNED, entry("乙", "review", {"verdict": "fail", "report": "一"}),
-             entry("甲", "design", {"artifacts": {"design": "d2"}}),
-             entry("乙", "review", {"verdict": "fail", "report": "二"})]
-        for tail in ([entry("收尾员", "wrapup:fail", {"done": True})],
-                     [entry("收尾员", "wrapup:fail", {"skill": "retro"}),
-                      entry("收尾员", "skill:retro", {"done": True})]):
-            out = decide(d, *h, *tail)
+        d = line(wrapup={"node": "review", "role": "reviewer"})
+        h = [DESIGNED, entry("reviewer", "review", {"verdict": "fail", "report": "one"}),
+             entry("implementer", "design", {"artifacts": {"design": "d2"}}),
+             entry("reviewer", "review", {"verdict": "fail", "report": "two"})]
+        for tail in ([entry("reviewer", "wrapup-fail", {"done": True})],
+                     [entry("reviewer", "wrapup-fail", {"skill": "retro"}),
+                      entry("reviewer", "skill-retro", {"done": True})]):
+            out = run_line(d, *h, *tail)
             self.assertEqual(out["done"], {
                 "ok": False,
                 "summary": 'The Line did not pass: station "review" did not pass the work, and it had gone '
-                           "back as often as it may (1): 二"})
+                           "back as often as it may (1): two"})
 
     def test_the_final_summary_after_wrapup_keeps_the_success_text_and_the_deliverable(self):
-        d = definition.parse({"name": "with-deliverable", "deliverable": "deliver", "nodes": [
-            {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]},
-            {"id": "review", "kind": "agent", "station": "review", "role": "乙", "needs": ["design"],
+        d = {"deliverable": "deliver", "nodes": [
+            {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]},
+            {"id": "review", "kind": "agent", "station": "review", "role": "checker", "needs": ["design"],
              "produces": ["review"], "reject_to": "design", "max_reworks": 1},
-            {"id": "deliver", "kind": "agent", "role": "丙", "needs": ["review"], "produces": ["delivery"]}],
-            "wrapup": {"node": "review", "role": "收尾员"}})
-        out = decide(d, DESIGNED, PASSED, DELIVERED, entry("收尾员", "wrapup:ok", {"done": True}))
+            {"id": "deliver", "kind": "agent", "role": "writer", "needs": ["review"], "produces": ["delivery"]}],
+            "wrapup": {"node": "review", "role": "reviewer"}}
+        out = run_line(d, DESIGNED, PASSED, DELIVERED, entry("reviewer", "wrapup-ok", {"done": True}))
         self.assertEqual(out["done"], {"ok": True,
                                       "summary": "Each station of the Line is done.\n\nDeliverable\ndelivery:\nx"})
 
     def test_the_final_summary_after_wrapup_keeps_the_give_up_text(self):
-        d = line(wrapup={"node": "review", "role": "收尾员"})
-        out = decide(d, entry("甲", "design", {"give_up": "放弃"}), entry("收尾员", "wrapup:fail", {"done": True}))
-        self.assertEqual(out["done"], {"ok": False, "summary": "The builder gave up: 放弃"})
+        d = line(wrapup={"node": "review", "role": "reviewer"})
+        out = run_line(d, entry("implementer", "design", {"give_up": "give up"}),
+                       entry("reviewer", "wrapup-fail", {"done": True}))
+        self.assertEqual(out["done"], {"ok": False, "summary": "The builder gave up: give up"})
 
     def test_wrapup_requests_are_limited_to_the_declared_ones(self):
-        d = line(wrapup={"node": "review", "role": "收尾员", "requests": ["file_issue"]})
-        h = [DESIGNED, PASSED, DELIVERED, entry("收尾员", "wrapup:ok")]
+        d = line(wrapup={"node": "review", "role": "reviewer", "requests": ["file_issue"]})
+        h = [DESIGNED, PASSED, DELIVERED, entry("reviewer", "wrapup-ok")]
         h[-1]["result"] = {"file_issue": {"title": "t", "body": "b"}}
-        self.assertEqual(decide(d, *h)["kernel"]["op"], "file_issue")
-        h[-1]["result"] = {"skill": "retro"}  # 没声明 skill：不办，收尾结束
-        self.assertTrue(decide(d, *h)["done"]["ok"])
+        self.assertEqual(run_line(d, *h)["kernel"]["op"], "file_issue")
+        h[-1]["result"] = {"skill": "retro"}  # skill not declared: not done, wrap-up ends
+        self.assertTrue(run_line(d, *h)["done"]["ok"])
         h[-1]["result"] = {"suggest_label": {"issue": 1, "label": "x"}}
-        self.assertTrue(decide(d, *h)["done"]["ok"])
+        self.assertTrue(run_line(d, *h)["done"]["ok"])
 
     def test_wrapup_role_may_request_a_skill_even_if_not_its_own(self):
-        d = line(wrapup={"node": "review", "role": "收尾员"})
-        h = [DESIGNED, PASSED, DELIVERED, entry("收尾员", "wrapup:ok", {"skill": "retro", "args": "x"})]
-        self.assertEqual(nxt(decide(d, *h)), ("收尾员", "skill:retro"))
+        d = line(wrapup={"node": "review", "role": "reviewer"})
+        h = [DESIGNED, PASSED, DELIVERED, entry("reviewer", "wrapup-ok", {"skill": "retro", "args": "x"})]
+        self.assertEqual(nxt(run_line(d, *h)), ("reviewer", "skill-retro"))
 
     def test_kernel_answers_in_wrapup_go_back_to_the_wrapup_role(self):
-        d = line(wrapup={"node": "review", "role": "收尾员"})
-        h = [DESIGNED, PASSED, DELIVERED, entry("收尾员", "wrapup:ok", {"file_issue": {"title": "t", "body": "b"}}),
+        d = line(wrapup={"node": "review", "role": "reviewer"})
+        h = [DESIGNED, PASSED, DELIVERED, entry("reviewer", "wrapup-ok", {"file_issue": {"title": "t", "body": "b"}}),
              kern("file_issue", "wrapup-op")]
-        self.assertEqual(nxt(decide(d, *h)), ("收尾员", "work"))
-        h.append(entry("收尾员", "work", {"done": True}))
-        self.assertTrue(decide(d, *h)["done"]["ok"])
+        self.assertEqual(nxt(run_line(d, *h)), ("reviewer", "work"))
+        h.append(entry("reviewer", "work", {"done": True}))
+        self.assertTrue(run_line(d, *h)["done"]["ok"])
 
     def test_wrapup_is_validated_on_read(self):
         for bad in ({"node": "nope"}, {"node": "review", "requests": ["delete"]}, {"node": "review", "x": 1}, "x"):
             with self.assertRaises(definition.DefinitionError):
-                line(wrapup=bad)
+                definition.parse(line(wrapup=bad))
 
     def test_default_line_declares_its_wrapup(self):
         w = workflow.DEFAULT_DEFINITION.wrapup
@@ -200,178 +204,178 @@ class Wrapup(unittest.TestCase):
 
 
 def pr_line(**extra):
-    return definition.parse({"nodes": [
-        {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]},
+    return {"nodes": [
+        {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]},
         {"id": "review", "kind": "agent", "station": "review", "role": "reviewer", "needs": ["design"],
          "produces": ["review"], "reject_to": "design", "max_reworks": 1},
-        {"id": "pr", "kind": "gate", "role": "甲", "needs": ["review"], "op": "open_pr",
-         "params": {"title": "design.design", "body": ["design.design", "review.review"]}}], **extra})
+        {"id": "pr", "kind": "gate", "role": "designer", "needs": ["review"], "op": "open_pr",
+         "params": {"title": "design.design", "body": ["design.design", "review.review"]}}], **extra}
 
 
 class ParameterisedGate(unittest.TestCase):
     def test_params_come_from_one_or_more_upstream_outputs(self):
-        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}})]
-        out = decide(pr_line(), *h)
+        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE,
+                                                     "artifacts": {"review": "ok"}})]
+        out = run_line(pr_line(), *h)
         self.assertEqual(out["kernel"], {"op": "open_pr", "step": "pr", "title": "d", "body": "d\n\nok"})
 
     def test_judgement_first_then_params_on_request_is_not_a_failure(self):
-        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass"})]
-        out = decide(pr_line(), *h)
-        self.assertEqual(nxt(out), ("reviewer", "review"))  # 按提示补参，不是失败也不是退回
+        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE})]
+        out = run_line(pr_line(), *h)
+        self.assertEqual(nxt(out), ("reviewer", "review"))  # adds the artifact as asked, neither fail nor return
         self.assertIn("review", out["next"]["prompt"])
         h.append(entry("reviewer", "review", {"artifacts": {"review": "ok"}}))
-        self.assertEqual(decide(pr_line(), *h)["kernel"]["op"], "open_pr")
+        self.assertEqual(run_line(pr_line(), *h)["kernel"]["op"], "open_pr")
 
     def test_same_role_judges_then_continues_at_a_station_then_the_gate(self):
-        d = definition.parse({"nodes": [
-            {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]},
+        d = {"nodes": [
+            {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]},
             {"id": "review", "kind": "agent", "station": "review", "role": "reviewer", "needs": ["design"],
              "produces": ["review"], "reject_to": "design", "max_reworks": 1},
             {"id": "deliver", "kind": "agent", "role": "reviewer", "needs": ["review"], "produces": ["delivery"]},
             {"id": "pr", "kind": "gate", "role": "reviewer", "needs": ["deliver"], "op": "open_pr",
-             "params": {"title": "design.design", "body": ["review.review", "deliver.delivery"]}}]})
-        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass"}),
+             "params": {"title": "design.design", "body": ["review.review", "deliver.delivery"]}}]}
+        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE}),
              entry("reviewer", "review", {"artifacts": {"review": "ok"}})]
-        self.assertEqual(nxt(decide(d, *h)), ("reviewer", "deliver"))
+        self.assertEqual(nxt(run_line(d, *h)), ("reviewer", "deliver"))
         h.append(entry("reviewer", "deliver", {"artifacts": {"delivery": "x"}}))
-        out = decide(d, *h)
+        out = run_line(d, *h)
         self.assertEqual((out["kernel"]["title"], out["kernel"]["body"]), ("d", "ok\n\nx"))
 
     def test_a_refused_gate_does_not_undo_the_passed_work(self):
-        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}}),
-             kern("open_pr", "pr", ok=False, output="标题太长")]
-        out = decide(pr_line(), *h)
-        self.assertEqual(nxt(out), ("甲", "pr"))  # 交回闸门的请求方，不是重做方案或重审
-        self.assertIn("标题太长", out["next"]["prompt"])
-        h.append(entry("甲", "pr", {"handoff": "review"}))
-        retry = decide(pr_line(), *h)
+        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE,
+                                                     "artifacts": {"review": "ok"}}),
+             kern("open_pr", "pr", ok=False, output="title too long")]
+        out = run_line(pr_line(), *h)
+        self.assertEqual(nxt(out), ("implementer", "pr"))  # back to the gate's requester, not redoing design or review
+        self.assertIn("title too long", out["next"]["prompt"])
+        h.append(entry("implementer", "pr", {"handoff": "review"}))
+        retry = run_line(pr_line(), *h)
         self.assertEqual((retry["kernel"]["op"], retry["kernel"]["title"]), ("open_pr", "d"))
 
     def test_skill_request_between_refusal_and_retry_still_retries(self):
-        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}}),
-             kern("open_pr", "pr", ok=False, output="标题太长"),
-             entry("甲", "pr", {"skill": "tdd", "args": "x"})]
-        self.assertEqual(nxt(decide(pr_line(), *h)), ("甲", "skill:tdd"))
-        h.append(entry("甲", "skill:tdd", {"handoff": "review"}))
-        out = decide(pr_line(), *h)
+        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE,
+                                                     "artifacts": {"review": "ok"}}),
+             kern("open_pr", "pr", ok=False, output="title too long"),
+             entry("implementer", "pr", {"skill": "tdd", "args": "x"})]
+        self.assertEqual(nxt(run_line(pr_line(), *h)), ("implementer", "skill-tdd"))
+        h.append(entry("implementer", "skill-tdd", {"handoff": "review"}))
+        out = run_line(pr_line(), *h)
         self.assertEqual((out["kernel"]["op"], out["kernel"]["title"]), ("open_pr", "d"))
 
     def test_give_up_after_a_refusal_is_not_a_retry(self):
-        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}}),
-             kern("open_pr", "pr", ok=False), entry("甲", "pr", {"give_up": "算了"})]
-        self.assertFalse(decide(pr_line(), *h)["done"]["ok"])
+        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE,
+                                                     "artifacts": {"review": "ok"}}),
+             kern("open_pr", "pr", ok=False), entry("implementer", "pr", {"give_up": "forget it"})]
+        self.assertFalse(run_line(pr_line(), *h)["done"]["ok"])
 
     def test_a_gate_that_keeps_failing_ends_not_passed(self):
-        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}})]
+        h = [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE,
+                                                     "artifacts": {"review": "ok"}})]
         for _ in range(workflow.MAX_RETURNS + 1):
-            h += [kern("open_pr", "pr", ok=False, output="不行")]
+            h += [kern("open_pr", "pr", ok=False, output="no")]
             if len(h) < 2 + workflow.MAX_RETURNS + 1:
-                h.append(entry("甲", "pr", {"handoff": "review"}))
-        self.assertFalse(decide(pr_line(), *h)["done"]["ok"])
+                h.append(entry("implementer", "pr", {"handoff": "review"}))
+        self.assertFalse(run_line(pr_line(), *h)["done"]["ok"])
 
     def refused(self):
-        return [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "artifacts": {"review": "ok"}}),
-                kern("open_pr", "pr", ok=False, output="标题太长")]
+        return [DESIGNED, entry("reviewer", "review", {"verdict": "pass", "change_note": GOOD_NOTE,
+                                                        "artifacts": {"review": "ok"}}),
+                kern("open_pr", "pr", ok=False, output="title too long")]
 
     def test_done_after_a_refused_gate_is_not_a_pass(self):  # #183-1
-        d = pr_line(wrapup={"node": "review", "role": "W"})
-        out = decide(d, *self.refused(), entry("甲", "pr", {"done": "x"}))
-        self.assertEqual(nxt(out), ("W", "wrapup:fail"))
+        d = pr_line(wrapup={"node": "review", "role": "reviewer"})
+        out = run_line(d, *self.refused(), entry("implementer", "pr", {"done": "x"}))
+        self.assertEqual(nxt(out), ("reviewer", "wrapup-fail"))
 
     def test_own_open_pr_request_is_not_the_gates_answer(self):  # #183-2
-        h = self.refused() + [entry("甲", "pr", {"open_pr": {"title": "t", "body": "b"}}),
+        h = self.refused() + [entry("implementer", "pr", {"open_pr": {"title": "t", "body": "b"}}),
                               kern("open_pr", "open-pr")]
-        w = workflow._walk(pr_line(), h, None)
-        self.assertNotIn("pr", w[0])
-        self.assertIsNotNone(w[3]["gate_failed"])
-        out = decide(pr_line(), *h)  # 不会提示“内核没有办成闸门”，答复照常交回请求方
+        out = run_line(pr_line(), *h)  # not told "the Kernel refused gate", the reply goes back to the requester as usual
         self.assertNotIn("The Kernel refused gate", out["next"]["prompt"])
 
     def test_gate_state_is_cleared_when_the_gate_succeeds(self):  # #183-2/3
-        h = self.refused() + [entry("甲", "pr", {"handoff": "review"}), kern("open_pr", "pr")]
-        st = workflow._walk(pr_line(), h, None)[3]
-        self.assertEqual((st["gate_failed"], st["gate_fails"]), (None, 0))
+        h = self.refused() + [entry("implementer", "pr", {"handoff": "review"}), kern("open_pr", "pr")]
+        self.assertEqual(run_line(pr_line(), *h)["done"], {"ok": True, "summary": "Each station of the Line is done."})
 
     def test_earlier_failures_do_not_count_after_a_success(self):  # #183-3
         h = self.refused()
         for _ in range(workflow.MAX_RETURNS):
-            h += [entry("甲", "pr", {"handoff": "review"}), kern("open_pr", "pr", ok=False)]
-        h += [entry("甲", "pr", {"handoff": "review"}), kern("open_pr", "pr")]
-        self.assertEqual(workflow._walk(pr_line(), h, None)[3]["gate_fails"], 0)
+            h += [entry("implementer", "pr", {"handoff": "review"}), kern("open_pr", "pr", ok=False)]
+        h += [entry("implementer", "pr", {"handoff": "review"}), kern("open_pr", "pr")]
+        out = run_line(pr_line(), *h)
+        self.assertEqual(out["done"], {"ok": True, "summary": "Each station of the Line is done."})
 
     def test_wrapup_skill_requests_follow_the_allowed_names(self):  # #183-4
-        d = line(wrapup={"node": "review", "role": "收尾员"})
+        d = line(wrapup={"node": "review", "role": "reviewer"})
         base = [DESIGNED, PASSED, DELIVERED]
-        out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "ghost"}))  # 不存在的技能
-        self.assertEqual(nxt(out), ("收尾员", "work"))
+        out = run_line(d, *base, entry("reviewer", "wrapup-ok", {"skill": "ghost"}))  # no such skill
+        self.assertEqual(nxt(out), ("reviewer", "work"))
         self.assertIn("SIA did not start the skill", out["next"]["prompt"])
-        for k in ("tdd", "pr", "implement"):  # 默认名单只含把关方技能：动手方技能在收尾里被拒
-            out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": k}))
-            self.assertEqual(nxt(out), ("收尾员", "work"), k)
+        for k in ("tdd", "pr", "implement"):  # default list has only reviewer skills: builder skills refused in wrap-up
+            out = run_line(d, *base, entry("reviewer", "wrapup-ok", {"skill": k}))
+            self.assertEqual(nxt(out), ("reviewer", "work"), k)
             self.assertIn("SIA did not start the skill", out["next"]["prompt"], k)
-        self.assertEqual(nxt(decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "retro"}))), ("收尾员", "skill:retro"))
-        d = line(wrapup={"node": "review", "role": "收尾员", "skills": []})
-        out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "tdd"}))
-        self.assertEqual(nxt(out), ("收尾员", "work"))
+        self.assertEqual(nxt(run_line(d, *base, entry("reviewer", "wrapup-ok", {"skill": "retro"}))),
+                         ("reviewer", "skill-retro"))
+        d = line(wrapup={"node": "review", "role": "reviewer", "skills": []})
+        out = run_line(d, *base, entry("reviewer", "wrapup-ok", {"skill": "tdd"}))
+        self.assertEqual(nxt(out), ("reviewer", "work"))
         self.assertIn("SIA did not start the skill", out["next"]["prompt"])
-        d = line(wrapup={"node": "review", "role": "收尾员", "skills": ["tdd"]})
-        out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "tdd"}))
-        self.assertEqual(nxt(out), ("收尾员", "skill:tdd"))
-        out = decide(d, *base, entry("收尾员", "wrapup:ok", {"skill": "retro"}))
-        self.assertEqual(nxt(out), ("收尾员", "work"))
+        d = line(wrapup={"node": "review", "role": "reviewer", "skills": ["tdd"]})
+        out = run_line(d, *base, entry("reviewer", "wrapup-ok", {"skill": "tdd"}))
+        self.assertEqual(nxt(out), ("reviewer", "skill-tdd"))
+        out = run_line(d, *base, entry("reviewer", "wrapup-ok", {"skill": "retro"}))
+        self.assertEqual(nxt(out), ("reviewer", "work"))
         self.assertIn("SIA did not start the skill", out["next"]["prompt"])
         with self.assertRaises(definition.DefinitionError):
-            line(wrapup={"node": "review", "skills": "tdd"})
+            definition.parse(line(wrapup={"node": "review", "skills": "tdd"}))
 
     def test_idle_exit_does_not_skip_a_declared_wrapup(self):  # #183-5
-        d = definition.parse({"nodes": [{"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]}],
-                              "wrapup": {"node": "design", "role": "W"}})
-        out = decide(d, entry("甲", "design"), entry("甲", "work"))
-        self.assertEqual(nxt(out), ("W", "wrapup:fail"))
+        d = {"nodes": [{"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]}],
+             "wrapup": {"node": "design", "role": "reviewer"}}
+        out = run_line(d, entry("implementer", "design"), entry("implementer", "work"))
+        self.assertEqual(nxt(out), ("reviewer", "wrapup-fail"))
 
     def test_done_summary_is_unchanged_without_a_wrapup(self):  # #183-6
-        one = definition.parse({"nodes": [{"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]}]})
-        out = decide(one, entry("甲", "design", {"done": "做完了"}))
-        self.assertEqual(out["done"], {"ok": True, "summary": "做完了"})
+        one = {"nodes": [{"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]}]}
+        out = run_line(one, entry("implementer", "design", {"done": "finished"}))
+        self.assertEqual(out["done"], {"ok": True, "summary": "finished"})
 
     def test_gate_params_are_validated_on_read(self):
-        base = {"id": "pr", "kind": "gate", "role": "甲", "needs": ["design"], "op": "open_pr"}
-        design = {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]}
+        base = {"id": "pr", "kind": "gate", "role": "designer", "needs": ["design"], "op": "open_pr"}
+        design = {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]}
         ok = {"title": "design.design", "body": "design.design"}
         definition.parse({"nodes": [design, {**base, "params": ok}]})
         for bad in ({"title": "design.design"}, {**ok, "extra": "design.design"}, {**ok, "body": "design.nope"},
                     {**ok, "body": "ghost.x"}, {**ok, "body": []}, {**ok, "body": "design"}):
             with self.assertRaises(definition.DefinitionError, msg=str(bad)):
                 definition.parse({"nodes": [design, {**base, "params": bad}]})
-        down = {"id": "later", "kind": "agent", "role": "甲", "needs": ["pr"], "produces": ["z"]}
-        with self.assertRaises(definition.DefinitionError):  # 来源必须在闸门上游
+        down = {"id": "later", "kind": "agent", "role": "designer", "needs": ["pr"], "produces": ["z"]}
+        with self.assertRaises(definition.DefinitionError):  # the source must be upstream of the gate
             definition.parse({"nodes": [design, {**base, "params": {**ok, "body": "later.z"}}, down]})
 
 
 class FollowUps192(unittest.TestCase):  # #192
     def test_rejected_skill_not_in_allow_list_says_so(self):
-        d = line(wrapup={"node": "review", "role": "乙", "skills": ["code-review"]})
-        out = decide(d, DESIGNED, PASSED, DELIVERED, entry("乙", "wrapup:ok", {"skill": "retro"}))
-        self.assertEqual(nxt(out), ("乙", "work"))
+        d = line(wrapup={"node": "review", "role": "checker", "skills": ["code-review"]})
+        out = run_line(d, DESIGNED, PASSED, DELIVERED, entry("reviewer", "wrapup-ok", {"skill": "retro"}))
+        self.assertEqual(nxt(out), ("reviewer", "work"))
         p = out["next"]["prompt"]
-        self.assertIn("SIA did not start the skill \"retro\". The skills you may start: code-review.", p)
-        self.assertNotIn("归", p)
+        self.assertIn('SIA did not start the skill "retro". The skills you may start: code-review.', p)
 
     def test_wrapup_skills_must_exist(self):
         with self.assertRaises(definition.DefinitionError) as c:
-            line(wrapup={"node": "review", "skills": ["no-such-skill"]})
+            definition.parse(line(wrapup={"node": "review", "skills": ["no-such-skill"]}))
         self.assertIn("no-such-skill", str(c.exception))
-        line(wrapup={"node": "review", "skills": ["retro"]})
+        definition.parse(line(wrapup={"node": "review", "skills": ["retro"]}))
 
     def test_done_after_refused_gate_without_params_is_not_a_pass(self):
-        d = definition.parse({"nodes": [
-            {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]},
-            {"id": "rc", "kind": "gate", "role": "甲", "needs": ["design"], "op": "review_copy"}]})
-        h = [DESIGNED, kern("review_copy", "rc", ok=False, output="拒绝")]
-        st = workflow._walk(d, h, None)[3]
-        self.assertIsNone(st["gate_failed"])
-        self.assertIsNotNone(st["gate_refused"])
-        out = decide(d, *h, entry("甲", "design", {"done": "x"}))
+        d = {"nodes": [
+            {"id": "design", "kind": "agent", "role": "designer", "produces": ["design"]},
+            {"id": "rc", "kind": "gate", "role": "designer", "needs": ["design"], "op": "review_copy"}]}
+        h = [DESIGNED, kern("review_copy", "rc", ok=False, output="refused")]
+        out = run_line(d, *h, entry("implementer", "design", {"done": "x"}))
         self.assertFalse(out["done"]["ok"])
 
 
