@@ -158,6 +158,15 @@ NOTE = {
 
 PASS = 'The reviewer passed the change. Write {"done": "<one paragraph>"}.'
 IDLE = "You wrote no next step in .sia/result.json. Write one: handoff, done, give_up, amend, or a question."
+# #1371: SIA's answers on the default Line when a station writes something SIA cannot carry out.
+AMEND_NOT_FULL = ('SIA did not send the amend: its "body" is not the full new Order text. '
+                  'Write {"amend": ...} again: in "body" the whole text, with every criterion that stays, '
+                  'and in "reason" why it changes.')
+AMEND_AND_VERDICT = ('You wrote "amend" and "verdict" together, so neither counts. '
+                     'Write one of them: "amend" to change the Order, "verdict" to judge the change.')
+AMEND_WITHOUT_ORDER = 'There is no Order to amend. Write a "verdict", or put your question in .sia/question.md.'
+REMOTE_CHECK_AFTER_PASS = ('The reviewer passed the change. Write {"done": "<one paragraph>"}. '
+                           "No remote check runs after a pass.")
 # #730: a builder that fixed a bug-fix Order handed off again without the repro, and SIA holds a pass that has none.
 FIX_REPRO = 'This is a bug fix: put "repro" (check, before, after) in the handoff again.'
 # #1169: a return names one finding, so fixing only that example brings the change back with the next one of the same
@@ -362,6 +371,15 @@ def kernel_reply(output: str, data) -> str:
 
 def wrapup(verdict: str, ok: bool) -> str:
     return WRAPUP.format(verdict=verdict) + ("" if ok else "\n" + NOT_ADOPTED)
+
+
+def skill_not_started(skill: str, allowed) -> str:
+    choices = ", ".join(allowed) or "none"
+    return f'SIA did not start the skill "{skill}". The skills you may start: {choices}. Write another request.'
+
+
+def followups_title(first: str, count: int) -> str:
+    return first if count == 1 else f"{first} (and {count - 1} more)"
 
 
 def note_rewrite(bad: list[str], tries: int, most: int, has_order: bool, hint: str = "", note=None) -> str:

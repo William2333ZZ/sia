@@ -85,8 +85,9 @@ class Reviewer(unittest.TestCase):
         out = decide(*h)
         self.assertNotIn("kernel", out)
         n = out["next"]
-        self.assertEqual((n["role"], n["continue"]), (IMPL, True))
-        self.assertIn("审查已经通过，不再跑远程检查，请收尾", n["prompt"])
+        self.assertEqual((n["role"], n["step"], n["continue"]), (IMPL, "work", True))
+        self.assertIn('The reviewer passed the change. Write {"done": "<one paragraph>"}. No remote check runs after a pass.',
+                      n["prompt"])
 
     def test_sent_again_in_new_round_after_fail(self):
         fail = call(REV, {"verdict": "fail", "report": "不行"}, step="review")
