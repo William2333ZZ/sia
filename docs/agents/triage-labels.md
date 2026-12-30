@@ -25,7 +25,7 @@ Besides the five triage labels above, each issue also has one priority label (is
 | `p2` | Wording, tidying up, or optional |
 
 - An issue has one priority label. An issue with no priority label counts as `p2`.
-- The decision maker sets the priority. Triage may suggest one (see the "Priority" line in [triage-role.md](triage-role.md)); the decision maker sets the label.
+- The decision maker sets the priority.
 
 ## Issues about a fault
 
