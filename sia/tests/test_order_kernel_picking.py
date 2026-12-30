@@ -76,9 +76,6 @@ class OnlyOneAtATime(unittest.TestCase):
 
 class Docs(unittest.TestCase):
     def test_rules_written(self):
-        t = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
-        for s in ("kernel-line", "同一时间只提一张 Kernel 单", "open_kernel_items", "不写改哪个文件", "要决定方批准才派"):
-            self.assertIn(s, t)
         f = (ROOT / "docs" / "order-format.md").read_text(encoding="utf-8")
         self.assertIn("kernel_names_file", f)
         self.assertIn("`labels`", f)

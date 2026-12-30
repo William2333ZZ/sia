@@ -102,7 +102,7 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 没有：别的 Line、Line 包、Station 库没有带这些做法（ADR-1005 写明只动默认 Line 的两站；同一份测试钉着 `sia/stations/` 下的文件不提 pstack）。
 - 已有（内核，2026-12-12 决定方回填，内核 seed-launch-46）：每个 Claude Code 实例都加载 pstack 0.15.51——Kernel 自己留一份只读的，启动时核对版本和校验和，从 seed-launch-45 起在用（B7.2）。
 - 没有（同上）：Codex 和 OpenCode 的实例不加载 pstack。
-- 已有 (Kernel, 2026-12-14, Order #883, Kernel record excerpts given by the decision-maker; this repository cannot confirm them): the approving Agent's kickoff starts with the pstack `worker.md` line, and in round k-0033 (Kernel seed-launch-75-0f342572) its first tool call read that file; the picking Run's rules carry a pstack practice (`docs/agents/picking-work.md` 第 13 条, #754). Both halves are recorded, so B7.3 is met（B7.3）; the approving Agent has approved 2 Orders by itself, both built and switched on, and most Orders are still handed to a person (2026-12-13 决定方回填).
+- 已有 (Kernel, 2026-12-14, Order #883, Kernel record excerpts given by the decision-maker; this repository cannot confirm them): the approving Agent's kickoff starts with the pstack `worker.md` line, and in round k-0033 (Kernel seed-launch-75-0f342572) its first tool call read that file; the picking Run's rules carry a pstack practice (`docs/agents/picking-work.md` 第 10 条, #754). Both halves are recorded, so B7.3 is met（B7.3）; the approving Agent has approved 2 Orders by itself, both built and switched on, and most Orders are still handed to a person (2026-12-13 决定方回填).
 
 ### 5. 每个项目自己的 Line，一条命令接入
 
@@ -122,7 +122,8 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 ### 7. 方便其他人安装和使用
 
 - 已有（仓库里的记载，没法在仓库里证实）：`README.md` 和 `README.zh-CN.md` 写了只照 README 就能装上的办法（`install.sh` 装在 `~/.local/share/sia`，不需要账号和模型）；`sia demo` 不需要模型和账号就能跑完一个小改动；`sia start` 一条命令接上自己的项目；`docs/operator-guide.md` 写了日常使用和升级，`install.sh` 的注释写升级用同一份脚本再跑一次、不碰已有的 home。
-- 没有：仓库里没有别人只照 README 装上、看到它做并检查一个小改动的记录（B10.1）；新 home 从哪儿拿到 SIA 自己那一部分的副本、和正在用的版本比过什么，仓库里查不到，那份副本在内核一侧（B10.2）。
+- 没有：仓库里没有别人只照 README 装上、看到它做并检查一个小改动的记录（B10.1）。
+- 已有：新 home 里 SIA 自己那一部分的副本和取它的版本 356 比过了（2026-12-30），结果记在 B10.2。
 - 没有：SIA 的 Agent 读的页面还不都能在别的 home 里用：`docs/agents/issue-tracker.md` 写了要操作的仓库 `William2333ZZ/sia`，`docs/agents/decision-policy.md` 规则 O 引用了人的原话，`docs/agents/lessons.md` 把这份 home 的 Order 当作规矩的由来（B10.3）。
 - 没有：SIA 写给人的文字还不都是英文：`sia/targets/sia.json` 里 SIA 自己的变更说明标题、模板和提示是中文，`sia/change_note.py` 的标题和提示是中文，`sia/workflow.py` 的收尾文字也还有中文（B10.4）。
 - 没有：不是主人的人用一条例行步骤更新 SIA 并保住 Order、项目和设置的记录（B10.5）；也不是主人的人只照 README 装上、接上自己的项目、下 Order 并拿到检查过的改动的端到端记录（B10.6）。
