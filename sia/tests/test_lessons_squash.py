@@ -11,7 +11,7 @@ class LessonsSquash(unittest.TestCase):
         text = (ROOT / "docs/agents/lessons.md").read_text(encoding="utf-8")
         m = re.search(r"^5\..*?(?=^6\.|\Z)", text, re.S | re.M)
         self.assertIsNotNone(m, "lessons.md 里没有以 5. 开头的条目")
-        for word in ("squashed", "commit order", "artifact"):
+        for word in ("#325", "squashed", "commit order", "artifact"):
             self.assertIn(word, m.group(0))
 
 
