@@ -115,6 +115,8 @@ def run(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin: str
         gw.stop()
     if gw.refused:  # the upstream's 429s (#715): their status, how many, and when to try again; nothing they said
         k.record.event("gateway_refused", a["id"], http_status=429, count=gw.refused, until=gw.refused_until)
+    if gw.left_out:
+        k.record.event("empty_message_left_out", a["id"], role=inst.role, program=inst.program)
     return "quota" if gateway_ended else kind, stdout, code
 
 

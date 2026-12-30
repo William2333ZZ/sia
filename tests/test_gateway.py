@@ -82,6 +82,37 @@ class OnlyTwoPaths(Case):
             self.assertEqual(agents._GatewayRequest._answer(Fake(**headers), self.gateway()).status, status, headers)
 
 
+class TheTalk(Case):
+    """Some services refuse a whole talk for one message in which the assistant says nothing and calls no tool."""
+
+    def sends(self, body):
+        self.ask(self.gateway(), self.json_usage(CHAT), target="/chat/completions", body=body)
+        return self.sent[-1][2]
+
+    def test_a_message_that_says_nothing_does_not_go_along(self):
+        calls = {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "Shell", "arguments": "{}"}}]}
+        talk = [{"role": "user", "content": "hi"}, calls, {"role": "tool", "tool_call_id": "1", "content": ""}, {"role": "assistant", "content": "done"}]
+        for nothing in ({"content": ""}, {}, {"content": None, "name": "sia"}, {"content": " \n"}, {"content": []}, {"content": [{"type": "text", "text": ""}]},
+                        {"content": "", "id": "1", "tool_calls": [], "reasoning_content": "I look at it"}):
+            with self.subTest(nothing=nothing):
+                asked = {"model": "m", "messages": [*talk, {"role": "assistant", **nothing}, talk[0]], "stream": True}
+                self.assertEqual(json.loads(self.sends(json.dumps(asked).encode())), {**asked, "messages": [*talk, talk[0]]})
+
+    def test_once_in_a_call_is_enough_to_be_told(self):
+        gw = self.gateway()
+        for body, told in ((ASK, False), (b'{"messages": [{"role": "assistant", "content": ""}]}', True), (ASK, True)):
+            self.ask(gw, self.json_usage(), body=body)
+            self.assertEqual(gw.left_out, told)
+
+    def test_every_other_request_goes_as_it_came(self):
+        for body in (b"", b"no JSON", b"[]", b'{"messages": 3}', ASK,
+                     b'{ "messages":[{"role":"user","content":""}, "odd", {"role":"assistant","content":"yes"},'
+                     b' {"role":"assistant","content":"","prefix":true}, {"role":"assistant","content":[{"type":"image"}]},'
+                     b' {"role":"assistant","content":3}, {"role":"assistant","content":null,"refusal":"no"}] }'):
+            with self.subTest(body=body):
+                self.assertEqual(self.sends(body), body)
+
+
 class TheKey(Case):
     def test_upstream_gets_the_real_one(self):
         self.ask(self.gateway(), self.json_usage())
