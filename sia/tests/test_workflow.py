@@ -563,39 +563,68 @@ class RefusedReviewCopyDone(unittest.TestCase):
 
 
 class WrapupSummary(unittest.TestCase):
-    """#1166: the wrap-up ends with one plain sentence, read from the last verdict."""
+    """#1287: the wrap-up ends with the ordered text read from the last step."""
 
-    def test_a_passed_wrapup_says_review_passed_the_change(self):
+    def test_a_passed_wrapup_says_it_passed_with_the_builders_summary(self):
         from sia.tests.test_change_note import SAMPLE
         h = [call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review"),
              call(IMPL, {"done": "d"}), call(REV, {"done": True}, step="wrapup:ok")]
-        self.assertEqual(decide(*h)["done"], {"ok": True, "summary": "Review passed the change."})
+        self.assertEqual(decide(*h)["done"], {"ok": True, "summary": "It passed: d"})
 
-    def test_a_failed_wrapup_quotes_the_why_of_the_last_verdict_as_it_is(self):
+    def test_a_failed_wrapup_after_a_give_up_says_the_builder_gave_up(self):
         h = [call(REV, {"verdict": "fail", "report": "r", "why": "The list still crashes."}, step="review"),
              call(IMPL, {"give_up": "cannot"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
-        self.assertEqual(decide(*h)["done"], {"ok": False,
-                                              "summary": "Review did not pass the change: The list still crashes."})
+        self.assertEqual(decide(*h)["done"], {"ok": False, "summary": "The builder gave up: cannot"})
 
-    def test_a_failed_wrapup_that_filed_a_follow_up_still_quotes_the_last_why(self):
+    def test_a_failed_wrapup_without_a_why_still_says_the_builder_gave_up(self):
+        h = [call(REV, {"verdict": "fail", "report": "r"}, step="review"),
+             call(IMPL, {"give_up": "cannot"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
+        self.assertEqual(decide(*h)["done"], {"ok": False, "summary": "The builder gave up: cannot"})
+
+    def test_a_failed_wrapup_that_filed_a_follow_up_still_keeps_the_give_up_summary(self):
         h = [call(REV, {"verdict": "fail", "report": "r", "why": "The list still crashes."}, step="review"),
              call(IMPL, {"give_up": "cannot"}, step="fix"),
              call(REV, {"file_issue": {"title": "t", "body": "b"}}, step="wrapup:fail"),
              {**kernel("file_issue"), "step": "wrapup-op"},
              call(REV, {"done": True}, step="work")]
-        self.assertEqual(decide(*h)["done"], {"ok": False,
-                                              "summary": "Review did not pass the change: The list still crashes."})
+        self.assertEqual(decide(*h)["done"], {"ok": False, "summary": "The builder gave up: cannot"})
 
-    def test_a_failed_wrapup_without_a_why_says_only_that_review_did_not_pass(self):
+    def test_done_before_the_wrapup_station_passed_says_so(self):
         h = [call(REV, {"verdict": "fail", "report": "r"}, step="review"),
-             call(IMPL, {"give_up": "cannot"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
-        self.assertEqual(decide(*h)["done"], {"ok": False, "summary": "Review did not pass the change."})
-
-    def test_anything_else_says_the_work_ended_without_a_finished_change(self):
-        h = [call(REV, {"report": "只有报告"}, step="review"),
              call(IMPL, {"done": "d"}, step="fix"), call(REV, {"done": True}, step="wrapup:fail")]
-        self.assertEqual(decide(*h)["done"], {"ok": False,
-                                              "summary": "The work ended without a finished change."})
+        self.assertEqual(decide(*h)["done"], {
+            "ok": False,
+            "summary": 'The Line did not pass: the work was reported as done before station "review" passed it: d'})
+
+    def test_a_wrapup_after_the_return_limit_keeps_the_ordered_reason(self):
+        h = []
+        for _ in range(workflow.MAX_RETURNS + 1):
+            h += [call(IMPL, {"handoff": "review"}), kernel("review_copy"),
+                  call(REV, {"verdict": "fail", "report": "漏了边界"}, step="review")]
+        for tail in ([call(REV, {"done": True}, step="wrapup:fail")],
+                     [call(REV, {"skill": "retro"}, step="wrapup:fail"),
+                      call(REV, {"done": True}, step="skill:retro")]):
+            self.assertEqual(decide(*h, *tail)["done"], {
+                "ok": False,
+                "summary": 'The Line did not pass: station "review" did not pass the work, and it had gone '
+                           "back as often as it may (2): 漏了边界"})
+
+    def test_a_wrapup_after_too_many_bad_change_notes_keeps_the_ordered_reason(self):
+        h = [call(IMPL, {"handoff": "review"}), kernel("review_copy")]
+        h += [call(REV, {"verdict": "pass", "report": "r"}, step="review")] * (workflow.MAX_NOTE_RETRIES + 1)
+        out = decide(*h, call(REV, {"done": True}, step="wrapup:fail"))
+        self.assertEqual(out["done"]["ok"], False)
+        self.assertTrue(out["done"]["summary"].startswith(
+            'The Line did not pass: station "review" passed the work, but its change note is still not '
+            'acceptable after 2 rewrites: section "What changed" is missing'), out["done"]["summary"])
+
+    def test_a_wrapup_after_too_many_skill_requests_keeps_the_ordered_reason(self):
+        h = [call(IMPL, {"handoff": "review"}), kernel("review_copy")]
+        h += [call(REV, {"skill": "code-review"}, step="review")] * (workflow.MAX_SKILL_REQUESTS + 1)
+        out = decide(*h, call(REV, {"done": True}, step="wrapup:fail"))
+        self.assertEqual(out["done"], {
+            "ok": False,
+            "summary": 'The Line did not pass: station "review" asked for a skill more than 3 times in a row.'})
 
 
 if __name__ == "__main__":

@@ -626,7 +626,7 @@
  "impl/failed": {
   "kind": "done",
   "ok": false,
-  "summary": "\"work\"这一步没有完成：报错"
+  "summary": "The step work did not end well: 报错"
  },
  "impl/fresh/item/amend": {
   "body": "新正文",
@@ -669,12 +669,12 @@
  "impl/fresh/item/done": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/fresh/item/done+give_up": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/fresh/item/empty": {
   "continue": true,
@@ -685,7 +685,7 @@
  "impl/fresh/item/give_up": {
   "kind": "done",
   "ok": false,
-  "summary": "做不了"
+  "summary": "The builder gave up: 做不了"
  },
  "impl/fresh/item/handoff": {
   "kind": "kernel",
@@ -948,12 +948,12 @@
  "impl/fresh/noitem/amend+done": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/fresh/noitem/amend+give_up": {
   "kind": "done",
   "ok": false,
-  "summary": "做不了"
+  "summary": "The builder gave up: 做不了"
  },
  "impl/fresh/noitem/amend+open_pr": {
   "body": "描述",
@@ -971,12 +971,12 @@
  "impl/fresh/noitem/done": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/fresh/noitem/done+give_up": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/fresh/noitem/empty": {
   "continue": true,
@@ -987,7 +987,7 @@
  "impl/fresh/noitem/give_up": {
   "kind": "done",
   "ok": false,
-  "summary": "做不了"
+  "summary": "The builder gave up: 做不了"
  },
  "impl/fresh/noitem/handoff": {
   "kind": "kernel",
@@ -1241,17 +1241,17 @@
  "impl/idle2": {
   "kind": "done",
   "ok": false,
-  "summary": "动手方连续 2 轮没有说明下一步，这一项按失败收尾。"
+  "summary": "The Line did not pass: 2 turns in a row ended without a result."
  },
  "impl/review_copy_refused/done": {
   "kind": "done",
   "ok": false,
-  "summary": "不通过：review_copy 被内核拒绝后没有办成，也没经过审查，动手方就报了 done：做完了"
+  "summary": "The Line did not pass: the Kernel refused review_copy, so nobody reviewed what was reported as done: 做完了"
  },
  "impl/review_failed/idle2": {
   "kind": "done",
   "ok": false,
-  "summary": "动手方连续 2 轮没有说明下一步，这一项按失败收尾。"
+  "summary": "The Line did not pass: 2 turns in a row ended without a result."
  },
  "impl/review_failed/item/amend": {
   "body": "新正文",
@@ -1874,7 +1874,7 @@
  "impl/reviewed/idle2": {
   "kind": "done",
   "ok": false,
-  "summary": "动手方连续 2 轮没有说明下一步，这一项按失败收尾。"
+  "summary": "The Line did not pass: 2 turns in a row ended without a result."
  },
  "impl/reviewed/item/amend": {
   "body": "新正文",
@@ -2535,12 +2535,12 @@
  "impl/started/item/done": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/started/item/done+give_up": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/started/item/empty": {
   "continue": true,
@@ -2551,7 +2551,7 @@
  "impl/started/item/give_up": {
   "kind": "done",
   "ok": false,
-  "summary": "做不了"
+  "summary": "The builder gave up: 做不了"
  },
  "impl/started/item/handoff": {
   "kind": "kernel",
@@ -2814,12 +2814,12 @@
  "impl/started/noitem/amend+done": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/started/noitem/amend+give_up": {
   "kind": "done",
   "ok": false,
-  "summary": "做不了"
+  "summary": "The builder gave up: 做不了"
  },
  "impl/started/noitem/amend+open_pr": {
   "body": "描述",
@@ -2837,12 +2837,12 @@
  "impl/started/noitem/done": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/started/noitem/done+give_up": {
   "kind": "done",
   "ok": true,
-  "summary": "做完了"
+  "summary": "It passed: 做完了"
  },
  "impl/started/noitem/empty": {
   "continue": true,
@@ -2853,7 +2853,7 @@
  "impl/started/noitem/give_up": {
   "kind": "done",
   "ok": false,
-  "summary": "做不了"
+  "summary": "The builder gave up: 做不了"
  },
  "impl/started/noitem/handoff": {
   "kind": "kernel",
@@ -3249,7 +3249,7 @@
  "kernel/handoff/ok=False/x3": {
   "kind": "done",
   "ok": false,
-  "summary": "闸门 review-copy 连续 3 次被内核拒绝，审查副本一直生成不了：内核拒绝"
+  "summary": "The Line did not pass: the Kernel refused review_copy 3 times in a row: 内核拒绝"
  },
  "kernel/handoff/refused_count_resets_after_ok": {
   "continue": true,
@@ -3260,7 +3260,7 @@
  "kernel/handoff/refused_x3_after_fail_caps": {
   "kind": "done",
   "ok": false,
-  "summary": "闸门 review-copy 连续 3 次被内核拒绝，审查副本一直生成不了：内核拒绝"
+  "summary": "The Line did not pass: the Kernel refused review_copy 3 times in a row: 内核拒绝"
  },
  "kernel/review_failed/amend/ok=False": {
   "continue": true,
@@ -4738,12 +4738,12 @@
  "wrapup/gave_up/done": {
   "kind": "done",
   "ok": false,
-  "summary": "Review did not pass the change."
+  "summary": "The builder gave up: 做不了"
  },
  "wrapup/gave_up/empty": {
   "kind": "done",
   "ok": false,
-  "summary": "Review did not pass the change."
+  "summary": "The builder gave up: 做不了"
  },
  "wrapup/gave_up/enter": {
   "continue": true,
@@ -4863,12 +4863,12 @@
  "wrapup/limit/done": {
   "kind": "done",
   "ok": false,
-  "summary": "Review did not pass the change."
+  "summary": "The Line did not pass: station \"review\" did not pass the work, and it had gone back as often as it may (2): 结论-fail"
  },
  "wrapup/limit/empty": {
   "kind": "done",
   "ok": false,
-  "summary": "Review did not pass the change."
+  "summary": "The Line did not pass: station \"review\" did not pass the work, and it had gone back as often as it may (2): 结论-fail"
  },
  "wrapup/limit/enter": {
   "continue": true,
@@ -4982,7 +4982,7 @@
  "wrapup/ok+fu/after_followup/ok=False/done": {
   "kind": "done",
   "ok": true,
-  "summary": "Review passed the change."
+  "summary": "It passed: 做完了"
  },
  "wrapup/ok+fu/after_followup/ok=False/file_issue": {
   "body": "正文",
@@ -4994,7 +4994,7 @@
  "wrapup/ok+fu/after_followup/ok=True/done": {
   "kind": "done",
   "ok": true,
-  "summary": "Review passed the change."
+  "summary": "It passed: 做完了"
  },
  "wrapup/ok+fu/after_followup/ok=True/file_issue": {
   "body": "正文",
@@ -5139,12 +5139,12 @@
  "wrapup/ok/done": {
   "kind": "done",
   "ok": true,
-  "summary": "Review passed the change."
+  "summary": "It passed: 做完了"
  },
  "wrapup/ok/empty": {
   "kind": "done",
   "ok": true,
-  "summary": "Review passed the change."
+  "summary": "It passed: 做完了"
  },
  "wrapup/ok/enter": {
   "continue": true,

@@ -52,6 +52,9 @@ def _tgt() -> dict:
 # 这次按现场里的哪个 Line 包走（sia/linepackage.py）；没有就是 None，提示词和输出与以往逐字相同。
 _LINE: contextvars.ContextVar = contextvars.ContextVar("line", default=None)
 
+# 重算进入收尾时的结束语时记下它（_wrapup_end_text）：decide 是纯函数，收尾结束那一轮从收尾前的历史重算。
+_CAPTURE_END: contextvars.ContextVar = contextvars.ContextVar("capture_end", default=None)
+
 PROTOCOL = """\
 每一轮结束时，在 .sia/result.json 里写下你要的下一件事（一个 JSON 对象）。可以写：
 - {"skill": "技能名", "args": "..."}：请 SIA 用斜杠命令替你启动一个技能，在同一会话里接着做；
@@ -366,11 +369,37 @@ def _wrapup_prompt(verdict: str, ok: bool, defn=None, en: str = "") -> str:
     return text + ("" if ok else _tgt()["not_adopted"])
 
 
+def _record_end(ok: bool, text: str) -> None:
+    cap = _CAPTURE_END.get()
+    if cap is not None:
+        cap.append((ok, text))
+
+
+def _note_cap_text(node_id: str, bad: list[str]) -> str:
+    return (f'The Line did not pass: station "{node_id}" passed the work, but its change note '
+            f"is still not acceptable after {MAX_NOTE_RETRIES} rewrites: " + "; ".join(bad))
+
+
+def _return_cap_text(node_id: str, max_reworks: int, report: str) -> str:
+    return (f'The Line did not pass: station "{node_id}" did not pass the work, and it had '
+            f"gone back as often as it may ({max_reworks}): {report}")
+
+
+def _builder_end(ok: bool, summary: str) -> str:
+    return ("It passed: " if ok else "The builder gave up: ") + summary
+
+
+def _skill_cap_text(node_id: str) -> str:
+    return (f'The Line did not pass: station "{node_id}" asked for a skill more than '
+            f"{MAX_SKILL_REQUESTS} times in a row.")
+
+
 def _finish(defn, ok: bool, verdict: str, last_role: str | None = None) -> dict:
     """所有节点做完（或按不通过收尾）：Line 声明了收尾就必须先收尾，不能跳过。"""
     w = defn.wrapup
     if w is None or defn is DEFAULT_DEFINITION:
         return _done(ok, verdict)
+    _record_end(ok, verdict)
     return _next(w.role, "wrapup:" + ("ok" if ok else "fail"), _wrapup_prompt(verdict, ok, defn), w.role == last_role)
 
 
@@ -522,8 +551,7 @@ def _walk(defn, h: list[dict], item: dict | None):
                     if cur.produces and _artifacts(cur, r) is not None:
                         kept[cur.id] = _artifacts(cur, r)  # 这一轮交全的产物先记下
                     if rec["tries"] > MAX_NOTE_RETRIES:
-                        st["failed"] = (f"评审节点 {cur.id} 判定通过，但{_tgt()['note']['label']}不合格："
-                                        f"已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格（" + "；".join(bad) + "）")
+                        st["failed"] = _note_cap_text(cur.id, bad)
                     else:
                         st["awaiting"], st["note"] = cur, rec
                     continue
@@ -538,7 +566,7 @@ def _walk(defn, h: list[dict], item: dict | None):
                 st["verdict_at"].pop(cur.id, None)
                 target = cur.reject_to
                 if st["reworks"].get(target, 0) >= cur.max_reworks:
-                    st["failed"] = f"评审节点 {cur.id} 不通过，已到退回上限（{cur.max_reworks} 次）：{_review_text(r)}"
+                    st["failed"] = _return_cap_text(cur.id, cur.max_reworks, _review_text(r))
                 else:
                     st["reworks"][target] = st["reworks"].get(target, 0) + 1
                     st["feedback"][target] = _review_text(r)
@@ -804,22 +832,24 @@ def _advance(defn, h, item, request) -> dict | None:
     """最后一条记录让当前节点做完了，就推出下一步；没有则返回 None。"""
     done, newly, arts, st = _walk(defn, h, item)
     if st["failed"]:
-        return _finish(defn, False, f"编排方案“{defn.name}”按不通过收尾：{st['failed']}", h[-1].get("role"))
+        return _finish(defn, False, st["failed"], h[-1].get("role"))
     if st["retry"]:
         return _enter(defn, st["retry"], item, request, h, arts, st)
     g = st["gate_failed"]
     if g and h[-1].get("kernel") == g.op and h[-1].get("step") in (g.id, g.op, None):
         if st["gate_fails"] > MAX_RETURNS:
-            return _finish(defn, False, f"闸门 {g.id} 连续 {st['gate_fails']} 次没办成：{h[-1].get('output', '')}",
-                           h[-1].get("role"))
+            return _finish(defn, False,
+                           f"The Line did not pass: the Kernel could not do {g.op} {st['gate_fails']} times in a row: "
+                           f"{h[-1].get('output', '')}", h[-1].get("role"))
         return _next(g.role, g.id, f"内核没有办成闸门 {g.id}（{g.op}）：{h[-1].get('output', '')}\n"
                      f"{json.dumps(h[-1].get('data') or {}, ensure_ascii=False)}\n"
                      "上游已通过的成果保留；处理后在 .sia/result.json 里写任意内容（例如 {\"handoff\": \"review\"}），我会再试一次。", True)
     gr = st["gate_refused"]
     if gr and h[-1].get("kernel") == gr.op and h[-1].get("step") in (gr.id, gr.op, None) and st["refusals"] > MAX_RETURNS:
         # 无参数闸门（review_copy）一直被内核拒绝：既不是空转也没经过审查，不封顶会无限循环（#106）
-        return _finish(defn, False, f"闸门 {gr.id} 连续 {st['refusals']} 次被内核拒绝，审查副本一直生成不了：{h[-1].get('output', '')}",
-                       h[-1].get("role"))
+        return _finish(defn, False,
+                       f"The Line did not pass: the Kernel refused {gr.op} {st['refusals']} times in a row: "
+                       f"{h[-1].get('output', '')}", h[-1].get("role"))
     missing = st.get("deliverable_missing")
     if missing:
         n = next(x for x in defn.nodes if x.id == defn.deliverable)
@@ -841,11 +871,12 @@ def _advance(defn, h, item, request) -> dict | None:
             stalled = ""  # 重写变更说明的轮次由 MAX_NOTE_RETRIES 封顶（每交一次不合格的都计数），不按空转算
         if stalled:
             if stalled == "skills":
-                why = f"评审节点 {n.id} 连续请求技能超过 {MAX_SKILL_REQUESTS} 次，按不通过收尾。"
+                why = _skill_cap_text(n.id)
             elif st["verdicts"].get(n.id):
-                why = f"评审节点 {n.id} 已给出判定，但被催后连续 {MAX_IDLE_TURNS} 轮没有补交产物（{', '.join(n.produces)}），按不通过收尾。"
+                why = (f'The Line did not pass: station "{n.id}" gave its verdict, but did not hand over its '
+                       f"artifacts ({', '.join(n.produces)}).")
             else:
-                why = f"评审节点 {n.id} 被催后连续 {MAX_IDLE_TURNS} 轮没有给出判定，按不通过收尾。"
+                why = f'The Line did not pass: station "{n.id}" gave no verdict.'
             return _finish(defn, False, why, h[-1].get("role"))
         if st.get("skill_verdict") and note:
             label = _tgt()["note"]["label"]
@@ -883,7 +914,8 @@ def _advance(defn, h, item, request) -> dict | None:
         return None
     nxt = _current(defn, done)
     if nxt is None:
-        return _finish(defn, True, f"编排方案“{defn.name}”的节点都已做完。" + _deliverable(defn, arts), h[-1].get("role"))
+        return _finish(defn, True, "Each station of the Line is done." + _deliverable(defn, arts),
+                       h[-1].get("role"))
     return _enter(defn, nxt, item, request, h, arts, st)
 
 
@@ -957,7 +989,7 @@ def _decide_target(msg: dict, defn=None) -> dict:
     try:
         tgt = target.for_input(msg)
     except target.TargetError as e:  # 内核给的 project 不合形状：不猜，直接按失败收尾并说明
-        return _done(False, f"编排输入里的 project 不合约定的形状：{e}")
+        return _done(False, f"What the Kernel said about the project has a form that SIA does not know: {e}")
     token = _TARGET.set(tgt)
     default_line = (defn is None or defn is DEFAULT_DEFINITION) and _LINE.get() is None
     ordinary = _ORDINARY.set(default_line)
@@ -981,7 +1013,7 @@ def _decide(msg: dict, defn=None) -> dict:
         return _enter(defn, _current(defn, set()), item, request, h, {})
     last = h[-1]
     if not last.get("ok") and not last.get("kernel"):
-        return _done(False, f"\"{last.get('step')}\"这一步没有完成：{last.get('output', '')}")
+        return _done(False, f"The step {last.get('step')} did not end well: {last.get('output', '')}")
     # 内核没有照办的请求（例如修改锁定内容没写理由、决定方没批准）交回给提出的一方，由它决定怎么办。
     wrapping = _wrapup(h) if defn.wrapup else ""
     if last.get("kernel"):
@@ -1001,9 +1033,10 @@ def _decide(msg: dict, defn=None) -> dict:
                                    f"{json.dumps(last.get('data') or {}, ensure_ascii=False)}", True)
     r = last.get("result") if isinstance(last.get("result"), dict) else {}
     if wrapping:
-        return _reviewer_wrapup(h, r, wrapping, defn)
+        return _reviewer_wrapup(h, r, wrapping, defn,
+                                _wrapup_end_text(defn, h, item, request, wrapping == "ok"))
     if last.get("role") == REVIEWER and legacy:
-        return _verdict(h, r, item)
+        return _verdict(h, r, item, defn)
     return _implementer(h, r, item, defn, request, last.get("role") or IMPLEMENTER, legacy)
 
 
@@ -1039,7 +1072,10 @@ def _skill_request(role: str, r: dict, allow: tuple | None = None) -> dict | Non
 def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, role: str, legacy: bool = True) -> dict:
     if not legacy and isinstance(r.get("skill"), str) and _skill_streak(h, role) > MAX_SKILL_REQUESTS:
         # 自定义角色的节点每轮都请求技能：_pre_request 会一直答复，必须在这里封顶
-        return _finish(defn, False, f"{role} 连续请求技能超过 {MAX_SKILL_REQUESTS} 次，按不通过收尾。", role)
+        cur = _current(defn, _walk(defn, h, item)[0])
+        why = (_skill_cap_text(cur.id) if cur is not None and cur.reviews else
+               f"The Line did not pass: {role} asked for a skill more than {MAX_SKILL_REQUESTS} times in a row.")
+        return _finish(defn, False, why, role)
     if _remote_check_request(role, r) and _review_passed(h):
         return _next(role, "work", "审查已经通过，不再跑远程检查，请收尾。", True)
     req = _pre_request(role, r, item)
@@ -1060,13 +1096,17 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
         reviews = [e for e in h if _conclusion(e) or e.get("step") == "review"] if legacy else []
         if ok and reviews and (reviews[-1].get("result") or {}).get("verdict") != "pass":
             # 最近一次审查没通过，动手方没修复、没再交审查就报 done：不能当作通过收尾。
+            _record_end(False, f'The Line did not pass: the work was reported as done before station '
+                               f'"{defn.wrapup.node}" passed it: {summary}')
             return _next(REVIEWER, "wrapup:fail",
                          _wrapup_prompt("不通过（最近一次审查未通过，动手方没有修复或再交审查就收尾了）", False,
                                         en="fail (the last review failed and the builder wrapped up without fixing it)"), True)
         if ok and legacy and _walk(defn, h, item)[3]["gate_refused"]:
             # review_copy 被内核拒绝后没有再办成、没经过审查，动手方就报 done：不能当作通过，按不通过收尾
-            return _done(False, f"不通过：review_copy 被内核拒绝后没有办成，也没经过审查，动手方就报了 done：{summary}")
+            return _done(False, "The Line did not pass: the Kernel refused review_copy, so nobody reviewed what "
+                                f"was reported as done: {summary}")
         if legacy and any(e.get("role") == REVIEWER for e in h):
+            _record_end(ok, _builder_end(ok, summary))
             return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
                          _wrapup_prompt("通过，动手方已收尾" if ok else "动手方放弃了", ok,
                                         en="pass, and the builder wrapped up" if ok else "the builder gave up"), True)
@@ -1074,22 +1114,26 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
             done_set, _n, arts, gst = _walk(defn, h, item)
             pending = gst["gate_failed"] or gst["gate_refused"]
             if ok and pending:  # 闸门被拒还没重试成功：事情并没有办成
-                return _finish(defn, False, f"不通过：闸门 {pending.id} 被内核拒绝后没有重试成功，动手方就报了 done：{summary}", role)
+                return _finish(defn, False,
+                               f"The Line did not pass: the Kernel did not do {pending.op}, and the work was "
+                               f"reported as done all the same: {summary}", role)
             if ok and defn.wrapup and defn.wrapup.node not in done_set:
-                return _finish(defn, False, f"不通过：{defn.wrapup.node} 还没有通过，动手方就报了 done：{summary}", role)
+                return _finish(defn, False,
+                               f'The Line did not pass: the work was reported as done before station '
+                               f'"{defn.wrapup.node}" passed it: {summary}', role)
             if ok:
                 summary += _deliverable(defn, arts)
             if defn.wrapup is None:  # 没有收尾时结束摘要保持原样（#183）
                 return _done(ok, summary)
-            return _finish(defn, ok, "通过，动手方已收尾：" + summary if ok else "动手方放弃了：" + summary, role)
-        return _done(ok, summary)
+            return _finish(defn, ok, _builder_end(ok, summary), role)
+        return _done(ok, _builder_end(ok, summary))
     idle = 0
     for e in reversed(h):
         if e.get("role") != role or (e.get("result") or {}):
             break
         idle += 1
     if idle >= MAX_IDLE_TURNS:
-        return _finish(defn, False, f"动手方连续 {idle} 轮没有说明下一步，这一项按失败收尾。", role)
+        return _finish(defn, False, f"The Line did not pass: {idle} turns in a row ended without a result.", role)
     if _ordinary():
         return _next(role, "work", kickoff.IDLE, True)
     return _next(role, "work", f"你这一轮没有在 .sia/result.json 里写下一步。\n{PROTOCOL}", True)
@@ -1150,7 +1194,12 @@ def _bad_amend(r: dict, item: dict | None) -> dict | None:
     return _next(REVIEWER, "review", f"你这一轮的 .sia/result.json 没有生效：{why}\n请重新写。", True)
 
 
-def _verdict(h: list[dict], r: dict, item: dict | None) -> dict:
+def _review_station(defn) -> str:
+    """默认 Line 的审查站节点 id。"""
+    return next((n.id for n in (defn.nodes if defn else ()) if _sia_gate(defn, n)), "review")
+
+
+def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
     if _bad_amend(r, item):
         return _bad_amend(r, item)
     if "verdict" not in r and _amend_problem(r, item):
@@ -1161,6 +1210,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None) -> dict:
         req = _skill_request(REVIEWER, r)
         if req:  # 只请求技能的审查轮不是审查结论：不算不通过，但连续请求有上限
             if _skill_streak(h, REVIEWER) > MAX_SKILL_REQUESTS:
+                _record_end(False, _skill_cap_text(_review_station(defn)))
                 return _next(REVIEWER, "wrapup:fail",
                              _wrapup_prompt(f"不通过，把关方审查时连续请求技能超过 {MAX_SKILL_REQUESTS} 次", False,
                                             en=f"fail (the reviewer asked for a skill more than {MAX_SKILL_REQUESTS} times in a row)"), True)
@@ -1172,6 +1222,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None) -> dict:
             # tries 含第一次判通过：第 k 次退回重写（k ≤ MAX_NOTE_RETRIES）；重写后仍不合格、已退回 MAX 次就收尾。
             tries, label = _note_tries(h, item), _tgt()["note"]["label"]
             if tries > MAX_NOTE_RETRIES:
+                _record_end(False, _note_cap_text(_review_station(defn), bad))
                 return _next(REVIEWER, "wrapup:fail", _wrapup_prompt(
                     f"不通过：{label}已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格", False,
                     en=f"fail (the change note was sent back {MAX_NOTE_RETRIES} times and is still not acceptable)"), True)
@@ -1182,11 +1233,12 @@ def _verdict(h: list[dict], r: dict, item: dict | None) -> dict:
             return _next(REVIEWER, "review", kickoff.note_rewrite(bad, tries, MAX_NOTE_RETRIES, bool(item), hint), True)
         return _next(IMPLEMENTER, "work", kickoff.PASS, True)
     fails = sum(1 for e in h if _conclusion(e) and (e.get("result") or {}).get("verdict") != "pass")
+    report = r.get("report") or h[-1].get("output", "")
     if fails > MAX_RETURNS:
+        _record_end(False, _return_cap_text(_review_station(defn), MAX_RETURNS, report))
         return _next(REVIEWER, "wrapup:fail",
                      _wrapup_prompt(f"不通过，已到退回上限（{MAX_RETURNS} 次）", False,
                                     en=f"fail (returned to the builder {MAX_RETURNS} times, the limit)"), True)
-    report = r.get("report") or h[-1].get("output", "")
     return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item), last=fails == MAX_RETURNS), True)
 
 
@@ -1229,14 +1281,15 @@ def _wrapup_skills(defn) -> tuple | None:
     return defn.wrapup.skills if defn.wrapup.skills is not None else tuple(s for s, r in SKILL_ROLES.items() if r == REVIEWER)
 
 
-def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn) -> dict:
+def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn, end_text: str = "") -> dict:
     """收尾：谁做、能请求什么都读 defn.wrapup；默认 Line 是把关方、什么都能请求。"""
     w = defn.wrapup
     allowed = w.requests
     req = _skill_request(w.role, r, _wrapup_skills(defn)) if "skill" in allowed else None
     if req:
         if _skill_streak(h, w.role) > MAX_SKILL_REQUESTS:
-            return _done(False, f"收尾阶段连续请求技能超过 {MAX_SKILL_REQUESTS} 次，这一项按不通过收尾。")
+            return _done(False, f"The Line did not pass: the wrap-up asked for a skill more than "
+                                f"{MAX_SKILL_REQUESTS} times in a row.")
         return req
     if verdict == "ok" and defn is DEFAULT_DEFINITION:
         pending = _pending_followups(h)
@@ -1249,6 +1302,8 @@ def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn) -> dict:
         s = r["suggest_label"]
         return _kernel("suggest_label", "wrapup-op", issue=s.get("issue"), label=s.get("label"),
                        note=s.get("note", ""))
+    if end_text:
+        return _done(verdict == "ok", end_text)
     if verdict == "ok":
         return _done(True, "Review passed the change.")
     last = _last_verdict(h)
@@ -1258,6 +1313,20 @@ def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn) -> dict:
             return _done(False, f"Review did not pass the change: {why}")
         return _done(False, "Review did not pass the change.")
     return _done(False, "The work ended without a finished change.")
+
+
+def _wrapup_end_text(defn, h: list[dict], item: dict | None, request: str, ok: bool) -> str:
+    """收尾开始时那一轮按表格给出的结束语；没有就是空串（走原来的收尾结束语）。"""
+    start = _wrapup_start(h)
+    if start is None:
+        return ""
+    cap: list = []
+    token = _CAPTURE_END.set(cap)
+    try:
+        _decide({"history": h[:start], "item": item, "request": request}, defn)
+    finally:
+        _CAPTURE_END.reset(token)
+    return next((text for was_ok, text in reversed(cap) if was_ok == ok), "")
 
 
 def _last_verdict(h: list[dict]) -> dict:
