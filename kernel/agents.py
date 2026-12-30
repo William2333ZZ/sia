@@ -1266,7 +1266,9 @@ class McodeAdapter:
 # one call; --sandbox disabled and --permission-mode bypassPermissions leave the boundary to the Kernel's sandbox;
 # --no-memory, --no-auto-update and --disable-web-search keep it from reading memory, updating itself and searching the web;
 # --no-wait-for-background ends the call with the agent's turn. Without it a command that the agent left running (a browser
-# that hangs) holds the call for ten minutes and then takes its result line with it. No turn of 799 ever went on after one.
+# that hangs) holds the call for ten minutes and then takes its result line with it, and in 799 turns no work ever came of the
+# wait. When that command is over just before the last word, the end of the call cuts off the turn that Cursor begins about
+# it. That turn stays in the talk as a message without a word (without_empty_turns).
 # The table -m names, the model cursor.model defaults to, and the most turns one call may take.
 CURSOR_MODEL, CURSOR_MODEL_NAME, CURSOR_MAX_TURNS = "minimax-m4", "MiniMax-M4", 200
 CURSOR_MODEL_MAX = 128  # the longest cursor.model may be
@@ -2299,6 +2301,26 @@ def _turned_down(body: bytes, key: str) -> bytes:
     return json.dumps({"error": {"message": LEFT_OUT, **kept}}).encode()
 
 
+def without_empty_turns(body: bytes) -> bytes:
+    """A Chat Completions request without the messages in which the assistant says nothing and calls no tool, whatever it
+    thought; the same bytes when there is none. Cursor keeps such a message when a turn is cut off, and sends one when the model
+    only thought. Some services refuse the whole talk for it (HTTP 400), so that no later call could go on with that talk."""
+    asked = _json_object(body)
+    talk = asked.get("messages")
+    if not isinstance(talk, list):
+        return body
+    said = [m for m in talk if not _says_nothing(m)]
+    return body if len(said) == len(talk) else json.dumps({**asked, "messages": said}).encode()
+
+
+def _says_nothing(m) -> bool:
+    if not isinstance(m, dict) or m.get("role") != "assistant" or any(
+            v for key, v in m.items() if key not in ("role", "content", "id", "name") and not key.startswith("reasoning")):
+        return False
+    parts = m["content"] if isinstance(m.get("content"), list) else [{"type": "text", "text": m.get("content")}]
+    return all(isinstance(x, dict) and x.get("type") == "text" and not str(x.get("text") or "").strip() for x in parts)
+
+
 @dataclass
 class Reply:
     status: int
@@ -2340,6 +2362,7 @@ class Gateway:
         self.unserved, self.unserved_last = 0, ""
         self.gone = 0  # answers in a row that the endpoint does not have this call's model
         self.unseen = UNSEEN_TOKENS
+        self.left_out = False  # whether a request went on without a message that says nothing
         self.closed, self.server = False, None
         self._lock, self._idle = threading.Lock(), threading.Condition()
         self._busy, self._socks = 0, set()  # connections upstream
@@ -2352,6 +2375,8 @@ class Gateway:
             return _refusal(403, "SIA only passes on POST /responses and POST /chat/completions")
         if self._over():
             return _refusal(429, self.hit_text)
+        came, body = body, without_empty_turns(body)
+        self.left_out = self.left_out or body is not came
         headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "*/*",
                    "Accept-Encoding": "identity", "User-Agent": "sia"}
         since = time.time()

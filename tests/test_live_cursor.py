@@ -5,7 +5,7 @@ because of this.
 Runs only with SIA_LIVE_CURSOR=1, on macOS or Linux with cursor-agent installed. It costs nothing: the Kernel's gateway
 answers with a script instead of asking a model, there is no login, and the sandbox reaches no address but the gateway.
 Run it after Cursor updates itself, since what its reader does before it opens a file is Cursor's own business:
-    SIA_LIVE_CURSOR=1 python3 -m unittest tests.test_live_cursor -v    # about 30 seconds
+    SIA_LIVE_CURSOR=1 python3 -m unittest tests.test_live_cursor -v    # about a minute
 """
 
 from __future__ import annotations
@@ -50,6 +50,17 @@ def plays(steps: list, heard: list):
             return asks_for(("session_title", {"session_title": "an edit"}))
         heard.append(json.dumps(asked["messages"]))
         return steps.pop(0)
+    return upstream
+
+
+def strict(play):
+    """In place of a model endpoint that takes no message of the assistant without a word or a tool call. There are such."""
+    def upstream(gateway, path: str, headers: dict, body: bytes):
+        for i, m in enumerate(json.loads(body)["messages"]):
+            if m["role"] == "assistant" and not m.get("content") and not m.get("tool_calls"):
+                said = f"the message at position {i} with role 'assistant' must not be empty"
+                return 400, {"Content-Type": "application/json"}, iter([json.dumps({"error": {"message": said}}).encode()])
+        return play(gateway, path, headers, body)
     return upstream
 
 
@@ -125,6 +136,32 @@ class TheRealProgram(Case):
         out = next((self.k.runs_dir / self.a["id"]).glob("001-*.out")).read_text()
         self.assertIn('"isBackground":true', out, "the command was over before the turn was")
         self.assertNotIn(mark, subprocess.run(["ps", "-axo", "args"], capture_output=True, text=True, errors="replace").stdout)
+
+    def test_a_talk_goes_on_after_a_turn_that_was_cut_off(self):
+        """When a command in the background is over before the last word, Cursor begins one more turn about it. The call is over
+        then, so that turn stays in the talk as a message without a word."""
+        inst, heard = calls.new_instance(self.k, self.a, "implementer", "cursor"), []
+
+        def last_word(status: int, headers: dict, lines):
+            def late():
+                time.sleep(4)  # the command is over by then
+                yield from lines
+            return status, headers, late()
+        steps = [asks_for(("Shell", {"command": "sleep 2", "block_until_ms": 500})), last_word(*streamed({"content": "it is ready"}, "stop"))]
+        model = strict(plays(steps, heard))
+        first = self.ask(inst, "Try it.", model)
+        self.assertEqual((first.ok, first.output), (True, "it is ready"), first)
+        steps[:] = [streamed({"content": "going on"}, "stop")]
+        second = self.ask(inst, "What did you try?", model, first.session_id)
+        self.assertEqual((second.ok, second.output), (True, "going on"), second)
+        self.assertIn("it is ready", heard[-1])
+
+    def test_a_call_goes_on_after_a_reply_that_held_only_thoughts(self):
+        """Cursor tells the model to go on, and sends its reply along as a message without a word."""
+        inst, heard = calls.new_instance(self.k, self.a, "implementer", "cursor"), []
+        steps = [streamed({"reasoning_content": "I look at it"}, "stop"), streamed({"content": "it is ready"}, "stop")]
+        done = self.ask(inst, "Try it.", strict(plays(steps, heard)))
+        self.assertEqual((done.ok, done.output, len(heard)), (True, "it is ready", 2), done)
 
     def test_it_reads_the_guides_its_prompt_names_in_every_role(self):
         for n, role in enumerate(("implementer", "reviewer", launcher.TRIAGE), 1):

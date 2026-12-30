@@ -23,6 +23,9 @@ On `master` since 0.3.0:
 - With Cursor, a command that a station left running no longer holds up its work. Cursor waited ten minutes for such a command,
   a browser that hung for example, and then ended with an error, so that SIA asked for all of the work again. Now a station is
   over when it says so, and what it left running ends with it.
+- With Cursor, work is no longer lost because the model once said nothing. Cursor keeps such an empty message in its talk,
+  also when a command that it had left running ends at the last moment. Some model services then refuse all that comes after
+  it, and a change that Review had passed failed on its last step. SIA leaves the empty message out now.
 - SIA needs less of your disk while it works. For each call Cursor unpacks 380 MB, and that goes as soon as the call is over.
   Before, all of it stayed until the whole piece of work was done, also while that waited for your answer. So SIA asks for
   2 GB of free space now, no longer for 6. With less it starts nothing new, says so in `sia status`, and goes on by itself once
