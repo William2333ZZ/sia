@@ -320,7 +320,7 @@ class _OneWord:
 
     def launch(self, inst: launcher.Instance, prompt: str, budget: Decimal, resume: str | None = None) -> launcher.Launch:
         start = self.adapter.launch(inst, prompt, budget, resume)
-        return dataclasses.replace(start, stdin=prompt) if start.stdin else start
+        return dataclasses.replace(start, stdin=self.adapter.typed(prompt)) if start.stdin else start
 
 
 def check(k, program: str, stopped=lambda: False, seconds: float = 0) -> agents.Unready | None:

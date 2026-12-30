@@ -145,9 +145,9 @@ class Unavailable:
 
 @dataclass(frozen=True)
 class Gone:
-    """The program's model endpoint answered that it does not have the model this call asks for (says_gone): the service
-    is up, and only another model or address helps, or the endpoint offering it again. As a dict it is the Run's record
-    of it (runs.Paused.for_gone_model), which still_gone reads."""
+    """The model this call asks for is not there: the program's endpoint answered so (says_gone), or the program itself does
+    not know it (AntigravityAdapter). Only another model or address helps, or the model being there again. As a dict it is the
+    Run's record of it (runs.Paused.for_gone_model), which still_gone reads."""
     program: str   # the gateway program, whose section of the Kernel config names the model and the address
     role: str
     model: str
@@ -526,7 +526,8 @@ MCODE_PREAMBLE = ("(Kernel note: you are MiniMax Code; the instructions below we
 # cursor-agent 2.0.21), MiniMax Code's has not been measured. Every folder above an instance's home can be looked up.
 # Claude Code and Codex open the path as it is and read the Kernel's copy, which no instance can change.
 CURSOR_PLUGIN_DIR = "pstack-0f15c51a"  # where cursor-agent finds the copy as a plugin too (cursor_plugin_files)
-OWN_PSTACK = {"cursor": f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}", "mcode": "pstack"}
+OWN_PSTACK = {"cursor": f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}", "mcode": "pstack",
+              "antigravity": ".gemini/config/plugins/pstack"}
 
 
 def pstack_dir(inst: launcher.Instance) -> Path:
@@ -713,8 +714,9 @@ def codex_home(inst: launcher.Instance) -> Path:
 # Where each program family keeps its conversations: a path under the instance's home. None: MiniMax Code keeps them in
 # its own data directory (mcode.data_dir).
 SESSIONS = {"claude-code": ".claude/projects", "codex": ".codex/sessions", "opencode": ".local/share/opencode",
-            "cursor": ".grok/agent-host/sessions", "mcode": None}
+            "cursor": ".grok/agent-host/sessions", "mcode": None, "antigravity": ".gemini/antigravity-cli/conversations"}
 CODEX_INDEX = "state*.sqlite*"  # in CODEX_HOME, the database by which Codex finds a conversation
+ANTIGRAVITY_NOTES = ".gemini/antigravity-cli/brain"  # a folder for each conversation, with what the agent wrote down in it
 
 
 def conversations(program: str | None, home: Path) -> list[str]:
@@ -722,8 +724,10 @@ def conversations(program: str | None, home: Path) -> list[str]:
     session there may keep (Launch.keep). "." is the whole home, for a program that is not known."""
     if program not in SESSIONS:
         return ["."]
-    index = [p.relative_to(home).as_posix() for p in (home / ".codex").glob(CODEX_INDEX)] if program == "codex" else []
-    return [x for x in (SESSIONS[program], *index) if x]
+    beside = [ANTIGRAVITY_NOTES] if program == "antigravity" else []
+    if program == "codex":
+        beside = [p.relative_to(home).as_posix() for p in (home / ".codex").glob(CODEX_INDEX)]
+    return [x for x in (SESSIONS[program], *beside) if x]
 
 
 def _claude_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
@@ -1508,17 +1512,23 @@ def endpoint_settings(section: str) -> str:
     return f"{section}.base_url and the model names in the Kernel config's {section} section"
 
 
+def no_port(plain: str, session: str, stderr: str) -> dict | None:
+    """The same as cursor_failure for a program that never started, because its boot could not listen on the call's port."""
+    port = PORT_IN_USE.search(stderr.strip()) if not session else None
+    return port and {
+        "output": f"{plain} did not start: port {port[1]}, its way to the model gateway, was in use by another program on this machine.",
+        "fix": f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who uses this one.",
+        "own_cause": True}
+
+
 def cursor_failure(stderr: str, session: str, exit_code: int) -> dict:
     """What the outcome of a call with no result line says (fields of CallOutcome): why it failed (output) and what a person
     can do (fix), with own_cause and cut where they hold. cursor-agent prints no result line then: its reason is its last
     report on standard error, `Error: <why>` on one line or `Error: ... {"message", "http_status", "error_kind"}`. Only a
     report that ends the text counts, so what a command printed after one is not taken for the program's words."""
+    if taken := no_port("Cursor", session, stderr):
+        return taken
     lines = filelock.json_lines(stderr.strip())
-    if not session and lines and (port := PORT_IN_USE.search(lines[-1])):
-        return {"output": f"Cursor did not start: port {port[1]}, its way to the model gateway, was in use by another program "
-                          "on this machine.",
-                "fix": f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who uses this one.",
-                "own_cause": True}
     at = max((i for i, line in enumerate(lines) if line.startswith(CURSOR_REPORT)), default=None)
     report = "" if at is None else "\n".join(lines[at:])[len(CURSOR_REPORT):]
     said = report if at == len(lines) - 1 else ""
@@ -1654,9 +1664,6 @@ def _written(at) -> float | None:
     return when if 0 < when < 10**10 else None
 
 
-STEPS = {"cursor": cursor_steps, "claude-code": claude_steps}  # by the program's family (supply.Program)
-
-
 def _output_lines(out: bytes, *begins: bytes) -> Iterator[dict]:
     """The whole lines that begin so. Most of the output is something else, and an hour of it can be tens of megabytes."""
     for line in out.split(b"\n")[:-1]:
@@ -1770,13 +1777,13 @@ def _cursor_drop_claude_code_paths(prompt: str) -> str:
     return "".join(out)
 
 
-def cursor_prompt(prompt: str, resumed: bool = False) -> str:
+def cursor_prompt(prompt: str, resumed: bool = False, preamble: str = CURSOR_PREAMBLE) -> str:
     # Convert a prompt for Cursor: remove a leading mattpocock slash command, drop the kickoff boilerplate
     # lines and Claude Code adapter path, and put the pstack note in front of a new session (not a resumed one).
     prompt = _CURSOR_SKILL_COMMAND.sub("", prompt, count=1)
     prompt = _cursor_cleanup_lines(prompt)
     prompt = _cursor_drop_claude_code_paths(prompt)
-    return prompt if resumed else CURSOR_PREAMBLE + prompt
+    return prompt if resumed else preamble + prompt
 
 
 def _cursor_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
@@ -1794,6 +1801,11 @@ class CursorAdapter:
 
     def __init__(self, settings: Cursor) -> None:
         self.settings = settings
+
+    @staticmethod
+    def typed(prompt: str) -> str:
+        """A prompt as the program reads it from its standard input."""
+        return prompt
 
     def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
                resume: str | None = None) -> launcher.Launch:
@@ -1817,7 +1829,7 @@ class CursorAdapter:
         if missing := not_installed(self.name):
             return missing
         why = cursor_problem(self.settings, k.home)
-        return Unready(why, fix=cursor_what_to_do(k).strip()) if why else None
+        return Unready(why, fix=cursor_what_to_do(k, type(self.settings)).strip()) if why else None
 
     def capped(self, k, run: str) -> Unready | None:
         cap, why = token_gate(self.settings, k.kernel_dir, run)
@@ -1826,6 +1838,169 @@ class CursorAdapter:
         return Unready(why, fix="raise this limit in the Kernel config first") if cap else None
 
 
+# ====================================================================== Antigravity (agy), headless (ADR-0053)
+# Google's program. It holds no login either, and what it needs from the Kernel is what Cursor needs: the gateway behind
+# EGRESS_BOOT, which puts the real key in, and settings of the same form (Antigravity). What is its own:
+# modelProvider "gemini" and GOOGLE_GEMINI_BASE_URL send its model requests to the gateway. GEMINI_API_KEY must not be empty,
+# so it holds a key that is none.
+# It takes its prompt and gives its answers as lines of JSON.
+# It opens a terminal for every command, and the macOS sandbox closes terminals (launcher.NO_TERMINALS). Its own tool for
+# commands is therefore denied, and it gets one that needs no terminal (kernel/command_tool.py).
+# --dangerously-skip-permissions leaves the boundary to the Kernel's sandbox: what is denied by name stays denied.
+# --disable-slash-commands takes a prompt that begins with "/" for a prompt.
+# It reports how it is used to Google and has no setting against that for work with a key. It needs no address but its model's, so
+# on macOS its proxy leads nowhere, and only the tool for commands gets the real one. The Linux sandbox has no network anyway.
+ANTIGRAVITY_PROXIES = ("HTTPS_PROXY", "HTTP_PROXY")
+ANTIGRAVITY_ALONE = ("/usr/bin/env", *(f"{name}=http://127.0.0.1:1" for name in ANTIGRAVITY_PROXIES))
+ANTIGRAVITY_LONGEST = 190_000  # bytes of a prompt: it cuts a message off at 192,000, with a few words of its own in it
+ANTIGRAVITY_HOME = ".gemini/antigravity-cli"  # its settings and its conversations, under the instance's home
+COMMAND_TOOL = "sia/command_tool.py"  # where the instance finds the tool for commands, under its home
+ANTIGRAVITY_COMMANDS = "mcp_sia_run"  # its name there: mcp_<the server>_<the tool>
+ANTIGRAVITY_PREAMBLE = ("(Kernel note: you are Antigravity; the instructions below were written for Claude Code too. Where they "
+                        "mention the Agent tool or subagents, do those steps yourself, one after another. Run every command with "
+                        f"{ANTIGRAVITY_COMMANDS}: run_command does not work here, and nobody answers ask_question. The pstack plugin is "
+                        "installed; read its poteto-mode guide at {pstack}/skills/poteto-mode/SKILL.md and work that way.)\n\n")
+ANTIGRAVITY_SETTINGS = {
+    "modelProvider": "gemini", "artifactReviewPolicy": "always-proceed", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False,
+    "permissions": {"deny": ["command(*)"]}, "sharedServer": "off", "useG1Credits": False, "notifications": False,
+    "showFeedbackSurvey": False, "showTips": False}
+ANTIGRAVITY_REPORT = "AGY_ERROR: "  # on standard error, in front of what ended a turn, as JSON
+ANTIGRAVITY_CUT = "exceeded the output token limit"  # its words when the model's reply was cut at its greatest length, five times
+ANTIGRAVITY_UNKNOWN = re.compile(r"\binvalid model selection [^\n]*\nAvailable models:\n((?: +\S[^\n]*\n?)+)")  # there too
+
+
+def antigravity_files(inst: launcher.Instance) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """Launch.files and Launch.executable: its settings, the tool for commands and who starts it, and the pstack copy as a
+    plugin, whose list of contents agy looks for in the plugin's own folder."""
+    plugin, executable = own_pstack_files(inst)
+    about = launcher.PLUGINS["pstack"].copy / ".claude-plugin" / "plugin.json"
+    real = {} if launcher.SYSTEM == "linux" else launcher.build_env(inst)
+    proxies = {name: real[name] for name in ANTIGRAVITY_PROXIES if name in real}
+    left_out = [*launcher.LAUNCH_ENV["antigravity"], *(name for name in ANTIGRAVITY_PROXIES if real and name not in proxies)]
+    tool = {"command": sys.executable, "args": ["-I", str(inst.home / COMMAND_TOOL), *left_out], "env": proxies,
+            "cwd": str(inst.write_zone), "timeoutSeconds": -1,  # the tool has a time limit of its own
+            "tools": {"run": {"eager": True, "background": "off"}}}
+    return ((f"{ANTIGRAVITY_HOME}/settings.json", json.dumps(ANTIGRAVITY_SETTINGS, indent=2) + "\n"),
+            (".gemini/config/mcp_config.json", json.dumps({"mcpServers": {"sia": tool}}, indent=2) + "\n"),
+            (COMMAND_TOOL, Path(__file__).with_name("command_tool.py").read_text(encoding="utf-8")),
+            (f"{OWN_PSTACK['antigravity']}/plugin.json", about.read_text(encoding="utf-8")), *plugin), executable
+
+
+def antigravity_argv(model: str, resume_session: str | None = None) -> list[str]:
+    """agy's command line. A model named without a level of effort works at the level that Google chose for it."""
+    launcher.verify_plugin_copies()
+    return [str(launcher.program_file("antigravity")), "--input-format", "stream-json", "--output-format", "stream-json",
+            "--model", model, "--dangerously-skip-permissions", "--disable-slash-commands",
+            *(("--conversation", launcher.checked_session_id(resume_session)) if resume_session else ())]
+
+
+def _antigravity_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
+    """What resuming keeps: that conversation's database and its folder of notes. The rest is cleared."""
+    sid = launcher.checked_session_id(resume)
+    talks, notes = inst.home / SESSIONS["antigravity"], inst.home / ANTIGRAVITY_NOTES
+    if any(p.is_symlink() for p in (inst.home, talks.parent.parent, talks.parent, talks, notes)):
+        return []
+    return [p for p in (*sorted(talks.glob(f"{sid}*")), notes / sid) if p.exists() or p.is_symlink()]
+
+
+def antigravity_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
+    """agy's output: its result line. A call went through only with the status SUCCESS, no reason for an early end and exit code 0,
+    because after a turn that failed agy can exit with 0. Its response holds all that the agent said in between too, so the last
+    words come from the last step that has any. It reports no dollars, and the tokens of the whole conversation: the gateway counts
+    this call's."""
+    session, result, said = "", {}, {}
+    for line in filelock.json_lines(stdout):
+        try:
+            ev = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(ev, dict):
+            session = session or str(ev.get("conversation_id") or "")
+            result = ev["result"] if ev.get("event") == "result" and isinstance(ev.get("result"), dict) else result
+            step = _arguments(ev.get("step_update"))
+            if step.get("step_type") == "agent_response":  # one with the state ERROR was thrown away
+                at, more = str(step.get("step_index")), str(step.get("text_delta") or "")
+                said[at] = said.get(at, "") + more if step.get("state") != "ERROR" else ""
+    session = str(result.get("conversation_id") or session)
+    if exit_code == 0 and result.get("status") == "SUCCESS" and not result.get("finished_reason"):
+        return CallOutcome(True, None, [str(result.get("response") or ""), *filter(None, said.values())][-1], session)
+    return dataclasses.replace(CallOutcome(False, None, "", session), **antigravity_failure(result, stderr, session, exit_code))
+
+
+def antigravity_failure(result: dict, stderr: str, session: str, exit_code: int) -> dict:
+    """Why a call failed and what a person can do, as fields of CallOutcome: agy says it in the result line, or in a line of its
+    own on standard error. Words for the record, never a stop, as for Cursor (cursor_outcome)."""
+    if taken := no_port("Antigravity", session, stderr):
+        return taken
+    lines = [x for x in filelock.json_lines(stderr) if x.strip()]
+    said = str(result.get("error") or "")
+    for line in lines:
+        if not said and line.startswith(ANTIGRAVITY_REPORT):
+            said = str(_arguments(line[len(ANTIGRAVITY_REPORT):]).get("short_error") or "")
+    fix = "Read its full output in this Run's process log."
+    if ANTIGRAVITY_CUT in said:
+        return {"output": "The model's reply grew longer than it can give in one piece, so it was cut off and lost.",
+                "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session)}
+    if not session and (said or lines):  # it never began
+        return {"output": f"Antigravity did not start: {wiped((said or lines[0]).splitlines()[0], CURSOR_REPORT_MAX).rstrip('.')}.",
+                "fix": fix, "own_cause": True}
+    return {"output": f"Antigravity said: {wiped(said, CURSOR_REPORT_MAX).rstrip('.')}." if said else
+                      f"Antigravity gave no result (it exited with code {exit_code}).", "fix": fix}
+
+
+_ANTIGRAVITY_STEPS = {
+    "read_file": (doing.READS, "Path"), "write_file": (doing.CHANGES, "Path"), "edit_file": (doing.CHANGES, "Path"),
+    ANTIGRAVITY_COMMANDS: (doing.RUNS, "description"), "search_web": (doing.SEARCHES, "query"), "manage_task": (doing.WAITS, ""),
+}
+
+
+def antigravity_steps(out: bytes) -> Iterator[doing.Event]:
+    """What agy did so far, by its output, which may end in the middle of a line. It says no times."""
+    for line in _output_lines(out, b'{"event":"step_update"'):
+        step = line.get("step_update")
+        if isinstance(step, dict) and step.get("step_type") == "tool":
+            told, call = _arguments(step.get("tool_info")), f"{step.get('conversation_id')} {step.get('step_index')}"
+            yield _step(call, _ANTIGRAVITY_STEPS, str(step.get("tool_name")), _arguments(told.get("parameters")))
+            if step.get("state") != "ACTIVE":
+                yield doing.Ended(call)
+
+
+class AntigravityAdapter(CursorAdapter):
+    name = "antigravity"
+
+    @staticmethod
+    def typed(prompt: str) -> str:
+        return json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        port = launcher.cursor_port(inst.state_dir)
+        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
+        alone = () if launcher.SYSTEM == "linux" else ANTIGRAVITY_ALONE
+        argv = (*boot, *alone, *antigravity_argv(asked_for(self.settings, inst.role)[0], resume))  # first: it checks the plugin copies
+        files, executable = antigravity_files(inst)
+        env = ("GEMINI_API_KEY", OPENCODE_KEY), ("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{port}"), ("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        note = ANTIGRAVITY_PREAMBLE.replace("{pstack}", str(pstack_dir(inst)))  # here, before it becomes a string of JSON
+        prompt = cursor_prompt(prompt, bool(resume), note)
+        if len(prompt.encode()) > ANTIGRAVITY_LONGEST:
+            raise ConfigError(f"The prompt for Antigravity is too long ({len(prompt.encode())} bytes, at most {ANTIGRAVITY_LONGEST}); "
+                              "it did not start.")
+        return launcher.Launch(argv, env=env, relay=True, port=port, files=files, executable=executable, stdin=self.typed(prompt),
+                               keep=_kept(inst, _antigravity_sessions(inst, resume)) if resume else ())
+
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
+        out = antigravity_outcome(stdout, exit_code, stderr)
+        if out.session_id or not (unknown := ANTIGRAVITY_UNKNOWN.search(stderr)):
+            return out
+        model, where = asked_for(self.settings, inst.role)
+        known = ", ".join(gemini.choices(unknown[1], model))
+        return CallOutcome(
+            False, None, f"Antigravity does not know the model {model}, only {known}. After `agy update` it may know more",
+            stop=Gone(self.settings.section, inst.role, model, self.settings.base_url,
+                      f"In the Kernel config, name one that Antigravity knows in {where}"))
+
+
+STEPS = {"cursor": cursor_steps, "claude-code": claude_steps, "antigravity": antigravity_steps}  # by the program's family (supply.Program)
 # The settings each program that may relay reads from the Kernel config: by program name, the section is its own. A new one is added here.
 GATEWAY_SETTINGS = {"opencode": opencode_settings, "cursor": cursor_settings, "antigravity": antigravity_settings}
 
@@ -2903,7 +3078,7 @@ def _station(role: str) -> str:
     return "Implement" if role == "implementer" else "Review"
 
 
-def _adapter(kind, behaviors: dict, opencode=None, mcode=None) -> Adapter:
+def _adapter(kind, behaviors: dict, sections: dict) -> Adapter:
     if kind == "claude-code":
         return ClaudeCodeAdapter()
     if kind == "codex":
@@ -2913,14 +3088,18 @@ def _adapter(kind, behaviors: dict, opencode=None, mcode=None) -> Adapter:
     if kind == "fake-codex":
         return FakeCodexAdapter(behaviors)
     if kind == "opencode":
-        return OpenCodeAdapter(opencode_settings(opencode))
+        return OpenCodeAdapter(opencode_settings(sections.get("opencode")))
     if kind == "fake-opencode":
         return FakeOpenCodeAdapter(behaviors)
     if kind == "mcode":
-        return McodeAdapter(mcode_settings(mcode))
-    raise ConfigError(f"SIA did not start: the Kernel config names a program under agent, {kind!r}, that it does not know"
-                      " (only \"claude-code\", \"codex\", \"opencode\", \"mcode\", or for tests \"fake\", \"fake-codex\", "
-                      "\"fake-opencode\").")
+        return McodeAdapter(mcode_settings(sections.get("mcode")))
+    if kind == "cursor":
+        return CursorAdapter(cursor_settings(sections.get("cursor")))
+    if kind == "antigravity":
+        return AntigravityAdapter(antigravity_settings(sections.get("antigravity")))
+    known, fakes = ([f'"{p.name}"' for p in supply.PROGRAMS.values() if p.fake == fake] for fake in (False, True))
+    raise ConfigError(f"SIA did not start: the Kernel config names a program under agent, {kind!r}, that it does not know "
+                      f"(only {', '.join(known)}, or for tests {', '.join(fakes)}).")
 
 
 def from_config(agent) -> Team:
@@ -2941,6 +3120,5 @@ def from_config(agent) -> Team:
     for slot in slots:
         for role in ROLES:
             if slot[role] not in adapters:
-                adapters[slot[role]] = (CursorAdapter(cursor_settings(agent.get("cursor"))) if slot[role] == "cursor" else
-                                        _adapter(slot[role], behaviors, agent.get("opencode"), agent.get("mcode")))
+                adapters[slot[role]] = _adapter(slot[role], behaviors, agent)
     return Team(slots, adapters)

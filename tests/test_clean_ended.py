@@ -152,7 +152,8 @@ class StateFolders(unittest.TestCase):
     CONVERSATION = {"claude-code": f".claude/projects/ws/{SESSION}.jsonl",
                     "codex": f".codex/sessions/2026/12/rollout-{SESSION}.jsonl",
                     "opencode": f".local/share/opencode/storage/{SESSION}.json",
-                    "cursor": f".grok/agent-host/sessions/{SESSION}/chat.json", "mcode": None}
+                    "cursor": f".grok/agent-host/sessions/{SESSION}/chat.json", "mcode": None,
+                    "antigravity": f".gemini/antigravity-cli/conversations/{SESSION}.db"}
     REST = (".grok/runtime/program", ".codex/plugins/x", ".claude/settings.json", ".cache/x", "notes.txt")
 
     def setUp(self) -> None:
@@ -192,7 +193,8 @@ class StateFolders(unittest.TestCase):
 
     def test_all_that_resuming_a_session_needs_is_there_when_its_call_is_over(self):
         for program, needs in {"claude-code": agents._claude_sessions, "codex": agents._codex_sessions,
-                               "opencode": agents._opencode_sessions, "cursor": agents._cursor_sessions}.items():
+                               "opencode": agents._opencode_sessions, "cursor": agents._cursor_sessions,
+                               "antigravity": agents._antigravity_sessions}.items():
             with self.subTest(program):
                 folder = self.call(program)
                 self.write(*(folder / "home" / ".codex" / x for x in ("state_5.sqlite", "state_5.sqlite-wal")))
