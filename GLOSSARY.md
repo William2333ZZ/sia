@@ -69,7 +69,6 @@ When SIA writes a sentence for somebody who reads the page, it says "issue".
 | Chinese word | English word of today |
 |---|---|
 | 智能体 | Program |
-| 需求方 | Requester |
 | 成品 | Deliverable |
 | 验收 | acceptance |
 | 自举 | bootstrap |

@@ -103,8 +103,9 @@ def kern(op="review_copy", ok=True):
 ANALYZED = ent("implementer", "analysis", {"artifacts": {"analysis": "分析结果"}})
 TRANSPILED = ent("implementer", "transpile", {"done": "转好了"})
 FAIL = ent("reviewer", "check-it", {"verdict": "fail", "report": "第一处不对"})
-GOOD_NOTE = "## 做了什么\n转译好了。\n\n## 怎么试\n运行 true，应该不报错。\n\n## 没做什么\n无：都做了。\n"
-BAD_NOTE = "## 做了什么\n转译好了。\n"
+GOOD_NOTE = ("## What changed\nThe transpiler now handles empty input.\n\n## What ran\n3 tests passed, 1 new.\n\n"
+             "## How to try it\nRun true and see no error.\n\n## What was not done\nNone: everything was done.\n")
+BAD_NOTE = "## What changed\nThe transpiler now handles empty input.\n"
 PASS = ent("reviewer", "check-it", {"verdict": "pass", "report": "好", "change_note": GOOD_NOTE})
 PASS_NO_NOTE = ent("reviewer", "check-it", {"verdict": "pass", "report": "好"})
 LIMIT = 120000  # 内核规定的单条提示词字节上限
@@ -275,7 +276,9 @@ class Prompts(Base):
             'When this station is done, write .sia/result.json {"artifacts": {"analysis": "..."}}.\n'
             'To start a skill write {"skill": "<name>", "args": "..."} (yours: ' + ", ".join(
                 ("grill-with-docs", "to-spec", "to-tickets", "implement", "tdd", "diagnosing-bugs", "pr"))
-            + "). To ask the decision-maker, write .sia/question.md and end the turn."), p)
+            + "). To ask the decision-maker what to build or which tradeoff to take, not technical facts: "
+            + 'write .sia/question.md (a plain question, what decides it, then "Choices:" with 2 to 4 "- " lines '
+            + "below it, yours first) and end the turn."), p)
 
     def test_a_station_without_artifacts_answers_done(self):
         self.assertIn('When this station is done, write .sia/result.json {"done": "<one sentence on what you did>"}.\n',
@@ -324,14 +327,16 @@ class Prompts(Base):
         self.assertTrue(p.startswith(CR))
         self.assertEqual((out["next"]["role"], out["next"]["station"], out["next"]["continue"]),
                          ("reviewer", "check-it", False))
-        for s in ("copy/", "验收：能转译。", "这一站的合格标准", "Each acceptance criterion is met", "change-note.md", "## 做了什么",
-                  "## 怎么试", "## 没做什么", REVIEWER_PREAMBLE, "审查员的话"):
+        for s in ("copy/", "验收：能转译。", "这一站的合格标准", "Each acceptance criterion is met", "change-note.md", "## What changed",
+                  "## What ran", "## How to try it", "## What was not done", REVIEWER_PREAMBLE, "审查员的话"):
             self.assertIn(s, p)
         self.assertIn('Write .sia/result.json: {"verdict": "pass" | "fail", "report": "<the full review>", '
                       '"followups": [{"title": "...", "body": "..."}]}. Followups are optional: what you found outside '
                       "the acceptance criteria. On fail, name each problem in the report: it goes verbatim to the station "
                       "the work is sent back to. On fail add \"why\": one plain sentence (at most 160 characters, no "
-                      "names from the code) on what does not work yet.\n\n", p)
+                      "names from the code) on what does not work yet. To ask the decision-maker what to build or which "
+                      "tradeoff to take, not technical facts: write .sia/question.md (a plain question, what decides it, "
+                      "then \"Choices:\" with 2 to 4 \"- \" lines below it, yours first) and end the turn.", p)
 
     def test_review_after_a_fail_carries_the_previous_conclusion_verbatim(self):
         h = [ANALYZED, TRANSPILED, kern(), FAIL, TRANSPILED, kern()]
@@ -559,8 +564,8 @@ class PassNeedsNote(Base):
         self.assertTrue(n["prompt"].startswith(CR))
         self.assertIn("change-note.md", n["prompt"])
         self.assertIn("change_note", n["prompt"])
-        self.assertIn(f"第 {tries} 次退回重写", n["prompt"])
-        self.assertIn("## 怎么试", n["prompt"])  # 附上模板
+        self.assertIn(f"rewrite {tries} of at most {workflow.MAX_NOTE_RETRIES}", n["prompt"])
+        self.assertIn("## How to try it", n["prompt"])  # 附上模板
 
     def test_pass_without_change_note_is_sent_back_to_the_same_station(self):
         out = self.decide(*self.H)
@@ -569,7 +574,7 @@ class PassNeedsNote(Base):
         self.assertTrue(problems)
         for p in problems:
             self.assertIn(p, out["next"]["prompt"])
-        self.assertIn("缺少“怎么试”一节", out["next"]["prompt"])
+        self.assertIn('section "How to try it" is missing', out["next"]["prompt"])
 
     def test_good_note_alone_in_the_rewrite_round_passes_like_a_first_time_pass(self):
         first = self.decide(ANALYZED, TRANSPILED, kern(), PASS)
@@ -600,6 +605,12 @@ class PassNeedsNote(Base):
             h.append(ent("reviewer", "check-it", {"change_note": BAD_NOTE}))
         h += [ent("reviewer", "check-it", {"verdict": "fail", "report": "不对"}), TRANSPILED, kern(), PASS_NO_NOTE]
         self.assert_sent_back(self.decide(*h), 1)
+
+    def test_a_legacy_chinese_project_note_still_passes(self):
+        """A Run that waited may finish with the old three-heading note."""
+        old = "## 做了什么\n转译好了。\n\n## 怎么试\n运行 true，应该不报错。\n\n## 没做什么\n无：都做了。\n"
+        out = self.decide(*self.H[:-1], ent("reviewer", "check-it", {"verdict": "pass", "report": "好", "change_note": old}))
+        self.assertEqual(out["next"]["station"], "wrapup-ok")
 
     def test_skill_round_while_the_note_is_pending_neither_passes_nor_counts(self):
         h = self.H + [ent("reviewer", "check-it", {"skill": "triage"}),
@@ -696,12 +707,12 @@ class NoteRewriteKeepsArtifacts(Base):
         self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
         self.assertTrue(n["prompt"].startswith(CR))
         self.assertNotIn("这一站还没有判定", n["prompt"])
-        self.assertIn("技能轮里写的判定不作数", n["prompt"])
-        self.assertIn("通过判定已记下", n["prompt"])
-        self.assertIn("不合格", n["prompt"])
-        self.assertIn("第 1 次退回重写", n["prompt"])
+        self.assertIn("Your verdict in the skill round does not count", n["prompt"])
+        self.assertIn("earlier pass is recorded", n["prompt"])
+        self.assertIn("still not acceptable", n["prompt"])
+        self.assertIn("rewrite 1 of at most 2", n["prompt"])
         self.assertIn("change-note.md", n["prompt"])
-        self.assertIn("缺少“怎么试”一节", n["prompt"])  # 不合格的原因
+        self.assertIn('section "How to try it" is missing', n["prompt"])  # 不合格的原因
         self.assertIn('{"verdict": "fail", "report": "..."}', n["prompt"])
         self.assertNotIn("技能轮里的意见", n["prompt"])
         out = self.decide(*h, ent("reviewer", "check-it", {"change_note": GOOD_NOTE}),
@@ -718,7 +729,7 @@ class NoteRewriteKeepsArtifacts(Base):
         d = make_pkg(Path(self.root) / "plain")
         h = [*self.HEAD, PASS_NO_NOTE, ent("reviewer", "check-it", {"skill": "triage"}),
              ent("reviewer", "skill-triage", {"verdict": "pass"}), self.BAD]
-        self.assertIn("第 2 次退回重写", self.decide(*h, d=d)["next"]["prompt"])
+        self.assertIn("rewrite 2 of at most 2", self.decide(*h, d=d)["next"]["prompt"])
 
 
 def step(role, name, result=None):
@@ -830,13 +841,13 @@ class VerdictRecordedArtifactsOwed(Base):
         n = out["next"]
         self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))  # 不算退回
         self.assertTrue(n["prompt"].startswith(CR))
-        self.assertIn("技能轮里写的判定不作数", n["prompt"])
-        self.assertIn("通过判定已记下", n["prompt"])
-        self.assertIn("已合格", n["prompt"])
+        self.assertIn("Your verdict in the skill round does not count", n["prompt"])
+        self.assertIn("earlier pass is recorded", n["prompt"])
+        self.assertIn("is acceptable", n["prompt"])
         self.assertIn("summary", n["prompt"])
         self.assertIn('{"verdict": "fail", "report": "..."}', n["prompt"])
         self.assertNotIn("这一站还没有判定", n["prompt"])
-        self.assertNotIn("退回重写", n["prompt"])
+        self.assertNotIn("not acceptable", n["prompt"])
         self.assertNotIn("技能轮里的意见", n["prompt"])
         self.assertEqual(self.decide(*h, self.ARTS)["next"]["station"], "wrapup-ok")  # 只交产物、不写 verdict
 

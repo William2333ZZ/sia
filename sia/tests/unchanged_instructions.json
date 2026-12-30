@@ -3,7 +3,7 @@
   "line": "demo-line",
   "next": {
    "continue": true,
-   "prompt": "/mattpocock-skills:code-review 审查 copy/ 目录里的仓库。\n你判定通过，但交付说明不合格（第 1 次退回重写，最多 2 次）：\n- 缺少“怎么试”一节\n- 缺少“没做什么”一节\n请重写把关区根目录的 change-note.md，并把同样的全文放进 .sia/result.json 的 change_note 字段。已记下的通过判定保留，不用重写 verdict；要改成不通过就明确写 {\"verdict\": \"fail\", \"report\": \"...\"}。这一轮请在审查轮里直接交，不要放在技能轮里。\n## 做了什么\n一句大白话说明做出了什么，需要的话再往下展开；新增了依赖就列在这里。\n\n## 怎么试\n一条命令，或者打开哪个文件，写明应该看到什么。\n\n## 没做什么\n逐条写没做的事和原因；确实都做了就写“无：……”，不能留空。",
+   "prompt": "/mattpocock-skills:code-review 审查 copy/ 目录里的仓库。\nYou passed the change, but the change note is not acceptable (rewrite 1 of at most 2):\n- section \"What ran\" is missing\n- section \"How to try it\" is missing\n- section \"What was not done\" is missing\nRewrite change-note.md in the review area root and put the same full text in change_note in .sia/result.json. The recorded pass is kept; do not rewrite verdict; to change it to fail, write {\"verdict\": \"fail\", \"report\": \"...\"}. Submit it in the review round, not the skill round.\n## What changed\nWhat somebody who uses it will notice, in one plain sentence without code. More below where it is needed; new dependencies are listed here.\n\n## What ran\nHow many tests passed and how many of them are new.\n\n## How to try it\nOne command, or which file to open, and what to see then.\n\n## What was not done\nEach thing with its reason, or \"None: ...\". Never empty.",
    "role": "reviewer",
    "station": "check-it",
    "step": "check-it"

@@ -213,9 +213,15 @@ def _ordinary() -> bool:
     return _ORDINARY.get()
 
 
+def _project() -> bool:
+    tgt = _tgt()
+    return tgt is not target.SIA and bool(tgt.get("project"))
+
+
 def _note_spec() -> dict:
-    """收尾材料按哪一份格式查：默认 Line 是 kickoff.NOTE（英文四节，原来的中文节名仍认），其余取对象说明。"""
-    return kickoff.NOTE if _ordinary() else _tgt()["note"]
+    """收尾材料按哪一份格式查：项目的 Run 一律取对象说明（项目的 change note 四节）；默认 Line 上 SIA 自己的单是
+    kickoff.NOTE（英文四节，原来的中文节名仍认），其余取对象说明。"""
+    return _tgt()["note"] if _project() else (kickoff.NOTE if _ordinary() else _tgt()["note"])
 
 
 # 远程检查（#668，ADR-0030）：任务单里单独一行“远程检查：<名字>”才给动手方加说明（kickoff.builder）。
@@ -880,6 +886,15 @@ def _advance(defn, h, item, request) -> dict | None:
             return _finish(defn, False, why, h[-1].get("role"))
         if st.get("skill_verdict") and note:
             label = _tgt()["note"]["label"]
+            if _project():
+                return _next(n.role, n.id,
+                             f"Your verdict in the skill round does not count. The earlier pass is recorded, but the {label} "
+                             f"is still not acceptable (rewrite {note['tries']} of at most {MAX_NOTE_RETRIES}):\n- "
+                             + "\n- ".join(note["bad"])
+                             + "\nGo back to the review round, rewrite change-note.md in the review area root, and put the "
+                             "same full text in change_note in .sia/result.json. The recorded pass is kept; do not rewrite "
+                             'verdict; to change it to fail, write {"verdict": "fail", "report": "..."} in the review round. '
+                             "Submit it in the review round, not the skill round.\n" + _tgt()["note"]["template"], True)
             return _next(n.role, n.id,
                          f"你刚才在技能轮里写的判定不作数。此前的通过判定已记下，但{label}仍不合格"
                          f"（第 {note['tries']} 次退回重写，最多 {MAX_NOTE_RETRIES} 次）：\n- "
@@ -889,6 +904,15 @@ def _advance(defn, h, item, request) -> dict | None:
                          "这一轮请在审查轮里直接交，不要放在技能轮里。\n" + _tgt()["note"]["template"], True)
         if st.get("skill_verdict") and st["verdicts"].get(n.id) == "pass":
             # 通过已记下、变更说明已合格（还不合格的在上一个分支）、只欠产物：照这个状态说（#700 第 1 条）
+            if _project():
+                return _next(n.role, n.id,
+                             f"Your verdict in the skill round does not count. The earlier pass is recorded, and the "
+                             f"{_tgt()['note']['label']} is acceptable; only the artifacts are missing. "
+                             "Go back to the review round and add the artifacts " + ", ".join(n.produces or ("(none)",))
+                             + " to .sia/result.json: {\"artifacts\": {" + ", ".join(f"\"{k}\": \"...\"" for k in n.produces) + "}}. "
+                             "The recorded pass is kept; do not rewrite verdict; to change it to fail, write "
+                             '{"verdict": "fail", "report": "..."} in the review round. '
+                             "Submit it in the review round, not the skill round.", True)
             return _next(n.role, n.id,
                          f"你刚才在技能轮里写的判定不作数。此前的通过判定已记下，{_tgt()['note']['label']}已合格，只差产物。"
                          "请回到审查轮，在 .sia/result.json 里补交产物 " + ", ".join(n.produces or ("（无）",))
@@ -901,6 +925,14 @@ def _advance(defn, h, item, request) -> dict | None:
                          + ", ".join(n.produces or ("（无）",)) + "。", True)
         if note:
             label = _tgt()["note"]["label"]
+            if _project():
+                return _next(n.role, n.id,
+                             f"You passed the change, but the {label} is not acceptable (rewrite {note['tries']} of at most "
+                             f"{MAX_NOTE_RETRIES}):\n- " + "\n- ".join(note["bad"])
+                             + "\nRewrite change-note.md in the review area root and put the same full text in change_note "
+                             "in .sia/result.json. The recorded pass is kept; do not rewrite verdict; to change it to fail, "
+                             'write {"verdict": "fail", "report": "..."}. '
+                             "Submit it in the review round, not the skill round.\n" + _tgt()["note"]["template"], True)
             return _next(n.role, n.id,
                          f"你判定通过，但{label}不合格（第 {note['tries']} 次退回重写，最多 {MAX_NOTE_RETRIES} 次）：\n- "
                          + "\n- ".join(note["bad"])
@@ -1223,14 +1255,15 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
             tries, label = _note_tries(h, item), _tgt()["note"]["label"]
             if tries > MAX_NOTE_RETRIES:
                 _record_end(False, _note_cap_text(_review_station(defn), bad))
-                return _next(REVIEWER, "wrapup:fail", _wrapup_prompt(
-                    f"不通过：{label}已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格", False,
-                    en=f"fail (the change note was sent back {MAX_NOTE_RETRIES} times and is still not acceptable)"), True)
+                en = f"fail (the change note was sent back {MAX_NOTE_RETRIES} times and is still not acceptable)"
+                verdict = en if _project() else f"不通过：{label}已退回重写 {MAX_NOTE_RETRIES} 次，仍不合格"
+                return _next(REVIEWER, "wrapup:fail", _wrapup_prompt(verdict, False, en=en), True)
             # 修毛病的单（#744、#748）：说明里有围栏在输出自带的反引号行上提前收尾时，说出原因和改法。
             short = _fence_too_short(r.get("change_note"), _repro(h[:-1])) if is_bugfix(item) else 0
             hint = (f"\nThe builder's output has a line of {short} backticks, which closed your fence early; "
                     f"open and close that fence with at least {short + 1} backticks." if short else "")
-            return _next(REVIEWER, "review", kickoff.note_rewrite(bad, tries, MAX_NOTE_RETRIES, bool(item), hint), True)
+            return _next(REVIEWER, "review", kickoff.note_rewrite(bad, tries, MAX_NOTE_RETRIES, bool(item), hint,
+                                                                  _note_spec()), True)
         return _next(IMPLEMENTER, "work", kickoff.PASS, True)
     fails = sum(1 for e in h if _conclusion(e) and (e.get("result") or {}).get("verdict") != "pass")
     report = r.get("report") or h[-1].get("output", "")
