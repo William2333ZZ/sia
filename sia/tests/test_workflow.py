@@ -494,14 +494,6 @@ class SourceCloseHint(unittest.TestCase):
         self.assertIn("有问题", n["prompt"])
         self.assertTrue(n["prompt"].endswith("No costs.\n" + self.ASK))
 
-    def test_pass_wrapup_no_longer_asks(self):
-        self.assertNotIn("可以关掉的来源单", workflow._wrapup_prompt("通过", True))
-
-    def test_fail_wrapup_keeps_not_adopted(self):
-        t = workflow._wrapup_prompt("不通过", False)
-        self.assertNotIn("可以关掉的来源单", t)
-        self.assertIn("没有换上", t)
-
     def test_project_run_review_prompt_does_not(self):
         proj = {"name": "front", "repo": "someone/sia-front", "branch": "main",
                 "check": ["npm", "test"], "check_text": "npm test", "empty": False}
@@ -527,10 +519,6 @@ class AmendNeedsFullText(unittest.TestCase):
             return decide(call(IMPL, a), item=item or self.item)
         return decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), call(REV, a, step="review"),
                       item=item or self.item)
-
-    def test_protocol_says_full_text(self):
-        self.assertGreater(len(LONG), 200)
-        self.assertIn("完整全文", workflow.PROTOCOL)
 
     def test_diff_note_is_sent_back_to_the_sender(self):
         body = "（原任务单全文不变，仅把第 2 条改为：x）"

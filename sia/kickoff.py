@@ -177,7 +177,7 @@ FIX_FIRST = (f"Each finding is one example. Follow {PSTACK}/skills/principle-fix
 FIX_LAST = (f"Two versions failed, and this return is the last. Follow {PSTACK}/skills/principle-attack-the-premise/SKILL.md "
             "before you fix: what did both assume? If no sound change can meet the Order as written, amend it. "
             "Then hand off again.")
-# #884: triage decides on labels; the same sentence closes the long form (workflow.WRAPUP).
+# #884: triage decides on labels; the same sentence closes the long form (WRAPUP).
 READY_FOR_AGENT = ("You may suggest ready-for-agent for a follow-up you file; "
                    "triage decides, and escalates to a person only for the fixed categories.")
 WRAPUP = """\
@@ -336,7 +336,7 @@ LINE_GATE_REFUSED_TAIL = ('What passed before is kept. Write any content in .sia
 LINE_NOT_ADOPTED = ('This change was not adopted: the candidate in the review copy was not taken. '
                     "Reproduce a fault on the start commit before you file anything.")
 LINE_SKILL_NOT_COUNT = "Your verdict or change note in another skill's turn does not count."
-_LINE_REQUEST_HELP = {
+_LINE_WRAPUP_HELP = {
     "skill": '{"skill": "<name>", "args": "..."}',
     "file_issue": '{"file_issue": {"title": "...", "body": "..."}}',
     "suggest_label": '{"suggest_label": {"issue": 1, "label": "...", "note": "..."}}',
@@ -469,12 +469,12 @@ def wrapup(verdict: str, ok: bool, requests=None, skills=None) -> str:
     """The default Line keeps its own words; any other Line gets only the requests its wrap-up allows."""
     if requests is None:
         return WRAPUP.format(verdict=verdict) + ("" if ok else "\n" + NOT_ADOPTED)
-    allowed = [r for r in requests if r in _LINE_REQUEST_HELP]
+    allowed = [r for r in requests if r in _LINE_WRAPUP_HELP]
     if "skill" in allowed and not skills:
         allowed.remove("skill")
     helps = []
     for r in allowed:
-        help_text = _LINE_REQUEST_HELP[r]
+        help_text = _LINE_WRAPUP_HELP[r]
         if r == "skill":
             help_text += " (your skills: " + ", ".join(skills) + ")"
         helps.append(help_text)
