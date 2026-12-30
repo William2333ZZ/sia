@@ -104,8 +104,7 @@ class OrderToDeliverable(unittest.TestCase):
         self.assertEqual(steps(turns).count("review"), 3)
         self.assertNotIn("deliver", steps(turns))
         self.assertFalse(done["ok"])
-        self.assertIn('station "review" did not pass the work, and it had gone back as often as it may (2):',
-                      done["summary"])
+        self.assertIn("退回上限", done["summary"])
         self.assertNotIn("Deliverable", done["summary"])
 
     def test_a_station_giving_up_ends_the_run(self):
@@ -188,13 +187,13 @@ class IdleCountAndMessages(unittest.TestCase):
     def test_verdict_given_but_artifact_missing_says_so(self):
         done, turns = replay({**HAPPY, "review": [{"verdict": "pass", "report": "ok"}, {}]})
         self.assertFalse(done["ok"])
-        self.assertIn('station "review" gave its verdict, but did not hand over its artifacts (review).',
-                      done["summary"])
-        self.assertNotIn("gave no verdict", done["summary"])
+        self.assertIn("已给出判定", done["summary"])
+        self.assertIn("补交产物", done["summary"])
+        self.assertNotIn("没有给出判定", done["summary"])
 
     def test_no_verdict_says_missing_verdict(self):
         done, _ = replay({**HAPPY, "review": [{}]})
-        self.assertIn('station "review" gave no verdict.', done["summary"])
+        self.assertIn("没有给出判定", done["summary"])
 
     def test_skill_turns_do_not_count_as_idle(self):
         node = next(n for n in definition.parse(SAMPLE).nodes if n.id == "review")
@@ -227,8 +226,7 @@ class SkillTurnsDoNotResetIdle(unittest.TestCase):
             return {"skill": "tdd", "args": "x"} if i == 1 else {}
         done, _ = self.drive(script)
         self.assertIsNotNone(done)
-        self.assertIn('station "review" gave its verdict, but did not hand over its artifacts',
-                      done["summary"])
+        self.assertIn("已给出判定", done["summary"])
 
     def test_endless_skill_requests_still_end_as_idle(self):
         def script(i, nx):
@@ -263,13 +261,13 @@ class SkillTurnsDoNotResetIdle(unittest.TestCase):
             self.assertIsNotNone(done, skill)
             self.assertFalse(done["ok"], skill)
             self.assertLess(i, 20, skill)
-            self.assertIn("asked for a skill more than 3 times in a row", done["summary"], skill)
+            self.assertIn("连续请求技能超过", done["summary"], skill)
 
     def test_H_skill_cap_message_is_not_about_idle_turns(self):
         done, _ = self.drive(lambda i, nx: {} if i == 0 or nx["step"] != "review" else {"skill": "tdd", "args": "x"})
         self.assertIsNotNone(done)
-        self.assertIn("asked for a skill more than 3 times in a row", done["summary"])
-        self.assertNotIn("gave no verdict", done["summary"])
+        self.assertIn("连续请求技能超过", done["summary"])
+        self.assertNotIn("没有给出判定", done["summary"])
 
     def test_one_skill_use_by_a_reviewer_is_not_idle(self):
         node = next(n for n in definition.parse(SAMPLE).nodes if n.id == "review")

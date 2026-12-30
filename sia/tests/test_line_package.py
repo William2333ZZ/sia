@@ -198,9 +198,11 @@ class Reading(Base):
 
     def test_format_doc_states_the_review_station_constraint_the_package_enforces(self):
         doc = definition.__doc__ or ""
-        sentences = re.split(r"[。\n]", doc)
-        self.assertTrue(any(all(w in s for w in ("reject_to", "Line 包", "审查站", "必须")) for s in sentences),
-                        "格式说明里没写明 Line 包里审查站必须写 reject_to")
+        sentences = re.split(r"\.\s+|\n", doc)
+        self.assertTrue(
+            any(all(w in s for w in ("Line package", "review Station", "reject_to", "max_reworks", "must"))
+                for s in sentences),
+            "the format text does not say that a review Station in a Line package must have reject_to and max_reworks")
         nodes = json.loads(json.dumps(NODES))
         del nodes[3]["reject_to"], nodes[3]["max_reworks"]
         d = make_pkg(self.root, nodes)
@@ -483,7 +485,7 @@ class Run(Base):
         self.assertTrue(out["next"]["continue"])
         out = self.decide(ANALYZED, ent("implementer", "transpile", {}), ent("implementer", "work", {}))
         self.assertEqual(out["next"]["station"], "wrapup-fail")  # 连续两轮空手：按失败收尾
-        self.assertIn("The Line did not pass: 2 turns in a row ended without a result.", out["next"]["prompt"])
+        self.assertIn("没有说明下一步", out["next"]["prompt"])
         out = self.decide(ent("implementer", "analysis", {}), ANALYZED)
         self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("transpile", False))
 
@@ -581,14 +583,16 @@ class PassNeedsNote(Base):
         self.assertIn("细看不对", out["next"]["prompt"])
 
     def test_still_bad_after_max_retries_closes_as_failure_naming_the_note(self):
+        label = workflow.target.for_input(self.msg())["note"]["label"]
         h = list(self.H)
         for k in range(1, workflow.MAX_NOTE_RETRIES + 1):
             self.assert_sent_back(self.decide(*h), k)
             h.append(ent("reviewer", "check-it", {"change_note": BAD_NOTE}))
         out = self.decide(*h)
         self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-fail"))
-        self.assertIn(f'The Line did not pass: station "check-it" passed the work, but its change note is still '
-                      f"not acceptable after {workflow.MAX_NOTE_RETRIES} rewrites:", out["next"]["prompt"])
+        self.assertIn(label, out["next"]["prompt"])
+        self.assertIn("不合格", out["next"]["prompt"])
+        self.assertIn(f"已退回重写 {workflow.MAX_NOTE_RETRIES} 次", out["next"]["prompt"])
         h.append(ent("reviewer", "wrapup-fail", {"done": True}))
         self.assertEqual(self.decide(*h)["done"]["ok"], False)
 
@@ -628,7 +632,7 @@ class PassNeedsNote(Base):
         h = [{"role": "implementer", "step": "draft", "ok": True, "output": "", "result": {"handoff": "review"}},
              {"role": "reviewer", "step": "judge", "ok": True, "output": "", "result": {"verdict": "pass", "report": "好"}}]
         out = workflow.decide({"request": "r", "history": h}, defn)
-        self.assertEqual(out, {"done": {"ok": True, "summary": "Each station of the Line is done."}})
+        self.assertEqual(out, {"done": {"ok": True, "summary": "编排方案“自定义”的节点都已做完。"}})
 
 
 class NoteRewriteKeepsArtifacts(Base):
@@ -675,8 +679,7 @@ class NoteRewriteKeepsArtifacts(Base):
         self.assertEqual((out["next"]["station"], out["next"]["continue"]), ("check-it", True))  # 合格之后第 1 轮空交：再催
         out = self.decide(*h, self.EMPTY)
         self.assertEqual(out["next"]["station"], "wrapup-fail")
-        self.assertIn('The Line did not pass: station "check-it" gave its verdict, but did not hand over its '
-                      "artifacts (summary).", out["next"]["prompt"])
+        self.assertIn("没有补交产物（summary）", out["next"]["prompt"])
 
     def test_kept_artifacts_do_not_leak_into_the_next_round_of_review(self):
         h = [*self.HEAD, self.PASS_ARTS, ent("reviewer", "check-it", {"verdict": "fail", "report": "细看不对"}),
@@ -755,8 +758,7 @@ class VerdictRecordedArtifactsOwed(Base):
 
     def assert_closed_for_missing_artifacts(self, out):
         self.assertEqual(out["next"]["station"], "wrapup-fail")
-        self.assertIn('The Line did not pass: station "check-it" gave its verdict, but did not hand over its '
-                      "artifacts (summary).", out["next"]["prompt"])
+        self.assertIn("没有补交产物（summary）", out["next"]["prompt"])
 
     # 第 2 条：给出判定的那一轮不算空转
 
@@ -777,8 +779,7 @@ class VerdictRecordedArtifactsOwed(Base):
         self.assertIn("summary", out["next"]["prompt"])
         out = self.custom(*h, self.J_EMPTY)
         self.assertEqual(out["done"]["ok"], False)
-        self.assertIn('station "judge" gave its verdict, but did not hand over its artifacts (summary).',
-                      out["done"]["summary"])
+        self.assertIn("没有补交产物（summary）", out["done"]["summary"])
 
     def test_note_good_at_once_and_note_good_after_a_rewrite_count_the_same(self):
         for recorded in ([PASS], [PASS_NO_NOTE, self.GOOD], [PASS_NO_NOTE, self.BAD, self.GOOD]):
@@ -801,8 +802,7 @@ class VerdictRecordedArtifactsOwed(Base):
             with self.subTest(rounds_before=len(head)):
                 out = self.custom(self.DRAFTED, *head, again, again)
                 self.assertEqual(out["done"]["ok"], False)
-                self.assertIn('station "judge" gave its verdict, but did not hand over its artifacts (summary).',
-                              out["done"]["summary"])
+                self.assertIn("没有补交产物（summary）", out["done"]["summary"])
 
     def test_a_repeated_verdict_counts_as_one_idle_turn_like_an_empty_round(self):
         # 判定记下之后：重复写判定 1 轮再催，和空交 1 轮一样；重复 1 轮加空交 1 轮就到上限
@@ -818,7 +818,7 @@ class VerdictRecordedArtifactsOwed(Base):
     def test_idle_turns_before_any_verdict_are_counted_as_before(self):
         out = self.decide(*self.HEAD, self.EMPTY, self.EMPTY, self.EMPTY)
         self.assertEqual(out["next"]["station"], "wrapup-fail")
-        self.assertIn('The Line did not pass: station "check-it" gave no verdict.', out["next"]["prompt"])
+        self.assertIn("没有给出判定", out["next"]["prompt"])
 
     # 第 1 条：通过已记下、说明已合格、只欠产物时，技能轮里写判定
 
