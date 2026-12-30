@@ -67,7 +67,7 @@ from pathlib import Path
 from kernel import (agents, calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
                     projects, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
-from kernel.records import STATUS_PLAIN, Follower, brief, exactly_now, follow, now, warnings
+from kernel.records import Follower, brief, exactly_now, follow, now, warnings
 
 KIND = gates.PICKING
 OP = "intake_orders"
@@ -443,7 +443,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     for i in open_issues:
         n = i["number"]
         if n in doing:
-            state = f"Run {doing[n]['number']} is working on it ({STATUS_PLAIN.get(doing[n]['status'], doing[n]['status'])})"
+            state = f"Run {doing[n]['number']} is working on it ({runs.status_plain(doing[n])})"
         elif approvals.get(str(n), {}).get("approved"):
             state = "approved, queued"
         elif order_ops.failed(approvals.get(str(n), {}), i):
@@ -457,7 +457,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     lines = ["# Recent Runs (newest first)", ""]
     ended = [x for x in attempts if runs.is_finished(x)]
     for x in list(reversed(ended))[:MAX_LISTED]:
-        lines.append(f"- Run {x['number']} \"{brief(x['request'], 120)}\": {STATUS_PLAIN.get(x['status'], x['status'])}"
+        lines.append(f"- Run {x['number']} \"{brief(x['request'], 120)}\": {runs.status_plain(x)}"
                      + (f". {brief(x['reason'], 300)}" if x.get("reason") else ""))
         lines += [f"  WARNING: {brief(w, 300)}" for w in warnings(x)]
         # A Kernel Line Run: why its candidate was not swapped in. Without it, picking proposes the same Kernel Order again.
@@ -499,8 +499,7 @@ def _write_materials(k, a: dict, issues: list[dict], attempts: list[dict], appro
     busy = [x for x in attempts if x["id"] != a["id"] and x.get("kind") != KIND and runs.unfinished(x)]
     for x in busy[:MAX_LISTED]:
         stuck = _stuck(k, x)
-        lines.append(f"- Run {x['number']} ({x['id']}) \"{brief(x['request'], 120)}\": "
-                     f"{STATUS_PLAIN.get(x['status'], x['status'])}"
+        lines.append(f"- Run {x['number']} ({x['id']}) \"{brief(x['request'], 120)}\": {runs.status_plain(x)}"
                      + (f". {stuck}, so do not wait on it" if stuck else ""))
         lines.append(_touched_line(k, x))
     if not busy:
@@ -560,7 +559,7 @@ def _quoted(text: str, limit: int) -> str:
 def _item_block(i: dict, src: dict | None) -> list[str]:
     """One open item in followups.md: title, the Run that filed it, labels, its body and its latest comments."""
     lines = [f"## #{i['number']} {brief(i['title'], 200)}",
-             (f"Source: Run {src['number']} ({STATUS_PLAIN.get(src['status'], src['status'])})" if src
+             (f"Source: Run {src['number']} ({runs.status_plain(src)})" if src
               else "Source: not filed by a Run, or not found"),
              "Labels: " + (", ".join(brief(x, 60) for x in i["labels"]) or "none"),
              "", _quoted(i["body"], FOLLOWUP_BODY_CHARS), ""]
@@ -1793,7 +1792,7 @@ def status_line(k) -> str:
     if rounds:
         last = rounds[-1]
         text = _round_text(last) or last.get("reason", "")
-        head += ("\n" if head else "") + f"Latest round (Run {last['number']}, {STATUS_PLAIN.get(last['status'], last['status'])}): {text}"
+        head += ("\n" if head else "") + f"Latest round (Run {last['number']}, {runs.status_plain(last)}): {text}"
     return head
 
 

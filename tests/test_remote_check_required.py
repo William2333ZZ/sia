@@ -1,6 +1,7 @@
 """Required remote checks (ADR-0030): a fail does not merge; unverified stops, or lets it through as the config says."""
 
 import json
+import shutil
 import tempfile
 import time
 import unittest
@@ -135,6 +136,7 @@ class Remembered(unittest.TestCase):
 
     def test_only_a_pass_of_the_same_tree_and_settings_counts(self):
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         (tmp / "t").mkdir()
         k = SimpleNamespace(kernel_dir=tmp / "kernel", stop_requested=lambda: False,
                             record=SimpleNamespace(event=lambda *a, **kw: None))

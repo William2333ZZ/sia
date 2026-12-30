@@ -41,7 +41,7 @@ from pathlib import Path
 
 from kernel import calls, decision, desks, filelock, github_channel, launcher, line_packages, ownership, runs, sandbox_run
 from kernel.limits import ConfigError
-from kernel.records import STATUS_PLAIN, Follower, brief, follow
+from kernel.records import Follower, brief, follow
 
 
 QUESTION_FILE = "question.md"  # both in the instance area's .sia/
@@ -428,7 +428,7 @@ def _runs_in_progress(desk: desks.Desk) -> str:
         what = (f"on Order {desks.show(o)} \"{brief(item.get('title', ''), 80)}\"" if item
                 else "picking" if o.get("kind") == "picking" else f"request \"{brief(o.get('request', ''), 80)}\"")
         where = f", project {o['project']['name']}" if o.get("project") else ""
-        lines.append(f"- Run {o['number']} ({o['id']}{where}): {what}, {STATUS_PLAIN.get(o['status'], o['status'])}")
+        lines.append(f"- Run {o['number']} ({o['id']}{where}): {what}, {runs.status_plain(o)}")
     return "\n".join(lines if len(lines) > 1 else lines + ["- (none)"])
 
 

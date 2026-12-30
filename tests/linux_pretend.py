@@ -3,7 +3,9 @@
 The fake bwrap knows only the arguments kernel/launcher.py uses and fails on any other, then runs the command after
 them directly: it isolates nothing. So the port that a real sandbox has for itself is one of this machine's here."""
 
+import atexit
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -59,6 +61,7 @@ def pretend_linux(case: unittest.TestCase, more: str = "") -> Path:
     """Every sia run in this test acts as if on Linux. more: Python that each of its processes runs first. Returns the folder
     holding the fakes."""
     tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-linux-")))
+    atexit.register(shutil.rmtree, tmp, True)  # not with the test: what it started may still need the fakes
     bwrap, entry, proc = tmp / "bwrap", tmp / "entry.py", tmp / "proc"
     bwrap.write_text(FAKE_BWRAP.format(python=os.path.realpath(sys.executable)))
     bwrap.chmod(0o755)
