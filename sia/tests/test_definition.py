@@ -234,6 +234,13 @@ class FormatDoc(unittest.TestCase):
                 self.assertRegex(doc, rf"(?<![A-Za-z0-9_]){re.escape(field)}(?![A-Za-z0-9_])",
                                  f"the format text does not name the field {field!r}")
 
+    def test_format_doc_is_short_and_its_lines_fit(self):
+        doc = definition.__doc__ or ""
+        self.assertTrue(doc.strip(), "the format text is empty")
+        self.assertLessEqual(len(doc.split()), 750, "the format text is longer than 750 words")
+        long_lines = [line for line in doc.splitlines() if len(line) > 125]
+        self.assertEqual(long_lines, [], "the format text has a line longer than 125 characters")
+
 
 if __name__ == "__main__":
     unittest.main()
