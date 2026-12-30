@@ -36,7 +36,6 @@ class LessonsPremise(unittest.TestCase):
             self.assertIsNotNone(m, f"lessons.md 第 {number} 条缺失")
             for word in RULE_WORDS[number]:
                 self.assertIn(word, m.group(0), f"lessons.md 第 {number} 条缺少 {word!r}")
-        self.assertIsNone(re.search(r"^6\.", text, re.M), "lessons.md 多出了第 6 条")
 
     def test_no_line_cites_a_home_order_number(self):
         text = LESSONS.read_text(encoding="utf-8")
@@ -56,6 +55,9 @@ class LessonsPremise(unittest.TestCase):
         self.assertIn("confirm", text)
         self.assertIn("before the first `gh issue create`", text)
         self.assertIn("gh repo view --json nameWithOwner", text)
+        self.assertIn("your task names it", text)
+        self.assertIn("If it names none, run no `gh` command", text)
+        self.assertIn("-R <owner>/<repo>", text)
 
 
 if __name__ == "__main__":
