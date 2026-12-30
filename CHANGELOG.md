@@ -81,6 +81,8 @@ On `master` since 0.3.0:
   other one.
 - When a model's answer grows too long and is cut off, SIA goes on from where the work was, with Cursor and with Claude Code. It
   used to begin that step from nothing, which could lose more than an hour.
+- Where the keeper judges Orders by itself (`keeper.screen` is `agent`), it no longer leaves one to you only because it quoted
+  more of a long sentence than SIA had shown it.
 
 ## 0.3.0 (2026-12-28)
 
