@@ -14,6 +14,7 @@ it got on purpose ("over usage");
 - hang: hang and do nothing;
 - spawn_child: first start a child process that hangs the same way (to check that a stop ends the child too);
 - error: end with an error;
+- cut: end as when the model's reply was cut at its greatest length (in Claude Code's words);
 - quota: end with a "plan usage used up" error (in each program's own words);
 - login_error: end with a "login failed" error (in Claude Code's words, #22);
 - unserved: with `--format codex`, end as Codex does when it cannot reach its service: its last try to reconnect fails;
@@ -342,6 +343,12 @@ def main(argv):
         print(json.dumps({"type": "result", "subtype": "error", "is_error": True,
                           "result": "Claude AI usage limit reached", "session_id": sess["id"],
                           "total_cost_usd": float(sess["total"])}))
+        return 1
+    if behavior.get("cut"):
+        print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                          "result": "API Error: Claude's response exceeded the 32000 output token maximum. To configure this "
+                                    "behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable.",
+                          "session_id": sess["id"], "total_cost_usd": float(sess["total"])}))
         return 1
     print(json.dumps({"type": "result", "subtype": "error" if error else "success", "is_error": error,
                       "result": "The fake agent failed" if error else
