@@ -46,6 +46,7 @@ from kernel.records import Follower, brief, follow, now
 DEFAULT_PAUSE_AFTER_FAILURES = 5
 # The gate of SIA picking its own work (kernel/picking.py, whose Runs carry the same kind).
 PICKING = "picking"
+LIFTED = "picking-inputs"  # `by` in the event of a pause for empty rounds that lifted by itself (picking.maybe_start)
 
 
 @dataclass(frozen=True)
@@ -87,14 +88,15 @@ def _update(k, key: str, change) -> None:
         data[key] = change(dict(data.get(key, {})))
 
 
-def ended_before_clear(k, name: str) -> set[str]:
-    """Runs that ended before the decision maker last reopened gate name: they no longer count after the reopening."""
+def ended_before_clear(k, name: str, lifted: bool = True) -> set[str]:
+    """Runs that ended before gate name was last reopened: they no longer count after the reopening. lifted=False: only a
+    reopening that somebody decided on counts, not a pause that lifted by itself (picking.maybe_start)."""
     log = follow(k, Ended)
     ended = [(i, e) for i, e in enumerate(log.ends) if e["event"] == "attempt_ended"]
     if name in log.reopened:
         # As in failure_streak, the order in the record decides, not the time: times are to the second, and a
         # reopening and the next end can fall in the same second (#779)
-        return {e.get("attempt") for i, e in ended if i < log.reopened[name]}
+        return {e.get("attempt") for i, e in ended if i < (log.reopened if lifted else log.decided).get(name, 0)}
     # No reopening event for this gate in the record (only the time in the state): go by the time, as before
     at = cleared_at(k, name)
     return {e.get("attempt") for _, e in ended if str(e.get("time", "")) <= at} if at else set()
@@ -132,6 +134,7 @@ class Ended(Follower):
         self.ends: list[dict] = []  # attempt_ended, and each attempt_paused for a model service that was not there
         self.installed: set[str] = set()  # the Runs whose version was swapped in
         self.reopened: dict[str, int] = {}  # {gate: how many of ends came before its last reopening}
+        self.decided: dict[str, int] = {}  # the same, of the last one that somebody decided on
 
     def take(self, e: dict) -> None:
         kind = e["event"]
@@ -141,6 +144,8 @@ class Ended(Follower):
             self.installed.add(e.get("attempt"))
         elif kind == "dispatch_unpaused" and isinstance(e.get("program"), str):
             self.reopened[e["program"]] = len(self.ends)
+            if e.get("by") != LIFTED:
+                self.decided[e["program"]] = len(self.ends)
 
 
 def _gone(k, a: dict) -> dict | None:

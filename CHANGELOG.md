@@ -70,6 +70,15 @@ On `master` since 0.3.0:
 - The page shows at one glance that work goes on: where an issue is in work, its mark blinks softly, on the Lines, in the
   last hours, in the lists and on its own page. "Lines" in the navigation blinks with them, on every view. When SIA stands
   still, nothing blinks. At a station, what is in work stands first.
+- The page no longer stands still because of one record or one setting in a form that it does not know. It leaves that one
+  out and says that something may be missing.
+- An Order for the Kernel that you approved keeps your yes and waits in line while another change to the Kernel is under way.
+  It starts by itself after that. Two at the same time could not both go in, as each is made from the Kernel in use.
+- When everything that you approved has to wait for something else first, SIA says so. It used to say that the queue is empty.
+- Where SIA picks its own work: two of its Orders that fail in a row stop it until you say so, also when it had taken a break in
+  between because nothing was to be proposed. That break made it forget the first failure.
+- What SIA tells you about a finished change is the note that it checked. Where a reviewer had left two that differ, you saw the
+  other one.
 
 ## 0.3.0 (2026-12-28)
 

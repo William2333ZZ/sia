@@ -47,7 +47,6 @@ STAYS_CHINESE = {
     "kernel/candidate_checks.py": "remote check results SIA's own part reads (passed/failed/unverified come later)",
     "kernel/review_copy.py": "the baseline commit message SIA's own part looks for",
     "kernel/own_commands.py": "the Kernel prefix SIA's own part points the user at",
-    "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md": "the gate's character list a SIA test pins",
     "docs/goal.md": "the heading SIA's own part sends its agents to (docs/agents/picking-work.md, decision-policy.md)",
     "docs/bootstrap-acceptance.md": "the heading and the word for void that sia/order.py looks for",
     "bin/seed": "the sentences of SIA's own part that a new home does not get, and what it gets instead, while those pages are Chinese",
@@ -64,7 +63,6 @@ STAYS_CHINESE = {
 # cannot see the table's history, so the review of every change to this table is what holds the rule.
 CHINESE_LINES = {
     "bin/seed": 31,
-    "docs/adr/0023-kernel-line-old-kernel-gates-approver-is-a-slot.md": 1,
     "docs/bootstrap-acceptance.md": 2,
     "docs/goal.md": 1,
     "docs/research/lauren-tan-engineering-philosophy.md": 102,

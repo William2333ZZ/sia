@@ -64,8 +64,8 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from kernel import (agents, calls, decision, desks, filelock, gates, landing, launcher, merge, ops, order_drafts, order_ops,
-                    projects, runs, sandbox_run, supply, version_flow, workflow_host)
+from kernel import (agents, calls, decision, desks, filelock, gates, kernel_gate, landing, launcher, merge, ops, order_drafts,
+                    order_ops, projects, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
 from kernel.records import Follower, brief, exactly_now, follow, now, warnings
 
@@ -221,9 +221,11 @@ def deliverables(attempts: list[dict]) -> dict[int, str]:
 
 def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
     """Whether to stop and wait for a person now: (which kind, why in plain words) if so, else ("", ""). Derived from the
-    records only, so a rerun gives the same. Runs that ended before the decision maker's `sia unpause` no longer count."""
-    old = gates.ended_before_clear(k, KIND)
-    recent = [a for a in attempts if a["id"] not in old]
+    records only, so a rerun gives the same. Runs that ended before the decision maker's `sia unpause` no longer count. A pause
+    for empty rounds that lifted by itself starts the count of those anew, and no other."""
+    def since(old: set[str]) -> list[dict]:
+        return [a for a in attempts if a["id"] not in old]
+    recent = since(gates.ended_before_clear(k, KIND))
     empty = []
     for a in reversed([a for a in _rounds(recent) if runs.is_succeeded(a) or runs.is_failed(a)]):
         if (a.get("picking") or {}).get("qualified"):
@@ -242,6 +244,7 @@ def halt_reason(k, s: Settings, attempts: list[dict]) -> tuple[str, str]:
         orders = desks.sia(k).items.load(damaged=[])
     except (OSError, ValueError, AttributeError):  # SIA starts nothing until it is repaired. Who asks meanwhile has each failure counted
         orders = {}
+    recent = since(gates.ended_before_clear(k, KIND, lifted=False))
     failed: list[int] = []  # each Order once, and none that SIA tries once more by itself, or may: that Run is not settled yet
     for a in reversed([a for a in recent if a.get("item") and a["item"]["number"] in picked
                        and (runs.is_succeeded(a) or runs.is_failed(a))]):
@@ -312,10 +315,10 @@ def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dic
         changed = _changed(k, s, _rounds(recent)[-1], inputs)
         if not changed or _picked_fail(k, s):
             return None  # picking would see what its last round saw, or picked Orders failing hold it too: it waits for a person
-        k.record.event("dispatch_unpaused", None, program=KIND, by="picking-inputs", changed=changed)  # before gates.clear: see there
+        k.record.event("dispatch_unpaused", None, program=KIND, by=gates.LIFTED, changed=changed)  # before gates.clear: see there
         gates.clear(k, [KIND])
     queued = [approvals[str(i["number"])] for i in issues if i["state"] == "open" and i["number"] not in taken
-              and approvals.get(str(i["number"]), {}).get("approved")]
+              and approvals.get(str(i["number"]), {}).get("approved") and not kernel_gate.holds(k, i)]
     if any(not elsewhere((rec.get("lock") or {}).get("project")) for rec in queued):
         return None  # real approved Orders are queued (blocked ones too): do them first
     open_now = {i["number"] for i in issues if i["state"] == "open"}
