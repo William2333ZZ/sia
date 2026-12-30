@@ -45,12 +45,24 @@ def phase_plain(a: dict) -> str:
         return "queued to swap versions"
     return PHASE_PLAIN.get(a.get("phase"), a.get("phase") or "working")
 
-def sentence_around(text: str, start: int, end: int, limit: int = 160) -> str:
-    """The sentence of text around [start, end) (split at full-width or ASCII sentence ends, semicolons and newlines), cut near the hit when too long."""
+SENTENCE_SHOWN = 160  # a longer sentence is cut to this many characters around the hit
+
+
+def sentence_span(text: str, start: int, end: int) -> tuple[int, int]:
+    """Where the sentence of text around [start, end) begins and ends (split at full-width or ASCII sentence ends, semicolons and newlines)."""
     import re as _re
     left = max((m.end() for m in _re.finditer(r"[。\uff01\uff1f；;\n]|[.!?](?=\s)", text[:start])), default=0)
     m = _re.search(r"[。\uff01\uff1f；;\n]|[.!?](?=\s)", text[end:])
-    right = end + m.start() + 1 if m else len(text)
+    return left, end + m.start() + 1 if m else len(text)
+
+
+def sentence_around(text: str, start: int, end: int, limit: int = SENTENCE_SHOWN) -> str:
+    """That sentence (sentence_span), cut near the hit when too long."""
+    return cut_near(text, *sentence_span(text, start, end), start, limit)
+
+
+def cut_near(text: str, left: int, right: int, start: int, limit: int = SENTENCE_SHOWN) -> str:
+    """The sentence [left, right) of text, cut near start when too long."""
     s = text[left:right].strip()
     if len(s) > limit:
         a = max(0, start - left - limit // 2)
