@@ -188,17 +188,6 @@ def is_kernel_line(item: dict | None) -> bool:
     return KERNEL_LINE_LABEL in _label_names(item)
 
 
-def _project() -> bool:
-    tgt = _tgt()
-    return tgt is not target.SIA and bool(tgt.get("project"))
-
-
-def _note_spec() -> dict:
-    """收尾材料按哪一份格式查：项目的 Run 一律取对象说明（项目的 change note 四节）；SIA 自己的单是
-    kickoff.NOTE（英文四节，原来的中文节名仍认）。"""
-    return _tgt()["note"] if _project() else kickoff.NOTE
-
-
 # 远程检查（#668，ADR-0030）：任务单里单独一行“远程检查：<名字>”才给动手方加说明（kickoff.builder）。
 REMOTE_CHECK_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 REMOTE_CHECK_LINE = re.compile(r"^[^\S\n]*远程检查[:：][^\S\n]*(\S+)[^\S\n]*$", re.M)
@@ -693,7 +682,7 @@ def _enter_line(defn, node, item, request, h, arts, st=None) -> dict:
         if prior:
             body.append(kickoff.line_prior_section(prior))
         body.append(kickoff.line_review_result(node.produces))
-        body.append(tgt.get("source_close", "") + tgt["note"]["prompt"] + "\n" + tgt["note"]["template"])
+        body.append(kickoff.PROJECT_NOTE_ASK)
         return _next(node.role, node.id, "\n\n".join(b for b in body if b), False)
     parts = head + ([crit] if crit else []) + [work]
     if upstream:
@@ -793,20 +782,17 @@ def _advance(defn, h, item, request) -> dict | None:
             return _finish(defn, False, why, h[-1].get("role"))
         skill_turn = bool(st.get("skill_verdict") or st.get("skill_turn"))
         if note and skill_turn:
-            label = _tgt()["note"]["label"]
-            return _next(n.role, n.id, kickoff.line_note_rewrite(
-                note["bad"], note["tries"], MAX_NOTE_RETRIES, _tgt()["note"]["template"],
-                skill_round=True, label=label), True)
+            return _next(n.role, n.id, kickoff.LINE_SKILL_NOT_COUNT + " "
+                         + kickoff.note_rewrite(note["bad"], note["tries"], MAX_NOTE_RETRIES, bool(item), project=True),
+                         True)
         if skill_turn and st["verdicts"].get(n.id) == "pass":
             # 通过已记下、变更说明已合格（还不合格的在上一个分支）、只欠产物：照这个状态说（#700 第 1 条）
             return _next(n.role, n.id, kickoff.line_recorded_pass(n.produces, note_ok=True, skill_round=True), True)
         if skill_turn:
             return _next(n.role, n.id, kickoff.line_no_verdict(n.produces, skill_round=True), True)
         if note:
-            label = _tgt()["note"]["label"]
-            return _next(n.role, n.id, kickoff.line_note_rewrite(
-                note["bad"], note["tries"], MAX_NOTE_RETRIES, _tgt()["note"]["template"],
-                skill_round=False, label=label), True)
+            return _next(n.role, n.id, kickoff.note_rewrite(
+                note["bad"], note["tries"], MAX_NOTE_RETRIES, bool(item), project=True), True)
         if st["verdicts"].get(n.id) == "pass":
             return _next(n.role, n.id, kickoff.line_recorded_pass(n.produces, note_ok=True), True)
         return _next(n.role, n.id, kickoff.line_no_verdict(n.produces), True)
@@ -820,7 +806,8 @@ def _advance(defn, h, item, request) -> dict | None:
 
 
 def decide(msg: dict) -> dict:
-    """line：按现场里的 Line 包走（sia/linepackage.py）；输入里有 "line" 就在这里读，读不了抛 DefinitionError。"""
+    """msg is the orchestration input. A message that holds a "line" key carries a Line package (sia/linepackage.py),
+    which is read here; one that cannot be read raises DefinitionError."""
     line = linepackage.load(msg) if "line" in msg else None
     if line is None:
         return _decide_target(msg)
@@ -1034,7 +1021,7 @@ def _bad_note(r: dict, item: dict | None = None, before: list[dict] | None = Non
     text = r.get("change_note") or ""
     if isinstance(text, str) and is_bugfix(item):
         text = _without_pasted_repro(text, _repro(before or []))
-    return change_note.problems(text, _note_spec())
+    return change_note.problems(text, _tgt()["note"])
 
 
 INHERITED = ("verdict", "report", "followups", "followups_title")
@@ -1119,7 +1106,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
             hint = (f"\nThe builder's output has a line of {short} backticks, which closed your fence early; "
                     f"open and close that fence with at least {short + 1} backticks." if short else "")
             return _next(REVIEWER, "review", kickoff.note_rewrite(bad, tries, MAX_NOTE_RETRIES, bool(item), hint,
-                                                                  _note_spec()), True)
+                                                                  project=bool(_tgt().get("project"))), True)
         return _next(IMPLEMENTER, "work", kickoff.PASS, True)
     fails = sum(1 for e in h if _conclusion(e) and (e.get("result") or {}).get("verdict") != "pass")
     report = r.get("report") or h[-1].get("output", "")

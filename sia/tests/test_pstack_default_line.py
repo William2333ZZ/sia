@@ -212,7 +212,7 @@ SENT_BACK = "You passed the change, but the change note is not acceptable (rewri
 END = "\nRewrite change-note.md here"
 COST = "the change note must not say what anything cost"
 RETURNS_NUMBER = '"Returns" must start with a number'
-NOT_RUN_SECTION = "## 没跑什么\n- 没在真实内核里换版本试跑：这里没有内核环境。\n"
+NOT_RUN_SECTION = "## What did not run\n- 没在真实内核里换版本试跑：这里没有内核环境。\n"
 
 
 def fenced(before=BEFORE2, after=AFTER, inside="", outside=""):

@@ -124,8 +124,8 @@ SIA 是一座自动的软件工厂：人说出要什么，SIA 自己计划、做
 - 已有（仓库里的记载，没法在仓库里证实）：`README.md` 和 `README.zh-CN.md` 写了只照 README 就能装上的办法（`install.sh` 装在 `~/.local/share/sia`，不需要账号和模型）；`sia demo` 不需要模型和账号就能跑完一个小改动；`sia start` 一条命令接上自己的项目；`docs/operator-guide.md` 写了日常使用和升级，`install.sh` 的注释写升级用同一份脚本再跑一次、不碰已有的 home。
 - 没有：仓库里没有别人只照 README 装上、看到它做并检查一个小改动的记录（B10.1）。
 - 已有：新 home 里 SIA 自己那一部分的副本和取它的版本 356 比过了（2026-12-30），结果记在 B10.2。
-- 没有：SIA 的 Agent 读的页面还不都能在别的 home 里用：`docs/agents/issue-tracker.md` 写了要操作的仓库 `William2333ZZ/sia`，`docs/agents/decision-policy.md` 规则 O 引用了人的原话，`docs/agents/lessons.md` 把这份 home 的 Order 当作规矩的由来（B10.3）。
-- 没有：SIA 写给人的文字还不都是英文：`sia/targets/sia.json` 里 SIA 自己的变更说明标题、模板和提示是中文，`sia/change_note.py` 的标题和提示是中文，`sia/workflow.py` 的收尾文字也还有中文（B10.4）。
+- 已有：SIA 的 Agent 读的页面在别的 home 里也能用：`docs/agents/*.md`、`AGENTS.md`、`CODING_STANDARDS.md`、`GLOSSARY.md` 和 `docs/order-format.md` 里没有要操作的仓库、没有引用人的原话、没有把这份 home 的 Order 当作规矩的由来（B10.3）。
+- 已有：SIA 写给人的文字都是英文：给决定方的文字在 `sia/kickoff.py`，变更说明不合格的原因在 `sia/change_note.py`（B10.4）。
 - 没有：不是主人的人用一条例行步骤更新 SIA 并保住 Order、项目和设置的记录（B10.5）；也不是主人的人只照 README 装上、接上自己的项目、下 Order 并拿到检查过的改动的端到端记录（B10.6）。
 
 ### SIA 自己选下一件事（不单独对应某一项优先）

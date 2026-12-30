@@ -291,8 +291,11 @@ class ParameterisedGate(unittest.TestCase):
     def test_own_open_pr_request_is_not_the_gates_answer(self):  # #183-2
         h = self.refused() + [entry("implementer", "pr", {"open_pr": {"title": "t", "body": "b"}}),
                               kern("open_pr", "open-pr")]
-        out = run_line(pr_line(), *h)  # not told "the Kernel refused gate", the reply goes back to the requester as usual
-        self.assertNotIn("The Kernel refused gate", out["next"]["prompt"])
+        out = run_line(pr_line(), *h)  # the reply goes back to the requester as usual
+        self.assertNotIn(kickoff.LINE_GATE_REFUSED_TAIL, out["next"]["prompt"])
+        after = run_line(pr_line(), *h, entry("implementer", "pr", {"handoff": "review"}))
+        self.assertEqual((after["kernel"]["op"], after["kernel"]["step"], after["kernel"]["title"]),
+                         ("open_pr", "pr", "d"))
 
     def test_gate_state_is_cleared_when_the_gate_succeeds(self):  # #183-2/3
         h = self.refused() + [entry("implementer", "pr", {"handoff": "review"}), kern("open_pr", "pr")]

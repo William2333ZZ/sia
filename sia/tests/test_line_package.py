@@ -397,8 +397,12 @@ class Prompts(Base):
         for s in ("copy/", "验收：能转译。", "What this station has to meet:", "Each acceptance criterion is met", "change-note.md", "## What changed",
                   "## What ran", "## How to try it", "## What was not done", REVIEWER_PREAMBLE, "审查员的话"):
             self.assertIn(s, p)
+        for heading in ("## What changed", "## What ran", "## How to try it", "## What was not done"):
+            self.assertEqual(p.count(heading), 1, heading)
+        self.assertIn(workflow.kickoff.PROJECT_NOTE_ASK, p)
         self.assertIn('Write .sia/result.json: {"verdict": "pass" | "fail", "report": "<the full review>", '
-                      '"followups": [{"title": "...", "body": "..."}]}. Followups are optional: what you found outside '
+                      '"change_note": "<text of change-note.md>", "followups": [{"title": "...", "body": "..."}]}. '
+                      "Followups are optional: what you found outside "
                       "the acceptance criteria. On fail, name each problem in the report: it goes verbatim to the station "
                       "the work is sent back to. On fail add \"why\": one plain sentence (at most 160 characters, no "
                       "names from the code) on what does not work yet. To ask the decision-maker what to build or which "
@@ -881,12 +885,10 @@ class NoteRewriteKeepsArtifacts(Base):
         self.assertTrue(n["prompt"].startswith(CR))
         self.assertNotIn("No verdict was written yet", n["prompt"])
         self.assertIn("Your verdict or change note in another skill's turn does not count.", n["prompt"])
-        self.assertIn("earlier pass is recorded", n["prompt"])
-        self.assertIn("still not acceptable", n["prompt"])
+        self.assertIn("You passed the change, but the change note is not acceptable", n["prompt"])
         self.assertIn("rewrite 1 of at most 2", n["prompt"])
         self.assertIn("change-note.md", n["prompt"])
         self.assertIn('section "How to try it" is missing', n["prompt"])  # 不合格的原因
-        self.assertIn('{"verdict": "fail", "report": "..."}', n["prompt"])
         self.assertNotIn("技能轮里的意见", n["prompt"])
         out = self.decide(*h, ent("reviewer", "check-it", {"change_note": GOOD_NOTE}),
                           d=make_pkg(Path(self.root) / "plain"))

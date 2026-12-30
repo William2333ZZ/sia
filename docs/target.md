@@ -1,6 +1,6 @@
 # Target descriptions: whose repository a Line works on
 
-Some of what SIA tells a station on a project's own Line depends on whose repository it is: which change is reviewed, what the closing note looks like, what a follow-up is called. These texts stand in a target description, and `sia/workflow.py` takes them from there (#497). The first instructions of the default Line stand in `sia/kickoff.py`.
+Some of what SIA tells a station on a project's own Line depends on whose repository it is: what the closing note looks like, what a follow-up is called. These texts stand in a target description, and `sia/workflow.py` takes them from there (#497). What the reviewer is asked for, the first instructions of the default Line and the reasons a change note fails stand in `sia/kickoff.py` and `sia/change_note.py`.
 
 ## Which description is used
 
@@ -21,31 +21,25 @@ Some of what SIA tells a station on a project's own Line depends on whose reposi
 
 ## Fields
 
-A description that lacks a field, or has one of a wrong type, raises `TargetError` too.
+A description holds only what differs from one repository to the next. A description that lacks a field, or has one of a wrong type, raises `TargetError` too.
 
 | Field | What it is for |
 | --- | --- |
 | `name` | `SIA`, or the project's name. No instruction shows it. |
-| `review_range` | Which change the reviewer reads. |
 | `followup_prefix` | How the title of an issue begins that SIA makes of a review's follow-ups. SIA: nothing. A project: `[{name}] `. |
-| `not_adopted` | What the wrap-up adds after a failed review: the change was not taken, so reproduce a fault on the start commit before you file it. |
-| `wrapup_extra` | Optional, only in the project file. What it adds to every wrap-up: an issue filed with `file_issue` goes to SIA's repository, so file one only when the fault is in SIA's Line itself, with a title that begins with `[SIA]`. |
-| `source_close` | Optional, only in SIA's file. When the Order says `取自 #N`, the note lists which source issues can be closed. |
 | `note` | The closing note that the reviewer writes. Its fields follow. |
 
 | Field of `note` | What it is for |
 | --- | --- |
-| `label` | What messages call the note: `变更说明` for SIA, `change note` for a project. |
-| `sections` | Its headings. SIA: `改了什么`, `跑了什么`, `没跑什么`, `退回几次`. A project: `What changed`, `What ran`, `How to try it`, `What was not done`. |
-| `aliases` | Optional. Other spellings of a heading. Capital and small letters count as the same. |
-| `legacy` | Optional. The old three headings of a project's delivery note `交付说明` (`做了什么`, `怎么试`, `没做什么`); a note with them still passes. Each must be an alias in `aliases`. |
-| `lang` | Optional. When `en`, a reason a note fails is said in English. |
-| `template` | What the reviewer is shown. `sia/change_note.py` refuses a section that still holds this text. |
-| `prompt` | How the reviewer hands the note over: as `change-note.md` in the review area and as `change_note` in `.sia/result.json`. |
+| `sections` | Its headings. SIA: `What changed`, `What ran`, `What did not run`, `Returns`. A project: `What changed`, `What ran`, `How to try it`, `What was not done`. |
+| `aliases` | Optional. Other spellings of a heading. Capital and small letters count as the same. SIA's `aliases` hold the old headings `改了什么`, `跑了什么`, `没跑什么`, `退回几次`, so an old note still passes. |
+| `legacy` | Optional. The old three headings of a project's delivery note (`做了什么`, `怎么试`, `没做什么`); a note with them still passes. Each must be an alias in `aliases`. |
 | `number_section` | The section that has to begin with a number, or `null`. |
 | `forbid_cost` | Whether the note may not say what anything cost: `true` for SIA, `false` for a project. |
 
-The default Line asks for a note of its own, in English and with four sections: `What changed`, `What ran`, `What did not run` and `Returns`. The Kernel reads the note under the key `change_note`, and puts a project's note into the text of its pull request.
+What the reviewer is asked for when it writes the note stands in `sia/kickoff.py`: `NOTE_ASK` for SIA's own Orders and `PROJECT_NOTE_ASK` for a project's Order and for a reviewing station of a Line package. A note that does not pass is sent back with `kickoff.note_rewrite`, which asks again with the same text. The reasons a note fails stand in `sia/change_note.py`; `change_note.problems(text, note)` takes the `note` of the target description.
+
+The Kernel reads the note under the key `change_note`, and puts a project's note into the text of its pull request.
 A project's note is in English with its four headings, `What changed`, `What ran`, `How to try it` and `What was not done`; a note with the old three Chinese headings still passes (its `legacy` field).
 
 ## What a project's change must not hold
