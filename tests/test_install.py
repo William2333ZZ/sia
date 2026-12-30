@@ -737,6 +737,15 @@ class HomesAfterAnUpdate(Case):
     def test_a_home_whose_kernel_is_too_old_for_a_command_is_told_how_to_update(self):
         self.install(self.old_archive)
         self.sia("serve", "--until-idle")
+        (own,) = (self.home / "sia-home" / "kernel" / "kernels").glob("*/kernel/start.py")
+        own.write_text(own.read_text().replace("def take_over(", "def before_it("))  # it knows `sia start`, and no change of program
+        for words in (["--agent", "antigravity"], ["--agent=antigravity"]):
+            r = subprocess.run([str(self.command), "--home", str(self.home / "sia-home"), "start", *words], env=self.env,
+                               capture_output=True, text=True, timeout=120)
+            self.assertRegex(r.stdout, r"is older than `sia start --agent` for a home .* \(`sia switch-kernel`\)")
+        r = subprocess.run([str(self.command), "--home", str(self.home / "sia-home"), "start"], env=self.env, capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=120)
+        self.assertEqual(("is older than" in r.stdout, "1. This machine" in r.stdout), (False, True), r.stdout + r.stderr)
         for came_with, words in (("desktop.py", ("open", "--app")), ("console.py", ("open",))):
             (own,) = (self.home / "sia-home" / "kernel" / "kernels").glob(f"*/kernel/{came_with}")
             own.unlink()

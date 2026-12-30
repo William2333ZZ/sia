@@ -336,7 +336,7 @@ class Asking(Case):
         self.config.write_text(json.dumps(raw))
         code, out = self.login(*self.answers(self.service.address, MODEL, KEY), *self.LIMITS)
         self.assertEqual(code, runs.EXIT_OK, out)
-        self.assertIn("But Cursor works at no station of this home", out)
+        self.assertIn("But Cursor does no work in this home yet. `sia start --agent cursor` has it take over.", out)
 
     def test_a_redirect_is_named_and_not_followed(self):
         other = model_service.Service(self)
@@ -413,6 +413,10 @@ class WithGoogle(Case):
         self.service.lists = None
         code, out = self.login((SECRET, ""), (f"(Enter keeps {FLASH})", ""))
         self.assertEqual((code, self.raw()["antigravity"]["model"]), (runs.EXIT_OK, FLASH), out)
+        self.assertNotIn("But Antigravity does no work in this home yet", out)
+        self.config.write_text(json.dumps({**self.raw(), "agent": {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]}}))
+        self.assertIn("But Antigravity does no work in this home yet. `sia start --agent antigravity` has it take over.",
+                      self.login((SECRET, ""), (NAMED, ""))[1])
 
     def test_none_of_several_others_is_taken_by_itself(self):
         """Google renamed them all, say: which one shall do the work is for the person to say."""

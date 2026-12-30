@@ -17,6 +17,9 @@ soon as it checks. A command typed on the command line always reads the real one
   network it runs with;
 - `read_machine()`: the network and tools settings alone, for a command outside a Run;
 - `rewrite()`: change the real file under its lock.
+
+`Config(dir, change)` is the config as it would be after a change that is not written yet, so that a command can try it first:
+every read gives what change(raw) makes of the file, while `rewrite()` still changes the file itself.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import json
 from pathlib import Path
+from typing import Callable
 
 from kernel import agents, filelock, launcher, limits, seats, supply, survivors
 from kernel.records import brief
@@ -33,9 +37,9 @@ class Unchanged(Exception):
     """Raised inside `Config.rewrite()` to leave the Kernel config as it was; the message says why, in plain words."""
 
 
-def check(f: Path) -> tuple[limits.KernelConfig, agents.Adapter]:
-    """Read a Kernel config and check that it is written right; raise ConfigError if not."""
-    cfg = limits.load(f)
+def check(f: Path, change: Callable[[dict], dict] = dict) -> tuple[limits.KernelConfig, agents.Adapter]:
+    """Read a Kernel config and check that it is written right, or would be after this change; raise ConfigError if not."""
+    cfg = limits.load(f, change)
     team = agents.from_config(cfg.agent)
     seats.check(cfg, team)
     return cfg, team
@@ -59,8 +63,8 @@ class Config:
     UNREAD = "The Kernel config cannot be read; dispatch stays on the old config"  # the alert and the head of `sia status` say the same
     NO_RUN = "SIA starts no Run now"  # they say this of a config that reads well (limits.NoRunMayStart)
 
-    def __init__(self, kernel_dir: Path) -> None:
-        self.real = kernel_dir / "config.json"
+    def __init__(self, kernel_dir: Path, change: Callable[[dict], dict] = dict) -> None:
+        self.real, self.change = kernel_dir / "config.json", change
         # The config the dispatcher is using (the last one that passed the check). It stays here while dispatch runs
         # (InUse in kernel/parallel.py). follow_last_good: when the dispatcher and the processes it starts read the
         # config, they read this one (file) if the real one is broken right now.
@@ -101,7 +105,7 @@ class Config:
             raw = json.loads((file or self.file).read_text())
         except (OSError, json.JSONDecodeError):
             return {}
-        return raw if isinstance(raw, dict) else {}
+        return self.change(raw) if isinstance(raw, dict) else {}
 
     def still(self, said):
         """For what the file in force says and only the person may allow, that everyone reads something or that a program reaches a
@@ -115,7 +119,7 @@ class Config:
         return said(real) if isinstance(real, dict) else None
 
     def checked(self) -> limits.KernelConfig:
-        return limits.load(self.file)
+        return limits.load(self.file, self.change)
 
     def live(self, fallback: limits.KernelConfig) -> limits.KernelConfig:
         """The current Kernel config. If the decision maker changes the limits while SIA runs, a Run in progress uses
@@ -127,14 +131,14 @@ class Config:
         if self._live_seen and self._live_seen[0] == stamp:
             return self._live_seen[1]
         try:
-            fresh = limits.load(self.file)
+            fresh = self.checked()
         except limits.ConfigError:
             fresh = fallback
         self._live_seen = (stamp, fresh)
         return fresh
 
     def startable(self, k) -> tuple[limits.KernelConfig, agents.Adapter]:
-        cfg, team = check(self.file)
+        cfg, team = check(self.file, self.change)
         if why := survivors.blind(k.home):
             raise limits.NoRunMayStart(why)
         if why := k.keychain_exposed:  # the owner's whole GitHub login in reach of a public repo (ADR-0036)

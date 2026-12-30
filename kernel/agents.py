@@ -3089,6 +3089,11 @@ class Team:
         mine = [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == agency]
         return mine or [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == seats.SIA]
 
+    def first(self, places: int) -> set[str]:
+        """The programs that new work takes before any other: those of as many slots as there are places, in the order they stand. One
+        behind them gets new work only while they can do none (assign). With slots for Agencies there is none behind (seats.check)."""
+        return {s[r] for s in self.slots[:places] for r in ROLES}
+
     def programs_at(self, i: int) -> dict[str, str]:
         return {r: self.slots[i % len(self.slots)][r] for r in ROLES}
 
@@ -3162,21 +3167,24 @@ def _adapter(kind, behaviors: dict, sections: dict) -> Adapter:
                       f"(only {', '.join(known)}, or for tests {', '.join(fakes)}).")
 
 
+def slots_of(agent) -> list[dict]:
+    """The slots that the Kernel config's agent names, each with a program for both roles (Team); ConfigError when it is written wrong."""
+    if not isinstance(agent, dict) or "slots" not in agent:
+        name = agent.get("adapter") if isinstance(agent, dict) else None
+        return [dict.fromkeys(ROLES, name if name is None else str(name))]  # _adapter says that it knows none of that name
+    slots = agent["slots"]
+    if not isinstance(slots, list) or not slots or not all(
+            isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES)
+            and ("agency" not in x or (isinstance(x["agency"], str) and x["agency"])) for x in slots):
+        raise ConfigError("SIA did not start: the Kernel config's agent.slots must be a list of slots, each naming the program "
+                          "for Implement (implementer) and for Review (reviewer), for example [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}].")
+    return slots
+
+
 def from_config(agent) -> Team:
-    if not isinstance(agent, dict):
-        agent = {}
-    behaviors = agent.get("behaviors") or {}
-    if "slots" in agent:
-        slots = agent["slots"]
-        if not isinstance(slots, list) or not slots or not all(
-                isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES)
-                and ("agency" not in x or (isinstance(x["agency"], str) and x["agency"])) for x in slots):
-            raise ConfigError("SIA did not start: the Kernel config's agent.slots must be a list of slots, each naming the program "
-                              "for Implement (implementer) and for Review (reviewer), for example [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}].")
-    else:
-        kind = agent.get("adapter")
-        slots = [{r: kind for r in ROLES}]
-    adapters = {}
+    slots = slots_of(agent)
+    agent = agent if isinstance(agent, dict) else {}
+    behaviors, adapters = agent.get("behaviors") or {}, {}
     for slot in slots:
         for role in ROLES:
             if slot[role] not in adapters:

@@ -55,6 +55,26 @@ def check(cfg, team: agents.Team) -> None:
                           "Leave at least one for SIA itself (no agency).")
 
 
+def handed_to(program: str, places: int, slots: list[dict], behind: list[dict]) -> list[dict]:
+    """agent.slots once this program takes over all new work. A Run keeps the programs that it began with, so while one is not over that
+    began with others (behind: others_of), these keep a slot behind the program's own, one for each place: a new Run takes the first that
+    can work (Team.assign). Where Agencies have seats of their own, each keeps its number of them and no slot can be added (check)."""
+    mine = dict.fromkeys(agents.ROLES, program)
+    if any("agency" in s for s in slots):
+        return [{**s, **mine} for s in slots]
+    return slots if not behind and all(s == mine for s in slots) else [dict(mine) for _ in range(places)] + behind
+
+
+def others_of(program: str, attempts: list[dict], slots: list[dict]) -> list[dict]:
+    """The pairs of programs that those of these Runs began with that are not over, each once, but for this program alone. One that has
+    none on record yet is about to take them from one of these slots, as its supervisor read them (Kernel.programs). One with a program
+    that none of these slots names does not count: it cannot go on now either (agents.Team.adapter_for)."""
+    named = {program, *(s[r] for s in slots for r in agents.ROLES)}
+    pairs = [{r: began.get(r, program) for r in agents.ROLES} for a in attempts if runs.unfinished(a)
+             for began in ([a["programs"]] if isinstance(a.get("programs"), dict) else slots)]
+    return [pair for i, pair in enumerate(pairs) if {program} != {*pair.values()} <= named and pair not in pairs[:i]]
+
+
 def room(k, cfg, team: agents.Team, workers, adopted):
     """The places left this round."""
     live = {*workers, *adopted}

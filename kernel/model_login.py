@@ -157,7 +157,7 @@ def _set_up(k, program: str, new: Path) -> str:
         f"  Stored: {p.plain} works with {model} from now on{f', except as: {own}' if own else ''}.",
         *([f"  {p.settings}.models in the Kernel config names those. `sia doctor` tries every model."] if own else []),
         *([f"  SIA goes out {'through the proxy ' + proxy if proxy else 'directly'} from now on."] if network else []),
-        *([] if _seated(k, program) else [f"  But {p.plain} works at no station of this home: agent in the Kernel config says which program does."]),
+        *([] if _seated(k, program) else [f"  But {p.plain} does no work in this home yet. `sia start --agent {p.name}` has it take over."]),
         f"  `sia {p.login}` changes the model{'' if p.service else ', the URL'} or the key.",
         f"  The limits are under {p.settings} in {k.config.real}."])
 

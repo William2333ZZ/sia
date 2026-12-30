@@ -615,6 +615,11 @@ def hand_over(argv: list[str], elsewhere: str = "") -> None:
                   ", or use its own `sia doctor` and `sia project onboard`." if known.cmd == "start" else
                   ", then click SIA again." if clicked else "."))
         sys.exit(runs.EXIT_SAID if clicked else runs.EXIT_REFUSED)
+    names = any(word.partition("=")[0] == "--agent" for word in argv)
+    if known.cmd == "start" and names and "def take_over(" not in (target / "kernel" / "start.py").read_text(errors="replace"):
+        print(f"This home's current Kernel, {cur}, is older than `sia start --agent` for a home that is there already. Switch the home to a "
+              f"newer Kernel first (`sia switch-kernel{'' if archived(RUNNING_ROOT) else ' <version>'}`), then type this again.")
+        sys.exit(runs.EXIT_REFUSED)
     doctor = target / "kernel" / "doctor.py"
     if elsewhere and not (doctor.is_file() and "def elsewhere(" in doctor.read_text(errors="replace")):
         print(f"{elsewhere}\n")

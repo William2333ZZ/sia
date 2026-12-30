@@ -31,7 +31,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import demo, doctor, runs, sandbox_run, service, start
+from kernel import agents, claude_login, demo, doctor, processes, runs, sandbox_run, service, start
 from kernel.supervisor import Kernel
 from tests import at_terminal, linux_pretend, model_service
 from tests.model_service import GEMINI, KEY, MODEL
@@ -116,7 +116,7 @@ class Case(unittest.TestCase):
         self.app = self.project("my code/my app")
         (self.person / "bin").mkdir()
         self.manager("#!/bin/sh\necho no manager here\nexit 9\n")
-        self.env = {"HOME": str(self.person), "PATH": f"{self.person / 'bin'}:{os.environ['PATH']}", "LANG": "en_US.UTF-8",
+        self.env = {"HOME": str(self.person), "PATH": f"{self.person / 'bin'}:{model_service.WITHOUT_THEM}", "LANG": "en_US.UTF-8",
                     "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "GIT_CONFIG_NOSYSTEM": "1", **OVER_SSH}
         self.usual = {WHERE: "", MINUTES: "60", A_RUN: "20", A_DAY: "100", SERVICE: self.service.address, NAMED: MODEL,
                       SECRET: KEY, FOLDER: str(self.app), TEST: f"{shlex.quote(sys.executable)} -m unittest", CONNECT: "y",
@@ -176,11 +176,12 @@ class Case(unittest.TestCase):
     def raw(self, home: Path | None = None) -> dict:
         return json.loads(((home or self.home) / "kernel" / "config.json").read_text())
 
-    def opt_in(self, home: Path) -> None:
-        """What a program other than Cursor needs on Linux before SIA uses it there; elsewhere it changes nothing."""
+    def opt_in(self, home: Path, program: str = "") -> None:
+        """What a program other than Cursor (the home's own, or this one) needs on Linux before SIA uses it there; elsewhere it changes
+        nothing."""
         file = home / "kernel" / "config.json"
         raw = json.loads(file.read_text())
-        file.write_text(json.dumps({**raw, "linux": {"experimental": [raw["agent"]["slots"][0]["implementer"]]}}))
+        file.write_text(json.dumps({**raw, "linux": {"experimental": [program or raw["agent"]["slots"][0]["implementer"]]}}))
 
     def settled(self) -> dict[str, bytes]:
         """The home, without what the live check leaves: the count of its tokens, and the empty folder it worked in."""
@@ -827,6 +828,124 @@ class AnotherAgent(Case):
         self.assertEqual({model for model, _ in self.service.asked}, {GEMINI})
         self.assertGreater(len(self.service.asked), 1, "the program itself asked too")
 
+    def test_in_a_home_that_is_there_the_program_named_takes_over_once_it_was_tried_and_back(self):
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        model_service.install(self.person, "antigravity")
+        if sys.platform == "linux":
+            self.opt_in(self.home, "antigravity")
+        was = self.raw()
+        login = [*self.answered(SECRET), (NAMED, ""), *self.answered(A_RUN, A_DAY)]
+        code, out = self.start("start", "--agent", "antigravity", GOOGLE=self.service.google, answers=[*login, (TAKES_OVER, "n")])
+        self.assertEqual((code, self.raw()), (runs.EXIT_PAUSED, {**was, "antigravity": self.raw()["antigravity"]}), out)
+        self.assertIn("  Cursor does the work in it. Antigravity is tried first, and you are asked before it takes over.\n", out)
+        self.assertIn("\nCursor does the work, as before.\n", out)
+        self.assertNotIn("does no work in this home yet", out)
+        code, out = self.start(*self.to_go_on(out), GOOGLE=self.service.google, answers=[(TAKES_OVER, "y")])
+        now = self.raw()
+        self.assertEqual((code, now["agent"]), (runs.EXIT_OK, {"slots": [{"implementer": "antigravity", "reviewer": "antigravity"}]}), out)
+        self.assertEqual({**now, "agent": was["agent"]}, {**was, "antigravity": now["antigravity"]})
+        self.assertIn(f"  Cursor does the work now. Antigravity can take over, with {GEMINI}.\n", out)
+        self.assertRegex(out, r"  Antigravity does all the work now\..*\n  To change back:\n.* start --agent cursor\n$")
+        for words, asks in (([*self.printed(out, "  To change back"), str(self.project("one more"))], [(TAKES_OVER, "y"), *self.answered(TEST, CONNECT)]),
+                            (["start", "--agent", "cursor"], [])):
+            code, out = self.start(*words, answers=asks)
+            self.assertEqual((code, self.raw()["agent"], "Cursor does the work in it." in out), (runs.EXIT_OK, was["agent"], not asks), out)
+        self.assertEqual([*self.raw()["projects"]], ["my-app", "one-more"], "a folder that they name is connected all the same")
+
+    def test_the_program_of_before_that_cannot_work_any_more_does_not_stand_in_the_way(self):
+        """For most people that is why they change."""
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        model_service.install(self.person, "antigravity")
+        self.opt_in(self.home, "antigravity")
+        config, own = self.home / "kernel/config.json", self.raw().pop("cursor")
+        config.write_text(json.dumps({x: v for x, v in self.raw().items() if x != "cursor"}))
+        code, out = self.start("start", "--agent", "antigravity", GOOGLE=self.service.google, answers=[
+            *self.answered(SECRET), (NAMED, ""), *self.answered(A_RUN, A_DAY), (TAKES_OVER, "n")])
+        self.assertEqual(code, runs.EXIT_PAUSED, out)
+        config.write_text(json.dumps({**self.raw(), "cursor": own}))
+        file = self.home / "kernel/state/attempts/a-0001.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        cursor, gemini = ({"implementer": x, "reviewer": x} for x in ("cursor", "antigravity"))
+        file.write_text(json.dumps({"id": "a-0001", "number": 1, "status": "stopped", "programs": cursor, "project": {"name": "my-app"},
+                                    "item": {"number": 1}, "calls": [], "history": []}))
+        self.service.closed = {MODEL: (429, {"error": {"message": "no credit left"}})}
+        note = r"note  Cursor cannot work: .*no credit left\. New work does not need it: its seat stands behind the others\n"
+        code, out = self.start("start", "--agent", "antigravity", GOOGLE=self.service.google, answers=[(TAKES_OVER, "y")])
+        self.assertEqual((code, self.raw()["agent"]["slots"]), (runs.EXIT_OK, [gemini, cursor]), out)
+        self.assertRegex(out, note)
+        code, out = self.start("doctor", GOOGLE=self.service.google)
+        self.assertEqual(code, runs.EXIT_OK, out)
+        self.assertRegex(out, note)
+        self.service.closed = {GEMINI: self.service.closed[MODEL]}
+        code, out = self.start("doctor", GOOGLE=self.service.google)
+        self.assertEqual((code, "FAIL  Antigravity cannot work: " in out), (runs.EXIT_FAILED, True), out)
+        self.assertIn("ok    Cursor reaches its model and answers in the sandbox\n", out)
+
+    def test_nothing_changes_before_all_the_checks_pass_with_the_program_that_they_named(self):
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        elsewhere, config, to_gemini = self.person / "tools of mine" / "agy", self.home / "kernel/config.json", ("start", "--agent", "antigravity")
+        model_service.install(self.person, "antigravity")
+        elsewhere.parent.mkdir()
+        (self.person / ".local/bin/agy").rename(elsewhere)
+        code, out = self.start(*to_gemini, GOOGLE=self.service.google)
+        self.assertEqual((code, self.raw()["agent"]["slots"][0]["implementer"]), (runs.EXIT_REFUSED, "cursor"), out)
+        self.assertRegex(out, r'FAIL  Antigravity is not installed(.|\n)*"tools": \{"antigravity": "/absolute/path"\}')
+        config.write_text(json.dumps({**self.raw(), "tools": {"antigravity": str(elsewhere)}}))
+        self.opt_in(self.home, "antigravity")
+        code, out = self.start(*to_gemini, GOOGLE=self.service.google, answers=[
+            *self.answered(SECRET), (NAMED, ""), *self.answered(A_RUN, A_DAY), (TAKES_OVER, "n")])
+        self.assertEqual(code, runs.EXIT_PAUSED, out)
+        was = self.raw()
+        self.service.closed = {GEMINI: (503, {"error": {"code": 503, "message": "overloaded", "status": "UNAVAILABLE"}})}
+        code, out = self.start(*to_gemini, GOOGLE=self.service.google)
+        self.assertEqual((code, self.raw()), (runs.EXIT_FAILED, was), out)
+        self.assertRegex(out, r"This has to be fixed first:\n  FAIL  Antigravity cannot work: .*overloaded")
+        config.write_text(json.dumps({**was, "projects": {"UPPER": 3}, "network": {"proxy": "http://127.0.0.1:9"}}))
+        code, out = self.start(*to_gemini, GOOGLE=self.service.google)
+        self.assertEqual((code, out.split("fixed first:")[1].count("FAIL"), "lists them all" in out), (runs.EXIT_FAILED, 2, False), out)
+        elsewhere.rename(self.person / ".local/bin/agy")
+        config.write_text("{")
+        code, out = self.start(*to_gemini, GOOGLE=self.service.google)
+        self.assertEqual((code, config.read_text()), (runs.EXIT_REFUSED, "{"), out)
+        self.assertRegex(out, r"The Kernel config cannot be read \(.*config\.json\. Correct it first\.")
+        self.assertEqual(self.to_go_on(out)[-2:], ["--agent", "antigravity"], out)
+
+    def test_claude_code_takes_over_with_a_login_and_a_limit_in_dollars_that_the_person_gives(self):
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        self.opt_in(self.home, "claude-code")
+        code, out = self.start(*self.AGENT, answers=[*self.answered(SIGN_IN, CODE), (DOLLARS, "7"), (TAKES_OVER, "y")])
+        self.assertEqual((code, self.raw()["limits"]), (runs.EXIT_OK, {"per_attempt_usd": 7, "per_attempt_minutes": 60}), out)
+        self.assertEqual(self.raw()["agent"], {"slots": [{"implementer": "claude-code", "reviewer": "claude-code"}]})
+        self.start("start", "--agent", "cursor", answers=[(TAKES_OVER, "y")])
+        code, out = self.start(*self.AGENT, answers=[("(Enter keeps 7)", ""), (TAKES_OVER, "y")])
+        self.assertEqual((code, self.raw()["limits"]["per_attempt_usd"]), (runs.EXIT_OK, 7), out)
+
+    def test_a_run_that_is_not_over_keeps_a_seat_of_its_program_and_waits_where_none_can_be_added(self):
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        model_service.install(self.person, "antigravity")
+        self.opt_in(self.home, "antigravity")
+        cursor, gemini = ({"implementer": x, "reviewer": x} for x in ("cursor", "antigravity"))
+        run = {"id": "a-0001", "number": 1, "status": "stopped", "programs": cursor, "project": {"name": "my-app"}, "item": {"number": 1},
+               "calls": [], "history": []}
+        file = self.home / "kernel/state/attempts/a-0001.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(run))
+        config, to_gemini = self.home / "kernel/config.json", ("start", "--agent", "antigravity")
+        was = {**self.raw(), "agent": {"slots": [{**cursor, "agency": "my-app"}, cursor]}, "parallel_attempts": 2}
+        config.write_text(json.dumps(was))
+        code, out = self.start(*to_gemini, GOOGLE=self.service.google)
+        self.assertEqual((code, self.raw()), (runs.EXIT_REFUSED, was), out)
+        self.assertIn("need the seats of the program that they began with. These are a-0001.", out)
+        config.write_text(json.dumps({**was, "agent": {"slots": [cursor]}}))
+        code, out = self.start(*to_gemini, GOOGLE=self.service.google, answers=[
+            *self.answered(SECRET), (NAMED, ""), *self.answered(A_RUN, A_DAY), (TAKES_OVER, "y")])
+        self.assertEqual((code, self.raw()["agent"]["slots"]), (runs.EXIT_OK, [gemini, gemini, cursor]), out)
+        self.assertIn("Runs that began before end as they began: a-0001.", out)
+        file.write_text(json.dumps({**run, "status": "failed"}))
+        code, out = self.start(*to_gemini, GOOGLE=self.service.google, answers=[(TAKES_OVER, "y")])
+        self.assertEqual((code, self.raw()["agent"]["slots"]), (runs.EXIT_OK, [gemini, gemini]), out)
+        self.assertIn("  Antigravity and Cursor do the work now.", out)
+
     def test_it_is_named_until_the_home_is_there_and_the_home_keeps_its_own_agent(self):
         code, out = self.start(*self.AGENT, answers=[(WHERE, ""), (MINUTES, "60"), (DOLLARS, "n")])
         self.assertEqual(self.to_go_on(out)[-3:], list(self.AGENT))
@@ -840,11 +959,143 @@ class AnotherAgent(Case):
         self.assertFalse((self.home / "kernel/credentials").exists())
         self.opt_in(self.home)
         was = self.raw()
-        code, out = self.start("start", "--agent", "cursor", answers=[(SIGN_IN, "n")])
-        self.assertEqual((code, self.raw()), (runs.EXIT_PAUSED, was), out)
-        self.assertIn("--agent is for a new home", out)
-        code, out = self.start(*self.to_go_on(out), answers=self.answered(SIGN_IN, CODE), CHECK_SAYS="it cannot log in")
+        code, out = self.start("start", "--agent", "cursor", answers=[(SERVICE, "n")])
+        self.assertEqual((code, self.raw(), self.to_go_on(out)[-3:]), (runs.EXIT_PAUSED, was, ["start", "--agent", "cursor"]), out)
+        code, out = self.start(answers=self.answered(SIGN_IN, CODE), CHECK_SAYS="it cannot log in")
         self.assertRegex(out, r"FAIL  Claude Code cannot work: it cannot log in\n        fix: .*claude-login")
+
+
+class TakingOver(Case):
+    """The change itself: what is said before the question, and what is written after a yes, whatever happened while the person read."""
+    CURSOR, GEMINI, CLAUDE, MIXED = (dict(zip(("implementer", "reviewer"), pair)) for pair in (
+        ("cursor",) * 2, ("antigravity",) * 2, ("claude-code",) * 2, ("codex", "claude-code")))
+    REFUSED = "Antigravity cannot take over yet. Runs that are not over need "
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.config = doctor.make_home(self.home, None, 60, None, "cursor")
+        own = {"key_file": "/k", "model": "m", "limits": dict.fromkeys(("per_call", "per_run", "per_day"), 1)}
+        self.had = {**self.raw(), "cursor": {**own, "base_url": "https://a.invalid/v1"},
+                    "antigravity": {**own, "base_url": "https://generativelanguage.googleapis.com", "model": GEMINI}}
+
+    def has(self, *slots: dict, **more) -> dict:
+        """The home's settings: Cursor's and Gemini's, these seats, and more."""
+        self.config.write_text(json.dumps(raw := {**self.had, "agent": {"slots": list(slots)}, **more}))
+        return raw
+
+    def a_run(self, number: int, status: str = "stopped", **more) -> None:
+        file = self.home / f"kernel/state/attempts/a-{number:04}.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps({"id": file.stem, "number": number, "status": status, "calls": [], "history": [], **more}))
+
+    def take_over(self, meanwhile=lambda: None, at_the_write=lambda: None, cannot=None, program="antigravity") -> str:
+        """What is said. meanwhile, at_the_write: what happens while the person reads the question, and once their yes is being written.
+        cannot: why Cursor cannot start. program: the one that the person named."""
+        said, checked = [], start.config.check
+        with mock.patch.object(start, "say", lambda *lines: said.extend(lines)), \
+                mock.patch.object(start, "agree", lambda *a: meanwhile()), \
+                mock.patch.object(start.config, "check", lambda *a: (at_the_write(), checked(*a))[1]), \
+                mock.patch.object(start.Guide, "dollars", lambda *a: 5), \
+                mock.patch.object(agents.ClaudeCodeAdapter, "unready", lambda *a: None), \
+                mock.patch.object(agents.CursorAdapter, "unready", lambda *a: cannot):
+            start.Guide(str(self.home), None, program).take_over()
+        return "\n".join(said)
+
+    def refused(self, words: str, **how) -> None:
+        was = self.config.read_text()
+        with self.assertRaises(start.Stopped) as e:
+            self.take_over(**how)
+        self.assertEqual((e.exception.code, words in "\n".join(e.exception.lines), self.config.read_text()), (runs.EXIT_REFUSED, True, was),
+                         e.exception.lines)
+
+    def test_a_run_that_begins_meanwhile_keeps_a_seat_too_or_the_change_waits(self):
+        for programs in ({"programs": self.CURSOR}, {}):  # without: its supervisor is still to write down what it read here
+            with self.subTest(programs):
+                self.has(self.CURSOR)
+                self.take_over(lambda: self.a_run(1, "running", **programs))
+                self.assertEqual(self.raw()["agent"]["slots"], [self.GEMINI, self.CURSOR])
+                self.a_run(1, "failed")
+                self.has(self.CURSOR)
+                self.take_over(at_the_write=lambda: self.a_run(1, "running", **programs))
+                self.assertEqual(self.raw()["agent"]["slots"], [self.GEMINI, self.CURSOR])
+                self.a_run(1, "failed")
+                self.has({**self.CURSOR, "agency": "front"}, self.CURSOR, parallel_attempts=2)
+                self.refused(self.REFUSED + "the seats of the program that they began with. These are a-0001.",
+                             meanwhile=lambda: self.a_run(1, "running", **programs))
+                self.a_run(1, "failed")
+
+    def test_only_runs_that_are_not_over_and_began_with_another_program_count(self):
+        front = {"agency": "front"}
+        self.has({**self.CURSOR, **front}, self.CURSOR, parallel_attempts=2)
+        self.a_run(1, "failed", programs=self.CURSOR, seat_holder={"worker": processes.name({}, "pid", os.getpid())})  # and closes its Order
+        self.a_run(2, programs=self.GEMINI)
+        self.assertNotIn("began before", self.take_over())
+        self.assertEqual(self.raw()["agent"]["slots"], [{**self.GEMINI, **front}, self.GEMINI])
+
+    def test_a_seat_is_not_kept_for_a_program_that_cannot_start_as_sia_would_stand_still(self):
+        self.has(self.CURSOR)
+        gone = agents.Unready("Cursor is not installed.")
+        self.assertIn("To change back:", self.take_over(cannot=gone))
+        self.has(self.CURSOR)
+        self.a_run(1, programs=self.CURSOR)
+        self.refused(self.REFUSED + "Cursor, which cannot start: Cursor is not installed. These are a-0001.\n`sia status` says how they stand, "
+                     "and `sia abandon <number>` gives one up.", cannot=gone)
+
+    def test_a_run_that_needs_a_login_that_sia_has_not_is_named(self):
+        """Its seat would make the login of that program a step of this change, each time."""
+        self.has(self.CLAUDE)
+        self.a_run(1, programs=self.CLAUDE)
+        self.refused(self.REFUSED + "Claude Code, for which SIA has no login. These are a-0001.")
+        token = claude_login.token_file(self.home / "kernel")
+        token.parent.mkdir()
+        token.write_text(TOKEN)
+        self.assertIn("Runs that began before end as they began: a-0001.", self.take_over())
+        self.assertEqual(self.raw()["agent"]["slots"], [self.GEMINI, self.CLAUDE])
+
+    def test_a_run_whose_program_no_seat_names_does_not_count(self):
+        """Somebody changed the seats by hand, and it cannot go on now either."""
+        self.has(self.CLAUDE)
+        self.a_run(1, programs=self.CURSOR)
+        self.assertNotIn("began before", self.take_over(cannot=agents.Unready("Cursor is not installed.")))
+        self.assertEqual(self.raw()["agent"]["slots"], [self.GEMINI])
+
+    def test_settings_that_somebody_made_wrong_meanwhile_stay_as_they_are_and_are_not_called_changed(self):
+        self.has(self.CURSOR)
+        was = json.dumps({**self.raw(), "parallel_attempts": "2"})
+        with self.assertRaises(start.Stopped) as e:
+            self.take_over(lambda: self.config.write_text(was))
+        self.assertIn("Cursor does the work, as before. ", e.exception.lines[0])
+        self.assertEqual(json.loads(self.config.read_text()), json.loads(was))
+
+    def test_seats_that_no_command_brings_back_are_shown_before_the_question(self):
+        front = {"agency": "front"}
+        for slots in ([self.MIXED], [dict.fromkeys(self.MIXED, "codex")], [{"implementer": "cursor", "reviewer": "antigravity"}],
+                      [self.CURSOR, self.GEMINI], [{**self.MIXED, **front}, self.MIXED]):
+            self.has(*slots, parallel_attempts=len(slots))
+            shown = []
+            with mock.patch.object(start, "say", lambda *lines: shown.extend(lines)), mock.patch.object(start, "agree", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    start.Guide(str(self.home), None, "antigravity").take_over()
+            self.assertIn(json.dumps(slots), "\n".join(shown))
+            self.assertNotIn("To change back", self.take_over())
+        for places, *slots in ((1, self.CURSOR), (1, self.GEMINI, self.CURSOR), (1, self.CURSOR, self.GEMINI),
+                               (2, {**self.CURSOR, **front}, self.CURSOR)):
+            self.has(*slots, parallel_attempts=places)
+            said = self.take_over()
+            self.assertRegex(said, r"To change back:\n .* start --agent cursor$")
+            self.assertEqual(f"it again: {json.dumps(slots)}" in said, len(slots) > places, said)
+
+    def test_it_says_when_the_keeper_goes_over_too(self):
+        for keeper, told in (({"mode": "on"}, True), ({"mode": "off"}, False)):
+            self.has(self.CLAUDE, keeper=keeper)
+            self.assertEqual(f"The keeper, which judges Orders for you, then asks {GEMINI} too." in self.take_over(), told)
+            self.assertEqual("models" in self.raw()["antigravity"], told)
+        own = {**self.had["cursor"], "models": {"keeper": "k"}}
+        for program, who in (("claude-code", "Claude Code"), ("antigravity", GEMINI)):
+            self.has(self.CURSOR, keeper={"mode": "on"}, cursor=own)
+            self.assertIn(f"The keeper, which judges Orders for you, then asks {who} too.", self.take_over(program=program))
+        self.has(self.GEMINI, self.CURSOR, keeper={"mode": "on"}, antigravity={**self.had["antigravity"], "models": {"keeper": GEMINI}})
+        self.assertNotIn("The keeper", self.take_over(), "it asks Gemini already")
 
 
 if __name__ == "__main__":

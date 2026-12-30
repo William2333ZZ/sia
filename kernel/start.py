@@ -5,6 +5,9 @@ Each step is the code of the command that does it alone, with its questions aske
 of the program that works (`sia cursor-login` for one), `sia project onboard`. Whether a step is done is read from the home
 each time and never noted down, so running it again carries on where the last run stopped.
 
+`--agent` names the program that does the work. In a home where another one does, the one named takes over: everything is
+checked with the home's config as it would be then (Guide.kernel), and after a yes one write of the seats is the switch.
+
 What stays the person's: the caps, the model, the test command, every yes, and the first Order. It approves nothing,
 starts no Run and turns nothing on. "n" at any question stops it, and so does a shell without a terminal, where nothing
 can be asked.
@@ -13,16 +16,19 @@ can be asked.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import json
 import os
 import re
 import shlex
 import sys
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from kernel import agents, console, desks, desktop, doctor, kernels, launcher, limits, login_check, model_login, onboard
-from kernel import new_folder, project_tree, projects, questions, runs, service, supply
+from kernel import agents, config, console, desks, desktop, doctor, keeper, kernels, launcher, limits, login_check, model_login
+from kernel import new_folder, onboard, project_tree, projects, questions, runs, seats, service, supply
 from kernel.questions import Stopped, agree, ask, positive, say
 from kernel.supervisor import Kernel
 
@@ -43,7 +49,7 @@ def main(argv: list[str]) -> int:
 
 
 def run(home: str, project: str | None, agent: str | None) -> int:
-    """home: "" when there is none yet and nobody named one. agent: the program they named for a new home."""
+    """home: "" when there is none yet and nobody named one. agent: the program that they named."""
     guide = Guide(home, project, agent)
     try:
         guide.go()
@@ -83,19 +89,36 @@ class Guide:
         self.make_home()
         self.sign_in()
         self.check_all()
+        if self.take_over() and self.folder is None and projects.registered(Kernel(self.home)):
+            return  # that was all they asked for
         self.connect()
         self.first_order()
 
     def there(self) -> bool:
         return self.home is not None and doctor.is_home(self.home)
 
+    def kernel(self, before: list[dict] | None = None) -> Kernel:
+        """The home's Kernel. While the program that they named is still to take over, its config is the one from then on. before: the
+        seats of before, once others are written."""
+        k = Kernel(self.home)
+        if self.named:
+            k.config = config.Config(k.kernel_dir, lambda raw: handed_to(k, self.agent.name, raw, before))
+        return k
+
+    def takes_over(self, before: list[dict] | None = None) -> bool:
+        """Whether they named another program than the one that does the work in their home. True while its settings cannot be read."""
+        if not self.named or not self.there():
+            return False
+        now = Kernel(self.home).config.raw()
+        return not now or self.kernel(before).config.raw() != now
+
     def again(self) -> str:
         return doctor.sia(self.home, *self.words())
 
     def words(self, agent: str = "") -> list[str]:
-        """The agent is named only for a home that is still to be made: one that is there keeps its own."""
+        """The agent is named for a home that is still to be made, unless it is the usual one, and for one where it is still to take over."""
         agent = agent or self.agent.name
-        return ["start", *(["--agent", agent] if agent != supply.FIRST and not self.there() else []),
+        return ["start", *(["--agent", agent] if (self.takes_over() if self.there() else agent != supply.FIRST) else []),
                 *([str(self.folder)] if self.folder else [])]
 
     def hand_over(self) -> None:
@@ -105,8 +128,12 @@ class Guide:
 
     def check_machine(self) -> None:
         say("", "1. This machine")
-        fix = f"Install it: {self.agent.install}\n{self.agent.whose}".strip()  # no config yet to name another file in
-        checks = [*doctor.machine(), *([] if self.there() else [doctor.installed(self.agent.name, fix)])]
+        how = f"Install it: {self.agent.install}"  # no config yet to name another file in
+        if self.there():
+            Kernel(self.home).config.read_machine()  # it can name the program's file
+            how = agents.install_fix(self.agent.name)
+        fix = f"{how}\n{self.agent.whose}".strip()
+        checks = [*doctor.machine(), *([] if self.there() and not self.takes_over() else [doctor.installed(self.agent.name, fix)])]
         say(*doctor.shown(checks))
         if any(c.ok is False for c in checks):
             raise Stopped(runs.EXIT_REFUSED, "This machine lacks something SIA needs. Nothing was changed.")
@@ -134,10 +161,16 @@ class Guide:
 
     def make_home(self) -> None:
         say("", "2. A home for SIA")
+        if self.takes_over():
+            try:
+                Kernel(self.home).config.whole()
+            except config.Unchanged as e:
+                raise Stopped(runs.EXIT_REFUSED, f"{e}: {self.home / 'kernel' / 'config.json'}. Correct it first.") from None
+            self.not_over()
+            return say(f"  Already there: {self.home}", f"  {self.says_who()} in it. {self.agent.plain} is tried first, and you are "
+                       "asked before it takes over.")
         if self.there():
-            return say(f"  Already there, and left as it is: {self.home}",
-                       *(["  --agent is for a new home. Which program works in this one is in its Kernel config, under agent."]
-                         if self.named else []))
+            return say(f"  Already there, and left as it is: {self.home}", *([f"  {self.says_who()} in it."] if self.named else []))
         say("  SIA keeps its settings, its records and its copies of your projects in one new folder, its home.",
             "  To undo this step, delete that folder.")
         if self.home:
@@ -155,15 +188,13 @@ class Guide:
                 return self.hand_over()
         say("", "  A Run is the work on one Order. It stops when it reaches a cap that you set. You can change it later in",
             f"  {self.home / 'kernel' / 'config.json'}.")
-        minutes, usd = ask("  Minutes a Run may take, such as 60: ", positive), None
-        if self.agent.dollars:
-            say("  The other cap counts tokens at public prices. What you spend is your plan's usage, not these dollars.")
-            usd = ask("  Dollars a Run may reach, such as 5: ", positive)
+        minutes = ask("  Minutes a Run may take, such as 60: ", positive)
+        usd = self.dollars() if self.agent.dollars else None
         proxy, names = None, doctor.shell_proxy_names()
         if names or self.agent.service:
             say("", f"  Your shell sets {', '.join(names)}. SIA uses only a proxy that you name here." if names else
                 f"  Some machines reach {urlsplit(self.agent.service).hostname} only through an HTTP proxy.")
-            proxy = ask("  HTTP proxy, as http://HOST:PORT (Enter to connect directly): ", _proxy)
+            proxy = ask("  HTTP proxy, as http://HOST:PORT (Enter to connect directly): ", model_login.http_proxy)
         try:
             doctor.make_home(self.home, usd, minutes, proxy, self.agent.name)
         except (limits.ConfigError, OSError) as e:
@@ -171,9 +202,13 @@ class Guide:
             raise Stopped(runs.EXIT_REFUSED, f"No home was made: {e}") from None
         say(f"  Made {self.home}. A Run stops at {minutes} minutes{f' or ${usd}' if usd else ''}.")
 
+    def dollars(self, kept: str = "") -> int | float:
+        say("  The other cap counts tokens at public prices. What you spend is your plan's usage, not these dollars.")
+        return ask(f"  Dollars a Run may reach{f' (Enter keeps {kept})' if kept else ', such as 5'}: ", positive, kept)
+
     def sign_in(self) -> None:
         say("", "3. A model to work with")
-        k, self.alone = Kernel(self.home), ""
+        k, self.alone = self.kernel(), ""
         without = model_login.missing(k)
         if without:
             self.store(k, supply.program(without).login)
@@ -201,15 +236,90 @@ class Guide:
         say("", "4. Everything together",
             "  These are the checks of `sia doctor`. For the last one the model answers one word, which uses a little of",
             "  your plan. It can take a minute.")
-        found = doctor.checks(Kernel(self.home))
+        found = doctor.checks(self.kernel())
         failed, notes = ([c for c in found if c.ok is ok] for ok in (False, None))
         if failed:
-            more = [f"  {len(failed) - 1} more failed. This lists them all: {doctor.sia(self.home, 'doctor')}"]
-            raise Stopped(runs.EXIT_FAILED, "This has to be fixed first:", *doctor.shown(failed[:1]),
-                          *(more if failed[1:] else []))
+            more = doctor.shown(failed[1:]) if self.takes_over() else [  # `sia doctor` looks at the one that works now
+                f"  {len(failed) - 1} more failed. This lists them all: {doctor.sia(self.home, 'doctor')}"]
+            raise Stopped(runs.EXIT_FAILED, "This has to be fixed first:", *doctor.shown(failed[:1]), *(more if failed[1:] else []))
         say(f"  ok    all {len(found) - len(notes)} checks passed")
         if notes:
             say("  Worth knowing, but not needed to go on:", *doctor.shown(notes))
+
+    def at_work(self) -> list[str]:
+        """The programs that do the work in the home now, each once; [] when its config does not say."""
+        try:
+            slots = agents.slots_of(Kernel(self.home).config.raw().get("agent"))
+        except limits.ConfigError:
+            return []
+        return list(dict.fromkeys(s[r] for s in slots for r in agents.ROLES if s[r] in supply.PROGRAMS))
+
+    def says_who(self) -> str:
+        names = [supply.program(x).plain for x in self.at_work()] or ["No program that SIA knows"]
+        return f"{' and '.join(filter(None, (', '.join(names[:-1]), names[-1])))} do{'' if names[1:] else 'es'} the work"
+
+    def not_over(self) -> list[str]:
+        """The Runs that began with another program than the one they named and are not over. A seat behind the new ones is kept for
+        these. Refused (no return) where that cannot be: with seats for Agencies none can be added, and while the program of any seat
+        cannot start, SIA starts no Run at all."""
+        k = Kernel(self.home)
+        raw, new = k.config.raw(), self.agent
+        slots = agents.slots_of(raw.get("agent"))
+        began = {a["id"]: pairs for a in k.runs.current() if (pairs := seats.others_of(new.name, [a], slots))}
+        why, named = "", {name for pairs in began.values() for pair in pairs for name in pair.values()} - {new.name}
+        if began and any("agency" in s for s in slots):
+            why = "need the seats of the program that they began with"
+        with contextlib.suppress(limits.ConfigError):  # the checks say what is wrong
+            for name, x in agents.from_config(limits.agent_of(raw)).adapters.items():
+                if name in named and (unready := x.unready(k)):
+                    why = why or f"need {supply.program(name).plain}, which cannot start: {unready.why.rstrip('.')}"
+            if (name := supply.LOGINS.get(login_check.before_sign_in(k)[0])) in named:
+                why = why or f"need {supply.program(name).plain}, for which SIA has no login"
+        if why:
+            raise Stopped(runs.EXIT_REFUSED, f"{new.plain} cannot take over yet. Runs that are not over {why}. These are {', '.join(began)}.",
+                          "`sia status` says how they stand, and `sia abandon <number>` gives one up.")
+        return list(began)
+
+    def take_over(self) -> bool:
+        """The program that they named gets all the work, now that it was tried here. False when it has it already."""
+        if not self.takes_over():
+            return False
+        k, new, who, began = Kernel(self.home), self.agent, self.says_who(), self.not_over()
+        raw = k.config.raw()
+        slots, places = agents.slots_of(raw.get("agent")), raw.get("parallel_attempts", 1)
+        back = [x for x in self.at_work() if x != new.name]  # one program did all the new work, and a command names it
+        back = back if back in ([x] for x in supply.STARTERS) and len({s[r] for s in slots[:places] for r in agents.ROLES}) == 1 else []
+        model = agents.GATEWAY_SETTINGS[new.name](raw.get(new.settings)).model if new.name in agents.GATEWAY_SETTINGS else ""
+        judged, (judge, asked) = _judge(raw), _judge(self.kernel().config.raw())
+        say("", f"  {who} now. {new.plain} can take over{', with ' if model else ''}{model}.",
+            *([f"  Runs that began before end as they began: {', '.join(began)}. Their program keeps a seat for that, and new work goes",
+               f"  there only while {new.plain} can do none. The same command takes that seat away later."] if began else []),
+            *([f"  The keeper, which judges Orders for you, then asks {asked or supply.program(judge).plain} too."]
+              if judge and (judge, asked) != judged else []),
+            *([] if back and not slots[places:] else [
+                "  No command brings back exactly the seats of now. This is agent.slots in the Kernel config; keep it, should you want",
+                f"  it again: {json.dumps(slots)}"]),
+            "  All other settings stay.")
+        usd = self.dollars(str(raw["limits"].get("per_attempt_usd", ""))) if new.dollars else None
+        agree(f"  Shall {new.plain} do all the work from now on? [y/n] ", f"{who}, as before.")
+        try:
+            while True:
+                with k.config.rewrite() as raw:
+                    self.not_over()  # as a Run may have begun while the person read
+                    changed = handed_to(k, new.name, raw, slots)
+                    if usd:
+                        changed = {**changed, "limits": {**changed["limits"], "per_attempt_usd": usd}}
+                    config.check(k.config.real, lambda _: changed)
+                    raw.update(changed)
+                if not self.takes_over(slots):  # else one began just now, by the seats of before
+                    break
+        except (limits.ConfigError, config.Unchanged) as e:
+            raise Stopped(runs.EXIT_REFUSED, f"{who}, as before. {limits.refusal_reason(e)}") from None
+        except OSError as e:
+            raise Stopped(runs.EXIT_REFUSED, f"{who}, as before. The settings cannot be written ({e.strerror}).") from None
+        say(f"  {new.plain} does all the work now. If SIA is running, its next Run goes by this.",
+            *(["  To change back:", f"    {doctor.sia(self.home, 'start', '--agent', *back)}"] if back else []))
+        return True
 
     def connect(self) -> None:
         say("", "5. Your project")
@@ -382,6 +492,37 @@ class Guide:
             return False
 
 
+def handed_to(k, program: str, raw: dict, before: list[dict] | None = None) -> dict:
+    """The Kernel config raw with all the work given to this program (seats.handed_to), and raw itself when it is written wrong: the
+    checks say how. before: the seats that the Runs of now began by, when raw has others already. The keeper is given this program's
+    model when it could judge before and none of those that new work takes first could now: whoever judges for a person is named by one
+    (agents.asked_model), and they named this one."""
+    section, agent, places = supply.program(program).settings, raw.get("agent"), raw.get("parallel_attempts", 1)
+    try:
+        had = agents.slots_of(agent)
+    except limits.ConfigError:
+        return raw
+    if not isinstance(places, int):
+        return raw
+    slots = seats.handed_to(program, places, had, seats.others_of(program, k.runs.current(), before or had))
+    if slots == had:
+        return raw
+    rest = {x: value for x, value in agent.items() if x != "adapter"} if isinstance(agent, dict) else {}
+    new = {**raw, "agent": {**rest, "slots": slots}}
+    if _judge(raw)[0] and not _judge({**new, "agent": {**rest, "slots": slots[:places]}})[0]:
+        with contextlib.suppress(limits.ConfigError):  # none yet, or written wrong
+            own = agents.GATEWAY_SETTINGS[program](raw.get(section))
+            new[section] = {**raw[section], "models": {**own.models, launcher.KEEPER: own.model}}
+    return new
+
+
+def _judge(raw: dict) -> tuple[str | None, str]:
+    """Who judges Orders for the person (keeper.judge); nobody while the keeper is off."""
+    if keeper.settings(raw)[0].mode == "off":
+        return None, ""
+    return keeper.judge(SimpleNamespace(agent=limits.agent_of(raw), parallel_attempts=raw.get("parallel_attempts", 1)))
+
+
 # ---------------------------------------------------------------- answers
 
 def _full(path: str) -> Path:
@@ -437,15 +578,6 @@ def startable(folder: Path, k: Kernel | None) -> Path:
     except limits.ConfigError as e:
         raise ValueError(f"Cannot read {folder}: {e}") from None
     return folder
-
-
-def _proxy(answer: str) -> str | None:
-    try:
-        launcher.checked_network({"proxy": answer or None})
-    except limits.ConfigError:
-        raise ValueError("Write it as http://HOST:PORT, without a user name or password. A SOCKS proxy does not "
-                         "work.") from None
-    return answer or None
 
 
 def _name(answer: str) -> str:

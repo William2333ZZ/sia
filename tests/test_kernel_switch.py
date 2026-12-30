@@ -286,8 +286,8 @@ class AskTheTargetFirst(Case):
     def test_a_kernel_that_would_not_start_is_refused_with_its_reason(self):
         config_py = self.repo / "kernel" / "config.py"
         config_py.write_text(config_py.read_text().replace(
-            "        cfg, team = check(self.file)\n",
-            "        cfg, team = check(self.file)\n"
+            "        cfg, team = check(self.file, self.change)\n",
+            "        cfg, team = check(self.file, self.change)\n"
             "        if 'only_in_v5' not in self.raw():\n"
             "            raise limits.ConfigError('SIA did not start: the Kernel config lacks only_in_v5.')\n", 1))
         subprocess.run([*GIT, "-C", str(self.repo), "commit", "-q", "-am", "v5"], check=True)
