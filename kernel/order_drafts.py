@@ -48,7 +48,7 @@ import re
 import unicodedata
 
 from kernel import ownership
-from kernel.records import brief, sentence_around
+from kernel.records import SENTENCE_SHOWN, brief, cut_near, sentence_around, sentence_span
 
 MAX_DRAFT_BYTES = 64_000
 TITLE_CHARS = 200  # GitHub takes 256
@@ -882,15 +882,20 @@ class _Enough(Exception):
 
 def every_hit(text, most: int | None = None) -> list[dict]:
     """Every place the word screen matches, for an agent to judge (keeper.screen "agent"): {"category", "words",
-    "sentence"}, one per kind and sentence (blanks and marks aside). The readings and rules of _hits, so it finds
-    exactly the kinds _hits finds; _hits stops at the first place of each kind.
+    "sentence", "places"}, one per kind and sentence (blanks and marks aside). A long sentence is cut near the words.
+    places says where they stand: (the whole sentence by its letters, from, to). The readings and rules of _hits, so it
+    finds exactly the kinds _hits finds; _hits stops at the first place of each kind.
     most: stop once more than this many are found. The caller sends such an Order to a person whatever the rest say,
     so a long Order made of hits costs no more than one with most + 1."""
     found: dict[tuple[str, str], dict] = {}
 
     def add(kind: str, t: str, m: re.Match) -> None:
-        sentence = sentence_around(t, m.start(), m.end())
-        hit = found.setdefault((kind, re.sub(r"[\W_]+", "", sentence)), {"category": kind, "words": [], "sentence": sentence})
+        left, right = sentence_span(t, *m.span())
+        sentence = cut_near(t, left, right, m.start())
+        hit = found.setdefault((kind, letters(sentence)), {"category": kind, "words": [], "sentence": sentence, "places": set()})
+        if not hit["places"] or m.start() - left <= SENTENCE_SHOWN:  # further on, the same piece again is a text that repeats itself
+            start = len(letters(t[left:m.start()]))
+            hit["places"].add((letters(t[left:right]), start, start + len(letters(m.group(0)))))
         if m.group(0) not in hit["words"]:
             hit["words"].append(m.group(0))
         if most is not None and len(found) > most:
@@ -1062,6 +1067,11 @@ def normal(text) -> str:
     t = str(text).replace("\r\n", "\n")
     t = "".join(c for c in t if c in "\n\t" or unicodedata.category(c)[0] != "C")
     return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", t).casefold())
+
+
+def letters(text: str) -> str:
+    """A text by its letters and digits only, to compare: blanks and marks do not count."""
+    return re.sub(r"[\W_]+", "", text)
 
 
 def _seamless(text: str) -> str:

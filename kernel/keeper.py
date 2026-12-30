@@ -1387,7 +1387,7 @@ def _answers(v) -> list[dict] | None:
     if not all(isinstance(a, dict) and isinstance(a.get("hit"), str) and a.get("answer") in SCREEN_ANSWERS
                and isinstance(a.get("quote"), str) for a in v):
         return None
-    return [{"hit": clean(a["hit"], 40), "answer": a["answer"], "quote": clean(a["quote"], 400)} for a in v]
+    return [{"hit": clean(a["hit"], 40), "answer": a["answer"], "quote": clean(a["quote"], QUOTE_MOST)} for a in v]
 
 
 def _missed(v) -> list[str] | None:
@@ -1534,7 +1534,8 @@ class Hit:
     id: str                 # made fresh each round, so no answer written inside the Order can name it
     category: str           # an order_drafts kind
     words: tuple[str, ...]  # what matched
-    sentence: str           # the sentence around it, as the screen read it
+    sentence: str           # the sentence around it, as the screen read it, cut near the words when it is long
+    places: tuple[tuple[str, int, int], ...]  # where the words stand: the whole sentence by its letters, from, to
 
 
 @dataclass(frozen=True)
@@ -1633,7 +1634,7 @@ def screen_hits(issue: dict, picked: bool, taken: set[str] | None = None) -> tup
         while (hit_id := f"h{secrets.token_hex(4)}") in taken:
             pass
         taken.add(hit_id)
-        hits.append(Hit(hit_id, h["category"], tuple(h["words"]), h["sentence"]))
+        hits.append(Hit(hit_id, h["category"], tuple(h["words"]), h["sentence"], tuple(h["places"])))
     return tuple(hits)
 
 
@@ -1731,6 +1732,7 @@ class _Room:
 
 QUOTE_MIN = 6  # quoted text in evidence has at least this many characters (blanks not counted): anything shorter is in every Order and points at nothing
 QUOTE_WORDS = 4  # or this many words: six letters are one English word, found in any Order (ADR-0038)
+QUOTE_MOST = 2000  # what is read of a quote for a screen hit: a whole sentence, also a very long one
 _CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 
 
@@ -1830,13 +1832,17 @@ def screen_record(o: Order, p: dict | None) -> list[dict]:
 
 def _key(text) -> str:
     """Text compared by its letters and digits only: blanks, marks and cut marks do not count."""
-    return re.sub(r"[\W_]+", "", order_drafts.normal(text))
+    return order_drafts.letters(order_drafts.normal(text))
 
 
 def _quotes(quote: str, h: Hit) -> bool:
-    """The quote is the hit's sentence, or a part of it long enough to point at it (long_enough), holding a word that matched."""
-    q, s = _key(quote), _key(h.sentence)
-    return bool(q) and q in s and (q == s or long_enough(quote)) and any(_key(w) in q for w in h.words)
+    """The quote is the hit's sentence as it was handed in, or a part of the whole sentence, long enough to point at it
+    (long_enough), that holds the words at their place: the same word can stand in that sentence again, asking for something.
+    The keeper copies from the Order, so its quote may go on where a long sentence was cut."""
+    q = _key(quote)
+    return bool(q) and (q == _key(h.sentence) or any(
+        (q == whole or long_enough(quote)) and whole.find(q, max(0, end - len(q)), start + len(q)) >= 0
+        for whole, start, end in h.places))
 
 
 def screen_problem(o: Order, p: dict) -> str:
