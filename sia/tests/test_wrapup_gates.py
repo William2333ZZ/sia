@@ -136,6 +136,36 @@ class Wrapup(unittest.TestCase):
              entry("乙", "review", {"verdict": "fail", "report": "二"})]
         self.assertEqual(nxt(decide(d, *h)), ("收尾员", "wrapup:fail"))
 
+    def test_the_final_summary_after_wrapup_keeps_the_ordered_failure_text(self):
+        d = line(wrapup={"node": "review", "role": "收尾员"})
+        h = [DESIGNED, entry("乙", "review", {"verdict": "fail", "report": "一"}),
+             entry("甲", "design", {"artifacts": {"design": "d2"}}),
+             entry("乙", "review", {"verdict": "fail", "report": "二"})]
+        for tail in ([entry("收尾员", "wrapup:fail", {"done": True})],
+                     [entry("收尾员", "wrapup:fail", {"skill": "retro"}),
+                      entry("收尾员", "skill:retro", {"done": True})]):
+            out = decide(d, *h, *tail)
+            self.assertEqual(out["done"], {
+                "ok": False,
+                "summary": 'The Line did not pass: station "review" did not pass the work, and it had gone '
+                           "back as often as it may (1): 二"})
+
+    def test_the_final_summary_after_wrapup_keeps_the_success_text_and_the_deliverable(self):
+        d = definition.parse({"name": "with-deliverable", "deliverable": "deliver", "nodes": [
+            {"id": "design", "kind": "agent", "role": "甲", "produces": ["design"]},
+            {"id": "review", "kind": "agent", "station": "review", "role": "乙", "needs": ["design"],
+             "produces": ["review"], "reject_to": "design", "max_reworks": 1},
+            {"id": "deliver", "kind": "agent", "role": "丙", "needs": ["review"], "produces": ["delivery"]}],
+            "wrapup": {"node": "review", "role": "收尾员"}})
+        out = decide(d, DESIGNED, PASSED, DELIVERED, entry("收尾员", "wrapup:ok", {"done": True}))
+        self.assertEqual(out["done"], {"ok": True,
+                                      "summary": "Each station of the Line is done.\n\nDeliverable\ndelivery：\nx"})
+
+    def test_the_final_summary_after_wrapup_keeps_the_give_up_text(self):
+        d = line(wrapup={"node": "review", "role": "收尾员"})
+        out = decide(d, entry("甲", "design", {"give_up": "放弃"}), entry("收尾员", "wrapup:fail", {"done": True}))
+        self.assertEqual(out["done"], {"ok": False, "summary": "The builder gave up: 放弃"})
+
     def test_wrapup_requests_are_limited_to_the_declared_ones(self):
         d = line(wrapup={"node": "review", "role": "收尾员", "requests": ["file_issue"]})
         h = [DESIGNED, PASSED, DELIVERED, entry("收尾员", "wrapup:ok")]
