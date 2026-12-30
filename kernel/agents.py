@@ -2241,32 +2241,38 @@ def read_key(path: Path) -> str:
 
 
 class TokenLedger:
-    """The tokens the gateway programs spent: today in all, and per Run. Kept in the Kernel's storage, so a Kernel restart does not
-    reset them; today's count starts from zero on a new day (this machine's date)."""
+    """The tokens the gateway programs spent: today, and per Run. Kept in the Kernel's storage, so a Kernel restart does not reset
+    them; today's count starts from zero on a new day (this machine's date). Each program has a limit of its own for the day, so
+    today is counted for each too: program is the one that this ledger asks and adds for, "" for all of them together."""
 
-    def __init__(self, kernel_dir: Path) -> None:
-        self.file = Path(kernel_dir) / "state" / "tokens.json"
+    def __init__(self, kernel_dir: Path, program: str = "") -> None:
+        self.file, self.program = Path(kernel_dir) / "state" / "tokens.json", program
 
     def _load(self) -> dict:
         today = time.strftime("%Y-%m-%d")
         try:
             data = json.loads(self.file.read_text())
-            kept = {"day": data["day"], "used": int(data["used"]), "runs": {str(k): int(v) for k, v in data["runs"].items()}}
+            kept = {"day": data["day"], "used": int(data["used"]), "runs": {str(k): int(v) for k, v in data["runs"].items()},
+                    "by": {str(k): int(v) for k, v in data.get("by", {}).items()}}
         except FileNotFoundError:
-            kept = {"day": today, "used": 0, "runs": {}}
+            kept = {"day": today, "used": 0, "runs": {}, "by": {}}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             raise ConfigError(f"The token record {self.file} is broken: today's usage is unknown, so a program that "
                               "counts by it does not run for now. Fix it, or delete it to count from zero.") from None
-        return kept if kept["day"] == today else {**kept, "day": today, "used": 0}
+        return kept if kept["day"] == today else {**kept, "day": today, "used": 0, "by": {}}
 
     def used(self, run: str) -> tuple[int, int]:
-        """(tokens this Run used, tokens used today)."""
+        """(tokens this Run used, tokens this program used today). What was booked today for no program, as by a Kernel from
+        before there was a count for each, stands against every one."""
         data = self._load()
-        return data["runs"].get(run, 0), data["used"]
+        others = sum(n for name, n in data["by"].items() if self.program and name != self.program)
+        return data["runs"].get(run, 0), data["used"] - others
 
     def add(self, run: str, n: int) -> None:
         with filelock.rewriting(self.file, self._load) as data:
             data["used"] += n
+            if self.program:
+                data["by"][self.program] = data["by"].get(self.program, 0) + n
             total = data["runs"].pop(run, 0) + n
             data["runs"] = dict([*data["runs"].items(), (run, total)][-KEEP_RUNS:])
 
@@ -2296,7 +2302,7 @@ class TokenLog:
 
 def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str]:
     """Whether the per-Run or the daily token limit is reached: (which one, in plain words), both empty when not."""
-    of_run, today = TokenLedger(kernel_dir).used(run)
+    of_run, today = TokenLedger(kernel_dir, settings.section).used(run)
     if today >= settings.limits["per_day"]:
         return "per_day", _cap_text(settings, "per_day", today)
     if of_run >= settings.limits["per_run"]:
@@ -2341,8 +2347,8 @@ def relay_login(k, program: str, what: str) -> str | None:
 
 def _usage_line(read, name: str, kernel_dir: Path, raw) -> str:
     try:
-        settings, (_, today) = read(raw), TokenLedger(kernel_dir).used("")
-        cap = settings.limits["per_day"]
+        settings = read(raw)
+        (_, today), cap = TokenLedger(kernel_dir, settings.section).used(""), settings.limits["per_day"]
         return f"{name} used {today} tokens today (daily limit {cap})" + (
             "; limit reached, it carries on tomorrow." if today >= cap else ".")
     except ConfigError as e:
@@ -2635,7 +2641,7 @@ class Gateway:
         self.settings, self.kernel_dir, self.run, self.role, self.model = settings, kernel_dir, run, role, model
         self.wire = settings.wire
         self.key = read_key(settings.key_file)
-        self.ledger = TokenLedger(kernel_dir)
+        self.ledger = TokenLedger(kernel_dir, settings.section)
         self.ledger.used(run)  # a broken record is reported before the program starts
         self.log = TokenLog(kernel_dir, run, role)
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
