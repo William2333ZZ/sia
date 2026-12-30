@@ -272,6 +272,14 @@ class CliTest(unittest.TestCase):
         self.assertIn(order.NO_ACCEPTANCE, r.stdout)
         self.assertIn(order.NO_LINE, r.stdout)
 
+    def test_doc_says_root_and_python3(self):
+        text = (SIA.parent / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
+        self.assertIn("python3 -m sia.order", text)
+        self.assertNotIn("`python -m sia.order", text)
+        self.assertIn("仓库根目录", text)
+        self.assertNotIn(order.NOT_DISPATCHABLE_HEADER, text)  # 不再靠认输出头区分
+        self.assertIn(f"{order.EXIT_NOT_DISPATCHABLE} 表示不能派", text)
+
     def test_outside_root_has_no_not_dispatchable_marker(self):
         import os
         import subprocess

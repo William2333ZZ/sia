@@ -3,7 +3,7 @@
 
 import unittest
 
-from sia import definition, workflow
+from sia import definition, kickoff, workflow
 
 
 def entry(role, step, result=None, ok=True, output=""):
@@ -113,7 +113,7 @@ class Wrapup(unittest.TestCase):
         self.assertEqual(nxt(out), ("收尾员", "wrapup:ok"))  # 声明收尾的站已通过
         out = decide(d, entry("甲", "design", {"give_up": "放弃"}))
         self.assertEqual(nxt(out), ("收尾员", "wrapup:fail"))
-        self.assertIn("没有换上", out["next"]["prompt"])
+        self.assertIn(kickoff.LINE_NOT_ADOPTED, out["next"]["prompt"])
 
     def test_wrapup_is_a_pass_only_if_the_declared_node_passed(self):
         for node in ("design", "review", "deliver"):  # 非最后节点的 done 只算本节点做完（#91-1）：不跳过后面的节点，也不跳过收尾
@@ -159,7 +159,7 @@ class Wrapup(unittest.TestCase):
             "wrapup": {"node": "review", "role": "收尾员"}})
         out = decide(d, DESIGNED, PASSED, DELIVERED, entry("收尾员", "wrapup:ok", {"done": True}))
         self.assertEqual(out["done"], {"ok": True,
-                                      "summary": "Each station of the Line is done.\n\nDeliverable\ndelivery：\nx"})
+                                      "summary": "Each station of the Line is done.\n\nDeliverable\ndelivery:\nx"})
 
     def test_the_final_summary_after_wrapup_keeps_the_give_up_text(self):
         d = line(wrapup={"node": "review", "role": "收尾员"})
@@ -285,7 +285,7 @@ class ParameterisedGate(unittest.TestCase):
         self.assertNotIn("pr", w[0])
         self.assertIsNotNone(w[3]["gate_failed"])
         out = decide(pr_line(), *h)  # 不会提示“内核没有办成闸门”，答复照常交回请求方
-        self.assertNotIn("没有办成闸门", out["next"]["prompt"])
+        self.assertNotIn("The Kernel refused gate", out["next"]["prompt"])
 
     def test_gate_state_is_cleared_when_the_gate_succeeds(self):  # #183-2/3
         h = self.refused() + [entry("甲", "pr", {"handoff": "review"}), kern("open_pr", "pr")]

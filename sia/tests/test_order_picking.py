@@ -3,6 +3,7 @@
 
 import copy
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -263,6 +264,14 @@ class Rehearsal2(unittest.TestCase):
 
 
 class Docs(unittest.TestCase):
+    def test_picking_work_hand_back_section_documents_note_with_drafts(self):
+        """“交回去的东西”一节要写明：交了草稿的那一轮 .sia/result.json 的 note 也会给决定方看。"""
+        text = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
+        section = text[text.index("### 交回去的东西"):]
+        self.assertTrue("交了草稿" in section or "交回了草稿" in section)
+        for needle in ("请批准", "1500", ".sia/result.json"):
+            self.assertIn(needle, section)
+
     def read(self, *p):
         return (ROOT.joinpath(*p)).read_text(encoding="utf-8")
 
@@ -272,10 +281,165 @@ class Docs(unittest.TestCase):
                   order.PICKING_NOT_DRAFT, order.NO_GOAL_REF, "source", "picking"):
             self.assertIn(c, t)
 
+    def test_picking_rules_cover_decisions(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        for s in ("选活 Run 自提：goal.md", "只能写 `draft`", "只依据这五份材料和仓库", "材料不全：缺 <哪份>", "标题被截断", "`next_time`",
+                  "`needs_kernel`", "某个可检查条件由不满足变为满足", "全部测试通过", "新测试", "judge` 查不了",
+                  "以仓库为准", "动到的文件数", "最多提 3 张"):
+            self.assertIn(s, t)
+
+    def test_341_rules_written(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        for s in ("`serves` 必填", "goal_text_mismatch", "no_serves", "serves_void", "empty_out_of_scope",
+                  "两层编号各管各的", "`needs_decision`", "`needs_kernel`", "与“需要内核”并列",
+                  "不算“不满足”", "`needs_backfill`", "不为它提实现类的单"):
+            self.assertIn(s, t)
+        # 第 5 条里并列写了两种“不提成单”
+        rule5 = [ln for ln in t.splitlines() if ln.startswith("5. ")][0]
+        self.assertIn("需要决定方做设计取舍", rule5)
+        self.assertIn("需要内核", rule5)
+        rule8 = [ln for ln in t.splitlines() if ln.startswith("8. ")][0]
+        self.assertIn("serves", rule8)
+        self.assertIn("查不了", rule8)
+
+    def test_353_material_bundle_format(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        self.assertIn("## 材料包与交回格式", t)
+        start = t.index("## 材料包与交回格式")
+        nxt = t.find("\n## ", start + 1)
+        section = t[start:nxt] if nxt != -1 else t[start:]
+        body = t[:start]
+        files = ("planning/open-items.md", "planning/in-progress.md", "planning/recent-runs.md",
+                 "planning/followups.md", "planning/carry-over.md", "orders/*.json", "notes.json",
+                 ".sia/result.json")
+        keys = ("next_time", "needs_kernel", "needs_decision", "needs_backfill",
+                "what", "why", "question", "options")
+        for f in files:
+            self.assertIn(f, section)
+        for k in keys:
+            self.assertIn(f'"{k}"', section)
+        # 规矩正文里反引号中的路径，都要在这一节里
+        # 反过来查：正文里每个反引号片段，要么在“这一节里扫出来的文件名和键”里，
+        # 要么在下面明列的其他代码词里，否则报错（写错的名字不在清单里，必然失败）。
+        # 新增合理的代码词时，把它加进 other。
+        sect_files = set(files)
+        sect_keys = set(re.findall(r'"(\w+)"', section))
+        other = {
+            "#编号", "<哪份>", "a-0174", "B1.3", "B2.3", "B2.8", "No module named 'sia'", "blocked", "content",
+            "depends_on", "draft", "empty_out_of_scope", "evidence", "goal_text_mismatch", "judge",
+            "line.reason", "no_priority", "no_serves", "out_of_scope", "picking", "python", "python3",
+            "python3 -m sia.order 草稿.json", "raw_request", "ready", "references", "serves",
+            "serves_void", "sia/", "sia/order.py", "source", "status",
+            "kernel-line", "kernel_line.scope", "all", '"labels": ["kernel-line"]', "deliverable", "acceptance",
+            "kernel_names_file", "sia.order.open_kernel_items(open-items.md 全文)",
+            "planning/goal.md", "planning/owner.md", "docs/goal.md", "GOAL.md", "picking.goal_repo",
+            "from-owner", "plan", "title", "why", "/", "\\", "_", "#",
+            "Make state cleanup before an agent starts tolerate a folder whose removal the operating system denies with PermissionError",
+            "SIA starts its work even when an old folder cannot be deleted",
+            "Repair the stored mixed-language behaviour on a project's own Line package (see 实测1 and 实测2)",
+            "On your own Lines SIA answers in one language",
+            '{"note": "为什么不提"}', '{"note": "材料不全：缺 <哪份>"}',
+        }
+        self.assertTrue(set(keys) <= sect_keys, sect_keys)
+        for frag in set(re.findall(r"`([^`]+)`", body)):
+            self.assertTrue(frag in sect_files or frag in sect_keys or frag in other,
+                            f"规矩正文里的 `{frag}` 不在材料包一节的文件名/键里，也不是已知代码词："
+                            f"写错了就改回去；是新代码词就加进测试的 other 清单")
+        # 具体规定落在该落的位置，不是随便哪里出现就算
+        self.assertIn("材料不全：缺 <哪份>", body)
+        self.assertIn("不算缺", body)
+        self.assertIn("（没有）", body)
+        self.assertNotIn("（无）", t)
+        rule6 = [ln for ln in t.splitlines() if ln.startswith("6. ")][0]
+        self.assertIn("当它可能动到任何文件", rule6)
+        self.assertIn("所有文件都重叠", rule6)
+        rule7 = [ln for ln in t.splitlines() if ln.startswith("7. ")][0]
+        self.assertIn(".sia/result.json", rule7)
+        self.assertIn('{"note"', rule7)
+        rule9 = [ln for ln in t.splitlines() if ln.startswith("9. ")][0]
+        self.assertIn("最多提 3 张", rule9)
+        ip = [ln for ln in section.splitlines() if ln.startswith("- `planning/in-progress.md`")]
+        self.assertEqual(len(ip), 1)
+        self.assertIn("第 N 次 Run（a-", ip[0])
+        for s in ("动到的文件", "最多 3 张", "每类最多 5 条", "2000 字", "只能是 `draft`",
+                  "四个键都可省", "写法不对的条目", "（没有）", "第 6 条", "第 7 条"):
+            self.assertIn(s, section)
+
+    def test_410_waiting_on_rule(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        start = t.index("## 材料包与交回格式")
+        body, section = t[:start], t[start:]
+        rule6 = [ln for ln in t.splitlines() if ln.startswith("6. ")][0]
+        self.assertIn("waiting_on", rule6)
+        self.assertIn("a-0174", rule6)
+        self.assertIn("只列确有重叠的 Run", rule6)
+        self.assertIn("别的、不重叠的单照常提", rule6)
+        self.assertIn("一张都提不出时写", rule6)
+        self.assertIn('"waiting_on": ["a-0174"]', section)
+        self.assertIn("第 N 次 Run（a-0174）", section)
+        self.assertIn("不算空轮", section)
+        self.assertIn("照旧算空轮", section)
+        self.assertIn("waiting_on", body)
+
+    def test_422_waiting_on_for_condition_in_progress(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        start = t.index("## 材料包与交回格式")
+        section = t[start:]
+        rule6 = [ln for ln in t.splitlines() if ln.startswith("6. ")][0]
+        # 两种等都写到 waiting_on：文件被占、条件已有 Run 在做
+        self.assertIn("确有重叠", rule6)
+        self.assertIn("能推动的条件已经有进行中的 Run 在做", rule6)
+        self.assertIn("在等哪个条件、哪张单", rule6)
+        self.assertIn("能推动的条件已经有进行中的 Run 在做", section)
+        self.assertEqual(section.count('"waiting_on": ["a-'), 2)
+        # 没有 Run 在做的不写
+        self.assertIn("还没有 Run 在做", rule6)
+        self.assertIn("不写 `waiting_on`", rule6)
+        self.assertIn("算空轮", rule6)
+        self.assertIn("没有 Run 在做（等批准、排队中）的不写 `waiting_on`", section)
+
     def test_341_order_format_lists_new_codes(self):
         t = self.read("docs", "order-format.md")
         for c in (order.NO_SERVES, order.SERVES_VOID, order.EMPTY_OUT_OF_SCOPE, order.GOAL_TEXT_MISMATCH, "`serves`"):
             self.assertIn(c, t)
+
+    def test_442_rule_9_first_class_before_second_class(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        rule9 = [ln for ln in t.splitlines() if ln.startswith("9. ")][0]
+        self.assertIn("第一类排在所有第二类前面", rule9)
+        self.assertIn("条号排序只在同一类里用", rule9)
+        self.assertLess(rule9.index("第一类排在所有第二类前面"), rule9.index("条号"))
+
+    def test_491_priority_order_same_sentence_in_8_6_and_9(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        s = ("第二类单的排序：先按所取工作项的优先级（p0 → p1 → p2，一张草稿取了几张单的按其中最高的算），"
+             "同一档里再按现有的严重程度（“结果会错、检查能被骗过”的在前，再提其它）和后面几层"
+             "（先提能让后面的单可验证的，再提小而独立的，仍分不出就先提改动范围小的）。")
+        self.assertEqual(t.count(s), 2)
+        for k in ("不许越过更高一档", "逐张写明每张更高档的单为什么这一轮提不了", "不为了占满空位而提单", "（p1）#452 …"):
+            self.assertIn(k, t)
+
+    def test_466_rule_8_6_and_rule_9_agree_on_second_class_order(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        rule9 = [ln for ln in t.splitlines() if ln.startswith("9. ")][0]
+        item6 = [ln for ln in t.splitlines() if ln.strip().startswith("6. 第一类还有能提的时")][0]
+        self.assertIn("第 8 条第 6 点的严重程度", rule9)
+        self.assertLess(rule9.index("严重程度"), rule9.index("能让后面的单可验证的"))
+        for s in ("结果会错、检查能被骗过", "能让后面的单可验证的", "小而独立的", "改动范围小"):
+            self.assertIn(s, item6)
+        self.assertLess(item6.index("结果会错"), item6.index("能让后面的单可验证的"))
+
+    def test_rule_6_splits_same_file_and_dependency(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        for s in ("互不依赖的，按第 9 条的排序只提排在前面的一张", "只提被依赖的那张"):
+            self.assertIn(s, t)
+        self.assertNotIn("或一张依赖同一批里另一张草稿的，只提被依赖", t)
+
+    def test_rule_8_point_7_excludes_already_drafted(self):
+        t = self.read("docs", "agents", "picking-work.md")
+        para = next(l for l in t.splitlines() if l.lstrip().startswith("7. **不许越过更高一档"))
+        for s in ("已由选活草稿建成工作项", "写明是哪张"):
+            self.assertIn(s, para)
 
     def test_rehearsal_2_record_corrections(self):
         t = self.read("docs", "research", "picking-rehearsal-2.md")
@@ -302,7 +466,7 @@ class SecondClass(unittest.TestCase):
 
     def test_real_only_read_from_checklist(self):
         self.assertEqual(order.real_run_only_conditions(),
-                         {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7", "B5.5", "B6.4", "B7.4", "B8.4", "B9.4", "B10.1", "B10.5", "B10.6"})
+                         {"B1.6", "B2.4", "B2.8", "B3.7", "B4.7", "B5.5", "B6.4", "B7.4", "B8.4", "B9.4", "B10.6"})
 
     def test_second_class_ok(self):
         j = judge(self.draft())
@@ -353,6 +517,9 @@ class SecondClass(unittest.TestCase):
         self.assertNotIn(order.REAL_ONLY_NOT_B28, judge(with_(GOOD, serves="B1.6")).codes())
 
     def test_docs_describe_second_class(self):
+        t = (ROOT / "docs" / "agents" / "picking-work.md").read_text(encoding="utf-8")
+        for k in ("第二类可提的单", "攒着的真实改进", "planning/followups.md", "B2.8", "两类为什么没有"):
+            self.assertIn(k, t)
         f = (ROOT / "docs" / "order-format.md").read_text(encoding="utf-8")
         for k in (order.REAL_ONLY_NOT_B28, order.NO_PICKED_REFERENCE, order.NO_PRIORITY):
             self.assertIn(k, f)

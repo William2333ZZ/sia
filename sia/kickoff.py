@@ -5,8 +5,9 @@ The way of working is not restated here. Each kickoff points at pstack files and
 PSTACK is a placeholder: the Kernel replaces it in every instruction with the real path of its pstack copy
 (ADR-0037), so SIA never holds that path.
 
-Lines other than the default one keep the instructions in sia/workflow.py, except what SIA says around the role
-prompt of a project's own Line (line_preamble, line_work_result, line_review_result). workflow.py decides which
+Lines other than the default one keep the role prompts in their package, and SIA's words around them are built here
+too (#1379): the Order text, the station's criteria, what the stations before handed over, a review report, earlier
+fail reports, the result format, the Kernel's replies, gate refusals and the wrap-up. workflow.py decides which
 applies; this module only builds text.
 
 Lines of the Order's kickoffs that this module does not write, and why:
@@ -183,6 +184,9 @@ WRAPUP = """\
 The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place ({{"file_issue": {{"title","body"}}}}; the title says in plain words what gets better, in at most 70 characters), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}), or {{"skill": "retro"|"triage"}}. Nothing left: {{"done": true}}. """ + READY_FOR_AGENT
 # #44, #46: after a fail the review copy holds a candidate nobody adopted, and reviewers took it for the present state.
 NOT_ADOPTED = 'This change was not adopted: the running version is still "start". Reproduce on start before you file anything.'
+# A Line package's wrap-up on a failed review: the target descriptions' not_adopted is no longer read.
+LINE_NOT_ADOPTED = ('This change was not adopted: the candidate in the review copy was not taken. '
+                    "Reproduce a fault on the start commit before you file anything.")
 
 
 def _outside_fences(lines: list[str]) -> list[int]:
@@ -317,6 +321,172 @@ def _artifacts(produces) -> str:
     return '{"artifacts": {' + ", ".join(f'"{name}": "..."' for name in produces) + "}}"
 
 
+# SIA's own words around a Line package's role prompt (#1379). A Line package brings its own words for each station;
+# SIA frames the Order, the criteria, what came before, what a review said and how to answer. All of it is English
+# and built here, so workflow.py holds no Chinese that SIA wrote for a Line package.
+LINE_CRITERIA = "What this station has to meet:"
+LINE_UPSTREAM = "From the stations before:"
+LINE_FAILED_HEAD = "The reviewer sent the result back. Report:"
+LINE_FAILED_TAIL = "Fix what the report names and hand the result over again."
+LINE_PRIOR_HEAD = "Your earlier fail reports:"
+LINE_PRIOR_CHECK = "Check each first, with evidence, then what the fixes changed, and do not widen the review."
+LINE_PRIOR_BUDGET = 60000
+LINE_GATE_REFUSED_TAIL = ('What passed before is kept. Write any content in .sia/result.json, '
+                          'for example {"handoff": "review"}: that makes SIA ask again.')
+LINE_NOT_ADOPTED = ('This change was not adopted: the candidate in the review copy was not taken. '
+                    "Reproduce a fault on the start commit before you file anything.")
+LINE_SKILL_NOT_COUNT = "Your verdict or change note in another skill's turn does not count."
+_LINE_REQUEST_HELP = {
+    "skill": '{"skill": "<name>", "args": "..."}',
+    "file_issue": '{"file_issue": {"title": "...", "body": "..."}}',
+    "suggest_label": '{"suggest_label": {"issue": 1, "label": "...", "note": "..."}}',
+}
+
+
+def _line_order_block(item: dict | None, request: str) -> str:
+    return f"<order>\n{order_text(item, request)}\n</order>"
+
+
+def line_station_start(item: dict | None, request: str) -> str:
+    """The first text of a station: Order #N and its title at the start of a line, then the Order text verbatim."""
+    if item:
+        return f'Order #{item["number"]} "{item["title"]}":\n' + _line_order_block(item, request)
+    return f"The task:\n{request}"
+
+
+def line_review_start(item: dict | None, request: str, copy: str, empty: bool = False) -> str:
+    """A review begins with the review skill's command and what to compare, then the Order text in the same way."""
+    goal = REVIEWER_GOAL.replace("@@RANGE@@", REVIEWER_RANGE_EMPTY if empty else REVIEWER_RANGE)
+    goal = goal.replace("@@WHAT@@", _what(item)[1]).replace("@@COPY@@", copy)
+    return f"{REVIEW_SKILL} {goal}\n" + line_station_start(item, request)
+
+
+def line_criteria(criteria) -> str:
+    return LINE_CRITERIA + "\n" + "\n".join(f"- {c}" for c in criteria)
+
+
+def line_upstream(artifacts, missing=()) -> str:
+    """artifacts: [(name, station, text)]; missing: [(station, artifacts it owes)]."""
+    lines = [f"- {name} (station {src}): {val}" for name, src, val in artifacts]
+    lines += [f"- station {src} wrote only done and still owes its artifacts: {', '.join(names)}"
+              for src, names in missing]
+    return LINE_UPSTREAM + "\n" + "\n".join(lines)
+
+
+def line_feedback(report: str, produces=()) -> str:
+    if produces:
+        again = f'Write .sia/result.json {_artifacts(produces)} again.'
+    else:
+        again = 'Write .sia/result.json {"handoff": "review"} again.'
+    return f"{LINE_FAILED_HEAD}\n{report}\n{LINE_FAILED_TAIL} {again}"
+
+
+def line_prior_reports(prior: list[str], budget: int = LINE_PRIOR_BUDGET) -> str:
+    """The numbered earlier fail reports within the byte budget: drop the oldest whole, and cut the last if alone."""
+    def size(parts: list[str]) -> int:
+        return len("\n\n".join(parts).encode("utf-8"))
+
+    entries = [f"[{i}]\n{t}" for i, t in enumerate(prior, 1)]
+    if size(entries) <= budget:
+        return "\n\n".join(entries)
+    total = len(prior)
+
+    def omitted(k: int) -> str:
+        which = "earlier fail report 1 is" if k == 1 else f"earlier fail reports 1-{k} are"
+        return (f"(To stay within the prompt length limit, {which} left out; "
+                f"the list below starts at report {k + 1}.)")
+
+    for k in range(1, total):
+        parts = [omitted(k)] + entries[k:]
+        if size(parts) <= budget:
+            return "\n\n".join(parts)
+    raw = prior[-1].encode("utf-8")
+    head = (omitted(total - 1) + "\n\n" if total > 1 else "") + (
+        f"[{total}] (this report is cut: it has {len(raw)} bytes, and what follows is the start of it)\n")
+    room = max(budget - len(head.encode("utf-8")), 0)
+    return head + raw[:room].decode("utf-8", errors="ignore")
+
+
+def line_prior_section(prior: list[str], budget: int = LINE_PRIOR_BUDGET) -> str:
+    return f"{LINE_PRIOR_HEAD}\n{line_prior_reports(prior, budget)}\n{LINE_PRIOR_CHECK}"
+
+
+def line_review_prefix(copy: str, text: str) -> str:
+    return f"{REVIEW_SKILL} Review the repo in {copy}/.\n{text}"
+
+
+def line_no_verdict(produces=(), skill_round: bool = False) -> str:
+    ask = ('Write .sia/result.json: {"verdict": "pass" | "fail", "report": "<the full review>", '
+           '"followups": [{"title": "...", "body": "..."}]}. On a pass add "change_note" with the full text of '
+           'change-note.md. Artifacts may come with it or in a later turn'
+           + (": " + _artifacts(produces) if produces else "") + ".")
+    if skill_round:
+        return f"{LINE_SKILL_NOT_COUNT} No verdict was written yet. Write it again in the review round. {ask}"
+    return f"No verdict was written. {ask}"
+
+
+def line_recorded_pass(produces=(), note_ok: bool = False, skill_round: bool = False) -> str:
+    names = ", ".join(produces) or "(none)"
+    note = ", and the change note is acceptable" if note_ok else ""
+    text = (f"The earlier pass is recorded{note}; the artifacts are still missing: {names}. "
+            f"Write .sia/result.json {_artifacts(produces)}. The recorded pass is kept; do not rewrite verdict; "
+            'to change it to fail, write {"verdict": "fail", "report": "..."} in the review round.')
+    if skill_round:
+        text = f"{LINE_SKILL_NOT_COUNT} {text} Submit it in the review round, not the skill round."
+    return text
+
+
+
+def line_note_rewrite(bad, tries: int, most: int, template: str, skill_round: bool = False,
+                      label: str = "change note") -> str:
+    if skill_round:
+        text = (f"{LINE_SKILL_NOT_COUNT} The earlier pass is recorded, but the {label} is still not acceptable "
+                f"(rewrite {tries} of at most {most}):\n- " + "\n- ".join(bad)
+                + "\nGo back to the review round, rewrite change-note.md in the review area root, and put the "
+                  "same full text in change_note in .sia/result.json.")
+    else:
+        text = (f"You passed the change, but the {label} is not acceptable (rewrite {tries} of at most {most}):\n- "
+                + "\n- ".join(bad)
+                + "\nRewrite change-note.md in the review area root and put the same full text in change_note in "
+                  ".sia/result.json.")
+    return (text + " The recorded pass is kept; do not rewrite verdict; to change it to fail, write "
+            '{"verdict": "fail", "report": "..."} in the review round. '
+            "Submit it in the review round, not the skill round.\n" + template)
+
+
+def line_idle(produces=()) -> str:
+    what = _artifacts(produces) if produces else '{"done": "<one sentence on what you did>"}'
+    return ("Your last turn wrote no next step to .sia/result.json. Write one for this station: " + what
+            + ', {"give_up": "<why>"}, {"amend": {"body": "<full new Order text>", "reason": "<why>"}}, '
+            "or a question in .sia/question.md.")
+
+
+def line_gate_refused(output: str, data) -> str:
+    return kernel_reply(output, data) + "\n" + LINE_GATE_REFUSED_TAIL
+
+
+def wrapup(verdict: str, ok: bool, requests=None, skills=None) -> str:
+    """The default Line keeps its own words; any other Line gets only the requests its wrap-up allows."""
+    if requests is None:
+        return WRAPUP.format(verdict=verdict) + ("" if ok else "\n" + NOT_ADOPTED)
+    allowed = [r for r in requests if r in _LINE_REQUEST_HELP]
+    if "skill" in allowed and not skills:
+        allowed.remove("skill")
+    helps = []
+    for r in allowed:
+        help_text = _LINE_REQUEST_HELP[r]
+        if r == "skill":
+            help_text += " (your skills: " + ", ".join(skills) + ")"
+        helps.append(help_text)
+    parts = [f"The verdict is in: {verdict}. This is the wrap-up.",
+             "Allowed requests in this Line's wrap-up:"]
+    parts += [f"- {h}" for h in helps] if helps else ["- (none)"]
+    parts.append('When nothing is left, write {"done": true}.')
+    if not ok:
+        parts.append(LINE_NOT_ADOPTED)
+    return "\n".join(parts)
+
+
 def line_preamble(project: dict, reviews: bool, copy: str, tools=()) -> str:
     """What an agent on a project's own Line reads before its role prompt: the project, its check command and the
     .github/ rule. reviews: the agent sits in the review area, with the change in copy/. tools: the Line's scripts under line/tools/."""
@@ -369,10 +539,6 @@ def kernel_reply(output: str, data) -> str:
     return f"Kernel reply: {output}\n{json.dumps(data or {}, ensure_ascii=False)}"
 
 
-def wrapup(verdict: str, ok: bool) -> str:
-    return WRAPUP.format(verdict=verdict) + ("" if ok else "\n" + NOT_ADOPTED)
-
-
 def skill_not_started(skill: str, allowed) -> str:
     choices = ", ".join(allowed) or "none"
     return f'SIA did not start the skill "{skill}". The skills you may start: {choices}. Write another request.'
@@ -393,3 +559,4 @@ def note_rewrite(bad: list[str], tries: int, most: int, has_order: bool, hint: s
             + '\nRewrite change-note.md here and put the same text in "change_note" in .sia/result.json. '
             "Your verdict, report and followups are kept; write a key again only to change it.\n"
             + way_out + "\n" + note["prompt"])
+

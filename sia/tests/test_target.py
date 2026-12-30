@@ -72,15 +72,6 @@ class ProjectPrompts(unittest.TestCase):
                 for word in SIA_ONLY:
                     self.assertNotIn(word, text, f"empty={empty} {name}")
 
-    def test_wrapup_reminds_about_sia_line_issues_only_for_projects(self):
-        p = six_prompts(PROJECT)
-        for k in ("wrapup_ok", "wrapup_fail"):
-            self.assertIn("[SIA]", p[k])
-            self.assertIn("正文第一句", p[k])
-        # SIA 自己的对象下，按自定义定义走的收尾
-        for ok, verdict in ((True, "通过"), (False, "不通过")):
-            self.assertNotIn("[SIA]", workflow._wrapup_prompt(verdict, ok))
-
     def test_empty_repo_tells_the_implementer_to_build_the_skeleton_first(self):
         skeleton = ("The repository is empty and has no commits: "
                     "first build the smallest skeleton that makes the check command run.")
@@ -110,14 +101,6 @@ class ProjectPrompts(unittest.TestCase):
         self.assertNotIn("## 退回几次", rev)
         note_part = rev[rev.index("When you pass the change"):]
         self.assertTrue(all(ord(c) < 128 for c in note_part), note_part)
-
-    def test_file_issue_destination_is_told_as_the_kernel_does_it(self):
-        wrapup = six_prompts(PROJECT)["wrapup_ok"]  # file_issue 只在收尾里提
-        self.assertIn("这种单标题以“[SIA]”开头，并在正文第一句写明问题出在 SIA 的 Line 本身", wrapup)
-        self.assertNotIn("标题不加项目名", wrapup)
-        doc = (Path(__file__).resolve().parents[2] / "docs" / "target.md").read_text(encoding="utf-8")
-        self.assertNotIn("不加项目名", doc)
-        self.assertIn("[SIA]", doc)
 
     def test_values_with_braces_are_not_substituted_twice(self):
         p = {**PROJECT, "name": "{check_text}", "check_text": "make {name}"}

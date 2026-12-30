@@ -95,8 +95,8 @@ class BootstrapCheck(unittest.TestCase):
         self.assertNotIn("B2.2", out)  # void (#341), no longer checked
         self.assertIn("B2.6：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
         self.assertIn("B2.8：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
-        self.assertIn("B1.6：查不了——还没有自动检查；清单记录的“现在”是：不满足（清单记录，非自动检查）", out)
-        self.assertIn("B8.4：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
+        self.assertIn("B2.4：查不了——还没有自动检查；清单记录的“现在”是：不满足（清单记录，非自动检查）", out)
+        self.assertIn("B8.4：查不了——还没有自动检查\n", out)  # a condition that cannot be checked carries no recorded state
         self.assertIn("B3.3：查不了——还没有自动检查；清单记录的“现在”是：满足", out)
         self.assertNotIn("B3.5", out)  # the old end-to-end condition is void
         self.assertIn("B1.3：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
