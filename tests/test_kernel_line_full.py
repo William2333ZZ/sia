@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from kernel import desks, dispatch, kernel_approval, kernel_gate, order_queue, parallel, workflow_host
-from tests.test_status import MadeUp
+from tests.test_status import MadeUp, status
 
 
 class InLine(MadeUp):
@@ -66,6 +66,16 @@ class InLine(MadeUp):
         self.assertEqual(self.next(), other)
         self.assertTrue(desks.sia(self.k).items.get(self.n)["approved"])
         self.assertNotIn("sia-failed", self.home.gh.get_issue(self.n)["labels"])
+
+    def test_status_shows_the_change_that_everything_waits_for_also_after_its_approval(self):
+        why = "The candidate Kernel is approved, but the guard is not in place, so it is not swapped in yet. Install it"
+        a = self.run_on(99, kind=kernel_gate.KIND, status="waiting", phase="kernel_waiting", reason=why,
+                        kernel_line={"base": "k1", "fingerprint": "f" * 64})
+        kernel_approval.submit(self.records, run=a["id"], fingerprint="f" * 64, summary="What changes.", evidence={})
+        self.assertTrue(any(row.startswith("sia kernel-pending") for row in self.part(status.WAITS)))
+        self.assertNotIn("the guard", self.shown())
+        kernel_approval.give_verdict(self.records, run=a["id"], fingerprint="f" * 64, verdict="approve")
+        self.assertIn("the guard is not in place, so it is not swapped in yet", " ".join(self.shown().split()))
 
     def test_it_waits_while_the_line_is_closed(self):
         self.k.record.event("guard_rolled_back", None, previous="kl-a-0009-deadbeef", kernel="k1")

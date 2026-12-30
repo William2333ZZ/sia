@@ -212,7 +212,7 @@ def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row
     for p in kernel_approval.pending(kernel_gate.state_dir(k)):
         yield Row("sia kernel-pending", f"Use this change to the Kernel? {about(by_id[p['run']]) if p['run'] in by_id else p['run']}")
     for a, v in home.paused:
-        if v.by_itself or runs.is_waiting(a):  # what it waits for is above
+        if v.by_itself or runs.is_waiting(a):  # what it waits for is above, or under "Held up" (_guard)
             continue
         yield Row(f"sia resume {a['number']}", f"Run {a['number']} {_stopped(a, v)}: {about(a)}")
     settled_there = {(desks.SIA, picking.order_asked(i)) for i in home.inbox.open_items()}  # `sia accept` is above
@@ -434,6 +434,10 @@ def _guard(home: _Home) -> Iterator[Row]:
         job = "systemd" if sys.platform == "linux" else "launchd"
         yield Row("the guard", f"It last looked {_ago(looked)}. To start it again: `python3 {home.k.kernel_dir / 'guard'} {job} "
                                 f"--home {home.k.home}` prints its job; \u201cKeep it running\u201d in docs/operator-guide.md says what to do with it")
+    for a in home.attempts:  # a change to the Kernel that you approved: its reason names the guard and the command that installs it
+        if a.get("kind") == kernel_gate.KIND and runs.is_waiting(a) and (kernel_approval.verdict_for(
+                kernel_gate.state_dir(home.k), a["id"], (a.get("kernel_line") or {}).get("fingerprint", "")) or {}).get("verdict") == "approve":
+            yield Row(about(a), a["reason"])
 
 
 def _opens(g: gates.Gate) -> str | None:
