@@ -64,33 +64,6 @@ When SIA writes a sentence for somebody who reads the page, it says "issue".
 
 **triage**: The rule-bound decision on a follow-up or on a question from a Run: approve, close, hold, merge or hand to the decision maker. The rules are in `docs/agents/decision-policy.md`.
 
-## Chinese words still in use
+## Words from earlier Chinese pages
 
-| Chinese word | English word of today |
-|---|---|
-| 智能体 | Program |
-| 成品 | Deliverable |
-| 验收 | acceptance |
-| 自举 | bootstrap |
-| 种子 | seed |
-| 版本 | version |
-| 运行版本 | running version |
-| 候选版本 | candidate |
-| 防砖化检查 | the check before the swap |
-| 决定方 | decision maker |
-| 动手方 | implementer |
-| 把关方 | reviewer |
-| 内核变更申请 | Kernel change request |
-| 受保护的内核 | Kernel |
-| 考题 | benchmark question |
-| 变更说明 | change note |
-| 资源上限 | limit |
-| 领域 | domain |
-| 编排方案 | orchestration |
-| 审查副本 | review copy |
-| 提问通道 | question channel |
-| 席位 | seat |
-| 产线 | Line |
-| 对象说明 | target description |
-| 需求 | Order |
-| 尝试 | Run |
+Earlier Chinese pages wrote some of these words in Chinese. This glossary uses the English word of today throughout, and a word no longer used anywhere is left out. The English names of the earlier words still in use are: Program; Deliverable; acceptance; bootstrap; seed; version; running version; candidate; the check before the swap; decision maker; implementer; reviewer; Kernel change request; Kernel; benchmark question; change note; limit; domain; orchestration; review copy; question channel; seat; Line; target description; Order; Run.

@@ -32,8 +32,8 @@ A description holds only what differs from one repository to the next. A descrip
 | Field of `note` | What it is for |
 | --- | --- |
 | `sections` | Its headings. SIA: `What changed`, `What ran`, `What did not run`, `Returns`. A project: `What changed`, `What ran`, `How to try it`, `What was not done`. |
-| `aliases` | Optional. Other spellings of a heading. Capital and small letters count as the same. SIA's `aliases` hold the old headings `改了什么`, `跑了什么`, `没跑什么`, `退回几次`, so an old note still passes. |
-| `legacy` | Optional. The old three headings of a project's delivery note (`做了什么`, `怎么试`, `没做什么`); a note with them still passes. Each must be an alias in `aliases`. |
+| `aliases` | Optional. Other spellings of a heading. Capital and small letters count as the same. SIA's `aliases` hold the old headings `改了什么` (What changed), `跑了什么` (What ran), `没跑什么` (What did not run), `退回几次` (Returns), so an old note still passes. |
+| `legacy` | Optional. The old three headings of a project's delivery note (`做了什么`, What changed; `怎么试`, How to try it; `没做什么`, What was not done); a note with them still passes. Each must be an alias in `aliases`. |
 | `number_section` | The section that has to begin with a number, or `null`. |
 | `forbid_cost` | Whether the note may not say what anything cost: `true` for SIA, `false` for a project. |
 

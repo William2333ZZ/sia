@@ -125,11 +125,24 @@ class Structure(unittest.TestCase):
         self.assertEqual(ids, [r["id"] for r in R])
 
     def test_decision_kinds_are_from_policy_list(self):
-        kinds = POLICY.partition("**决定种类**：")[2].partition("\n")[0]
-        kinds = [k.strip() for k in kinds.split("|")]
+        # The policy lists the exact English decision words; the historical
+        # rehearsal report is quoted in the Chinese names the policy used then,
+        # so each English kind is mapped explicitly to that historical prefix.
+        kinds = [k.strip() for k in POLICY.partition("**Decision kinds**: ")[2].partition("\n")[0].split("|")]
+        self.assertTrue(kinds)
+        historical = {
+            "approve": "批准",
+            "reject and close": "不批准并关掉",
+            "reject and wait for #N": "不批准并攒着",
+            "merge into #N": "并入",
+            "missing: <what>; <what>": "缺材料",
+            "escalate": "上交给人",
+        }
+        self.assertEqual(set(kinds), set(historical), "a decision kind changed; sync the historical mapping")
+        prefixes = {historical[k] for k in kinds}
         for r in R:
             first = r["mine"].split(" / ")[0]
-            self.assertTrue(any(first.startswith(k.split("：")[0].split(" ")[0]) for k in kinds), first)
+            self.assertTrue(any(first.startswith(p) for p in prefixes), first)
 
 
 class Numbers(unittest.TestCase):

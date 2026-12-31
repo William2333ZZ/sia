@@ -28,17 +28,17 @@ ACCEPTED_KINDS = [
 # Each item rule L's conclusion sends to a person, with a phrase its line under
 # "What goes to a person" must contain.
 RULE_L_LINES = {
-    "内核变更": "Kernel",
-    "放宽任何上限或权限": "loosening a limit or a permission",
-    "凭据": "money, an account or credentials",
-    "对外发布或推送": "publishing, pushing",
-    "删除数据": "deleting data",
-    "设计取舍类决定": "design choice",
-    "失败后的重排（规则 F）": "rule F",
-    "记录本身前后不一": "contradicts itself",
-    "规则 N 的观察没有可等的工作项": "rule N",
-    "规则 G 的等待没有工作项编号": "rule G",
-    "拿不准的": "cannot be sure",
+    "A Kernel change": "Kernel",
+    "loosening any limit or permission": "loosening a limit or a permission",
+    "credentials": "money, an account or credentials",
+    "publishing or pushing externally": "publishing, pushing",
+    "deleting data": "deleting data",
+    "a design-choice decision": "design choice",
+    "re-queueing after a failure (rule F)": "rule F",
+    "a record that contradicts itself": "contradicts itself",
+    "a rule N observation with no work item to wait for": "rule N",
+    "a rule G wait with no work item number": "rule G",
+    "anything you cannot be sure of": "cannot be sure",
 }
 
 
@@ -47,10 +47,10 @@ def policy_ids():
 
 
 def policy_kinds_english():
-    m = re.search(r"^\*\*决定种类\*\*[^：]*：(.*)$", POLICY, flags=re.MULTILINE)
+    m = re.search(r"^\*\*Decision kinds\*\*: (.*)$", POLICY, flags=re.MULTILINE)
     if m is None:
-        raise AssertionError("decision-policy 里找不到“**决定种类**：”行：写法被改了？请同步测试")
-    return [k.split("=", 1)[1].strip() for k in m.group(1).split("|")]
+        raise AssertionError("decision-policy has no **Decision kinds**: line; sync this test")
+    return [k.strip() for k in m.group(1).split("|")]
 
 
 def cited_ids(text):
@@ -66,15 +66,15 @@ def section_of(text, title, end="\n## "):
 
 def rule_l_conclusion():
     body = section_of(POLICY, "### L. ", "###")
-    m = re.search(r"\*\*结论\*\*：(.*)", body)
+    m = re.search(r"\*\*Conclusion\*\*: (.*)", body)
     if m is None:
-        raise AssertionError("规则 L 小节里找不到“**结论**：”：写法被改了？请同步测试")
+        raise AssertionError("rule L has no **Conclusion** line; sync this test")
     return m.group(1)
 
 
 def rule_l_categories():
-    head = rule_l_conclusion().split("，分诊不得", 1)[0]
-    return [c.strip() for c in re.split("、|以及", head) if c.strip()]
+    head = rule_l_conclusion().split(": triage must not decide", 1)[0]
+    return [c.strip() for c in head.split(";") if c.strip()]
 
 
 class TriageRole(unittest.TestCase):
@@ -134,45 +134,49 @@ class PolicyChecks(unittest.TestCase):
     """Checks of decision-policy.md and triage-labels.md that stay."""
 
     def test_policy_documents_scope_limit_wording(self):
-        head = POLICY.split("## 规则", 1)[0]
-        self.assertIn("**范围限定**", head)
-        self.assertIn("X 归 #N，不要动", head)
-        self.assertIn("不做", head)
-        self.assertNotIn("**优先级**", head)
+        head = POLICY.split("## Rules", 1)[0]
+        self.assertIn("**Scope limits**", head)
+        self.assertIn("X belongs to #N, leave it alone", head)
+        self.assertIn("do not do", head)
+        self.assertNotIn("**Priority**", head)
 
     def test_rule_i_wording(self):
         i = section_of(POLICY, "### I. ", "###")
-        self.assertIn("决定写“上交给人”，规则行写规则 L，理由行以“类别：受保护路径”开头", i)
-        self.assertIn("受保护的那几处不做，转决定方", i)
-        self.assertIn("只有一部分受保护的：批准，并在范围限定里写明“受保护的那几处不做，转决定方”。", i)
-        self.assertIn("I 与 L 的先后", POLICY)
+        self.assertIn('write "escalate" as the decision, put rule L on the Rules line, and begin the Reason line with "Category: protected path"', i)
+        self.assertIn("the protected parts are left to the decision maker", i)
+        self.assertIn("Only partly protected: approve, and write in the scope limits that the protected parts are left to the decision maker.", i)
+        self.assertIn("I before L", POLICY)
 
     def test_rule_n_written_in_policy(self):
-        self.assertIn("### N. 先观察", POLICY)
+        self.assertIn("### N. Observe first", POLICY)
         n = section_of(POLICY, "### N. ", "###")
-        self.assertIn("不批准并攒着", n)
-        self.assertIn("上交给人", n)
-        for banned in ("等 <哪个功能下次被改>", "等 <阶段名> 结束"):
+        self.assertIn('"reject and wait for #N"', n)
+        self.assertIn('"escalate"', n)
+        for banned in ("wait for <the feature next changed>", "wait for <stage name> to end"):
             for name, text in (("docs/agents/triage-role.md", ROLE),
                                ("docs/agents/decision-policy.md", POLICY)):
-                self.assertNotIn(banned, text, f"{name} 还在教不带编号的等待“{banned}”")
+                self.assertNotIn(banned, text, f"{name} still teaches a wait without a number: {banned}")
 
     def test_rule_p_priority_over_g_written_in_policy(self):
         p = section_of(POLICY, "### P. ", "###")
-        for w in ("考题是否被照着改过", "原始答复是否留档", "归类者是否与被考方同一方",
-                  "空数据骗过", "排在其它条之前", "优先于 G", "决定方凭这些数字"):
+        for w in ("whether a benchmark question was edited to fit its answers",
+                  "whether the original answers are kept on record",
+                  "whether the classifier is on the same side as the side judged",
+                  "fooled by empty data", "ranks before the other points",
+                  "takes precedence over G", "The decision maker uses these numbers"):
             self.assertIn(w, p)
 
     def test_rule_p_example_not_copied_from_431(self):
         body = section_of(POLICY, "### P. ", "\n## ")
-        for phrase in ("四条", "考题已被说明照着改过", "原始答复没留档", "前缀过宽"):
+        for phrase in ("four items", "benchmark question already explained as edited",
+                       "original answers not kept", "prefix too wide"):
             self.assertNotIn(phrase, body)
         self.assertNotIn("前缀过宽", json.dumps(CASES[32], ensure_ascii=False))
 
     def test_escalation_categories_are_in_rule_l(self):
         concl = rule_l_conclusion()
-        for cat in ("失败后的重排", "记录本身前后不一"):
-            self.assertIn(cat, concl, f"规则 L 没有列出上交类别“{cat}”")
+        for cat in ("re-queueing after a failure", "a record that contradicts itself"):
+            self.assertIn(cat, concl, f"rule L does not list escalation category {cat!r}")
 
     def test_new_cases_present(self):
         self.assertTrue({31, 32, 33} <= set(CASES))

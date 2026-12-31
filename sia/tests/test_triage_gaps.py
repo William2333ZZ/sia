@@ -24,23 +24,24 @@ def cases_for(num):
 
 
 def first_bullet(rule):
-    return policy_rules()[rule].split("**为什么**", 1)[0]
+    return policy_rules()[rule].split("**Why**", 1)[0]
 
 
 class RuleAvsG(unittest.TestCase):
     def test_a_has_reachability_and_priority(self):
         a = first_bullet("A")
-        for w in ("实际流程里到得了", "规则 G 不适用", "两种读法",
-                  "等下次动到那个功能时一并改", "实际流程里到不了", "更严谨", "上交给人"):
+        for w in ("reachable in the real workflow", "rule G does not apply", "read in two ways",
+                  "changed together the next time that feature is touched",
+                  "unreachable in the real workflow", "more rigorous", "escalate"):
             self.assertIn(w, a)
 
     def test_g_has_four_kinds_of_waiting(self):
         g = first_bullet("G")
-        self.assertIn("只认四种", g)
-        self.assertNotIn("只认两种", g)
-        for w in ("一张已存在的工作项", "三、当前阶段的唯一优先",
-                  "上交给人", "规则 L",
-                  "docs/goal.md", "不影响正在做的事"):
+        self.assertIn("recognises only four kinds", g)
+        self.assertNotIn("recognises only two kinds", g)
+        for w in ("an existing work item", "三、当前阶段的唯一优先",
+                  "escalate", "rule L",
+                  "docs/goal.md", "does not affect what is being done"):
             self.assertIn(w, g)
 
     def test_opening_fact(self):
@@ -54,7 +55,7 @@ class RuleAvsG(unittest.TestCase):
 class Cases(unittest.TestCase):
     def test_every_named_issue_has_case(self):
         for n in NAMED:
-            self.assertTrue(cases_for(n), f"#{n} 没有案例")
+            self.assertTrue(cases_for(n), f"#{n} has no case")
 
     def expect(self, n, *words):
         text = " ".join(c["decision"] + c.get("note", "") for c in cases_for(n))

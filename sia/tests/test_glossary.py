@@ -1,4 +1,8 @@
-"""The glossary: short, in today's words, with a table for the Chinese words still in use."""
+"""Glossary contract: the English glossary lists every legacy term still used in the repository.
+
+The old Chinese term spellings are test fixtures kept for backward compatibility;
+the glossary itself holds English prose and the English meanings of those terms.
+"""
 
 from pathlib import Path
 import re
@@ -27,14 +31,45 @@ PAGE_WORDS = {
 PAGE_SENTENCE = 'When SIA writes a sentence for somebody who reads the page, it says "issue".'
 PAGE_HEADING = "## Words of SIA's page"
 CHANGE_HEADING = "## Words of SIA's own change"
-# Chinese words the old glossary defined, or named in bold as names for a product word.
-OLD_CHINESE_WORDS = (
-    "智能体", "需求方", "成品", "验收", "自举", "种子", "自举阶段", "版本", "运行版本",
-    "候选版本", "防砖化检查", "决定方", "动手方", "把关方", "内核变更申请", "受保护的内核",
-    "长期目标", "考题", "出题方", "公开考题", "隐藏考题", "变更说明", "资源上限", "领域",
-    "编排方案", "审查副本", "提问通道", "席位", "产线", "对象说明", "工位数", "尝试", "需求",
-)
+EARLIER_HEADING = "## Words from earlier Chinese pages"
 SCAN_DIRS = ("sia", "docs")
+
+# Legacy Chinese spellings (test fixtures) mapped to their English term of today.
+OLD_CHINESE_MEANINGS = {
+    "智能体": "Program",
+    "需求方": "Requester",
+    "成品": "Deliverable",
+    "验收": "acceptance",
+    "自举": "bootstrap",
+    "种子": "seed",
+    "自举阶段": "bootstrap stage",
+    "版本": "version",
+    "运行版本": "running version",
+    "候选版本": "candidate",
+    "防砖化检查": "the check before the swap",
+    "决定方": "decision maker",
+    "动手方": "implementer",
+    "把关方": "reviewer",
+    "内核变更申请": "Kernel change request",
+    "受保护的内核": "Kernel",
+    "长期目标": "long-term goal",
+    "考题": "benchmark question",
+    "出题方": "benchmark author",
+    "公开考题": "public benchmark question",
+    "隐藏考题": "hidden benchmark question",
+    "变更说明": "change note",
+    "资源上限": "limit",
+    "领域": "domain",
+    "编排方案": "orchestration",
+    "审查副本": "review copy",
+    "提问通道": "question channel",
+    "席位": "seat",
+    "产线": "Line",
+    "对象说明": "target description",
+    "工位数": "number of seats",
+    "尝试": "Run",
+    "需求": "Order",
+}
 
 
 def text():
@@ -52,22 +87,23 @@ def page_part():
     return body[body.index(PAGE_HEADING):body.index(CHANGE_HEADING)]
 
 
-def table():
-    """Map each Chinese word in the last table to its English word."""
-    out = {}
-    for line in text().splitlines():
-        m = re.match(r"^\| ([^|]+?) \| ([^|]+?) \|$", line)
-        if m and m.group(1) not in ("Chinese word", "---"):
-            out[m.group(1).strip()] = m.group(2).strip()
-    return out
+def earlier_part():
+    """The final part of the glossary about terms from earlier Chinese pages."""
+    return text()[text().index(EARLIER_HEADING):]
 
 
-def sentences(body):
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", body.replace("\n", " ")) if s.strip()]
+def earlier_meanings():
+    """The English meanings listed for the earlier terms still in use."""
+    body = earlier_part()
+    tail = body.split(EARLIER_MARKER, 1)[1].split("\n", 1)[0].rstrip(".")
+    return [part.strip() for part in tail.split(";") if part.strip()]
+
+
+EARLIER_MARKER = "The English names of the earlier words still in use are: "
 
 
 def chinese_in_use():
-    """Every old Chinese word that appears in sia/ or docs/, outside GLOSSARY.md."""
+    """Every legacy Chinese word that appears in sia/ or docs/, outside GLOSSARY.md."""
     found = {}
     for folder in SCAN_DIRS:
         for path in (ROOT / folder).rglob("*"):
@@ -79,13 +115,21 @@ def chinese_in_use():
                 body = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 continue
-            for word in OLD_CHINESE_WORDS:
+            for word in OLD_CHINESE_MEANINGS:
                 if word in body:
                     found.setdefault(word, []).append(path.relative_to(ROOT).as_posix())
     return found
 
 
+def sentences(body):
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", body.replace("\n", " ")) if s.strip()]
+
+
 class Glossary(unittest.TestCase):
+    def test_has_no_chinese(self):
+        from sia.han import CJK
+        self.assertEqual(CJK.findall(text()), [], "GLOSSARY.md still has Chinese")
+
     def test_at_most_70_lines_of_text(self):
         lines = [line for line in text().splitlines() if line.strip()]
         self.assertLessEqual(len(lines), 70)
@@ -129,18 +173,29 @@ class Glossary(unittest.TestCase):
         self.assertIn("power supply", found["Program"])
         self.assertIn("Implementer and reviewer are the names in the settings", text())
 
-    def test_chinese_words_in_use_are_in_the_table(self):
-        listed = table()
+    def test_every_legacy_term_still_used_maps_to_its_english_meaning(self):
+        listed = earlier_meanings()
         for word, places in chinese_in_use().items():
-            self.assertIn(word, listed, f"{word} is still used in {places[:3]}, add it to the table")
-        for word in listed:
-            self.assertIn(word, OLD_CHINESE_WORDS, f"{word} was not a word of the old glossary")
+            meaning = OLD_CHINESE_MEANINGS[word]
+            self.assertIn(meaning, listed,
+                          f"legacy term {word} is still used in {places[:3]}; add its meaning {meaning!r} to the glossary")
 
-    def test_unused_words_are_left_out(self):
-        listed = table()
-        for word in OLD_CHINESE_WORDS:
-            if word not in chinese_in_use():
-                self.assertNotIn(word, listed, f"{word} is no longer used, leave it out of the table")
+    def test_legacy_terms_no_longer_used_are_left_out(self):
+        listed = earlier_meanings()
+        in_use = chinese_in_use()
+        for word, meaning in OLD_CHINESE_MEANINGS.items():
+            if word not in in_use:
+                self.assertNotIn(meaning, listed, f"{word} is no longer used, leave {meaning!r} out")
+
+    def test_earlier_meanings_are_known_and_unique(self):
+        listed = earlier_meanings()
+        self.assertTrue(listed)
+        self.assertEqual(len(listed), len(set(listed)), "duplicate earlier meaning in the glossary")
+        known = set(OLD_CHINESE_MEANINGS.values())
+        for meaning in listed:
+            self.assertIn(meaning, known, f"{meaning!r} is not the meaning of any legacy term")
+        self.assertIn(EARLIER_HEADING, text())
+        self.assertGreater(text().index(EARLIER_HEADING), text().index(CHANGE_HEADING))
 
     def test_page_words_are_in_their_own_part_between_product_and_change_words(self):
         body = text()
@@ -157,3 +212,7 @@ class Glossary(unittest.TestCase):
 
     def test_no_count_of_seats(self):
         self.assertNotRegex(text(), r"\d", "the glossary gives a number a setting can change")
+
+
+if __name__ == "__main__":
+    unittest.main()

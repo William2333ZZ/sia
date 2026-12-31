@@ -35,7 +35,7 @@ Good `title` (passes `judge`):
 Bad `title` (`judge` rejects these):
 
 - `Make state cleanup before an agent starts tolerate a folder whose removal the operating system denies with PermissionError` — more than 70 characters (`title_too_long`)
-- `Repair the stored mixed-language behaviour on a project's own Line package (see 实测1 and 实测2)` — more than 70 characters, contains parentheses and `实测` (`title_too_long`, `title_bad_char`, `title_has_evidence`)
+- `Repair the stored mixed-language behaviour on a project's own Line package (see 实测1 and 实测2)` — more than 70 characters, contains parentheses and `实测` (the Chinese word for actually measured) (`title_too_long`, `title_bad_char`, `title_has_evidence`)
 
 Good `why` (passes `judge`):
 
@@ -63,26 +63,26 @@ The person has to delete the folder by hand.` — has a line break (`why_multili
 | `no_line` | No Line is chosen, the chosen Line does not exist, or no reason is given. |
 | `thin_deliverable` | `deliverable` is shorter than 10 characters after trimming. |
 | `thin_acceptance` | An item in `acceptance` is shorter than 6 characters after trimming. This only catches the most obvious empty phrases. |
-| `placeholder_reference` | An item in `references` has a non-blank `content` shorter than 10 characters; it looks like a placeholder (`略`, `同上`). |
+| `placeholder_reference` | An item in `references` has a non-blank `content` shorter than 10 characters; it looks like a placeholder (`omit`, `see above`). |
 | `status_blocked` | `status` is `blocked`: the draft says it is stuck. |
 | `kernel_names_file` | `source` is `picking`, `labels` contains `kernel-line`, and `deliverable` or `acceptance` names a file path such as `kernel/x.py`. A picking Run cannot read Kernel code, so such a draft states behavior and observable acceptance only. |
 | `picking_not_draft` | `source` is `picking` but `status` is `ready` (a picking Run writes only `draft`; approval is the decision maker's). |
-| `no_goal_ref` | `source` is `picking`, but `raw_request` has no goal.md item reference. The fixed form is `选活 Run 自提：goal.md 第N节第M条` (or `goal.md 附录第M条`): the exact Chinese signs `第N节第M条` or `附录第M条` come right after `goal.md` (numbers may be Chinese numerals or digits); `三.2`, `§3`, and `附录` without an item number are not accepted. Copy that item's text after the reference. |
+| `no_goal_ref` | `source` is `picking`, but `raw_request` has no goal.md item reference. The fixed form is `选活 Run 自提：goal.md 第N节第M条` (a picking Run's proposal: goal.md section N item M), or `goal.md 附录第M条` (appendix item M): the exact Chinese signs `第N节第M条` or `附录第M条` come right after `goal.md` (numbers may be Chinese numerals or digits); a dotted form such as `3.2`, `§3`, and the appendix without an item number are not accepted. Copy that item's text after the reference. |
 | `no_serves` | `source` is `picking`, and `serves` is missing, blank, or not a condition ID in docs/bootstrap-acceptance.md. |
-| `serves_void` | `serves` names a condition that is void (its title contains `作废` or starts with `Void:`). |
+| `serves_void` | `serves` names a condition that is void (its title contains `作废`, the Chinese word for void, or starts with `Void:`). |
 | `empty_out_of_scope` | `source` is `picking`, and `out_of_scope` is empty (an empty list or only blank strings). A requester draft may leave it empty. |
-| `goal_text_mismatch` | `source` is `picking`, and after `goal.md 第N节第M条` in `raw_request` there is not the text of that item (compared after removing whitespace; also reported if the item does not exist in goal.md). For `附录第M条`, the text is the heading text of `### M.` in the appendix. If several item numbers are listed, each is checked. |
-| `real_only_not_b28` | `source` is `picking`, and `serves` names a condition listed in the `只能靠真实运行满足的条件` section of docs/bootstrap-acceptance.md but is not `B2.8`. A second-class Order (a stored real improvement) only accepts `B2.8`. |
+| `goal_text_mismatch` | `source` is `picking`, and after the goal reference `goal.md 第N节第M条` (section N item M) in `raw_request` there is not the text of that item (compared after removing whitespace; also reported if the item does not exist in goal.md). For the appendix form `goal.md 附录第M条`, the text is the heading text of `### M.` in the appendix. If several item numbers are listed, each is checked. |
+| `real_only_not_b28` | `source` is `picking`, and `serves` names a condition listed in the `只能靠真实运行满足的条件` section (conditions that only a real run can satisfy) of docs/bootstrap-acceptance.md but is not `B2.8`. A second-class Order (a stored real improvement) only accepts `B2.8`. |
 | `no_picked_reference` | `source` is `picking`, `serves` is `B2.8`, and `references` has no item with a `#N` ref and non-blank content. A second-class Order must copy in the stored work item it picks. |
-| `no_priority` | `source` is `picking`, `serves` is `B2.8`, `references` has a `#N` item, but none of those items' content starts with `（p0）`, `（p1）`, or `（p2）`. A second-class Order must state the priority of the picked item. |
+| `no_priority` | `source` is `picking`, `serves` is `B2.8`, `references` has a `#N` item, but none of those items' content starts with `（p0）`, `（p1）`, or `（p2）` (a priority in full-width brackets). A second-class Order must state the priority of the picked item. |
 | `no_title` | `source` is `picking`, and `title` is missing or empty. Write one sentence on what gets better for people using SIA after the Order is done. |
 | `no_why` | `source` is `picking`, and `why` is missing or empty. Write what is wrong today and for whom, with counts when records have them. |
 | `title_multiline` | `title` has a line break. |
 | `title_too_long` | `title` is longer than 70 characters in the stored string (padding counts). |
-| `title_ends_full_stop` | `title` ends with `.` or `。` after trimming. |
+| `title_ends_full_stop` | `title` ends with `.` or `。` (the Chinese full stop) after trimming. |
 | `title_bad_char` | `title` contains a backtick, `/`, `\`, `_`, `#`, `(`, or `)`. Use plain words; put files and item numbers in `deliverable`. |
-| `title_dot_in_word` | A full stop (`.` or `。`) in `title` is immediately followed by a letter or digit. Do not write file names or version numbers. |
-| `title_has_evidence` | `title` contains `实测`. Put evidence in `deliverable` or `references`. |
+| `title_dot_in_word` | A full stop (`.` or `。`, the Chinese full stop) in `title` is immediately followed by a letter or digit. Do not write file names or version numbers. |
+| `title_has_evidence` | `title` contains `实测` (the Chinese word for actually measured). Put evidence in `deliverable` or `references`. |
 | `why_multiline` | `why` has a line break. Write one paragraph. |
 | `why_too_long` | `why` is longer than 400 characters in the stored string (padding counts). |
 | `bad_format` | A field is missing, has an unsupported name, or has the wrong type. |
@@ -90,7 +90,7 @@ The person has to delete the folder by hand.` — has a line break (`why_multili
 ## What `judge` cannot check
 
 - Whether a cited document or decision (for example, "follow rule B of `docs/agents/decision-policy.md`") copied its content. Only `#N` work item references are checked.
-- Whether an acceptance condition is observable. `judge` only rejects the shortest conditions; a condition like `做得好` is long enough but not observable.
+- Whether an acceptance condition is observable. `judge` only rejects the shortest conditions; a condition like `done well enough` is long enough but not observable.
 
 The writer (the picking Run) is responsible for these.
 
