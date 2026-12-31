@@ -129,7 +129,7 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertEqual(code, 1)
         data = json.loads(out)
         self.assertEqual([c["id"] for c in data["conditions"]], [c[0] for c in conditions() if not bc.is_void_title(c[3])])
-        self.assertEqual(data["total"]["共"], 53)
+        self.assertEqual(data["total"]["共"], 59)
         self.assertEqual(data["total"]["满足"], 48)
         met = [c["id"] for c in data["conditions"] if c["recorded_ok"] or c["status"] == bc.OK]
         self.assertEqual(len(met), 48)
