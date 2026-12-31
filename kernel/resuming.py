@@ -54,9 +54,11 @@ def reason_text(a: dict) -> str:
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
 #   they wait for a condition, not a fix, and nothing here changes when or how.
-# crash / service / github / word / model / model_gone: ADR-0033, decided here. Each but model uses up one of the Run's automatic resumes.
+# crash / service / github / word / model / model_gone: ADR-0033, decided here. The last two are its model service's doing, which was not
+#   there or did not have the model: these are tried again as often as it takes. Each other one uses up one of the Run's automatic resumes.
 WAITS = ("plan", "seat", "login")
 COUNTED = ("crash", "service", "github", "word", "model", "model_gone")
+THE_SERVICE = ("model", "model_gone")
 CAUSE_PLAIN = {
     "answered": "everything it waited for is answered",
     "plan": "waiting for the plan usage to reset",
@@ -184,20 +186,19 @@ def decide(a: dict, now: Now) -> Verdict:
         return Verdict("later", kind, f"{plain}; someone stopped all of SIA (`sia stop` or `guard stop`). It does not carry on by itself until "
                                       "that is lifted")
     # A Run its model service stopped goes on past the failure gate: such stops close it, and only a success opens it.
-    closed = now.closed - now.failing if kind in ("model", "model_gone") else now.closed
+    closed = now.closed - now.failing if kind in THE_SERVICE else now.closed
     held = sorted(p for p in (a.get("programs") or {}).values() if p in closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
     done = counted(a, kind)
-    if len(done) >= s.max_per_run and (kind != "model" or not s.max_per_run):
+    if len(done) >= s.max_per_run and (kind not in THE_SERVICE or not s.max_per_run):
         return Verdict("person", kind, f"{plain}; the Kernel has resumed it {len(done)} times by itself. Stopped again, it goes to a person: "
                                        "`sia resume` or `sia abandon`", used_up=True)
-    if rid in now.gone:
-        return Verdict("person", kind, f"{plain}. {a['gone_model']['fix']}, and it carries on by itself. If "
-                                       f"{a['gone_model']['model']} is there again, run `sia resume {a['number']}`")
-    due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done else 0.0
+    gone = a["gone_model"] if rid in now.gone else None
+    due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done and (gone or kind != "model_gone") else 0.0
     if due > now.time:
-        return Verdict("later", kind, f"{plain}; at about {plan_usage.when(due).strip()} it carries on by itself (resume {len(done) + 1})")
+        return Verdict("later", kind, f"{plain}; at about {plan_usage.when(due).strip()} it carries on by itself (resume {len(done) + 1})"
+                       + (f". {gone['fix']}, and it carries on at once" if gone else ""))
     if kind in ("github", "word"):
         answered = now.github.get(probe_key(a))
         if not answered:
@@ -211,10 +212,10 @@ def decide(a: dict, now: Now) -> Verdict:
 
 
 def counted(a: dict, cause: str) -> list[dict]:
-    """The Run's automatic resumes that count when this stopped it: those for the same reason when it was its model service, which have no
-    cap unless it is 0, because another try costs nothing while the service is away; else all the others together, which have one."""
+    """The Run's automatic resumes that count when this stopped it: those for its model service when that was it, which have no cap unless it
+    is 0, because another try costs nothing while the service is away; else all the others together, which have one."""
     return [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED
-            and (x["cause"] == "model") == (cause == "model")]
+            and (x["cause"] in THE_SERVICE) == (cause in THE_SERVICE)]
 
 
 def probe_key(a: dict) -> str:

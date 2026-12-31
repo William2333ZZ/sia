@@ -373,6 +373,13 @@ class NotTheWork(Case):
         self.away((503, "in repair"), "model")
         self.assertGreater(len(self.events("self_resumed")), 3)
 
+    def test_a_model_that_the_service_does_not_have_for_a_while(self):
+        self.away((503, {"error": {"message": "No available channel", "code": "model_not_found"}}), "model_gone")
+        self.assertGreater(len(self.events("self_resumed")), 3)
+        told, = self.told("SIA paused new work")
+        self.assertIn("name a model the endpoint offers", told)
+        self.wait_for(lambda: self.told("reopened"))
+
 
 class OneOfTwoPrograms(Case):
     def setUp(self) -> None:

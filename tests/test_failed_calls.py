@@ -273,8 +273,8 @@ class CursorCall(unittest.TestCase):
         self.upstream = list(answers)
         end = self.end()
         self.assertIsInstance(end, runs.Paused, end)
-        for words in ("implementer", "Cursor", f"The model {MODEL}", "is not there", "no outage", "did not go wrong",
-                      "cursor.models.implementer", "cursor.base_url", "`sia resume 1`"):
+        for words in ("implementer", "Cursor", f"The model {MODEL}", "is not there", "asks for this model again now and then", "did not go wrong",
+                      "cursor.models.implementer", "cursor.base_url"):
             self.assertIn(words, end.reason)
         for words in ("was not available", KEY, "models.invalid", "some-group", "\n"):
             self.assertNotIn(words, end.reason)
@@ -321,20 +321,22 @@ class CursorCall(unittest.TestCase):
     def verdict(self) -> resuming.Verdict:
         return resuming.verdicts(self.k, self.k.runs.all(), set())["a-0001"]
 
-    def test_a_run_whose_model_is_gone_waits_for_the_setup_to_change_and_holds_its_program_meanwhile(self):
+    def test_a_run_whose_model_is_gone_asks_for_it_now_and_then_and_holds_its_program_meanwhile(self):
         self.a = {**self.k.runs.create("an Order"), "workspace": self.a["workspace"], "programs": self.a["programs"]}
         self.k.runs.end_segment(self.a, self.gone([(503, GONE)] * 5))
-        self.assertEqual(self.verdict().when, "person", "no timer carries it on")
+        self.assertEqual(self.verdict().when, "now", "it may be back in a moment")
+        self.k.runs.save({**self.a, "self_resumed": [{"at": time.time(), "cause": "model_gone"}] * 9})
+        self.assertEqual(self.verdict().when, "later", "a rest between two tries, and no cap")
         self.assertIn("cursor", self.held(), "one such Run is enough: the next would end the same")
         for said in (self.verdict().why, self.held()["cursor"].recover):
             self.assertIn("cursor.models.implementer", said, "each says by itself what to change")
         said = self.k.status()[1]
         for words in ("SIA paused new work for Cursor", f"the model {MODEL} is not there", "cursor.models.implementer",
-                      "cursor.base_url", "sia resume 1", "sia unpause"):
+                      "cursor.base_url", "sia unpause"):
             self.assertIn(words, said)
         self.assertNotIn("was not available", said)
         self.config(models={"implementer": MODEL, "reviewer": "another"})
-        self.assertEqual((self.verdict().when, list(self.held())), ("person", ["cursor"]), "not the model that is gone")
+        self.assertEqual((self.verdict().when, list(self.held())), ("later", ["cursor"]), "not the model that is gone")
         for name, change in (("the model", {"models": {"implementer": "another"}}), ("the address", {"base_url": "https://other.invalid/v1"})):
             with self.subTest(name):
                 was = (self.k.kernel_dir / "config.json").read_text()
@@ -342,7 +344,7 @@ class CursorCall(unittest.TestCase):
                 self.assertEqual((self.verdict().when, self.held()), ("now", {}))
                 (self.k.kernel_dir / "config.json").write_text(was)
         self.k.unpause()
-        self.assertEqual((self.verdict().when, self.held()), ("person", {}), "a person opens dispatch; the Run stays")
+        self.assertEqual((self.verdict().when, self.held()), ("later", {}), "a person opens dispatch; the Run stays")
 
     def test_a_setup_changed_while_the_call_was_running_carries_the_run_on_at_once(self):
         self.a = {**self.k.runs.create("an Order"), "workspace": self.a["workspace"], "programs": self.a["programs"]}
@@ -681,7 +683,8 @@ class GoneModel(GatesCase):
         self.write(cursor=cursor, network={"proxy": None}, tools={"cursor": str(program)}, agent={"behaviors": behaviors, "slots": [
             {"implementer": "cursor", "reviewer": "cursor"}, {"implementer": "fake", "reviewer": "fake"}]})
         k = supervisor.Kernel(self.home.path)
-        a = {**k.runs.create("an Order"), "programs": {"implementer": "cursor", "reviewer": "cursor"}}
+        a = {**k.runs.create("an Order"), "programs": {"implementer": "cursor", "reviewer": "cursor"},
+             "self_resumed": [{"at": time.time(), "cause": "model_gone"}]}  # it asked for that model again a moment ago
         k.runs.end_segment(a, runs.Paused.for_gone_model("its model is gone", {
             "program": "cursor", "role": "implementer", "model": MODEL, "base_url": cursor["base_url"], "fix": "Change cursor.model"}))
         self.approve(2)
@@ -695,7 +698,8 @@ class GoneModel(GatesCase):
         self.assertRegex(self.home.sia("status").stdout, r"edit config\.json +SIA paused new work for Cursor")
         self.write(cursor={**cursor, "model": "another"})
         self.home.sia("serve", "--until-idle", timeout=300)
-        self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")], [("model_gone", 1)])
+        first, *_ = self.home.events("self_resumed")  # and then its supervisor finds no workspace: this Run was made by hand
+        self.assertEqual((first["cause"], first["count"]), ("model_gone", 2))
         self.assertEqual([e["program"] for e in self.home.events("dispatch_resumed")], ["cursor"])
 
 

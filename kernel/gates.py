@@ -7,9 +7,9 @@ Kept per program (one Line, one program: Claude Code, Codex); one program paused
   no candidate to swap in, do not count and do not break the count.
   A Run paused because its model service was not there counts too, once however often it tries again, until it ends:
   an outage must not run through the whole queue. This gate does not hold such Runs back (kernel/resuming.py): each
-  tries again a few times by itself, and the first that succeeds breaks the count, which reopens dispatch.
+  tries again by itself, and the first that succeeds breaks the count, which reopens dispatch.
   A Run paused because its model is gone closes the gate alone: the next one would end the same. It holds the program
-  whose model it is, until a Run succeeds or the Kernel config asks for another model or at another address.
+  whose model it is, until a Run succeeds, that one maybe, or the Kernel config asks for another model or at another address.
   Nor does a Kernel Line Run whose candidate the approver or the static gate refused (#780).
   The decision maker runs `sia unpause` to reopen it; the count starts over after that.
 - Plan limit hit (kind "quota"): a call reports its plan usage used up or rate limited. That Run is treated as
@@ -363,8 +363,8 @@ def _failures(k, n: int) -> dict[str, Gate]:
         recover = "Read the reasons, then run `sia unpause` to reopen dispatch"
         if gone := next((_gone(k, a) for a in attempts if a["number"] == numbers[-1]), None):
             why = f"the model {gone['model']} is not there (Run {numbers[-1]})"
-            recover = (f"{gone['fix']}, and it reopens by itself. If the model is there again, run `sia resume "
-                       f"{numbers[-1]}`, and `sia unpause` to reopen it before that Run is done")
+            recover = (f"{gone['fix']}, and it reopens by itself. SIA also asks for that model again now and then. If it comes back, this "
+                       f"reopens when Run {numbers[-1]} is done, or sooner by `sia unpause`")
         out[program] = Gate(program, "failures", why, recover, None, outage=program not in without_outages, gone=bool(gone))
     return out
 

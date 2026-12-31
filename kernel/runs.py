@@ -107,8 +107,8 @@ class Paused:
 
     @classmethod
     def for_gone_model(cls, reason: str, gone: dict) -> Paused:
-        """An agent program's model endpoint does not have the model: carried on by itself once the Kernel config asks
-        for another or at another address (ADR-0033)."""
+        """An agent program's model endpoint does not have the model: tried again by itself like for_model, and at once when the
+        Kernel config asks for another or at another address (ADR-0033)."""
         return cls("stopped", reason, "model_gone", gone_model=gone)
 
     @classmethod

@@ -147,8 +147,8 @@ class Unavailable:
 @dataclass(frozen=True)
 class Gone:
     """The model this call asks for is not there: the program's endpoint answered so (says_gone), or the program itself does
-    not know it (AntigravityAdapter). Only another model or address helps, or the model being there again. As a dict it is the
-    Run's record of it (runs.Paused.for_gone_model), which still_gone reads."""
+    not know it (AntigravityAdapter). Another model or address helps, or the model being there again: some gateways say so also while
+    what offers it is switched off. As a dict it is the Run's record of it (runs.Paused.for_gone_model), which still_gone reads."""
     program: str   # the gateway program, whose section of the Kernel config names the model and the address
     role: str
     model: str

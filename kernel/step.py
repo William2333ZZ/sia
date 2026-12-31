@@ -329,9 +329,8 @@ def supplier_pause(k, a: dict, station: str, program: str, result, role: str = "
         gone = result.stop
         return runs.Paused.for_gone_model(
             f"The model {gone.model} of {supply.program(program).plain}, which works at the {station} station, is not there. {result.output}. "
-            "This is no outage, so waiting does not help. This work did not go wrong: the Kernel stopped and kept the "
-            f"workspace and the approval. {gone.fix}. "
-            f"{goes_on('once that is changed')} If the model is there again, run `sia resume {a['number']}`.",
+            f"This work did not go wrong: the Kernel stopped and kept the workspace and the approval. {gone.fix}. "
+            + goes_on("once that is changed, and asks for this model again now and then, in case it comes back"),
             dataclasses.asdict(gone))
     return _login_pause(k, station, program)
 
