@@ -220,6 +220,12 @@ def _next(role: str, step: str, prompt: str, cont: bool) -> dict:
     return {"next": {"role": role, "step": step, "prompt": prompt, "continue": cont}}
 
 
+def _ask_reviewer(text: str, step: str = "review") -> dict:
+    """One more round of the same review. It starts with the review command, because the Kernel counts a verdict only
+    from a round that does (kernel/review_copy.py, done_gate): with a pass from any other round the Run ends as failed."""
+    return _next(REVIEWER, step, f"{kickoff.REVIEW_SKILL} {text}", True)
+
+
 def _kernel(op: str, step: str, **fields) -> dict:
     return {"kernel": {"op": op, "step": step, **fields}}
 
@@ -234,9 +240,21 @@ def _skill_only(e: dict) -> bool:
     return isinstance(r.get("skill"), str) and "verdict" not in r
 
 
-def _conclusion(e: dict) -> bool:
-    """把关方的一次审查结论：审查轮，或请求技能之后（step 为 skill:/work）的回复；只请求技能的轮、收尾轮、内核记录都不算。"""
+def _verdict_due(e: dict) -> bool:
+    """A round of the review stage that should have brought a verdict: it asked for neither a skill nor an amend. The
+    reply after a skill request (step skill:/work) is one; a wrap-up round and a Kernel record are not."""
     return _review_turn(e) and not _skill_only(e) and not _amend_only(e)
+
+
+def _conclusion(e: dict) -> bool:
+    """A verdict the reviewer gave: pass or fail."""
+    r = e.get("result") if isinstance(e.get("result"), dict) else {}
+    return _verdict_due(e) and r.get("verdict") in ("pass", "fail")
+
+
+def _no_verdict(e: dict) -> bool:
+    """A round that should have brought a verdict and brought none. Nobody judged the change in it, so it is no fail."""
+    return _verdict_due(e) and not _conclusion(e)
 
 
 def _review_turn(e: dict) -> bool:
@@ -338,6 +356,10 @@ def _builder_end(ok: bool, summary: str) -> str:
     return ("It passed: " if ok else "The builder gave up: ") + summary
 
 
+def _no_verdict_text(node_id: str) -> str:
+    return f'The Line did not pass: station "{node_id}" gave no verdict.'
+
+
 def _skill_cap_text(node_id: str) -> str:
     return (f'The Line did not pass: station "{node_id}" asked for a skill more than '
             f"{MAX_SKILL_REQUESTS} times in a row.")
@@ -392,7 +414,7 @@ def _review_passed(h: list[dict]) -> bool:
     for e in reversed(h):
         if e.get("kernel") == "review_copy":
             return False
-        if _conclusion(e):
+        if _verdict_due(e):
             return (e.get("result") or {}).get("verdict") == "pass"
     return False
 
@@ -777,7 +799,7 @@ def _advance(defn, h, item, request) -> dict | None:
                 why = (f'The Line did not pass: station "{n.id}" gave its verdict, but did not hand over its '
                        f"artifacts ({', '.join(n.produces)}).")
             else:
-                why = f'The Line did not pass: station "{n.id}" gave no verdict.'
+                why = _no_verdict_text(n.id)
             return _finish(defn, False, why, h[-1].get("role"))
         skill_turn = bool(st.get("skill_verdict") or st.get("skill_turn"))
         if note and skill_turn:
@@ -890,7 +912,7 @@ def _decide(msg: dict, defn=None) -> dict:
     h = [e for e in (msg.get("history") or []) if "question" not in e]
     legacy = any(_sia_gate(defn, n) for n in defn.nodes)  # 只有默认 Line 带着把关判定、变更说明和收尾
     if legacy:
-        h = _hold_bugfix_passes(_merge_rewrites(h, item), item)
+        h = _hold_bugfix_passes(_merge_rewrites(_drop_uncounted_passes(h), item), item)
     if not h:
         return _enter(defn, _current(defn, set()), item, request, h, {})
     last = h[-1]
@@ -905,11 +927,15 @@ def _decide(msg: dict, defn=None) -> dict:
         asker = next((e["role"] for e in reversed(h[:-1]) if e.get("role")), IMPLEMENTER)
         role = defn.wrapup.role if wrapping else asker
         step = "work"
+        reply = kickoff.kernel_reply(last.get("output", ""), last.get("data"))
+        if legacy and not wrapping and role == REVIEWER:  # all that a review asks of the Kernel is an amend
+            return _ask_reviewer(kickoff.order_changed(reply, item, request, REVIEW_COPY) if last.get("ok")
+                                 else kickoff.order_stays(reply), step)
         if not legacy and not wrapping:  # Line 包：答复交回时步骤名用当前节点的 id
             cur = _current(defn, _walk(defn, h, item)[0])
             if cur and cur.kind == "agent" and cur.role == role:
                 step = cur.id
-        return _next(role, step, kickoff.kernel_reply(last.get("output", ""), last.get("data")), True)
+        return _next(role, step, reply, True)
     r = last.get("result") if isinstance(last.get("result"), dict) else {}
     if wrapping:
         return _reviewer_wrapup(h, r, wrapping, defn,
@@ -968,7 +994,7 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
     if "done" in r or "give_up" in r:
         ok = "done" in r
         summary = str(r.get("done") if ok else r.get("give_up"))
-        reviews = [e for e in h if _conclusion(e) or e.get("step") == "review"] if legacy else []
+        reviews = [e for e in h if _verdict_due(e) or e.get("step") == "review"] if legacy else []
         if ok and reviews and (reviews[-1].get("result") or {}).get("verdict") != "pass":
             # 最近一次审查没通过，动手方没修复、没再交审查就报 done：不能当作通过收尾。
             _record_end(False, f'The Line did not pass: the work was reported as done before station '
@@ -1026,19 +1052,35 @@ def _bad_note(r: dict, item: dict | None = None, before: list[dict] | None = Non
 INHERITED = ("verdict", "report", "followups", "followups_title")
 
 
+def _drop_uncounted_passes(h: list[dict]) -> list[dict]:
+    """A pass written in the turn of a skill other than the review is no verdict: the Kernel counts none from there."""
+    out = []
+    for e in h:
+        step, res = str(e.get("step", "")), e.get("result")
+        if _verdict_due(e) and step.startswith("skill:") and step != "skill:code-review" \
+                and isinstance(res, dict) and res.get("verdict") == "pass":
+            e = {**e, "result": {k: v for k, v in res.items() if k != "verdict"}, "uncounted_pass": True}
+        out.append(e)
+    return out
+
+
 def _merge_rewrites(h: list[dict], item: dict | None = None) -> list[dict]:
-    """把关方被要求重写变更说明后，重写那一轮的结果没写的 verdict / report / followups 沿用原来的通过结论（#154）。
-    重写时明确改成不通过的，就是不通过，不沿用任何东西。一轮新的审查（动手方出场或重新建审查副本）开始后不再沿用。"""
+    """A pass whose change note is sent back waits for the new note (#154): the round that brings it keeps the verdict,
+    the report and the follow-ups that it does not write again. The pass waits no longer once the reviewer writes
+    another verdict, a new review starts (the builder's turn, a new review copy), or the Order changed: then it was a
+    pass against the old text."""
     out, pending = [], None
     for i, e in enumerate(h):
         res = e.get("result") if isinstance(e.get("result"), dict) else {}
-        if _round_start(e):
+        if _round_start(e) or (e.get("kernel") == "amend" and e.get("ok")):
             pending = None
-        elif _conclusion(e):  # 技能请求、只带 amend 的轮不是结论，原来的通过仍等着
+        elif _verdict_due(e):  # 技能请求、只带 amend 的轮不是结论，原来的通过仍等着
             if pending is not None and res.get("verdict", "pass") == "pass":
                 res = {**{k: pending[k] for k in INHERITED if k in pending and k not in res}, **res}
                 e = {**e, "result": res}
             pending = res if res.get("verdict") == "pass" and _bad_note(res, item, h[:i]) else None
+        elif res.get("verdict", "pass") != "pass":  # written beside an amend
+            pending = None
         out.append(e)
     return out
 
@@ -1056,6 +1098,18 @@ def _note_tries(h: list[dict], item: dict | None = None) -> int:
     return n
 
 
+def _no_verdict_rounds(h: list[dict]) -> int:
+    """How many rounds of this review ended without a verdict. A skill round or an amend between them does not start the
+    count again, or a reviewer that alternates would never reach the limit."""
+    n = 0
+    for e in reversed(h):
+        if _round_start(e):
+            break
+        if _no_verdict(e):
+            n += 1
+    return n
+
+
 def _bad_amend(r: dict, item: dict | None) -> dict | None:
     """把关方的 amend 写得没法生效（和 verdict 一起写，或没有任务单可改）：退回把关方重写，不当成不通过。"""
     if not isinstance(r.get("amend"), dict):
@@ -1066,7 +1120,7 @@ def _bad_amend(r: dict, item: dict | None) -> dict | None:
         why = kickoff.AMEND_WITHOUT_ORDER
     else:
         return None
-    return _next(REVIEWER, "review", why, True)
+    return _ask_reviewer(why)
 
 
 def _review_station(defn) -> str:
@@ -1078,7 +1132,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
     if _bad_amend(r, item):
         return _bad_amend(r, item)
     if "verdict" not in r and _amend_problem(r, item):
-        return _next(REVIEWER, "review", _amend_problem(r, item), True)
+        return _ask_reviewer(_amend_problem(r, item))
     if "verdict" not in r and _amend_request(r, item):
         return _amend_request(r, item)
     if "verdict" not in r:
@@ -1089,7 +1143,14 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
                 return _next(REVIEWER, "wrapup:fail",
                              _wrapup_text(f"fail (the reviewer asked for a skill more than {MAX_SKILL_REQUESTS} times in a row)",
                                             False), True)
-            return req
+            nxt = req["next"]  # a skill that starts brings its own command
+            return req if nxt["step"].startswith("skill:") else _ask_reviewer(nxt["prompt"], nxt["step"])
+    if _no_verdict(h[-1]):
+        if _no_verdict_rounds(h) > MAX_IDLE_TURNS:
+            _record_end(False, _no_verdict_text(_review_station(defn)))
+            return _next(REVIEWER, "wrapup:fail", _wrapup_text(
+                f"fail (the reviewer was asked for its verdict {MAX_IDLE_TURNS} times and gave none)", False), True)
+        return _ask_reviewer(kickoff.no_verdict(REVIEW_COPY, other_skill=bool(h[-1].get("uncounted_pass"))))
     if r.get("verdict") == "pass":
         bad = _bad_note(r, item, h[:-1])
         if bad:
