@@ -183,7 +183,7 @@ def refused_then(turn: dict) -> dict:
                       {"result": {"done": "done"}}]}
 
 
-class Refused(Case):
+class RefusedAtHandoff(Case):  # apart from Refused: a change to kernel/picking.py runs the class that uses it, and Refused takes minutes
     def test_a_frozen_file_is_refused_at_handoff_and_never_gets_as_far_as_review(self):
         # The old Kernel's gate runs at handoff: the builder gets the refusals and the command that prints them, in
         # its own sandbox, where bin/test refuses the whole suite. It gives up: the Run fails with the gate's refusal.
@@ -268,6 +268,8 @@ class Refused(Case):
         self.assertNotIn("rejected", a["kernel_line"])
         self.assertEqual(len([c for c in self.home.calls() if c["role"] == "reviewer"]), 2)  # review, then wrap-up
 
+
+class Refused(Case):
     def test_a_summary_too_long_for_a_pr_body_waits_whole_and_the_pr_says_it_is_not_the_summary(self):
         # Each line and the line count are within the gate's caps (what a person must read), but all together the
         # summary is over GitHub's PR body cap. It waits for approval whole; the PR body holds none of it and says so.
