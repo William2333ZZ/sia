@@ -326,8 +326,9 @@ one whose every source is switched off just now, and nothing in the answer tells
 again, with the waits of an outage and no cap, and at once when the Kernel config asks for another model or at another address.
 Its program gets no new work meanwhile, and a person is told once what to change. Picking does not wait on it.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
-cap the Kernel tells a person once, and picking no longer waits on that Run, also when it goes on trying. Picking does not wait either on a stopped
-Run that needs a program no slot in the config uses.
+cap the Kernel tells a person once, and picking no longer waits on that Run, also when it goes on trying. The person hears of a
+Run that reaches a limit in the same way. Picking does not wait on such a one either, nor on a stopped Run that needs a program no
+slot in the config uses.
 A call that ends in any other error of its program stops nothing. The step is made once more, without the Workflow hearing of
 the first try, and a second error at the same step ends the Run as failed. Of 4,900 calls in one home three Runs died of a
 single odd answer, one of them in its third review. A call that ran past `call_timeout_seconds` is not made again.

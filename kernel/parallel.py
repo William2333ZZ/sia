@@ -549,7 +549,7 @@ class Pool:
         # session), with a cap on the count. Whether and when is decided only by resuming.decide (ADR-0033).
         busy = {*self.workers, *self.adopted, *resuming.requested(k)}
         for a, v in self.resumer.verdicts(k.runs.current(), busy, can_spawn, closed):
-            if v.used_up:
+            if v.news:
                 self.resumer.hand_over(a, v, dm)
             if not v.resume or room.full:
                 continue

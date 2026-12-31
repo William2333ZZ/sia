@@ -360,6 +360,7 @@ class RunStore:
         from kernel import resuming
         status, reason, paused = ending.status, ending.reason, isinstance(ending, Paused)
         a.pop("gone_model", None)  # kept while the Run tries again: only another ending says it is over (gates.failure_streak)
+        a.pop("given_up", None)  # what a person was told of was the stop before this one (resuming.Resumer.hand_over)
         if paused and ending.stop_kind:
             a["stop_kind"] = ending.stop_kind
             a.pop("plan_wait", None)  # one left when a Run paused for its plan could not start again

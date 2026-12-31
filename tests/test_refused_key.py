@@ -726,7 +726,7 @@ class WhatThePersonHears(Case):
         """What one look of the dispatcher tells them."""
         resumer = resuming.Resumer(self.k)
         for a, v in resumer.verdicts(self.k.runs.current(), (), True, {}):
-            if v.used_up:
+            if v.news:
                 resumer.hand_over(a, v, self.dm)
         said = [call.args[0] for call in self.dm.report.call_args_list]
         self.dm.report.reset_mock()
@@ -742,6 +742,7 @@ class WhatThePersonHears(Case):
         self.waits("Four", "fake")
         self.assertRegex("".join(self.hears()), "^Run 4 got no answer")
         self.k.runs.end_segment(two, runs.Paused.limit_reached("its time is over"))  # it tries no more, and a service can go away again
+        self.assertRegex("".join(self.hears()), "^Run 2 reached a limit")
         real = time.time
         for hours, heard in ((1, 0), (23, 0), (25, 2), (26, 0), (-1, 2)):  # the last: the clock was set back
             with self.subTest(hours=hours), mock.patch.object(gates, "time", SimpleNamespace(time=lambda: real() + hours * 3600)):
@@ -758,6 +759,23 @@ class WhatThePersonHears(Case):
             self.k.runs.save({**a, "calls": [*a["calls"], a["calls"][-1]]})
         first, = self.hears()
         self.assertIn("after 3 more tries", first)
+
+    def test_of_a_run_at_its_limit_each_time_that_it_gets_there(self):
+        """Live a-0893: it used up its four hours, and nobody knew that it waited for them."""
+        limit = runs.Paused.limit_reached("This Run reached its time limit (4 hours).")
+        for title, kind in (("One", ""), ("Another round", gates.PICKING)):  # picking ends that one itself
+            self.k.runs.end_segment({**self.k.runs.create(title), "kind": kind}, limit)
+        for _ in range(2):
+            self.assertEqual((self.hears(), self.hears()), ([
+                "Run 1 reached a limit and waits for you. Raise that limit first, then run `sia resume 1` to carry on, "
+                "or `sia abandon 1` to abandon it. Reason: This Run reached its time limit (4 hours)."], []))
+            self.k.runs.resumed(a := self.k.runs.get("a-0001"))
+            self.k.runs.end_segment(a, limit)
+        self.assertEqual(self.events("self_resume_gave_up"), [])
+        self.assertEqual(len(self.hears()), 1)
+        a = {**self.k.runs.get("a-0001"), "self_resumed": [{"at": 0, "cause": "crash", "calls": 0}] * 3}
+        self.k.runs.end_segment(a, runs.Paused.crashed("its supervisor could not start"))  # they had it go on, and it never ran
+        self.assertRegex("".join(self.hears() + self.hears()), "^Run 1 stopped again [^.]*. The Kernel has resumed it 3 times[^:]*: its supervisor could not start$")
 
     def test_what_they_did_to_a_run_meanwhile_stands_and_the_record_tells_of_it_too(self):
         self.waits("One")

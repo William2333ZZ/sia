@@ -577,7 +577,7 @@ class Decide(unittest.TestCase):
             with self.subTest(done=done):
                 v = decide(run(stop_kind="github", self_resumed=done), Now(T, s, True, github={"sia": True}))
                 self.assertEqual(v.when, when, v.why)
-                self.assertEqual(v.used_up, when == "person")
+                self.assertEqual(v.news, when == "person")
         self.assertEqual([resuming.backoff(n, s) for n in (0, 1, 2, 3, 4, 5, 10_000)], [0, 60, 240, 960, 1800, 1800, 1800])
         self.assertEqual([resuming.backoff(n, Settings(backoff_seconds=7200)) for n in (1, 4)], [7200, 7200], "as the person set it")
         self.assertEqual([resuming.backoff(n, Settings(backoff_seconds=0)) for n in (1, 2, 3, 4)], [0, 0, 60, 60], "no try after the other for ever")
@@ -598,10 +598,10 @@ class Decide(unittest.TestCase):
 
     def test_only_the_tries_since_the_last_call_that_went_through_count_for_the_model_service(self):
         tries = [{"at": T - 100, "cause": "model", "calls": n} for n in (1, 2, 3)]
-        for outcomes, when, used_up in (("ok error error error", "later", True), ("error ok error error", "later", False), ("error error error ok", "now", False)):
+        for outcomes, when, news in (("ok error error error", "later", True), ("error ok error error", "later", False), ("error error error ok", "now", False)):
             with self.subTest(outcomes):
                 v = decide(run(stop_kind="model", self_resumed=tries, calls=[{"outcome": x} for x in outcomes.split()]), Now(T, can_start=True))
-                self.assertEqual((v.when, v.used_up), (when, used_up))
+                self.assertEqual((v.when, v.news), (when, news))
 
     def test_the_config_key_and_its_mistakes(self):
         self.assertEqual(resuming.settings({}), (Settings(), ""))

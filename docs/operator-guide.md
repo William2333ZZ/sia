@@ -612,6 +612,8 @@ can come late, and SIA never goes by it against your yes.
   times. When its model service is down or does not have the model, it tries again for as long as that takes, at most half
   an hour after the last try. SIA tells you after the third try, and once a day at most. A used-up credit is waited for like a
   used-up plan, and SIA tells you once. A Run you stopped waits for you.
+- A Run that reaches one of your `limits`, such as its time, waits for you too. SIA tells you once, with the command that has it go
+  on after you raised that limit, and the one that gives it up. New work goes on meanwhile.
 - When a program breaks off a step with an error, SIA does that step once more. When it does so twice at the same step,
   the Run fails. When Cursor, Claude Code or Antigravity says that the model's reply grew too long, the step goes on where it
   was, up to three times.

@@ -145,7 +145,7 @@ class Verdict:
     when: str            # "now"; "later" (by itself, once a condition holds); "check" (Resumer._probe first); "person"
     cause: str           # a CAUSE_PLAIN key, or person / guard / limit / waiting / other
     why: str             # plain words for the person and the keeper
-    used_up: bool = False  # it had its automatic resumes and stopped again, so a person has to hear of it (Resumer.hand_over)
+    news: bool = False  # a person has to hear of it (Resumer.hand_over): it stopped again after its automatic resumes, or it reached a limit
 
     @property
     def resume(self) -> bool:
@@ -166,7 +166,7 @@ def decide(a: dict, now: Now) -> Verdict:
     if rid in now.requested:
         return Verdict("later", "seat", CAUSE_PLAIN["seat"])
     if runs.is_limit_reached(a):
-        return Verdict("person", "limit", "it reached its limit. A person raises the limit first, then runs `sia resume`")
+        return Verdict("person", "limit", "it reached its limit. A person raises the limit first, then runs `sia resume`", True)
     if not runs.is_stopped(a):
         return Verdict("person", "other", "it is not stopped part-way")
     kind = a.get("stop_kind") or ""
@@ -371,11 +371,11 @@ class Resumer:
         self.probed: dict[str, tuple[float, bool]] = {}  # probe_key -> (monotonic time, answered)
 
     def verdicts(self, attempts: list[dict], busy, can_start: bool, closed) -> list[tuple[dict, Verdict]]:
-        """This round's verdict, in Run order, for every Run nobody is working on that stopped for a cause this ADR
-        added (COUNTED). Answered questions and plan, seat and login waits are not here: the
+        """This round's verdict, in Run order, for every Run nobody is working on that reached a limit or stopped for a cause this
+        ADR added (COUNTED). Answered questions and plan, seat and login waits are not here: the
         dispatcher's own loops carry those on, as before."""
-        paused = [a for a in attempts if runs.is_stopped(a) and a.get("stop_kind") in COUNTED
-                  and a["id"] not in busy]
+        paused = [a for a in attempts if a["id"] not in busy
+                  and (runs.is_limit_reached(a) or runs.is_stopped(a) and a.get("stop_kind") in COUNTED)]
         if not paused:
             return []
         now = _now(self.k, paused, set(), can_start, closed, self._answers())
@@ -427,18 +427,25 @@ class Resumer:
                        why=v.why)
 
     def hand_over(self, a: dict, v: Verdict, dm) -> None:
-        """The Run stopped again with its automatic resumes used up: write that on it and tell the person, once."""
+        """The Run goes no further without a person: write that on it and tell them, once. Of a round of picking they need not hear:
+        picking ends it and begins a new one (picking._bury)."""
         if v.by_itself:
             return self._still_trying(a, v, dm)
-        if runs.given_up(a) or not runs.is_stopped(a := self.k.runs.get(a["id"])):
+        if a.get("given_up") == a.get("resumes", 0) or not runs.is_pending(a := self.k.runs.get(a["id"])):
             return
         a["given_up"] = a.get("resumes", 0)
         self.k.runs.save(a)
-        done = len(counted(a, v.cause))
-        self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=a["given_up"], count=done)
+        if v.cause == "limit":
+            said = "reached a limit and waits for you. Raise that limit first"
+        else:
+            done = len(counted(a, v.cause))
+            self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=a["given_up"], count=done)
+            said = (f"stopped again ({CAUSE_PLAIN[v.cause]}). The Kernel has resumed it {done} times by itself, "
+                    "so it does not resume it this time. Read the reason")
+        if a.get("kind") == gates.PICKING:
+            return
         try:
-            dm.report(f"Run {a['number']} stopped again ({CAUSE_PLAIN[v.cause]}). The Kernel has resumed it {done} times by itself, "
-                      f"so it does not resume it this time. Read the reason, then run `sia resume {a['number']}` to carry on, "
+            dm.report(f"Run {a['number']} {said}, then run `sia resume {a['number']}` to carry on, "
                       f"or `sia abandon {a['number']}` to abandon it. Reason: {a.get('reason', '')}")
         except (ConfigError, OSError):
             pass  # the event above is the record; a broken channel must not stop the dispatcher

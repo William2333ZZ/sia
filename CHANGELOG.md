@@ -20,6 +20,8 @@ On `master` since 0.4.0:
 - SIA finds itself new work while a change to its Kernel is on the way. Before, it took such a change as one that may touch any
   file, and proposed nothing until that was over. A piece of work that has reached its limit and waits for you holds that up no
   more either.
+- When a piece of work reaches one of your limits, such as its time, SIA tells you once. Before, you had to look at `sia status` to
+  find out that it waits for you.
 
 ## 0.4.0 (2026-12-31)
 
