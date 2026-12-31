@@ -1533,7 +1533,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(len(notes), 1, "only the Order that mentions the Kernel gets a note; one the Order writes itself is in a quote block")
         self.assertIn("「kernel/parallel.py」", notes[0])
         self.assertIn("「内核」", notes[0])
-        self.assertIn("the body asks to change protected paths (kernel/parallel.py)", notes[0])
+        self.assertIn("it names files of the Kernel (kernel/parallel.py)", notes[0])
         self.assertIn("> " + keeper.order_drafts.normal(claim), orders)
         policy = self.materials("policy.md")
         self.assertIn("Kernel note:", policy)

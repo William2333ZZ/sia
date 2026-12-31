@@ -1286,9 +1286,10 @@ def draft_in(content) -> dict | None:
 
 def kernel_note(text: str, rules: str = "policy.md, Judging an Order") -> str:
     """The Kernel's note to the keeper (ADR-0034), outside the quote block of the Order's text: where this text mentions
-    the Kernel, or asks to change protected paths or read the Kernel source. Evidence, not a conclusion; "" when none. text: for a draft,
-    the order_drafts.draft_text part; for an Order opened directly, its title and body (order_text). rules: where the keeper
-    reads what it means."""
+    the Kernel, names files of the Kernel, or speaks of the Kernel's source or of the real entry point. Found by the
+    words alone: only a reader can tell what the text would do. Evidence, not a conclusion; "" when none. text: for a
+    draft, the order_drafts.draft_text part; for an Order opened directly, its title and body (order_text). rules:
+    where the keeper reads what it means."""
     t = order_drafts.normal(text)
     words = [h["word"] for h in order_drafts.kernel_evidence(t)]
     reach = workflow_host.kernel_reach(t)
