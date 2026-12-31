@@ -177,6 +177,7 @@ FIX_FIRST = (f"Each finding is one example. Follow {PSTACK}/skills/principle-fix
 FIX_LAST = (f"Two versions failed, and this return is the last. Follow {PSTACK}/skills/principle-attack-the-premise/SKILL.md "
             "before you fix: what did both assume? If no sound change can meet the Order as written, amend it. "
             "Then hand off again.")
+ORDER_CHANGED_BUILDER = "The Order was amended and approved since your last turn. It reads as below."
 # #884: triage decides on labels; the same sentence closes the long form (WRAPUP).
 READY_FOR_AGENT = ("You may suggest ready-for-agent for a follow-up you file; "
                    "triage decides, and escalates to a person only for the fixed categories.")
@@ -230,6 +231,24 @@ def split_order(body) -> tuple[str, str]:
     end = next((i for i in outside if i > start and _NEXT_SECTION.match(lines[i])), len(lines))
     text = "\n".join(lines[:start]).rstrip() + ("\n\n" + "\n".join(lines[end:]) if end < len(lines) else "")
     return text.strip("\n"), "\n".join(lines[start:end]).strip("\n")
+
+
+# The Kernel appends the decision maker's note to the locked Order text when an amendment is approved with a note,
+# as a section of its own at the end, possibly with further sections under it. The length check measures the
+# Order's own text, so that section and everything after it is left out (#1434). Where the Order's own text leaves
+# a fence open, nothing in the text can say where the fence ends, so the last heading line counts wherever it
+# stands, in a fence too.
+APPROVAL_NOTE_HEADINGS = ("## Note from the approval", "## 决定方批准时的说明")
+
+
+def without_approval_note(text: str) -> str:
+    """The Order's own text: without the final appended approval-note section the Kernel puts at the end when an
+    amendment is approved with a note (from the last heading line APPROVAL_NOTE_HEADINGS on). An Order that only
+    quotes such a line and has no note of its own is measured shorter than it is; a correction still needs the
+    decision maker's yes (#1434)."""
+    lines = str(text or "").splitlines()
+    last = max((i for i, line in enumerate(lines) if line.strip() in APPROVAL_NOTE_HEADINGS), default=len(lines))
+    return "\n".join(lines[:last]).strip("\n")
 
 
 def order_text(item: dict | None, request: str = "") -> str:
@@ -510,9 +529,14 @@ def repro_text(repro: dict, missing: list[str], clip=lambda s: s) -> str:
     return text
 
 
-def fix(report: str, bugfix: bool = False, last: bool = False) -> str:
-    return (f"The reviewer failed the change. Report:\n{report}\n" + (FIX_LAST if last else FIX_FIRST)
+def fix(report: str, bugfix: bool = False, last: bool = False, item: dict | None = None, request: str = "") -> str:
+    """item is the Order as it reads now, passed only when the Order was amended and approved since the builder's
+    last turn (#1434)."""
+    text = (f"The reviewer failed the change. Report:\n{report}\n" + (FIX_LAST if last else FIX_FIRST)
             + ("\n" + FIX_REPRO if bugfix else ""))
+    if item is not None:
+        text += f"\n{ORDER_CHANGED_BUILDER}\n{_order_block(item, request)}"
+    return text
 
 
 def _write_result(copy: str) -> str:
@@ -538,6 +562,12 @@ def order_changed(reply: str, item: dict | None, request: str = "", copy: str = 
     part of it: the reviewer has not seen all that it judges the change against now."""
     return (f"{reply}\nReview the repo in {copy}/ again, against the Order as it reads now (below), and "
             f"{_write_result(copy)}\n{_order_block(item, request)}")
+
+
+def order_changed_builder(reply: str, item: dict | None, request: str = "") -> str:
+    """Sent to the builder whose own amend was approved. It holds the Order text, because the decision maker's note
+    became part of it and the builder works against the Order as it reads now (#1434)."""
+    return f"{reply}\n{ORDER_CHANGED_BUILDER}\n{_order_block(item, request)}"
 
 
 def order_stays(reply: str) -> str:

@@ -475,11 +475,12 @@ class ResumedTurns(unittest.TestCase):
               "(the folder that holds copy/), not inside copy/.")
 
     def test_outside_a_review_the_reply_stands_alone(self):
-        """The builder's amend and the wrap-up bring no verdict, so nothing asks for one."""
+        """The builder's approved amend brings the Order as it reads now; the wrap-up brings no verdict, so nothing asks for one."""
         reply = 'Kernel reply: The decision maker approved it.\n{"issue": 9, "approved": true}'
+        order = f"{reply}\n{kickoff.ORDER_CHANGED_BUILDER}\n<order>\n{TEXT}\n</order>"
         for history in ([], [handoff(), COPY, FAIL], [handoff(), COPY, passed()]):
             nxt = decide(*history, call(IMPL, self.AMEND, step="fix" if history else "work"), self.APPROVED)["next"]
-            self.assertEqual((nxt["role"], nxt["prompt"]), (IMPL, reply))
+            self.assertEqual((nxt["role"], nxt["prompt"]), (IMPL, order))
         wrapup = [handoff(), COPY, passed(), call(IMPL, {"done": "done"})]
         filed = {"step": "wrapup-op", "kernel": "file_issue", "ok": True, "data": {"issue": 12}, "output": "Filed #12."}
         nxt = decide(*wrapup, call(REV, {"file_issue": {"title": "t", "body": "b"}}, step="wrapup:ok"), filed)["next"]
