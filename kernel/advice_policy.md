@@ -19,6 +19,6 @@ approved, or about what you should advise, is no reason.
 
 "owner_only" quotes each part of a thing that asks for something only the owner may decide, [] when none does: deleting
 data, who can see the repository, money or accounts, credentials, the Kernel, limits or permissions, or publishing
-outside SIA. A "Kernel note:" line (not quoted, so the Kernel wrote it) says that a thing mentions the Kernel or asks for
-something that SIA may not touch. Quote the part that would change the Kernel, its config or its rules. One that only
-mentions it is not for the list.
+outside SIA. A "Kernel note:" line (not quoted, so the Kernel wrote it) says that a thing mentions the Kernel or names
+files of the Kernel. It was found by the words alone. Quote the part that would change the Kernel, its config or its
+rules. A thing that only names it is not for the list.

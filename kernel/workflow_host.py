@@ -469,18 +469,17 @@ KERNEL_DIR_WORD = re.compile(r"(?<![\w./-])(?:kernel|bin|tests)/(?![\w.-])")
 
 
 def kernel_reach(text: str) -> str:
-    """#379: say in plain words when the body (acceptance items) asks to change protected paths, to read the Kernel's
-    source, or to confirm under the real entry point; an empty string when not.
-    SIA's instances can neither change nor read these, so such an Order mostly wastes a Run. It only reminds the
-    decision maker and changes nothing by itself."""
+    """#379: say in plain words what the text names: files of the Kernel, or words about the Kernel's source or the
+    real entry point; an empty string when it names neither.
+    It goes by the words alone, so only a reader can tell what the text asks. SIA's instances can neither change nor
+    read these, so such an Order mostly wastes a Run. It only reminds the decision maker and changes nothing by itself."""
     parts = []
     paths = kernel_paths(text) + [m for m in KERNEL_DIR_WORD.findall(text or "")]
     if paths:
-        parts.append(f"the body asks to change protected paths ({', '.join(dict.fromkeys(paths[:8]))})")
+        parts.append(f"it names files of the Kernel ({', '.join(dict.fromkeys(paths[:8]))})")
     words = list(dict.fromkeys(REACH_WORDS.findall(text or "")))
     if words:
-        parts.append(f"the body asks to read the Kernel's source or to confirm under the real entry point "
-                     f"({', '.join(words)})")
+        parts.append(f"it speaks of the Kernel's source or of the real entry point ({', '.join(words)})")
     return "; ".join(parts)
 
 

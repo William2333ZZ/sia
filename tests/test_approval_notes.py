@@ -139,7 +139,7 @@ class KernelReachIsFlagged(OrchCase):
         self.home.sia("serve", "--until-idle")
         issue = self.home.gh.get_issue(2)
         self.assertEqual(issue["body"], body)  # only a note; the Order is not changed
-        self.assertTrue(any("Kernel note: the body asks to change protected paths (kernel/supervisor.py)" in c for c in issue["comments"]))
+        self.assertTrue(any("Kernel note: it names files of the Kernel (kernel/supervisor.py)" in c for c in issue["comments"]))
         reports = (self.home.kernel / "channel" / "reports.md").read_text()
         self.assertIn("#2 (Kernel note on filing a follow-up Order)", reports)
         self.assertIn("读内核", reports)

@@ -347,7 +347,7 @@ class TonightsObservations(Case):
         self.approve(1)
         self.home.sia("serve", "--until-idle", timeout=300)
         rec = json.loads((self.home.kernel / "channel" / "triage.json").read_text())["items"][0]
-        self.assertIn("Kernel note: the body asks to change protected paths (kernel/supervisor.py)", rec["matter"])
+        self.assertIn("Kernel note: it names files of the Kernel (kernel/supervisor.py)", rec["matter"])
         self.assertIn("SIA's instances can neither change nor read these", rec["matter"])
 
     def test_each_literal_hit_keeps_the_word_and_its_sentence(self):
