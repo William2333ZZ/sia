@@ -174,6 +174,10 @@ Enforced by `kernel/limits.py`, `kernel/gates.py`, `kernel/plan_usage.py`, `kern
 `decision_maker.triage` sets `labels`, `questions` and `projects`, each `off`, `shadow` or `on`; all are off by
 default. An answer that is not exactly the decision, rules and reason lines goes to a person.
 Shadow mode measures agreement before the agent decides anything.
+What a person decides on an Order itself stands, whether they approve, hold or drop it, open it again, or overrule the agent.
+They can do so while the agent thinks about the reviewer's suggestion for it. So the Kernel looks at the Order once more right
+before it approves, closes or merges it for the agent, and when something was decided there it only records the agent's answer.
+An Order that the person took back is neither judged nor asked about again: it waits for their own yes.
 Triage never decides credentials, limits, publishing or the Kernel.
 Enforced by `kernel/triage.py` and `tests/test_triage.py`.
 
@@ -263,6 +267,7 @@ Enforced by `kernel/desks.py`, `kernel/seats.py`, `tests/test_desks.py`, `tests/
 
 On Linux agents run under `bwrap`. `"github": {"kind": "local"}` with `sia order add` is a queue with no
 GitHub. OpenCode runs on Linux with its model key outside the sandbox, in a Kernel gateway that counts tokens.
+The gateway passes an answer on in pieces and marks its end, so that a program can tell a whole answer from one that broke off.
 A service is not trusted with the key it holds or with the count. The gateway takes the key out of an answer in every
 spelling of JSON. A refusal that shows a part of the key, as a masked one does, passes on its code only, and all its words
 reach a record or a terminal through `agents.service_words`. A count above what one request can use is cut to that.
@@ -515,6 +520,12 @@ in the sandbox, so what fails only the second time is the program, and the fix i
 `--agent claude-code` makes a home with Claude Code instead.
 A home that is there keeps its programs. On the Linux machine named above, the same day, a new home went from `sia start`
 to a merged first Order this way, with the real program and a scripted model.
+
+Since 2026-12-30 `sia start --agent` has the program that it names take over in a home that is there. It makes doctor's
+checks on the config as it would be (`config.Config`'s `change`), asks, and writes `agent.slots` once. A Run that is not over
+keeps a slot of the programs that it began with, behind the new ones (`seats.others_of`, `seats.handed_to`). So doctor, the
+keeper and this command look first at the programs that new work takes first (`Team.first`). Without `--agent` a home still
+keeps its programs.
 
 An instance that held the model key could spend it outside the gateway's counts, so a change may not hand the key to an
 instance, nor give the cursor rules to a launch that does not relay.
@@ -899,3 +910,40 @@ Each second Run counts for the failure-streak gate (ADR-0021), so a program that
 Runs of that home the gate would have closed about three times instead of four, as most second Runs succeed and end such a streak.
 SIA's own picking stops after two Orders that failed (ADR-0024), so there an Order counts once it has failed for good.
 Enforced by `order_queue.settle_item`, `desks.Items.again` and `tests/test_once_more.py`.
+
+## ADR-0053. Antigravity works with a Gemini key, and runs its commands by a tool of SIA's
+
+A seat may name `antigravity`, Google's Antigravity for the command line (`agy`) run headless, as its implementer or reviewer. So a home
+can work with Google's Gemini models. The program gets what Cursor gets (ADR-0043): an instance of its own, the pstack copy as a plugin
+there, its prompt on standard input, and the Kernel's gateway as its one way to a model. Cursor stays what a new home starts with.
+The way in is a Gemini API key, in the file that `antigravity.key_file` names. A Google account is no way in. Antigravity keeps that login in
+the login keychain, which no instance of this program may read (ADR-0010), and Google's terms let no other program use it. Starting the
+program through its headless mode is what those terms allow.
+How a model service is spoken to is one object in the settings, `wire`: `agents.Chat` for OpenAI's way and `gemini.Gemini` for Google's. It
+says which requests pass, how the key goes into one, how a refusal reads, what an answer used, and how the Kernel asks a question of its
+own. The gateway names neither service. Google says with HTTP 400 that a key is none, names a day's quota that is used up in an HTTP 429, and
+says with HTTP 402 that the credit paid in is used up. Each of its models has a quota of its own. The program asks small models beside the
+work, for a title or a search, so a refusal of one of those stops nothing. After a refusal that will not pass soon, such as a limit on the
+spending, `agy` ends by itself. That is no failure of the work, and the call waits as for a quota (`gives_up`).
+`agy` works only with models that it knows by itself. One that it does not know is not there, whether Google has it or not: the login
+asks the program too (`own_models`), and a Run waits for another name instead of failing (`agents.Gone`). A name may end
+in a level of effort, which `agy` takes off and sends as a setting of its own, so the gateway compares names without it. One of its
+models has another name at Google's service, and `kernel/gemini.py` holds that name. The tests with the installed `agy` ask for each model
+that it lists, and so find the next one.
+Some networks reach Google only through a proxy. So for this program alone (`by_proxy`) the gateway goes through the proxy that `network`
+names. It asks the proxy for a tunnel and checks the service's certificate at its own end, so the proxy learns the service's name and
+neither the key nor the work. The model services of Cursor and OpenCode are reached directly, as before.
+`agy` opens a terminal for every command, and has no setting against it. The macOS sandbox closes terminals, and it stays that way. The
+program's settings deny its own tool for commands by name, and `kernel/command_tool.py` takes that one's place. It is a tool server (Model
+Context Protocol) which `agy` starts beside itself, in the same sandbox. A command gets no terminal and no input, the environment without
+what is there for `agy` alone, and a time limit. What it prints goes into a file of at most 256 MB, of which the model sees both ends.
+`agy` cuts a message of more than 192,000 bytes and works with the rest, without an error. So the Kernel starts it with none over 190,000.
+At each start it wants to report its use to Google, and has no setting against that in this mode. On macOS it is therefore started with
+proxies that lead nowhere, and the tool for commands gets the real ones back. On Linux it has no network.
+The tool servers and hooks in the folder where it starts begin by themselves (`.agents/`). A reviewer starts one folder above the change
+(`review_copy`), so a change begins nothing in its own review. A change may not move that start into the copy.
+On Linux the program stands behind the opt-in of ADR-0039, until somebody has seen it work there.
+A change may not open a terminal or the keychain to this program, nor send its requests past the gateway, nor have the Kernel use a login
+that belongs to Google's own programs.
+Enforced by `kernel/gemini.py`, `kernel/command_tool.py`, `kernel/agents.py` (`Chat`, `Antigravity`, `AntigravityAdapter`),
+`kernel/supply.py`, `tests/test_gemini.py`, `tests/test_command_tool.py` and `tests/test_antigravity.py`.

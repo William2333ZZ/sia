@@ -509,14 +509,19 @@ def _is_order(item: dict) -> bool:
 def judge(cfg) -> tuple[str | None, str]:
     """What the keeper runs on: (program, ""), the first in the Kernel config whose command line limits an instance to a
     list of tools (supply.Program.limits_tools; in tests, the fake Claude); with none, (program, model), the model the
-    Kernel asks itself, when the config names one for the keeper (agents.asked_model); else (None, "")."""
+    Kernel asks itself, when the config names one for the keeper (agents.asked_model); else (None, ""). A program that only
+    stands behind the others (agents.Team.first) judges when none of these can."""
     try:
         team = agents.from_config(cfg.agent)
     except ConfigError:
         return None, ""
-    limited = next((n for n in team.adapters if supply.program(n).limits_tools), None)
-    named = ((n, model) for n, x in team.adapters.items() if (model := agents.asked_model(x, launcher.KEEPER)))
-    return (limited, "") if limited else next(named, (None, ""))
+    first = team.first(cfg.parallel_attempts)
+    for adapters in ({n: x for n, x in team.adapters.items() if n in first}, team.adapters):
+        limited = next((n for n in adapters if supply.program(n).limits_tools), None)
+        named = ((n, model) for n, x in adapters.items() if (model := agents.asked_model(x, launcher.KEEPER)))
+        if found := (limited, "") if limited else next(named, None):
+            return found
+    return None, ""
 
 
 def _setup(cfg) -> str:

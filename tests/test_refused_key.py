@@ -183,7 +183,7 @@ class WhileSiaServes(Case):
             self.names_the_way_out(text)
         self.assertEqual(self.told("The queue is empty"), [], "an approved Order waits")
         self.service.says = None
-        code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], [(SERVICE, ""), (NAMED, ""), (SECRET, KEY)],
+        code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], [(SERVICE, ""), (SECRET, KEY), (NAMED, "")],
                                     self.env, self.person)
         self.assertEqual(code, 0, out)
         self.wait_for(lambda: self.done() == 2, 40)  # and not after RECHECK_SECONDS
@@ -440,7 +440,7 @@ class StoppedAndStartedAgain(Case):
 
     def test_after_a_new_key_nothing_is_said_of_the_old_one_also_before_sia_starts(self):
         self.service.says = None
-        code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], [(SERVICE, ""), (NAMED, ""), (SECRET, KEY)],
+        code, out = at_terminal.run([*SIA, "--home", str(self.home), "cursor-login"], [(SERVICE, ""), (SECRET, KEY), (NAMED, "")],
                                     self.env, self.person)
         self.assertEqual((code, self.on_record()), (0, {}), out)
 
@@ -553,7 +553,7 @@ class WhatIsAsked(Case):
 
     def test_only_a_refusal_of_the_key_counts_as_one(self):
         for says, held, words in ((REFUSED, True, ["(HTTP 401)"]), ((403, "no"), True, ["refused the key (HTTP 403)"]),
-                                  ((503, "in repair"), True, ["(HTTP 401)", "(HTTP 503)"]), (SILENT, True, ["(HTTP 401)", "in time"]),
+                                  ((503, "in repair"), True, ["(HTTP 401)", "(HTTP 503)"]), (SILENT, True, ["(HTTP 401)", "did not answer within"]),
                                   ((404, "no such model"), False, []), ((402, "top up first"), False, []),
                                   ((429, "slow down"), False, []), ((200, "<html>welcome</html>"), False, []), (None, False, [])):
             with self.subTest(says=says):

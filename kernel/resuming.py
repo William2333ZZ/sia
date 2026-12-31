@@ -67,7 +67,7 @@ CAUSE_PLAIN = {
     "github": "GitHub cannot be reached",
     "word": "the Kernel config was wrong or could not be read, so nobody could tell whether everyone may read what SIA writes",
     "model": "its model service was not available",
-    "model_gone": "its model is not there, as the model's endpoint itself answered",
+    "model_gone": "its model is not there",
 }
 PERSON_PLAIN = ("the decision-maker stopped it (`sia stop`, or Ctrl-C or closing the terminal of `sia serve`). "
                 "A person decides whether to carry on: `sia resume` or `sia abandon`")
@@ -192,8 +192,8 @@ def decide(a: dict, now: Now) -> Verdict:
         return Verdict("person", kind, f"{plain}; the Kernel has resumed it {len(done)} times by itself. Stopped again, it goes to a person: "
                                        "`sia resume` or `sia abandon`", used_up=True)
     if rid in now.gone:
-        return Verdict("person", kind, f"{plain}. {a['gone_model']['fix']}, and it carries on by itself. If the endpoint "
-                                       f"offers {a['gone_model']['model']} again, run `sia resume {a['number']}`")
+        return Verdict("person", kind, f"{plain}. {a['gone_model']['fix']}, and it carries on by itself. If "
+                                       f"{a['gone_model']['model']} is there again, run `sia resume {a['number']}`")
     due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done else 0.0
     if due > now.time:
         return Verdict("later", kind, f"{plain}; at about {plan_usage.when(due).strip()} it carries on by itself (resume {len(done) + 1})")

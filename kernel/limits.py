@@ -17,6 +17,7 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Callable
 
 from kernel import supply
 
@@ -94,13 +95,13 @@ def agent_of(raw: dict):
     return {**agent, **sections} if isinstance(agent, dict) and sections else agent
 
 
-def load(path: Path) -> KernelConfig:
+def load(path: Path, change: Callable[[dict], dict] = dict) -> KernelConfig:
+    """What this Kernel config says once change is made to it. ConfigError when it is written wrong."""
     try:
         raw = json.loads(path.read_text()) if path.exists() else {}
     except (OSError, json.JSONDecodeError) as e:
         raise ConfigError(f"SIA did not start: the Kernel config {path} cannot be read ({e}).") from e
-    if not isinstance(raw, dict):
-        raw = {}
+    raw = change(raw) if isinstance(raw, dict) else {}
     limits = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
 
     values, missing = {}, []

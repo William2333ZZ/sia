@@ -216,6 +216,11 @@ class TheSeedIsForAnyone(unittest.TestCase):
         self.assertEqual(self.by_the_seed("from sia.bootstrap_check import CHECKS, DOC, parse\n"
                                           "print([n for n, _ in parse(DOC.read_text()) if n in CHECKS])"), "[]\n")
 
+    def test_the_state_of_each_condition_of_a_new_home_is_read(self):
+        self.assertEqual(self.by_the_seed("from sia.bootstrap_check import DOC, parse, recorded_now\n"
+                                          "text = DOC.read_text()\n"
+                                          "print([n for n, _ in parse(text) if n not in recorded_now(text)])"), "[]\n")
+
     def test_no_rule_for_an_order_can_go_without_a_test_of_the_seed_failing(self):
         self.assertEqual(self.by_the_seed(JUDGE_WITHOUT_ONE_RULE), "untested:\n")
 

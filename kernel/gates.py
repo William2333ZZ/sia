@@ -362,8 +362,8 @@ def _failures(k, n: int) -> dict[str, Gate]:
                "or stopped without their model service")
         recover = "Read the reasons, then run `sia unpause` to reopen dispatch"
         if gone := next((_gone(k, a) for a in attempts if a["number"] == numbers[-1]), None):
-            why = f"the model {gone['model']} is not there, as its endpoint itself answered (Run {numbers[-1]})"
-            recover = (f"{gone['fix']}, and it reopens by itself. If the endpoint offers this model again, run `sia resume "
+            why = f"the model {gone['model']} is not there (Run {numbers[-1]})"
+            recover = (f"{gone['fix']}, and it reopens by itself. If the model is there again, run `sia resume "
                        f"{numbers[-1]}`, and `sia unpause` to reopen it before that Run is done")
         out[program] = Gate(program, "failures", why, recover, None, outage=program not in without_outages, gone=bool(gone))
     return out

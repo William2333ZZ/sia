@@ -50,7 +50,7 @@ from typing import Callable, Iterator, Protocol
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from kernel import claude_login, doing, filelock, kernel_line, launcher, plan_usage, supply
+from kernel import claude_login, doing, filelock, gemini, kernel_line, launcher, plan_usage, supply
 from kernel.limits import ConfigError
 from kernel.records import brief, now, once, wiped
 
@@ -145,9 +145,9 @@ class Unavailable:
 
 @dataclass(frozen=True)
 class Gone:
-    """The program's model endpoint answered that it does not have the model this call asks for (says_gone): the service
-    is up, and only another model or address helps, or the endpoint offering it again. As a dict it is the Run's record
-    of it (runs.Paused.for_gone_model), which still_gone reads."""
+    """The model this call asks for is not there: the program's endpoint answered so (says_gone), or the program itself does
+    not know it (AntigravityAdapter). Only another model or address helps, or the model being there again. As a dict it is the
+    Run's record of it (runs.Paused.for_gone_model), which still_gone reads."""
     program: str   # the gateway program, whose section of the Kernel config names the model and the address
     role: str
     model: str
@@ -526,7 +526,8 @@ MCODE_PREAMBLE = ("(Kernel note: you are MiniMax Code; the instructions below we
 # cursor-agent 2.0.21), MiniMax Code's has not been measured. Every folder above an instance's home can be looked up.
 # Claude Code and Codex open the path as it is and read the Kernel's copy, which no instance can change.
 CURSOR_PLUGIN_DIR = "pstack-0f15c51a"  # where cursor-agent finds the copy as a plugin too (cursor_plugin_files)
-OWN_PSTACK = {"cursor": f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}", "mcode": "pstack"}
+OWN_PSTACK = {"cursor": f".grok/installed-plugins/{CURSOR_PLUGIN_DIR}", "mcode": "pstack",
+              "antigravity": ".gemini/config/plugins/pstack"}
 
 
 def pstack_dir(inst: launcher.Instance) -> Path:
@@ -713,8 +714,9 @@ def codex_home(inst: launcher.Instance) -> Path:
 # Where each program family keeps its conversations: a path under the instance's home. None: MiniMax Code keeps them in
 # its own data directory (mcode.data_dir).
 SESSIONS = {"claude-code": ".claude/projects", "codex": ".codex/sessions", "opencode": ".local/share/opencode",
-            "cursor": ".grok/agent-host/sessions", "mcode": None}
+            "cursor": ".grok/agent-host/sessions", "mcode": None, "antigravity": ".gemini/antigravity-cli/conversations"}
 CODEX_INDEX = "state*.sqlite*"  # in CODEX_HOME, the database by which Codex finds a conversation
+ANTIGRAVITY_NOTES = ".gemini/antigravity-cli/brain"  # a folder for each conversation, with what the agent wrote down in it
 
 
 def conversations(program: str | None, home: Path) -> list[str]:
@@ -722,8 +724,10 @@ def conversations(program: str | None, home: Path) -> list[str]:
     session there may keep (Launch.keep). "." is the whole home, for a program that is not known."""
     if program not in SESSIONS:
         return ["."]
-    index = [p.relative_to(home).as_posix() for p in (home / ".codex").glob(CODEX_INDEX)] if program == "codex" else []
-    return [x for x in (SESSIONS[program], *index) if x]
+    beside = [ANTIGRAVITY_NOTES] if program == "antigravity" else []
+    if program == "codex":
+        beside = [p.relative_to(home).as_posix() for p in (home / ".codex").glob(CODEX_INDEX)]
+    return [x for x in (SESSIONS[program], *beside) if x]
 
 
 def _claude_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
@@ -967,10 +971,65 @@ class FakeCodexAdapter(FakeAdapter):
         return codex_outcome(inst, stdout, exit_code)
 
 
+class Chat:
+    """How a model service speaks that takes OpenAI's requests, Chat Completions and Responses: OpenCode's and Cursor's do. The
+    gateway asks this about every request and every answer, or gemini.Gemini for a service that takes Google's own requests."""
+
+    only = "SIA only passes on POST /responses and POST /chat/completions"
+    quota_by_model = False  # whether the service counts what each model may do by itself, so that a refusal says nothing of another one
+    listing = "/models"  # where the service says which models it has
+
+    def takes(self, target: str) -> bool:
+        return target in PATHS
+
+    def headers(self, key: str) -> dict:
+        return {"Authorization": f"Bearer {key}"}
+
+    def sent(self, body: bytes) -> bytes:
+        return without_empty_turns(body)
+
+    def asks_for(self, model: str, target: str, body: bytes) -> bool:
+        return _json_object(body).get("model") == model
+
+    def refusal(self, status: int, text: str) -> dict:
+        return {"error": {"message": text, "type": "sia"}}
+
+    def key_refused(self, status: int, body: bytes) -> bool:
+        return status == 401
+
+    def gone(self, status: int, body: bytes) -> bool:
+        return says_gone(body)
+
+    def used_up(self, status: int, body: bytes, now: float) -> tuple[float, str] | None:
+        return None
+
+    def worth_reading(self, line: bytes) -> bool:
+        return b'"usage"' in line or b'"delta"' in line
+
+    def usage(self, data) -> dict | None:
+        return usage_of(data)
+
+    def written(self, data) -> int:
+        return written_in(data)
+
+    def question(self, model: str, messages: list[dict]) -> tuple[str, dict]:
+        return "/chat/completions", {"model": model, "messages": messages}
+
+    def listed(self, data: dict) -> list[str]:
+        found = data.get("data") if isinstance(data.get("data"), list) else []
+        return [m["id"] for m in found if isinstance(m, dict) and isinstance(m.get("id"), str)]
+
+    def answer(self, status: int, body: bytes) -> tuple[str | None, str, str]:
+        return chat_answer(status, body)
+
+
 @dataclass(frozen=True)
 class OpenCode:
     """The Kernel config's "opencode"."""
     section = "opencode"  # the Kernel config's section these settings are read from (the name the gateway's table keys it by)
+    wire = Chat()
+    by_proxy = False
+    gives_up = False
     binary: Path
     provider: str
     model: str
@@ -1295,26 +1354,47 @@ CURSOR_PREAMBLE = ("(Kernel note: you are Cursor; the instructions below were wr
 
 @dataclass(frozen=True)
 class Cursor:
-    """The Kernel config's "cursor": the endpoint and the key file only the Kernel's gateway uses, its token limits, the
-    model that endpoint is asked for, and the model each role asks for when cursor.models names one (the keeper's:
-    asked_model)."""
+    """The Kernel config's "cursor", and the form of "antigravity": the endpoint and the key file only the Kernel's gateway uses,
+    its token limits, the model that endpoint is asked for, and the model each role asks for when models names one (the
+    keeper's: asked_model)."""
     section = "cursor"  # the section these settings are read from (the name the gateway's table keys it by)
+    wire = Chat()  # how the endpoint speaks
+    by_proxy = False  # whether the gateway takes the proxy that the config's "network" names, if it names one, to the endpoint
+    gives_up = False  # whether the program may end its work by itself after one refusal of the endpoint (Gateway.turned_away)
+    first = CURSOR_MODEL_NAME  # the model of a section that names none
     base_url: str
     key_file: Path
     limits: dict
     model: str
     models: dict = dataclasses.field(default_factory=dict)  # role -> model; a role not written uses model
 
+    @staticmethod
+    def model_name(name, where: str) -> str:
+        """A model name that goes into a TOML string as it is: one line of printable text. where names the config field."""
+        bad = (not isinstance(name, str) or not 1 <= len(name) <= CURSOR_MODEL_MAX
+               or any(c.isspace() or c in "\"\\'" or not c.isprintable() for c in name))
+        if bad:
+            raise ConfigError(f"SIA did not start: the Kernel config's {where} must be the name of a model the endpoint "
+                              f"serves: 1 to {CURSOR_MODEL_MAX} characters, with no spaces, quotes, backslashes or control "
+                              "characters.")
+        return name
 
-def _cursor_model_name(name, where: str) -> str:
-    """A model name that goes into a TOML string as it is: one line of printable text. where names the config field."""
-    bad = (not isinstance(name, str) or not 1 <= len(name) <= CURSOR_MODEL_MAX
-           or any(c.isspace() or c in "\"\\'" or not c.isprintable() for c in name))
-    if bad:
-        raise ConfigError(f"SIA did not start: the Kernel config's {where} must be the name of a model the endpoint "
-                          f"serves: 1 to {CURSOR_MODEL_MAX} characters, with no spaces, quotes, backslashes or control "
-                          "characters.")
-    return name
+
+@dataclass(frozen=True)
+class Antigravity(Cursor):
+    """The Kernel config's "antigravity": the same for Google's Gemini service, which speaks in its own way."""
+    section = "antigravity"
+    wire = gemini.Gemini()
+    by_proxy = True  # some machines reach Google through a proxy alone
+    gives_up = True  # at a limit on the spending, for one, whose answer SIA cannot tell from that of a minute's quota
+    first = supply.program("antigravity").models[0]
+
+    @staticmethod
+    def model_name(name, where: str) -> str:
+        if not isinstance(name, str) or not gemini.MODEL.fullmatch(name):
+            raise ConfigError(f"SIA did not start: the Kernel config's {where} must be the name of a model as Google's Gemini "
+                              f"service lists it, such as {Antigravity.first}.")
+        return name
 
 
 class NoModel(ConfigError):
@@ -1327,32 +1407,37 @@ class NoModel(ConfigError):
         self.program = program
 
 
-def cursor_settings(raw) -> Cursor:
-    """Read the Kernel config's "cursor"; raise ConfigError when it is written wrong. Where the key file is and whether it
-    can be read is for cursor_problem to check before work starts. cursor.models, when written, names the model of a role
-    (the roles MODELS knows); a role it leaves out uses cursor.model, except the keeper (asked_model)."""
+def cursor_settings(raw, kind: type[Cursor] = Cursor) -> Cursor:
+    """Read the section of the Kernel config that kind is; raise ConfigError when it is written wrong. Where the key file is
+    and whether it can be read is for cursor_problem to check before work starts. models, when written, names the model of a
+    role (the roles MODELS knows); a role it leaves out uses model, except the keeper (asked_model)."""
+    section = kind.section
     if not isinstance(raw, dict):
-        raise NoModel("cursor")
-    _base_url(raw.get("base_url"), "cursor.base_url")
+        raise NoModel(section)
+    _base_url(raw.get("base_url"), f"{section}.base_url")
     if not isinstance(raw.get("key_file"), str) or not Path(raw["key_file"]).is_absolute():
-        raise ConfigError("SIA did not start: the Kernel config's cursor.key_file must be the absolute path of the file that "
+        raise ConfigError(f"SIA did not start: the Kernel config's {section}.key_file must be the absolute path of the file that "
                           "holds the model key.")
     caps = raw.get("limits") if isinstance(raw.get("limits"), dict) else {}
     if any(isinstance(caps.get(key), bool) or not isinstance(caps.get(key), int) or caps[key] < 1 for key in CAPS):
-        raise ConfigError(f"SIA did not start: the Kernel config's cursor.limits must give the token limits "
+        raise ConfigError(f"SIA did not start: the Kernel config's {section}.limits must give the token limits "
                           f"{', '.join(CAPS.values())} ({', '.join(CAPS)}; each a whole number above 0).")
-    model = _cursor_model_name(raw.get("model", CURSOR_MODEL_NAME), "cursor.model")
-    written = raw.get("models", {})  # omitted: every role uses cursor.model
+    model = kind.model_name(raw.get("model", kind.first), f"{section}.model")
+    written = raw.get("models", {})  # omitted: every role uses the one model
     if not isinstance(written, dict):
-        raise ConfigError("SIA did not start: the Kernel config's cursor.models must be an object of role to model name, "
+        raise ConfigError(f"SIA did not start: the Kernel config's {section}.models must be an object of role to model name, "
                           "for example {\"implementer\": \"model\", \"reviewer\": \"model\"}.")
     models = {}
     for role, name in written.items():
         if role not in MODELS:
-            raise ConfigError(f"SIA did not start: the Kernel config's cursor.models has {role!r}, which it does not know; "
+            raise ConfigError(f"SIA did not start: the Kernel config's {section}.models has {role!r}, which it does not know; "
                               f"it knows only {sorted(MODELS)}.")
-        models[role] = _cursor_model_name(name, f"cursor.models.{role}")
-    return Cursor(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model, models)
+        models[role] = kind.model_name(name, f"{section}.models.{role}")
+    return kind(raw["base_url"], Path(raw["key_file"]), {key: caps[key] for key in CAPS}, model, models)
+
+
+def antigravity_settings(raw) -> Antigravity:
+    return cursor_settings(raw, Antigravity)
 
 
 def asked_for(settings: OpenCode | Cursor, role: str) -> tuple[str, str]:
@@ -1369,9 +1454,10 @@ def cursor_model_for(settings: Cursor, role: str) -> str:
 
 
 def asked_model(adapter: Adapter, role: str) -> str | None:
-    """The model the Kernel may ask itself for this role (calls.ask): the one cursor.models names, "" when it names none.
-    Never cursor.model: whoever judges for a person is named by one. None: this program's model cannot be asked so."""
-    return adapter.settings.models.get(role, "") if isinstance(adapter, CursorAdapter) else None
+    """The model the Kernel may ask itself for this role (calls.ask): the one the settings' models name, "" when they name none.
+    Never their model: whoever judges for a person is named by one. None: this program's model cannot be asked so."""
+    settings = getattr(adapter, "settings", None)
+    return settings.models.get(role, "") if isinstance(settings, Cursor) else None
 
 
 def cursor_config(settings: Cursor, port: int, role: str = "") -> str:
@@ -1412,7 +1498,7 @@ def cursor_problem(settings: Cursor, sia_home: Path) -> str:
     except ConfigError as e:
         return str(e).rstrip(".")
     try:
-        _base_url(settings.base_url, "cursor.base_url")
+        _base_url(settings.base_url, f"{settings.section}.base_url")
     except ConfigError as e:
         return str(e)
     return ""
@@ -1431,17 +1517,23 @@ def endpoint_settings(section: str) -> str:
     return f"{section}.base_url and the model names in the Kernel config's {section} section"
 
 
+def no_port(plain: str, session: str, stderr: str) -> dict | None:
+    """The same as cursor_failure for a program that never started, because its boot could not listen on the call's port."""
+    port = PORT_IN_USE.search(stderr.strip()) if not session else None
+    return port and {
+        "output": f"{plain} did not start: port {port[1]}, its way to the model gateway, was in use by another program on this machine.",
+        "fix": f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who uses this one.",
+        "own_cause": True}
+
+
 def cursor_failure(stderr: str, session: str, exit_code: int) -> dict:
     """What the outcome of a call with no result line says (fields of CallOutcome): why it failed (output) and what a person
     can do (fix), with own_cause and cut where they hold. cursor-agent prints no result line then: its reason is its last
     report on standard error, `Error: <why>` on one line or `Error: ... {"message", "http_status", "error_kind"}`. Only a
     report that ends the text counts, so what a command printed after one is not taken for the program's words."""
+    if taken := no_port("Cursor", session, stderr):
+        return taken
     lines = filelock.json_lines(stderr.strip())
-    if not session and lines and (port := PORT_IN_USE.search(lines[-1])):
-        return {"output": f"Cursor did not start: port {port[1]}, its way to the model gateway, was in use by another program "
-                          "on this machine.",
-                "fix": f"Approve the Order again: a new Run takes another port. `lsof -nP -i :{port[1]}` shows who uses this one.",
-                "own_cause": True}
     at = max((i for i, line in enumerate(lines) if line.startswith(CURSOR_REPORT)), default=None)
     report = "" if at is None else "\n".join(lines[at:])[len(CURSOR_REPORT):]
     said = report if at == len(lines) - 1 else ""
@@ -1577,9 +1669,6 @@ def _written(at) -> float | None:
     return when if 0 < when < 10**10 else None
 
 
-STEPS = {"cursor": cursor_steps, "claude-code": claude_steps}  # by the program's family (supply.Program)
-
-
 def _output_lines(out: bytes, *begins: bytes) -> Iterator[dict]:
     """The whole lines that begin so. Most of the output is something else, and an hour of it can be tens of megabytes."""
     for line in out.split(b"\n")[:-1]:
@@ -1693,13 +1782,13 @@ def _cursor_drop_claude_code_paths(prompt: str) -> str:
     return "".join(out)
 
 
-def cursor_prompt(prompt: str, resumed: bool = False) -> str:
+def cursor_prompt(prompt: str, resumed: bool = False, preamble: str = CURSOR_PREAMBLE) -> str:
     # Convert a prompt for Cursor: remove a leading mattpocock slash command, drop the kickoff boilerplate
     # lines and Claude Code adapter path, and put the pstack note in front of a new session (not a resumed one).
     prompt = _CURSOR_SKILL_COMMAND.sub("", prompt, count=1)
     prompt = _cursor_cleanup_lines(prompt)
     prompt = _cursor_drop_claude_code_paths(prompt)
-    return prompt if resumed else CURSOR_PREAMBLE + prompt
+    return prompt if resumed else preamble + prompt
 
 
 def _cursor_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
@@ -1717,6 +1806,11 @@ class CursorAdapter:
 
     def __init__(self, settings: Cursor) -> None:
         self.settings = settings
+
+    @staticmethod
+    def typed(prompt: str) -> str:
+        """A prompt as the program reads it from its standard input."""
+        return prompt
 
     def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
                resume: str | None = None) -> launcher.Launch:
@@ -1740,7 +1834,7 @@ class CursorAdapter:
         if missing := not_installed(self.name):
             return missing
         why = cursor_problem(self.settings, k.home)
-        return Unready(why, fix=cursor_what_to_do(k).strip()) if why else None
+        return Unready(why, fix=cursor_what_to_do(k, type(self.settings)).strip()) if why else None
 
     def capped(self, k, run: str) -> Unready | None:
         cap, why = token_gate(self.settings, k.kernel_dir, run)
@@ -1749,8 +1843,171 @@ class CursorAdapter:
         return Unready(why, fix="raise this limit in the Kernel config first") if cap else None
 
 
+# ====================================================================== Antigravity (agy), headless (ADR-0053)
+# Google's program. It holds no login either, and what it needs from the Kernel is what Cursor needs: the gateway behind
+# EGRESS_BOOT, which puts the real key in, and settings of the same form (Antigravity). What is its own:
+# modelProvider "gemini" and GOOGLE_GEMINI_BASE_URL send its model requests to the gateway. GEMINI_API_KEY must not be empty,
+# so it holds a key that is none.
+# It takes its prompt and gives its answers as lines of JSON.
+# It opens a terminal for every command, and the macOS sandbox closes terminals (launcher.NO_TERMINALS). Its own tool for
+# commands is therefore denied, and it gets one that needs no terminal (kernel/command_tool.py).
+# --dangerously-skip-permissions leaves the boundary to the Kernel's sandbox: what is denied by name stays denied.
+# --disable-slash-commands takes a prompt that begins with "/" for a prompt.
+# It reports how it is used to Google and has no setting against that for work with a key. It needs no address but its model's, so
+# on macOS its proxy leads nowhere, and only the tool for commands gets the real one. The Linux sandbox has no network anyway.
+ANTIGRAVITY_PROXIES = ("HTTPS_PROXY", "HTTP_PROXY")
+ANTIGRAVITY_ALONE = ("/usr/bin/env", *(f"{name}=http://127.0.0.1:1" for name in ANTIGRAVITY_PROXIES))
+ANTIGRAVITY_LONGEST = 190_000  # bytes of a prompt: it cuts a message off at 192,000, with a few words of its own in it
+ANTIGRAVITY_HOME = ".gemini/antigravity-cli"  # its settings and its conversations, under the instance's home
+COMMAND_TOOL = "sia/command_tool.py"  # where the instance finds the tool for commands, under its home
+ANTIGRAVITY_COMMANDS = "mcp_sia_run"  # its name there: mcp_<the server>_<the tool>
+ANTIGRAVITY_PREAMBLE = ("(Kernel note: you are Antigravity; the instructions below were written for Claude Code too. Where they "
+                        "mention the Agent tool or subagents, do those steps yourself, one after another. Run every command with "
+                        f"{ANTIGRAVITY_COMMANDS}: run_command does not work here, and nobody answers ask_question. The pstack plugin is "
+                        "installed; read its poteto-mode guide at {pstack}/skills/poteto-mode/SKILL.md and work that way.)\n\n")
+ANTIGRAVITY_SETTINGS = {
+    "modelProvider": "gemini", "artifactReviewPolicy": "always-proceed", "allowNonWorkspaceAccess": True, "enableTerminalSandbox": False,
+    "permissions": {"deny": ["command(*)"]}, "sharedServer": "off", "useG1Credits": False, "notifications": False,
+    "showFeedbackSurvey": False, "showTips": False}
+ANTIGRAVITY_REPORT = "AGY_ERROR: "  # on standard error, in front of what ended a turn, as JSON
+ANTIGRAVITY_CUT = "exceeded the output token limit"  # its words when the model's reply was cut at its greatest length, five times
+ANTIGRAVITY_UNKNOWN = re.compile(r"\binvalid model selection [^\n]*\nAvailable models:\n((?: +\S[^\n]*\n?)+)")  # there too
+
+
+def antigravity_files(inst: launcher.Instance) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """Launch.files and Launch.executable: its settings, the tool for commands and who starts it, and the pstack copy as a
+    plugin, whose list of contents agy looks for in the plugin's own folder."""
+    plugin, executable = own_pstack_files(inst)
+    about = launcher.PLUGINS["pstack"].copy / ".claude-plugin" / "plugin.json"
+    real = {} if launcher.SYSTEM == "linux" else launcher.build_env(inst)
+    proxies = {name: real[name] for name in ANTIGRAVITY_PROXIES if name in real}
+    left_out = [*launcher.LAUNCH_ENV["antigravity"], *(name for name in ANTIGRAVITY_PROXIES if real and name not in proxies)]
+    tool = {"command": sys.executable, "args": ["-I", str(inst.home / COMMAND_TOOL), *left_out], "env": proxies,
+            "cwd": str(inst.write_zone), "timeoutSeconds": -1,  # the tool has a time limit of its own
+            "tools": {"run": {"eager": True, "background": "off"}}}
+    return ((f"{ANTIGRAVITY_HOME}/settings.json", json.dumps(ANTIGRAVITY_SETTINGS, indent=2) + "\n"),
+            (".gemini/config/mcp_config.json", json.dumps({"mcpServers": {"sia": tool}}, indent=2) + "\n"),
+            (COMMAND_TOOL, Path(__file__).with_name("command_tool.py").read_text(encoding="utf-8")),
+            (f"{OWN_PSTACK['antigravity']}/plugin.json", about.read_text(encoding="utf-8")), *plugin), executable
+
+
+def antigravity_argv(model: str, resume_session: str | None = None) -> list[str]:
+    """agy's command line. A model named without a level of effort works at the level that Google chose for it."""
+    launcher.verify_plugin_copies()
+    return [str(launcher.program_file("antigravity")), "--input-format", "stream-json", "--output-format", "stream-json",
+            "--model", model, "--dangerously-skip-permissions", "--disable-slash-commands",
+            *(("--conversation", launcher.checked_session_id(resume_session)) if resume_session else ())]
+
+
+def _antigravity_sessions(inst: launcher.Instance, resume: str) -> list[Path]:
+    """What resuming keeps: that conversation's database and its folder of notes. The rest is cleared."""
+    sid = launcher.checked_session_id(resume)
+    talks, notes = inst.home / SESSIONS["antigravity"], inst.home / ANTIGRAVITY_NOTES
+    if any(p.is_symlink() for p in (inst.home, talks.parent.parent, talks.parent, talks, notes)):
+        return []
+    return [p for p in (*sorted(talks.glob(f"{sid}*")), notes / sid) if p.exists() or p.is_symlink()]
+
+
+def antigravity_outcome(stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
+    """agy's output: its result line. A call went through only with the status SUCCESS, no reason for an early end and exit code 0,
+    because after a turn that failed agy can exit with 0. Its response holds all that the agent said in between too, so the last
+    words come from the last step that has any. It reports no dollars, and the tokens of the whole conversation: the gateway counts
+    this call's."""
+    session, result, said = "", {}, {}
+    for line in filelock.json_lines(stdout):
+        try:
+            ev = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(ev, dict):
+            session = session or str(ev.get("conversation_id") or "")
+            result = ev["result"] if ev.get("event") == "result" and isinstance(ev.get("result"), dict) else result
+            step = _arguments(ev.get("step_update"))
+            if step.get("step_type") == "agent_response":  # one with the state ERROR was thrown away
+                at, more = str(step.get("step_index")), str(step.get("text_delta") or "")
+                said[at] = said.get(at, "") + more if step.get("state") != "ERROR" else ""
+    session = str(result.get("conversation_id") or session)
+    if exit_code == 0 and result.get("status") == "SUCCESS" and not result.get("finished_reason"):
+        return CallOutcome(True, None, [str(result.get("response") or ""), *filter(None, said.values())][-1], session)
+    return dataclasses.replace(CallOutcome(False, None, "", session), **antigravity_failure(result, stderr, session, exit_code))
+
+
+def antigravity_failure(result: dict, stderr: str, session: str, exit_code: int) -> dict:
+    """Why a call failed and what a person can do, as fields of CallOutcome: agy says it in the result line, or in a line of its
+    own on standard error. Words for the record, never a stop, as for Cursor (cursor_outcome)."""
+    if taken := no_port("Antigravity", session, stderr):
+        return taken
+    lines = [x for x in filelock.json_lines(stderr) if x.strip()]
+    said = str(result.get("error") or "")
+    for line in lines:
+        if not said and line.startswith(ANTIGRAVITY_REPORT):
+            said = str(_arguments(line[len(ANTIGRAVITY_REPORT):]).get("short_error") or "")
+    fix = "Read its full output in this Run's process log."
+    if ANTIGRAVITY_CUT in said:
+        return {"output": "The model's reply grew longer than it can give in one piece, so it was cut off and lost.",
+                "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session)}
+    if not session and (said or lines):  # it never began
+        return {"output": f"Antigravity did not start: {wiped((said or lines[0]).splitlines()[0], CURSOR_REPORT_MAX).rstrip('.')}.",
+                "fix": fix, "own_cause": True}
+    return {"output": f"Antigravity said: {wiped(said, CURSOR_REPORT_MAX).rstrip('.')}." if said else
+                      f"Antigravity gave no result (it exited with code {exit_code}).", "fix": fix}
+
+
+_ANTIGRAVITY_STEPS = {
+    "read_file": (doing.READS, "Path"), "write_file": (doing.CHANGES, "Path"), "edit_file": (doing.CHANGES, "Path"),
+    ANTIGRAVITY_COMMANDS: (doing.RUNS, "description"), "search_web": (doing.SEARCHES, "query"), "manage_task": (doing.WAITS, ""),
+}
+
+
+def antigravity_steps(out: bytes) -> Iterator[doing.Event]:
+    """What agy did so far, by its output, which may end in the middle of a line. It says no times."""
+    for line in _output_lines(out, b'{"event":"step_update"'):
+        step = line.get("step_update")
+        if isinstance(step, dict) and step.get("step_type") == "tool":
+            told, call = _arguments(step.get("tool_info")), f"{step.get('conversation_id')} {step.get('step_index')}"
+            yield _step(call, _ANTIGRAVITY_STEPS, str(step.get("tool_name")), _arguments(told.get("parameters")))
+            if step.get("state") != "ACTIVE":
+                yield doing.Ended(call)
+
+
+class AntigravityAdapter(CursorAdapter):
+    name = "antigravity"
+
+    @staticmethod
+    def typed(prompt: str) -> str:
+        return json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+
+    def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
+               resume: str | None = None) -> launcher.Launch:
+        port = launcher.cursor_port(inst.state_dir)
+        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
+        alone = () if launcher.SYSTEM == "linux" else ANTIGRAVITY_ALONE
+        argv = (*boot, *alone, *antigravity_argv(asked_for(self.settings, inst.role)[0], resume))  # first: it checks the plugin copies
+        files, executable = antigravity_files(inst)
+        env = ("GEMINI_API_KEY", OPENCODE_KEY), ("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{port}"), ("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        note = ANTIGRAVITY_PREAMBLE.replace("{pstack}", str(pstack_dir(inst)))  # here, before it becomes a string of JSON
+        prompt = cursor_prompt(prompt, bool(resume), note)
+        if len(prompt.encode()) > ANTIGRAVITY_LONGEST:
+            raise ConfigError(f"The prompt for Antigravity is too long ({len(prompt.encode())} bytes, at most {ANTIGRAVITY_LONGEST}); "
+                              "it did not start.")
+        return launcher.Launch(argv, env=env, relay=True, port=port, files=files, executable=executable, stdin=self.typed(prompt),
+                               keep=_kept(inst, _antigravity_sessions(inst, resume)) if resume else ())
+
+    def outcome(self, inst: launcher.Instance, stdout: str, exit_code: int, stderr: str = "") -> CallOutcome:
+        out = antigravity_outcome(stdout, exit_code, stderr)
+        if out.session_id or not (unknown := ANTIGRAVITY_UNKNOWN.search(stderr)):
+            return out
+        model, where = asked_for(self.settings, inst.role)
+        known = ", ".join(gemini.choices(unknown[1], model))
+        return CallOutcome(
+            False, None, f"Antigravity does not know the model {model}, only {known}. After `agy update` it may know more",
+            stop=Gone(self.settings.section, inst.role, model, self.settings.base_url,
+                      f"In the Kernel config, name one that Antigravity knows in {where}"))
+
+
+STEPS = {"cursor": cursor_steps, "claude-code": claude_steps, "antigravity": antigravity_steps}  # by the program's family (supply.Program)
 # The settings each program that may relay reads from the Kernel config: by program name, the section is its own. A new one is added here.
-GATEWAY_SETTINGS = {"opencode": opencode_settings, "cursor": cursor_settings}
+GATEWAY_SETTINGS = {"opencode": opencode_settings, "cursor": cursor_settings, "antigravity": antigravity_settings}
 
 
 def gateway(kernel_dir: Path, run: str, config: dict, program: str, role: str = "", model: str = "") -> Gateway:
@@ -1875,12 +2132,13 @@ REFUSAL_WAIT = (60, 86400)
 # A quota that is really used up pauses again after ten minutes, at the cost of three requests.
 REFUSAL_FALLBACK_SECONDS = 600
 REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body that is read and passed on
+LIST_MAX = 8 << 20  # the most of a service's list of its models that is read
 MODEL_GONE = "model_not_found"  # the code of an endpoint's error when it does not have the model asked for
 GONE_IN_A_ROW = 2  # such answers that end the call: the first, and one repeat in case it was a slip
 # Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
 # s / sec / seconds, or ms / millis / milliseconds (the number is then milliseconds). retry_after, retry_in,
 # resets_in, reset_after are a time from now; resets_at, reset_at, reset_time are a point in time.
-_WAIT_KEY = re.compile(r"(?:retryafter|retryin|resetsin|resetin|resetafter|(?P<at>resetsat|resetat|resettime))"
+_WAIT_KEY = re.compile(r"(?:retryafter|retryin|retrydelay|resetsin|resetin|resetafter|(?P<at>resetsat|resetat|resettime))"
                        r"(?P<unit>s|sec|seconds|ms|millis|milliseconds)?")
 _WAIT_ISO = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})[T ](?P<minute>[0-9]{2}:[0-9]{2})"
                        r"(?::(?P<second>[0-9]{2})(?:\.(?P<fraction>[0-9]{1,9}))?)?"
@@ -1959,10 +2217,10 @@ def _field_time(named: re.Match, value, now: float) -> float | None:
                                           ).timestamp()
         except (ValueError, OverflowError):
             return None
-    n = _number(value)
+    unit = named["unit"] or ""
+    n = _number(value.removesuffix("s") if isinstance(value, str) and not unit and not named["at"] else value)  # Google's "36s"
     if n is None:
         return None
-    unit = named["unit"] or ""
     n = n / 1000 if unit.startswith("m") or (named["at"] and not unit and n > 1e11) else n
     return n if named["at"] else now + n
 
@@ -1989,32 +2247,38 @@ def read_key(path: Path) -> str:
 
 
 class TokenLedger:
-    """The tokens the gateway programs spent: today in all, and per Run. Kept in the Kernel's storage, so a Kernel restart does not
-    reset them; today's count starts from zero on a new day (this machine's date)."""
+    """The tokens the gateway programs spent: today, and per Run. Kept in the Kernel's storage, so a Kernel restart does not reset
+    them; today's count starts from zero on a new day (this machine's date). Each program has a limit of its own for the day, so
+    today is counted for each too: program is the one that this ledger asks and adds for, "" for all of them together."""
 
-    def __init__(self, kernel_dir: Path) -> None:
-        self.file = Path(kernel_dir) / "state" / "tokens.json"
+    def __init__(self, kernel_dir: Path, program: str = "") -> None:
+        self.file, self.program = Path(kernel_dir) / "state" / "tokens.json", program
 
     def _load(self) -> dict:
         today = time.strftime("%Y-%m-%d")
         try:
             data = json.loads(self.file.read_text())
-            kept = {"day": data["day"], "used": int(data["used"]), "runs": {str(k): int(v) for k, v in data["runs"].items()}}
+            kept = {"day": data["day"], "used": int(data["used"]), "runs": {str(k): int(v) for k, v in data["runs"].items()},
+                    "by": {str(k): int(v) for k, v in data.get("by", {}).items()}}
         except FileNotFoundError:
-            kept = {"day": today, "used": 0, "runs": {}}
+            kept = {"day": today, "used": 0, "runs": {}, "by": {}}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             raise ConfigError(f"The token record {self.file} is broken: today's usage is unknown, so a program that "
                               "counts by it does not run for now. Fix it, or delete it to count from zero.") from None
-        return kept if kept["day"] == today else {**kept, "day": today, "used": 0}
+        return kept if kept["day"] == today else {**kept, "day": today, "used": 0, "by": {}}
 
     def used(self, run: str) -> tuple[int, int]:
-        """(tokens this Run used, tokens used today)."""
+        """(tokens this Run used, tokens this program used today). What was booked today for no program, as by a Kernel from
+        before there was a count for each, stands against every one."""
         data = self._load()
-        return data["runs"].get(run, 0), data["used"]
+        others = sum(n for name, n in data["by"].items() if self.program and name != self.program)
+        return data["runs"].get(run, 0), data["used"] - others
 
     def add(self, run: str, n: int) -> None:
         with filelock.rewriting(self.file, self._load) as data:
             data["used"] += n
+            if self.program:
+                data["by"][self.program] = data["by"].get(self.program, 0) + n
             total = data["runs"].pop(run, 0) + n
             data["runs"] = dict([*data["runs"].items(), (run, total)][-KEEP_RUNS:])
 
@@ -2044,7 +2308,7 @@ class TokenLog:
 
 def token_gate(settings: OpenCode, kernel_dir: Path, run: str) -> tuple[str, str]:
     """Whether the per-Run or the daily token limit is reached: (which one, in plain words), both empty when not."""
-    of_run, today = TokenLedger(kernel_dir).used(run)
+    of_run, today = TokenLedger(kernel_dir, settings.section).used(run)
     if today >= settings.limits["per_day"]:
         return "per_day", _cap_text(settings, "per_day", today)
     if of_run >= settings.limits["per_run"]:
@@ -2057,38 +2321,40 @@ def _cap_text(settings: OpenCode, cap: str, used: int) -> str:
             f"(the Kernel config's {settings.section}.limits.{cap}, now {settings.limits[cap]}).")
 
 
-def cursor_login_problem(k) -> str:
-    """What stops cursor before a Run: its Kernel config section and its key file. No call is made."""
+def cursor_login_problem(k, kind: type[Cursor] = Cursor) -> str:
+    """What stops a program with these settings before a Run: its Kernel config section and its key file. No call is made."""
     try:
-        settings = cursor_settings(k.config.raw().get("cursor"))
+        settings = cursor_settings(k.config.raw().get(kind.section), kind)
     except ConfigError as e:
         return str(e)
     return cursor_problem(settings, k.home)
 
 
-def cursor_what_to_do(k) -> str:
-    """What a person does when cursor cannot start: its login is the endpoint, the model and the key of its section."""
-    return (f"Run `sia --home {shlex.quote(str(k.home))} cursor-login` in a terminal: it asks for the service's base URL, the "
-            "model and the key again, and tries them. Or correct them in the Kernel config: cursor.base_url, cursor.model "
-            "and the file that cursor.key_file names.\n")
+def cursor_what_to_do(k, kind: type[Cursor] = Cursor) -> str:
+    """What a person does when it cannot start: its login is the endpoint, the model and the key of its section."""
+    p, s = supply.program(kind.section), kind.section
+    asks, named = (("the key and the model again, and for an HTTP proxy where it cannot connect", f"{s}.model") if p.service else
+                   ("the service's base URL, the key and the model again", f"{s}.base_url, {s}.model"))
+    return (f"Run `sia --home {shlex.quote(str(k.home))} {p.login}` in a terminal: it asks for {asks}, and "
+            f"tries them. Or correct them in the Kernel config: {named} and the file that {s}.key_file names.\n")
 
 
-RELAY_LOGIN = {Cursor.section: (cursor_login_problem, cursor_what_to_do)}
+RELAY_LOGIN = {kind.section: kind for kind in (Cursor, Antigravity)}
 
 
 def relay_login(k, program: str, what: str) -> str | None:
     """The login problem or the fix for a program in RELAY_LOGIN, None for any other program. what is "problem" or
     "fix"."""
-    pair = RELAY_LOGIN.get(supply.program(program).settings)
-    if pair is None:
+    kind = RELAY_LOGIN.get(supply.program(program).settings)
+    if kind is None:
         return None
-    return pair[0](k) if what == "problem" else pair[1](k)
+    return cursor_login_problem(k, kind) if what == "problem" else cursor_what_to_do(k, kind)
 
 
 def _usage_line(read, name: str, kernel_dir: Path, raw) -> str:
     try:
-        settings, (_, today) = read(raw), TokenLedger(kernel_dir).used("")
-        cap = settings.limits["per_day"]
+        settings = read(raw)
+        (_, today), cap = TokenLedger(kernel_dir, settings.section).used(""), settings.limits["per_day"]
         return f"{name} used {today} tokens today (daily limit {cap})" + (
             "; limit reached, it carries on tomorrow." if today >= cap else ".")
     except ConfigError as e:
@@ -2097,13 +2363,11 @@ def _usage_line(read, name: str, kernel_dir: Path, raw) -> str:
 
 def token_status(kernel_dir: Path, raw: dict) -> str:
     """The token lines of `sia status`: one per gateway program the Kernel config names, joined by a newline.
-    An empty string when it names neither."""
+    An empty string when it names none."""
     if not isinstance(raw, dict):
         return ""
-    lines = [_usage_line(read, name, kernel_dir, raw[section])
-             for section, read, name in (("opencode", opencode_settings, "OpenCode"), ("cursor", cursor_settings, "Cursor"))
-             if isinstance(raw.get(section), dict)]
-    return "\n".join(lines)
+    return "\n".join(_usage_line(read, supply.program(name).plain, kernel_dir, raw[name])
+                     for name, read in GATEWAY_SETTINGS.items() if isinstance(raw.get(name), dict))
 
 
 def tomorrow() -> float:
@@ -2148,10 +2412,16 @@ def written_in(data) -> int:
     return sum(size(x.get("delta")) for x in (data, *choices) if isinstance(x, dict))
 
 
-def chat_answer(status: int, body: bytes) -> CallOutcome:
-    """What a Chat Completions reply says to a question asked with no tools (calls.ask). ok only for one text the
-    assistant finished by itself, in a reply that says nothing against it; else output is the Kernel's words for what was
-    wrong, and error the endpoint's own: those can name an account, an address or a path, so they stay in local records."""
+def answered(wire: Chat | gemini.Gemini, status: int, body: bytes) -> CallOutcome:
+    """What a reply says to a question asked with no tools (calls.ask). ok only for one text the model finished by itself, in
+    a reply that says nothing against it; else output is the Kernel's words for what was wrong, and error the endpoint's own:
+    those can name an account, an address or a path, so they stay in local records."""
+    text, why, said = wire.answer(status, body)
+    return CallOutcome(False, None, why, error=wiped(said, CURSOR_REPORT_MAX)) if text is None else CallOutcome(True, None, text)
+
+
+def chat_answer(status: int, body: bytes) -> tuple[str | None, str, str]:
+    """A Chat Completions reply: its text, or None, what was wrong with it, and the endpoint's words for that (answered)."""
     try:
         data = json.loads(body, object_pairs_hook=once)
     except (ValueError, RecursionError):
@@ -2174,8 +2444,8 @@ def chat_answer(status: int, body: bytes) -> CallOutcome:
     elif not isinstance(message.get("content"), str) or not message["content"].strip():
         why = "the model's answer is empty"
     else:
-        return CallOutcome(True, None, message["content"])
-    return CallOutcome(False, None, why, error=wiped(str(said or ""), CURSOR_REPORT_MAX))
+        return message["content"], "", ""
+    return None, why, str(said or "")
 
 
 def spent(t: dict) -> int:
@@ -2201,8 +2471,9 @@ class _UsageReader:
     """Finds the usage in a response as it passes: a stream line by line, anything else once it is all in. Of several,
     it takes the largest. Of a stream it also counts the characters that the model wrote so far."""
 
-    def __init__(self, stream: bool) -> None:
-        self.stream, self.rest, self.best, self.size, self.characters = stream, b"", None, 0, 0
+    def __init__(self, stream: bool, wire: Chat | gemini.Gemini) -> None:
+        self.stream, self.wire = stream, wire
+        self.rest, self.best, self.size, self.characters = b"", None, 0, 0
 
     def feed(self, chunk: bytes) -> None:
         self.size += len(chunk)
@@ -2226,16 +2497,16 @@ class _UsageReader:
         return round(self.characters / CHARACTERS_OF_A_TOKEN)
 
     def _line(self, line: bytes) -> None:
-        if line.startswith(b"data:") and (b'"usage"' in line or b'"delta"' in line):
+        if line.startswith(b"data:") and self.wire.worth_reading(line):
             self._take(line[5:])
 
     def _take(self, text: bytes) -> None:
         try:
             data = json.loads(text)
-            found = usage_of(data)
+            found = self.wire.usage(data)
             if found and (self.best is None or spent(found) > spent(self.best)):
                 self.best = found
-            self.characters += written_in(data)
+            self.characters += self.wire.written(data)
         except (ValueError, RecursionError):
             pass
 
@@ -2313,8 +2584,8 @@ def _turned_down(body: bytes, key: str) -> bytes:
     if not any(service_words(x, key) == LEFT_OUT for x in texts):
         return body
     error = _json_object(body).get("error")
-    code = error.get("code") if isinstance(error, dict) else None
-    kept = {"code": code} if isinstance(code, str) and service_words(code, key) == code else {}
+    kept = {name: error[name] for name in ("code", "status") if isinstance(error, dict)
+            and type(error.get(name)) in (str, int) and service_words(error[name], key) == str(error[name])}
     return json.dumps({"error": {"message": LEFT_OUT, **kept}}).encode()
 
 
@@ -2346,9 +2617,8 @@ class Reply:
     done: Callable[[], None]   # call it once at the end, whether or not all was sent: the tokens are booked here
 
 
-def _refusal(status: int, text: str) -> Reply:
-    body = json.dumps({"error": {"message": text, "type": "sia"}}, ensure_ascii=False).encode()
-    return Reply(status, "application/json", iter([body]), lambda: None)
+def _refusal(status: int, said: dict) -> Reply:
+    return Reply(status, "application/json", iter([json.dumps(said, ensure_ascii=False).encode()]), lambda: None)
 
 
 # The gateway's own words for an answer that it does not pass on.
@@ -2356,8 +2626,30 @@ POINTS_ELSEWHERE = ("The service's address redirects to another one, which SIA d
                     "the final address")
 COMPRESSED = "The service sends its answers compressed, though SIA asks for them plain, so SIA cannot read them"
 
+
+class NoProxy(OSError):
+    """Nothing answers at the proxy that the config names."""
+
+
+class ProxyRefused(OSError):
+    """The proxy did not connect to the service, so nothing was sent there."""
+
+
+class NeverThere(TimeoutError):
+    """No connection to the service was made in time, so nothing was sent there."""
+
+
 # Sends upstream: (path, headers, body) -> (status, response headers, the response body in chunks)
 Send = Callable[[str, dict, bytes], "tuple[int, dict, Iterator[bytes]]"]
+
+
+@dataclass(frozen=True)
+class Listed:
+    """What came of asking a service which models it has. Nothing at all when it only does not say: some have no such list."""
+    names: tuple[str, ...] = ()
+    refused: int = 0  # the HTTP status by which it refused the key, and its own words for that
+    said: str = ""
+    lost: str = ""  # the name of the error by which the connection failed
 
 
 class Gateway:
@@ -2366,8 +2658,9 @@ class Gateway:
 
     def __init__(self, settings: OpenCode, kernel_dir: Path, run: str, role: str = "", model: str = "") -> None:
         self.settings, self.kernel_dir, self.run, self.role, self.model = settings, kernel_dir, run, role, model
+        self.wire = settings.wire
         self.key = read_key(settings.key_file)
-        self.ledger = TokenLedger(kernel_dir)
+        self.ledger = TokenLedger(kernel_dir, settings.section)
         self.ledger.used(run)  # a broken record is reported before the program starts
         self.log = TokenLog(kernel_dir, run, role)
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "reasoning": 0}
@@ -2375,7 +2668,8 @@ class Gateway:
         # Upstream 429s in this call; the streak since the last success and when it began; once they read as the
         # quota used up (_heard), when to try again. hit_text then says why the call ended.
         self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
-        # Answers of 500 and up, or no connection at all, since the service last answered anything else; and the last one.
+        self.again_at = 0.0  # when the last refusal of the streak says to ask again
+        # Answers of 500 and up or broken off, or no connection at all, since the service last answered anything else; and the last one.
         self.unserved, self.unserved_last = 0, ""
         self.gone = 0  # answers in a row that the endpoint does not have this call's model
         self.unseen = UNSEEN_TOKENS
@@ -2387,48 +2681,54 @@ class Gateway:
     # ---- one request
 
     def handle(self, method: str, target: str, body: bytes, send: Send) -> Reply:
-        """No header the instance sent goes upstream (Authorization included)."""
-        if method != "POST" or target not in PATHS:
-            return _refusal(403, "SIA only passes on POST /responses and POST /chat/completions")
+        """No header the instance sent goes upstream (its key's included)."""
+        if method != "POST" or not self.wire.takes(target):
+            return self.refuse(403, self.wire.only)
         if self._over():
-            return _refusal(429, self.hit_text)
-        came, body = body, without_empty_turns(body)
+            return self.refuse(429, self.hit_text)
+        came, body = body, self.wire.sent(body)
         self.left_out = self.left_out or body is not came
-        headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "*/*",
+        headers = {**self.wire.headers(self.key), "Content-Type": "application/json", "Accept": "*/*",
                    "Accept-Encoding": "identity", "User-Agent": "sia"}
         since = time.time()
         try:
             status, got, chunks = send(target, headers, body)
         except Exception as e:  # noqa: BLE001 - say only which kind, never its words
-            if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError)):
+            if not isinstance(e, (ConnectionRefusedError, socket.gaierror, ssl.SSLCertVerificationError, NoProxy, ProxyRefused, NeverThere)):
                 sent = _estimate(len(body), 0)  # already sent, so it may be billed: count more, not less
                 self._charge(sent)
                 self.log.add(since, sent)
             if not self.closed:  # closed: the Kernel cut this connection itself
                 with self._lock:
                     self.unserved, self.unserved_last = self.unserved + 1, f"could not be reached ({type(e).__name__})"
-            return _refusal(502, f"Cannot reach the model gateway ({type(e).__name__})")
+            return self.refuse(502, f"Cannot reach the model gateway ({type(e).__name__})")
         got = {k.lower(): v for k, v in got.items()}
         if 300 <= status < 400:
-            return _refusal(502, POINTS_ELSEWHERE)
+            return self.refuse(502, POINTS_ELSEWHERE)
         if got.get("content-encoding", "identity").lower() != "identity":
-            return _refusal(502, COMPRESSED)
+            return self.refuse(502, COMPRESSED)
         kind = got.get("content-type", "application/json").replace(self.key, "[key]")
-        reader, scrub = _UsageReader("event-stream" in kind), _Scrub(self.key)
+        reader, scrub = _UsageReader("event-stream" in kind, self.wire), _Scrub(self.key)
         head = bytearray()  # the start of the answer, read for a 429's reset time and an error's code only: never kept or written
+
+        broke: list[bool] = []
 
         def relay() -> Iterator[bytes]:
             told = since
-            for chunk in chunks:
-                reader.feed(chunk)
-                if status < 300 and time.time() - told >= TELL_SECONDS:
-                    told = time.time()
-                    self.log.add(since, {"output": reader.about()})
-                head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
-                if status < 300:
-                    yield scrub.feed(chunk)
-                elif len(head) >= REFUSAL_BODY_BYTES:
-                    break
+            try:
+                for chunk in chunks:
+                    reader.feed(chunk)
+                    if status < 300 and time.time() - told >= TELL_SECONDS:
+                        told = time.time()
+                        self.log.add(since, {"output": reader.about()})
+                    head.extend(chunk[:REFUSAL_BODY_BYTES - len(head)])
+                    if status < 300:
+                        yield scrub.feed(chunk)
+                    elif len(head) >= REFUSAL_BODY_BYTES:
+                        break
+            except (OSError, http.client.HTTPException):
+                broke.append(not self.closed)  # closed: the Kernel cut this connection itself
+                raise
             yield scrub.end() if status < 300 else _turned_down(bytes(head), self.key)
 
         charged: list[int] = []
@@ -2437,7 +2737,7 @@ class Gateway:
             if charged:
                 return
             charged.append(1)
-            self._heard(status, got, bytes(head), body)
+            self._heard(status, got, bytes(head), target, body, any(broke))
             if status < 300:  # what the gateway turned down does not count
                 said, by_size = _possible(reader.end(), len(body), reader.size, self.unseen), _estimate(len(body), reader.size)
                 self._charge(said or by_size)
@@ -2445,38 +2745,50 @@ class Gateway:
                 self.log.add(since, said or {**by_size, "output": reader.about() or by_size["output"]})
         return Reply(status, re.sub(r"[^ -~]", "", kind)[:200], relay(), done)
 
-    def _heard(self, status: int, headers: dict, body: bytes, asked: bytes) -> None:
+    def refuse(self, status: int, text: str) -> Reply:
+        """The gateway's own no, in the form in which the program reads one of the service."""
+        return _refusal(status, self.wire.refusal(status, text))
+
+    def _heard(self, status: int, headers: dict, body: bytes, target: str, asked: bytes, broke: bool) -> None:
         """One answer from upstream to the request asked. A success ends a streak of 429s; other failures neither count
-        nor end it. REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up: the call ends (cut) and
-        the Run waits until refused_until. Only the status, the count and that time are kept.
+        nor end it. REFUSALS_IN_A_ROW 429s over REFUSAL_SPAN_SECONDS read as the quota used up, and so does one answer that
+        says it by itself (used_up): the call ends (cut) and the Run waits until refused_until. Only the status, the count
+        and that time are kept.
         An answer that the model is not there comes from a service that is, whatever its status. It counts only of the
-        model this call asks for: the agent can ask for any other itself."""
+        model this call asks for: the agent can ask for any other itself, and some programs ask a small one for a title. So
+        does a key that may not (HTTP 403), which may hold for one model alone, and every refusal of a service in which each
+        model has a quota of its own."""
         with self._lock:
-            absent = says_gone(body)
-            self.unserved, self.unserved_last = (self.unserved + 1, f"answered HTTP {status}") \
-                if status >= 500 and not absent else (0, "")
+            absent = self.wire.gone(status, body)
+            lost = f"answered HTTP {status}" if status >= 500 and not absent else "broke off in the middle of an answer" if broke else ""
+            self.unserved, self.unserved_last = (self.unserved + 1, lost) if lost else (0, "")
             if not absent:
                 self.gone = 0
-            elif _json_object(asked).get("model") == self.model:
+            elif self.wire.asks_for(self.model, target, asked):
                 self.gone += 1
                 if not self.hit:
-                    self.hit_text = f"The endpoint answered HTTP {status} with the error code {MODEL_GONE} for the model {self.model}"
+                    self.hit_text = f"The endpoint answered HTTP {status}, that it does not have the model {self.model}"
             if status < 300:
                 self.streak = 0
-            if status == 401 and not self.hit:  # the key was refused: a login problem, nothing more goes upstream (ADR-0042)
-                self._mark("login", "The model service refused the key (HTTP 401)")
-            if status != 429:
+            if not self.hit and self.wire.key_refused(status, body) and (
+                    status != 403 or self.wire.asks_for(self.model, target, asked)):
+                # a login problem, nothing more goes upstream (ADR-0042)
+                self._mark("login", f"The model service refused the key (HTTP {status})")
+            alone = self.wire.used_up(status, body, time.time())
+            if not (alone or status == 429) or (self.wire.quota_by_model and not self.wire.asks_for(self.model, target, asked)):
                 return
             now = time.monotonic()
-            self.refused += 1
+            self.refused += status == 429
             if not self.streak:
                 self.streak_at = now
             self.streak += 1
-            if self.refused_until is None and self.streak >= REFUSALS_IN_A_ROW \
-                    and now - self.streak_at >= REFUSAL_SPAN_SECONDS:
-                self.refused_until = refusal_until(headers, body, time.time())
+            self.again_at = alone[0] if alone else refusal_until(headers, body, time.time())
+            if self.refused_until is None and (alone or self.streak >= REFUSALS_IN_A_ROW
+                                               and now - self.streak_at >= REFUSAL_SPAN_SECONDS):
+                self.refused_until = self.again_at
                 if not self.hit:  # the gateway's own token cap came first: it stays the reason
-                    self.hit_text = f"The model gateway answered HTTP 429 {self.streak} times in a row: the plan usage is used up"
+                    self.hit_text = (f"The model service answered HTTP {status}: {alone[1]}" if alone else
+                                     f"The model gateway answered HTTP 429 {self.streak} times in a row: the plan usage is used up")
 
     def _over(self) -> bool:
         with self._lock:
@@ -2540,6 +2852,11 @@ class Gateway:
         return dataclasses.replace(out, stop=Unavailable(), output=f"Its endpoint {self.unserved_last} {times}. {out.output}",
                                    fix=f"If it keeps happening, check {endpoint_settings(self.settings.section)}.")
 
+    def turned_away(self, out: CallOutcome) -> CallOutcome:
+        """out, a failed call. When the service refused the program's last request and the program gave up by itself (gives_up), the
+        work is not at fault: the call waits as for a quota, and the program's own words say what it is."""
+        return dataclasses.replace(out, stop=Quota(self.again_at), fix="") if self.streak and self.settings.gives_up else out
+
     # ---- the socket side
 
     def start(self, path: Path) -> None:
@@ -2563,19 +2880,54 @@ class Gateway:
         with self._idle:
             self._idle.wait_for(lambda: self._busy == 0, STOP_WAIT_SECONDS)
 
-    def upstream(self, path: str, headers: dict, body: bytes) -> tuple[int, dict, Iterator[bytes]]:
-        """Connect to the real gateway: HTTPS, certificate checked, no redirect followed, no proxy setting read."""
+    def models(self, seconds: float) -> Listed:
+        """The models that the service says it has, in about so many seconds, for SIA's own question: a program's never comes here. No
+        tokens are used."""
+        until, said = time.monotonic() + seconds, bytearray()
+        try:
+            status, _, chunks = self.upstream(self.wire.listing, {**self.wire.headers(self.key), "Accept": "application/json",
+                                                                  "Accept-Encoding": "identity", "User-Agent": "sia"}, None, "GET", seconds)
+        except Exception as e:  # noqa: BLE001 - as in handle: no address can have some host names (UnicodeError)
+            return Listed(lost="" if type(e) is TimeoutError else type(e).__name__)
+        try:
+            with contextlib.closing(chunks):
+                for chunk in chunks:
+                    said += chunk
+                    if len(said) > LIST_MAX or time.monotonic() > until:
+                        return Listed()
+        except (OSError, http.client.HTTPException):
+            return Listed()
+        if status == 200:
+            return Listed(tuple(self.wire.listed(_json_object(bytes(said)))))
+        return Listed(refused=status, said=answered(self.wire, status, bytes(said)).error) if self.wire.key_refused(status, bytes(said)) else Listed()
+
+    def upstream(self, path: str, headers: dict, body: bytes | None, method: str = "POST",
+                 seconds: float = UPSTREAM_TIMEOUT_SECONDS) -> tuple[int, dict, Iterator[bytes]]:
+        """Connect to the real gateway: HTTPS, certificate checked, no redirect followed. Through a proxy only for settings that
+        say so (by_proxy), and then inside a tunnel: the proxy learns the service's name, and neither the key nor the talk."""
         u = _base_url(self.settings.base_url, f"{self.settings.section}.base_url")
-        conn = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=UPSTREAM_TIMEOUT_SECONDS,
+        there, proxy = (u.hostname, u.port or 443), launcher.network().proxy if self.settings.by_proxy else None
+        conn = http.client.HTTPSConnection(*((proxy.host, proxy.port) if proxy else there), timeout=seconds,
                                            context=ssl.create_default_context())
+        if proxy:
+            conn.set_tunnel(*there)
         sock = None
         try:
-            conn.connect()
+            try:
+                conn.connect()
+            except OSError as e:
+                if proxy and isinstance(e, (ConnectionRefusedError, socket.gaierror)):
+                    raise NoProxy from e
+                if str(e).startswith("Tunnel connection failed"):
+                    raise ProxyRefused from e
+                if isinstance(e, TimeoutError):
+                    raise NeverThere from e
+                raise
             sock = conn.sock  # conn forgets it when the service says it will close after its answer
             self._socks.add(sock)
             if self.closed:
                 raise OSError("closed")
-            conn.request("POST", u.path.rstrip("/") + path, body, headers)
+            conn.request(method, u.path.rstrip("/") + path, body, headers)
             r = conn.getresponse()
         except BaseException:
             self._socks.discard(sock)
@@ -2586,6 +2938,8 @@ class Gateway:
             try:
                 while not self.closed and (data := r.read1(65536)):  # what already arrived is still there after a stop
                     yield data
+                if r.length:  # read1 says nothing about an answer that ends before its length
+                    raise http.client.IncompleteRead(b"", r.length)
             finally:
                 self._socks.discard(sock)
                 r.close()
@@ -2641,9 +2995,12 @@ class _GatewayRequest(BaseHTTPRequestHandler):
                 self.send_response_only(reply.status)
                 self.send_header("Content-Type", reply.kind)
                 self.send_header("Connection", "close")
+                # In pieces, whose end is marked: some programs take an answer that breaks off for a whole one otherwise.
+                self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
-                for chunk in reply.chunks:
-                    self.wfile.write(chunk)
+                for chunk in filter(None, reply.chunks):
+                    self.wfile.write(b"%x\r\n%b\r\n" % (len(chunk), chunk))
+                self.wfile.write(b"0\r\n\r\n")
             finally:
                 reply.done()
         except (OSError, http.client.HTTPException):
@@ -2653,12 +3010,12 @@ class _GatewayRequest(BaseHTTPRequestHandler):
 
     def _answer(self, gw: Gateway) -> Reply:
         if sum(len(k) + len(v) for k, v in self.headers.items()) > MAX_HEADERS:
-            return _refusal(431, "Request headers too large")
+            return gw.refuse(431, "Request headers too large")
         length = self.headers.get("Content-Length", "0" if self.command != "POST" else "")
         if "Transfer-Encoding" in self.headers or not re.fullmatch(r"[0-9]{1,9}", length):
-            return _refusal(411, "The request must give Content-Length")
+            return gw.refuse(411, "The request must give Content-Length")
         if int(length) > MAX_BODY:
-            return _refusal(413, "Request too large")
+            return gw.refuse(413, "Request too large")
         body = self.rfile.read(int(length))
         if len(body) != int(length):
             raise OSError("short")
@@ -2732,6 +3089,11 @@ class Team:
         mine = [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == agency]
         return mine or [i for i, s in enumerate(self.slots) if s.get("agency", seats.SIA) == seats.SIA]
 
+    def first(self, places: int) -> set[str]:
+        """The programs that new work takes before any other: those of as many slots as there are places, in the order they stand. One
+        behind them gets new work only while they can do none (assign). With slots for Agencies there is none behind (seats.check)."""
+        return {s[r] for s in self.slots[:places] for r in ROLES}
+
     def programs_at(self, i: int) -> dict[str, str]:
         return {r: self.slots[i % len(self.slots)][r] for r in ROLES}
 
@@ -2781,7 +3143,7 @@ def _station(role: str) -> str:
     return "Implement" if role == "implementer" else "Review"
 
 
-def _adapter(kind, behaviors: dict, opencode=None, mcode=None) -> Adapter:
+def _adapter(kind, behaviors: dict, sections: dict) -> Adapter:
     if kind == "claude-code":
         return ClaudeCodeAdapter()
     if kind == "codex":
@@ -2791,34 +3153,40 @@ def _adapter(kind, behaviors: dict, opencode=None, mcode=None) -> Adapter:
     if kind == "fake-codex":
         return FakeCodexAdapter(behaviors)
     if kind == "opencode":
-        return OpenCodeAdapter(opencode_settings(opencode))
+        return OpenCodeAdapter(opencode_settings(sections.get("opencode")))
     if kind == "fake-opencode":
         return FakeOpenCodeAdapter(behaviors)
     if kind == "mcode":
-        return McodeAdapter(mcode_settings(mcode))
-    raise ConfigError(f"SIA did not start: the Kernel config names a program under agent, {kind!r}, that it does not know"
-                      " (only \"claude-code\", \"codex\", \"opencode\", \"mcode\", or for tests \"fake\", \"fake-codex\", "
-                      "\"fake-opencode\").")
+        return McodeAdapter(mcode_settings(sections.get("mcode")))
+    if kind == "cursor":
+        return CursorAdapter(cursor_settings(sections.get("cursor")))
+    if kind == "antigravity":
+        return AntigravityAdapter(antigravity_settings(sections.get("antigravity")))
+    known, fakes = ([f'"{p.name}"' for p in supply.PROGRAMS.values() if p.fake == fake] for fake in (False, True))
+    raise ConfigError(f"SIA did not start: the Kernel config names a program under agent, {kind!r}, that it does not know "
+                      f"(only {', '.join(known)}, or for tests {', '.join(fakes)}).")
+
+
+def slots_of(agent) -> list[dict]:
+    """The slots that the Kernel config's agent names, each with a program for both roles (Team); ConfigError when it is written wrong."""
+    if not isinstance(agent, dict) or "slots" not in agent:
+        name = agent.get("adapter") if isinstance(agent, dict) else None
+        return [dict.fromkeys(ROLES, name if name is None else str(name))]  # _adapter says that it knows none of that name
+    slots = agent["slots"]
+    if not isinstance(slots, list) or not slots or not all(
+            isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES)
+            and ("agency" not in x or (isinstance(x["agency"], str) and x["agency"])) for x in slots):
+        raise ConfigError("SIA did not start: the Kernel config's agent.slots must be a list of slots, each naming the program "
+                          "for Implement (implementer) and for Review (reviewer), for example [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}].")
+    return slots
 
 
 def from_config(agent) -> Team:
-    if not isinstance(agent, dict):
-        agent = {}
-    behaviors = agent.get("behaviors") or {}
-    if "slots" in agent:
-        slots = agent["slots"]
-        if not isinstance(slots, list) or not slots or not all(
-                isinstance(x, dict) and all(isinstance(x.get(r), str) for r in ROLES)
-                and ("agency" not in x or (isinstance(x["agency"], str) and x["agency"])) for x in slots):
-            raise ConfigError("SIA did not start: the Kernel config's agent.slots must be a list of slots, each naming the program "
-                              "for Implement (implementer) and for Review (reviewer), for example [{\"implementer\": \"claude-code\", \"reviewer\": \"codex\"}].")
-    else:
-        kind = agent.get("adapter")
-        slots = [{r: kind for r in ROLES}]
-    adapters = {}
+    slots = slots_of(agent)
+    agent = agent if isinstance(agent, dict) else {}
+    behaviors, adapters = agent.get("behaviors") or {}, {}
     for slot in slots:
         for role in ROLES:
             if slot[role] not in adapters:
-                adapters[slot[role]] = (CursorAdapter(cursor_settings(agent.get("cursor"))) if slot[role] == "cursor" else
-                                        _adapter(slot[role], behaviors, agent.get("opencode"), agent.get("mcode")))
+                adapters[slot[role]] = _adapter(slot[role], behaviors, agent)
     return Team(slots, adapters)

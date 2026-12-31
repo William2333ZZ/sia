@@ -153,7 +153,7 @@ class CursorCall(unittest.TestCase):
         self.upstream = list(answers)
         end = self.end()
         self.assertIsInstance(end, runs.Paused, end)
-        for words in ("implementer", "Cursor", f"The model {MODEL}", "itself answered", "no outage", "did not go wrong",
+        for words in ("implementer", "Cursor", f"The model {MODEL}", "is not there", "no outage", "did not go wrong",
                       "cursor.models.implementer", "cursor.base_url", "`sia resume 1`"):
             self.assertIn(words, end.reason)
         for words in ("was not available", KEY, "models.invalid", "some-group", "\n"):
@@ -206,8 +206,10 @@ class CursorCall(unittest.TestCase):
         self.k.runs.end_segment(self.a, self.gone([(503, GONE)] * 5))
         self.assertEqual(self.verdict().when, "person", "no timer carries it on")
         self.assertIn("cursor", self.held(), "one such Run is enough: the next would end the same")
+        for said in (self.verdict().why, self.held()["cursor"].recover):
+            self.assertIn("cursor.models.implementer", said, "each says by itself what to change")
         said = self.k.status()[1]
-        for words in ("SIA paused new work for Cursor", f"the model {MODEL}", "itself answered", "cursor.models.implementer",
+        for words in ("SIA paused new work for Cursor", f"the model {MODEL} is not there", "cursor.models.implementer",
                       "cursor.base_url", "sia resume 1", "sia unpause"):
             self.assertIn(words, said)
         self.assertNotIn("was not available", said)

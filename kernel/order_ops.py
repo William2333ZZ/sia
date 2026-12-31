@@ -18,6 +18,7 @@ from kernel.records import exactly_now
 READY = "ready-for-agent"
 FAILED_LABEL = "sia-failed"
 TAKEN_BACK = "taken back"  # the memo of a yes that came to nothing (desks.TakenBack); other memos hold a sentence
+CHANGED = ":changed"  # added to an inbox item's key each time it is asked again, because the Order it shows has changed
 LONGEST_ORDER = 60_000  # characters. GitHub takes 65,536, and a note from the decision maker comes on top
 TRIAGE_LABELS = ("needs-triage", "needs-info", READY, "ready-for-human", "wontfix")
 
@@ -257,12 +258,12 @@ def _approve_as_shown(k, a: dict, desk: desks.Desk, orders: dict[str, int], ask,
         orders = {of: n for of, n in orders.items() if why[of] not in ("", TAKEN_BACK)}
         if not orders:
             return not back, note, back
-        again, nth, changed = again + ":changed", str(int(nth or 1) + 1), ". ".join(why[of] for of in orders)
+        again, nth, changed = again + CHANGED, str(int(nth or 1) + 1), ". ".join(why[of] for of in orders)
 
 
 def _when_said(dm, key: str) -> str | None:
-    """When the person said yes to this inbox item; None when the triage agent did. Without an inbox they answer on the spot."""
-    if hasattr(dm, "decided_by") and dm.decided_by(key) == "triage":
+    """When the person said yes to this inbox item; None when the yes is not their answer to it. Without an inbox they answer on the spot."""
+    if hasattr(dm, "decided_by") and dm.decided_by(key) != "human":
         return None
     return (dm.item(key) or {}).get("answered_at") or exactly_now()
 
@@ -436,6 +437,15 @@ def op_file_issue(k, a, op):
     return True, {"issue": n}, f"Filed #{n}. It waits for triage."
 
 
+def _decided(desk: desks.Desk, n: int, issue: dict | None) -> str:
+    """What was decided on Order n itself: "close", "approve", or "no" when the person holds it or took it back, so that only
+    their own yes counts; "" for nothing yet."""
+    if not issue or issue["state"] != "open":
+        return "close"
+    rec = desk.items.get(n)
+    return "approve" if rec.get("approved") else "no" if rec.get("no") else ""
+
+
 def op_suggest_label(k, a, op):
     desk = desks.of_run(k, a)
     gh = desk.gh
@@ -449,15 +459,22 @@ def op_suggest_label(k, a, op):
         raise workflow_host.OpError(f"#{n} does not exist")
     if label == READY and (why := desks.wrong_queue(desk, issue)):  # what cannot be approved is not put to the decision maker
         raise workflow_host.OpError(f"{desk.show(n)} cannot be approved: {why}")
-    if label == READY and desk.items.held(n) and workflow_host.decision_maker(k).item(workflow_host.key(a, "label")) is None:
-        # Once the person was asked, their answer decides: a yes that they gave after the hold counts.
-        raise workflow_host.OpError(f"{desk.show(n)} cannot be approved: the decision maker holds it")
+    before = ""
+    if label == READY:
+        # What is decided on the Order itself stands, whatever the triage agent says about the suggestion. Once the person
+        # was asked, their answer decides: a yes that they gave after a hold counts.
+        dm, key = workflow_host.decision_maker(k), workflow_host.key(a, "label")
+        asked = any(dm.item(key + again) for again in ("", CHANGED))
+        judged = hasattr(dm, "record_for") and dm.record_for(key)
+        before = "" if asked or judged else _decided(desk, n, issue)
+        if before in ("close", "no"):
+            raise workflow_host.OpError(f"{desk.show(n)} cannot be approved: "
+                                        + ("it is closed" if before == "close" else "the decision maker holds it or took it back"))
     said = f"The review in Run {a['number']} suggests the label {label}." + (f" It says, written by AI: {note}" if note else "")
     workflow_host.once(k, a, "comment", lambda: desks.put(desk, a["id"], "comment", n, body=said))
     applied, dm_note = True, ""
-    if label == READY:
+    if label == READY and not before:
         # While the first gate holds, ready-for-agent needs the decision maker's approval (or the triage agent's on its behalf, ADR-0022).
-        dm = workflow_host.decision_maker(k)
         source = workflow_host.filed_by(k, desk.name).get(n) or desk.items.get(n).get("source")
         mine = source == a["id"]
         src = next((o for o in k.runs.all() if o["id"] == source), None)
@@ -465,7 +482,7 @@ def op_suggest_label(k, a, op):
         touched = workflow_host.kernel_paths(note)
 
         def ask(issues: dict, again: str, changed: str) -> tuple[bool, str]:
-            key, issue = workflow_host.key(a, "label") + again, issues[n]
+            this, issue = key + again, issues[n]
             reach = workflow_host.kernel_reach(issue.get("body", "")) if desk.is_sia and desk.project_of(issue.get("labels")) is None else ""  # #379 / #930
             matter = "\n\n".join([
                 "Kind of matter: approve or not (the reviewer suggests labelling this follow-up ready-for-agent; the "
@@ -485,17 +502,22 @@ def op_suggest_label(k, a, op):
             ok, dm_note = dm.approve(
                 decision.LABEL_APPROVAL, f"{desk.show(n)}, as the review suggests it:\n{triage.quoted(note)}" + (f"\nKernel note: {reach}" if reach else "")
                 + (f"\nAsked again: {changed}." if changed else "") + f"\n\nThe Order, with its whole text:\n\n{as_shown(desk, n, issue)}",
-                key, shows_orders=True, attempt=a, issue=desk.issue(n), escalate=escalate,
+                this, shows_orders=True, attempt=a, issue=desk.issue(n), escalate=escalate,
                 screen=f"{issue.get('title', '')}\n{note}" + ("" if desk.is_sia else f"\n{issue.get('body') or ''}"),
-                matter=matter, open_items=open_items, ref="" if desk.is_sia else desk.show(n))
-            workflow_host.once(k, a, "trace" + again, lambda: workflow_host.trace(k, a, n, key, f"label #{n} ready-for-agent", ok, dm_note))
+                matter=matter, open_items=open_items, ref="" if desk.is_sia else desk.show(n),
+                decided=None if asked else lambda: _decided(desk, n, gh.get_issue(n)))
+            if not ok and (word := _settle_rejected(k, a, n, this)):
+                ok, dm_note = dm.stands(dm.record_for(this), word)
             if not ok:
                 k.record.event("label_rejected", a["id"], **desk.ref(n), label=label, note=dm_note)
-                _settle_rejected(k, a, n, key)
+            workflow_host.once(k, a, "trace" + again, lambda: workflow_host.trace(k, a, n, this, f"label #{n} ready-for-agent", ok, dm_note))
             return ok, dm_note
 
         def lock(n: int, dm_note: str, again: str, seen: str) -> None:
-            said = _when_said(dm, workflow_host.key(a, "label") + again)
+            said = _when_said(dm, key + again)
+            if desk.items.get(n).get("approved") and not (said and dm_note.strip()):
+                desks.put(desk, a["id"], "add_label", n, label=READY)  # in force already, and the person adds nothing to it
+                return
             approve_and_lock(desk, n, f"{'the decision maker' if said else 'SIA'} approved what the review suggested", a["id"],
                              note=dm_note, by=desks.BY_PERSON if said else desks.BY_SIA, screened=seen, said=said)
 
@@ -507,35 +529,46 @@ def op_suggest_label(k, a, op):
         ("is done." if applied else "is not done: the decision maker did not approve it.") + _said(dm_note)
 
 
-def _settle_rejected(k, a: dict, n: int, key: str) -> None:
+def _settle_rejected(k, a: dict, n: int, key: str) -> str:
     """The Kernel carries out what the triage agent decided by itself, "reject and close" and "merge into #N" (the decision
     maker can still overrule; open it again first, `sia order back`). Merge: append this Order's body as written to #N (if #N was locked,
-    lock it again with the appended text), then close this one with a note."""
+    lock it again with the appended text), then close this one with a note. It looks at the Order right before each of these:
+    returns what was decided there meanwhile (_decided), which stands instead, or ""."""
     dm = workflow_host.decision_maker(k)
     rec = dm.record_for(key) if hasattr(dm, "record_for") else None
-    if not rec or (rec.get("final") or {}).get("by") != "triage":
-        return
-    p = rec.get("proposal") or {}
+    p = (rec or {}).get("proposal") or {}
+    into = p.get("into") if p.get("decision") == "merge" else None
+    if ((rec or {}).get("final") or {}).get("by") != "triage" or not (into or p.get("reject_kind") == "close"):
+        return ""
     desk = desks.of_run(k, a)
     gh = desk.gh
-    if p.get("reject_kind") == "close":
-        workflow_host.once(k, a, "close", lambda: gh.close(n, "", not_planned=True))
-    elif p.get("decision") == "merge":
-        into = p["into"]
 
-        def merge() -> bool:
-            target, mine = gh.get_issue(into), gh.get_issue(n) or {}
-            body = f"{target['body']}\n\n---\nMerged from #{n} (SIA decided it, {p.get('rule', '')}): {mine.get('title', '')}\n\n" \
-                   f"{mine.get('body', '')}"
-            gh.edit_body(into, body)
-            if desk.items.get(into).get("lock"):
-                version = desk.items.lock(into, target["title"], body, f"merged from #{n}")
-                k.record.event("item_locked", a["id"], **desk.ref(into), version=version, reason=f"merged from #{n}")
-            return True
-        workflow_host.once(k, a, "merge", merge)
-        workflow_host.once(k, a, "close", lambda: desks.close(desk, n, f"SIA merged this Order into #{into}, for the decision maker.", a["id"],
-                                                                    not_planned=True))
+    def merge() -> str:
+        target, mine = gh.get_issue(into), gh.get_issue(n)
+        if _decided(desk, into, target) == "close":  # nobody would do what this one asks for, so it stays as it is
+            return "close"
+        if word := _decided(desk, n, mine):
+            return word
+        body = f"{target['body']}\n\n---\nMerged from #{n} (SIA decided it, {p.get('rule', '')}): {mine.get('title', '')}\n\n" \
+               f"{mine.get('body', '')}"
+        gh.edit_body(into, body)
+        if desk.items.get(into).get("lock"):
+            version = desk.items.lock(into, target["title"], body, f"merged from #{n}")
+            k.record.event("item_locked", a["id"], **desk.ref(into), version=version, reason=f"merged from #{n}")
+        return ""
+
+    def close() -> str:
+        word = _decided(desk, n, gh.get_issue(n))
+        if not word:
+            said = f"SIA merged this Order into #{into}, for the decision maker." if into else ""
+            desks.close(desk, n, said, a["id"], not_planned=True)
+        return "" if word == "close" else word  # closed already, by a try that was cut off
+
+    word = workflow_host.once(k, a, "merge", merge) if into else ""
+    word = word or workflow_host.once(k, a, "close", close)
+    if into and not word:
         k.record.event("item_merged", a["id"], **desks.tag(a, {"issue": n, "into": into}))
+    return word
 
 
 def op_open_pr(k, a, op):

@@ -1,88 +1,59 @@
 # Changelog
 
-On `master` since 0.3.0:
+## 0.4.0 (2026-12-31)
 
-- You need no git for your own edits. In a folder where nobody but SIA ever made a commit, SIA saves a version of what you changed
-  each time before it uses what is there, and names the new files that it leaves out. `sia project saves <name> yes` or `no`
-  changes that for a folder, and so does a button on the project's page.
-- When git has to stop while finished work comes into your folder, SIA takes back what had come by then, also after the computer
-  went off. What you changed since then stays.
-- SIA says how to find its app: press Command and Space, type SIA, press Enter, or on Linux type SIA in the list of your apps.
-  `sia start` and `sia open --app` say so, and so does the page once it is closed.
-- A page that you opened with a click can stay open for good. After an update of SIA it goes over to the new one by itself, while
-  you are at nothing there, and what you wrote stays. A page that is open during this update cannot do that yet: click SIA once
-  more.
-- Loading the page again no longer loses SIA's last answer to a wish, nor the page of a wish that you just sent.
-- `sia status 12` calls an Order done only once its change is in. Before, it said so between Review and Check already.
-- `sia status` says when the guard has not looked for more than five minutes while SIA runs, with when it last looked and
-  the command that prints its job again. `docs/operator-guide.md`, under Keep it running, says what to do with it. Each command
-  that stands there under “Held up” is in one line now, so you can copy it.
-- The page's first view shows the whole factory at once. On a screen of 1920 by 1080 you need not scroll: whether SIA runs well,
-  what waits for you, the last hour of each Line, and on the same clock the tokens that SIA writes and how hard the computer
-  works. A piece in work says what it uses right now, and the last twenty of a Line are marks beside its name.
-- With Cursor, a command that a station left running no longer holds up its work. Cursor waited ten minutes for such a command,
-  a browser that hung for example, and then ended with an error, so that SIA asked for all of the work again. Now a station is
-  over when it says so, and what it left running ends with it.
-- With Cursor, work is no longer lost because the model once said nothing. Cursor keeps such an empty message in its talk,
-  also when a command that it had left running ends at the last moment. Some model services then refuse all that comes after
-  it, and a change that Review had passed failed on its last step. SIA leaves the empty message out now.
-- SIA needs less of your disk while it works. For each call Cursor unpacks 380 MB, and that goes as soon as the call is over.
-  Before, all of it stayed until the whole piece of work was done, also while that waited for your answer. So SIA asks for
-  2 GB of free space now, no longer for 6. With less it starts nothing new, says so in `sia status`, and goes on by itself once
-  there is more.
-- An Order that failed no longer begins from nothing when it is tried again. The new Run gets the whole change of the one that
-  failed and what Review said of it last, puts in what still fits, and repairs what stopped it. Review judges all of it anew. On
-  the page of an issue that did not work, SIA says that it kept the change. What you answered to its questions goes along.
-  When another change to SIA's own part came in while the failed one was made, the new Run begins from nothing.
-- SIA tries an Order that failed once more by itself, when Review had judged its change. Only when that fails too does it wait for
-  you. A change to the Kernel still waits at once, and so does an Order for which you have to do something first. The page has it up
-  next with "One more try", and says what stopped the last one.
-- When SIA's own proposal ran into a merge conflict, SIA sent it back without a word of that, as the note about it stood in a part
-  of the Order that no station reads. The note has a heading of its own now, and both stations get it.
-- SIA deletes the copies of finished work by itself two weeks after that work ended. Before, they stayed until you ran
-  `sia tidy`. Its record and logs stay, and so do the copies of work that failed or was given up. Folders that a tool had closed
-  for writing, such as those of Go's module cache, go now too.
-- Any folder on your computer can be a project, also when SIA's own Orders are on GitHub. Nothing about it goes to GitHub, and
-  what SIA finishes comes into that folder when you say so.
-- A folder without a git commit gets its first one from SIA when you say so. What can hold a secret, large files, links that lead
-  out of their folder and what tools make anew stay out of it, and SIA names them first. SIA also suggests a command that tests
-  the project, where it finds one.
-- A project without tests can be connected with `--check true`. SIA then says that it has none yet, and not that they pass. On
-  the project's page one button asks SIA for the first ones, with the words already in the wish.
-- On the page all of this goes by clicks: Connect a Project…, then your folder. You type no command, and need no account on GitHub.
-- On the page a question begins with the title that its agent gave it, and nothing of it stands there twice. What SIA says beside
-  a question is written for you, without the letters of its own rules.
-- When SIA asks you something, it is one plain question now, with what decides it and two to four answers, SIA's own pick
-  first. On the page each answer is a button.
-- What SIA finished for a project is told in English under four headings: What changed, What ran, How to try it and What was
-  not done. The first sentence says what you will notice. `sia status`, the page and the pull request show the same text.
-- When a piece of work ends, SIA says why in English, on every Line.
-- On macOS a station can look at a web page that it made. It downloads a small browser without a window for that, and uses
-  it only for a page that is a file.
-- What Review finds only at its second look becomes an Order of its own, unless it breaks something that worked, can do harm
-  or shows that a condition of the Order is not met at all. An Order that Review suggests has a title in plain words.
-- The form of a Line's definition is described on one screen, at the top of `sia/definition.py`.
-- A new home starts from version 356 of SIA's own part. A home whose own part nobody changed gets it with the update.
-- A press on the page waits out a short break of GitHub, for about 20 seconds, before it says that SIA was not reached.
-- `sia status` after `sia demo` no longer says that the change of the demo is not in its folder yet.
-- On macOS, a program that crashes in SIA's sandbox opens no window on your screen any more. Google Chrome did so when an agent
-  wanted to look at a web page that it had made, because the sandbox does not let Chrome start.
-- The page shows at one glance that work goes on: where an issue is in work, its mark blinks softly, on the Lines, in the
-  last hours, in the lists and on its own page. "Lines" in the navigation blinks with them, on every view. When SIA stands
-  still, nothing blinks. At a station, what is in work stands first.
-- The page no longer stands still because of one record or one setting in a form that it does not know. It leaves that one
-  out and says that something may be missing.
-- An Order for the Kernel that you approved keeps your yes and waits in line while another change to the Kernel is under way.
-  It starts by itself after that. Two at the same time could not both go in, as each is made from the Kernel in use.
-- When everything that you approved has to wait for something else first, SIA says so. It used to say that the queue is empty.
-- Where SIA picks its own work: two of its Orders that fail in a row stop it until you say so, also when it had taken a break in
-  between because nothing was to be proposed. That break made it forget the first failure.
-- What SIA tells you about a finished change is the note that it checked. Where a reviewer had left two that differ, you saw the
-  other one.
-- When a model's answer grows too long and is cut off, SIA goes on from where the work was, with Cursor and with Claude Code. It
-  used to begin that step from nothing, which could lose more than an hour.
-- Where the keeper judges Orders by itself (`keeper.screen` is `agent`), it no longer leaves one to you only because it quoted
-  more of a long sentence than SIA had shown it.
+Give SIA any folder on your computer, let Google's Gemini do the work if you like, see the whole factory on one screen, and lose
+less work when something fails.
+
+New:
+
+- Any folder on your computer can be a project, by clicks alone: Connect a Project…, then your folder. It needs no account on GitHub,
+  no command and no tests yet. SIA makes the first commit when you say so, and names what stays out of it, such as secrets and
+  large files. Where nobody but SIA commits, it saves a version of your own edits each time before it uses what is there.
+  A project without tests has a button that asks SIA for the first ones.
+- Google's Gemini can do the work, as one more choice beside Cursor and Claude Code: `sia start --agent antigravity`, in a new SIA
+  and in one that you use already. You need Google's program for it, Antigravity, and a Gemini API key with billing, which that
+  program never sees. It gets the same guide as Cursor, poteto's pstack. SIA tries it first and asks before it takes over, and
+  the same command with the old program's name changes back. This is new: Orders were done with the real program and a
+  scripted model on a Mac, and no Gemini model has done work in SIA yet. On Linux you turn it on yourself first.
+- When you name a model service, SIA offers the models that it has, and you choose one by its number. A wrong key is said at once.
+- The page's first view shows the whole factory without scrolling, on a screen of 1920 by 1080: whether SIA runs well, what waits
+  for you, the last hour of each Line, and on the same clock the tokens that SIA writes and how hard the computer works. Where an
+  issue is in work, its mark blinks softly. When SIA stands still, nothing does.
+- An Order that failed is tried once more by itself, when Review had judged its change. The new Run begins with that change and
+  with what Review said of it, and what you answered goes along. Only when that fails too does it wait for you.
+- When SIA asks you something, it is one plain question with two to four answers, its own pick first. On the page you click one.
+- What SIA finished is told in English under four headings, and begins with one sentence on what you will notice.
+- After an update a page that you opened with a click goes over to the new one by itself, while you are at nothing there.
+- On macOS a station can look at a web page that it made.
+
+Look here before you update:
+
+- SIA deletes the copies of finished work by itself now, two weeks after that work ended. Before, they stayed until you ran
+  `sia tidy`. Its record and logs stay, and so do the copies of work that failed or was given up.
+- A page that is open during this update cannot go over to the new one yet. Click SIA once more.
+- `sia cursor-login` asks for the key before the model now. A script that answers its questions has to follow.
+
+Fixed:
+
+- With Cursor, a command that a station left running held up its work for ten minutes and then lost it. Now the station is over
+  when it says so. Work was also lost when the model once said nothing. SIA leaves such an empty message out now.
+- When a model's answer grows too long and is cut off, SIA goes on from where the work was, with Cursor and with Claude Code.
+  It used to begin that step from nothing.
+- What you decide on an Order stands, also when SIA is judging that Order at the same moment.
+- SIA needs 2 GB of free disk space, no longer 6. What Cursor unpacks for a call goes as soon as that call is over.
+- The limit on tokens for a day counts each program by itself, so after a change of program the new one has its whole day.
+- When git has to stop while finished work comes into your folder, SIA takes back what had come by then.
+- When a change of SIA's own part ran into a merge conflict, the stations are told so. Before, that note did not reach them.
+- On macOS, a program that crashes in the sandbox opens no window on your screen.
+- `sia status` calls an Order done only once its change is in, says when the guard has stopped looking, and puts each command
+  that you can copy in one line. When work ends, it says why in English.
+- What Review finds only at its second look becomes a follow-up Order, unless it breaks what worked before, can do harm or
+  shows that the Order is not met.
+
+To upgrade from 0.3.0: `git fetch --tags`, then `sia switch-kernel v0.4.0 --repo .` in your clone, or run the README's install line
+and `sia switch-kernel`. The config and the records keep their format. SIA's own part follows at the next Run in a home where
+nobody changed it. Each switch has a `--back`. Linux is still experimental: the whole test suite passes on Ubuntu 22.04.
 
 ## 0.3.0 (2026-12-28)
 

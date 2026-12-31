@@ -259,6 +259,16 @@ CHECKLIST = {
         "tests": ("tests.test_codex", "tests.test_cost_accounting", "tests.test_calls", "tests.test_oldest_python",
                   "tests.test_finding_programs", "tests.test_prompt_prereqs"),
     },
+    "kernel/gemini.py": {
+        "prevents": "Only the three requests that Google's own program sends for a model pass through the gateway to Google's "
+                    "service, and its answers are read truly: the tokens, a refused key, a quota that is used up.",
+        "asks": ("Can any other request pass, such as one that lists or stores something under the person's key?",
+                 "Could the tokens of an answer be counted too low, or a count for nothing be taken for a small answer?",
+                 "Is a refused key, a used-up quota or a missing model read only from the service's own fields, never from "
+                 "the words of its message or of the model?",
+                 "Does this file still send nothing, write no file and start no process?"),
+        "tests": ("tests.test_gemini",),
+    },
     "kernel/supply.py": {
         "prevents": "Each agent program has exactly one row: which family it counts as (instance state, plan and "
                     "plan usage go by it), its name for people, whether it reports dollars; "
@@ -350,6 +360,16 @@ CHECKLIST = {
         "asks": ("Do these commands still run in the sandbox? Does the data handed to them now include places in "
                  "the Kernel store or anything writable?",),
         "tests": ("tests.test_own_commands",),
+    },
+    "kernel/command_tool.py": {
+        "prevents": "What runs an agent's commands inside the sandbox keeps nothing alive after the call and tells the agent how "
+                    "each command really ended.",
+        "asks": ("Does every command still end with all that it started: at its time limit, when it is called off, and when the "
+                 "program that uses the tool is done?",
+                 "Are a failed command, one that was stopped and one that never ran still told apart, and is it still said when "
+                 "output is left out?",
+                 "Does it still open no network connection and need the standard library alone?"),
+        "tests": ("tests.test_command_tool",),
     },
     "kernel/desks.py": {
         "prevents": "An Order's number is only valid in its own repo; approval and lock records never cross to an Order with the same number in another repo; "

@@ -22,7 +22,7 @@ import signal
 import socket
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from kernel import agents, candidate_checks, config, filelock, gates, github_channel, kernel_gate, kernels, launcher, limits, line_packages
@@ -171,7 +171,9 @@ def _tool(name: str, required: bool, fix: str, found: launcher.Found | None = No
     found = found or launcher.find(name)
     if not found.path:
         return Check(False if required else None, found.missing(), fix)
-    return Check(True, f"{launcher.version(found) or found.plain} at {found.path}")
+    said = launcher.version(found)
+    number = said[:1].isdigit() and found.plain not in said  # and no name with it
+    return Check(True, f"{f'{found.plain} {said}' if number else said or found.plain} at {found.path}")
 
 
 def _gh(raw: dict | None) -> list[Check]:
@@ -210,7 +212,7 @@ def _home(k, raw: dict | None, installed: bool) -> list[Check]:
         if installed:
             k.config.startable(k)
         else:
-            config.check(k.config.real)
+            config.check(k.config.file, k.config.change)
             launcher.use_network(k.config.network(required=True))
     except limits.NoRunMayStart as e:
         why, _, fix = limits.refusal_reason(e).partition("\n")
@@ -315,35 +317,42 @@ def _on_linux(names: list[str], opted) -> list[Check]:
 
 
 def _logins(k, raw: dict) -> list[Check]:
-    """Each real agent program ready to work, by one tiny call in a throwaway folder: the live check before every dispatch
-    (login_check.check), or, for a program that works through the Kernel's model gateway, a word of its own."""
-    out = []
+    """Each real agent program ready to work (_login). One that only stands behind the others and cannot is no more than a note:
+    new work goes on without it."""
+    cfg, out = k.config.checked(), []
+    first = agents.from_config(cfg.agent).first(cfg.parallel_attempts)
     for name in _real_programs(k, raw):
-        plain = supply.program(name).plain
-        if name in agents.GATEWAY_SETTINGS:
-            stopped = model_login.check(k, name)
-            if stopped is None:
-                out += [Check(True, f"{plain} reaches its model and answers in the sandbox"), *_still_on_record(k, name)]
-                out += [Check(None, f"Orders do not need this model: {x.why}", x.fix) for x in model_login.spare(k, name)]
-            elif stopped.until:  # nothing to mend: it goes on by itself
-                out.append(Check(None, f"{plain} was not asked: {stopped.why} It goes on tomorrow",
-                                 f"To go on today, raise that limit in {k.config.real}."))
-            else:
-                out.append(Check(False, f"{plain} cannot work: {stopped.why}", stopped.fix))
-            continue
-        root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
-        try:
-            why = login_check.check(k, name, root / "check")
-        except login_check.Untold as e:
-            out.append(Check(False, f"nobody can tell whether {plain} works: {e}", e.fix))
-            continue
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
-        out += [Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip())] if why else [
-            Check(True, f"{plain} is logged in" + (" and answers in the sandbox" if name in login_check.LIVE else
+        found = _login(k, name)
+        out += found if name in first else [c if c.ok is not False else replace(
+            c, ok=None, says=f"{c.says.rstrip('.')}. New work does not need it: its seat stands behind the others") for c in found]
+    return out
+
+
+def _login(k, name: str) -> list[Check]:
+    """One tiny call of this program in a throwaway folder: the live check before every dispatch (login_check.check), or, for a
+    program that works through the Kernel's model gateway, a word of its own."""
+    plain = supply.program(name).plain
+    if name in agents.GATEWAY_SETTINGS:
+        stopped = model_login.check(k, name)
+        if stopped is None:
+            return [Check(True, f"{plain} reaches its model and answers in the sandbox"), *_still_on_record(k, name),
+                    *(Check(None, f"Orders do not need this model: {x.why}", x.fix) for x in model_login.spare(k, name))]
+        if stopped.until:  # nothing to mend: it goes on by itself
+            return [Check(None, f"{plain} was not asked: {stopped.why} It goes on tomorrow",
+                          f"To go on today, raise that limit in {k.config.real}.")]
+        return [Check(False, f"{plain} cannot work: {stopped.why}", stopped.fix)]
+    root = Path(os.path.realpath(tempfile.mkdtemp(prefix="sia-doctor-")))
+    try:
+        why = login_check.check(k, name, root / "check")
+    except login_check.Untold as e:
+        return [Check(False, f"nobody can tell whether {plain} works: {e}", e.fix)]
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    if why:
+        return [Check(False, f"{plain} cannot work: {why}", login_check.what_to_do(k, name).strip())]
+    return [Check(True, f"{plain} is logged in" + (" and answers in the sandbox" if name in login_check.LIVE else
                                                    " (its stored login; the first call tells whether it still works)")),
             *_still_on_record(k, name)]
-    return out
 
 
 def _still_on_record(k, name: str) -> list[Check]:
@@ -637,5 +646,5 @@ def agent_option(p: argparse.ArgumentParser) -> None:
     """--agent, for the commands that make a home."""
     first, *others = (supply.program(x) for x in supply.STARTERS)
     p.add_argument("--agent", choices=supply.STARTERS, help=(
-        f"the program that does the work in a new home: {first.name}, the default, or "
+        f"the program that does the work: {first.name}, the default for a new home, or "
         + " or ".join(f"{x.name} for {x.plain}" for x in others)))

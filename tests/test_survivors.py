@@ -146,7 +146,7 @@ class WhereTheHomeIs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             home = Path(os.path.realpath(t))
             with mock.patch.object(launcher, "READ_DENY_ROOTS", ("/Users/nobody",)), \
-                    mock.patch.object(config, "check", lambda f: (None, mock.Mock(programs=set()))):
+                    mock.patch.object(config, "check", lambda *a: (None, mock.Mock(programs=set()))):
                 with self.assertRaisesRegex(ConfigError, "home folder"):
                     k = supervisor.Kernel(home)
                     k.config.startable(k)

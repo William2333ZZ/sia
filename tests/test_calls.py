@@ -194,7 +194,10 @@ class WhatAStopHolds(Case):
 
 
 class AQuestionToAServiceThatDoesNotPlayFair(unittest.TestCase):
-    """calls.ask over a real connection, to a service on this machine that ends its answer by closing."""
+    """calls.ask over a real connection, to a service on this machine that ends its answer by closing. length: what it says of the
+    answer's length before, if anything."""
+
+    length: int | None = None
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -211,6 +214,8 @@ class AQuestionToAServiceThatDoesNotPlayFair(unittest.TestCase):
             def do_POST(self) -> None:
                 self.rfile.read(int(self.headers["Content-Length"]))
                 self.send_response(200)
+                if test.length is not None:
+                    self.send_header("Content-Length", str(test.length))
                 self.end_headers()
                 try:
                     test.answer(self.wfile)
@@ -255,6 +260,13 @@ class AQuestionToAServiceThatDoesNotPlayFair(unittest.TestCase):
                 ending, out = self.ask(1)
                 self.assertEqual((ending, out.output), ("error", "it did not answer in time"))
                 self.assertTrue(self.gone.wait(5), "it is still being read")
+
+    def test_an_answer_that_ends_before_its_length_is_no_answer(self):
+        said = json.dumps({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]}).encode()
+        self.answer = lambda wfile: wfile.write(said)
+        for self.length, came in ((len(said), ("ok", "ok")), (len(said) + 1, ("error", "the connection was lost inside the model's answer"))):
+            ending, out = self.ask(20)
+            self.assertEqual((ending, out.output), came)
 
     def test_the_tokens_it_reports_cannot_fill_the_day(self):
         def answers(**usage) -> None:

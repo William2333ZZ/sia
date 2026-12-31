@@ -34,7 +34,7 @@ from kernel import filelock, runs
 STATE_FORMAT = 1
 # The release this Kernel is. CHANGELOG.md's newest heading and the README's newest release say the same
 # (tests.test_release).
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 RUNNING_ROOT = Path(os.path.realpath(Path(__file__).parent.parent))  # which tree this process's code comes from
 FORMAT_RE = re.compile(r"^STATE_FORMAT = (\d+)$", re.M)
 # When the dispatcher moves to a new Kernel it restarts itself with its original command line (kernel/cli.py records it at start).
@@ -615,6 +615,11 @@ def hand_over(argv: list[str], elsewhere: str = "") -> None:
                   ", or use its own `sia doctor` and `sia project onboard`." if known.cmd == "start" else
                   ", then click SIA again." if clicked else "."))
         sys.exit(runs.EXIT_SAID if clicked else runs.EXIT_REFUSED)
+    names = any(word.partition("=")[0] == "--agent" for word in argv)
+    if known.cmd == "start" and names and "def take_over(" not in (target / "kernel" / "start.py").read_text(errors="replace"):
+        print(f"This home's current Kernel, {cur}, is older than `sia start --agent` for a home that is there already. Switch the home to a "
+              f"newer Kernel first (`sia switch-kernel{'' if archived(RUNNING_ROOT) else ' <version>'}`), then type this again.")
+        sys.exit(runs.EXIT_REFUSED)
     doctor = target / "kernel" / "doctor.py"
     if elsewhere and not (doctor.is_file() and "def elsewhere(" in doctor.read_text(errors="replace")):
         print(f"{elsewhere}\n")

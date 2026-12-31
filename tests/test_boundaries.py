@@ -57,6 +57,8 @@ PROCESS_STARTERS = {
                          "it can; after a click, the system's own program that shows a notification",
     "kernel/merge.py": "runs git merge-file only on files the Kernel wrote, in a temporary directory the Kernel made (ADR-0016)",
     "kernel/fake_agent.py": "the fake agent for tests, which itself runs in the sandbox",
+    "kernel/command_tool.py": "an agent's commands, for a program that cannot run one in the sandbox; it runs there itself, started by "
+                              "that program (ADR-0053)",
     "kernel/github_channel.py": "runs the logged-in gh of this machine outside the sandbox, only on the one repo the Kernel config "
                                 "names (ADR-0010)",
     "kernel/publish.py": "runs git in the Kernel's own kernel/state/publish/repo.git, and pushes and fetches the publishing "
@@ -259,11 +261,13 @@ LAYERS = {
     "filelock": (0, ()), "records": (0, ("filelock", "supply")), "limits": (0, ("supply",)),
     "supply": (0, ()),  # not in the table: the agent programs and the supplier each belongs to
     "egress": (0, ()),  # not in the table: the Linux sandbox's way out (ADR-0039); standard library only
+    "gemini": (0, ("records",)),  # not in the table: how Google's Gemini service speaks; the gateway in agents asks it
     "boundaries": (0, (PEERS,)), "survivors": (0, (PEERS,)), "zone_copy": (0, (PEERS,)), "merge": (0, (PEERS,)),
     "ownership": (0, (PEERS,)), "versions": (0, (PEERS,)), "plan_usage": (0, (PEERS,)),
     "processes": (0, ()),  # not in the table: which process a recorded number stands for
     "kernel_line": (0, (PEERS,)),  # not in the table: the Kernel Line's lists; zone_copy and versions read them
     "fake_agent": (0, ()),  # not in the table: the test agent program, run as a process
+    "command_tool": (0, ()),  # not in the table: a tool that an agent program runs in the sandbox, as a process
     # 1: the Run record and the config in force
     "runs": (1, ()), "config": (1, ("launcher", "agents")),
     "kernel_approval": (1, ()),  # not in the table: the person's approval of a Kernel change

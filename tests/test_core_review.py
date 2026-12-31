@@ -21,7 +21,7 @@ from tests.test_kernel_line_open import Real
 from tests.test_language import REPO, held_back
 
 RULES = kernel_line.RULES
-ORDINARY = "kernel/own_commands.py"  # the only .py in the "other core" kind (the rest are in the gate's trusted base, see TrustedBase)
+ORDINARY = "kernel/own_commands.py"  # of the "other core" kind (nearly every .py is in the gate's trusted base, see TrustedBase)
 
 
 def good_answer(rels: list[str], judge: str = core_review.HOLDS, verdict: str = core_review.PASS) -> str:
@@ -48,7 +48,7 @@ class GateInCoreMode(Real):
 
     def test_every_ordinary_core_python_file_can_be_edited_when_the_tier_is_on(self):
         plain = [f for f in kernel_line.FROZEN if RULES.kind_of(f) == "core" and f.endswith(".py")]
-        self.assertEqual(plain, [ORDINARY])
+        self.assertEqual(plain, [ORDINARY, "kernel/command_tool.py"])
         for rel in plain:
             with self.subTest(rel=rel):
                 self.assertEqual(self.append(rel), [])
@@ -426,12 +426,12 @@ class TrustedBase(unittest.TestCase):
         base = reachable(self.ROOTS, self.REPO) | set(self.DYNAMIC)
         kernel = {f.relative_to(self.REPO).as_posix() for f in self.REPO.glob("kernel/*.py")}
         outside = sorted(kernel - base)
-        want = ["kernel/changes.py", "kernel/console.py", "kernel/demo.py", "kernel/desktop.py", "kernel/doctor.py", "kernel/fake_agent.py",
-                "kernel/own_commands.py", "kernel/query.py", "kernel/service.py", "kernel/sia_switch.py",
-                "kernel/start.py", "kernel/status.py"]
+        want = ["kernel/changes.py", "kernel/command_tool.py", "kernel/console.py", "kernel/demo.py", "kernel/desktop.py",
+                "kernel/doctor.py", "kernel/fake_agent.py", "kernel/own_commands.py", "kernel/query.py", "kernel/service.py",
+                "kernel/sia_switch.py", "kernel/start.py", "kernel/status.py"]
         self.assertEqual(outside, want)
         ordinary = sorted(f for f in kernel if RULES.kind_of(f) == "core")
-        self.assertEqual(ordinary, ["kernel/own_commands.py"])
+        self.assertEqual(ordinary, ["kernel/command_tool.py", "kernel/own_commands.py"])
 
     def test_files_that_push_with_tokens_are_in_the_credentials_class(self):
         for rel in ("kernel/publish.py", "kernel/projects.py", "kernel/github_channel.py", "kernel/project_tree.py",

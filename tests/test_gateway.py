@@ -1,8 +1,10 @@
-"""The model gateway (ADR-0030): the key never enters the sandbox, and it stops at the token caps. No sockets here;
-the real socket and HTTPS are checked on Linux."""
+"""The model gateway (ADR-0030): the key never enters the sandbox, and it stops at the token caps. No sockets here but the
+gateway's own one in TheEndOfAnAnswer; HTTPS is checked on Linux."""
 
+import http.client
 import json
 import re
+import socket
 import tempfile
 import time
 import unittest
@@ -413,6 +415,58 @@ class TheLog(Case):
         self.assertEqual((gw.hit, agents.spent(gw.tokens)), ("", 120))
 
 
+class TheEndOfAnAnswer(Case):
+    """A program has to see that it got half an answer only: the gateway passes on where an answer ends, and that one broke off."""
+
+    def breaks(self, *chunks, status=200):
+        """An answer that begins so, and then the connection to the service is lost."""
+        def came():
+            yield from chunks
+            raise http.client.IncompleteRead(b"")
+        return lambda *a: (status, {"Content-Type": "text/event-stream"}, came())
+
+    def reads(self, send) -> bytes:
+        """What a program gets by the gateway's socket when the service answers so."""
+        gw = self.gateway()
+        with tempfile.TemporaryDirectory(dir="/tmp") as d, socket.socket(socket.AF_UNIX) as sock, \
+                mock.patch.object(agents.Gateway, "upstream", lambda gw, *a: send(*a)):
+            gw.start(Path(d) / "s")
+            try:
+                sock.settimeout(10)
+                sock.connect(str(Path(d) / "s"))
+                asks = http.client.HTTPConnection("gateway.invalid")
+                asks.sock = sock
+                asks.request("POST", "/responses", ASK)
+                return asks.getresponse().read()
+            finally:
+                gw.stop()
+
+    def test_an_answer_comes_whole_or_is_seen_to_be_broken(self):
+        for chunks in ((b"data: 1\n\n", b"", b"data: [DONE]\n\n"), (b"x" * 100_000, b"y"), ()):
+            self.assertEqual(self.reads(self.upstream(*chunks)), b"".join(chunks))
+        for chunks in ((b"data: 1\n\n",), ()):
+            with self.assertRaises(http.client.IncompleteRead):
+                self.reads(self.breaks(*chunks))
+
+    def lost(self, gw, status=200, by_the_kernel=False) -> None:
+        r = gw.handle("POST", "/responses", ASK, self.breaks(b"data: 1\n\n", status=status))
+        gw.closed = by_the_kernel
+        with self.assertRaises(http.client.IncompleteRead):
+            list(r.chunks)
+        r.done()
+
+    def test_a_service_that_broke_off_was_not_there(self):
+        gw, failed = self.gateway(), agents.CallOutcome(False, None, "It gave up.")
+        for status, words in ((200, "broke off in the middle of an answer once, and the program gave up"),
+                              (200, "broke off in the middle of an answer 2 times in a row"), (503, "answered HTTP 503 3 times in a row")):
+            self.lost(gw, status)
+            self.assertEqual((gw.ended_by(), gw.not_served(failed).output), (agents.Unavailable(), f"Its endpoint {words}. It gave up."))
+        self.ask(gw, self.json_usage())
+        self.assertIsNone(gw.ended_by(), "it answered since")
+        self.lost(gw, by_the_kernel=True)
+        self.assertIsNone(gw.ended_by(), "the Kernel itself ended the call")
+
+
 class Caps(Case):
     def test_each_cap_stops_it(self):
         for cap, text in (("per_call", "per call"), ("per_run", "per Run"), ("per_day", "per day")):
@@ -436,6 +490,35 @@ class Caps(Case):
         self.assertEqual(self.ask(self.gateway(per_run=200), self.json_usage())[0].status, 429)
         self.assertEqual(self.ask(self.gateway("a-2", per_run=200), self.json_usage())[0].status, 200)
         self.assertEqual(self.ask(self.gateway("a-3", per_day=200), self.json_usage())[0].status, 429)
+
+    def test_each_program_has_the_day_to_itself(self):
+        folder = self.d / "kernel"
+        cursor, other = agents.TokenLedger(folder, "cursor"), agents.TokenLedger(folder, "antigravity")
+        cursor.add("a-1", 300)
+        other.add("a-1", 40)
+        self.assertEqual((cursor.used("a-1"), other.used("a-1"), agents.TokenLedger(folder).used("a-1")), ((340, 300), (340, 40), (340, 340)))
+        f = folder / "state" / "tokens.json"
+        kept = json.loads(f.read_text())
+        f.write_text(json.dumps({x: kept[x] for x in ("day", "used", "runs")}))  # as a Kernel writes it that counts for all together
+        self.assertEqual((cursor.used("")[1], other.used("")[1]), (340, 340), "nobody knows whose they were")
+        other.add("a-2", 5)
+        self.assertEqual((cursor.used("")[1], other.used("")[1]), (340, 345))
+        for _ in range(2):
+            cursor.add("a-2", 1)
+        self.assertEqual((cursor.used("")[1], other.used("")[1]), (342, 345))
+        f.write_text(json.dumps({**json.loads(f.read_text()), "day": "2020-01-01"}))
+        self.assertEqual((cursor.used("")[1], other.used("")[1]), (0, 0))
+
+    def test_what_another_program_used_today_stops_neither_a_request_nor_a_run_and_is_not_said_of_this_one(self):
+        agents.TokenLedger(self.d / "kernel", "cursor").add("a-9", 5000)
+        gw = self.gateway(per_day=200)
+        for status in (200, 200, 429):
+            self.assertEqual(self.ask(gw, self.json_usage())[0].status, status)
+        for cap, reached in ((240, "per_day"), (241, "")):
+            self.assertEqual(agents.token_gate(self.gateway(per_day=cap).settings, self.d / "kernel", "a-1")[0], reached)
+        raw = {"opencode": {"binary": "/b", "provider": "gw", "model": "m", "base_url": "https://g.invalid", "key_file": str(self.key),
+                            "limits": {"per_call": 1, "per_run": 1, "per_day": 500}}}
+        self.assertEqual(agents.token_status(self.d / "kernel", raw), "OpenCode used 240 tokens today (daily limit 500).")
 
     def test_a_new_day_starts_from_zero_but_a_run_does_not(self):
         self.ask(self.gateway(), self.json_usage())
