@@ -20,7 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import desks, ops, order_drafts, picking, review_copy, supervisor, workflow_host
+from kernel import desks, gates, ops, order_drafts, parallel, picking, resuming, review_copy, runs, supervisor, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
 from tests.test_orchestration import LIMITS, REPO, SMALL_WORKFLOW
@@ -1321,14 +1321,64 @@ class WaitingOnRunsInProgress(Case):
         planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
         self.assertIn("It needs fake Codex, which no slot in the Kernel config uses now, so do not wait on it", (planning / "in-progress.md").read_text())
 
+    def test_a_run_at_its_limit_does_not_hold_picking_back(self):
+        """Live a-0893: the last round waited on it, and only a person raises a limit."""
+        self.setup_busy(["a-0001"])
+        self.serve(expect=3)
+        self.stop("a-0001", status="limit_reached", stop_kind="")
+        self.serve(expect=3)
+        self.assertEqual([a["picking"]["waiting_on"] for a in self.home.picking_runs()], [["a-0001"], [], []])
+        planning = Path(self.home.picking_runs()[-1]["workspace"]) / "review" / "planning"
+        self.assertIn("It reached its limit, which only a person raises, so do not wait on it", (planning / "in-progress.md").read_text())
+
     def test_a_run_whose_model_is_gone_does_not_hold_picking_back(self):
         self.setup_busy(["a-0001"])
         self.serve(expect=3)
         k = supervisor.Kernel(self.home.path)
         tried = {"at": time.time(), "cause": "model", "calls": len(k.runs.get("a-0001")["calls"])}
-        for kind, tries, waits in (("model", [tried] * 2, ["a-0001"]), ("model_gone", [], []), ("model", [tried] * 3, [])):
+        for kind, tries, waits in (("model", [tried] * 2, ["a-0001"]), ("model_gone", [], []), ("model", [tried] * 3, []),
+                                   ("plan", [tried] * 3, ["a-0001"])):  # the last: the service answers again, that the plan is used up
             self.stop("a-0001", stop_kind=kind, self_resumed=tries)
             self.assertEqual([a["id"] for a in picking.waits_on(k, k.runs.all())], waits, (kind, tries))
+
+    def test_a_round_that_goes_on_by_itself_is_waited_for_and_none_other(self):
+        """Two rounds see the same and order the same work. One that a person stopped is theirs to end."""
+        self.home.setup_picking(picker())
+        k = supervisor.Kernel(self.home.path)
+        a, crashed = {**k.runs.create("a round"), "kind": picking.KIND, "picking": {}}, runs.Paused.crashed("it is gone")
+
+        def waits(ending, *causes: str) -> bool:
+            k.runs.end_segment({**a, "self_resumed": [{"at": time.time(), "cause": c, "calls": 0} for c in causes]}, ending)
+            return bool(picking.waits_on(k, k.runs.all()))
+
+        self.assertTrue(waits(runs.Paused.for_model("HTTP 503"), *["model"] * 9))
+        self.assertTrue(waits(runs.Paused.stopped()))
+        self.assertTrue(waits(crashed, "crash", "crash", *["model"] * 9))
+        self.assertFalse(waits(crashed, "crash", "crash", "crash"))
+        self.assertFalse(waits(runs.Paused.limit_reached("its time is over")))
+        resuming.request(k, [a["id"]])
+        self.assertTrue(waits(runs.Paused.limit_reached("its time is over")), "somebody had it go on")
+        resuming.withdraw(k, a["id"])
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(was := f.read_text()), "self_resume": {"enabled": False}}))
+        self.assertFalse(waits(crashed))
+        f.write_text(was)
+        self.assertTrue(waits(crashed))
+        k.record.event("guard_rolled_back", None)
+        self.assertFalse(waits(crashed), "it may run the Kernel that failed")
+
+    def test_a_round_that_somebody_had_go_on_is_left_to_its_worker(self):
+        """Until the worker takes over, the Run's record still says that it is at its limit."""
+        self.home.setup_picking(picker())
+        self.serve()
+        k = supervisor.Kernel(self.home.path)
+        k.runs.end_segment(k.runs.get("a-0001"), runs.Paused.limit_reached("its time is over"))
+        self.assertEqual(parallel.request_resume(k, 1)[0], 0)
+        pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), [], resident=True)
+        with mock.patch.object(parallel, "_spawn", return_value=mock.Mock(**{"poll.return_value": None})) as worker:
+            pool.tick()
+        worker.assert_called_once()
+        self.assertTrue(runs.is_limit_reached(k.runs.get("a-0001")))
 
     def test_a_config_whose_program_has_a_section_of_its_own_is_read_whole(self):
         """The live config: its slots use Cursor, whose settings are at the top of the file."""
@@ -1343,15 +1393,18 @@ class WaitingOnRunsInProgress(Case):
                                             "limits": {"per_call": 1, "per_run": 1, "per_day": 1}}}))
         self.assertEqual(picking.waits_on(k, k.runs.all()), [])
 
-    def test_one_picking_round_given_up_is_replaced_and_a_second_waits_for_a_person(self):
+    def test_a_round_that_was_given_up_is_over(self):
         self.home.setup_picking(picker(), {"max_empty_rounds": 1})
         self.serve()
-        self.stop("a-0001", resumed=3)
-        self.serve(expect=3)
-        self.assertEqual([a["status"] for a in self.home.picking_runs()], ["stopped", "succeeded"])
-        self.stop("a-0002", resumed=3)
-        self.serve(expect=3)
-        self.assertEqual(len(self.home.picking_runs()), 2)
+        why = "Only a person can carry it on, so it ends here. It had stopped with: its supervisor could not start"
+        for left, says in (({}, why), ({"settled": True}, "No drafts handed in.")):  # stopped in its work, and after its drafts were taken
+            self.stop("a-0001", resumed=3, picking=left)
+            self.serve()
+            a, = self.home.picking_runs()
+            self.assertEqual((a["status"], a["reason"]), ("failed", says))
+        self.assertEqual(gates.failure_streak(supervisor.Kernel(self.home.path), 1), {}, "its program did not fail")
+        self.serve()
+        self.assertEqual(len(self.home.events("attempt_ended")), 3, "each end is written once")
 
 
 class WhyNothingRuns(Case):
@@ -1512,13 +1565,14 @@ class SameLimitsAsAnyRun(Case):
     def test_a_picking_run_is_charged_and_stopped_by_the_per_run_limit(self):
         self.home.setup_picking(picker(order("给 hello 命令加一个 --name 参数"), cost=9.0),
                                 limits_={**LIMITS, "per_attempt_usd": 5.0})
-        self.serve(expect=3)
-        a = self.home.picking_runs()[0]
-        self.assertEqual(a["status"], "limit_reached")
-        self.assertEqual(a["spent_usd"], "9.0")
+        self.serve()
+        self.assertEqual([(e["attempt"], e["status"]) for e in self.home.events("attempt_paused")],
+                         [("a-0001", "limit_reached"), ("a-0002", "limit_reached")], "a new round takes the place of the first")
+        for a in self.home.picking_runs():
+            self.assertEqual((a["status"], a["spent_usd"]), ("failed", "9.0"))
+            self.assertIn("It reached its limit, which only a person raises, so it ends here. It had stopped with: This Run", a["reason"])
         self.assertEqual(self.home.issues(), {}, "a picking Run stopped at its limit makes no Orders")
-        self.serve(expect=3)  # while it is stopped halfway, no new picking Run starts
-        self.assertEqual(len(self.home.picking_runs()), 1)
+        self.assertIn("SIA paused picking its own work", self.status(), "after the second it waits for a person")
 
 
 if __name__ == "__main__":

@@ -196,7 +196,10 @@ The details are in [its own record](0023-kernel-line-old-kernel-gates-approver-i
 With `picking.enabled` (default false), an empty queue starts a picking Run that drafts Orders from SIA's goal.
 The Kernel screens each draft (`order_drafts.screen`) and asks the current version to judge it
 (`python3 -m sia.order`). A person approves each one unless `picking.auto_approve` is on.
-An idle queue should refill without a person.
+An idle queue should refill without a person. So picking waits for a round only as long as that round goes on by itself, however
+long its model service is away, because two rounds that see the same order the same work. One that only a person could carry
+on, such as one at its limit, ends as a round that brought nothing, and a new one begins. After `picking.max_empty_rounds` such rounds
+in a row picking stops and tells the person. A round that a person stopped, or that asks them something, waits for them.
 SIA chooses what to propose; the Kernel decides what becomes an Order.
 Enforced by `kernel/picking.py`, `kernel/order_drafts.py` and `tests/test_picking.py`.
 

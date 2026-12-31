@@ -122,7 +122,8 @@ class Finished:
     """How a segment ended when the Run has its result. With `more` (end_segment) another segment follows."""
     status: str
     reason: str
-    refused_by: str = ""  # "approver" / "gate": a review refused the candidate; the failure pause skips it (#780)
+    # "approver" / "gate": a review refused the candidate. "picking": it ended a round of its own that only a person could carry on.
+    refused_by: str = ""  # The failure pause skips these (#780)
 
     def __post_init__(self) -> None:
         if self.status not in ("succeeded", "failed", "abandoned") or (self.refused_by and self.status != "failed"):
@@ -203,12 +204,6 @@ def is_failed(a: dict) -> bool:
 
 def is_abandoned(a: dict) -> bool:
     return a.get("status") == "abandoned"
-
-
-def given_up(a: dict) -> bool:
-    """Stopped, and the Kernel does not carry it on any more: its automatic resumes are used up, and a person was told
-    (resuming.Resumer.hand_over). Once a person resumes it and it runs again, this no longer holds."""
-    return is_stopped(a) and a.get("given_up") == a.get("resumes", 0)
 
 
 def is_finished(a: dict) -> bool:

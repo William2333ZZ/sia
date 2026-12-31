@@ -586,7 +586,8 @@ class Pool:
         started = False
         # One Order has at most one unended Run at a time: Runs at work, stopped, waiting for the decision maker, or
         # passed review and not yet swapped in all hold it.
-        doing = dispatch.doing(k, {*self.workers, *self.adopted})
+        at_work = {*self.workers, *self.adopted}
+        doing = dispatch.doing(k, at_work)
         taken = desks.on(desk, doing)
         seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if self.team.assigned else None
         try:
@@ -618,7 +619,7 @@ class Pool:
             return False
         if item is None and not self.github_error and room.new_seat(seats.SIA, closed) is not None:
             # The queue is empty and a slot is free: start a picking Run if it is time, which takes a slot too (kernel/picking.py, ADR-0024).
-            a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
+            a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats, at_work)
             if a is not None:
                 kernels.stamp(k, a)
                 started = self.launch(a["id"], "start", room.new_seat(seats.SIA, closed)) \
