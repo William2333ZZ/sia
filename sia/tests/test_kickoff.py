@@ -847,15 +847,26 @@ class HeldBugFixPass(unittest.TestCase):
 
 
 class WhoGetsIt(unittest.TestCase):
-    def test_other_lines_do_not(self):
+    def test_other_lines_get_the_pstack_lines(self):
         two_steps = {"nodes": [
             {"id": "draft", "kind": "agent", "role": "implementer", "brief": "Do it."},
             {"id": "check", "kind": "agent", "role": "reviewer", "needs": ["draft"], "station": "review",
              "reject_to": "draft", "max_reworks": 1, "brief": "Look once."}]}
+        builder_line = (f"Read {P}/skills/poteto-mode/worker.md before anything else. Then read "
+                        f"{P}/skills/poteto-mode/SKILL.md and work that way. Where this Line's own words say it "
+                        "differently, they hold.")
+        reviewer_line = (f"Read {P}/skills/poteto-mode/worker.md before anything else. Then review the way "
+                         f"{P}/skills/interrogate/SKILL.md says, alone (no panel/worktrees). Where this Line's own "
+                         "words say it differently, they hold.")
         first = run_line(two_steps, item=ORDER)["next"]["prompt"]
-        self.assertNotIn(P, first)
+        self.assertTrue(first.startswith(builder_line + "\n"), first)
         self.assertIn("Do it.", first)
         self.assertLess(first.index("Your role: implementer."), first.index("Do it."))
+        review = run_line(two_steps, call(IMPL, {"handoff": "review"}, step="draft"), item=ORDER)["next"]["prompt"]
+        self.assertIn(reviewer_line + "\n", review)
+        self.assertIn("Look once.", review)
+        self.assertLess(review.index(reviewer_line), review.index("Your role: reviewer."))
+        self.assertLess(review.index("Your role: reviewer."), review.index("Look once."))
 
 
 class FailWhy(unittest.TestCase):

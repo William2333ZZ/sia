@@ -2,7 +2,7 @@
 
 Status: accepted.
 
-The Kernel loads pstack 0.15.51 into every Claude Code instance (ADR-0006). This record says how SIA uses it on the default Line and why. Only the two stations of the default Line are changed; other Lines, Line packages and the Station library are not.
+The Kernel loads pstack 0.15.51 into every Claude Code instance (ADR-0006). This record says how SIA uses it on the default Line and why. Only the two stations of the default Line are changed. A station of any other Line reads pstack's `worker.md` and the skill for its kind of work. The Line's own words come first: where they say it differently, they hold. The Station library does not mention pstack.
 
 ## Decision
 
