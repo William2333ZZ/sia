@@ -19,14 +19,14 @@ AGENT_PAGES = ("docs/agents", "GLOSSARY.md", "docs/order-format.md", "docs/targe
 ALLOWED = {
     # sia/workflow.py reads this Chinese phrase as one of two bug-fix body markers.
     "docs/agents/triage-labels.md": ["类型：修毛病"],
-    # sia/order.py reads the goal reference form and the priority lead.
-    "docs/agents/picking-work.md": ["选活 Run 自提：goal.md 第三节第 2 条", "（p1）"],
+    # sia/order.py reads the goal reference form.
+    "docs/agents/picking-work.md": ["选活 Run 自提：goal.md 第三节第 2 条"],
     # Rule G names the goal.md section heading literally so an agent finds it.
     "docs/agents/decision-policy.md": ["三、当前阶段的唯一优先"],
     # sia/order.py and sia/bootstrap_check.py read these literal signs/markers.
     "docs/order-format.md": [
         "选活 Run 自提：", "第N节第M条", "附录第M条", "作废",
-        "只能靠真实运行满足的条件", "（p0）", "（p1）", "（p2）", "实测", "。",
+        "只能靠真实运行满足的条件", "实测", "。",
     ],
     # sia/targets/*.json read these as legacy note-heading aliases.
     "docs/target.md": [

@@ -86,7 +86,7 @@ _GOAL_ITEM = re.compile(rf"goal\.md\s*(?:第\s*{_NUM}\s*节|附录)\s*第\s*{_NU
 _GOAL_ITEM_PARTS = re.compile(
     rf"goal\.md\s*(?P<where>第\s*(?P<sec>{_NUM})\s*节|附录)\s*第\s*(?P<nums>{_NUM}(?:\s*[、，,]\s*{_NUM})*)\s*条")
 _SERVES = re.compile(r"B\d+\.\d+")
-_PRIORITY_LEAD = re.compile(r"（p[012]）")  # Priority at the start of an item's content, such as a p1 in fullwidth parentheses before #452
+_PRIORITY_LEAD = re.compile(r"(?:（p[012]）|\(p[012]\))")  # Priority at the start of an item's content, such as a p1 in brackets before #452
 _CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
@@ -405,7 +405,7 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
                 elif not any(isinstance(r, dict) and isinstance(r.get("ref"), str)
                              and re.fullmatch(r"#\d+", _norm_ref(r["ref"])) and isinstance(r.get("content"), str)
                              and _PRIORITY_LEAD.match(r["content"].strip()) for r in rl):
-                    reasons.append(Reason(NO_PRIORITY, "A second-class Order must state the priority of the picked item: at least one reference with a #number must have content starting with a priority marker such as (p0), (p1) or (p2) in fullwidth parentheses"))
+                    reasons.append(Reason(NO_PRIORITY, "A second-class Order must state the priority of the picked item: at least one reference with a #number must have content starting with a priority marker such as (p0), (p1) or (p2)"))
         oos = obj.get("out_of_scope")
         if not (isinstance(oos, list) and any(isinstance(x, str) and x.strip() for x in oos)):
             reasons.append(Reason(EMPTY_OUT_OF_SCOPE, "A picking Run's draft must not leave out_of_scope empty: say what is not included"))

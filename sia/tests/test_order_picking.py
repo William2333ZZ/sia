@@ -315,10 +315,11 @@ class SecondClass(unittest.TestCase):
 
     def test_priority_lead_required(self):
         body = "#300 某检查能被空输入绕过：正文要点抄在这里。"
-        for lead in ("（p0）", "（p1）", "（p2）"):
+        for lead in ("(p0)", "(p1)", "(p2)", "（p0）", "（p1）", "（p2）"):
             j = judge(self.draft(references=[{"ref": "#300", "content": lead + body}]))
             self.assertTrue(j.ok, j.explain())
-        for content in (body, "(p1)" + body, "（p3）" + body, "取自 #300（p1）正文要点抄在这里"):
+        for content in (body, "(p3)" + body, "（p3）" + body,
+                        "取自 #300(p1)正文要点抄在这里", "取自 #300（p1）正文要点抄在这里"):
             c = judge(self.draft(references=[{"ref": "#300", "content": content}])).codes()
             self.assertEqual(c, [order.NO_PRIORITY], content)
 
