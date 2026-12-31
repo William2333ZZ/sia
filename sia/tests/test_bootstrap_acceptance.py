@@ -119,7 +119,7 @@ class BootstrapAcceptance(unittest.TestCase):
     def test_closing_section_keeps_c1(self):
         closing = section(CLOSING_HEADING)
         self.assertIn("C1", closing)
-        self.assertIn("**Now (C1): not met.**", closing)
+        self.assertIn("**Now (C1): met.**", closing)
         for g in GROUPS:
             e2e = [c[0] for c in live([c for c in conditions() if c[1] == g]) if "End to end:" in c[3]][0]
             self.assertIn(e2e, closing)
@@ -130,9 +130,9 @@ class BootstrapAcceptance(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual([c["id"] for c in data["conditions"]], [c[0] for c in conditions() if not bc.is_void_title(c[3])])
         self.assertEqual(data["total"]["total"], 59)
-        self.assertEqual(data["total"]["met"], 53)
+        self.assertEqual(data["total"]["met"], 54)
         met = [c["id"] for c in data["conditions"] if c["recorded_ok"] or c["status"] == bc.OK]
-        self.assertEqual(len(met), 53)
+        self.assertEqual(len(met), 54)
 
     def test_file_is_english_except_the_one_heading(self):
         chinese = [ln for ln in TEXT.splitlines() if IDEOGRAPHS.search(ln)]

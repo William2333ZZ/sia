@@ -31,7 +31,7 @@ REPRO = {"check": "python3 -m unittest sia.tests.test_x", "before": BEFORE, "aft
 PROJECT = {"name": "front", "repo": "someone/sia-front", "branch": "main",
            "check": ["npm", "test"], "check_text": "npm test", "empty": False}
 
-PASS = 'The reviewer passed the change. Write {"done": "<one paragraph>"}.'
+PASSED = (REV, "wrapup:ok")  # who goes on after a pass, and where
 FIX_REPRO = '\nThis is a bug fix: put "repro" (check, before, after) in the handoff again.'
 SHOWN = "The builder's repro: "
 RERUN = ". Rerun the check on start and on HEAD."
@@ -131,7 +131,6 @@ class ReviewerDoesNotLetItThrough(unittest.TestCase):
             self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "fix"), repro)
             self.assertIn(held(keys), nxt["prompt"])
             self.assertIn("Its report: 都对)", nxt["prompt"])  # 把关方的原结论照附
-            self.assertNotIn(PASS, nxt["prompt"])
 
     def test_done_after_a_held_pass_is_not_a_pass(self):
         h = [handoff(), kernel("review_copy"), passed(), call(IMPL, {"done": "修好了"}, step="fix")]
@@ -152,8 +151,8 @@ class ReviewerDoesNotLetItThrough(unittest.TestCase):
         self.assertIn("Your earlier fail reports:\n[1]\n" + held("before and after"), p)  # SIA 记下的那条交给复审核对
         self.assertIn(REPRO_LINE, p)
         nxt = decide(*h, passed())["next"]
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
-        end = decide(*h, passed(), call(IMPL, {"done": "好"}), call(REV, {"done": True}, step="wrapup:ok"))
+        self.assertEqual((nxt["role"], nxt["step"]), PASSED)
+        end = decide(*h, passed(), call(REV, {"done": True}, step="wrapup:ok"))
         self.assertTrue(end["done"]["ok"])
 
     def test_followups_of_a_held_pass_are_not_filed(self):
@@ -173,7 +172,7 @@ class ReviewerDoesNotLetItThrough(unittest.TestCase):
     def test_other_items_pass_without_any_repro(self):
         for it in (None, PLAIN):
             nxt = decide(handoff(), kernel("review_copy"), passed(), item=it)["next"]
-            self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"), it)
+            self.assertEqual((nxt["role"], nxt["step"]), PASSED, it)
 
     def _entry(self, *history):
         msg = {"mode": "work", "request": "", "item": BUG, "history": list(history)}
@@ -199,8 +198,8 @@ class ReviewerDoesNotLetItThrough(unittest.TestCase):
         self.assertEqual(review["role"], REV)
         self.assertIn(REPRO_LINE, review["prompt"])
         h.append(passed(change_note=SAMPLE.replace("：通过\n", f"：通过\n- 动手方交回，修之前：\n{BEFORE}\n- 修之后：\n{AFTER}\n", 1)))
-        self.assertEqual(self._entry(*h)["next"]["role"], IMPL)
-        h += [call(IMPL, {"done": "修好了"}), call(REV, {"done": True}, step="wrapup:ok")]
+        self.assertEqual(self._entry(*h)["next"]["step"], "wrapup:ok")
+        h.append(call(REV, {"done": True}, step="wrapup:ok"))
         self.assertTrue(self._entry(*h)["done"]["ok"])
 
 
@@ -236,13 +235,12 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
     def test_fenced_copy_of_the_outputs_is_not_sent_back(self):
         self.assertEqual(after_pass(fenced()), after_pass(SAMPLE))
         nxt = after_pass(fenced())
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
-        self.assertEqual(nxt["prompt"], PASS)
+        self.assertEqual((nxt["role"], nxt["step"]), PASSED)
 
     def test_check_line_and_trailing_blanks_count_as_copied(self):
         repro = {"check": "echo '$5'", "before": BEFORE2, "after": "花了 $7  \nOK"}
         note = fenced(before="echo '$5'  \n" + BEFORE2.replace("\n", " \t\n"), after="花了 $7\nOK")
-        self.assertEqual(after_pass(note, repro=repro)["step"], "work")
+        self.assertEqual(after_pass(note, repro=repro)["step"], "wrapup:ok")
 
     def test_money_outside_the_fence_is_still_caught(self):
         nxt = after_pass(fenced(outside="这次花了 $3\n"))
@@ -271,7 +269,7 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
         self.assertEqual(sent_back(nxt), SENT_BACK + RETURNS_NUMBER)
         nxt = after_pass(fenced(before=BEFORE, inside="## 没跑什么\n"), repro=REPRO)  # 把“修之后”那段划进了“没跑什么”，原来那节照旧
-        self.assertEqual(nxt["step"], "work")
+        self.assertEqual(nxt["step"], "wrapup:ok")
 
     def test_the_four_sections_are_still_required(self):
         for note, why in ((fenced().replace(NOT_RUN_SECTION, ""), 'section "What did not run" is missing'),
@@ -285,14 +283,14 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
 
     def test_section_holding_only_pasted_lines_is_not_empty(self):
         note = SAMPLE.replace("- python3 -m unittest discover -s sia -t .：通过\n", f"```\n{BEFORE2}\n```\n")
-        self.assertEqual(after_pass(note)["step"], "work")
+        self.assertEqual(after_pass(note)["step"], "wrapup:ok")
 
     def test_only_the_latest_handoff_counts(self):
         failed = call(REV, {"verdict": "fail", "report": "第 1 类"}, step="review")
         h = [handoff(REPRO2), kernel("review_copy"), failed, handoff(REPRO, step="fix"), kernel("review_copy")]
         nxt = decide(*h, passed(change_note=fenced()))["next"]
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
-        self.assertEqual(decide(*h, passed(change_note=fenced(before=BEFORE)))["next"]["step"], "work")
+        self.assertEqual(decide(*h, passed(change_note=fenced(before=BEFORE)))["next"]["step"], "wrapup:ok")
 
     def test_other_items_check_the_pasted_lines_as_written(self):
         nxt = after_pass(fenced(), item=PLAIN)
@@ -304,8 +302,8 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
         h = [handoff(REPRO2), kernel("review_copy"), passed(change_note=fenced(outside="花了 $3\n"))]
         rewrite = call(REV, {"change_note": fenced()}, step="review")
         nxt = decide(*h, rewrite)["next"]
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
-        end = decide(*h, rewrite, call(IMPL, {"done": "好"}), call(REV, {"done": True}, step="wrapup:ok"))
+        self.assertEqual((nxt["role"], nxt["step"]), PASSED)
+        end = decide(*h, rewrite, call(REV, {"done": True}, step="wrapup:ok"))
         self.assertTrue(end["done"]["ok"])
 
     def test_good_fenced_notes_do_not_use_up_rewrites(self):
@@ -326,8 +324,7 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
                         "\n## How to try it\nRun python3 -m unittest and see it pass.\n\n"
                         "## What was not done\nNone: everything was done.\n")
         nxt = after_pass(project_note, project=PROJECT)
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
-        self.assertEqual(nxt["prompt"], PASS)
+        self.assertEqual((nxt["role"], nxt["step"]), PASSED)
         nxt = after_pass(project_note.replace("## What was not done\nNone: everything was done.\n", ""), project=PROJECT)
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
         self.assertEqual(sent_back(nxt), SENT_BACK + 'section "What was not done" is missing')
@@ -338,8 +335,7 @@ class PastedOutputInTheChangeNote(unittest.TestCase):
         out = subprocess.run([sys.executable, "-m", "sia.orchestrate"], input=json.dumps(msg), cwd=TOP,
                              capture_output=True, text=True, check=True)
         nxt = json.loads(out.stdout)["next"]
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
-        self.assertEqual(nxt["prompt"], PASS)
+        self.assertEqual((nxt["role"], nxt["step"]), PASSED)
 
 
 # 输出里自带反引号行、输出被截断。
@@ -369,12 +365,11 @@ class OutputWithItsOwnFenceLines(unittest.TestCase):
         note = fenced(before=BEFORE3).replace(f"```\n{BEFORE3}\n```", f"````\n{BEFORE3}\n````")
         self.assertIn(f"````\n{BEFORE3}\n````", note)
         nxt = after_pass(note, repro=REPRO3)
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
-        self.assertEqual(nxt["prompt"], PASS)
+        self.assertEqual((nxt["role"], nxt["step"]), PASSED)
 
     def test_longer_fence_with_a_language_name_and_a_longer_closing_line(self):
         note = fenced(before=BEFORE3).replace(f"```\n{BEFORE3}\n```", f"````text\n{BEFORE3}\n`````")
-        self.assertEqual(after_pass(note, repro=REPRO3)["step"], "work")
+        self.assertEqual(after_pass(note, repro=REPRO3)["step"], "wrapup:ok")
 
     def test_line_starting_with_inline_code_does_not_open_a_fence(self):
         outside = f"```c``` 通过\n{MONEY_LINE}\n- 又跑了一遍：\n```\nOK\n```\n"
@@ -419,8 +414,7 @@ class PastedFromTheClippedCopy(unittest.TestCase):
 
     def test_pasting_what_the_prompt_showed_is_not_sent_back(self):
         nxt = after_pass(fenced(before=self.shown), repro=self.repro)
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
-        self.assertEqual(nxt["prompt"], PASS)
+        self.assertEqual((nxt["role"], nxt["step"]), PASSED)
 
     def test_the_half_line_outside_a_fence_is_still_caught(self):
         nxt = after_pass(fenced(before=self.shown, outside=self.half + "\n"), repro=self.repro)
@@ -457,8 +451,7 @@ class FenceLongerThanTheLongestBacktickLine(unittest.TestCase):
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
         self.assertEqual(sent_back(nxt), SENT_BACK + COST + fence_hint(4))
         nxt = after_pass(fenced_with("`````"), repro=REPRO4)
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
-        self.assertEqual(nxt["prompt"], PASS)
+        self.assertEqual((nxt["role"], nxt["step"]), PASSED)
 
     def test_count_looks_at_every_field_and_allows_blanks_around_the_line(self):
         repro = {"check": "  `````  ", "before": BEFORE4, "after": "OK\n\t``````\n```js\n```````x"}
