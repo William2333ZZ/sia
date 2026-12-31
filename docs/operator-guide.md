@@ -330,14 +330,15 @@ show notices when it asks. While the page is open in a tab that you do not see, 
 a minute after it came up. What was done on GitHub alone can take ten minutes. A click on the notice opens the issue, and one notice
 stands for all that came since you were there. The same line in the menu turns it off.
 
-`sia order write` is how the page makes an issue of what you say in your own words. The first program that your SIA works
-with writes it, whichever that is, so it uses a little of your plan or tokens. One whose plan is used up or whose login does
-not work is passed over. When that is so with all of them, SIA says why and until when, and asks none. It knows what SIA has
-of the project on this computer: the goal, the command for the tests, the names of the files, the beginning of the README and
-the open issues (of Orders on GitHub, those that you said yes to). It answers with a draft, or with one question that only
-you can decide. Nothing is filed until you file the draft, and it works while SIA is paused too. SIA's log holds none of your
-words. They are in the folder of the call, and `work/wish/` in the home keeps the last 20 of those. MiniMax Code keeps its
-conversations in its own data folder as well (`mcode.data_dir` in the [config](#config)), and SIA deletes none of them.
+**Let SIA Write It** on the page makes an issue of what you say in your own words. It calls `sia order write`. The first
+program that your SIA works with writes it, whichever that is, so it uses a little of your plan or tokens. One whose plan is
+used up or whose login does not work is passed over. When that is so with all of them, SIA says why and until when, and asks
+none. The program gets what SIA has of the project on this computer: the goal, the command for the tests, the names of the
+files, the beginning of the README and the open issues (of Orders on GitHub, those that you said yes to). It answers with a
+draft, or with one question that only you can decide. Nothing is filed until you send the draft, and it works while SIA is
+paused too. SIA's log holds none of your words. They are in the folder of the call, and `work/wish/` in the home keeps the
+last 20 of those. MiniMax Code keeps its conversations in its own data folder as well (`mcode.data_dir` in the
+[config](#config)), and SIA deletes none of them.
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA and start work as you, so give it
 to nobody. A program that you let control your browser can do that too.
