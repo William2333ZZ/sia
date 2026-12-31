@@ -425,21 +425,27 @@ class CursorCall(unittest.TestCase):
         self.stderr = "Error: Internal error: " + json.dumps(
             {"message": "response truncated by max_tokens", "error_kind": "max_tokens_truncation"}, indent=2) + "\n"
         self.failed("The model's reply grew longer than it can give in one piece", "Split the Order into smaller ones")
-        for session, can in ((json.dumps(INIT), True), ("", False)):  # none was begun, or its name is not printed
-            self.assertEqual(agents.cursor_outcome(session, 1, self.stderr).cut, can)
+        for stderr, by in ((self.stderr, "reply"), ("Error: max turns reached\n", "turns")):
+            for session, cut in ((json.dumps(INIT), by), ("", "")):  # none was begun, or its name is not printed
+                self.assertEqual(agents.cursor_outcome(session, 1, stderr).cut, cut)
         for other in (api_error(NO_CHANNEL, 503), self.stderr.replace("max_tokens_truncation", "another_kind")):
-            self.assertFalse(agents.cursor_outcome(json.dumps(INIT), 1, other).cut)
+            self.assertEqual(agents.cursor_outcome(json.dumps(INIT), 1, other).cut, "")
 
     def test_a_session_whose_reply_was_cut_goes_on_at_its_own_step_alone(self):
         """A Kernel from before this change may do the step in between, and then it is another agent's turn."""
-        cut = agents.CallOutcome(False, None, "", session_id=SID, cut=True)
-        self.assertTrue(step.once_more(self.a, "error", cut, "/its/folder"))
-        self.assertEqual(step.cut_session(self.a), {"session": SID, "state_dir": "/its/folder"})
+        reply, turns = (agents.CallOutcome(False, None, "", session_id=SID, cut=by) for by in ("reply", "turns"))
+        self.assertTrue(step.once_more(self.a, "error", reply, "/its/folder"))
+        self.assertEqual(step.cut_session(self.a), ({"session": SID, "state_dir": "/its/folder"}, step.GO_ON["reply"]))
         self.a["history"].append({"role": "implementer", "ok": True})
         self.assertIsNone(step.cut_session(self.a))
-        for _ in range(step.MOST_CUTS):  # each step has as many
+        for cut in (reply, turns, turns):  # each step has as many, whatever cut its calls short
             self.assertTrue(step.once_more(self.a, "error", cut, "/another"))
-            self.assertEqual(step.cut_session(self.a), {"session": SID, "state_dir": "/another"})
+            self.assertEqual(step.cut_session(self.a), ({"session": SID, "state_dir": "/another"}, step.GO_ON[cut.cut]))
+        self.a["cut"].pop("by")  # as a Kernel wrote it that knew of the reply alone
+        self.assertEqual(step.cut_session(self.a)[1], step.GO_ON["reply"])
+        self.assertTrue(step.once_more(self.a, "error", turns, "/another"))
+        self.assertIsNone(step.cut_session(self.a), "the step begins anew")
+        self.assertFalse(step.once_more(self.a, "error", turns, "/another"))
 
     def test_a_port_in_use_is_named(self):
         def boots(launch, gw, keep):
@@ -609,7 +615,7 @@ class ClaudeWords(unittest.TestCase):
         said = "API Error: Claude's response exceeded the 32000 output token maximum."  # Claude Code 2.1.337
         for is_error in (True, False):
             out = agents.claude_outcome(json.dumps({"type": "result", "is_error": is_error, "result": said, "session_id": SID}), int(is_error))
-            self.assertEqual((out.cut, out.stop, bool(out.fix)), (is_error, None, is_error))
+            self.assertEqual((out.cut, out.stop, bool(out.fix)), ("reply" if is_error else "", None, is_error))
 
 
 DOWN = {"unserved": True}

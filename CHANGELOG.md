@@ -11,6 +11,8 @@ On `master` since 0.4.0:
   the guard's next look, and the next change to the Kernel waited. `sia status` names the command that renews the guard in your SIA.
 - SIA's note on an Order that names files of the Kernel says that it names them. Before, it said that the Order asks to change
   them, also when the Order only says what stays, and such an Order went to you.
+- A big piece of work that uses up the 200 turns of one call of Cursor goes on where it was. Before, the step began anew, and the
+  second such call ended the work as failed.
 - When your model service turns everything down for a while, that is not held against the work any more. It waits for as long as that
   takes and goes on by itself: after an outage, when a used-up credit is filled up again, or when a missing model is back. SIA tells
   you what the service says, because some of this only you can put right, such as a closed account or a wrong address. Before, such

@@ -102,9 +102,9 @@ class CallOutcome:
     pstack_unreadable: str = ""
     # None when none of its tools was to write a file, or the program's output does not show it.
     writes: Writes | None = None
-    # The model's last reply was cut at its greatest length and is lost, but its session can go on from before it
-    # (step.once_more).
-    cut: bool = False
+    # What cut the call short while its session is sound and can go on from there (step.once_more): "reply", the model's last one
+    # grew too long and is lost, or "turns", it had used up those of one call. "" when nothing did.
+    cut: str = ""
 
     def __post_init__(self) -> None:
         if self.ok and self.stop is not None:
@@ -375,9 +375,9 @@ CLAUDE_CUT = re.compile(r"response exceeded the \d+ output token maximum")  # th
 CUT_FIX = "Split the Order into smaller ones."
 
 
-def can_go_on(session: str) -> bool:
-    """Whether a session of this name can be asked again: the name goes into a command line and a file name."""
-    return bool(launcher.SESSION_ID.fullmatch(session or ""))
+def can_go_on(session: str, cut: str) -> str:
+    """cut, or "" when no session of this name can be asked again: the name goes into a command line and a file name."""
+    return cut if launcher.SESSION_ID.fullmatch(session or "") else ""
 
 
 def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOutcome:
@@ -403,7 +403,7 @@ def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
     if out.stop is None and CLAUDE_CUT_OFF.search(out.error):
         out = dataclasses.replace(out, stop=Unavailable(), fix=CUT_OFF_FIX)
     if out.stop is None and CLAUDE_CUT.search(out.error):
-        out = dataclasses.replace(out, fix=CUT_FIX, cut=can_go_on(out.session_id))
+        out = dataclasses.replace(out, fix=CUT_FIX, cut=can_go_on(out.session_id, "reply"))
     return dataclasses.replace(out, pstack_reads=claude_tool_calls_under(stdout, launcher.PLUGINS["pstack"].copy))
 
 
@@ -1551,7 +1551,7 @@ def cursor_failure(stderr: str, session: str, exit_code: int) -> dict:
             refused = {}
         if refused.get("error_kind") == CURSOR_CUT:
             return {"output": "The model's reply grew longer than it can give in one piece, so it was cut off and lost.",
-                    "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session)}
+                    "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session, "reply")}
         if refused.get("message"):
             status = refused.get("http_status")
             turned_down = isinstance(status, int) and status < 500
@@ -1560,7 +1560,7 @@ def cursor_failure(stderr: str, session: str, exit_code: int) -> dict:
     if said == "max turns reached":
         return {"output": f"Cursor reached its cap of {CURSOR_MAX_TURNS} turns for one call before it finished.",
                 "fix": "What it wrote is kept in the workspace; the Kernel takes no result from it, because nothing says a call "
-                       "that was cut off had finished its work. Split the Order into smaller ones.", "own_cause": True}
+                       f"that was cut off had finished its work. {CUT_FIX}", "own_cause": True, "cut": can_go_on(session, "turns")}
     return {"output": f"Cursor said: {wiped(said, CURSOR_REPORT_MAX)}." if said else
                       f"Cursor gave no result (it exited with code {exit_code}).",
             "fix": "Read its full output in this Run's process log."}
@@ -1953,7 +1953,7 @@ def antigravity_failure(result: dict, stderr: str, session: str, exit_code: int)
     fix = "Read its full output in this Run's process log."
     if ANTIGRAVITY_CUT in said:
         return {"output": "The model's reply grew longer than it can give in one piece, so it was cut off and lost.",
-                "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session)}
+                "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session, "reply")}
     if not session and (said or lines):  # it never began
         return {"output": f"Antigravity did not start: {wiped((said or lines[0]).splitlines()[0], CURSOR_REPORT_MAX).rstrip('.')}.",
                 "fix": fix, "own_cause": True}

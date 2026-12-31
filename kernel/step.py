@@ -33,10 +33,13 @@ ENDED_BY_LINE = "ended_by_line"
 
 SAID_MAX = 300  # characters of what a failed call said in a Run's reason, when the Kernel knows the cause
 
-# What a session hears whose last reply was cut (agents.CallOutcome.cut), and how often it goes on so at one step.
-GO_ON = ("Your last reply grew longer than the model can give in one piece, so it was cut off and lost. Everything before it "
-         "stands, also what you wrote into files. Carry on with the same work in smaller steps: put each part down with your "
-         "tools as soon as you know it, instead of thinking all of it through in one reply.")
+# What a session hears whose call was cut short, by what did it (agents.CallOutcome.cut), and how often it goes on so at one step.
+GO_ON = {
+    "reply": "Your last reply grew longer than the model can give in one piece, so it was cut off and lost. Everything before it "
+             "stands, also what you wrote into files. Carry on with the same work in smaller steps: put each part down with your "
+             "tools as soon as you know it, instead of thinking all of it through in one reply.",
+    "turns": "Your last call had used up the turns that one call may take, so it ended in the middle of the work. Everything you did "
+             "stands. Carry on where you were and finish the work."}
 MOST_CUTS = 3
 MONEY_REASON = ("This Run reached its cost limit (a backstop: Kernel config per_attempt_usd, at public prices; you do not pay "
                 "by it). The Kernel stopped the work and kept the workspace. To carry on, raise per_attempt_usd, then run `sia resume`.")
@@ -84,7 +87,8 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
             break
         nxt, words = step["next"], step["next"]["prompt"]
         if cut := cut_session(a):
-            nxt, words = {**nxt, "_resume": cut}, GO_ON
+            session, words = cut
+            nxt = {**nxt, "_resume": session}
         resume = nxt.get("_resume")
         station = {"station": nxt["station"]} if "station" in nxt else {}
         ending, result, seconds, inst_dir = calls.call_agent(k, a, team, nxt["role"], words, budget, cfg, time_left, resume,
@@ -181,16 +185,16 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
 
 def once_more(a: dict, ending: str, result, state_dir) -> bool:
     """Whether this step is done again: its program broke off, which says little about the work. When it does so twice at the same
-    step, the Run ends. A reply that was cut counts only after MOST_CUTS of them: until then its session goes on (cut_session),
-    because all that the agent read and did before that reply is still there. A hand-back begins the history anew, and its steps
-    are others."""
+    step, the Run ends. A call that was cut short counts only after MOST_CUTS of them: until then its session goes on (cut_session),
+    because all that the agent read and did in it is still there. A hand-back begins the history anew, and its steps are others."""
     c, here = runs.ctx(a), _here(a)
     if ending != "error" or result.stop is not None:
         return False  # a session that goes on outlives a stop
     cut = c.get("cut", {})
     times = cut["times"] if cut.get("at") == here else 0
     if result.cut and times < MOST_CUTS:
-        c["cut"] = {"at": here, "times": times + 1, "session": {"session": result.session_id, "state_dir": str(state_dir)}}
+        c["cut"] = {"at": here, "times": times + 1, "by": result.cut,
+                    "session": {"session": result.session_id, "state_dir": str(state_dir)}}
         return True
     cut.pop("session", None)  # the step begins anew
     if c.get("again") == here:
@@ -199,10 +203,12 @@ def once_more(a: dict, ending: str, result, state_dir) -> bool:
     return True
 
 
-def cut_session(a: dict) -> dict | None:
-    """The session at this step whose reply was cut (once_more), or None. The next call goes on there."""
+def cut_session(a: dict) -> tuple[dict, str] | None:
+    """The session at this step whose call was cut short (once_more) and what it hears, or None. The next call goes on there."""
     cut = runs.ctx(a).get("cut")
-    return cut.get("session") if cut and cut["at"] == _here(a) else None
+    if not cut or cut["at"] != _here(a) or "session" not in cut:
+        return None
+    return cut["session"], GO_ON[cut.get("by", "reply")]  # a Kernel that knew of no other cut wrote no "by"
 
 
 def _here(a: dict) -> str:

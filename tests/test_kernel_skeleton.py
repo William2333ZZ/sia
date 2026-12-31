@@ -472,7 +472,7 @@ class HungAndFailingAgents(KernelTestCase):
         r = self.home.sia("run", "add a command")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         first, second = [c for c in self.home.fake_calls() if c["role"] == "implementer"][:2]
-        self.assertEqual((first["resumed"], second["resumed"], second["prompt"]), (None, first["session"], step.GO_ON))
+        self.assertEqual((first["resumed"], second["resumed"], second["prompt"]), (None, first["session"], step.GO_ON["reply"]))
         done = json.loads((self.home.path / "kernel/state/attempts/a-0001.json").read_text())["history"][0]
         self.assertEqual((done["role"], done["ok"], done["result"]), ("implementer", True, {"done": "all of it"}))
 
@@ -489,7 +489,7 @@ class HungAndFailingAgents(KernelTestCase):
         r = self.home.sia("resume")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         first, *more = [c for c in self.home.fake_calls() if c["role"] == "implementer"]
-        self.assertEqual([(c["resumed"], c["prompt"]) for c in more], [(first["session"], step.GO_ON)] * 2)
+        self.assertEqual([(c["resumed"], c["prompt"]) for c in more], [(first["session"], step.GO_ON["reply"])] * 2)
 
     def test_a_step_whose_replies_are_cut_again_and_again_begins_anew_once_and_then_fails(self):
         self.home.write_config(behaviors={"implementer": {"cut": True}})

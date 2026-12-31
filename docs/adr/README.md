@@ -330,7 +330,9 @@ the first try, and a second error at the same step ends the Run as failed. Of 4,
 single odd answer, one of them in its third review. A call that ran past `call_timeout_seconds` is not made again.
 A reply that the model cut at its greatest length is such an error, but the session before it is sound. With Cursor and Claude
 Code the same session goes on, up to three times at one step, and is told to work in smaller steps. Two calls in that home had
-lost an hour and 44 minutes and half an hour of work to one such reply each.
+lost an hour and 44 minutes and half an hour of work to one such reply each. A call of Cursor that has used up its turns
+(`CURSOR_MAX_TURNS`) goes on in the same way. The step used to begin anew, and that cost one Run three hours of work that was
+nearly done.
 Unattended work should survive a restart.
 A stop by a person or by the guard, a limit, or a pending approval always waits for a person.
 Enforced by `kernel/resuming.py`, `step.once_more`, `tests/test_self_resume.py`, `tests/test_kernel_skeleton.py` and
@@ -521,10 +523,10 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   token limits in `cursor.limits` (per call, per Run, per day) do. A call that fails prints no result line. Its reason is
   its last report on standard error (`agents.cursor_failure`), which goes into the record and never pauses the Run: what
   the service answers decides that (ADR-0033). An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
-  person fixes by repairing the key file or the endpoint. A call that ends at its turn cap (`CURSOR_MAX_TURNS`) stays a
-  failure even when `.sia/result.json` is there, because that file does not say the work is done. In the live records up
-  to 22 December, of the calls that ended well, 285 of 1564 Claude Code implementers and 28 of 69 Cursor reviewers wrote
-  it again after they first wrote it, and 38 of those implementers changed code after it;
+  person fixes by repairing the key file or the endpoint. A call that ends at its turn cap (`CURSOR_MAX_TURNS`) is not
+  over even when `.sia/result.json` is there, because that file does not say the work is done. Its session goes on
+  (ADR-0033). In the live records up to 22 December, of the calls that ended well, 285 of 1564 Claude Code implementers and
+  28 of 69 Cursor reviewers wrote it again after they first wrote it, and 38 of those implementers changed code after it;
 - its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
   cursor alone gets a sandbox rule for that folder. On macOS it gets a second one, which answers that `/private/tmp` is not
   there: where the look at that folder is forbidden, its file tools refuse every write. The other programs need neither.
