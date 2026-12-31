@@ -669,7 +669,7 @@ reason. The command exits with 1 then, with 2 when there was no terminal to ask 
 | `kernel/records/events.jsonl` | Every event of every Run, append only; `summary.md` beside it in plain words |
 | `kernel/runs/<Run>/` | The full log of each call of a program |
 | `kernel/state/token-log/<day>.jsonl` | What each answer of the model took: when it began and ended (`from`, `to`), the Run and the role that asked, and its tokens. While a long answer comes, a line every 10 seconds says about how much of it is written (`output` alone). Of the lines with one `from` the last one counts. A program that has its own way to its model, such as Claude Code, gives one line for each call, once it is over. The page draws its meters from this. The eight newest files stay |
-| `work/<Run>/` | The Run's workspace: one folder for the change and one for its review. After a try of the Order that failed also `last-try/`, with that one's change and what Review said of it |
+| `work/<Run>/` | The Run's workspace: one folder for the change and one for its review. After a try of the Order that failed also `last-try/`, with that one's change and what Review said of it. When an open pull request names the Order, or the Order names it, `pull-request/` with its change and its text |
 | `run/<Run>/` | The state folders of its sessions and checks. When a call is over its conversation stays, and the rest (program copies, caches, temp files) is deleted |
 | `kernel/state/projects/<name>/local.git` | A local project's repository, where merged results land |
 

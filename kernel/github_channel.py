@@ -131,6 +131,13 @@ class GitHubChannel(Protocol):
         """{"number", "title", "body", "head", "base", "state" (open / closed / merged)}. No comments: anyone can
         write them."""
 
+    def open_prs(self) -> list[dict]:
+        """The open PRs that trusted accounts opened, the newest first and at most LIST_COMMENTS, from a fork too: {"number", "title", "body",
+        "head", "closes" (the issues of this repo that GitHub closes with it)}."""
+
+    def pr_diff(self, number: int) -> str:
+        """All that the PR changes, as one patch. A byte that is no text comes as a surrogate."""
+
     def edit_pr(self, number: int, title: str, body: str) -> None: ...
 
     def pr_comment(self, number: int, body: str) -> None: ...
@@ -209,7 +216,7 @@ class FakeGitHub:
     def __init__(self, store: Path, repo: str | None = None, allow: tuple[str, ...] = ()) -> None:
         """repo: the Kernel's channel to that repo, which shows only what trusted accounts wrote (trusted_view).
         None: the store as it is, for a test looking at the whole fake GitHub and for the local queue."""
-        self.store = store
+        self.store, self.repo = store, repo or ""
         self.trusted = None if repo is None else trusted_set(repo, allow) | {self.LOGIN}
 
     def _writer(self, data: dict) -> str | None:
@@ -428,7 +435,7 @@ class FakeGitHub:
         n = data.get("next_pr", 1001)
         data["next_pr"] = n + 1
         data["prs"][str(n)] = {"number": n, "title": title, "body": body, "head": head, "base": base,
-                               "state": "open", "comments": []}
+                               "state": "open", "comments": [], "author": self._writer(data)}
         self._write(data)
         return n
 
@@ -441,6 +448,16 @@ class FakeGitHub:
     def get_pr(self, number):
         self._maybe_fail("get_pr")
         return self._load()["prs"].get(str(number))
+
+    def open_prs(self):
+        self._maybe_fail("open_prs")
+        prs = [p for p in self._load()["prs"].values() if p["state"] == "open" and (self.trusted is None or trusts(self.trusted, p.get("author")))]
+        return [{**{f: p[f] for f in ("number", "title", "body", "head")}, "closes": []} for p in sorted(prs, key=lambda p: -p["number"])]
+
+    def pr_diff(self, number):
+        self._maybe_fail("pr_diff")
+        pr = self._pr(self._load(), number)
+        return _git(self._repo(), "diff", f"{pr['base']}...{pr['head']}")
 
     @_fallible("edit_pr")
     def edit_pr(self, number, title, body):
@@ -594,13 +611,13 @@ class GhGitHub:
     def _run(self, *args: str, stdin: str | None = None, anywhere: bool = False) -> str:
         try:
             # Always give a standard input (empty when there is nothing), so gh never stops to wait for the terminal.
-            p = subprocess.run([self.gh, *args, *(() if anywhere else ("-R", self.repo))], input=stdin or "", capture_output=True,
-                               text=True, timeout=GH_TIMEOUT_SECONDS, env=launcher.outside_env())
+            p = subprocess.run([self.gh, *args, *(() if anywhere else ("-R", self.repo))], input=(stdin or "").encode(), capture_output=True,
+                               timeout=GH_TIMEOUT_SECONDS, env=launcher.outside_env())
         except subprocess.TimeoutExpired:
             raise ConfigError(f"GitHub did not answer within {GH_TIMEOUT_SECONDS} seconds (gh {args[0]} {args[1]}).") from None
         if p.returncode != 0:
-            raise ConfigError(f"GitHub operation did not succeed (gh {args[0]} {args[1]}): {p.stderr.strip()[-300:]}")
-        return p.stdout
+            raise ConfigError(f"GitHub operation did not succeed (gh {args[0]} {args[1]}): {p.stderr.decode(errors='replace').strip()[-300:]}")
+        return p.stdout.decode(errors="surrogateescape")  # with each line end as it is: a patch needs them (pr_diff)
 
     def _issue(self, raw: dict) -> dict | None:
         """What gh read, as the Kernel may use it (trusted_view): None for an issue someone untrusted opened."""
@@ -774,6 +791,16 @@ class GhGitHub:
         return {"number": raw["number"], "title": raw["title"], "body": raw["body"],
                 "head": raw["headRefName"], "base": raw["baseRefName"], "state": str(raw["state"]).lower()}
 
+    def open_prs(self):
+        prs = json.loads(self._run("pr", "list", "--state", "open", "-L", str(LIST_COMMENTS), "--json",
+                                   "number,title,body,headRefName,author,closingIssuesReferences"))
+        return [{"number": p["number"], "title": p["title"], "body": p["body"], "head": p["headRefName"],
+                 "closes": [i["number"] for i in p.get("closingIssuesReferences") or [] if self._here(i)]}
+                for p in sorted(prs, key=lambda p: -p["number"]) if trusts(self.trusted, _login(p))]
+
+    def pr_diff(self, number):
+        return self._run("pr", "diff", str(int(number)))
+
     def edit_pr(self, number, title, body):
         self._run("pr", "edit", str(int(number)), "--title", title, "--body-file", "-", stdin=calls_nobody(body))
 
@@ -803,7 +830,7 @@ class Retrying:
     """Adds retries to a GitHub channel's read-only operations and to the writes that are safe to redo; every other
     operation passes through as is."""
 
-    READS = ("get_issue", "list_issues", "list_finished", "find_pr", "get_pr", "read_file", "files", "labels")
+    READS = ("get_issue", "list_issues", "list_finished", "find_pr", "get_pr", "open_prs", "pr_diff", "read_file", "files", "labels")
     WRITES = ("add_label", "remove_label", "comment", "reopen")
 
     def __init__(self, inner) -> None:

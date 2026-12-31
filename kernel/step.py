@@ -51,6 +51,7 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
     k.catch_stop_signals()
     k.runs.enter_running(a)  # from here this process drives it
     review_copy.last_try(k, a)
+    review_copy.pull_request(k, a)
     k.record.write_summary(k.runs.all())
     segment_start = time.monotonic()
     base_active = a["active_seconds"]

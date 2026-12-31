@@ -44,7 +44,7 @@ from pathlib import Path
 
 from kernel import desks, filelock, github_channel, launcher, ownership, supply
 from kernel.limits import ConfigError
-from kernel.records import brief
+from kernel.records import brief, given_pull_request
 
 DEFAULT_BRANCH = "sia-live"
 DEFAULT_PREFIX = "sia/"
@@ -443,6 +443,7 @@ def _body(k, a: dict) -> str:
              "- Issue: " + (f"#{item['number']}" if item else f"none (the one-line request of `sia run`: {brief(a['request'], 200)})"),
              by_ai(a),
              f"- Run {a['number']} ({a['id']}), based on current version {a.get('first_base', a['base_version'])}",
+             *given_pull_request(a),
              "- The SIA Kernel published this PR as the public mirror of SIA's version store (SIA's own version store "
              "is the truth). The Kernel merges it when the new version is swapped in, and closes it with the reason "
              "when it is not."]

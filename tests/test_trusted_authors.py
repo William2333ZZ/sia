@@ -62,11 +62,15 @@ if args[:2] == ["issue", "view"]:
 elif args[:2] == ["issue", "list"]:
     print(json.dumps(ISSUES))
 elif args[:2] == ["pr", "list"]:
-    print(json.dumps([
+    here, there = ({"number": n, "url": f"https://github.com/{r}/issues/{n}"} for n, r in ((1, "own/r"), (4, "own/other")))
+    text, state = {"title": "t", "body": "b", "headRefName": "fix", "closingIssuesReferences": [here, there]}, args[args.index("--state") + 1]
+    print(json.dumps([{**text, **p} for p in (
         {"number": 10, "state": "OPEN", "isCrossRepository": True, "author": {"login": "own"}},   # from a fork
-        {"number": 11, "state": "OPEN", "isCrossRepository": False, "author": {"login": "mallory"}},
+        {"number": 11, "state": "OPEN", "isCrossRepository": False, "author": {"login": "mallory"}, "body": "MARK-STRANGER-PR"},
         {"number": 13, "state": "OPEN", "author": {"login": "own"}},                              # gh said nothing
-        {"number": 12, "state": "CLOSED", "isCrossRepository": False, "author": {"login": "own"}}]))
+        {"number": 12, "state": "CLOSED", "isCrossRepository": False, "author": {"login": "own"}}) if state in ("all", p["state"].lower())]))
+elif args[:2] == ["pr", "diff"]:
+    sys.stdout.buffer.write(b"+one\r\n+caf\xe9\n")
 elif args[:2] == ["pr", "view"]:
     print(json.dumps({"number": int(args[2]), "title": "t", "body": "b", "headRefName": "sia/a-0001",
                       "baseRefName": "main", "state": "OPEN", "comments": [{"body": "MARK-STRANGER-PR-COMMENT"}]}))
@@ -93,7 +97,7 @@ class RealChannel(unittest.TestCase):
         gh = self.channel()
         seen = {"get_issue": [gh.get_issue(n) for n in (1, 2, 3, 4)],
                 "list_issues": [gh.list_issues(), gh.list_issues(state="all")], "list_finished": gh.list_finished("2026-01-01"),
-                "find_pr": gh.find_pr("sia/a-0001"), "get_pr": gh.get_pr(12),
+                "find_pr": gh.find_pr("sia/a-0001"), "get_pr": gh.get_pr(12), "open_prs": gh.open_prs(), "pr_diff": gh.pr_diff(12),
                 "visibility": gh.visibility(), "labels": gh.labels(), "read_file": gh.read_file("GOAL.md", "main"),
                 "files": gh.files("main")}
         self.assertEqual(set(seen), set(GH_READS), "the sweep calls every read pinned in test_boundaries.GH_READS")
@@ -104,6 +108,8 @@ class RealChannel(unittest.TestCase):
         self.assertEqual([[i["number"] for i in x] for x in seen["list_issues"]], [[1], [1]])
         self.assertEqual([i["number"] for i in seen["list_finished"]], [1])
         self.assertEqual(seen["find_pr"], 12, "not the fork's, not the stranger's, not one gh said nothing about")
+        self.assertEqual([(p["number"], p["closes"]) for p in seen["open_prs"]], [(13, [1]), (10, [1])], "not the stranger's, not the closed one")
+        self.assertEqual(seen["pr_diff"].encode(errors="surrogateescape"), b"+one\r\n+caf\xe9\n", "byte for byte")
         self.assertEqual(seen["files"], ["docs/GOAL.md"])
         with self.assertRaisesRegex(limits.ConfigError, "more files than GitHub lists"):
             gh.files("not-all")

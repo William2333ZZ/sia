@@ -30,7 +30,9 @@ agents' working folders, so scripts are at `../line/tools/<file>`. When the proj
 (`sia project goal`), the Run also gets it as `../goal.md`, as it was when the Run started, and SIA
 tells each Station so before the role's prompt. When an earlier Run failed at the same Order after your review Station
 had judged its change, the new Run gets the change as that one left it, in `../last-try/change.patch`, and the last report on it
-in `../last-try/review.md`. SIA says so at the end of the Order's text, under a heading of its own.
+in `../last-try/review.md`. When a pull request that is open on GitHub has to do with the Order, the first Run gets its change in
+`../pull-request/change.patch`, and what its author wrote in `../pull-request/text.md`. SIA says so at the end of the Order's text,
+under a heading of its own.
 
 The example below is a Line that ports one page at a time: plan, build, review against the plan.
 

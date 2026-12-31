@@ -19,7 +19,7 @@ from pathlib import Path
 from kernel import (agents, candidate_checks, desks, kernel_flow, landing, launcher, line_packages, own_folder, project_tree,
                     projects, publish, review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
-from kernel.records import brief
+from kernel.records import brief, given_pull_request
 
 
 # ====================================================================== the start
@@ -479,6 +479,7 @@ def _body(k, a: dict, p: project_tree.Project, merge: bool) -> str:
              f"- The Order: {ref}",
              publish.by_ai(a),
              f"- Run {a['number']} ({a['id']}), started from {str(a['project'].get('first_base') or 'an empty repo')[:12]} on {p.branch}",
+             *given_pull_request(a),
              f"- Check command `{p.check_text}`: the Kernel ran it in the sandbox on the tree to merge, and it passed"
              if p.has_tests else f"- {p.name} has no tests yet, so nothing tested this change",
              *(f"- {x}" for x in a["project"].get("remote_notes") or []),
