@@ -16,7 +16,7 @@ Reason: <one plain sentence>
 
 The Kernel reads nothing else. It refuses an answer that cites no rule, or a letter that the rules do not have. Rule L sends the matter to a person, whatever the first line says.
 
-For a follow-up Order the decision begins with one of these. The rules name them in Chinese, and the list at their head has both names.
+For a follow-up Order the decision begins with one of these. The rules name them in the same words, and the list at their head has the names.
 
 | Decision | When |
 | --- | --- |

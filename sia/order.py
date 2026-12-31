@@ -7,8 +7,6 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sia.han import CJK
-
 ROOT = Path(__file__).resolve().parents[1]
 GOAL_PATH = ROOT / "docs" / "goal.md"
 ACCEPTANCE_PATH = ROOT / "docs" / "bootstrap-acceptance.md"
@@ -140,12 +138,6 @@ def goal_items(text: str | None = None) -> dict:
     return out
 
 
-def _quote_if_cjk(text) -> str:
-    """Quote a source value that holds Chinese signs; any other value, including a malformed one, is shown as text."""
-    s = text if isinstance(text, str) else str(text)
-    return f"“{s}”" if CJK.search(s) else s
-
-
 def _goal_text_problem(raw: str, items: dict):
     """Whether the text of each item cited in raw_request follows the citation (compared with whitespace removed). Returns a problem text, or None."""
     flat = _nospace(raw)
@@ -154,9 +146,9 @@ def _goal_text_problem(raw: str, items: dict):
         for n in re.split(r"[、，,]", m.group("nums")):
             key = (sec, _num(n))
             if key not in items:
-                return f"goal.md has no item {_quote_if_cjk(n.strip())} named in “{m.group(0)}”"
+                return f"goal.md 里没有“{m.group(0)}”里的第 {n.strip()} 条"
             if _nospace(items[key]) not in flat:
-                return f"raw_request does not copy the text of goal.md item {_quote_if_cjk(n.strip())}: “{items[key]}”"
+                return f"raw_request 没有照抄 goal.md 第 {n.strip()} 条的原文：{items[key]}"
     return None
 
 
@@ -221,7 +213,7 @@ def check_format(obj) -> list:
     if not isinstance(obj, dict):
         return ["An Order is one JSON object"]
     out = [f"{k} is missing" for k in FIELDS if k not in obj]
-    out += [f"{_quote_if_cjk(k)} is not a field of an Order" for k in sorted(set(obj) - set(FIELDS) - set(OPTIONAL_FIELDS))]
+    out += [f"{k} is not a field of an Order" for k in sorted(set(obj) - set(FIELDS) - set(OPTIONAL_FIELDS))]
 
     def bad(k, why):
         out.append(f"{k} {why}")
@@ -281,7 +273,7 @@ def load(path: str) -> dict:
         with open(path, encoding="utf-8") as f:
             obj = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        raise OrderError(f"Cannot read the Order file {_quote_if_cjk(path)}: {_quote_if_cjk(str(e))}") from e
+        raise OrderError(f"Cannot read the Order file {path}: {e}") from e
     problems = check_format(obj)
     if problems:
         raise OrderError("The Order is written wrong: " + "; ".join(problems))
@@ -317,34 +309,34 @@ def _title_why_reasons(obj: dict) -> list:
     picking = obj.get("source") == "picking"
     title, why = obj.get("title"), obj.get("why")
     if picking and not (isinstance(title, str) and title.strip()):
-        out.append(Reason(NO_TITLE, "A picking Run's draft needs a title: one sentence, at most 70 characters, ending without a full stop, saying what gets better for people using SIA after the work"))
+        out.append(Reason(NO_TITLE, "选活自提的单要写 title：做完以后对用 SIA 的人好在哪里，一句话、不超过 70 个字，结尾不要句号"))
     if picking and not (isinstance(why, str) and why.strip()):
-        out.append(Reason(NO_WHY, "A picking Run's draft needs a why: one paragraph, at most 400 characters, saying what is wrong today and for whom, with counts when records have them"))
+        out.append(Reason(NO_WHY, "选活自提的单要写 why：今天哪里不行、对谁不行，记录里有次数就写次数，一段话、不超过 400 个字"))
     if isinstance(title, str):
         t = title.strip()
         if _has_line_break(title):
-            out.append(Reason(TITLE_MULTILINE, "title must be one line without line breaks: say what gets better for people using SIA after the work"))
+            out.append(Reason(TITLE_MULTILINE, "title 只能写一行，不能有换行：写做完以后对用 SIA 的人好在哪里"))
         if len(title) > MAX_TITLE:
             out.append(Reason(TITLE_TOO_LONG,
-                              f"title is too long ({len(title)} characters, at most {MAX_TITLE}): shorten it to at most {MAX_TITLE} characters, saying what gets better for people using SIA after the work"))
+                              f"title 太长（{len(title)} 个字，最多 {MAX_TITLE} 个字）：删短到 {MAX_TITLE} 个字以内，写做完以后对用 SIA 的人好在哪里"))
         if t.endswith((".", "。")):
-            out.append(Reason(TITLE_ENDS_FULL_STOP, "title must not end with a full stop (a period or a Chinese full stop): write one phrase without a final full stop saying what gets better for people using SIA after the work"))
+            out.append(Reason(TITLE_ENDS_FULL_STOP, "title 结尾不要句号（. 或 。）：写成一句不加句号的短语，写做完以后对用 SIA 的人好在哪里"))
         found = [c for c in TITLE_BAD_CHARS if c in title]
         if found:
             out.append(Reason(TITLE_BAD_CHAR,
-                              f"title must not contain these characters: backtick, /, \\, _, #, (, ) (found: {', '.join(found)}); use plain words to say what gets better for people using SIA after the work, and put files and item numbers in deliverable"))
+                              f"title 里不能有这些字符：反引号、/、\\、_、#、(、)（出现了：{'、'.join(found)}）；用大白话写做完以后对用 SIA 的人好在哪里，文件和编号放进 deliverable"))
         m = _TITLE_DOT_ALNUM.search(title)
         if m:
             out.append(Reason(TITLE_DOT_IN_WORD,
-                              f"title must not have a letter or digit right after a full stop (found: “{title[m.start():m.start() + 8]}”): do not write file names or version numbers, and say in plain words what gets better for people using SIA after the work"))
+                              f"title 里句号后面不能紧跟字母或数字（出现了：{title[m.start():m.start() + 8]}）：不要写文件名或版本号，用大白话写做完以后对用 SIA 的人好在哪里"))
         if "实测" in title:
             out.append(Reason(TITLE_HAS_EVIDENCE,
-                              "title must not contain the evidence marker shown in docs/order-format.md: put evidence and item numbers in deliverable or references, and say in title what gets better for people using SIA after the work"))
+                              "title 里不能写“实测”：证据和编号放进 deliverable 或 references，title 写做完以后对用 SIA 的人好在哪里"))
     if isinstance(why, str):
         if _has_line_break(why):
-            out.append(Reason(WHY_MULTILINE, "why must be one paragraph without line breaks: say what is wrong today and for whom, with counts when records have them"))
+            out.append(Reason(WHY_MULTILINE, "why 只能写一段，不能有换行：写今天哪里不行、对谁不行，记录里有次数就写次数"))
         if len(why) > MAX_WHY:
-            out.append(Reason(WHY_TOO_LONG, f"why is too long ({len(why)} characters, at most {MAX_WHY}): shorten it to at most {MAX_WHY} characters, saying what is wrong today and for whom"))
+            out.append(Reason(WHY_TOO_LONG, f"why 太长（{len(why)} 个字，最多 {MAX_WHY} 个字）：删短到 {MAX_WHY} 个字以内，写今天哪里不行、对谁不行"))
     return out
 
 
@@ -362,53 +354,53 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
     known = known_lines() if lines is None else lines
 
     if not _is_text(obj.get("deliverable") if isinstance(obj.get("deliverable"), str) else ""):
-        reasons.append(Reason(NO_DELIVERABLE, "What to deliver is not written"))
+        reasons.append(Reason(NO_DELIVERABLE, "没写要交什么"))
     elif len(obj["deliverable"].strip()) < MIN_DELIVERABLE:
-        reasons.append(Reason(THIN_DELIVERABLE, f"What to deliver is too short (under {MIN_DELIVERABLE} characters); write it more specifically"))
+        reasons.append(Reason(THIN_DELIVERABLE, f"要交什么太短（少于 {MIN_DELIVERABLE} 个字），写具体些"))
     acc = obj.get("acceptance")
     if not (_is_strs(acc) and any(x.strip() for x in acc)):
-        reasons.append(Reason(NO_ACCEPTANCE, "Acceptance conditions are missing: how to tell the work is done is not written"))
+        reasons.append(Reason(NO_ACCEPTANCE, "验收条件缺失：没写怎么算做成"))
     else:
         for x in acc:
             if x.strip() and len(x.strip()) < MIN_ACCEPTANCE:
                 reasons.append(Reason(THIN_ACCEPTANCE,
-                                      f"Acceptance condition “{x.strip()}” is too short (under {MIN_ACCEPTANCE} characters); write a result someone can observe"))
+                                      f"验收条件“{x.strip()}”太短（少于 {MIN_ACCEPTANCE} 个字），写成能观察到的结果"))
 
     if obj.get("status") == "blocked":
-        reasons.append(Reason(STATUS_BLOCKED, "status is blocked: the draft says it is stuck, so it cannot be dispatched"))
+        reasons.append(Reason(STATUS_BLOCKED, "状态是 blocked：草稿自己标明被卡住了，不能派"))
     if obj.get("source") == "picking":
         if obj.get("status") == "ready":
-            reasons.append(Reason(PICKING_NOT_DRAFT, "A picking Run's draft must have status draft, not ready (the decision maker approves)"))
+            reasons.append(Reason(PICKING_NOT_DRAFT, "选活 Run 自提的单只能写 draft，不能写 ready（批准由决定方做）"))
         rr = obj.get("raw_request")
         if not (isinstance(rr, str) and _GOAL_ITEM.search(rr)):
-            reasons.append(Reason(NO_GOAL_REF, "A picking Run's draft must write raw_request in the fixed form shown in docs/order-format.md: the goal.md item reference directly after goal.md, then the item's text copied verbatim; short forms such as 3.2 or §3, and a bare appendix reference without an item number, are not accepted"))
+            reasons.append(Reason(NO_GOAL_REF, "选活自提的单，raw_request 要写“选活 Run 自提：goal.md 第三节第 2 条”（或“goal.md 附录第 2 条”）这样的格式，条号紧跟在 goal.md 后，再照抄那一条原文；“三.2”“§3”、只写“附录”不带条号都不认"))
         elif isinstance(rr, str):
             prob = _goal_text_problem(rr, goal_items(goal))
             if prob:
-                reasons.append(Reason(GOAL_TEXT_MISMATCH, prob + " (copy the item's text after the reference; whitespace is ignored when comparing)"))
+                reasons.append(Reason(GOAL_TEXT_MISMATCH, prob + "（条号后面要照抄原文，去掉空白后比较）"))
         serves = obj.get("serves")
         known_c = acceptance_conditions() if conditions is None else conditions
         if not isinstance(serves, str) or not serves.strip():
-            reasons.append(Reason(NO_SERVES, "A picking Run's draft needs serves: which condition in docs/bootstrap-acceptance.md it changes (such as B2.3)"))
+            reasons.append(Reason(NO_SERVES, "选活自提的单要写 serves：让 docs/bootstrap-acceptance.md 里哪个条件变化（如 B2.3）"))
         elif serves.strip() not in known_c:
-            reasons.append(Reason(NO_SERVES, f"serves says “{serves.strip()}”, which is not in docs/bootstrap-acceptance.md"))
+            reasons.append(Reason(NO_SERVES, f"serves 写的“{serves.strip()}”在 docs/bootstrap-acceptance.md 里不存在"))
         elif known_c[serves.strip()]:
-            reasons.append(Reason(SERVES_VOID, f"serves says {_quote_if_cjk(serves.strip())}, which is void and can no longer be served; name a current condition"))
+            reasons.append(Reason(SERVES_VOID, f"serves 写的 {serves.strip()} 已作废，不能再服务它；改写现行条件的编号"))
         elif serves.strip() in (real_run_only_conditions() if real_only is None else real_only):
             if serves.strip() != SECOND_CLASS_SERVES:
-                reasons.append(Reason(REAL_ONLY_NOT_B28, f"serves says {_quote_if_cjk(serves.strip())}, which only a real run can meet; a picking draft is not raised to make it met, and a stored real improvement (second-class Order) only accepts {SECOND_CLASS_SERVES}"))
+                reasons.append(Reason(REAL_ONLY_NOT_B28, f"serves 写的 {serves.strip()} 只能靠真实运行满足，选活的单不为“让它变满足”提；攒着的真实改进（第二类单）只认 {SECOND_CLASS_SERVES}"))
             else:
                 rl = obj.get("references") if isinstance(obj.get("references"), list) else []
                 if not any(isinstance(r, dict) and isinstance(r.get("ref"), str)
                            and re.fullmatch(r"#\d+", _norm_ref(r["ref"])) and _is_text(r.get("content")) for r in rl):
-                    reasons.append(Reason(NO_PICKED_REFERENCE, "A second-class Order must copy in the stored work item it picks: references needs at least one item with a #number reference (its title and main points)"))
+                    reasons.append(Reason(NO_PICKED_REFERENCE, "第二类单要抄进所取的攒着的工作项：references 里至少要有一条带 #编号 的引用（含标题和正文要点）"))
                 elif not any(isinstance(r, dict) and isinstance(r.get("ref"), str)
                              and re.fullmatch(r"#\d+", _norm_ref(r["ref"])) and isinstance(r.get("content"), str)
                              and _PRIORITY_LEAD.match(r["content"].strip()) for r in rl):
-                    reasons.append(Reason(NO_PRIORITY, "A second-class Order must state the priority of the picked item: at least one reference with a #number must have content starting with a priority marker such as (p0), (p1) or (p2) in fullwidth parentheses"))
+                    reasons.append(Reason(NO_PRIORITY, "第二类单要写明所取工作项的优先级：references 里带 #编号 的条目，至少有一条内容以“（p0）”“（p1）”或“（p2）”开头"))
         oos = obj.get("out_of_scope")
         if not (isinstance(oos, list) and any(isinstance(x, str) and x.strip() for x in oos)):
-            reasons.append(Reason(EMPTY_OUT_OF_SCOPE, "A picking Run's draft must not leave out_of_scope empty: say what is not included"))
+            reasons.append(Reason(EMPTY_OUT_OF_SCOPE, "选活自提的单 out_of_scope 不能为空：写明不在本项内的是什么"))
 
     reasons += _title_why_reasons(obj)
 
@@ -418,12 +410,11 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
         parts += obj["acceptance"] if _is_strs(obj.get("acceptance")) else []
         hit = [m.group(0) for p in parts if isinstance(p, str) for m in _FILE_LIKE.finditer(p)]
         if hit:
-            reasons.append(Reason(NO_KERNEL_FILES, f"A kernel-line draft states only the behavior wanted and observable acceptance, never which file to change (a picking Run cannot read Kernel code); it names: {', '.join(_quote_if_cjk(x) for x in hit[:3])}"))
+            reasons.append(Reason(NO_KERNEL_FILES, f"kernel-line 草稿只写要达到的行为和可观察的验收，不写改哪个文件（选活读不到 Kernel 代码）；写到了：{'、'.join(hit[:3])}"))
 
     for q in obj.get("qa") if isinstance(obj.get("qa"), list) else []:
         if isinstance(q, dict) and q.get("status") == "pending":
-            question = q.get("question", "")
-            reasons.append(Reason(PENDING_QUESTION, f"There is a question waiting for an answer: {_quote_if_cjk(question)}"))
+            reasons.append(Reason(PENDING_QUESTION, f"有待答问题：{q.get('question', '')}"))
 
     # Another work item is cited but its content is not copied in: the Station that takes the Order cannot read that item
     refs = obj.get("references") if isinstance(obj.get("references"), list) else []
@@ -432,7 +423,7 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
     for r in refs:
         if _is_text(r.get("content")) and len(r["content"].strip()) < MIN_REF_CONTENT:
             reasons.append(Reason(PLACEHOLDER_REFERENCE,
-                                  f"The content of reference {_quote_if_cjk(r['ref'])} is too short (under {MIN_REF_CONTENT} characters) and looks like a placeholder; copy it in for real"))
+                                  f"引用 {r['ref']} 的内容太短（少于 {MIN_REF_CONTENT} 个字），像占位，请真的抄进来"))
     mentioned: list[str] = []
     texts = [obj.get("raw_request"), obj.get("deliverable"), obj.get("title"), obj.get("why")]
     if isinstance(obj.get("line"), dict):
@@ -456,24 +447,24 @@ def judge(obj, lines: set | None = None, goal: str | None = None, conditions: di
             mentioned.append(n)
     for m in mentioned:
         if m not in copied:
-            reasons.append(Reason(UNCOPIED_REFERENCE, f"{_quote_if_cjk(m)} is cited, but its content is not copied in (the Station that takes the Order cannot read that work item)"))
+            reasons.append(Reason(UNCOPIED_REFERENCE, f"引用了{m}，但没把它的内容抄进来（接单的站读不到那张单）"))
 
     deps = obj.get("depends_on") if isinstance(obj.get("depends_on"), list) else []
     for d in deps:
         if not isinstance(d, dict) or not isinstance(d.get("ref"), str):
             continue
         if d.get("landed") is None:
-            reasons.append(Reason(DEPENDENCY_UNCONFIRMED, f"Depends on {_quote_if_cjk(d['ref'])}, but whether it has landed is not stated"))
+            reasons.append(Reason(DEPENDENCY_UNCONFIRMED, f"依赖 {d['ref']}，但没写明它是否已经换上"))
         elif d["landed"] is False:
-            reasons.append(Reason(DEPENDENCY_NOT_LANDED, f"Depends on {_quote_if_cjk(d['ref'])}, which has not landed yet; it cannot be dispatched yet"))
+            reasons.append(Reason(DEPENDENCY_NOT_LANDED, f"依赖 {d['ref']} 还没换上，先不能派"))
 
     ln = obj.get("line")
     if not isinstance(ln, dict) or not _is_text(ln.get("name")):
-        reasons.append(Reason(NO_LINE, "No suitable Line: no Line chosen (a capability gap must be shown as it is)"))
+        reasons.append(Reason(NO_LINE, "没有合适的 Line：没选 Line（能力缺口要如实显示）"))
     elif ln["name"].strip() not in known:
-        reasons.append(Reason(NO_LINE, f"No suitable Line: the chosen “{ln['name']}” is not among the existing Lines (existing: {', '.join(_quote_if_cjk(x) for x in sorted(known))})"))
+        reasons.append(Reason(NO_LINE, f"没有合适的 Line：选的“{ln['name']}”不在现有的 Line 里（现有：{'、'.join(sorted(known))}）"))
     elif not _is_text(ln.get("reason")):
-        reasons.append(Reason(NO_LINE, f"Line “{ln['name']}” is chosen but no reason is given"))
+        reasons.append(Reason(NO_LINE, f"选了 Line“{ln['name']}”但没写理由"))
     return Judgement(not reasons, tuple(reasons))
 
 
@@ -488,7 +479,7 @@ def main(argv: list | None = None) -> int:
         with open(args[0], encoding="utf-8") as f:
             obj = json.load(f)
     except (OSError, ValueError) as e:
-        print(f"Cannot read the Order file {_quote_if_cjk(args[0])}: {_quote_if_cjk(str(e))}", file=sys.stderr)
+        print(f"Cannot read the Order file {args[0]}: {e}", file=sys.stderr)
         return EXIT_UNREADABLE
     j = judge(obj)
     if j.ok:

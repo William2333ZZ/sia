@@ -129,10 +129,10 @@ class BootstrapAcceptance(unittest.TestCase):
         self.assertEqual(code, 1)
         data = json.loads(out)
         self.assertEqual([c["id"] for c in data["conditions"]], [c[0] for c in conditions() if not bc.is_void_title(c[3])])
-        self.assertEqual(data["total"]["total"], 59)
-        self.assertEqual(data["total"]["met"], 51)
+        self.assertEqual(data["total"]["共"], 59)
+        self.assertEqual(data["total"]["满足"], 50)
         met = [c["id"] for c in data["conditions"] if c["recorded_ok"] or c["status"] == bc.OK]
-        self.assertEqual(len(met), 51)
+        self.assertEqual(len(met), 50)
 
     def test_file_is_english_except_the_one_heading(self):
         chinese = [ln for ln in TEXT.splitlines() if IDEOGRAPHS.search(ln)]

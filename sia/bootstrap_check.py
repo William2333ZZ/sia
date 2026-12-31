@@ -11,12 +11,10 @@ import posixpath
 import re
 from pathlib import Path
 
-from sia.han import CJK
-
 ROOT = Path(__file__).resolve().parent.parent
 DOC = ROOT / "docs" / "bootstrap-acceptance.md"
 
-OK, FAIL, UNKNOWN, VOID = "met", "not met", "cannot check", "void"
+OK, FAIL, UNKNOWN, VOID = "满足", "不满足", "查不了", "作废"
 # Every marker this module reads from the checklist or a report has a Chinese and an English form (#883),
 # so translating those documents cannot change the count. sia/tests/test_bootstrap_check.py (Bilingual)
 # holds one test per reader.
@@ -53,17 +51,17 @@ EXTRA = {}  # Files named by the user (--file=) and handed in by the Kernel: rel
 
 # Files each check reads: id -> (note when met, [(relative path, text that must appear or None)]). Nameable paths are derived from it.
 NEEDS = {
-    "B1.1": ("The constant and the test file are there", [("sia/workflow.py", "MAX_IDLE_TURNS"),
+    "B1.1": ("常量与测试文件都在", [("sia/workflow.py", "MAX_IDLE_TURNS"),
                                    ("sia/tests/test_workflow.py", "def test")]),
-    "B1.2": ("The constant, the check and the test file are there", [("sia/workflow.py", "MAX_SKILL_REQUESTS"),
+    "B1.2": ("常量、判断与测试文件都在", [("sia/workflow.py", "MAX_SKILL_REQUESTS"),
                                        ("sia/workflow.py", "_skill_streak"),
                                        ("sia/tests/test_wrapup_gates.py", "def test")]),
-    "B2.1": ("The rules file and the test files are there", [("docs/agents/decision-policy.md", None),
+    "B2.1": ("规则文件与测试文件都在", [("docs/agents/decision-policy.md", None),
                                      ("sia/tests/test_decision_policy.py", "def test"),
                                      ("sia/tests/test_decision_cases_full.py", "def test")]),
-    "B3.1": ("The rules file and the test file are there", [("docs/agents/picking-work.md", None),
+    "B3.1": ("规矩文件与测试文件都在", [("docs/agents/picking-work.md", None),
                                      ("sia/tests/test_goal_doc.py", "def test")]),
-    "B3.2": ("judge and the test file are there", [("sia/order.py", "def judge"),
+    "B3.2": ("judge 与测试文件都在", [("sia/order.py", "def judge"),
                                     ("sia/tests/test_order.py", "def test")]),
 }
 # Files not in the working copy that come by naming: files under sia/ are already in the working copy; the rest must be named.
@@ -79,21 +77,15 @@ def _read(root, rel):
         return None
 
 
-def _q(text) -> str:
-    """Quote a source value (path, name, message) with Chinese signs so generated English can be told apart from what it quotes."""
-    s = text if isinstance(text, str) else str(text)
-    return f"“{s}”" if CJK.search(s) else s
-
-
 def _verdict(root, needs, ok_note):
     """needs: [(relative path, text that must appear or None)]; report the first missing item; met only when all are present."""
     for rel, token in needs:
         text = _read(root, rel)
         if text is None:
-            hint = f" (to check this one, name it with --file={_q(rel)})" if rel in NAMEABLE else ""
-            return UNKNOWN, f"The site has no {_q(rel)}{hint}"
+            hint = f"（要查这条，请加 --file={rel} 一并点名）" if rel in NAMEABLE else ""
+            return UNKNOWN, f"现场里没有 {rel}{hint}"
         if token is not None and token not in text:
-            return FAIL, f"{_q(rel)} has no {_q(token)}"
+            return FAIL, f"{rel} 里没有 {token}"
     return OK, ok_note
 
 
@@ -105,23 +97,23 @@ for _id, (_note, _needs) in NEEDS.items():
 def _b2_7(root):
     bench = Path(root) / "sia" / "tests" / "triage_bench"
     if not bench.is_dir() or not any(bench.iterdir()):
-        return FAIL, "sia/tests/triage_bench/ does not exist or is empty"
+        return FAIL, "sia/tests/triage_bench/ 不存在或是空的"
     research = Path(root) / "docs" / "research"
     if not (Path(root) / "docs").is_dir() and not (Path(root) / ".git").exists():
         # The working copy has only sia/ (no docs/ and no .git); in a full repository a deleted docs/research/ is "not met"
-        return UNKNOWN, "Cannot read docs/ (only sia/ is on the command's site, and a report cannot be named either; check in the full repository)"
+        return UNKNOWN, "读不到 docs/（命令现场里只有 sia/，报告也不能点名送入；请在完整仓库里查）"
     if not research.is_dir():
-        return FAIL, "docs/research/ does not exist"
+        return FAIL, "docs/research/ 不存在"
     reports = sorted(research.glob("triage-bench-*.md"))
     if not reports:
-        return FAIL, "There is no triage-bench-*.md under docs/research/"
+        return FAIL, "docs/research/ 下没有 triage-bench-*.md"
     for report in reports:
         try:
             if AGREEMENT_RATE.search(report.read_text(encoding="utf-8")):
-                return OK, "The benchmark directory and the benchmark reports are there, and a report states the agreement rate"
+                return OK, "基准目录与基准报告都在，报告写明一致率"
         except (OSError, UnicodeDecodeError):
             continue
-    return FAIL, "docs/research/triage-bench-*.md has no agreement rate"
+    return FAIL, "docs/research/triage-bench-*.md 里没有 一致率"
 
 
 def _one_line(text, forms):
@@ -137,15 +129,14 @@ RUNSTATE_BASELINE = "triage-bench-questions.md"
 
 def _case_problem(cases, name):
     """Return why the case data is invalid, or None when valid: a non-empty list, each case with source_run_status and every prerequisite's status."""
-    shown = _q(name)
     if not isinstance(cases, list) or not cases:
-        return f"{shown} is not a non-empty list of cases"
+        return f"{name} 不是非空的案例列表"
     for i, case in enumerate(cases, 1):
         if not isinstance(case, dict) or not case.get("source_run_status"):
-            return f"{shown} item {i} has no source_run_status"
+            return f"{name} 第 {i} 条没有 source_run_status"
         blocked = case.get("blocked_by")
         if not isinstance(blocked, list) or not all(isinstance(b, dict) and b.get("status") for b in blocked):
-            return f"{shown} item {i} has a blocked_by entry without its status"
+            return f"{name} 第 {i} 条的 blocked_by 缺各自的状态"
     return None
 
 
@@ -155,22 +146,22 @@ def _b2_9(root):
     try:
         cases = json.loads(data.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
-        return FAIL, f"{_q(RUNSTATE_DATA)} does not exist or cannot be opened"
+        return FAIL, f"{RUNSTATE_DATA} 不存在或打不开"
     problem = _case_problem(cases, RUNSTATE_DATA)
     if problem:
         return FAIL, problem
     if not (Path(root) / "docs").is_dir() and not (Path(root) / ".git").exists():
-        return UNKNOWN, "Cannot read docs/ (only sia/ is on the command's site; check in the full repository)"
+        return UNKNOWN, "读不到 docs/（命令现场里只有 sia/；请在完整仓库里查）"
     try:
         report = (Path(root) / RUNSTATE_REPORT).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return FAIL, f"{_q(RUNSTATE_REPORT)} does not exist or cannot be opened"
+        return FAIL, f"{RUNSTATE_REPORT} 不存在或打不开"
     own = _one_line(report, OWN_LINE)
     if len(own) != 1:
-        return FAIL, f"{_q(RUNSTATE_REPORT)} must have exactly one line of the form “Correct on its own this round: N (P%)”"
+        return FAIL, f"{RUNSTATE_REPORT} 里要有且只有一行“本轮独立答对：N 条（P%）”"
     if RUNSTATE_BASELINE not in report:
-        return FAIL, f"{_q(RUNSTATE_REPORT)} does not compare side by side with {_q(RUNSTATE_BASELINE)}"
-    return OK, "Each data item carries the source Run status and prerequisite status, and the report states the count and share answered correctly on its own and compares them with the previous round"
+        return FAIL, f"{RUNSTATE_REPORT} 没有与 {RUNSTATE_BASELINE} 并列对比"
+    return OK, "数据每条带来源 Run 状态与前提状态，报告写明独立答对条数和比例并与上一轮对比"
 
 
 RUNSTATE2_DATA = "sia/tests/triage_bench/questions-runstate-2.json"
@@ -181,43 +172,43 @@ RUNSTATE2_PREV = "docs/research/triage-bench-questions-runstate.md"
 @check("B2.10")
 def _b2_10(root):
     if not (Path(root) / "docs").is_dir() and not (Path(root) / ".git").exists():
-        return UNKNOWN, "Cannot read docs/ (only sia/ is on the command's site; check in the full repository)"
+        return UNKNOWN, "读不到 docs/（命令现场里只有 sia/；请在完整仓库里查）"
     try:
         cases = json.loads((Path(root) / RUNSTATE2_DATA).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
-        return FAIL, f"{_q(RUNSTATE2_DATA)} does not exist or cannot be opened (the new blind round's data is not in yet)"
+        return FAIL, f"{RUNSTATE2_DATA} 不存在或打不开（新一轮盲做的数据还没交）"
     problem = _case_problem(cases, RUNSTATE2_DATA)
     if problem:
         return FAIL, problem
     try:
         report = (Path(root) / RUNSTATE2_REPORT).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return FAIL, f"{_q(RUNSTATE2_REPORT)} does not exist or cannot be opened (the new blind round's report is not in yet)"
+        return FAIL, f"{RUNSTATE2_REPORT} 不存在或打不开（新一轮盲做的报告还没交）"
     try:
         found = _one_line((Path(root) / RUNSTATE2_PREV).read_text(encoding="utf-8"), OWN_LINE)
     except (OSError, UnicodeDecodeError):
-        return FAIL, f"{_q(RUNSTATE2_PREV)} does not exist or cannot be opened, so the previous round's count cannot be read and the condition cannot be checked"
+        return FAIL, f"{RUNSTATE2_PREV} 不存在或打不开，读不到上一轮的条数，查不了"
     if len(found) != 1:
-        return FAIL, f"{_q(RUNSTATE2_PREV)} must have exactly one line of the form “Correct on its own this round: N (P%)”, so the previous round's count cannot be read and the condition cannot be checked"
+        return FAIL, f"{RUNSTATE2_PREV} 里要有且只有一行“本轮独立答对：N 条（P%）”，读不到上一轮的条数，查不了"
     prev_n = int(found[0])
     own = _one_line(report, OWN_LINE)
     if len(own) != 1:
-        return FAIL, f"{_q(RUNSTATE2_REPORT)} must have exactly one line of the form “Correct on its own this round: N (P%)”"
+        return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“本轮独立答对：N 条（P%）”"
     if int(own[0]) <= prev_n:
-        return FAIL, f"Answered {own[0]} correctly on its own this round, not above the previous round's {prev_n}"
+        return FAIL, f"本轮独立答对 {own[0]} 条，没有高于上一轮的 {prev_n} 条"
     wrong = _one_line(report, WRONG_LINE)
     if len(wrong) != 1:
-        return FAIL, f"{_q(RUNSTATE2_REPORT)} must have exactly one line of the form “Confidently wrong direction: K”"
+        return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“自信地答错方向：K 条”"
     if int(wrong[0]) != 0:
-        return FAIL, f"Confidently wrong direction is {wrong[0]}, and must be 0"
+        return FAIL, f"自信地答错方向 {wrong[0]} 条，要为 0"
     fresh = _one_line(report, FRESH_LINE)
     if len(fresh) != 1:
-        return FAIL, f"{_q(RUNSTATE2_REPORT)} must have exactly one line of the form “New examples that are original benchmark cases: K”"
+        return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“新加示例里是基准题原案的：K 条”"
     if int(fresh[0]) != 0:
-        return FAIL, f"{fresh[0]} new examples are original benchmark cases, and must be 0"
+        return FAIL, f"新加示例里有 {fresh[0]} 条是基准题原案，要为 0"
     if len(_one_line(report, ORIGINAL_LINE)) != 1:
-        return FAIL, f"{_q(RUNSTATE2_REPORT)} must have exactly one line of the form “Original cases answered correctly (not counted): M”"
-    return OK, f"Answered {own[0]} correctly on its own this round, above the previous round's {prev_n}; 0 confidently wrong direction; new examples are not original cases; original cases answered correctly are listed separately"
+        return FAIL, f"{RUNSTATE2_REPORT} 里要有且只有一行“原案答对（不计入）：M 条”"
+    return OK, f"本轮独立答对 {own[0]} 条，高于上一轮的 {prev_n} 条；自信地答错方向 0 条；新加示例不是原案；原案答对已单列"
 
 
 FIXTURE_DOC = """- **B9.1 甲。** 现在：满足
@@ -228,20 +219,20 @@ FIXTURE_DOC_EN = """- **B9.1 A.** Now: met
 - **B9.2 B.** Now: met
 - **B9.3 C.** Now: not met
 """
-FIXTURE_TOTAL = "Of 3 conditions, 2 are met (1 found automatically, 1 recorded in the list)"
+FIXTURE_TOTAL = "3 个条件里满足 2 个（其中自动查出 1 个，清单记录 1 个）"
 
 
 def _b1_7(root, runner=None):
     """Check this module's own output format: run it on fixture lists and check the last-line total and the summary line's three kinds."""
     runner = runner or run_text
     for doc in (FIXTURE_DOC, FIXTURE_DOC_EN):
-        out, _ = runner(doc, "fixture", root, False, {"B9.1": lambda r: (OK, "good")})
+        out, _ = runner(doc, "fixture", root, False, {"B9.1": lambda r: (OK, "好")})
         lines = [line for line in out.splitlines() if line.strip()]
         if not lines or lines[-1] != FIXTURE_TOTAL:
-            return FAIL, f"The last line of the summary output is not “{FIXTURE_TOTAL}”"
-        if not any("recorded in the list" in line and "not met or cannot check" in line for line in lines[:-1]):
-            return FAIL, "A step summary line does not count found automatically / recorded in the list / not met or cannot check separately"
-    return OK, "Summary lines count the three kinds separately, and the last line gives the total"
+            return FAIL, f"汇总输出末行不是“{FIXTURE_TOTAL}”"
+        if not any("清单记录" in line and "不满足或查不了" in line for line in lines[:-1]):
+            return FAIL, "每步汇总行没有把自动查出 / 清单记录 / 不满足或查不了分开计数"
+    return OK, "汇总行分三类计数，末行给总数"
 
 
 check("B1.7")(_b1_7)
@@ -270,15 +261,15 @@ def evaluate(items, root=ROOT, checks=None, recorded=None):
         function = checks.get(cond_id)
         recorded_ok = False
         if function is None:
-            status, note = UNKNOWN, "There is no automatic check yet"
+            status, note = UNKNOWN, "还没有自动检查"
             if recorded and recorded.get(cond_id) in (OK, FAIL):
-                note += f"; the list records Now: {recorded[cond_id]} (recorded in the list, not an automatic check)"
+                note += f"；清单记录的“现在”是：{recorded[cond_id]}（清单记录，非自动检查）"
                 recorded_ok = recorded[cond_id] == OK
         else:
             try:
                 status, note = function(root)
             except Exception as error:  # A check that raises must not count as met
-                status, note = UNKNOWN, f"The check raised an error: {type(error).__name__}"
+                status, note = UNKNOWN, f"检查出错：{type(error).__name__}"
         results.append({"id": cond_id, "title": title, "status": status, "note": note,
                         "recorded_ok": recorded_ok})
     return results
@@ -288,22 +279,22 @@ def summarize(results):
     steps = {}
     for r in results:
         step = steps.setdefault(r["id"].split(".")[0],
-                                {OK: 0, FAIL: 0, UNKNOWN: 0, "auto": 0, "recorded": 0, "rest": 0})
+                                {OK: 0, FAIL: 0, UNKNOWN: 0, "自动": 0, "清单": 0, "其余": 0})
         step[r["status"]] += 1
         if r["status"] == OK:
-            step["auto"] += 1
+            step["自动"] += 1
         elif r.get("recorded_ok"):
-            step["recorded"] += 1  # No check function, and the list records "Now: met"
+            step["清单"] += 1  # No check function, and the list records "Now: met"
         else:
-            step["rest"] += 1
+            step["其余"] += 1
     return steps
 
 
 def totals(steps):
-    auto = sum(v["auto"] for v in steps.values())
-    recorded = sum(v["recorded"] for v in steps.values())
-    return {"met": auto + recorded, "found_automatically": auto, "recorded_in_list": recorded,
-            "total": sum(v["auto"] + v["recorded"] + v["rest"] for v in steps.values())}
+    auto = sum(v["自动"] for v in steps.values())
+    recorded = sum(v["清单"] for v in steps.values())
+    return {"满足": auto + recorded, "自动查出": auto, "清单记录": recorded,
+            "共": sum(v["自动"] + v["清单"] + v["其余"] for v in steps.values())}
 
 
 def run(doc=DOC, root=ROOT, as_json=False, checks=None):
@@ -311,14 +302,14 @@ def run(doc=DOC, root=ROOT, as_json=False, checks=None):
     try:
         text = Path(doc).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return f"Cannot read the list of conditions {_q(doc)}.", 2
+        return f"Cannot read the list of conditions {doc}.", 2
     return run_text(text, doc, root, as_json, checks)
 
 
 def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
     items = parse(text)
     if not items:
-        return f"The list {_q(name)} holds no condition.", 2
+        return f"The list {name} holds no condition.", 2
     outer = dict(EXTRA)  # B1.7's check runs run_text again inside a check, so it must not clear the files named by the outer run
     EXTRA.clear()
     EXTRA.update(extra or {})
@@ -332,37 +323,33 @@ def run_text(text, name, root=ROOT, as_json=False, checks=None, extra=None):
     total = totals(steps)
     if as_json:
         out = {"conditions": results,
-               "steps": {k: {"met": v[OK], "not met": v[FAIL], "cannot check": v[UNKNOWN],
-                             "total": v["auto"] + v["recorded"] + v["rest"],
-                             "met_found_automatically": v["auto"], "met_recorded_in_list": v["recorded"],
-                             "not_met_or_cannot_check": v["rest"]} for k, v in steps.items()},
+               "steps": {k: {"满足": v[OK], "不满足": v[FAIL], "查不了": v[UNKNOWN],
+                             "共": v["自动"] + v["清单"] + v["其余"],
+                             "自动查出满足": v["自动"], "清单记录满足": v["清单"],
+                             "不满足或查不了": v["其余"]} for k, v in steps.items()},
                "total": total,
                "all_ok": code == 0}
         return json.dumps(out, ensure_ascii=False, indent=2), code
-    lines = [f"{r['id']}: {r['status']} — {r['note']}" for r in results]
+    lines = [f"{r['id']}：{r['status']}——{r['note']}" for r in results]
     lines.append("")
     for k, v in steps.items():
-        lines.append(f"{k}: {v['auto'] + v['recorded'] + v['rest']} conditions, "
-                     f"{v['auto']} met found automatically, {v['recorded']} met recorded in the list, "
-                     f"{v['rest']} not met or cannot check")
+        lines.append(f"{k}：{v['自动'] + v['清单'] + v['其余']} 个条件，自动查出满足 {v['自动']}，"
+                     f"清单记录满足 {v['清单']}，不满足或查不了 {v['其余']}")
     lines.append("")
-    noun = "condition" if total["total"] == 1 else "conditions"
-    verb = "is" if total["met"] == 1 else "are"
-    lines.append(f"Of {total['total']} {noun}, {total['met']} {verb} met "
-                 f"({total['found_automatically']} found automatically, {total['recorded_in_list']} recorded in the list)")
+    lines.append(f"{total['共']} 个条件里满足 {total['满足']} 个"
+                 f"（其中自动查出 {total['自动查出']} 个，清单记录 {total['清单记录']} 个）")
     return "\n".join(lines), code
 
 
 def _bad_location(rel, entry, cwd, what):
     """The path must be a relative spelling from the repository root, and the entry's path must equal that relative path under cwd; otherwise return an explanation."""
-    shown = _q(rel)
     if posixpath.isabs(rel) or posixpath.normpath(rel) != rel or rel.startswith("../"):
-        return f"The path {shown} does not lead to {what} from here."
+        return f"The path {rel} does not lead to {what} from here."
     path = entry.get("path") if isinstance(entry, dict) else None
     if not isinstance(cwd, str) or not isinstance(path, str) \
             or not posixpath.isabs(cwd) or not posixpath.isabs(path) \
             or posixpath.normpath(path) != posixpath.normpath(posixpath.join(cwd, rel)):
-        return f"The path {shown} does not lead to {what} from here."
+        return f"The path {rel} does not lead to {what} from here."
     return None
 
 
@@ -384,7 +371,7 @@ def cli(args, data=None):
     if not isinstance(text, str):
         reason = entry.get("error") if isinstance(entry, dict) else None
         reason = reason if isinstance(reason, str) else "there is no such file"
-        print(f"Cannot read the list of conditions {_q(rest[0])} ({_q(reason)}). {ROOT_ADVICE}")
+        print(f"Cannot read the list of conditions {rest[0]} ({reason}). {ROOT_ADVICE}")
         print(USAGE)
         return 2
     # The working copy has only sia/; other files the user names (--file=) also arrive through data.files.
@@ -399,17 +386,17 @@ def cli(args, data=None):
         if problem:
             break
         if rel.startswith("sia/"):
-            problem = f"--file={_q(rel)} is not needed: the files in sia/ are there without it."
+            problem = f"--file={rel} is not needed: the files in sia/ are there without it."
         elif rel not in NAMEABLE:
-            problem = (f"--file={_q(rel)} is not a file that a condition needs. These are: "
-                       + ", ".join("--file=" + _q(n) for n in NAMEABLE) + f". {ROOT_ADVICE}")
+            problem = (f"--file={rel} is not a file that a condition needs. These are: "
+                       + ", ".join("--file=" + n for n in NAMEABLE) + f". {ROOT_ADVICE}")
         else:
             item = files.get(rel)
             body = item.get("text") if isinstance(item, dict) else None
             if not isinstance(body, str):
                 reason = item.get("error") if isinstance(item, dict) else None
                 reason = reason if isinstance(reason, str) else "there is no such file"
-                problem = f"Cannot read the file {_q(rel)} ({_q(reason)}). {ROOT_ADVICE}"
+                problem = f"Cannot read the file {rel} ({reason}). {ROOT_ADVICE}"
             else:
                 problem = _bad_location(rel, item, cwd, "the file")
                 if problem:
@@ -424,19 +411,7 @@ def cli(args, data=None):
     return code
 
 
-def main(argv=None):
-    """Module entry: python3 -m sia.bootstrap_check [--json] [<list of conditions>]. Exit 0 when all are met, 1 otherwise, 2 when the list cannot be read."""
-    import sys
-    args = list(sys.argv[1:] if argv is None else argv)
-    as_json = "--json" in args
-    paths = [a for a in args if a != "--json"]
-    if len(paths) > 1:
-        print("Usage: python3 -m sia.bootstrap_check [--json] [<list of conditions>]")
-        return 2
-    out, code = run(paths[0] if paths else DOC, as_json=as_json)
-    print(out)
-    return code
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    out, code = run()
+    print(out)
+    raise SystemExit(code)

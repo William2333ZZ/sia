@@ -32,16 +32,14 @@ PSTACK = "{pstack}"
 WORKER = f"Read {PSTACK}/skills/poteto-mode/worker.md before anything else."
 REVIEW_SKILL = "/mattpocock-skills:code-review"
 
-# The Kernel appends a JSON copy of the Order draft to the issue body under one of these headings: the older
-# heading `## Order` followed by the Chinese words for "draft original", and `## Order draft (original)` for newer
-# ones. Orders of both kinds stay on GitHub, so both headings are read alike. The agent reads the Order text once,
-# so the copy is cut from what it is shown and put back when it amends the Order.
+# The Kernel appends a JSON copy of the Order draft to the issue body under one of these headings: `## Order
+# 草稿原文` for older Orders and `## Order draft (original)` for newer ones. Orders of both kinds stay on GitHub,
+# so both headings are read alike. The agent reads the Order text once, so the copy is cut from what it is shown
+# and put back when it amends the Order.
 JSON_COPY_HEADING = re.compile(r"^##\s*(?:Order 草稿原文|Order draft \(original\))\s*$")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _JSON_FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*json\s*$")
 _NEXT_SECTION = re.compile(r"^#{1,2}\s")
-# SOURCE_ISSUE recognizes the legacy Chinese source marker (the words for "taken from") followed by issue number
-# #N in the Order text; the Chinese literal in the pattern is accepted input and stays as written.
 SOURCE_ISSUE = re.compile(r"取自\s*#\d+")
 
 BUILDER_HEAD = f"""\

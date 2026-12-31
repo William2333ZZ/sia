@@ -29,4 +29,4 @@ Besides the five triage labels above, each issue also has one priority label (is
 
 ## Issues about a fault
 
-The default Line treats an issue as a fault fix (issue #725, [ADR-1005](../adr/1005-pstack-in-default-line.md)) when it has the `bug` label, or when its body has a line of its own that says `类型：修毛病` or `Type: fix` (in any case). For such an issue, the implementer first has a check that fails because of the fault, then makes the fix. When handing the work to the reviewer, the implementer includes two outputs: the failure before the fix and the pass after it. Without both outputs, the reviewer does not pass the change.
+The default Line treats an issue as a fault fix (issue #725, [ADR-1005](../adr/1005-pstack-in-default-line.md)) when it has the `bug` label, or when its body has a line of its own that says `类型：修毛病` (type: fault fix) or `Type: fix` (in any case). For such an issue, the implementer first has a check that fails because of the fault, then makes the fix. When handing the work to the reviewer, the implementer includes two outputs: the failure before the fix and the pass after it. Without both outputs, the reviewer does not pass the change.

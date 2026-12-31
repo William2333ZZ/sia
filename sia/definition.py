@@ -13,7 +13,7 @@ Top level:
   before it.
 - `wrapup`: who closes the work once it passed or failed. `node`, required, is an agent node. Left out, `role` is the role
   of that node, `requests` is all of WRAPUP_REQUESTS, and `skills` is the reviewer's skills.
-- The legacy Chinese remark key ("note"): ignored, accepted for packages that already have it.
+- `说明`: ignored, for packages that have it.
 
 Each node:
 - `id`: required. Its name in the history of the Run. A Line package refuses the names that SIA uses for steps itself.
@@ -62,7 +62,7 @@ from sia import station as stationlib
 
 GATE_OPS = {"review_copy": (), "open_pr": ("title", "body")}
 WRAPUP_REQUESTS = ("skill", "file_issue", "suggest_label")
-TOP_KEYS = ("name", "purpose", "nodes", "after", "wrapup", "deliverable", "说明")  # the only list of top-level keys; the last item is the legacy Chinese remark key, accepted and ignored
+TOP_KEYS = ("name", "purpose", "nodes", "after", "wrapup", "deliverable", "说明")  # the only list of top-level keys
 KINDS = ("agent", "gate")
 SEATS = ("implementer", "reviewer")  # the sandbox identities the Kernel knows; an agent node's seat must be one of them
 _FIELDS = {"agent": {"id", "kind", "role", "needs", "produces", "brief", "reject_to", "max_reworks", "station", "criteria", "seat"},

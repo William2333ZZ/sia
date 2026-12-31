@@ -1,4 +1,4 @@
-"""The editable part of SIA. SIA may freely change the orchestration, roles and prompts here later (ADR-0007).
+"""SIA 可改部分。SIA 以后可以自由修改这里的编排方案、角色与提示词（ADR-0007）。
 
-The Kernel runs the sia.orchestrate here in a separate sandbox process; the protocol is in kernel/supervisor.py.
+内核以单独的沙箱进程运行这里的 sia.orchestrate，协议见 kernel/supervisor.py。
 """
