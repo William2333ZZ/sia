@@ -26,6 +26,9 @@ On `master` since 0.4.0:
   find out that it waits for you.
 - Files that a program writes by itself, those in a folder `__pycache__` and `.DS_Store`, no longer stand in the changes to a
   project that has them in git. Before, every run of the tests changed them, and two pieces of work could stop at a conflict there.
+- On the page, "Let SIA Write It" makes a full issue of what you say in your own words, or asks the one thing that only you can
+  decide. It works with every program that SIA works with. Before, the button was there only for people who have Claude Code. The
+  page calls the new command `sia order write` for it, and nothing is filed before you send it.
 
 ## 0.4.0 (2026-12-31)
 

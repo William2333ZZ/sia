@@ -264,7 +264,7 @@ def drop_replies(a: dict, role: str) -> None:
         _take(_zone(a, role), name)
 
 
-def _object(text: str | None) -> dict | None:
+def json_object(text: str | None) -> dict | None:
     """The JSON object this whole text is, in a code fence or not; None for any other text. Half of a character, which
     JSON can hold and no file can, becomes a "?"."""
     text = (text or "").strip()
@@ -280,7 +280,7 @@ def _object(text: str | None) -> dict | None:
 def _asked_for(prompt: str, reply: str) -> dict | None:
     """The answer that a whole reply is, when it holds something the prompt names, such as "done". Anything else is no next
     step, and a program that only ever says {"status": "working"} would go on until the Run's limits."""
-    found = _object(reply) if len(reply) <= MAX_TEXT else None
+    found = json_object(reply) if len(reply) <= MAX_TEXT else None
     return found if found and found.keys() & set(re.findall(r"\w+", prompt, re.A)) else None
 
 
@@ -292,7 +292,7 @@ def after_call(k, a: dict, role: str, ending: str, session: str, state_dir: Path
     if not launcher.SESSION_ID.fullmatch(session or ""):
         session = ""  # it goes into a command line and a file name: a wrong form counts as none (a new session next)
     extra: dict = {"session": session, "state_dir": str(state_dir)}
-    extra["result"] = _object(_take(zone, RESULT_FILE))
+    extra["result"] = json_object(_take(zone, RESULT_FILE))
     question = (_take(zone, QUESTION_FILE) or "").strip()
     if ending != "ok":
         return extra

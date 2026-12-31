@@ -282,6 +282,7 @@ tests`. When nothing changed, it makes none. In every other folder it makes none
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
 | `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The Orders that are kept on this computer |
+| `order write [--project <name>] --json` | For SIA's page: what you say in your own words becomes a draft of an issue, or one question back |
 | `approve <N>... [--note "<text>"]` | Approve and lock Orders; `<project>#<N>` for a project's own queue. The note becomes part of the Order's text |
 | `order drop <N> ["<why>"]`, `order hold <N>`, `order back <N>`, `order first <N>` | [Change your mind](#change-your-mind) about one Order |
 | `serve [--until-idle]` | Work approved Orders and wait for more, until `stop`; with `--until-idle`, stop when nothing is left to do |
@@ -309,8 +310,9 @@ Any other word, such as `sia lines`, is a command of SIA's own part, run in the 
 `sia open` runs [SIA console](https://github.com/William2333ZZ/sia-console), a program of its own that runs as you. The
 first time it downloads the commit that this SIA names, into `~/.sia-open`; after that it needs no network. It checks
 every file each time, and gets a damaged copy again. A home has one page at a time: a second `sia open` opens the one
-that is up. `--console` runs a copy of your own instead, as it is, with no check. The page keeps your chat in
-`~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home.
+that is up. `--console` runs a copy of your own instead, as it is, with no check. What the page last knew of your SIA is in
+`~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home. The page
+keeps no chat. An older one did, in a file `chat.json` there, which nobody reads any more and which you can delete.
 
 On the page you see all work, ask for something new, start it, and answer what waits for you. You also connect a project there,
 try its tests, give it a goal, bring what SIA finished into your folder, and stop SIA and start it again. Limits, logins, who
@@ -327,6 +329,16 @@ SIA can call you, so that you need not look. Choose Tell Me When Something Waits
 show notices when it asks. While the page is open in a tab that you do not see, a notice then tells you what SIA needs, about
 a minute after it came up. What was done on GitHub alone can take ten minutes. A click on the notice opens the issue, and one notice
 stands for all that came since you were there. The same line in the menu turns it off.
+
+**Let SIA Write It** on the page makes an issue of what you say in your own words. It calls `sia order write`. The first
+program that your SIA works with writes it, whichever that is, so it uses a little of your plan or tokens. One whose plan is
+used up or whose login does not work is passed over. When that is so with all of them, SIA says why and until when, and asks
+none. The program gets what SIA has of the project on this computer: the goal, the command for the tests, the names of the
+files, the beginning of the README and the open issues (of Orders on GitHub, those that you said yes to). It answers with a
+draft, or with one question that only you can decide. Nothing is filed until you send the draft, and it works while SIA is
+paused too. SIA's log holds none of your words. They are in the folder of the call, and `work/wish/` in the home keeps the
+last 20 of those. MiniMax Code keeps its conversations in its own data folder as well (`mcode.data_dir` in the
+[config](#config)), and SIA deletes none of them.
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA and start work as you, so give it
 to nobody. A program that you let control your browser can do that too.
@@ -1097,9 +1109,9 @@ On macOS programs in the sandbox reach the internet already, so there the comman
 
 ## Remove SIA
 
-Run `sia service uninstall` if you use the service, unload the guard's launchd job if you installed it,
-and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat. If SIA is
-among your apps, delete it there too. Then take the program away:
+Run `sia service uninstall` if you use the service, unload the guard's launchd job if you installed it, and delete
+`$SIA_HOME`. If you used `sia open`, delete `~/.sia-open` and `~/.sia-console`, which can hold the chat of an older page. If
+SIA is among your apps, delete it there too. Then take the program away:
 
 ```bash
 sh ~/.local/share/sia/install.sh --remove

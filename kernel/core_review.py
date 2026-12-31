@@ -835,6 +835,23 @@ CHECKLIST = {
                  "Are the counts those of the whole change, and is each cut and each file left out said?"),
         "tests": ("tests.test_changes",),
     },
+    "kernel/wish.py": {
+        "prevents": "What a person says they want is seen by nobody but the model that writes it down, and what comes back is a text "
+                    "alone: it files nothing, approves nothing and starts nothing (ADR-0055).",
+        "asks": ("Can a word of the person stand in a command line, in an environment, in an event, or in a file outside the folder of "
+                 "the call, the program's folder under run/, which goes with the call, and the data folder in which MiniMax Code keeps "
+                 "its conversations?",
+                 "Does each text from the person, the project and the model still go in between marks, with every <, > and & in it "
+                 "escaped?",
+                 "Is a model's answer still read as a title and a body, or a question, within the limits, and never as anything else?",
+                 "Does it still ask the network for nothing but its model, and leave no process and no Run behind?"),
+        "tests": ("tests.test_wish",),
+    },
+    "kernel/wish_rules.md": {
+        "prevents": "A draft says what the person wants and what the project shows, and what SIA chose is called its choice.",
+        "asks": ("Do the rules still say that everything given is data, and that only the person decides what they want?",),
+        "tests": ("tests.test_wish",),
+    },
     "kernel/records.py": {
         "prevents": "The delivery record and events are append-only and recorded truly; the Line gate and dispatch gates read from them.",
         "asks": ("Could events be changed, deleted or recorded too few?",

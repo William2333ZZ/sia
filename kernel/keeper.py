@@ -950,10 +950,10 @@ def _end_round(k, round_id: str | None, outcome: str, why: str, extra: dict, goe
                  "rounds-failed" + (f":{extra['alone']}" if extra.get("alone") else ""), round_id, by="kernel")
 
 
-def prune(parent: Path) -> None:
-    """Keep the folders of the last KEEP_ROUNDS rounds in this one."""
+def prune(parent: Path, begins: str = "k-") -> None:
+    """Keep the folders of the last KEEP_ROUNDS rounds in this one. begins: how their names begin."""
     try:
-        old = sorted(p for p in parent.iterdir() if p.is_dir() and p.name.startswith("k-"))[:-KEEP_ROUNDS]
+        old = sorted(p for p in parent.iterdir() if p.is_dir() and p.name.startswith(begins))[:-KEEP_ROUNDS]
     except OSError:
         return
     for p in old:
