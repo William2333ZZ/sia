@@ -30,6 +30,7 @@ On `master` since 0.4.0:
   report, and could go on by the old Order.
 - SIA's own instructions are in English now: how to decide, how to sort and pick work, the words of the glossary, and what it says
   of an Order that it cannot take. Before, some of them were in Chinese.
+- A form on GitHub asks how an installation or an update went. The README links to it.
 - What SIA writes on an Order or into a pull request and tells its stations is in English too, such as why an Order needs a person,
   or its note on changes that do not merge. What an older SIA stored in Chinese reads as before.
 - On the page, "Let SIA Write It" makes a full issue of what you say in your own words, or asks the one thing that only you can
