@@ -5,6 +5,10 @@ On `master` since 0.4.0:
 - Good work no longer ends as failed because of the way in which its review ended. When Review stops without a verdict, SIA asks for
   one. Before, that counted as a no and the work went back to the builder. When Review first had the Order corrected and then
   passed the change, the pass did not count and the work was lost. Now it counts.
+- The trial of a new Kernel no longer goes on without an end. The guard did not count the Runs that the new Kernel started before
+  the guard's next look, and the next change to the Kernel waited. `sia status` names the command that renews the guard in your SIA.
+- SIA's note on an Order that names files of the Kernel says that it names them. Before, it said that the Order asks to change
+  them, also when the Order only says what stays, and such an Order went to you.
 
 ## 0.4.0 (2026-12-31)
 

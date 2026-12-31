@@ -89,6 +89,40 @@ class Probation(unittest.TestCase):
         self.assertEqual((state["good"], state["probation"]), ("k2", None))
         self.assertEqual(kinds(actions), ["log"])
 
+    def test_the_runs_that_it_started_before_the_guard_looked_count(self):
+        # A switch starts new Runs within seconds, and the guard looks once a minute. When none came after that, the trial never ended, and the
+        # next Kernel change waited for its end.
+        state, _ = logic.tick(good("k1"), obs("k1", runs=[run(10, "k1", "succeeded"), run(11, "k1", "running", "work")]), NOW)
+        since = [run(11, "k1", "succeeded"), run(12, "k1", "succeeded"), run(13, "k2", "running", "work"), run(14, "k2", "succeeded")]
+        state, actions = logic.tick(state, obs("k2", runs=since), NOW + 60, {**logic.DEFAULTS, "pass_runs": 2})
+        self.assertEqual((state["good"], state["probation"]["after"], kinds(actions)), ("k1", 11, ["log"]))
+        since[2] = run(13, "k2", "succeeded")
+        state, actions = logic.tick(state, obs("k2", runs=since), NOW + 120, {**logic.DEFAULTS, "pass_runs": 2})
+        self.assertEqual((state["good"], state["probation"], kinds(actions)), ("k2", None, ["log"]))
+
+    def test_so_do_those_it_started_while_the_guard_was_stopped(self):
+        begun = [run(10, "k1", "succeeded")]
+        state, _ = logic.tick(good("k1"), obs("k1", runs=begun, stopped=True), NOW)
+        begun += [run(n, "k2", "succeeded") for n in range(11, 16)]
+        state, _ = logic.tick(state, obs("k2", runs=begun, stopped=True), NOW + 60)
+        self.assertEqual((state["good"], state["probation"]), ("k1", None))
+        state, _ = logic.tick(state, obs("k2", runs=begun), NOW + 120)
+        self.assertEqual((state["good"], state["probation"]), ("k2", None))
+
+    def test_no_kernel_passes_before_its_dispatcher_is_up(self):
+        five = [run(n, "k2", "succeeded") for n in range(11, 16)]
+        state, _ = logic.tick(good("k1"), obs("k1", runs=[run(10, "k1", "succeeded")]), NOW)
+        state, _ = logic.tick(state, obs("k2", runs=five, dispatcher_alive=False, reexec_pending_age=50), NOW + 60)
+        self.assertEqual((state["good"], state["probation"]["kernel"]), ("k1", "k2"))
+        state, _ = logic.tick(state, obs("k2", runs=five), NOW + 120)
+        self.assertEqual((state["good"], state["probation"]), ("k2", None))
+
+    def test_what_it_started_before_an_earlier_look_does_not_count_again(self):
+        # It was in use once, went back, and is switched in again.
+        old = [run(n, "k2", "succeeded") for n in range(1, 9)] + [run(9, "k1", "succeeded")]
+        state, _ = logic.tick(logic.tick(good("k1"), obs("k1", runs=old), NOW)[0], obs("k2", runs=old), NOW + 60)
+        self.assertEqual((state["good"], state["probation"]["after"]), ("k1", 9))
+
     def test_time_alone_is_not_enough_one_run_must_have_succeeded(self):
         state = on_probation()
         day = logic.DEFAULTS["pass_seconds"]
@@ -195,7 +229,7 @@ class Trouble(unittest.TestCase):
         self.assertTrue(logic.well_formed(on_probation()))
         self.assertTrue(logic.well_formed({}))
         for bad in ({"good": "k0", "seen": "k1", "probation": ["x"]}, {"good": 3}, {"probation": {"kernel": "k1"}},
-                    {"probation": {"kernel": "k1", "fallback": None, "since": "x", "after": 0}}, {"last_tick": "yesterday"},
+                    {"probation": {"kernel": "k1", "fallback": None, "since": "x", "after": 0}}, {"last_tick": "yesterday"}, {"last_number": 10.0},
                     {"tripped": "k1"}, {"seen": ["k1"]}, {"probation": {"kernel": "k", "fallback": 1, "since": 1, "after": 0}},
                     {"probation": {"kernel": "k", "fallback": None, "since": 1, "after": True}}):
             self.assertFalse(logic.well_formed(bad), bad)
@@ -465,6 +499,18 @@ class Shell(unittest.TestCase):
         self.assertEqual(self.home.state()["probation"]["kernel"], "k1")
         self.assertIn("no \"last good\" Kernel on record", (self.home.kernel / "guard" / "ALERT.md").read_text())
         self.assertEqual(self.home.current()["current"], "k1")
+
+    def test_a_switch_during_a_look_belongs_to_that_look(self):
+        # Else a Run that the new Kernel starts right then is an old one to the next look, and never counts.
+        from guard import __main__ as shell
+        read = shell._attempts
+
+        def then_the_switch(paths):
+            runs = read(paths)
+            self.home.set_current("k2", "k1")
+            return runs
+        with mock.patch.object(shell, "_attempts", then_the_switch):
+            self.assertEqual(shell.observe(shell.Paths(self.home.path), time.time())["current"], "k2")
 
     def test_a_broken_state_file_alerts_and_never_rolls_back(self):
         self.seed()

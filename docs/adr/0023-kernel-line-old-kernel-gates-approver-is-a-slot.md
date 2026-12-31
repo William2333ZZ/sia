@@ -59,6 +59,7 @@ force are in [README.md](README.md).
   trial period the guard rolls back to the last good Kernel if the dispatcher is not up 180 seconds after the
   switch, or its heartbeat is 600 seconds old on two ticks. A rollback closes the Line and bans the fingerprint
   until `sia reopen-kernel-line`. A new Kernel passes after 5 good Runs, or after 24 hours with at least one.
+  The Runs that it started before the guard's first look at it count too.
 - Limits: `max_waiting` 1 Run of the Line at a time, from its first step until it is over, `per_day` 3 changes that go
   to wait for approval or fail their core review, `checks_timeout_seconds` 3600 for each check after approval. Each
   change is made from the Kernel in use, so the first one that is switched in makes every other void. An approved Order
