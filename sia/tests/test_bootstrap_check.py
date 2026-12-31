@@ -38,18 +38,18 @@ class BootstrapCheck(unittest.TestCase):
     def test_three_states_and_void_skipped(self):
         self.write(DOC)
         out, code = self.run_check({"B1.1": fake(bc.OK), "B1.2": fake(bc.FAIL), "B1.3": fake(bc.OK)})
-        self.assertIn("B1.1：满足", out)
-        self.assertIn("B1.2：不满足", out)
-        self.assertIn("B1.4：查不了——还没有自动检查", out)
+        self.assertIn("B1.1: met", out)
+        self.assertIn("B1.2: not met", out)
+        self.assertIn("B1.4: cannot check — There is no automatic check yet", out)
         self.assertNotIn("B1.3", out)
-        self.assertIn("B1：3 个条件，自动查出满足 1，清单记录满足 0，不满足或查不了 2", out)
-        self.assertEqual(out.splitlines()[-1], "3 个条件里满足 1 个（其中自动查出 1 个，清单记录 0 个）")
+        self.assertIn("B1: 3 conditions, 1 met found automatically, 0 met recorded in the list, 2 not met or cannot check", out)
+        self.assertEqual(out.splitlines()[-1], "Of 3 conditions, 1 is met (1 found automatically, 0 recorded in the list)")
         self.assertEqual(code, 1)
 
     def test_new_id_without_check_is_unknown_not_ok(self):
         self.write(DOC + "- **B1.5 新增。** 正文\n")
         out, code = self.run_check({"B1.1": fake(bc.OK), "B1.2": fake(bc.OK), "B1.4": fake(bc.OK)})
-        self.assertIn("B1.5：查不了——还没有自动检查", out)
+        self.assertIn("B1.5: cannot check — There is no automatic check yet", out)
         self.assertEqual(code, 1)
 
     def test_all_ok_exits_zero(self):
@@ -63,13 +63,13 @@ class BootstrapCheck(unittest.TestCase):
         def boom(root):
             raise RuntimeError
         out, code = self.run_check({"B1.1": boom})
-        self.assertIn("B1.1：查不了——检查出错", out)
+        self.assertIn("B1.1: cannot check — The check raised an error", out)
         self.assertEqual(code, 1)
 
     def test_unreadable_doc_exits_two(self):
         out, code = bc.run(doc=self.dir / "没有.md", root=self.dir)
         self.assertEqual(code, 2)
-        self.assertEqual(out, f"Cannot read the list of conditions {self.dir / '没有.md'}.")
+        self.assertEqual(out, f"Cannot read the list of conditions “{self.dir / '没有.md'}”.")
         self.write("没有条件")
         out, code = self.run_check({})
         self.assertEqual(code, 2)
@@ -79,9 +79,10 @@ class BootstrapCheck(unittest.TestCase):
         self.write(DOC)
         out, code = self.run_check({"B1.1": fake(bc.OK)}, as_json=True)
         data = json.loads(out)
-        self.assertEqual(data["steps"]["B1"], {"满足": 1, "不满足": 0, "查不了": 2, "共": 3,
-                                               "自动查出满足": 1, "清单记录满足": 0, "不满足或查不了": 2})
-        self.assertEqual(data["total"], {"满足": 1, "自动查出": 1, "清单记录": 0, "共": 3})
+        self.assertEqual(data["steps"]["B1"], {"met": 1, "not met": 0, "cannot check": 2, "total": 3,
+                                               "met_found_automatically": 1, "met_recorded_in_list": 0,
+                                               "not_met_or_cannot_check": 2})
+        self.assertEqual(data["total"], {"met": 1, "found_automatically": 1, "recorded_in_list": 0, "total": 3})
         self.assertEqual([c["id"] for c in data["conditions"]], ["B1.1", "B1.2", "B1.4"])
         self.assertFalse(data["all_ok"])
 
@@ -91,15 +92,15 @@ class BootstrapCheck(unittest.TestCase):
         out, code = bc.run()
         self.assertEqual(code, 1)  # the repo still has conditions that cannot be checked
         for cid in ("B1.1", "B1.2", "B2.1", "B2.7", "B3.1", "B3.2"):
-            self.assertIn(f"{cid}：满足", out)
+            self.assertIn(f"{cid}: met", out)
         self.assertNotIn("B2.2", out)  # void (#341), no longer checked
-        self.assertIn("B2.6：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
-        self.assertIn("B2.8：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
-        self.assertIn("B1.6：查不了——还没有自动检查；清单记录的“现在”是：不满足（清单记录，非自动检查）", out)
-        self.assertIn("B8.4：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
-        self.assertIn("B3.3：查不了——还没有自动检查；清单记录的“现在”是：满足", out)
+        self.assertIn("B2.6: cannot check — There is no automatic check yet; the list records Now: met (recorded in the list, not an automatic check)", out)
+        self.assertIn("B2.8: cannot check — There is no automatic check yet; the list records Now: met (recorded in the list, not an automatic check)", out)
+        self.assertIn("B1.6: cannot check — There is no automatic check yet; the list records Now: not met (recorded in the list, not an automatic check)", out)
+        self.assertIn("B8.4: cannot check — There is no automatic check yet; the list records Now: met (recorded in the list, not an automatic check)", out)
+        self.assertIn("B3.3: cannot check — There is no automatic check yet; the list records Now: met", out)
         self.assertNotIn("B3.5", out)  # the old end-to-end condition is void
-        self.assertIn("B1.3：查不了——还没有自动检查；清单记录的“现在”是：满足（清单记录，非自动检查）", out)
+        self.assertIn("B1.3: cannot check — There is no automatic check yet; the list records Now: met (recorded in the list, not an automatic check)", out)
         self.assertNotIn("回填", out)
         self.assertNotIn("写的是", out)
 
@@ -121,8 +122,8 @@ class BootstrapCheck(unittest.TestCase):
 
     def test_new_conditions_report_fail_not_unknown_on_real_doc(self):
         out, _ = bc.run()
-        self.assertIn("B1.7：满足", out)
-        self.assertIn("B2.9：满足", out)  # the benchmark data and report are in, so B2.9 is no longer "not met"
+        self.assertIn("B1.7: met", out)
+        self.assertIn("B2.9: met", out)  # the benchmark data and report are in, so B2.9 is no longer "not met"
 
     def test_b2_9_data_and_report(self):
         check = bc.CHECKS["B2.9"]
@@ -208,37 +209,38 @@ class BootstrapCheck(unittest.TestCase):
 
     def test_b2_10_real_repo_is_satisfied(self):
         out, _ = bc.run()
-        self.assertIn("B2.10：满足", out)
+        self.assertIn("B2.10: met", out)
 
     def test_b1_7_checks_own_output_format(self):
         self.assertEqual(bc.CHECKS["B1.7"](self.dir)[0], bc.OK)
-        conforming = lambda *a: ("B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1\n\n" + bc.FIXTURE_TOTAL, 1)
+        conforming = lambda *a: ("B9: 3 conditions, 1 met found automatically, 1 met recorded in the list, 1 not met or cannot check\n\n" + bc.FIXTURE_TOTAL, 1)
         self.assertEqual(bc._b1_7(self.dir, conforming)[0], bc.OK)
-        no_total = lambda *a: ("B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1", 1)
+        no_total = lambda *a: ("B9: 3 conditions, 1 met found automatically, 1 met recorded in the list, 1 not met or cannot check", 1)
         self.assertEqual(bc._b1_7(self.dir, no_total)[0], bc.FAIL)
-        no_split = lambda *a: ("B9：3 个条件，满足 2，不满足 1\n" + bc.FIXTURE_TOTAL, 1)
+        no_split = lambda *a: ("B9: 3 conditions, 2 met, 1 not met\n" + bc.FIXTURE_TOTAL, 1)
         self.assertEqual(bc._b1_7(self.dir, no_split)[0], bc.FAIL)
 
     def test_summary_splits_three_kinds_and_total_line(self):
-        checks = {"B9.1": lambda r: (bc.OK, "好")}
+        checks = {"B9.1": lambda r: (bc.OK, "good")}
         out, code = bc.run_text(bc.FIXTURE_DOC, "fixture", checks=checks)
         lines = [x for x in out.splitlines() if x.strip()]
-        self.assertEqual(lines[-1], "3 个条件里满足 2 个（其中自动查出 1 个，清单记录 1 个）")
-        self.assertEqual(lines[-2], "B9：3 个条件，自动查出满足 1，清单记录满足 1，不满足或查不了 1")
+        self.assertEqual(lines[-1], "Of 3 conditions, 2 are met (1 found automatically, 1 recorded in the list)")
+        self.assertEqual(lines[-2], "B9: 3 conditions, 1 met found automatically, 1 met recorded in the list, 1 not met or cannot check")
         # a check exists but says not met while the list records "now: met": count the check, not the recorded state
         out, _ = bc.run_text(bc.FIXTURE_DOC, "fixture",
-                             checks={"B9.1": lambda r: (bc.OK, "好"), "B9.2": lambda r: (bc.FAIL, "坏")})
+                             checks={"B9.1": lambda r: (bc.OK, "good"), "B9.2": lambda r: (bc.FAIL, "bad")})
         lines = [x for x in out.splitlines() if x.strip()]
-        self.assertEqual(lines[-2], "B9：3 个条件，自动查出满足 1，清单记录满足 0，不满足或查不了 2")
-        self.assertEqual(lines[-1], "3 个条件里满足 1 个（其中自动查出 1 个，清单记录 0 个）")
+        self.assertEqual(lines[-2], "B9: 3 conditions, 1 met found automatically, 0 met recorded in the list, 2 not met or cannot check")
+        self.assertEqual(lines[-1], "Of 3 conditions, 1 is met (1 found automatically, 0 recorded in the list)")
 
     def test_json_totals_on_fixture(self):
         out, _ = bc.run_text(bc.FIXTURE_DOC, "fixture", as_json=True,
-                             checks={"B9.1": lambda r: (bc.OK, "好")})
+                             checks={"B9.1": lambda r: (bc.OK, "good")})
         data = json.loads(out)
         step = data["steps"]["B9"]
-        self.assertEqual((step["自动查出满足"], step["清单记录满足"], step["不满足或查不了"]), (1, 1, 1))
-        self.assertEqual(data["total"], {"满足": 2, "自动查出": 1, "清单记录": 1, "共": 3})
+        self.assertEqual((step["met_found_automatically"], step["met_recorded_in_list"],
+                          step["not_met_or_cannot_check"]), (1, 1, 1))
+        self.assertEqual(data["total"], {"met": 2, "found_automatically": 1, "recorded_in_list": 1, "total": 3})
 
     def test_recorded_satisfied_does_not_change_exit_code(self):
         doc = "- **B9.1 甲。** 现在：满足\n- **B9.2 乙。** 现在：满足\n"
@@ -256,19 +258,19 @@ class BootstrapCheck(unittest.TestCase):
         out, _ = bc.run_text("- **B1.1 甲。** 现在：查不了（缺）\n", "t", checks={})
         self.assertNotIn("写的是", out)
         self.assertNotIn("回填", out)
-        self.assertIn("B1.1：查不了——还没有自动检查", out)
+        self.assertIn("B1.1: cannot check — There is no automatic check yet", out)
 
     def test_recorded_now_only_for_unchecked(self):
-        self.assertEqual(bc.recorded_now("- **B1.1 甲。** 现在：满足（x）\n- **B1.2 乙。** 无\n"), {"B1.1": "满足"})
+        self.assertEqual(bc.recorded_now("- **B1.1 甲。** 现在：满足（x）\n- **B1.2 乙。** 无\n"), {"B1.1": bc.OK})
         text = "- **B1.1 甲。** 现在：不满足\n"
-        out, _ = bc.run_text(text, "t", checks={"B1.1": lambda root: (bc.OK, "好")})
-        self.assertIn("B1.1：满足——好", out)
+        out, _ = bc.run_text(text, "t", checks={"B1.1": lambda root: (bc.OK, "good")})
+        self.assertIn("B1.1: met — good", out)
         self.assertNotIn("回填", out)
 
     def test_missing_file_is_unknown_but_missing_token_is_fail(self):
         status, note = bc.CHECKS["B3.2"](self.dir)
         self.assertEqual(status, bc.UNKNOWN)
-        self.assertIn("现场里没有", note)
+        self.assertIn("The site has no", note)
         (self.dir / "sia" / "tests").mkdir(parents=True)
         (self.dir / "sia" / "order.py").write_text("x = 1\n", encoding="utf-8")
         (self.dir / "sia" / "tests" / "test_order.py").write_text("def test_a(): pass\n", encoding="utf-8")
@@ -309,17 +311,17 @@ class Bilingual(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
     def test_state_word_reader(self):
-        for state, (zh, en) in {"满足": ("满足", "met"), "不满足": ("不满足", "not met"),
-                                "查不了": ("查不了", "cannot check"), "作废": ("作废", "void")}.items():
+        for state, (zh, en) in {bc.OK: ("满足", "met"), bc.FAIL: ("不满足", "not met"),
+                                bc.UNKNOWN: ("查不了", "cannot check"), bc.VOID: ("作废", "void")}.items():
             for marker in (f"现在：{zh}", f"现在：{zh}（注）", f"Now: {en}", f"Now: {en} (note)", f"Now: {en.capitalize()}."):
                 self.assertEqual(bc.recorded_now(f"- **B1.1 x.** how. {marker}\n"), {"B1.1": state}, marker)
         for unreadable in ("Now: unmet", "Now: method", "now: met", "Known: met", "Now: satisfied"):
             self.assertEqual(bc.recorded_now(f"- **B1.1 x.** {unreadable}\n"), {}, unreadable)
 
     def test_last_marker_in_the_line_is_the_recorded_state(self):
-        for line, want in (("- **B1.1 x.** how: Now: met is wanted. 现在：不满足\n", {"B1.1": "不满足"}),
-                           ("- **B1.2 x.** The record said 'Now: met' on 2026-12-13. Now: not met\n", {"B1.2": "不满足"}),
-                           ("- **B1.3 x.** 旧记录写着“现在：满足”。现在：查不了\n", {"B1.3": "查不了"})):
+        for line, want in (("- **B1.1 x.** how: Now: met is wanted. 现在：不满足\n", {"B1.1": bc.FAIL}),
+                           ("- **B1.2 x.** The record said 'Now: met' on 2026-12-13. Now: not met\n", {"B1.2": bc.FAIL}),
+                           ("- **B1.3 x.** 旧记录写着“现在：满足”。现在：查不了\n", {"B1.3": bc.UNKNOWN})):
             self.assertEqual(bc.recorded_now(line), want, line)
 
     def test_one_marker_reads_as_itself_and_no_marker_gives_no_entry(self):
@@ -327,7 +329,7 @@ class Bilingual(unittest.TestCase):
                                          "- **B1.2 B.** How to check. Now: not met\n"
                                          "- **B1.3 C.** How to check; nothing recorded.\n"
                                          "- **B1.4 D.** Now: met\n"),
-                         {"B1.1": "不满足", "B1.2": "不满足", "B1.4": "满足"})
+                         {"B1.1": bc.FAIL, "B1.2": bc.FAIL, "B1.4": bc.OK})
 
     def test_void_title_reader(self):
         for title in ("作废：甲。", "端到端（旧），作废。", "Void: A.", "Voided: A.", "void：A."):
@@ -385,7 +387,7 @@ class Bilingual(unittest.TestCase):
 
     def test_same_count_on_a_fixture_in_either_language(self):
         checks = {"B9.1": lambda r: (bc.OK, "ok"), "B9.6": lambda r: (bc.FAIL, "no")}
-        tail = "5 个条件里满足 2 个（其中自动查出 1 个，清单记录 1 个）"
+        tail = "Of 5 conditions, 2 are met (1 found automatically, 1 recorded in the list)"
         results = []
         for doc in (ZH_DOC, EN_DOC):
             out, code = bc.run_text(doc, "fixture", checks=checks, as_json=True)
@@ -395,7 +397,7 @@ class Bilingual(unittest.TestCase):
             results.append((data, code))
             self.assertEqual(bc.run_text(doc, "fixture", checks=checks)[0].splitlines()[-1], tail)
         self.assertEqual(results[0], results[1])
-        self.assertEqual(results[0][0]["total"], {"满足": 2, "自动查出": 1, "清单记录": 1, "共": 5})
+        self.assertEqual(results[0][0]["total"], {"met": 2, "found_automatically": 1, "recorded_in_list": 1, "total": 5})
         self.assertEqual([c["id"] for c in results[0][0]["conditions"]], ["B9.1", "B9.2", "B9.3", "B9.5", "B9.6"])
 
     def test_real_checklist_has_a_readable_state_on_every_condition(self):
@@ -443,27 +445,27 @@ class RealEntry(unittest.TestCase):
     def test_manifest_from_data_files_and_missing_repo_files_are_unknown(self):
         r = self.call(["bootstrap-check", self.NAME], self._files())
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("B1：9 个条件", r.stdout)
-        self.assertIn("B1.1：满足", r.stdout)      # what sia/ can prove
-        self.assertIn("B2.1：查不了——现场里没有", r.stdout)  # docs/ is not on site
-        self.assertNotIn("B2.1：不满足", r.stdout)
+        self.assertIn("B1: 9 conditions", r.stdout)
+        self.assertIn("B1.1: met", r.stdout)      # what sia/ can prove
+        self.assertIn("B2.1: cannot check — The site has no", r.stdout)  # docs/ is not on site
+        self.assertNotIn("B2.1: not met", r.stdout)
         self.assertNotIn("读不了", r.stdout)
-        self.assertNotIn("Cannot read", r.stdout)
+        self.assertNotIn("Cannot read the list", r.stdout)
 
     def test_named_files_make_b2_1_b3_1_checkable(self):
         r = self.call(["bootstrap-check", self.NAME], self._files())
         self.assertIn("--file=" + self.DP, r.stdout)  # shows how to name a file
         files = self._files(**{rel: {"path": "/repo/" + rel, "text": "规矩\n"} for rel in bc.NAMEABLE})
         r = self.call(["bootstrap-check", self.NAME] + ["--file=" + n for n in bc.NAMEABLE], files)
-        self.assertNotIn("B2.1：查不了", r.stdout, r.stdout)
-        self.assertNotIn("B3.1：查不了", r.stdout, r.stdout)
-        self.assertNotIn("现场里没有 docs/", r.stdout)
+        self.assertNotIn("B2.1: cannot check", r.stdout, r.stdout)
+        self.assertNotIn("B3.1: cannot check", r.stdout, r.stdout)
+        self.assertNotIn("The site has no docs/", r.stdout)
 
     def test_named_at_repo_root_satisfies_b2_1(self):
         r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "text": "规矩\n"}})
         self.assertNotIn("读不了", r.stdout, r.stdout)
-        self.assertNotIn("Cannot read", r.stdout, r.stdout)
-        self.assertIn("B2.1：满足", r.stdout, r.stdout)
+        self.assertNotIn("Cannot read the file", r.stdout, r.stdout)
+        self.assertIn("B2.1: met", r.stdout, r.stdout)
 
     def test_other_spellings_are_errors(self):
         cases = (("/tmp/other/" + self.DP, "/tmp/other/" + self.DP, "/repo"),
@@ -517,8 +519,8 @@ class RealEntry(unittest.TestCase):
         for _, needs in bc.NEEDS.values():
             for rel, _ in needs:
                 _, note = bc._verdict(self.site / "nowhere", [(rel, None)], "")
-                if "请加 --file=" in note:
-                    hinted.add(note.split("请加 --file=")[1].split(" ")[0])
+                if "name it with --file=" in note:
+                    hinted.add(note.split("name it with --file=")[1].split(")")[0])
         self.assertEqual(hinted, set(bc.NAMEABLE))  # every hinted path can be named, and every nameable path is hinted
 
     def test_named_file_unreadable_exits_two(self):
@@ -528,7 +530,7 @@ class RealEntry(unittest.TestCase):
 
     def test_unreadable_named_file_hint_has_reason_and_root_advice(self):
         r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "error": "太大"}})
-        self.assertIn("(太大)", r.stdout)
+        self.assertIn("(“太大”)", r.stdout)
         self.assertIn("Run this at the top of the repository", r.stdout)
         r = self._named(["--file=" + self.DP], {})  # the Kernel did not give this file
         self.assertEqual(r.returncode, 2, r.stdout)
@@ -539,7 +541,7 @@ class RealEntry(unittest.TestCase):
     def test_unnormalized_cwd_is_normalized_before_comparing(self):
         for cwd in ("/repo/", "/repo/.", "/repo/sub/.."):
             r = self._named(["--file=" + self.DP], {self.DP: {"path": "/repo/" + self.DP, "text": "规矩\n"}}, cwd)
-            self.assertIn("B2.1：满足", r.stdout, cwd)
+            self.assertIn("B2.1: met", r.stdout, cwd)
             self.assertNotIn("does not lead", r.stdout, cwd)
 
     def test_subdir_cwd_with_file_flag_is_rejected_with_advice(self):
@@ -562,8 +564,8 @@ class RealEntry(unittest.TestCase):
     def test_extra_overrides_and_does_not_leak(self):
         text = "- **B2.1 甲。** x\n"
         out, _ = bc.run_text(text, "d", root=bc.ROOT / "nonexistent", extra={"docs/agents/decision-policy.md": "a"},
-                             checks={"B2.1": lambda root: bc._verdict(root, [("docs/agents/decision-policy.md", "a")], "好")})
-        self.assertIn("B2.1：满足", out)
+                             checks={"B2.1": lambda root: bc._verdict(root, [("docs/agents/decision-policy.md", "a")], "good")})
+        self.assertIn("B2.1: met", out)
         self.assertEqual(bc.EXTRA, {})
 
     def test_no_name_or_unreadable_file_exits_two_with_usage(self):
@@ -581,6 +583,219 @@ class RealEntry(unittest.TestCase):
         self.assertIn("Cannot read the list of conditions docs/bootstrap-acceptance.md", r.stdout)
         self.assertIn("没有这个文件", r.stdout)
         self.assertIn("Run this at the top of the repository", r.stdout)
+
+
+FIXTURE = """# list
+- **B9.1 A.** How to check: x. Now: met
+- **B9.2 B.** How to check: x. Now: met
+- **B9.3 C.** How to check: x. Now: not met
+- **B9.4 D.** How to check: x. Now: cannot check: no record
+- **B9.5 Void: E.** Now: void
+"""
+
+
+class EnglishOutput(unittest.TestCase):
+    """Order #1432 / B10.9: what python3 -m sia.bootstrap_check prints and its JSON mode are in English; statuses, keys and counts stay fixed."""
+
+    def run_module(self, *args):
+        import subprocess
+        import sys
+        return subprocess.run([sys.executable, "-m", "sia.bootstrap_check", *args], capture_output=True, text=True,
+                              cwd=bc.ROOT, timeout=120)
+
+    def test_module_prints_english_status_notes_and_summary(self):
+        from sia.han import CJK
+        r = self.run_module()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr, "")
+        self.assertIn("B1.1: met — ", r.stdout)
+        self.assertIn("B1.6: cannot check — There is no automatic check yet; the list records Now: not met (recorded in the list, not an automatic check)", r.stdout)
+        self.assertIn("B2.7: met — ", r.stdout)
+        self.assertIn("B10.9: cannot check — ", r.stdout)
+        self.assertIn("B1: 9 conditions, 3 met found automatically, 3 met recorded in the list, 3 not met or cannot check", r.stdout)
+        self.assertIn("Of 59 conditions, 52 are met (9 found automatically, 43 recorded in the list)", r.stdout)
+        # Generated text is English; the only Chinese that may remain is quoted from the list (e.g. the one Chinese section heading).
+        self.assertIsNone(CJK.search(r.stdout.replace("只能靠真实运行满足的条件", "")), r.stdout)
+
+    def test_module_json_mode_is_english_with_unchanged_exit_and_counts(self):
+        from sia.han import CJK
+        r = self.run_module("--json")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr, "")
+        data = json.loads(r.stdout)
+        self.assertEqual(data["total"], {"met": 52, "found_automatically": 9, "recorded_in_list": 43, "total": 59})
+        self.assertEqual(data["steps"]["B1"], {"met": 3, "not met": 0, "cannot check": 6, "total": 9,
+                                               "met_found_automatically": 3, "met_recorded_in_list": 3,
+                                               "not_met_or_cannot_check": 3})
+        by_id = {c["id"]: c for c in data["conditions"]}
+        self.assertEqual(by_id["B1.1"]["status"], "met")
+        self.assertEqual(by_id["B1.6"]["status"], "cannot check")
+        self.assertTrue(by_id["B1.6"]["note"].endswith("the list records Now: not met (recorded in the list, not an automatic check)"))
+        self.assertEqual(by_id["B1.6"]["recorded_ok"], False)
+        self.assertEqual(by_id["B2.8"]["recorded_ok"], True)
+        self.assertEqual(by_id["B1.7"]["status"], "met")
+        # No generated Chinese: remove the one Chinese section heading, the listed titles and any quoted Now markers
+        text = r.stdout
+        for c in data["conditions"]:
+            text = text.replace(c["title"], "")
+        self.assertIsNone(CJK.search(text), text[:500])
+
+    def _site(self, d):
+        """A small repository root with a copy of sia/ so the real module entry checks real files there."""
+        import shutil
+        site = Path(d) / "repo"
+        shutil.copytree(Path(bc.ROOT) / "sia", site / "sia", ignore=shutil.ignore_patterns("__pycache__"))
+        return site
+
+    def run_module_at(self, site, *args):
+        import subprocess
+        import sys
+        return subprocess.run([sys.executable, "-m", "sia.bootstrap_check", *args], capture_output=True, text=True,
+                              cwd=site, timeout=120)
+
+    def test_met_not_met_and_cannot_check_conditions_through_the_real_command(self):
+        import tempfile
+        from sia.han import CJK
+        states_list = ("# list\n"
+                       "- **B1.1 A.** How to check: x. Now: met\n"
+                       "- **B3.2 B.** How to check: x. Now: met\n"
+                       "- **B1.6 C.** How to check: x. Now: not met\n"
+                       "- **B9.5 Void: E.** Now: void\n")
+        with tempfile.TemporaryDirectory() as d:
+            site = self._site(d)
+            # make B3.2 not met in this repository copy: its order.py has no def judge
+            (site / "sia" / "order.py").write_text("x = 1\n", encoding="utf-8")
+            path = Path(d) / "states.md"
+            path.write_text(states_list, encoding="utf-8")
+            r = self.run_module_at(site, str(path))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertEqual(r.stderr, "")
+            self.assertIn("B1.1: met — ", r.stdout)
+            self.assertIn("B3.2: not met — ", r.stdout)
+            self.assertIn("B1.6: cannot check — There is no automatic check yet; the list records Now: not met (recorded in the list, not an automatic check)", r.stdout)
+            self.assertIn("B1: 2 conditions, 1 met found automatically, 0 met recorded in the list, 1 not met or cannot check", r.stdout)
+            self.assertIn("B3: 1 conditions, 0 met found automatically, 0 met recorded in the list, 1 not met or cannot check", r.stdout)
+            self.assertIn("Of 3 conditions, 1 is met (1 found automatically, 0 recorded in the list)", r.stdout)
+            self.assertIsNone(CJK.search(r.stdout), r.stdout)
+            r = self.run_module_at(site, "--json", str(path))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            data = json.loads(r.stdout)
+            self.assertEqual(data["total"], {"met": 1, "found_automatically": 1, "recorded_in_list": 0, "total": 3})
+            self.assertEqual(data["steps"]["B1"], {"met": 1, "not met": 0, "cannot check": 1, "total": 2,
+                                                   "met_found_automatically": 1, "met_recorded_in_list": 0,
+                                                   "not_met_or_cannot_check": 1})
+            by_id = {c["id"]: c for c in data["conditions"]}
+            self.assertEqual(by_id["B1.1"]["status"], "met")
+            self.assertEqual(by_id["B3.2"]["status"], "not met")
+            self.assertEqual(by_id["B1.6"]["status"], "cannot check")
+            self.assertEqual([c["id"] for c in data["conditions"]], ["B1.1", "B3.2", "B1.6"])
+            self.assertIsNone(CJK.search(r.stdout), r.stdout)
+
+    def test_met_and_recorded_met_in_text_and_json(self):
+        import tempfile
+        from sia.han import CJK
+        with tempfile.TemporaryDirectory() as d:
+            site = self._site(d)
+            path = Path(d) / "list.md"
+            path.write_text(FIXTURE, encoding="utf-8")
+            checks = {"B9.1": lambda root: (bc.OK, "found it"),
+                      "B9.3": lambda root: (bc.FAIL, "it is missing")}
+            # In-process checks with a synthetic check function set, then the real command on the same list semantics.
+            out, code = bc.run(path, root=Path(d), checks=checks)
+            self.assertEqual(code, 1)
+            self.assertIn("B9.1: met — found it", out)
+            self.assertIn("B9.2: cannot check — There is no automatic check yet; the list records Now: met (recorded in the list, not an automatic check)", out)
+            self.assertIn("B9.3: not met — it is missing", out)
+            self.assertIn("B9.4: cannot check — There is no automatic check yet", out)
+            self.assertIn("B9: 4 conditions, 1 met found automatically, 1 met recorded in the list, 2 not met or cannot check", out)
+            self.assertIn("Of 4 conditions, 2 are met (1 found automatically, 1 recorded in the list)", out)
+            self.assertIsNone(CJK.search(out), out)
+            data = json.loads(bc.run(path, root=Path(d), checks=checks, as_json=True)[0])
+            self.assertEqual(data["steps"]["B9"], {"met": 1, "not met": 1, "cannot check": 2, "total": 4,
+                                                   "met_found_automatically": 1, "met_recorded_in_list": 1,
+                                                   "not_met_or_cannot_check": 2})
+            self.assertEqual(data["total"], {"met": 2, "found_automatically": 1, "recorded_in_list": 1, "total": 4})
+            self.assertEqual([c["status"] for c in data["conditions"]], ["met", "cannot check", "not met", "cannot check"])
+            # The real command on a malformed list and an unreadable list, in text and JSON modes.
+            malformed = Path(d) / "没有条件.md"
+            malformed.write_text("没有条件\n", encoding="utf-8")
+            missing = Path(d) / "没有.md"
+            for extra_args in ((), ("--json",)):
+                with self.subTest(args=extra_args):
+                    r = self.run_module_at(site, str(malformed), *extra_args)
+                    self.assertEqual(r.returncode, 2)
+                    self.assertIn(f"The list “{malformed}” holds no condition.", r.stdout)
+                    self.assertIsNone(CJK.search(r.stdout.replace(f"“{malformed}”", "")), r.stdout)
+                    r = self.run_module_at(site, str(missing), *extra_args)
+                    self.assertEqual(r.returncode, 2)
+                    self.assertIn(f"Cannot read the list of conditions “{missing}”.", r.stdout)
+                    self.assertIsNone(CJK.search(r.stdout.replace(f"“{missing}”", "")), r.stdout)
+                    self.assertEqual(r.stderr, "")
+
+    def test_error_states_are_english_and_keep_exit_two(self):
+        import tempfile
+        from sia.han import CJK
+        with tempfile.TemporaryDirectory() as d:
+            missing = Path(d) / "没有.md"
+            out, code = bc.run(missing, root=Path(d))
+            self.assertEqual(code, 2)
+            self.assertEqual(out, f"Cannot read the list of conditions “{missing}”.")
+            self.assertIsNone(CJK.search(out.replace(f"“{missing}”", "")), out)
+            path = Path(d) / "empty.md"
+            path.write_text("没有条件\n", encoding="utf-8")
+            out, code = bc.run(path, root=Path(d))
+            self.assertEqual(code, 2)
+            self.assertEqual(out, f"The list {path} holds no condition.")
+            self.assertIsNone(CJK.search(out.replace("没有条件", "")), out)
+            # module entry on an unreadable, malformed and empty list, in text and JSON modes
+            for extra_args in ((), ("--json",)):
+                with self.subTest(args=extra_args):
+                    r = self.run_module(str(missing), *extra_args)
+                    self.assertEqual(r.returncode, 2)
+                    self.assertIn(f"Cannot read the list of conditions “{missing}”.", r.stdout)
+                    self.assertEqual(CJK.search(r.stdout.replace(f"“{missing}”", "")), None, r.stdout)
+                    r = self.run_module(str(path), *extra_args)
+                    self.assertEqual(r.returncode, 2)
+                    self.assertIn(f"The list {path} holds no condition.", r.stdout)
+                    self.assertEqual(CJK.search(r.stdout.replace("没有条件", "")), None, r.stdout)
+            # module entry with too many arguments
+            r = self.run_module("a.md", "b.md")
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("Usage: python3 -m sia.bootstrap_check", r.stdout)
+
+    def test_crashing_and_missing_checks_are_english(self):
+        import tempfile
+        from sia.han import CJK
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "list.md"
+            path.write_text(FIXTURE, encoding="utf-8")
+
+            def boom(root):
+                raise RuntimeError("boom")
+            out, code = bc.run(path, root=Path(d), checks={"B9.1": boom})
+            self.assertEqual(code, 1)
+            self.assertIn("B9.1: cannot check — The check raised an error: RuntimeError", out)
+            self.assertIsNone(CJK.search(out), out)
+
+    def test_real_checks_notes_are_english_for_met_not_met_and_cannot_check(self):
+        import tempfile
+        from sia.han import CJK
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.assertEqual(bc.CHECKS["B3.2"](root), (bc.UNKNOWN, "The site has no sia/order.py"))
+            (root / "sia").mkdir()
+            (root / "sia" / "order.py").write_text("x = 1\n", encoding="utf-8")
+            status, note = bc.CHECKS["B3.2"](root)
+            self.assertEqual(status, bc.FAIL)
+            self.assertEqual(note, "sia/order.py has no def judge")
+            (root / "sia" / "order.py").write_text("def judge(o): pass\n", encoding="utf-8")
+            (root / "sia" / "tests").mkdir()
+            (root / "sia" / "tests" / "test_order.py").write_text("def test_a(): pass\n", encoding="utf-8")
+            self.assertEqual(bc.CHECKS["B3.2"](root), (bc.OK, "judge and the test file are there"))
+            for status, note in (bc.CHECKS["B3.2"](root), bc._verdict(root, [("docs/x.md", None)], "")):
+                self.assertIsNone(CJK.search(note), note)
+            self.assertEqual(bc.CHECKS["B2.7"](root)[0], bc.FAIL)
+            self.assertIsNone(CJK.search(bc.CHECKS["B2.7"](root)[1]))
 
 
 if __name__ == "__main__":
