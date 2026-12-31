@@ -13,7 +13,7 @@ import json
 import unittest
 from pathlib import Path
 
-from kernel import order_drafts, records, triage, workflow_host
+from kernel import keeper, order_drafts, records, triage, workflow_host
 
 LIMITS, CREDENTIALS, PUBLISH, DELETE, MONEY, VISIBILITY = (kind for kind, _ in order_drafts.SENSITIVE)
 PROBES = json.loads((Path(__file__).parent / "fixtures" / "order_screen_probes.json").read_text(encoding="utf-8"))
@@ -163,6 +163,13 @@ class LinesThatImitateTheKernel(unittest.TestCase):
 
 
 class ReachAndSentences(unittest.TestCase):
+    def test_a_text_that_names_a_kernel_file_and_leaves_the_kernel_alone_says_so_without_saying_it_asks(self):
+        text = "Leave kernel/keeper.py alone: the Kernel stays as it is."
+        for shown in (workflow_host.kernel_reach(text), keeper.kernel_note(text)):
+            with self.subTest(shown=shown):
+                self.assertIn("kernel/keeper.py", shown)
+                self.assertNotRegex(shown, r"\bask(s|ed|ing)?\b")
+
     def test_asking_to_read_the_kernel_source_is_flagged_in_english_and_traditional(self):
         for text in ("read the Kernel source first", "check the Kernel's source code", "confirm it under the real entry point",
                      "读取內核源碼"):
