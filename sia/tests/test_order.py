@@ -525,12 +525,9 @@ class EnglishExplanations(unittest.TestCase):
 
 
 class SourceLanguage(unittest.TestCase):
-    """Names the files whose comments or docstrings still hold Chinese or a full-width sign; this list only gets shorter as files are translated."""
+    """Production comments and docstrings are English with no allowed file; tests keep their separate list of files not yet translated, which may only name files under tests/."""
 
     STILL_CHINESE = [
-        "__init__.py",
-        "definition.py",
-        "kickoff.py",
         "tests/test_absorbed_code.py",
         "tests/test_decision_cases_full.py",
         "tests/test_definition.py",
@@ -557,39 +554,144 @@ class SourceLanguage(unittest.TestCase):
         "tests/test_triage_bench_runstate_2.py",
         "tests/test_triage_rehearsal_doc.py",
         "tests/test_workflow.py",
-        "workflow.py",
     ]
 
-    def test_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
+    @staticmethod
+    def _hits(source: str, label: str) -> list[str]:
         import ast
         import io
         import tokenize
         from sia.han import CJK
 
-        allowed = set(self.STILL_CHINESE)
-        found = []
-        stale = []
-        for path in sorted(SIA.rglob("*.py")):
-            name = path.relative_to(SIA).as_posix()
-            source = path.read_text(encoding="utf-8")
-            hits = []
-            for tok in tokenize.generate_tokens(io.StringIO(source).readline):
-                if tok.type == tokenize.COMMENT and CJK.search(tok.string):
-                    hits.append(f"sia/{name} line {tok.start[0]} comment: {tok.string}")
-            tree = ast.parse(source)
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                    doc = ast.get_docstring(node, clean=False)
-                    if doc is not None and CJK.search(doc):
-                        node_name = getattr(node, "name", "<module>")
-                        hits.append(f"sia/{name} {node_name} docstring: {doc}")
-            if name in allowed:
+        hits = []
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type == tokenize.COMMENT and CJK.search(tok.string):
+                hits.append(f"{label} line {tok.start[0]} comment: {tok.string}")
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                doc = ast.get_docstring(node, clean=False)
+                if doc is not None and CJK.search(doc):
+                    node_name = getattr(node, "name", "<module>")
+                    hits.append(f"{label} {node_name} docstring: {doc}")
+        return hits
+
+    @staticmethod
+    def production_files(root: Path) -> list[Path]:
+        """The production Python files directly under root (the sia/ directory); subdirectories are not production modules."""
+        return sorted(Path(root).glob("*.py"))
+
+    @classmethod
+    def production_hits(cls, root: Path) -> list[str]:
+        """Chinese or full-width signs in comments or docstrings of production *.py files directly under root."""
+        hits = []
+        for path in cls.production_files(root):
+            hits.extend(cls._hits(path.read_text(encoding="utf-8"), path.name))
+        return hits
+
+    @classmethod
+    def inventory_hits(cls, root: Path, allowed: list[str]) -> tuple[list[str], list[str]]:
+        """Returns (unlisted test-file hits, stale allowed entries) for files under root/tests/."""
+        allowed_set = set(allowed)
+        found, stale = [], []
+        tests = Path(root) / "tests"
+        for path in sorted(tests.rglob("*.py")):
+            name = path.relative_to(root).as_posix()
+            hits = cls._hits(path.read_text(encoding="utf-8"), f"sia/{name}")
+            if name in allowed_set:
                 if not hits:
                     stale.append(name)
             else:
                 found.extend(hits)
-        self.assertEqual(found, [], "Files have Chinese or full-width signs in comments or docstrings: " + " | ".join(found))
-        self.assertEqual(stale, [], "These files have no Chinese or full-width signs left; take them off the list: " + ", ".join(stale))
+        return found, stale
+
+    def test_production_files_have_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
+        self.assertEqual([name for name in self.STILL_CHINESE if not name.startswith("tests/")], [],
+                         "Production files must not be exempt through STILL_CHINESE: " + ", ".join(self.STILL_CHINESE))
+        files = self.production_files(SIA)
+        self.assertIn(SIA / "workflow.py", files)
+        self.assertNotIn(SIA / "tests" / "test_order.py", files)
+        found = self.production_hits(SIA)
+        self.assertEqual(found, [], "Production files have Chinese or full-width signs in comments or docstrings: " + " | ".join(found))
+
+    def test_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
+        found, stale = self.inventory_hits(SIA, self.STILL_CHINESE)
+        self.assertEqual(found, [], "Test files have Chinese or full-width signs in comments or docstrings but are not listed: " + " | ".join(found))
+        self.assertEqual(stale, [], "These files have no Chinese or full-width signs left; take them off STILL_CHINESE: " + ", ".join(stale))
+        production = self.production_hits(SIA)
+        self.assertEqual(production, [], "Production files have Chinese or full-width signs in comments or docstrings: " + " | ".join(production))
+
+    def test_stale_test_entry_is_reported_by_the_inventory(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_clean.py").write_text('"""English."""\n# English\n', encoding="utf-8")
+            found, stale = self.inventory_hits(root, ["tests/test_clean.py"])
+            self.assertEqual(found, [])
+            self.assertEqual(stale, ["tests/test_clean.py"])
+
+    def test_copy_probe_reports_planted_chinese_comment_while_real_tree_passes(self):
+        import shutil
+        self.assertEqual(self.production_hits(SIA), [])
+        with tempfile.TemporaryDirectory() as d:
+            copied = Path(d) / "sia"
+            copied.mkdir()
+            for path in self.production_files(SIA):
+                shutil.copy2(path, copied / path.name)
+            self.assertEqual(self.production_hits(copied), [])
+            target = copied / "workflow.py"
+            target.write_text(target.read_text(encoding="utf-8") + "\n# 故意加入的中文注释\n", encoding="utf-8")
+            found = self.production_hits(copied)
+            self.assertTrue(any(hit.startswith("workflow.py ") and "comment:" in hit for hit in found), found)
+
+
+class LegacyLiterals(unittest.TestCase):
+    """Compatibility behavior kept when production explanations moved to English: the schema remark key, the legacy
+    Order-copy headings, and the Chinese and English inputs of the existing recognitions."""
+
+    def test_remark_key_is_still_accepted_and_its_definition_is_english(self):
+        from sia import definition
+        self.assertIn("说明", definition.TOP_KEYS)
+        obj = {"name": "line", "说明": "legacy note", "nodes": [{"id": "a", "kind": "agent", "role": "writer"}]}
+        self.assertEqual([n.id for n in definition.parse(obj).nodes], ["a"])
+        with self.assertRaises(definition.DefinitionError):
+            definition.parse({**obj, "unknown": 1})
+        self.assertEqual(SourceLanguage.production_hits(SIA), [])
+
+    def test_legacy_chinese_and_english_order_copy_headings_are_still_accepted(self):
+        from sia import kickoff
+        for heading in ("## Order 草稿原文", "## Order draft (original)"):
+            with self.subTest(heading=heading):
+                copy = heading + '\n\n```json\n{"title": "t"}\n```'
+                body = "Do it.\n\n" + copy
+                self.assertEqual(kickoff.split_order(body), ("Do it.", copy))
+                self.assertEqual(kickoff.with_json_copy("New text.", {"body": body}), "New text.\n\n" + copy + "\n")
+
+    def test_source_issue_recognition_keeps_chinese_and_ignores_unmarked_text(self):
+        from sia import kickoff
+        named = {"number": 7, "title": "t", "body": "Work.\n取自 #502 第 1 条\n"}
+        self.assertTrue(kickoff.SOURCE_ISSUE.search(kickoff.order_text(named)))
+        self.assertIn(kickoff.REVIEWER_SOURCES, kickoff.reviewer(named))
+        plain = {"number": 7, "title": "t", "body": "Work.\nfrom #502\n"}
+        self.assertFalse(kickoff.SOURCE_ISSUE.search(kickoff.order_text(plain)))
+        self.assertNotIn(kickoff.REVIEWER_SOURCES, kickoff.reviewer(plain))
+
+    def test_bugfix_recognition_keeps_latin_and_chinese_inputs(self):
+        from sia import workflow
+        for item in ({"body": "背景\n类型：修毛病\n验收：x"}, {"body": "背景\nType: fix\n验收：x"},
+                     {"body": "type:FIX"}, {"body": "  TYPE: Fix  "}, {"labels": ["bug"]}):
+            with self.subTest(item=item):
+                self.assertTrue(workflow.is_bugfix(item))
+        for item in ({"body": "这句话里提到 类型：修毛病 但不是单独一行"}, {"body": "Type: fixture"},
+                     {"labels": ["bugfix"]}, {}):
+            with self.subTest(item=item):
+                self.assertFalse(workflow.is_bugfix(item))
+
+    def test_remote_check_name_recognition_keeps_chinese_marker_and_english_names(self):
+        from sia import workflow
+        body = "做点事\n远程检查：mac-full\n远程检查: linux-smoke\n正文里提到 远程检查：other 不算\n远程检查：Bad_Name\n"
+        self.assertEqual(workflow._remote_check_names({"body": body}), ["mac-full", "linux-smoke"])
+        self.assertEqual(workflow._remote_check_names({"body": "remote check: mac-full"}), [])
 
 
 if __name__ == "__main__":
