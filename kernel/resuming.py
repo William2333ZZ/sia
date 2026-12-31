@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Mapping
 
-from kernel import agents, decision, desks, filelock, kernel_flow, plan_usage, project_tree, runs, supply, workflow_host
+from kernel import agents, decision, desks, filelock, gates, kernel_flow, plan_usage, project_tree, runs, supply, workflow_host
 from kernel.limits import ConfigError
 from kernel.records import Follower, follow
 
@@ -54,9 +54,11 @@ def reason_text(a: dict) -> str:
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
 #   they wait for a condition, not a fix, and nothing here changes when or how.
-# crash / service / github / word / model / model_gone: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
+# crash / service / github / word / model / model_gone: ADR-0033, decided here. The last two are its model service's doing, which was not
+#   there or did not have the model: these are tried again as often as it takes. Each other one uses up one of the Run's automatic resumes.
 WAITS = ("plan", "seat", "login")
 COUNTED = ("crash", "service", "github", "word", "model", "model_gone")
+THE_SERVICE = ("model", "model_gone")
 CAUSE_PLAIN = {
     "answered": "everything it waited for is answered",
     "plan": "waiting for the plan usage to reset",
@@ -72,6 +74,8 @@ CAUSE_PLAIN = {
 PERSON_PLAIN = ("the decision-maker stopped it (`sia stop`, or Ctrl-C or closing the terminal of `sia serve`). "
                 "A person decides whether to carry on: `sia resume` or `sia abandon`")
 GUARD_PLAIN = "the guard's emergency stop (`guard stop`) ended it. A person decides whether to carry on: `sia resume` or `sia abandon`"
+MOST_REST = 1800  # seconds between two automatic resumes, unless self_resume.backoff_seconds itself is longer
+LEAST_REST = 60  # the same once there were self_resume.max_per_run of them, however short backoff_seconds is
 # The same GitHub probe is not repeated for this long (seconds); a failed one is tried again after it.
 PROBE_SECONDS = 30
 
@@ -110,9 +114,10 @@ def settings(raw: dict) -> tuple[Settings, str]:
 
 
 def backoff(done: int, s: Settings) -> float:
-    """How long after the last automatic resume the next one may happen: none before the first, then
-    backoff_seconds, then four times as long each time (60 s, 4 min, 16 min with the defaults)."""
-    return 0.0 if done <= 0 else s.backoff_seconds * 4 ** (done - 1)
+    """How long after the last automatic resume the next one may happen: none before the first, then backoff_seconds, then four
+    times as long each time, up to MOST_REST (60 s, 4 min, 16 min, 30 min with the defaults)."""
+    rest = 0.0 if done <= 0 else min(s.backoff_seconds * 4 ** min(done - 1, 9), max(MOST_REST, s.backoff_seconds))
+    return rest if done < s.max_per_run else max(rest, LEAST_REST)
 
 
 # ====================================================================== the decision
@@ -140,7 +145,7 @@ class Verdict:
     when: str            # "now"; "later" (by itself, once a condition holds); "check" (Resumer._probe first); "person"
     cause: str           # a CAUSE_PLAIN key, or person / guard / limit / waiting / other
     why: str             # plain words for the person and the keeper
-    used_up: bool = False  # held because the Run's automatic resumes are used up
+    news: bool = False  # a person has to hear of it (Resumer.hand_over): it stopped again after its automatic resumes, or it reached a limit
 
     @property
     def resume(self) -> bool:
@@ -161,7 +166,7 @@ def decide(a: dict, now: Now) -> Verdict:
     if rid in now.requested:
         return Verdict("later", "seat", CAUSE_PLAIN["seat"])
     if runs.is_limit_reached(a):
-        return Verdict("person", "limit", "it reached its limit. A person raises the limit first, then runs `sia resume`")
+        return Verdict("person", "limit", "it reached its limit. A person raises the limit first, then runs `sia resume`", True)
     if not runs.is_stopped(a):
         return Verdict("person", "other", "it is not stopped part-way")
     kind = a.get("stop_kind") or ""
@@ -183,20 +188,20 @@ def decide(a: dict, now: Now) -> Verdict:
         return Verdict("later", kind, f"{plain}; someone stopped all of SIA (`sia stop` or `guard stop`). It does not carry on by itself until "
                                       "that is lifted")
     # A Run its model service stopped goes on past the failure gate: such stops close it, and only a success opens it.
-    closed = now.closed - now.failing if kind in ("model", "model_gone") else now.closed
+    closed = now.closed - now.failing if kind in THE_SERVICE else now.closed
     held = sorted(p for p in (a.get("programs") or {}).values() if p in closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
-    done = counted(a)
-    if len(done) >= s.max_per_run:
+    done = counted(a, kind)
+    used_up = len(done) >= s.max_per_run
+    if used_up and (kind not in THE_SERVICE or not s.max_per_run):
         return Verdict("person", kind, f"{plain}; the Kernel has resumed it {len(done)} times by itself. Stopped again, it goes to a person: "
-                                       "`sia resume` or `sia abandon`", used_up=True)
-    if rid in now.gone:
-        return Verdict("person", kind, f"{plain}. {a['gone_model']['fix']}, and it carries on by itself. If "
-                                       f"{a['gone_model']['model']} is there again, run `sia resume {a['number']}`")
-    due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done else 0.0
+                                       "`sia resume` or `sia abandon`", used_up)
+    gone = a["gone_model"] if rid in now.gone else None
+    due = float(done[-1].get("at") or 0) + backoff(len(done), s) if done and (gone or kind != "model_gone") else 0.0
     if due > now.time:
-        return Verdict("later", kind, f"{plain}; at about {plan_usage.when(due).strip()} it carries on by itself (resume {len(done) + 1})")
+        return Verdict("later", kind, f"{plain}; at about {plan_usage.when(due).strip()} it carries on by itself (resume {len(done) + 1})"
+                       + (f". {gone['fix']}, and it carries on at once" if gone else ""), used_up)
     if kind in ("github", "word"):
         answered = now.github.get(probe_key(a))
         if not answered:
@@ -205,13 +210,22 @@ def decide(a: dict, now: Now) -> Verdict:
                    "GitHub still cannot be reached. It carries on once it can")
             return Verdict("check" if answered is None else "later", kind, f"{plain}; {why}")
     if not now.can_start:
-        return Verdict("later", kind, f"{plain}; it carries on once the dispatcher has checked it can start a new supervisor (login, config)")
-    return Verdict("now", kind, plain)
+        return Verdict("later", kind, f"{plain}; it carries on once the dispatcher has checked it can start a new supervisor (login, config)", used_up)
+    return Verdict("now", kind, plain, used_up)
 
 
-def counted(a: dict) -> list[dict]:
-    """The Run's automatic resumes that count toward its cap."""
-    return [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
+def counted(a: dict, cause: str) -> list[dict]:
+    """The Run's automatic resumes that count when this stopped it. For its model service those since its last call that went through: they have
+    no cap unless it is 0, because another try costs nothing while the service is away. Else all the others together, which have one."""
+    ours = cause in THE_SERVICE
+    went = max((n for n, c in enumerate(a.get("calls") or [], 1) if c.get("outcome") == "ok"), default=0) if ours else 0
+    return [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED
+            and (x["cause"] in THE_SERVICE) == ours and x.get("calls", 0) >= went]
+
+
+def unanswered(k, a: dict) -> bool:
+    """Whether this stopped Run's model service gave it no answer in as many tries as another cause gets in all. SIA goes on trying."""
+    return runs.is_stopped(a) and a.get("stop_kind") == "model" and len(counted(a, "model")) >= settings(k.config.raw())[0].max_per_run
 
 
 def probe_key(a: dict) -> str:
@@ -357,11 +371,11 @@ class Resumer:
         self.probed: dict[str, tuple[float, bool]] = {}  # probe_key -> (monotonic time, answered)
 
     def verdicts(self, attempts: list[dict], busy, can_start: bool, closed) -> list[tuple[dict, Verdict]]:
-        """This round's verdict, in Run order, for every Run nobody is working on that stopped for a cause this ADR
-        added (COUNTED). Answered questions and plan, seat and login waits are not here: the
+        """This round's verdict, in Run order, for every Run nobody is working on that reached a limit or stopped for a cause this
+        ADR added (COUNTED). Answered questions and plan, seat and login waits are not here: the
         dispatcher's own loops carry those on, as before."""
-        paused = [a for a in attempts if runs.is_stopped(a) and a.get("stop_kind") in COUNTED
-                  and a["id"] not in busy]
+        paused = [a for a in attempts if a["id"] not in busy
+                  and (runs.is_limit_reached(a) or runs.is_stopped(a) and a.get("stop_kind") in COUNTED)]
         if not paused:
             return []
         now = _now(self.k, paused, set(), can_start, closed, self._answers())
@@ -406,26 +420,50 @@ class Resumer:
         a = k.runs.get(attempt_id)
         if not runs.is_pending(a):
             return  # a person ended it a moment ago; its worker will see that and leave
-        a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause})
+        a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause, "calls": len(a.get("calls") or [])})
         k.runs.save(a)
-        count = len(counted(a))
+        count = len(counted(a, v.cause))
         k.record.event("self_resumed", attempt_id, cause=v.cause, count=count if v.cause in COUNTED else None,
                        why=v.why)
 
     def hand_over(self, a: dict, v: Verdict, dm) -> None:
-        """The Run stopped again with its automatic resumes used up: write that on it and tell the person, once."""
-        if runs.given_up(a) or not runs.is_stopped(a := self.k.runs.get(a["id"])):
+        """The Run goes no further without a person: write that on it and tell them, once. Of a round of picking they need not hear:
+        picking ends it and begins a new one (picking._bury)."""
+        if v.by_itself:
+            return self._still_trying(a, v, dm)
+        if a.get("given_up") == a.get("resumes", 0) or not runs.is_pending(a := self.k.runs.get(a["id"])):
             return
         a["given_up"] = a.get("resumes", 0)
         self.k.runs.save(a)
-        done = len(counted(a))
-        self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=a["given_up"], count=done)
+        if v.cause == "limit":
+            said = "reached a limit and waits for you. Raise that limit first"
+        else:
+            done = len(counted(a, v.cause))
+            self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=a["given_up"], count=done)
+            said = (f"stopped again ({CAUSE_PLAIN[v.cause]}). The Kernel has resumed it {done} times by itself, "
+                    "so it does not resume it this time. Read the reason")
+        if a.get("kind") == gates.PICKING:
+            return
         try:
-            dm.report(f"Run {a['number']} stopped again ({CAUSE_PLAIN[v.cause]}). The Kernel has resumed it {done} times by itself, "
-                      f"so it does not resume it this time. Read the reason, then run `sia resume {a['number']}` to carry on, "
+            dm.report(f"Run {a['number']} {said}, then run `sia resume {a['number']}` to carry on, "
                       f"or `sia abandon {a['number']}` to abandon it. Reason: {a.get('reason', '')}")
         except (ConfigError, OSError):
             pass  # the event above is the record; a broken channel must not stop the dispatcher
+
+    def _still_trying(self, a: dict, v: Verdict, dm) -> None:
+        """The same of a Run that its model service stopped and that goes on trying. Such a service is away for all that call the same
+        program, so the person hears of one Run. Of a missing model they heard when it closed its gate."""
+        program = (a.get("calls") or [{}])[-1].get("program", "")
+        if v.cause == "model_gone" or not gates.tell_of_silence(self.k, program):
+            return
+        done = len(counted(a, v.cause))
+        self.k.record.event("self_resume_unanswered", a["id"], program=program, count=done)
+        try:
+            dm.report(f"Run {a['number']} got no answer from its model service again, after {done} more tries. SIA goes on trying by itself, "
+                      "with rests of up to half an hour, so there is nothing to do while the service is only away. If this Run alone has the "
+                      f"trouble, `sia abandon {a['number']}` ends it between two tries. Reason: {a.get('reason', '')}")
+        except (ConfigError, OSError):
+            pass  # as above
 
 
 # ====================================================================== `sia status`

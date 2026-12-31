@@ -599,16 +599,21 @@ can come late, and SIA never goes by it against your yes.
   reboot too, and `sia service start` starts it again. The first start writes the job, with the `PATH` and proxy settings
   of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
   `sia service install` writes it anew.
-- When the login of a program stops working, or its model service refuses the key, SIA tells you once, with the command
-  that repairs it, such as `sia claude-login`. It starts nothing with that program until then. The other programs work on,
-  and a Run that stopped for the login keeps its place. SIA looks at the login again every five minutes, when it starts,
-  and before a Run that you resume by hand. Once it works, new work and the stopped Runs go on by themselves.
+- When the login of a program stops working, or its model service refuses the key or turns down even one word, SIA tells you
+  once, with the command that repairs it, such as `sia claude-login`. It starts nothing with that program until then. The
+  other programs work on, and a Run that stopped for the login keeps its place. SIA looks at the login again every five
+  minutes, when it starts, and before a Run that you resume by hand. Once it works, new work and the stopped Runs go on by
+  themselves.
   For Codex and MiniMax Code a look only finds that somebody is signed in. SIA then lets the work try, and goes on naming
   the login until a call goes through. While the calls are refused, SIA waits longer each time, up to an hour. It does the
   same with a model that answers the look and refuses the work. A new key or a new sign-in counts at once. SIA tells you
   once that the login works again: after your repair, or when a call has gone through.
-- A Run stopped by a crash, the service manager, GitHub not answering, or its model service being down resumes by
-  itself while `sia serve` runs, up to 3 times. A Run you stopped waits for you.
+- A Run stopped by a crash, the service manager or GitHub not answering resumes by itself while `sia serve` runs, up to 3
+  times. When its model service is down or does not have the model, it tries again for as long as that takes, at most half
+  an hour after the last try. SIA tells you after the third try, and once a day at most. A used-up credit is waited for like a
+  used-up plan, and SIA tells you once. A Run you stopped waits for you.
+- A Run that reaches one of your `limits`, such as its time, waits for you too. SIA tells you once, with the command that has it go
+  on after you raised that limit, and the one that gives it up. New work goes on meanwhile.
 - When a program breaks off a step with an error, SIA does that step once more. When it does so twice at the same step,
   the Run fails. When Cursor, Claude Code or Antigravity says that the model's reply grew too long, the step goes on where it
   was, up to three times.
@@ -693,7 +698,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `antigravity` | none | Required when a seat uses `antigravity`: the same settings as `cursor`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
-| `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
+| `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off. For the model service `max_per_run` (3) is no limit, unless it is 0: after so many tries SIA tells you, and goes on |
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux). `"saves": true` at a folder: [SIA makes the commits there](#when-sia-makes-the-commits) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
@@ -856,11 +861,14 @@ as a plugin it finds by itself).
   name `sia cursor-login`, which takes a new key; see [Keep it running](#keep-it-running). SIA asks the model
   that was refused for one word every five minutes, and at once when the key file or the config was written. A 401 or 403
   says that the key is still refused. When the service does not answer, SIA tells you both: the key was refused, and
-  nobody could tell since. Any other answer means that the service takes the key, and SIA goes on by itself. In a call, an HTTP 500 or above,
-  or no answer, means the model service is down: the Run pauses and goes on by itself, as after a crash. An answer with
-  the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run pauses at
-  once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on by
-  themselves. If the endpoint offers the model again, run `sia resume <number>`.
+  nobody could tell since. Once the word does not fail for the key any more, SIA goes on by itself. In a call, an HTTP 500 or above,
+  or no answer, means the model service is down: the Run pauses and tries again, as often as it takes. An HTTP 402, or an
+  error code that says that the credit does not cover the request, is a used-up plan: SIA tries again every ten minutes.
+  An answer with the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run
+  pauses at once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on
+  by themselves. SIA also asks for that model again now and then, in case it comes back. Any other refusal, such as an
+  HTTP 400, or a web page in the place of an answer, counts against the work only when the model still answers one word. When
+  that fails in the same way, it is a login stop: your account there may be closed, or `cursor.base_url` may be wrong.
 
 ### What SIA would answer
 
@@ -909,11 +917,12 @@ keeper's. You choose that model. Until `cursor.models.keeper` names one, `sia st
 config error, so a running `sia serve` keeps the config it last read and **the model goes on judging**. `sia status` then
 says the config is wrong, and SIA does not start with it.
 
-If the endpoint turns the request down (a mistyped model name, an unpaid account, a request too long for the model), no
+A used-up credit at the endpoint (HTTP 402) is waited for like a used-up plan.
+If the endpoint turns the request down (a mistyped model name, a closed account, a request too long for the model), no
 Order is judged and `sia status --all` says why. The keeper tries three times, waiting longer and sending fewer Orders each
 time (10, 3, then 1), then tells you in `sia inbox` and stops. It starts again, at the next interval, when you correct
 `cursor.models.keeper` or `cursor.base_url`, when another Order is waiting, or when you decide or close the first one
-waiting. It cannot see that you paid an account: after that, use one of these.
+waiting. It cannot see that an account was opened again: after that, use one of these.
 
 If the model wraps its answer in a code fence or prints its thinking, the answer is not plain JSON and every Order goes
 to you: choose another model.

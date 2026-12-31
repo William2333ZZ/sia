@@ -214,8 +214,9 @@ class Pool:
     seen_approvals: list | None = None
     github_error: str = ""
     github_fails: int = 0  # how many times in a row GitHub was unreachable when taking Orders
-    said_held: dict[str, str] | None = None  # the gates {program: kind} that the last idle report was about; None: nothing held new work
-    idle_since: int | None = 0  # while resident: where in touched to count from since the last idle report; None means idle now (already reported)
+    said_idle: tuple = ()  # the last idle report: (the gates {program: kind} that held new work then, None: nothing did). (): none yet
+    said_upto: int = 0  # while resident: how many entries touched had at the last idle report
+    idle_now: bool = False  # nothing is at work, and that was reported
     drain_told: bool = False
     no_start: str = ""  # why no worker could start, when that was last looked at
     looks: dict[str, threading.Thread] = field(default_factory=dict)  # under way: a look at a login that is on record as broken
@@ -548,7 +549,7 @@ class Pool:
         # session), with a cap on the count. Whether and when is decided only by resuming.decide (ADR-0033).
         busy = {*self.workers, *self.adopted, *resuming.requested(k)}
         for a, v in self.resumer.verdicts(k.runs.current(), busy, can_spawn, closed):
-            if v.used_up:
+            if v.news:
                 self.resumer.hand_over(a, v, dm)
             if not v.resume or room.full:
                 continue
@@ -585,7 +586,8 @@ class Pool:
         started = False
         # One Order has at most one unended Run at a time: Runs at work, stopped, waiting for the decision maker, or
         # passed review and not yet swapped in all hold it.
-        doing = dispatch.doing(k, {*self.workers, *self.adopted})
+        at_work = {*self.workers, *self.adopted}
+        doing = dispatch.doing(k, at_work)
         taken = desks.on(desk, doing)
         seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if self.team.assigned else None
         try:
@@ -617,7 +619,7 @@ class Pool:
             return False
         if item is None and not self.github_error and room.new_seat(seats.SIA, closed) is not None:
             # The queue is empty and a slot is free: start a picking Run if it is time, which takes a slot too (kernel/picking.py, ADR-0024).
-            a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
+            a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats, at_work)
             if a is not None:
                 kernels.stamp(k, a)
                 started = self.launch(a["id"], "start", room.new_seat(seats.SIA, closed)) \
@@ -642,28 +644,27 @@ class Pool:
         if kept == "finished":
             self.next_look = 0.0  # it may have reopened dispatch or approved an Order: look again at once
         if started or self.workers or self.adopted:
-            if self.idle_since is None:
-                self.idle_since = len(self.touched) - (1 if started else 0)
+            self.idle_now = False
         if not self.workers and not self.adopted and not started and not self.resume and not kept \
                 and not self.queues.pending and not self.looks:
             if not self.resident:
                 return self.desk is not None and time.monotonic() >= self.next_look  # a gate opened just now: look for its Orders first
             # just went idle (with GitHub unreachable it is unknown whether the queue is empty, so say nothing): report
             # once, then wait quietly without repeating
-            if self.idle_since is not None and not self.github_error:
-                self.say_idle(self.touched[self.idle_since:])
-                self.idle_since = None
+            if not self.idle_now and not self.github_error:
+                self.say_idle(self.touched[self.said_upto:])
+                self.idle_now, self.said_upto = True, len(self.touched)
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
         return True
 
 
     def say_idle(self, touched: list[str]) -> None:
-        """The idle report. While the same gates hold and no Run ended, the last one still says it all: a login that is tried again and
-        again opens its gate each time, for a call that is refused once more."""
+        """The idle report. While the same gates hold and no Run ended, the last one still says it all: a Run that waits for its login or
+        its model service is tried again and again, and SIA is idle after each try."""
         held = {p: g.kind for p, g in self.closed.items()} if self.kept_from() else None
-        if held is None or held != self.said_held or not all(runs.is_pending(self.k.runs.get(i)) for i in touched):
+        if (held,) != self.said_idle or not all(runs.is_pending(self.k.runs.get(i)) for i in touched):
             _idle_report(self.k, self.dm, touched, held is not None)
-        self.said_held = held
+        self.said_idle = (held,)
 
 
 class InUse:

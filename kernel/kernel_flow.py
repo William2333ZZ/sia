@@ -36,8 +36,8 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from kernel import (agents, calls, candidate_checks, core_review, desks, filelock, gates, kernel_approval, kernel_box, kernel_checks,
-                    kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
-                    review_copy, runs, step, supply, zone_copy)
+                    kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, ops,
+                    plan_usage, review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
 
@@ -622,7 +622,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
                                     label=core_review.ROLE)
     except calls.NotStarted:  # no answer; a model gateway that cannot be set up is the Kernel's problem and goes up
         return "error", None, None
-    login_check.went_through(k, adapter.name, ending, result, time.monotonic() - started)
+    gates.call_ended(k, adapter.name, ending, result, time.monotonic() - started)
     cost = result.session_total_usd or Decimal("0")
     calls.spend(a, cost, {"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                           "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
@@ -699,8 +699,8 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     def time_left() -> float:
         return float(cfg.limits.per_attempt_seconds) - (spent + time.monotonic() - start)
 
-    def park(paused: runs.Paused) -> landing.Parked:
-        a["active_seconds"] = spent + time.monotonic() - start
+    def park(paused: runs.Paused, waited: bool = False) -> landing.Parked:
+        a["active_seconds"] = spent if waited else spent + time.monotonic() - start  # after a wait the tests run anew too
         k.clear_stop()
         return landing.Parked(paused)
 
@@ -735,7 +735,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
                 return stop(ending)
             if result is not None and result.stop is not None:
                 # the reviewer's plan, login or model service, not the candidate: wait, review it later
-                return park(step.supplier_pause(k, a, "Core review", name, result, launcher.TRIAGE))
+                return park(step.supplier_pause(k, a, "Core review", name, result, launcher.TRIAGE), plan_usage.nothing_came(result.tokens))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
                            outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,

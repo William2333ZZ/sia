@@ -148,6 +148,14 @@ class Gemini:
             return None, "the model's answer was cut off", f"finishReason {end}"
         return (text, "", "") if text.strip() else (None, "the model's answer is empty", "")
 
+    def replied(self, body: bytes) -> bool:
+        """Whether the model said something in it, or was kept from it, and not the service in its place."""
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            return False
+        return isinstance(data, dict) and bool(data.get("candidates") or data.get("promptFeedback")) and not _error(body)
+
 
 def _error(body: bytes) -> dict:
     """The error in an answer. A stream that was asked for in one piece brings a list."""

@@ -146,12 +146,15 @@ Enforced by `kernel/kernels.py`, `tests/test_kernel_switch.py` and `tests/test_i
 
 People see calls, time, tokens and plan windows, never dollars. Each Run is capped by
 `limits.per_attempt_minutes`, by `limits.per_attempt_usd` as a backstop at public prices, and by
-`plan_limits.<program>.per_attempt_calls` (default 80). New dispatch for one program pauses after
-`pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`; while its plan's quota is used
+`plan_limits.<program>.per_attempt_calls` (default 80). A call that was stopped before the model gave anything counts in
+neither. That is known from its tokens, so a stopped call of Codex, which tells none, still counts. New dispatch for one program
+pauses after `pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`; while its plan's quota is used
 up, until the reset; and while its login does not work. A login that a real call refused stays on record until a real
 call goes through, which means that its model answered. A look that asks a model is such a call. One that only finds
 somebody signed in lets the next call try, and each try that is refused doubles the rest before the next look, up to an
-hour. So one trouble is told once, and its end once.
+hour. A quota whose time is over is there again for the person when a real call has ended well: nobody may have named that time, and
+a used-up credit comes back only when somebody adds some. So one trouble is told once and its end once, also when two of them take
+turns in holding a program.
 Claude Code and Codex stand in for each other: a seat that names both works with the one while the quota of the other is
 used up or its login does not work. A seat with any other pair, such as Cursor and Claude Code, waits until both can work.
 In a home where a seat is given to an Agency, none stands in for another.
@@ -193,7 +196,10 @@ The details are in [its own record](0023-kernel-line-old-kernel-gates-approver-i
 With `picking.enabled` (default false), an empty queue starts a picking Run that drafts Orders from SIA's goal.
 The Kernel screens each draft (`order_drafts.screen`) and asks the current version to judge it
 (`python3 -m sia.order`). A person approves each one unless `picking.auto_approve` is on.
-An idle queue should refill without a person.
+An idle queue should refill without a person. So picking waits for a round only as long as that round goes on by itself, however
+long its model service is away, because two rounds that see the same order the same work. One that only a person could carry
+on, such as one at its limit, ends as a round that brought nothing, and a new one begins. After `picking.max_empty_rounds` such rounds
+in a row picking stops and tells the person. A round that a person stopped, or that asks them something, waits for them.
 SIA chooses what to propose; the Kernel decides what becomes an Order.
 Enforced by `kernel/picking.py`, `kernel/order_drafts.py` and `tests/test_picking.py`.
 
@@ -292,30 +298,45 @@ Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 While `sia serve` runs, a Run stopped by a crash, by the service manager, by GitHub not answering, by a Kernel config
 that does not show whether everyone may read a project (ADR-0025), or by an agent program's model service not being there
-resumes by itself, at most `self_resume.max_per_run` (3) times, with growing waits. For GitHub and for that config the
-Kernel looks first, and uses no try while the answer is missing.
-The model service was not there (`agents.Unavailable`) when a call failed and upstream answered the program's last
-request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last try to
-reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use, a 4xx)
+resumes by itself, with waits that grow up to half an hour. It does so at most `self_resume.max_per_run` (3) times. The model
+service has no such cap, unless it is 0: another try costs nothing while the service is away, and a night without it should
+need nobody in the morning. After as many tries without a call that went through, the person hears of it, of one Run for all that
+call the same program and once a day at most. The service may be away, its address may be wrong, or this Run's own request may be
+what breaks it, and an HTTP 500 says nothing of which. For GitHub and for that config the Kernel looks first, and uses no try while
+the answer is missing.
+The model service was not there (`agents.Unavailable`) when a call failed or ran out of time and upstream answered the
+program's last request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last
+try to reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use)
 comes first: the gateway cannot tell a request the agent made itself from the program's. The call's recorded outcome
 stays `error`, because a Kernel this one is rolled back to knows no new word there.
+A refusal that the service has for everybody is not held against the work. One kind says so itself: the credit does not cover the
+request (ADR-0035). For any other failed call without a known cause the Kernel asks the same model with the same key for one word
+(`calls.even_a_word`). When that is answered, the program or what it asked was at fault, and the failure counts. When the word is
+turned down too, or a page or an error comes in its place, a person may have to put something right, such as a closed account or a
+wrong address. The program then counts as one
+whose login does not work: the person is told once, and the Kernel asks for the word again (ADR-0021). A program that speaks to its
+service by the Responses interface is not asked, because the Kernel does not speak that, so there the failure counts.
 Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, as a Run waiting for its plan does:
 otherwise each would wait for the other. The core review (ADR-0023) likewise asks its program when only such pauses
 closed that gate.
 A model that is gone (`agents.Gone`) is no outage: the endpoint answered, with the error code `model_not_found` and any
 HTTP status, for the model the call asks for. Only that code is read, never the words. The gateway ends the call at the
-second such answer in a row, or the program does at the first. No timer carries such a Run on, because waiting changes
-nothing: it goes on by itself once the Kernel config asks for another model or at another address, and otherwise on
-`sia resume <number>`. Picking does not wait on it.
+second such answer in a row, or the program does at the first. Some gateways say so of a model that they will never have and of
+one whose every source is switched off just now, and nothing in the answer tells the two apart. So the Run asks for the model
+again, with the waits of an outage and no cap, and at once when the Kernel config asks for another model or at another address.
+Its program gets no new work meanwhile, and a person is told once what to change. Picking does not wait on it.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
-cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped
-Run that needs a program no slot in the config uses.
+cap the Kernel tells a person once, and picking no longer waits on that Run, also when it goes on trying. The person hears of a
+Run that reaches a limit in the same way. Picking does not wait on such a one either, nor on a stopped Run that needs a program no
+slot in the config uses.
 A call that ends in any other error of its program stops nothing. The step is made once more, without the Workflow hearing of
 the first try, and a second error at the same step ends the Run as failed. Of 4,900 calls in one home three Runs died of a
 single odd answer, one of them in its third review. A call that ran past `call_timeout_seconds` is not made again.
 A reply that the model cut at its greatest length is such an error, but the session before it is sound. With Cursor and Claude
 Code the same session goes on, up to three times at one step, and is told to work in smaller steps. Two calls in that home had
-lost an hour and 44 minutes and half an hour of work to one such reply each.
+lost an hour and 44 minutes and half an hour of work to one such reply each. A call of Cursor that has used up its turns
+(`CURSOR_MAX_TURNS`) goes on in the same way. The step used to begin anew, and that cost one Run three hours of work that was
+nearly done.
 Unattended work should survive a restart.
 A stop by a person or by the guard, a limit, or a pending approval always waits for a person.
 Enforced by `kernel/resuming.py`, `step.once_more`, `tests/test_self_resume.py`, `tests/test_kernel_skeleton.py` and
@@ -336,9 +357,13 @@ Enforced by `kernel/order_drafts.py`, `tests/test_picking.py` (`StrictScreenCont
 Three quota refusals (HTTP 429) from upstream with no success between, the first and the last at least 10
 seconds apart, pause the program until the time the upstream names, or for 600 seconds when it names none. A
 pause lasts at least 60 seconds and at most one day.
+One answer is enough when it says that a credit does not cover the request: HTTP 402, or an error code in `agents.NO_CREDIT`, which
+OpenAI and two common gateways use, one of them with HTTP 403. A small question may still be answered there while each real one is
+refused, so the Kernel asks for no word first. One refusal is enough too when the program ends by itself at it.
+For these two only a refusal of the call's own model counts, because a program may ask others beside it.
 A retry loop against a spent quota burns the Run's time.
 Free text from upstream never sets the pause.
-Enforced by `kernel/agents.py` (`refusal_until`) and `tests/test_gateway_quota.py`.
+Enforced by `kernel/agents.py` (`refusal_until`, `Chat.used_up`, `Gateway.turned_away`) and `tests/test_gateway_quota.py`.
 
 ## ADR-0036. Only trusted authors count
 
@@ -500,12 +525,12 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   keep `mattpocock-skills` as before.
 - it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and `plan_limits.cursor` and the
   token limits in `cursor.limits` (per call, per Run, per day) do. A call that fails prints no result line. Its reason is
-  its last report on standard error (`agents.cursor_failure`), which goes into the record and never pauses the Run: the
-  gateway alone decides that. An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
-  person fixes by repairing the key file or the endpoint. A call that ends at its turn cap (`CURSOR_MAX_TURNS`) stays a
-  failure even when `.sia/result.json` is there, because that file does not say the work is done. In the live records up
-  to 22 December, of the calls that ended well, 285 of 1564 Claude Code implementers and 28 of 69 Cursor reviewers wrote
-  it again after they first wrote it, and 38 of those implementers changed code after it;
+  its last report on standard error (`agents.cursor_failure`), which goes into the record and never pauses the Run: what
+  the service answers decides that (ADR-0033). An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
+  person fixes by repairing the key file or the endpoint. A call that ends at its turn cap (`CURSOR_MAX_TURNS`) is not
+  over even when `.sia/result.json` is there, because that file does not say the work is done. Its session goes on
+  (ADR-0033). In the live records up to 22 December, of the calls that ended well, 285 of 1564 Claude Code implementers and
+  28 of 69 Cursor reviewers wrote it again after they first wrote it, and 38 of those implementers changed code after it;
 - its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
   cursor alone gets a sandbox rule for that folder. On macOS it gets a second one, which answers that `/private/tmp` is not
   there: where the look at that folder is forbidden, its file tools refuse every write. The other programs need neither.
@@ -924,7 +949,7 @@ says which requests pass, how the key goes into one, how a refusal reads, what a
 own. The gateway names neither service. Google says with HTTP 400 that a key is none, names a day's quota that is used up in an HTTP 429, and
 says with HTTP 402 that the credit paid in is used up. Each of its models has a quota of its own. The program asks small models beside the
 work, for a title or a search, so a refusal of one of those stops nothing. After a refusal that will not pass soon, such as a limit on the
-spending, `agy` ends by itself. That is no failure of the work, and the call waits as for a quota (`gives_up`).
+spending, `agy` ends by itself. That is no failure of the work, and the call waits as for a quota (ADR-0035).
 `agy` works only with models that it knows by itself. One that it does not know is not there, whether Google has it or not: the login
 asks the program too (`own_models`), and a Run waits for another name instead of failing (`agents.Gone`). A name may end
 in a level of effort, which `agy` takes off and sends as a setting of its own, so the gateway compares names without it. One of its

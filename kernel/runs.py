@@ -102,13 +102,13 @@ class Paused:
 
     @classmethod
     def for_model(cls, reason: str) -> Paused:
-        """An agent program's model service was not there: carried on by itself, a limited number of times (ADR-0033)."""
+        """An agent program's model service was not there: carried on by itself, as often as it takes (ADR-0033)."""
         return cls("stopped", reason, "model")
 
     @classmethod
     def for_gone_model(cls, reason: str, gone: dict) -> Paused:
-        """An agent program's model endpoint does not have the model: carried on by itself once the Kernel config asks
-        for another or at another address (ADR-0033)."""
+        """An agent program's model endpoint does not have the model: tried again by itself like for_model, and at once when the
+        Kernel config asks for another or at another address (ADR-0033)."""
         return cls("stopped", reason, "model_gone", gone_model=gone)
 
     @classmethod
@@ -122,7 +122,8 @@ class Finished:
     """How a segment ended when the Run has its result. With `more` (end_segment) another segment follows."""
     status: str
     reason: str
-    refused_by: str = ""  # "approver" / "gate": a review refused the candidate; the failure pause skips it (#780)
+    # "approver" / "gate": a review refused the candidate. "picking": it ended a round of its own that only a person could carry on.
+    refused_by: str = ""  # The failure pause skips these (#780)
 
     def __post_init__(self) -> None:
         if self.status not in ("succeeded", "failed", "abandoned") or (self.refused_by and self.status != "failed"):
@@ -203,12 +204,6 @@ def is_failed(a: dict) -> bool:
 
 def is_abandoned(a: dict) -> bool:
     return a.get("status") == "abandoned"
-
-
-def given_up(a: dict) -> bool:
-    """Stopped, and the Kernel does not carry it on any more: its automatic resumes are used up, and a person was told
-    (resuming.Resumer.hand_over). Once a person resumes it and it runs again, this no longer holds."""
-    return is_stopped(a) and a.get("given_up") == a.get("resumes", 0)
 
 
 def is_finished(a: dict) -> bool:
@@ -365,6 +360,7 @@ class RunStore:
         from kernel import resuming
         status, reason, paused = ending.status, ending.reason, isinstance(ending, Paused)
         a.pop("gone_model", None)  # kept while the Run tries again: only another ending says it is over (gates.failure_streak)
+        a.pop("given_up", None)  # what a person was told of was the stop before this one (resuming.Resumer.hand_over)
         if paused and ending.stop_kind:
             a["stop_kind"] = ending.stop_kind
             a.pop("plan_wait", None)  # one left when a Run paused for its plan could not start again

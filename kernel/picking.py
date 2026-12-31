@@ -65,7 +65,7 @@ from functools import partial
 from pathlib import Path
 
 from kernel import (agents, calls, decision, desks, filelock, gates, kernel_gate, landing, launcher, merge, ops, order_drafts,
-                    order_ops, projects, review_copy, runs, sandbox_run, supply, version_flow, workflow_host)
+                    order_ops, projects, resuming, review_copy, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
 from kernel.records import Follower, brief, exactly_now, follow, now, warnings
 
@@ -290,16 +290,20 @@ def _picked_fail(k, s: Settings) -> bool:
     return bool(halt_reason(k, Settings(**{**vars(s), "max_empty_rounds": len(attempts) + 1}), attempts)[0])
 
 
-def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dict | None:
+def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False, at_work=()) -> dict | None:
     """The dispatcher asks when "a slot is free and nothing can be dispatched this round": if it is time to pick, build
     one picking Run and hand it back (the dispatcher starts its supervisor).
     taken: Orders a Run is working on (or that stopped halfway).
-    elsewhere(project name): this project has its own seats (ADR-0027). Its queued Orders do not use SIA's slots and do not hold picking back."""
+    elsewhere(project name): this project has its own seats (ADR-0027). Its queued Orders do not use SIA's slots and do not hold picking back.
+    at_work: the ids of the Runs that a worker was sent to. Until it takes over, the Run's record still says what had stopped it."""
     s, _ = settings(k.config.raw())
     if not s.enabled:
         return None
     past = k.runs.kept("picking.past", None, lambda: _past(k.runs.all()))
     recent = k.runs.current(also=past.latest)
+    if any(a["id"] in at_work for a in _rounds(recent)):
+        return None
+    _bury(k, _rounds(recent))
     if waits_on(k, recent):
         return None  # no new round until they all end; then one starts by itself
     held = gate(k)
@@ -1383,11 +1387,22 @@ def _waiting_on(k, a: dict) -> tuple[list[str], list[str]]:
 
 
 def _stuck(k, a: dict) -> str:
-    """Why this Run gets no further until a person acts; "" when it can. Picking never waits on a stuck Run."""
-    if runs.given_up(a):
-        return "The Kernel gave up carrying it on"
+    """Why nobody knows when this Run gets further, or why it does not until a person acts; "" when it does. A round never waits on it."""
     if runs.is_stopped(a) and a.get("stop_kind") == "model_gone":
         return "Its model is not there"
+    if resuming.unanswered(k, a):
+        return "Its model service gave it no answer for a while"
+    return _dead(k, a)
+
+
+def _dead(k, a: dict) -> str:
+    """Why this Run gets no further until a person acts; "" when it goes on by itself, however long that takes, and when that person knows
+    of it: they stopped it themselves, or have something to decide."""
+    if not runs.is_pending(a):
+        return ""
+    v = resuming.verdicts(k, [a], ())[a["id"]]
+    if v.when == "person" and v.cause != "person":
+        return "It reached its limit, which only a person raises" if v.cause == "limit" else "Only a person can carry it on"
     try:
         used = agents.from_config(agent_of(k.config.raw())).programs
     except ConfigError:
@@ -1404,16 +1419,24 @@ def _in_progress(k, a: dict) -> bool:
 
 
 def waits_on(k, attempts: list[dict]) -> list[dict]:
-    """The Runs picking waits on before it starts a round: a round with no outcome yet, else the Runs the latest round
-    said it waits on that are still in progress. One stuck round is replaced by a new one. With two, the rounds
-    themselves keep failing, so picking waits for a person."""
+    """The Runs picking waits on before it starts a round: a round with no outcome yet, unless it is dead (_bury), else the Runs the
+    latest round said it waits on that are still in progress."""
     rounds = _rounds(attempts)
-    open_ = [a for a in rounds if runs.is_running(a) or runs.is_pending(a)]
-    if len(open_) > 1 or any(_in_progress(k, a) for a in open_):
+    if open_ := [a for a in rounds if (runs.is_running(a) or runs.is_pending(a)) and not _dead(k, a)]:
         return open_
     ended = [a for a in rounds if runs.is_succeeded(a) or runs.is_failed(a)]
     named = (ended[-1].get("picking") or {}).get("waiting_on") or [] if ended else []
     return [a for a in attempts if a["id"] in named and _in_progress(k, a)]
+
+
+def _bury(k, rounds: list[dict]) -> None:
+    """End each round that only a person could carry on: a new one looks at how things stand by then, so nothing is lost. It counts among
+    the rounds that produced nothing (halt_reason), so after a few of them picking stops and tells the person. Its program did not fail."""
+    for a in rounds:
+        if why := _dead(k, a):
+            if not (p := a["picking"]).get("settled"):
+                p.update(settled=True, ok=False, broken=f"{why}, so it ends here. It had stopped with: {a['reason']}")
+            k.runs.end_segment(a, runs.Finished.failed(_summary(a), refused_by="picking"))
 
 
 def _settle(k, a: dict, ok: bool, summary: str = ""):

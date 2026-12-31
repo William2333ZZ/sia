@@ -31,11 +31,11 @@ from types import SimpleNamespace
 
 from kernel import agents, calls, filelock, launcher, limits, login_check, questions, runs, sandbox_run, supply
 from kernel import survivors
+from kernel.calls import ONE_WORD
 from kernel.config import Unchanged
 from kernel.questions import ask, say
 from kernel.records import brief
 
-ONE_WORD = "Reply with one word: ok"
 TRY_SECONDS = 90
 NEXT_SECONDS = 45  # for the one word of a model while there is another one to ask in its place
 LIST_SECONDS = 10  # for the service's list of its models: it is only an offer, and the login goes on without it
@@ -367,10 +367,11 @@ def _refusal(k, config, program: str, role: str) -> agents.Unready | None:
 @dataclasses.dataclass(frozen=True)
 class _Heard:
     """What came of the one word."""
-    status: int  # the HTTP status of the service, 0 when it gave none
+    status: int  # the HTTP status of the service, 0 when it gave none, and 404 for a model that it does not have, whatever it gave
     unready: agents.Unready | None = None  # None when the model answers, else what is wrong and what a person does about it
     key_refused: bool = False
     another: bool = False  # another model of this service may answer all the same
+    turned_down: bool = False  # it answers, has the model and takes the key, and still refuses even this
 
 
 def _one_word(k, config, program: str, role: str, stopped=lambda: False, seconds: float = 0, listed: bool = False) -> _Heard:
@@ -389,19 +390,20 @@ def _one_word(k, config, program: str, role: str, stopped=lambda: False, seconds
         return _Heard(0, agents.Unready(f"{said}.", login))
     if lost := re.fullmatch(r"Cannot reach the model gateway \((\w+)\)", said):
         return _Heard(0, agents.Unready(_no_way(settings, lost[1], bool(alone)), login))
-    status, fix = _status(out.output), login
-    if status == 403 and listed:
+    status, fix, gone = _status(out.output), login, ending == "refused" and not out.turned_down
+    spent = status in (402, 429) or bool(status) and isinstance(out.stop, agents.Quota)
+    if status == 403 and listed and not spent:
         why = f"The service does not let this key use {model} (HTTP 403)." + (f" It said: {said}" if said else "")
         return _Heard(status, agents.Unready(why, login), another=True)
-    if status in (401, 403) or isinstance(out.stop, agents.Login):
+    if status in (401, 403) and not spent or isinstance(out.stop, agents.Login):
         return _Heard(status, agents.Unready(_bad_key(status, bool(alone), said), login), key_refused=True)
-    if status in (402, 429):
+    if spent:
         why, fix = f"The service takes no request now (HTTP {status}). The plan or credit there may be used up", WAIT
-    elif status >= 500:
+    elif status >= 500 and not gone:
         why, fix = f"The service had a fault of its own (HTTP {status})", WAIT
     elif status == 404 and alone:
         why = f"The service does not have that model (HTTP {status})"
-    elif status in (200, 404, 405):
+    elif gone or status in (200, 404, 405):
         why = (f"Something answers there, but not that model (HTTP {status}). The URL usually ends in /v1, and the name "
                "has to be one that the service lists")
     elif status:
@@ -417,7 +419,7 @@ def _one_word(k, config, program: str, role: str, stopped=lambda: False, seconds
         why, fix = f"{where} names the model {model}. {why}", \
             fix if fix == WAIT else f"Name a model that the service has in {where}, in {k.config.real}."
     another = status in (404, 429) or status >= 500 or out.output == calls.LATE
-    return _Heard(status or (0 if out.stop else 200), agents.Unready(why, fix), another=another)
+    return _Heard(404 if gone else status or (0 if out.stop else 200), agents.Unready(why, fix), another=another, turned_down=out.turned_down)
 
 
 def _bad_key(status: int, alone: bool, said: str) -> str:
@@ -501,10 +503,11 @@ def _ask_models(k, adapter: agents.Adapter) -> tuple[agents.Unready | None, bool
 
 
 def key_works(k, adapter: agents.Adapter) -> tuple[str, bool]:
-    """For login_check.look, about a key that its service refused: what keeps it from working now, and whether that is the
-    service refusing it again. "" for every other answer of the service: it takes the key, and whatever else is wrong there
-    is for the next call to say. The model of the role whose call was refused is asked: a key may be good for one model alone.
-    No program is started, but for the interface that SIA cannot ask itself."""
+    """For login_check.look, about a key that its service refused, or a service that refused even one word (calls.even_a_word): what
+    keeps it from working now, and whether that is the service refusing it again. "" for every other answer: the service takes the key,
+    and what else is wrong there, such as a used-up credit or a model that is gone, is for the next call to say. The model of the role
+    whose call was refused is asked: a key may be good for one model alone. No program is started, but for the interface that SIA
+    cannot ask itself."""
     role = login_check.broken(k).get(adapter.name, {}).get("role", "implementer")
     try:
         if getattr(adapter.settings, "api", "chat") != "chat":
@@ -517,7 +520,9 @@ def key_works(k, adapter: agents.Adapter) -> tuple[str, bool]:
         return limits.refusal_reason(e), False
     if heard.key_refused:
         return f"The model service refused the key (HTTP {heard.status})", True
-    return "" if heard.unready is None or 0 < heard.status < 500 else heard.unready.why, False
+    if heard.unready is None or not heard.turned_down and 0 < heard.status < 500:
+        return "", False
+    return heard.unready.why, heard.turned_down
 
 
 def spare(k, program: str) -> list[agents.Unready]:
@@ -577,7 +582,7 @@ def _own_word(k, adapter: agents.Adapter, role: str, model_answers: bool, stoppe
         return adapter.capped(k, "") or agents.Unready(out.output, WAIT)
     if agents.PORT_IN_USE.search(printed.strip()):
         return agents.Unready(out.output, "Try again: it then takes another port.")
-    if out.stop or out.own_cause:  # the service again: it takes a question, and not what the program asks with it
+    if out.stop or out.own_cause or out.turned_down:  # the service again: it takes a question, and not what the program asks with it
         where, fix = agents.asked_for(adapter.settings, role)[1], login_check.what_to_do(k, adapter.name).strip()
         if isinstance(out.stop, agents.Gone) and where.endswith(f".models.{role}"):  # that login leaves this one as it is
             fix = f"Name another model in {where}, in {k.config.real}."

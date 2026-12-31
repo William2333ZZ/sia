@@ -367,6 +367,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/parallel.py", "resuming"): "L5 -> L5, same layer: Pool, Pool.open, Pool.launch",
     ("kernel/parallel.py", "supervisor"): "L5 -> L6, local import (cycle): worker_main, Pool.stop",
     ("kernel/picking.py", "keeper"): "L5 -> L5, local import (cycle): _apply_verdict, _done_by, _done_check and 3 more",
+    ("kernel/picking.py", "resuming"): "L5 -> L5, same layer: module level, _stuck",
     ("kernel/project_flow.py", "kernel_flow"): "L4 -> L4, same layer: prepare",
     ("kernel/project_flow.py", "publish"): "L4 -> L5, upward: _body",
     ("kernel/project_queues.py", "order_queue"): "L2 -> L5, upward: look",

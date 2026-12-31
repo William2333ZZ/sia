@@ -190,6 +190,15 @@ class Trigger(Refusals):
             self.answer(gw, status, words, **{"Retry-After": "300"})
         self.assertEqual((gw.refused, gw.refused_until, gw.cut()), (0, None, False))
 
+    def test_no_credit_ends_the_call_at_once_and_only_of_the_model_it_asks_for(self):
+        for model, ends in (("another", False), ("m", True)):
+            for status, code in ((402, None), (403, "insufficient_user_quota"), (429, "insufficient_quota")):
+                with self.subTest(model, status=status):
+                    gw = self.gateway()
+                    gw.model = "m"
+                    self.ask(gw, self.upstream(body_of({"error": {"code": code}}), status=status), body=json.dumps({"model": model}).encode())
+                    self.assertEqual((gw.cut(), gw.ended_by()), (ends, agents.Quota(NOW + FALLBACK) if ends else None))
+
     def test_a_refusal_after_the_token_cap_leaves_the_cap_as_the_reason(self):
         gw = self.gateway(per_call=100)
         late = [gw.handle("POST", "/responses", ASK, self.upstream(b"{}", status=429)) for _ in range(3)]
@@ -268,6 +277,8 @@ class OneCall(unittest.TestCase):
             r.done()
             if r.status == 200:
                 return "finished", json.dumps({"type": "step_finish", "sessionID": SID, "part": {"reason": "stop"}}), 0
+            if r.status == 400:
+                return "finished", json.dumps({"type": "error", "sessionID": SID, "error": {"name": "APIError", "data": {"message": "no"}}}), 1
             self.clock.at += 5
         return "timeout", "", -9
 
@@ -296,6 +307,23 @@ class OneCall(unittest.TestCase):
         (refused,) = self.events("gateway_refused")
         self.assertEqual({k: v for k, v in refused.items() if k not in ("time", "event", "attempt")},
                          {"http_status": 429, "count": 3, "until": NOW + 300})
+
+    def test_a_service_that_sia_cannot_ask_itself_is_not_asked_for_one_word(self):
+        """SIA's own questions go to /chat/completions, and this one may speak the Responses interface alone."""
+        self.replies = [(400, {}, {"error": {"message": "this model has no tools"}})]
+        _, _, end = self.call()
+        self.assertEqual((end.status, len(self.sent)), ("failed", 1), end)
+
+    def test_a_credit_that_does_not_cover_a_request_pauses_the_run_at_the_first_answer(self):
+        for status, headers, code, wait in ((402, {}, None, FALLBACK), (402, {"Retry-After": "90"}, None, 90), (403, {}, "insufficient_user_quota", FALLBACK),
+                                            (429, {}, "insufficient_quota", FALLBACK)):
+            with self.subTest(status, headers=headers):
+                self.sent.clear()
+                self.replies = [(status, headers, {"error": {"message": "Insufficient Balance", "code": code}})]
+                kind, _, end = self.call()
+                self.assertEqual((kind, len(self.sent), end.stop_kind), ("quota", 1, "plan"))
+                self.assertEqual(end.plan_wait, {"program": "opencode", "until": NOW - 10 + wait})
+                self.assertIn(f"The model service answered HTTP {status}: the credit there does not cover this request", end.reason)
 
     def last_step(self, reason: str):
         """How a call ends whose last step ended for this reason, and whose last request, perhaps the agent's own, got

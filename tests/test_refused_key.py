@@ -26,7 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import agents, calls, doctor, gates, kernel_checks, kernel_flow, launcher, login_check, model_login, parallel, runs, status
+from kernel import agents, calls, doctor, gates, kernel_checks, kernel_flow, launcher, login_check, model_login, parallel, resuming, runs, status
 from kernel.config import Config
 from kernel.supervisor import Kernel
 from tests import at_terminal, model_service
@@ -40,8 +40,10 @@ SECOND = "stand-in-2"  # a model that the service has too
 DONE = '.sia/result.json {"done": "it is there"}'  # what the model has the stand-in program write
 # bin/sia and the supervisors it starts, with a service that speaks plain http and a script for an installed program.
 STAND_INS = model_service.PLAIN_HTTP + """import os, sys; sys.path.insert(0, {})
-from kernel import launcher, login_check; launcher.unreadable_in_sandbox = lambda found: ""
-login_check.RECHECK_SECONDS = float(os.environ.get("RECHECK", login_check.RECHECK_SECONDS))
+from kernel import agents, launcher, login_check, resuming; launcher.unreadable_in_sandbox = lambda found: ""
+if "RECHECK" in os.environ:
+    login_check.RECHECK_SECONDS = agents.REFUSAL_FALLBACK_SECONDS = resuming.MOST_REST = resuming.LEAST_REST = float(os.environ["RECHECK"])
+    agents.REFUSAL_WAIT = 0, 60
 """
 SIA = (sys.executable, "-c", STAND_INS.format(repr(str(REPO))) + f"""
 from kernel import cli, parallel
@@ -335,6 +337,76 @@ class ANight(Case):
         self.morning()
 
 
+class NotTheWork(Case):
+    """A model service that has nothing for anybody while a Run works, and nobody there. No Run is lost for it and none waits for a person:
+    all goes on by itself once the service answers again, however long that took. The person hears of it once."""
+
+    def away(self, says, stop_kind: str, *orders: str, seconds: float = 8) -> None:
+        orders = orders or ("One",)
+        self.write(self_resume={"backoff_seconds": 0.1})
+        self.service.says = says
+        self.orders(*orders)
+        self.serving(RECHECK="1")
+        self.wait_for(lambda: self.events("attempt_paused") or self.events("attempt_ended"))
+        time.sleep(seconds)
+        self.assertEqual({e["stop_kind"] for e in self.events("attempt_paused")}, {stop_kind})
+        self.assertLessEqual(len(self.starts()), (seconds + 6) * len(orders), "a rest between two tries")
+        self.service.says, self.service.refuses = None, lambda model, question: False
+        self.wait_for(lambda: len(self.events("attempt_ended")) == len(orders), 30)
+        self.assertEqual((self.done(), self.events("self_resume_gave_up")), (len(orders), []))
+
+    def test_a_credit_that_is_used_up(self):
+        self.away((402, {"error": {"message": "Insufficient Balance"}}), "plan")
+        self.assertGreater(len(self.events("attempt_paused")), 3)
+        self.wait_for(lambda: self.told("reopened"))
+        told, = self.told("SIA paused new work")
+        self.assertRegex(told, "HTTP 402: .*somebody has to add some. .* It is asked again at about ")
+        self.assertEqual((len(self.told("reopened")), len(self.events("dispatch_resumed"))), (1, 1))
+
+    def test_a_credit_that_covers_one_word_and_not_the_work(self):
+        answer, spent = self.service.answer, (403, {"error": {"message": "the balance does not cover it", "code": "insufficient_user_quota"}})
+        self.service.answer = lambda path, login, body: spent if self.service.says and body["messages"][-1]["content"] != model_login.ONE_WORD else (
+            answer(path, login, body))
+        self.away((200, "ok"), "plan")
+
+    def test_an_account_that_the_service_closed_for_now(self):
+        self.away((400, {"error": {"message": "make sure your account is in good standing", "code": "Arrearage"}}), "login")
+        told, = self.told("SIA paused new work")
+        self.assertIn("Not even one word goes through at its model service: HTTP 400. It may be the account there", told)
+        self.wait_for(lambda: self.told("reopened"))
+
+    def test_a_page_in_the_place_of_every_answer(self):
+        self.away((200, "<html>We are back soon</html>"), "login")
+        told, = self.told("SIA paused new work")
+        self.assertRegex(told, "HTTP 200 and a reply that is not one whole answer. It may be the account there, or the address")
+        self.wait_for(lambda: self.told("reopened"))
+
+    def test_a_service_that_is_out_of_order_for_longer_than_three_tries(self):
+        self.away((503, "in repair"), "model", "One", "Two", seconds=12)
+        self.assertGreater(len(self.events("self_resumed")), 6)
+        told, = self.told("got no answer from its model service again")
+        self.assertRegex(told, "after 3 more tries. SIA goes on trying by itself.* HTTP 503 .* check cursor.base_url")
+        self.assertLessEqual(len(self.told("The queue is empty")), 2, "at the start and at the end, and not after each try")
+
+    def test_an_order_that_breaks_the_service_each_time_is_told_once_and_holds_no_other_up(self):
+        answer = self.service.answer
+        self.service.answer = lambda path, login, body: (500, "a fault of its own") if "Order #1" in json.dumps(body) else answer(path, login, body)
+        self.write(self_resume={"backoff_seconds": 0.1}, parallel_attempts=2)
+        self.orders("One", "Two")
+        self.serving(RECHECK="1")
+        self.wait_for(lambda: self.done() == 1 and len(self.events("self_resumed")) > 6)
+        told, = self.told("got no answer from its model service again")
+        self.assertIn("If this Run alone has the trouble, `sia abandon 1` ends it between two tries", told)
+
+    def test_a_model_that_the_service_does_not_have_for_a_while(self):
+        self.away((503, {"error": {"message": "No available channel", "code": "model_not_found"}}), "model_gone")
+        self.assertGreater(len(self.events("self_resumed")), 3)
+        told, = self.told("SIA paused new work")
+        self.assertIn("name a model the endpoint offers", told)
+        self.assertEqual(self.told("got no answer from its model service"), [], "it did answer")
+        self.wait_for(lambda: self.told("reopened"))
+
+
 class OneOfTwoPrograms(Case):
     def setUp(self) -> None:
         super().setUp()
@@ -523,39 +595,62 @@ class WhatIsAsked(Case):
 
     def test_the_idle_report_is_told_again_once_another_run_is_over(self):
         self.mark()
-        pool = mock.Mock(k=self.k, closed=gates.paused(self.k, self.k.config.checked(), None), said_held=None)
-        waits, over = (self.k.runs.create(f"Order {n}", item={"number": n, "source": ""}) for n in (1, 2))
-        self.k.runs.end_segment(waits, runs.Paused.for_login("cursor", "its key was refused"))
-        parallel.Pool.say_idle(pool, [waits["id"]])
-        parallel.Pool.say_idle(pool, [waits["id"]])
-        self.assertEqual(pool.dm.report.call_count, 1)
-        self.k.runs.end_segment(over, runs.Finished.succeeded("it is there"))
-        parallel.Pool.say_idle(pool, [waits["id"], over["id"]])
-        self.assertEqual(pool.dm.report.call_count, 2)
-        self.assertIn("Done since the last idle: #2", pool.dm.report.call_args.args[0])
+        held = gates.paused(self.k, self.k.config.checked(), None)
+        for closed, keeps, says in ((held, (3, "why"), "SIA can start no new work"), ({}, None, "The queue is empty")):
+            pool = mock.Mock(k=self.k, closed=closed, said_idle=(), **{"kept_from.return_value": keeps})
+            waits, over = (self.k.runs.create(f"Order {n}", item={"number": n, "source": ""}) for n in (1, 2))
+            self.k.runs.end_segment(waits, runs.Paused.for_login("cursor", "its key was refused") if closed else runs.Paused.for_model("HTTP 503"))
+            with self.subTest(says):
+                parallel.Pool.say_idle(pool, [waits["id"]])
+                parallel.Pool.say_idle(pool, [waits["id"]])
+                self.assertIn(says, *(call.args[0] for call in pool.dm.report.call_args_list))
+                self.k.runs.end_segment(over, runs.Finished.succeeded("it is there"))
+                parallel.Pool.say_idle(pool, [waits["id"], over["id"]])
+                self.assertEqual(pool.dm.report.call_count, 2)
+                self.assertIn("Done since the last idle: #2", pool.dm.report.call_args.args[0])
 
     def test_a_core_review_waits_for_the_login_of_the_program_that_does_it(self):
         self.two_programs()
         self.mark()
         self.service.says = REFUSED
-        cfg, a = self.k.config.checked(), self.k.runs.create("One")
-        a.update(programs={"implementer": "fake", "reviewer": "fake"}, kernel_line={"fingerprint": "f" * 64})
-        with mock.patch.multiple(kernel_flow, _bound=mock.DEFAULT, _other_family=mock.Mock(return_value=("cursor", ""))), \
-                mock.patch.multiple(kernel_flow.kernel_approval, core_review_for=mock.Mock(return_value=None), core_reviews_today=lambda *a, **kw: 0):
-            out = kernel_flow._core_review(self.k, a, cfg, mock.Mock(per_day=9), REPO, REPO, "f" * 64, ["kernel/runs.py"],
-                                           kernel_checks.begin(a, "core_review"))
-        self.k.runs.end_segment(a, out.ending)
+        a = self.core_review()
         self.assertEqual((a["stop_kind"], self.starts()), ("login", []))
         pool = mock.Mock(k=self.k, no_start="")
         self.assertFalse(parallel.Pool.wait_is_over(pool, a), "its own programs can log in, the one that reviews cannot")
         login_check.forget(self.k, ["cursor"])
         self.assertTrue(parallel.Pool.wait_is_over(pool, a))
 
-    def test_only_a_refusal_of_the_key_counts_as_one(self):
+    def test_a_core_review_that_its_model_never_answered_costs_the_run_none_of_its_time(self):
+        self.two_programs()
+
+        def asks(*args):
+            time.sleep(0.2)
+            return "error", agents.CallOutcome(False, None, "in repair", stop=agents.Unavailable(), tokens={"input": 9, "output": said}), None
+        for said, counts in ((0, False), (1, True)):
+            with self.subTest(said=said), mock.patch.object(agents.CursorAdapter, "unready", return_value=None):  # also where Cursor is not installed
+                a = self.core_review(_ask_reviewer=asks, _pinned_in_box=mock.Mock(return_value=("", "", "finished")))
+                self.assertEqual((a["stop_kind"], a["active_seconds"] > 0), ("model", counts))
+
+    def core_review(self, **stand_ins) -> dict:
+        """A Run once its core review by Cursor stopped."""
+        a = self.k.runs.create("One")
+        a.update(programs={"implementer": "fake", "reviewer": "fake"}, kernel_line={"fingerprint": "f" * 64},
+                 workspace=str(self.person / a["id"] / "impl"))
+        with mock.patch.multiple(kernel_flow, _bound=mock.DEFAULT, _other_family=mock.Mock(return_value=("cursor", "")), **stand_ins), \
+                mock.patch.multiple(kernel_flow.kernel_approval, core_review_for=mock.Mock(return_value=None), core_reviews_today=lambda *a, **kw: 0):
+            out = kernel_flow._core_review(self.k, a, self.k.config.checked(), mock.Mock(per_day=9), REPO, REPO, "f" * 64, ["kernel/runs.py"],
+                                           kernel_checks.begin(a, "core_review"))
+        self.k.runs.end_segment(a, out.ending)
+        return a
+
+    def test_it_works_again_unless_one_word_is_refused_or_gets_no_answer(self):
+        no_credit, no_model = ({"error": {"code": code, "message": "no"}} for code in ("insufficient_user_quota", "model_not_found"))
         for says, held, words in ((REFUSED, True, ["(HTTP 401)"]), ((403, "no"), True, ["refused the key (HTTP 403)"]),
                                   ((503, "in repair"), True, ["(HTTP 401)", "(HTTP 503)"]), (SILENT, True, ["(HTTP 401)", "did not answer within"]),
-                                  ((404, "no such model"), False, []), ((402, "top up first"), False, []),
-                                  ((429, "slow down"), False, []), ((200, "<html>welcome</html>"), False, []), (None, False, [])):
+                                  ((404, "no such page"), True, ["(HTTP 404)"]), ((400, "closed for now"), True, ["turned the request down (HTTP 400)"]),
+                                  ((404, no_model), False, []), ((503, no_model), False, []), ((402, "top up first"), False, []), ((403, no_credit), False, []),
+                                  ((429, "slow down"), False, []), ((200, "<html>welcome</html>"), True, ["not that model (HTTP 200)"]),
+                                  ((200, {"error": {"message": "busy"}}), True, ["not that model (HTTP 200)"]), (None, False, [])):
             with self.subTest(says=says):
                 login_check.forget(self.k, ["cursor"])
                 self.mark()
@@ -567,10 +662,13 @@ class WhatIsAsked(Case):
                     self.assertIn(part, gates.logins(self.k)["cursor"].why)
 
     def test_a_second_refusal_takes_the_place_of_what_came_since_the_first(self):
-        self.mark()
-        for self.service.says in ((503, "in repair"), (403, "no")):
-            self.look()
-        self.assertNotRegex(gates.logins(self.k)["cursor"].why, "HTTP 401|HTTP 503")
+        for refused in ((403, "no"), (400, "closed for now")):
+            with self.subTest(refused):
+                login_check.forget(self.k, ["cursor"])
+                self.mark()
+                for self.service.says in ((503, "in repair"), refused):
+                    self.look()
+                self.assertNotRegex(gates.logins(self.k)["cursor"].why, "HTTP 401|HTTP 503")
 
     def test_the_triage_agent_is_not_started_either(self):
         self.mark()
@@ -606,6 +704,142 @@ class WhatIsAsked(Case):
                 self.assertTrue(self.look("opencode"))
                 self.assertEqual((self.said(), program_asks.call_count), (([401, 503, 200], 0) if api == "chat" else ([], 3)))
                 self.assertLessEqual({asked.args[-1] for asked in program_asks.call_args_list}, {login_check.KEY_SECONDS})
+
+
+class WhatThePersonHears(Case):
+    """Of a model service that is not there, or takes no request, while SIA goes on trying."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.k, self.dm = Kernel(self.home), mock.Mock()
+
+    def waits(self, title: str, program: str = "cursor", tries: int = 3) -> dict:
+        """A Run that its model service stopped, after so many tries of SIA's own."""
+        a = self.k.runs.create(title)
+        call = {"role": "implementer", "program": program, "outcome": "error", "seconds": 1, "cost_usd": "0"}
+        a.update(programs={"implementer": program, "reviewer": program}, calls=[call] * (tries + 1),
+                 self_resumed=[{"at": 0, "cause": "model", "calls": n + 1} for n in range(tries)])
+        self.k.runs.end_segment(a, runs.Paused.for_model("HTTP 503"))
+        return a
+
+    def hears(self) -> list[str]:
+        """What one look of the dispatcher tells them."""
+        resumer = resuming.Resumer(self.k)
+        for a, v in resumer.verdicts(self.k.runs.current(), (), True, {}):
+            if v.news:
+                resumer.hand_over(a, v, self.dm)
+        said = [call.args[0] for call in self.dm.report.call_args_list]
+        self.dm.report.reset_mock()
+        return said
+
+    def test_that_it_gives_no_answer_once_a_day_and_for_each_program(self):
+        self.waits("One", tries=2)
+        self.assertEqual(self.hears(), [])
+        two = self.waits("Two")
+        self.waits("Three")
+        first, = self.hears()
+        self.assertIn("Run 2 got no answer from its model service again, after 3 more tries", first)
+        self.waits("Four", "fake")
+        self.assertRegex("".join(self.hears()), "^Run 4 got no answer")
+        self.k.runs.end_segment(two, runs.Paused.limit_reached("its time is over"))  # it tries no more, and a service can go away again
+        self.assertRegex("".join(self.hears()), "^Run 2 reached a limit")
+        real = time.time
+        for hours, heard in ((1, 0), (23, 0), (25, 2), (26, 0), (-1, 2)):  # the last: the clock was set back
+            with self.subTest(hours=hours), mock.patch.object(gates, "time", SimpleNamespace(time=lambda: real() + hours * 3600)):
+                self.assertEqual(len(self.hears()), heard)
+
+    def test_of_a_service_that_went_away_in_the_middle_of_the_work_too(self):
+        a = self.waits("One", tries=0)
+        a["calls"].insert(0, {**a["calls"][0], "outcome": "ok"})
+        self.k.runs.save(a)
+        for tries in range(3):
+            self.assertEqual(self.hears(), [], tries)
+            resuming.Resumer(self.k).note("a-0001", resuming.Verdict("now", "model", "it is asked again"))
+            a = self.k.runs.get("a-0001")
+            self.k.runs.save({**a, "calls": [*a["calls"], a["calls"][-1]]})
+        first, = self.hears()
+        self.assertIn("after 3 more tries", first)
+
+    def test_of_a_run_at_its_limit_each_time_that_it_gets_there(self):
+        """Live a-0893: it used up its four hours, and nobody knew that it waited for them."""
+        limit = runs.Paused.limit_reached("This Run reached its time limit (4 hours).")
+        for title, kind in (("One", ""), ("Another round", gates.PICKING)):  # picking ends that one itself
+            self.k.runs.end_segment({**self.k.runs.create(title), "kind": kind}, limit)
+        for _ in range(2):
+            self.assertEqual((self.hears(), self.hears()), ([
+                "Run 1 reached a limit and waits for you. Raise that limit first, then run `sia resume 1` to carry on, "
+                "or `sia abandon 1` to abandon it. Reason: This Run reached its time limit (4 hours)."], []))
+            self.k.runs.resumed(a := self.k.runs.get("a-0001"))
+            self.k.runs.end_segment(a, limit)
+        self.assertEqual(self.events("self_resume_gave_up"), [])
+        self.assertEqual(len(self.hears()), 1)
+        a = {**self.k.runs.get("a-0001"), "self_resumed": [{"at": 0, "cause": "crash", "calls": 0}] * 3}
+        self.k.runs.end_segment(a, runs.Paused.crashed("its supervisor could not start"))  # they had it go on, and it never ran
+        self.assertRegex("".join(self.hears() + self.hears()), "^Run 1 stopped again [^.]*. The Kernel has resumed it 3 times[^:]*: its supervisor could not start$")
+
+    def test_what_they_did_to_a_run_meanwhile_stands_and_the_record_tells_of_it_too(self):
+        self.waits("One")
+        self.dm.report.side_effect = OSError("no room left")
+        resumer = resuming.Resumer(self.k)
+        (a, v), = resumer.verdicts(self.k.runs.current(), (), True, {})
+        self.k.abandon(1)
+        resumer.hand_over(a, v, self.dm)
+        self.assertTrue(runs.is_abandoned(self.k.runs.get("a-0001")))
+        self.assertEqual([(e["program"], e["count"]) for e in self.events("self_resume_unanswered")], [("cursor", 3)])
+
+    def announced(self) -> tuple[list[str], list[str]]:
+        new, reopened = gates.announce(self.k, gates.paused(self.k, self.k.config.checked(), None))
+        return [g.kind for g in new], reopened
+
+    def refused(self, until: float) -> None:
+        gates.mark_exhausted(self.k, "cursor", {"id": "a-0001"}, "HTTP 402", until)
+
+    def test_of_two_troubles_that_take_turns_each_once(self):
+        for n in range(5):
+            self.waits(f"Order {n}")
+        self.assertEqual(self.announced(), (["failures"], []))
+        for heard in (["quota"], [], []):
+            self.refused(time.time() + 600)
+            self.assertEqual(self.announced(), (heard, []))
+            self.refused(0)  # its time is over
+            self.assertEqual(self.announced(), ([], []), "and the other one holds the program again")
+        gates.call_ended(self.k, "cursor", "ok", agents.CallOutcome(True, None, "done"), 5)
+        self.assertEqual(self.announced(), ([], []), "a call went through, and no Run was done yet")
+        self.refused(time.time() + 600)
+        self.assertEqual(self.announced(), (["quota"], []), "that is a new one")
+        self.refused(0)
+        gates.call_ended(self.k, "cursor", "ok", agents.CallOutcome(True, None, "done"), 5)
+        self.k.record.event("dispatch_unpaused", None, program="cursor")
+        self.assertEqual((self.announced(), self.announced()), (([], ["cursor"]), ([], [])))
+        for n in range(5):
+            self.waits(f"Order {n} later")
+        self.assertEqual(self.announced(), (["failures"], []))
+        self.k.record.event("dispatch_unpaused", None, program="cursor")
+        self.refused(time.time() + 600)
+        self.assertEqual(self.announced(), (["quota"], []), "one is over and the other holds the program, so it takes no work yet")
+
+    def test_of_a_plan_that_is_used_up_anew_after_one_long_call(self):
+        """SIA works again from its reset on, and the first call since then ends at the next limit."""
+        for tokens, heard in ((None, ["quota"]), (None, []), ({"output": 0}, []), ({"output": 80_000}, ["quota"]), ({"output": 0}, [])):
+            gates.call_ended(self.k, "cursor", "quota", agents.CallOutcome(False, None, "used up", tokens=tokens), 5)
+            self.refused(time.time() + 600)
+            with self.subTest(tokens):
+                self.assertEqual(self.announced(), (heard, []))
+            self.refused(0)  # its time is over
+            self.assertEqual(self.announced(), ([], []), "nobody knows yet whether it is there again")
+
+    def test_a_used_up_quota_is_there_again_after_a_call_of_any_kind_that_ended_well(self):
+        self.assertEqual({f.name for f in (REPO / "kernel").glob("*.py") if "login_check.went_through(" in f.read_text()}, {"gates.py"})
+        well = agents.CallOutcome(True, None, "done")
+        for ending, until, there in (("ok", 0, True), ("error", 0, False), ("ok", time.time() + 600, False)):
+            with self.subTest(ending, until=until):
+                self.refused(until)
+                gates.call_ended(self.k, "cursor", ending, well if ending == "ok" else agents.CallOutcome(False, None, "broke"), 5)
+                self.assertEqual("cursor" not in gates._quota_marks(self.k), there)
+        later = {"cursor": {"until": time.time() + 600}}
+        with mock.patch.object(gates, "_quota_marks", side_effect=[{"cursor": {"until": 0}}, later]):  # another call is refused just then
+            gates.call_ended(self.k, "cursor", "ok", well, 5)
+        self.assertEqual(gates._quota_marks(self.k), later)
 
 
 class NoWord(Case):
