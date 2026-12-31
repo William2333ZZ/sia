@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,7 +71,7 @@ class FormatTexts(unittest.TestCase):
         j = judge(GOOD)
         self.assertEqual(j.explain(), "It can be dispatched.")
         bad = judge({**GOOD, "acceptance": [], "line": None})
-        self.assertEqual(bad.explain(), "It cannot be dispatched yet: 验收条件缺失：没写怎么算做成; 没有合适的 Line：没选 Line（能力缺口要如实显示）")
+        self.assertEqual(bad.explain(), "It cannot be dispatched yet: Acceptance conditions are missing: how to tell the work is done is not written; No suitable Line: no Line chosen (a capability gap must be shown as it is)")
         self.assertEqual(order.NOT_DISPATCHABLE_HEADER, "It cannot be dispatched yet:")
 
     def test_wrong_draft_texts(self):
@@ -119,7 +120,7 @@ class FormatTexts(unittest.TestCase):
         missing = "/不存在/o.json"
         with self.assertRaises(order.OrderError) as cm:
             order.load(missing)
-        self.assertTrue(str(cm.exception).startswith(f"Cannot read the Order file {missing}: "), str(cm.exception))
+        self.assertTrue(str(cm.exception).startswith(f"Cannot read the Order file “{missing}”: "), str(cm.exception))
         self.assertEqual(order.main([missing, "extra"]), order.EXIT_UNREADABLE)
         self.assertEqual(order.main([missing]), order.EXIT_UNREADABLE)
 
@@ -134,7 +135,7 @@ class NotDispatchable(unittest.TestCase):
     def test_missing_acceptance(self):
         for acc in ([], [" "]):
             j = self.only({**GOOD, "acceptance": acc}, order.NO_ACCEPTANCE)
-            self.assertIn("验收条件缺失", j.explain())
+            self.assertIn("Acceptance conditions are missing", j.explain())
 
     def test_missing_deliverable(self):
         self.only({**GOOD, "deliverable": ""}, order.NO_DELIVERABLE)
@@ -179,7 +180,7 @@ class NotDispatchable(unittest.TestCase):
     def test_dependency_not_stated_whether_landed(self):
         for dep in ({"ref": "#10"}, {"ref": "#10", "landed": None}):
             j = self.only({**GOOD, "depends_on": [dep]}, order.DEPENDENCY_UNCONFIRMED)
-            self.assertIn("没写明", j.explain())
+            self.assertIn("whether it has landed is not stated", j.explain())
 
     def test_dependency_not_landed(self):
         self.only({**GOOD, "depends_on": [{"ref": "#10", "landed": False}]}, order.DEPENDENCY_NOT_LANDED)
@@ -187,7 +188,7 @@ class NotDispatchable(unittest.TestCase):
     def test_no_suitable_line(self):
         for ln in (None, {"name": "", "reason": "x"}, {"name": "不存在的线", "reason": "x"}):
             j = self.only({**GOOD, "line": ln}, order.NO_LINE)
-            self.assertIn("没有合适的 Line", j.explain())
+            self.assertIn("No suitable Line", j.explain())
         self.only({**GOOD, "line": {"name": "default", "reason": ""}}, order.NO_LINE)
 
     def test_all_reasons_are_listed_together(self):
@@ -264,13 +265,157 @@ class CliTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
 
+# A draft for every documented Order judgment fault (docs/order-format.md, "Dispatch check").
+# Each case gives the reason code it must report and the Chinese value (if any) its explanation may quote verbatim.
+GOAL_TEXT = ("## 三、阶段\n\n1. 第一条原文：甲。\n2. 第二条原文：乙。\n\n## 附录：差什么\n\n### 1. 附录标题甲\n")
+PICKING_BASE = copy.deepcopy(GOOD)
+PICKING_BASE.update({
+    "source": "picking",
+    "status": "draft",
+    "raw_request": "选活 Run 自提：goal.md 第三节第 2 条 第二条原文：乙。",
+    "serves": "B2.9",
+    "depends_on": [],
+    "references": [],
+    "title": "SIA answers in one language on every Line",
+    "why": "Today a draft is rejected with text that an English reader cannot follow.",
+})
+CONDITIONS = {"B2.2": True, "B2.3": False, "B2.8": False, "B2.9": False, "B10.6": False, "B10.9": False}
+REAL_ONLY = {"B2.8", "B10.6"}
+
+
+def _fault_drafts():
+    """[(name, reason code, draft, permitted quoted text, judge keyword arguments)] covering every reason code."""
+    base = PICKING_BASE
+
+    def with_(**kw):
+        o = copy.deepcopy(base)
+        o.update(kw)
+        return o
+
+    def without(field):
+        o = copy.deepcopy(base)
+        del o[field]
+        return o
+
+    common = {"goal": GOAL_TEXT, "conditions": CONDITIONS, "real_only": REAL_ONLY}
+    second = [{"ref": "#300", "content": "（p1）#300 A check can be fooled by empty input. Details are copied here."}]
+    return [
+        ("no_deliverable", order.NO_DELIVERABLE, {**GOOD, "deliverable": ""}, [], {}),
+        ("no_acceptance", order.NO_ACCEPTANCE, {**GOOD, "acceptance": []}, [], {}),
+        ("pending_question", order.PENDING_QUESTION,
+         {**GOOD, "qa": [{"question": "要交建议还是能力？", "answer": "", "status": "pending"}]},
+         ["要交建议还是能力？"], {}),
+        ("uncopied_reference", order.UNCOPIED_REFERENCE,
+         {**GOOD, "depends_on": [], "references": [], "acceptance": ["行为与 #10 一致"]}, [], {}),
+        ("dependency_unconfirmed", order.DEPENDENCY_UNCONFIRMED,
+         {**GOOD, "depends_on": [{"ref": "#10"}]}, [], {}),
+        ("dependency_not_landed", order.DEPENDENCY_NOT_LANDED,
+         {**GOOD, "depends_on": [{"ref": "#10", "landed": False}]}, [], {}),
+        ("no_line", order.NO_LINE, {**GOOD, "line": None}, [], {}),
+        ("thin_deliverable", order.THIN_DELIVERABLE, {**GOOD, "deliverable": "x"}, [], {}),
+        ("thin_acceptance", order.THIN_ACCEPTANCE, {**GOOD, "acceptance": ["好"]}, ["好"], {}),
+        ("placeholder_reference", order.PLACEHOLDER_REFERENCE,
+         {**GOOD, "references": [{"ref": "#10", "content": "略"}]}, ["略"], {}),
+        ("status_blocked", order.STATUS_BLOCKED, {**GOOD, "status": "blocked"}, [], {}),
+        ("kernel_names_file", order.NO_KERNEL_FILES,
+         with_(labels=["kernel-line"], deliverable="在 kernel/keeper.py 里加上失败原因的输出"), ["kernel/keeper.py"], common),
+        ("picking_not_draft", order.PICKING_NOT_DRAFT, with_(status="ready"), [], common),
+        ("no_goal_ref", order.NO_GOAL_REF, with_(raw_request="x"), [], common),
+        ("no_serves", order.NO_SERVES, without("serves"), [], common),
+        ("serves_void", order.SERVES_VOID, with_(serves="B2.2"), [], common),
+        ("empty_out_of_scope", order.EMPTY_OUT_OF_SCOPE, with_(out_of_scope=[]), [], common),
+        ("goal_text_mismatch", order.GOAL_TEXT_MISMATCH,
+         with_(raw_request="选活 Run 自提：goal.md 第三节第 2 条 第二条原文：甲。"), ["第二条原文：乙。"], common),
+        ("real_only_not_b28", order.REAL_ONLY_NOT_B28, with_(serves="B10.6"), [], common),
+        ("no_picked_reference", order.NO_PICKED_REFERENCE, with_(serves="B2.8", references=[]), [], common),
+        ("no_priority", order.NO_PRIORITY,
+         with_(serves="B2.8", references=[{"ref": "#300", "content": "#300 A check can be fooled. Details are copied here."}]),
+         [], common),
+        ("no_title", order.NO_TITLE, without("title"), [], common),
+        ("no_why", order.NO_WHY, without("why"), [], common),
+        ("title_multiline", order.TITLE_MULTILINE, with_(title="SIA starts work\nwhen a folder is stuck"), [], common),
+        ("title_too_long", order.TITLE_TOO_LONG, with_(title="a" * 71), [], common),
+        ("title_ends_full_stop", order.TITLE_ENDS_FULL_STOP, with_(title="SIA starts work."), [], common),
+        ("title_bad_char", order.TITLE_BAD_CHAR, with_(title="SIA starts work (today"), [], common),
+        ("title_dot_in_word", order.TITLE_DOT_IN_WORD, with_(title="SIA starts work at 1.2"), [], common),
+        ("title_has_evidence", order.TITLE_HAS_EVIDENCE, with_(title="SIA starts work as 实测 shows"), ["实测"], common),
+        ("why_multiline", order.WHY_MULTILINE, with_(why="The Run stops.\nThe person waits."), [], common),
+        ("why_too_long", order.WHY_TOO_LONG, with_(why="a" * 401), [], common),
+        ("bad_format", order.BAD_FORMAT, {**GOOD, "extra": 1}, [], {}),
+    ]
+
+
+def _strip_quoted(text, permitted=None):
+    """Remove quoted spans (“...”) and any permitted source values before looking for generated Chinese."""
+    text = re.sub(r"“[^”]*”", "", text)
+    for value in permitted or ():
+        text = text.replace(value, "")
+    return text
+
+
+class EnglishExplanations(unittest.TestCase):
+    """Order #1432 / B10.9: every Order judgment reason is explained in English; only verbatim quotes from the draft stay Chinese."""
+
+    def documented_codes(self):
+        documented = set()
+        text = (SIA.parent / "docs" / "order-format.md").read_text(encoding="utf-8")
+        section = text.partition("## Dispatch check")[2].partition("## What `judge` cannot check")[0]
+        for line in section.splitlines():
+            m = re.match(r"^\| `([a-z0-9_]+)` \|", line)
+            if m:
+                documented.add(m.group(1))
+        return documented
+
+    def test_every_reason_code_is_covered(self):
+        covered = {code for _, code, _, _, _ in _fault_drafts()}
+        self.assertEqual(covered, self.documented_codes())
+
+    # The goal item the draft cites: the fixed form and the item's own text are quoted in explanations, so they may hold Chinese.
+    def permitted(self, draft, values):
+        cited = draft.get("raw_request") if isinstance(draft.get("raw_request"), str) else ""
+        return list(values) + (["选活 Run 自提：goal.md 第三节第 2 条"] if cited.startswith("选活 Run 自提：goal.md") else [])
+
+    def test_each_fault_is_explained_in_english_with_unchanged_code(self):
+        from sia.han import CJK
+        for name, code, draft, values, kw in _fault_drafts():
+            with self.subTest(fault=name):
+                j = order.judge(draft, LINES, **kw)
+                self.assertFalse(j.ok)
+                self.assertIn(code, j.codes())
+                explanation = j.explain()
+                self.assertTrue(explanation.startswith(order.NOT_DISPATCHABLE_HEADER + " "), explanation)
+                rest = _strip_quoted(explanation, self.permitted(draft, values))
+                self.assertIsNone(CJK.search(rest), f"{name}: generated Chinese in {explanation!r}")
+
+    def test_malformed_pending_question_is_reported_not_a_crash(self):
+        from sia.han import CJK
+        import subprocess
+        import sys
+        for question in (None, 7, ["x"], {"a": 1}):
+            with self.subTest(question=question):
+                draft = {**GOOD, "qa": [{"question": question, "answer": "", "status": "pending"}]}
+                j = order.judge(draft, LINES)
+                self.assertFalse(j.ok)
+                self.assertIn(order.BAD_FORMAT, j.codes())
+                self.assertIn(order.PENDING_QUESTION, j.codes())
+                self.assertIsNone(CJK.search(j.explain()), j.explain())
+        draft = {**GOOD, "qa": [{"question": None, "answer": "", "status": "pending"}]}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "draft.json"
+            p.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+            r = subprocess.run([sys.executable, "-m", "sia.order", str(p)], capture_output=True, text=True,
+                               cwd=SIA.parent)
+        self.assertEqual(r.returncode, order.EXIT_NOT_DISPATCHABLE, r.stdout + r.stderr)
+        self.assertIn(f"- [{order.BAD_FORMAT}] ", r.stdout)
+        self.assertIn(f"- [{order.PENDING_QUESTION}] ", r.stdout)
+        self.assertIsNone(CJK.search(r.stdout), r.stdout)
+        self.assertEqual(r.stderr, "")
+
+
 class SourceLanguage(unittest.TestCase):
-    """Names the files whose comments or docstrings still hold Chinese or a full-width sign; this list only gets shorter as files are translated."""
+    """Production comments and docstrings are English with no allowed file; tests keep their separate list of files not yet translated, which may only name files under tests/."""
 
     STILL_CHINESE = [
-        "__init__.py",
-        "definition.py",
-        "kickoff.py",
         "tests/test_absorbed_code.py",
         "tests/test_decision_cases_full.py",
         "tests/test_definition.py",
@@ -297,39 +442,144 @@ class SourceLanguage(unittest.TestCase):
         "tests/test_triage_bench_runstate_2.py",
         "tests/test_triage_rehearsal_doc.py",
         "tests/test_workflow.py",
-        "workflow.py",
     ]
 
-    def test_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
+    @staticmethod
+    def _hits(source: str, label: str) -> list[str]:
         import ast
         import io
         import tokenize
         from sia.han import CJK
 
-        allowed = set(self.STILL_CHINESE)
-        found = []
-        stale = []
-        for path in sorted(SIA.rglob("*.py")):
-            name = path.relative_to(SIA).as_posix()
-            source = path.read_text(encoding="utf-8")
-            hits = []
-            for tok in tokenize.generate_tokens(io.StringIO(source).readline):
-                if tok.type == tokenize.COMMENT and CJK.search(tok.string):
-                    hits.append(f"sia/{name} line {tok.start[0]} comment: {tok.string}")
-            tree = ast.parse(source)
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                    doc = ast.get_docstring(node, clean=False)
-                    if doc is not None and CJK.search(doc):
-                        node_name = getattr(node, "name", "<module>")
-                        hits.append(f"sia/{name} {node_name} docstring: {doc}")
-            if name in allowed:
+        hits = []
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type == tokenize.COMMENT and CJK.search(tok.string):
+                hits.append(f"{label} line {tok.start[0]} comment: {tok.string}")
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                doc = ast.get_docstring(node, clean=False)
+                if doc is not None and CJK.search(doc):
+                    node_name = getattr(node, "name", "<module>")
+                    hits.append(f"{label} {node_name} docstring: {doc}")
+        return hits
+
+    @staticmethod
+    def production_files(root: Path) -> list[Path]:
+        """The production Python files directly under root (the sia/ directory); subdirectories are not production modules."""
+        return sorted(Path(root).glob("*.py"))
+
+    @classmethod
+    def production_hits(cls, root: Path) -> list[str]:
+        """Chinese or full-width signs in comments or docstrings of production *.py files directly under root."""
+        hits = []
+        for path in cls.production_files(root):
+            hits.extend(cls._hits(path.read_text(encoding="utf-8"), path.name))
+        return hits
+
+    @classmethod
+    def inventory_hits(cls, root: Path, allowed: list[str]) -> tuple[list[str], list[str]]:
+        """Returns (unlisted test-file hits, stale allowed entries) for files under root/tests/."""
+        allowed_set = set(allowed)
+        found, stale = [], []
+        tests = Path(root) / "tests"
+        for path in sorted(tests.rglob("*.py")):
+            name = path.relative_to(root).as_posix()
+            hits = cls._hits(path.read_text(encoding="utf-8"), f"sia/{name}")
+            if name in allowed_set:
                 if not hits:
                     stale.append(name)
             else:
                 found.extend(hits)
-        self.assertEqual(found, [], "Files have Chinese or full-width signs in comments or docstrings: " + " | ".join(found))
-        self.assertEqual(stale, [], "These files have no Chinese or full-width signs left; take them off the list: " + ", ".join(stale))
+        return found, stale
+
+    def test_production_files_have_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
+        self.assertEqual([name for name in self.STILL_CHINESE if not name.startswith("tests/")], [],
+                         "Production files must not be exempt through STILL_CHINESE: " + ", ".join(self.STILL_CHINESE))
+        files = self.production_files(SIA)
+        self.assertIn(SIA / "workflow.py", files)
+        self.assertNotIn(SIA / "tests" / "test_order.py", files)
+        found = self.production_hits(SIA)
+        self.assertEqual(found, [], "Production files have Chinese or full-width signs in comments or docstrings: " + " | ".join(found))
+
+    def test_no_chinese_or_fullwidth_sign_in_comments_and_docstrings(self):
+        found, stale = self.inventory_hits(SIA, self.STILL_CHINESE)
+        self.assertEqual(found, [], "Test files have Chinese or full-width signs in comments or docstrings but are not listed: " + " | ".join(found))
+        self.assertEqual(stale, [], "These files have no Chinese or full-width signs left; take them off STILL_CHINESE: " + ", ".join(stale))
+        production = self.production_hits(SIA)
+        self.assertEqual(production, [], "Production files have Chinese or full-width signs in comments or docstrings: " + " | ".join(production))
+
+    def test_stale_test_entry_is_reported_by_the_inventory(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "tests").mkdir()
+            (root / "tests" / "test_clean.py").write_text('"""English."""\n# English\n', encoding="utf-8")
+            found, stale = self.inventory_hits(root, ["tests/test_clean.py"])
+            self.assertEqual(found, [])
+            self.assertEqual(stale, ["tests/test_clean.py"])
+
+    def test_copy_probe_reports_planted_chinese_comment_while_real_tree_passes(self):
+        import shutil
+        self.assertEqual(self.production_hits(SIA), [])
+        with tempfile.TemporaryDirectory() as d:
+            copied = Path(d) / "sia"
+            copied.mkdir()
+            for path in self.production_files(SIA):
+                shutil.copy2(path, copied / path.name)
+            self.assertEqual(self.production_hits(copied), [])
+            target = copied / "workflow.py"
+            target.write_text(target.read_text(encoding="utf-8") + "\n# 故意加入的中文注释\n", encoding="utf-8")
+            found = self.production_hits(copied)
+            self.assertTrue(any(hit.startswith("workflow.py ") and "comment:" in hit for hit in found), found)
+
+
+class LegacyLiterals(unittest.TestCase):
+    """Compatibility behavior kept when production explanations moved to English: the schema remark key, the legacy
+    Order-copy headings, and the Chinese and English inputs of the existing recognitions."""
+
+    def test_remark_key_is_still_accepted_and_its_definition_is_english(self):
+        from sia import definition
+        self.assertIn("说明", definition.TOP_KEYS)
+        obj = {"name": "line", "说明": "legacy note", "nodes": [{"id": "a", "kind": "agent", "role": "writer"}]}
+        self.assertEqual([n.id for n in definition.parse(obj).nodes], ["a"])
+        with self.assertRaises(definition.DefinitionError):
+            definition.parse({**obj, "unknown": 1})
+        self.assertEqual(SourceLanguage.production_hits(SIA), [])
+
+    def test_legacy_chinese_and_english_order_copy_headings_are_still_accepted(self):
+        from sia import kickoff
+        for heading in ("## Order 草稿原文", "## Order draft (original)"):
+            with self.subTest(heading=heading):
+                copy = heading + '\n\n```json\n{"title": "t"}\n```'
+                body = "Do it.\n\n" + copy
+                self.assertEqual(kickoff.split_order(body), ("Do it.", copy))
+                self.assertEqual(kickoff.with_json_copy("New text.", {"body": body}), "New text.\n\n" + copy + "\n")
+
+    def test_source_issue_recognition_keeps_chinese_and_ignores_unmarked_text(self):
+        from sia import kickoff
+        named = {"number": 7, "title": "t", "body": "Work.\n取自 #502 第 1 条\n"}
+        self.assertTrue(kickoff.SOURCE_ISSUE.search(kickoff.order_text(named)))
+        self.assertIn(kickoff.REVIEWER_SOURCES, kickoff.reviewer(named))
+        plain = {"number": 7, "title": "t", "body": "Work.\nfrom #502\n"}
+        self.assertFalse(kickoff.SOURCE_ISSUE.search(kickoff.order_text(plain)))
+        self.assertNotIn(kickoff.REVIEWER_SOURCES, kickoff.reviewer(plain))
+
+    def test_bugfix_recognition_keeps_latin_and_chinese_inputs(self):
+        from sia import workflow
+        for item in ({"body": "背景\n类型：修毛病\n验收：x"}, {"body": "背景\nType: fix\n验收：x"},
+                     {"body": "type:FIX"}, {"body": "  TYPE: Fix  "}, {"labels": ["bug"]}):
+            with self.subTest(item=item):
+                self.assertTrue(workflow.is_bugfix(item))
+        for item in ({"body": "这句话里提到 类型：修毛病 但不是单独一行"}, {"body": "Type: fixture"},
+                     {"labels": ["bugfix"]}, {}):
+            with self.subTest(item=item):
+                self.assertFalse(workflow.is_bugfix(item))
+
+    def test_remote_check_name_recognition_keeps_chinese_marker_and_english_names(self):
+        from sia import workflow
+        body = "做点事\n远程检查：mac-full\n远程检查: linux-smoke\n正文里提到 远程检查：other 不算\n远程检查：Bad_Name\n"
+        self.assertEqual(workflow._remote_check_names({"body": body}), ["mac-full", "linux-smoke"])
+        self.assertEqual(workflow._remote_check_names({"body": "remote check: mac-full"}), [])
 
 
 if __name__ == "__main__":

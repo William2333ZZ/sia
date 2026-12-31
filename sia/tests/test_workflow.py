@@ -715,6 +715,234 @@ class AmendNeedsFullText(unittest.TestCase):
             out = self.amend_hist(role, "新正文", item={"number": 7, "title": "t", "body": ""})
             self.assertEqual(out["kernel"]["op"], "amend")
 
+    def test_a_complete_correction_shorter_than_half_of_order_and_note_is_sent_to_the_kernel(self):
+        """#1434: the half-length rule measures the Order's own text, not the note the Kernel appended on approval."""
+        json_copy = '## Order 草稿原文\n\n```json\n{"title": "t"}\n```'
+        note = ("## Note from the approval\n\n"
+                "Decision-maker note: preserve every existing test and every delivery rule. " * 4).strip()
+        old = LONG + "\n\n" + note
+        item = {"number": 7, "title": "t", "body": old + "\n\n" + json_copy + "\n"}
+        body = "验收条件：" + "这一条要求写得很具体。" * 21
+        self.assertGreater(len(body) * 2, len(LONG))
+        self.assertLess(len(body) * 2, len(old))
+        for role, step in ((IMPL, "work"), (REV, "review")):
+            out = self.amend_hist(role, body, item=item)
+            self.assertEqual((out["kernel"]["op"], out["kernel"]["issue"], out["kernel"]["body"], out["kernel"]["reason"]),
+                             ("amend", 7, body + "\n\n" + json_copy + "\n", "r"), role)
+
+    def test_an_older_chinese_approval_note_is_left_out_of_the_half_length_rule_too(self):
+        note = "## 决定方批准时的说明\n\n" + "保留所有现有检查。" * 20
+        old = LONG + "\n\n" + note
+        item = {"number": 7, "title": "t", "body": old}
+        body = "验收条件：" + "这一条要求写得很具体。" * 21
+        self.assertGreater(len(body) * 2, len(LONG))
+        self.assertLess(len(body) * 2, len(old))
+        for role in (IMPL, REV):
+            out = self.amend_hist(role, body, item=item)
+            self.assertEqual((out["kernel"]["op"], out["kernel"]["body"]), ("amend", body), role)
+
+    def test_an_approval_note_with_further_sections_is_left_out_whole(self):
+        """#1434 review finding: the note's sections after its heading stayed in the measured length."""
+        for heading in ("## Note from the approval", "## 决定方批准时的说明"):
+            note = (f"{heading}\n\n" + "Decision-maker note: preserve every existing test and check. " * 8
+                    + "\n\n## Further decision detail\n\n" + "Preserve the complete delivery path. " * 8)
+            item = {"number": 7, "title": "t", "body": LONG + "\n\n" + note}
+            body = "验收条件：" + "这一条要求写得很具体。" * 21
+            self.assertGreater(len(body) * 2, len(LONG))
+            self.assertLess(len(body) * 2, len(item["body"]))
+            for role in (IMPL, REV):
+                out = self.amend_hist(role, body, item=item)
+                self.assertEqual((out["kernel"]["op"], out["kernel"]["body"]), ("amend", body), (heading, role))
+
+    def test_an_approval_note_after_an_unclosed_fence_is_left_out_whole(self):
+        """#1434 review finding: an unclosed fence in the Order hid the appended approval note from the length rule."""
+        for heading in ("## Note from the approval", "## 决定方批准时的说明"):
+            order = LONG + "\n\n```\nunclosed example\n"
+            note = f"{heading}\n\n" + "Decision-maker note: preserve every existing test and check. " * 8
+            item = {"number": 7, "title": "t", "body": order + "\n" + note}
+            body = "验收条件：" + "这一条要求写得很具体。" * 24
+            self.assertGreater(len(body) * 2, len(order))
+            self.assertLess(len(body) * 2, len(item["body"]))
+            for role in (IMPL, REV):
+                out = self.amend_hist(role, body, item=item)
+                self.assertEqual((out["kernel"]["op"], out["kernel"]["body"]), ("amend", body), (heading, role))
+
+    def test_a_heading_inside_the_orders_own_text_does_not_cut_the_measured_length(self):
+        order = LONG + "\n\n## Acceptance criteria\n\n" + "这一条要求写得很具体。" * 40
+        item = {"number": 7, "title": "t", "body": order + "\n\n## Note from the approval\n\nKeep every check."}
+        body = "验收条件：" + "这一条要求写得很具体。" * 31
+        self.assertGreater(len(body) * 2, len(LONG))
+        self.assertLessEqual(len(body) * 2, len(order))
+        for role, step in ((IMPL, "work"), (REV, "review")):
+            out = self.amend_hist(role, body, item=item)
+            self.assertNotIn("kernel", out, role)
+            self.assertEqual((out["next"]["role"], out["next"]["step"]), (role, step), role)
+
+    def test_only_the_final_appended_approval_note_is_left_out(self):
+        """#1434 review finding: a repeated approval-note heading earlier in the Order must stay in the measured length."""
+        first = "## Note from the approval\n\n" + "First decision detail remains in the corrected Order. " * 12
+        last = "## Note from the approval\n\nLatest decision detail."
+        order = LONG + "\n\n" + first
+        item = {"number": 7, "title": "t", "body": order + "\n\n" + last}
+        body = "验收条件：" + "这一条要求写得很具体。" * 21
+        self.assertGreater(len(body) * 2, len(LONG))
+        self.assertLessEqual(len(body) * 2, len(order))
+        for role, step in ((IMPL, "work"), (REV, "review")):
+            out = self.amend_hist(role, body, item=item)
+            self.assertNotIn("kernel", out, role)
+            self.assertEqual((out["next"]["role"], out["next"]["step"]), (role, step), role)
+            self.assertIn('SIA did not send the amend: its "body" is not the full new Order text.',
+                          out["next"]["prompt"], role)
+
+    def test_the_final_note_is_cut_wherever_it_stands_even_after_an_unclosed_fence(self):
+        """#1434 review finding: an earlier approval-note heading stays measured when the final note follows an unclosed fence."""
+        first = "## Note from the approval\n\n" + "First decision detail remains in the corrected Order. " * 12
+        for heading, fence in (("## Note from the approval", "```"), ("## 决定方批准时的说明", "~~~")):
+            last = f"{heading}\n\nLatest decision detail."
+            order = LONG + "\n\n" + first + f"\n\n{fence}\nunclosed example\n"
+            item = {"number": 7, "title": "t", "body": order + "\n" + last}
+            body = "验收条件：" + "这一条要求写得很具体。" * 21
+            self.assertGreater(len(body) * 2, len(LONG))
+            self.assertLessEqual(len(body) * 2, len(order))
+            for role, step in ((IMPL, "work"), (REV, "review")):
+                out = self.amend_hist(role, body, item=item)
+                self.assertNotIn("kernel", out, (heading, role))
+                self.assertEqual((out["next"]["role"], out["next"]["step"]), (role, step), (heading, role))
+                self.assertIn('SIA did not send the amend: its "body" is not the full new Order text.',
+                              out["next"]["prompt"], (heading, role))
+
+    def test_an_order_of_only_an_approval_note_still_rewrites_missing_and_non_string_bodies(self):
+        """#1434 review finding: removing the note made the original body look empty and skipped validation."""
+        item = {"number": 7, "title": "t", "body": "## Note from the approval\n\nDecision-maker note: keep every test."}
+        for role, step in ((IMPL, "work"), (REV, "review")):
+            for amend in ({"reason": "r"}, {"body": None, "reason": "r"}, {"body": 7, "reason": "r"}):
+                a = {"amend": amend}
+                if role == IMPL:
+                    out = decide(call(IMPL, a), item=item)
+                else:
+                    out = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"),
+                                 call(REV, a, step="review"), item=item)
+                self.assertNotIn("kernel", out, (role, amend))
+                self.assertEqual((out["next"]["role"], out["next"]["step"]), (role, step), (role, amend))
+                self.assertIn('SIA did not send the amend: its "body" is not the full new Order text.',
+                              out["next"]["prompt"], (role, amend))
+
+    def test_a_correction_not_more_than_half_of_the_orders_own_text_still_goes_back(self):
+        note = "Decision-maker note: Keep every existing safety check."
+        old = {"number": 7, "title": "t", "body": LONG + "\n\n" + note}
+        body = "验收条件：" + "只剩一小段" * 5
+        self.assertLessEqual(len(body) * 2, len(LONG))
+        for role, step in ((IMPL, "work"), (REV, "review")):
+            out = self.amend_hist(role, body, item=old)
+            self.assertNotIn("kernel", out, role)
+            self.assertEqual((out["next"]["role"], out["next"]["step"]), (role, step), role)
+            self.assertIn('SIA did not send the amend: its "body" is not the full new Order text.',
+                          out["next"]["prompt"], role)
+
+    def test_difference_only_missing_and_non_string_bodies_still_get_the_rewrite_response(self):
+        for role, step in ((IMPL, "work"), (REV, "review")):
+            for amend in ({"body": f"{workflow.DIFF_NOTE_PREFIX}，只改第 1 条）", "reason": "r"},
+                          {"body": "Only a part.", "reason": "r"}, {"reason": "r"},
+                          {"body": None, "reason": "r"}, {"body": 7, "reason": "r"},
+                          {"body": ["x"], "reason": "r"}, {"body": "", "reason": "r"}):
+                a = {"amend": amend}
+                if role == IMPL:
+                    out = decide(call(IMPL, a), item=self.item)
+                else:
+                    out = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"),
+                                 call(REV, a, step="review"), item=self.item)
+                self.assertNotIn("kernel", out, amend)
+                self.assertEqual((out["next"]["role"], out["next"]["step"]), (role, step), amend)
+                self.assertIn('SIA did not send the amend: its "body" is not the full new Order text.',
+                              out["next"]["prompt"], amend)
+
+
+class OrderCorrectionReachesBuilder(unittest.TestCase):
+    """#1434: an approved correction of the Order reaches the builder in full, with the decision-maker's note."""
+    JSON_COPY = '## Order 草稿原文\n\n```json\n{\n "title": "Select work"\n}\n```'
+    OLD = "Deliver a command that prints the selected work and keeps every existing safety check intact. " * 2
+    FULL = ("Deliver a command that prints the currently selected work. "
+            "Keep every existing safety check intact and every existing test passing.")
+    NOTE = "## Note from the approval\n\nDecision-maker note: preserve every existing test."
+
+    def opened(self):
+        return [call(IMPL, {"handoff": "review"}), kernel("review_copy")]
+
+    def item(self, body):
+        return {"number": 7, "title": "Select work", "body": body}
+
+    def test_review_corrects_then_fails_and_builder_gets_the_complete_order_and_note(self):
+        item = self.item(f"{self.OLD}\n\n{self.JSON_COPY}\n\n{self.NOTE}")
+        amend = call(REV, {"amend": {"body": self.FULL, "reason": "Clarify the requested result."}}, step="review")
+        h = [*self.opened(), amend]
+        out = decide(*h, item=item)
+        self.assertEqual((out["kernel"]["op"], out["kernel"]["body"]),
+                         ("amend", f"{self.FULL}\n\n{self.JSON_COPY}\n"))
+        h.append(kernel("amend", output="Approved. " + self.NOTE, data={"issue": 7, "approved": True}))
+        fail = call(REV, {"verdict": "fail", "report": "The corrected acceptance criterion is not met."}, step="review")
+        out = decide(*h, fail, item=self.item(f"{self.FULL}\n\n{self.JSON_COPY}\n\n{self.NOTE}"))
+        self.assertEqual((out["next"]["role"], out["next"]["step"]), (IMPL, "fix"))
+        prompt = out["next"]["prompt"]
+        self.assertIn("The corrected acceptance criterion is not met.", prompt)
+        self.assertIn(f"<order>\n{self.FULL}\n\n{self.NOTE}\n</order>", prompt)
+        self.assertNotIn(self.JSON_COPY, prompt)
+
+    def test_builders_own_approved_correction_returns_the_complete_approved_order(self):
+        item = self.item(f"{self.OLD}\n\n{self.JSON_COPY}\n")
+        h = [*self.opened(), call(REV, {"verdict": "fail", "report": "Criterion 1 is not met."}, step="review"),
+             call(IMPL, {"amend": {"body": self.FULL, "reason": "Clarify the requested result."}}, step="fix")]
+        out = decide(*h, item=item)
+        self.assertEqual((out["kernel"]["op"], out["kernel"]["body"]),
+                         ("amend", f"{self.FULL}\n\n{self.JSON_COPY}\n"))
+        h.append(kernel("amend", output="Approved. " + self.NOTE, data={"issue": 7, "approved": True}))
+        out = decide(*h, item=self.item(f"{self.FULL}\n\n{self.JSON_COPY}\n\n{self.NOTE}"))
+        self.assertEqual((out["next"]["role"], out["next"]["step"]), (IMPL, "work"))
+        prompt = out["next"]["prompt"]
+        self.assertIn("Kernel reply: Approved. " + self.NOTE, prompt)
+        self.assertIn(f"<order>\n{self.FULL}\n\n{self.NOTE}\n</order>", prompt)
+        self.assertNotIn(self.JSON_COPY, prompt)
+
+    def test_a_fail_without_an_approved_correction_since_the_builder_turn_carries_no_order(self):
+        fail = call(REV, {"verdict": "fail", "report": "Criterion 1 is not met."}, step="review")
+        out = decide(*self.opened(), fail, item=self.item(self.OLD))
+        self.assertEqual((out["next"]["role"], out["next"]["step"]), (IMPL, "fix"))
+        self.assertIn("Criterion 1 is not met.", out["next"]["prompt"])
+        self.assertNotIn("<order>", out["next"]["prompt"])
+        self.assertNotIn(self.OLD, out["next"]["prompt"])
+
+    def test_a_fail_after_the_builder_already_saw_the_correction_carries_no_order_again(self):
+        item = self.item(f"{self.FULL}\n\n{self.NOTE}")
+        h = [*self.opened(), call(REV, {"amend": {"body": self.FULL, "reason": "r"}}, step="review"),
+             kernel("amend", data={"issue": 7, "approved": True}),
+             call(IMPL, {"handoff": "review"}, step="fix"), kernel("review_copy")]
+        out = decide(*h, call(REV, {"verdict": "fail", "report": "Still not met."}, step="review"), item=item)
+        self.assertEqual((out["next"]["role"], out["next"]["step"]), (IMPL, "fix"))
+        self.assertNotIn("<order>", out["next"]["prompt"])
+
+    def test_an_amendment_changes_the_order_only_after_approval_and_keeps_the_json_copy(self):
+        item = self.item(f"{self.OLD}\n\n{self.JSON_COPY}\n")
+        amend = call(REV, {"amend": {"body": self.FULL, "reason": "Clarify."}}, step="review")
+        asked = decide(*self.opened(), amend, item=item)
+        self.assertEqual((asked["kernel"]["op"], asked["kernel"]["body"]),
+                         ("amend", f"{self.FULL}\n\n{self.JSON_COPY}\n"))
+        self.assertNotIn("next", asked)
+        refused = kernel("amend", ok=False, output="The decision maker did not approve it.",
+                         data={"issue": 7, "approved": False})
+        out = decide(*self.opened(), amend, refused, item=item)
+        self.assertEqual((out["next"]["role"], out["next"]["step"]), (REV, "work"))
+        self.assertIn("The Order stays as it was.", out["next"]["prompt"])
+        self.assertNotIn("<order>", out["next"]["prompt"])
+        self.assertNotIn(self.FULL, out["next"]["prompt"])
+        asked = decide(call(IMPL, {"amend": {"body": self.FULL, "reason": "Clarify."}}), item=item)
+        self.assertEqual((asked["kernel"]["op"], asked["kernel"]["body"]),
+                         ("amend", f"{self.FULL}\n\n{self.JSON_COPY}\n"))
+        self.assertNotIn("next", asked)
+        out = decide(call(IMPL, {"amend": {"body": self.FULL, "reason": "Clarify."}}), refused, item=item)
+        self.assertEqual((out["next"]["role"], out["next"]["step"]), (IMPL, "work"))
+        self.assertIn("The decision maker did not approve it.", out["next"]["prompt"])
+        self.assertNotIn("<order>", out["next"]["prompt"])
+        self.assertNotIn(self.FULL, out["next"]["prompt"])
+
 
 class RefusedReviewCopyDone(unittest.TestCase):
     """#467 第 2 条：review_copy 被拒后动手方报 done，不能按通过收尾。"""
