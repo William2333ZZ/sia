@@ -1002,7 +1002,7 @@ sia switch-kernel --back
 sia --version
 ```
 
-A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again. The Kernel of
+Go back to 0.1.0 at the furthest. An older Kernel merges project pull requests again, whatever `merge_projects` says. The Kernel of
 0.2.0 ignores a project's `public` and `packages`, so there you need not remove them. It writes nothing in a public
 repository, and a Run for one stops at its first write. On Linux nothing installs a package there.
 

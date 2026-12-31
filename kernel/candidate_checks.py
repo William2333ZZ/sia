@@ -434,7 +434,7 @@ EXECUTOR_SOURCE = _EXECUTOR_BODY.replace("\nMB = 1048576", "\n" + inspect.getsou
 # passed, failed, unverified. Only a whole JSON line can be a pass; no connection, an unfit remote environment, or a
 # break halfway are all unverified.
 
-PASSED, FAILED, UNVERIFIED = "过", "没过", "没验证"
+PASSED, FAILED, UNVERIFIED = "passed", "failed", "unverified"
 BEAT_SECONDS = 20
 LOCK_SECONDS = 600        # how long to wait while someone holds the remote side
 TRANSFER_SECONDS = 600    # at most this long to connect and send

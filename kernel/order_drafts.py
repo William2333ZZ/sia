@@ -799,6 +799,15 @@ REASON_EN = {**KIND_EN, KERNEL: "the Kernel", DISGUISE: "text that looks disguis
              INFERRED: "an answer that AI guessed and nobody confirmed"}
 
 
+def named(kinds: list[str]) -> list[str]:
+    """The screen's reasons by the names that people read. A text of a Kernel up to SIA 0.4.0 holds the keys above (ADR-0038)."""
+    return [REASON_EN.get(kind, kind) for kind in kinds]
+
+
+def in_words(kinds: list[str]) -> str:
+    return ", ".join(named(kinds))
+
+
 def _texts(v) -> list[str]:
     if isinstance(v, str):
         return [v]

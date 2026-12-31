@@ -146,7 +146,7 @@ class FollowUpsApprovedByAccept(Case):
 class KernelFilesAreHandedBack(Case):
     def test_touching_a_kernel_file_is_handed_back_and_fixed(self):
         wrong = impl_writes({"docs/adr/0099-my-decision.md": "# My decision\n", "sia/x.py": "X = 1\n"})
-        wrong["when_prompt"] = {"碰了归内核的文件": {"turns": [
+        wrong["when_prompt"] = {"Kernel note: this change touches the Kernel's files": {"turns": [
             {"delete_files": ["docs/adr/0099-my-decision.md"],
              "write_files": {"docs/adr/1001-my-decision.md": "# My decision\n"}, "commit": "renumber",
              "result": {"handoff": "review"}},
@@ -282,7 +282,7 @@ class LandingRules(Case):
         gone = self.version({}, delete=("sia/old.py",))
         version_flow._catch_up(self.k, a)
         self.assertEqual(a["phase"], "work")
-        self.assertIn(f"这个文件已被第 {gone} 版删除", a["merge_note"])
+        self.assertIn(f"- sia/old.py (version {gone} deleted this file, and you changed it.", a["merge_note"])
         self.assertTrue(a["landing_priority"])
 
     def test_conflict_hand_back_also_lists_lines_of_others_that_look_lost(self):
@@ -292,8 +292,8 @@ class LandingRules(Case):
         a["base_version"] = base
         self.version({"sia/a.py": "A = 3\n", "sia/b.py": "B = 1\nOTHER = 5\n"})  # someone else added a line to b.py
         version_flow._catch_up(self.k, a)
-        self.assertIn("合并冲突", a["merge_note"])
-        self.assertIn("初步核对", a["merge_note"])
+        self.assertIn("Kernel note: merge conflict.", a["merge_note"])
+        self.assertIn("These lines of theirs are gone from the merge", a["merge_note"])
         self.assertIn("A = 3", a["merge_note"])  # someone else's line in a file that does not merge
         self.assertIn("sia/b.py", a["overwrite_pending"])  # a file someone else changed and you deleted
 

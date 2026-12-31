@@ -18,10 +18,11 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
-from kernel import resuming
+from kernel import resuming, supervisor
 from kernel.resuming import Now, Settings, decide
-from kernel.runs import STOPPED_REASON
+from kernel.runs import NO_ANSWER_REASON, STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
 from tests.test_orchestration import REPO
 from tests.test_parallel import impl_writes
@@ -338,6 +339,22 @@ class Stops(Case):
                     self.assertEqual(self.causes(), [])
 
 
+class NoAnswer(Case):
+    def test_a_stop_that_the_runs_own_process_does_not_answer_is_still_a_persons(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=2)
+        self.approve(1)
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: len(self.home.events("call_started")) >= 1)
+        worker = self.run_()["supervisor_pid"]
+        self.addCleanup(lambda: gone(worker) or os.kill(worker, signal.SIGKILL))
+        os.kill(worker, signal.SIGSTOP)
+        with mock.patch.object(supervisor, "STOP_ACK_SECONDS", 0.5):
+            self.assertEqual(self.kernel().stop()[0], 0)
+        a = self.run_()
+        self.assertEqual((a["status"], a.get("stop_kind"), a["reason"]), ("stopped", "person", NO_ANSWER_REASON))
+
+
 class TerminalClosed(Case):
     """Closing the terminal `sia serve` runs in sends SIGHUP to its process group. A person did that: the Run is
     stopped like Ctrl-C and waits for them. A serve started with `nohup` ignores SIGHUP and keeps going, as before."""
@@ -549,7 +566,7 @@ class Decide(unittest.TestCase):
             (run(status="waiting"), {"holding": frozenset({"a-0001"})}, ("person", "waiting")),
             (run(status="limit_reached"), {}, ("person", "limit")),
             (run(reason=STOPPED_REASON), {}, ("person", "person")),  # `sia stop`, Ctrl-C
-            (run(reason="决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"), {}, ("person", "person")),
+            (run(reason=NO_ANSWER_REASON), {}, ("person", "person")),
             (run(stop_kind="service", reason=STOPPED_REASON), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"rolled_back": frozenset({"a-0001"})}, ("person", "guard")),

@@ -398,26 +398,14 @@ def on(desk: Desk, attempts) -> set[int]:
     return {at[1] for at in map(where, of(desk, attempts)) if at}
 
 
+# A Kernel up to SIA 0.4.0 wrote this into project_refused of each Run whose Order is in a project's repository, for a
+# Kernel from before ADR-0027 that did not know such Runs.
 OLD_KERNEL = "这次 Run 的单在 {} 仓库，要用 ADR-0027 之后的 Kernel 接着做"
-# The English form (ADR-0038). A Kernel from before ADR-0038 knows only the Chinese one and would fail a Run that
-# carries this, so it is read from now on and written only once no such Kernel is left to roll back to.
-OLD_KERNEL_EN = "This Run's Order is in the {} repository. Carry it on with a Kernel from ADR-0027 or later"
-
-
-def old_kernel_mark(a: dict) -> str:
-    """Written in the Run's project_refused: an old Kernel that sees it does not carry the Run on (it does not know
-    order and would take it as having no Order). A newer one knows it and does not take it as a refusal."""
-    return OLD_KERNEL.format(a["order"]["desk"])
 
 
 def is_old_kernel_mark(a: dict, refused) -> bool:
-    """Whether `refused` is only that mark, in either language: not a refusal for this Kernel."""
-    return bool(a.get("order")) and refused in (old_kernel_mark(a), OLD_KERNEL_EN.format(a["order"]["desk"]))
-
-
-def ended_by_old_kernel(a: dict) -> bool:
-    """Whether an old Kernel ended this Run as failed because of that mark. The work itself did not fail."""
-    return bool(a.get("order")) and old_kernel_mark(a) in (a.get("reason") or "")
+    """Whether `refused` is only that mark: no refusal."""
+    return bool(a.get("order")) and refused == OLD_KERNEL.format(a["order"]["desk"])
 
 
 def tag(a: dict, data):

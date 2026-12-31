@@ -96,17 +96,16 @@ DONE_BY_PLAIN = {"closed": "the Kernel checked it and closed it as not planned (
                  "not_closed": "the decision-maker agreed, but the Kernel's second check failed; not closed (settled)",
                  "refused": "the Kernel's check failed; not closed, not passed on (may be raised again if things change)"}
 SETTLED = ("closed", "asked", "person_closed", "kept_open", "not_closed")
-APPROVAL_WHAT = "选活提出的工作项"
+APPROVAL_WHAT = "Order proposed by picking"
 MAX_NOTES, NOTE_CHARS = 5, 2000
-DECISION_SAYS = "选活 Run 说需要你取舍："  # how one needs_decision passed as it is to the decision maker starts
-WHY_ASKED = "为什么要你批准："  # the inbox item's second line (order_ask_parts)
-OWN_NOTE = "选活这一轮自己的说明："  # the optional third line
-# The English forms of the four above (ADR-0038). Written once no Kernel that reads only the Chinese ones is left to
-# roll back to; read from now on.
-APPROVAL_WHAT_EN = "Order proposed by picking"
-DECISION_SAYS_EN = "The picking Run says you need to choose: "
-WHY_ASKED_EN = "Why you are asked to approve:"
-OWN_NOTE_EN = "Picking Run's own note:"
+DECISION_SAYS = "The picking Run says you need to choose: "  # how one needs_decision passed as it is to the decision maker starts
+WHY_ASKED = "Why you are asked to approve:"  # the inbox item's second line (order_ask_parts)
+OWN_NOTE = "Picking Run's own note:"  # the optional third line
+# How a Kernel up to SIA 0.4.0 wrote the four above. An inbox item and a Run keep them (ADR-0038).
+APPROVAL_WHATS = (APPROVAL_WHAT, "选活提出的工作项")
+OLD_DECISION_SAYS = "选活 Run 说需要你取舍："
+OLD_WHY_ASKED = "为什么要你批准："
+OLD_OWN_NOTE = "选活这一轮自己的说明："
 MAX_TOUCHED_FILES = 40
 # The current version's command that judges whether a draft can be dispatched (run at the root of the version tree;
 # the rules are in that version's docs/agents/picking-work.md): exit 0 can go, 3 cannot, 2 unreadable; anything else
@@ -945,7 +944,7 @@ def _op_intake(k, a: dict, op: dict):
         elif order_drafts.off_line(order):
             why = order_drafts.off_line(order)
         elif kinds:
-            why = f"the Kernel judged by content that this Order involves: {', '.join(kinds)}; a person must approve it"
+            why = f"the Kernel judged by content that this Order involves: {order_drafts.in_words(kinds)}; a person must approve it"
         elif not s.auto_approve:
             why = "auto-approval is not on in the Kernel config (picking.auto_approve)"
         elif gates.person_pause(k):
@@ -1152,27 +1151,27 @@ def _file_item(gh, order: dict, title: str, body: str) -> int:
 def _order_ask(n: int, title: str, why: str, body: str, own: str = "") -> str:
     """The inbox item that asks to approve Order #n, as it is recorded; order_ask_parts reads it back. What a person
     sees of it is made in kernel/inbox.py."""
-    return f"#{n} {title}\n{WHY_ASKED}{why}。\n" + (f"{OWN_NOTE}{brief(own, NOTE_SHOWN)}\n" if own else "") + f"\n{body}"
+    return f"#{n} {title}\n{WHY_ASKED} {why}\n" + (f"{OWN_NOTE} {brief(own, NOTE_SHOWN)}\n" if own else "") + f"\n{body}"
 
 
 def order_ask_parts(content: str) -> tuple[str, str, str, str] | None:
     """The parts _order_ask put together: ("#n title", why a person is asked, the round's own note or "", the whole
     body). None if the content does not start that way."""
     lines = str(content).split("\n")
-    if len(lines) < 3 or not lines[1].startswith((WHY_ASKED, WHY_ASKED_EN)):
+    if len(lines) < 3 or not lines[1].startswith((WHY_ASKED, OLD_WHY_ASKED)):
         return None
-    at = 3 if lines[2].startswith((OWN_NOTE, OWN_NOTE_EN)) else 2
+    at = 3 if lines[2].startswith((OWN_NOTE, OLD_OWN_NOTE)) else 2
     if len(lines) <= at or lines[at] != "":
         return None
-    said = [x.removeprefix(zh).removeprefix(en).strip() for x, zh, en in
-            ((lines[1], WHY_ASKED, WHY_ASKED_EN), (lines[2], OWN_NOTE, OWN_NOTE_EN))]
+    said = [x.removeprefix(now_).removeprefix(before).strip() for x, now_, before in
+            ((lines[1], WHY_ASKED, OLD_WHY_ASKED), (lines[2], OWN_NOTE, OLD_OWN_NOTE))]
     return lines[0], said[0].removesuffix("\u3002"), said[1], "\n".join(lines[at + 1:])
 
 
 def order_asked(item: dict) -> int | None:
     """The Order this inbox item asks to approve; None when it asks for something else."""
     from kernel import keeper
-    return keeper.order_issue(item) if item.get("what") in (APPROVAL_WHAT, APPROVAL_WHAT_EN) else None
+    return keeper.order_issue(item) if item.get("what") in APPROVAL_WHATS else None
 
 
 def settle_items(dm, n: int) -> list[int]:
@@ -1744,7 +1743,7 @@ def _ask_owner(k, a: dict, once) -> None:
 
 def _question_body(a: dict, n: dict) -> str:
     # The options are the lines after the question in the ask's text (kept as it was, so the record is unchanged).
-    options = n["text"].removeprefix(DECISION_SAYS + n["id"]).removeprefix(DECISION_SAYS_EN + n["id"]).strip()
+    options = n["text"].removeprefix(DECISION_SAYS + n["id"]).removeprefix(OLD_DECISION_SAYS + n["id"]).strip()
     return "\n".join([f"Run {a['number']} (picking, {a['id']}) asks you to decide:", "", n["id"], "", options, "",
                       "How to answer: leave a comment on this issue saying which you pick (or another idea). The next picking round reads your comment; "
                       "only comments your account wrote count."])

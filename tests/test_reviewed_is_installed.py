@@ -49,7 +49,7 @@ class Reviewed(unittest.TestCase):
 
         def late(cwd, *args, **kw):  # after the copy and before the fingerprint is recorded, the work copy changes again
             real(cwd, *args, **kw)
-            if args[0] == "commit" and args[-1] != "基线":
+            if args[0] == "commit" and not args[-1].startswith(review_copy.START):
                 (self.ws / "impl" / "sia" / "a.py").write_text("x = 3  # the reviewer did not see this\n")
         with mock.patch.object(review_copy, "_git", late):
             data = self.reviewed()

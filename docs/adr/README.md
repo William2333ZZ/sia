@@ -389,10 +389,11 @@ Enforced by `tests/test_prompt_prereqs.py`.
 
 ## ADR-0038. The Kernel reads both languages before it writes English
 
-The Kernel reads every stored contract in Chinese and in English; the English forms are pinned beside their
-Chinese twins in `tests/test_english_contracts.py`. A stored contract keeps its Chinese written form until no
-Kernel older than the reader can be rolled back to.
-A rollback must never meet text it cannot read.
+The Kernel writes English, also what it stores and what it tells a station. Every released Kernel reads both
+languages, so a rollback never meets text that it cannot read. In the event log the Order screen keeps the keys of its
+categories, which 0.4.0 looks up there. What people read names them in English (`order_drafts.in_words`).
+What a Kernel up to 0.4.0 stored in Chinese reads as before: Runs, inbox items and locked Orders keep it. The old
+forms are pinned beside the ones of today in `tests/test_english_contracts.py`.
 No Kernel file may gain a line with Chinese in it; the caps in `tests/test_language.py` only go down.
 Enforced by `tests/test_language.py`, `tests/test_english_contracts.py` and `tests/test_screen_english.py`.
 

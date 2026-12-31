@@ -49,7 +49,8 @@ def reviewer_says(note: str) -> dict:
     return {"turns": [{"result": {"verdict": "pass", "report": "good", "change_note": note}}, {"result": {"done": True}}]}
 
 
-CONFLICT = "合并冲突"  # in the Kernel's note that sends a change back which does not merge
+# How the Kernel's notes start that send a change back which does not merge, or loses lines, or fails a check.
+CONFLICT, LOST, FAILED = "Kernel note: merge conflict.", "Kernel note: changes of other Runs are gone.", "Kernel note: a check failed after the merge."
 
 
 def impl_runs(command: str) -> dict:
@@ -234,14 +235,14 @@ class MovedOthersLines(Overwrites):
         # Order 2 must hand over only after Order 1 is swapped in: leave a wide gap between them (2 seconds was not
         # enough on a busy machine; it happened in a full run).
         two = impl_runs('test -f sia/shared.py && printf "A = 2\\nB = 1\\n" > sia/shared.py || { sleep 16; echo "A = 2" > sia/shared.py; }')
-        two["when_prompt"] = {CONFLICT: impl_writes(moved), "别人的改动不见了": impl_writes(moved)}
+        two["when_prompt"] = {CONFLICT: impl_writes(moved), LOST: impl_writes(moved)}
         review = reviewer_note(2)
         if reviewer_confirms:
             confirm = reviewer_note(2)
             confirm["turns"][0]["write_files"] = {
                 **confirm["turns"][0]["write_files"],
                 "overwrite-check.md": "B = 1 挪到了 sia/moved.py，作用不变；A = 1 按本项要求有意改成 A = 2。"}
-            review["when_prompt"] = {"别人的改动不见了": confirm}
+            review["when_prompt"] = {LOST: confirm}
         self.home.setup({1: impl_writes({"sia/shared.py": "A = 1\nB = 1\n"}, sleep=0.3), 2: two},
                         reviewers={1: reviewer_note(1), 2: review}, parallel=2)
         self.approve(2)
@@ -261,7 +262,7 @@ class MovedOthersLines(Overwrites):
         # The note sent back lists the lines that are gone; both the implementer and the reviewer see it.
         for role in ("implementer", "reviewer"):
             calls = [c for c in self.home.calls() if c["role"] == role
-                     and "别人的改动不见了" in json.dumps(c, ensure_ascii=False)]
+                     and LOST in json.dumps(c, ensure_ascii=False)]
             self.assertTrue(calls, role)
             self.assertIn("B = 1", json.dumps(calls[0], ensure_ascii=False))
 
@@ -308,7 +309,7 @@ class MergedChecksFail(Case):
                        "        self.assertIsNone(importlib.util.find_spec('sia.flag'))\n")
         test_present = test_absent.replace("assertIsNone", "assertIsNotNone")
         two = impl_writes({"sia/tests/test_flag_absent.py": test_absent}, sleep=8)  # as above: wait for Order 1 to be swapped in
-        two["when_prompt"] = {"合并后的检查没过": impl_writes({"sia/tests/test_flag_absent.py": test_present})}
+        two["when_prompt"] = {FAILED: impl_writes({"sia/tests/test_flag_absent.py": test_present})}
         self.home.setup({1: impl_writes({"sia/flag.py": "VALUE = 1\n"}, sleep=0.3), 2: two}, parallel=2)
         self.approve(2)
         self.serve()
@@ -319,7 +320,7 @@ class MergedChecksFail(Case):
         self.assertEqual(files["sia/tests/test_flag_absent.py"], test_present)
         self.assertEqual([e["attempt"] for e in self.home.events("merged_checks_failed")], [by_item[2]["id"]])
         handed = [c for c in self.home.calls() if c["role"] == "implementer"
-                  and "合并后的检查没过" in json.dumps(c, ensure_ascii=False)]
+                  and FAILED in json.dumps(c, ensure_ascii=False)]
         self.assertTrue(handed)
         self.assertIn("test_flag_absent", json.dumps(handed[0], ensure_ascii=False))  # carries the failing check's text
         # On GitHub (#28): sending it back to redo updates the same PR; both PRs are swapped in and merged.

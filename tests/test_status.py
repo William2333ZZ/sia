@@ -164,7 +164,7 @@ class AsItHappens(ParallelCase):
         text = self.said("status", "1")
         self.assertIn("- Note: You stopped it. Everything it ran has ended, and the workspace is kept.", text)
         self.assertTrue(text.isascii(), text)
-        self.assertIn(runs.STOPPED_REASON, (self.home.kernel / "records" / "summary.md").read_text(), "older Kernels read these words")
+        self.assertIn(runs.STOPPED_REASON, (self.home.kernel / "records" / "summary.md").read_text(), "the Kernel reads these words")
 
     def test_there_is_no_home(self):
         nowhere = self.home.path / "nowhere"

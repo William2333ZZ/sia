@@ -296,6 +296,7 @@ class Install(Case):
                      "resumes": 0, "workspace": "/w"}
                 self.kernel.runs.end_segment(a, runs.Paused.stopped())
                 self.assertEqual((a["stop_kind"], resuming.reason_text(a).startswith(says)), (kind, True), resuming.reason_text(a))
+                self.assertEqual(a["reason"].startswith(says), kind == "guard", "the record names the guard, and calls the person the decision maker")
 
     def test_start_and_install_write_a_job_anew_that_cannot_run_any_more(self):
         """The Python or the SIA that it names is gone, after an update for example."""

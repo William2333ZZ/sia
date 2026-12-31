@@ -334,7 +334,8 @@ No. Run `sia service start`. SIA is then back after a crash, and when you log in
 ### How finished is it?
 
 It is young. The newest release is `v0.4.0`, and this page describes the code on `master`, which can be ahead of it.
-Some messages, mostly from the part that SIA changes itself, are still in Chinese.
+SIA speaks English. One line is left in Chinese, the first one of an Order that it proposes for itself once you let it
+pick its own work.
 
 ### How do I upgrade or remove it?
 

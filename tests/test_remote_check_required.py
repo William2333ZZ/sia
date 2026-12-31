@@ -56,7 +56,7 @@ class Projects(ProjectCase):
         a = self.go()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertIn("app.txt", self.files_on_main())
-        self.assertIn("- Remote check linux: 过, tree ", self.body(a))
+        self.assertIn("- Remote check linux: passed, tree ", self.body(a))
         self.assertIn("Remote check linux: latest", self.home.sia("status", "--all").stdout)
         self.assertEqual(self.far.leftovers(), [])
 
@@ -98,7 +98,7 @@ class Projects(ProjectCase):
         self.far.mode("say Connection refused")
         a = self.go()
         self.assertEqual(a["status"], "succeeded", a["reason"])
-        self.assertIn("Remote check linux: 没验证", self.body(a))
+        self.assertIn("Remote check linux: unverified", self.body(a))
 
     def test_a_required_check_written_wrong_does_not_become_no_check(self):
         self.prepare(PASS, root="/")

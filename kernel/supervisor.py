@@ -538,8 +538,7 @@ class Kernel:
             if a.get("supervisor_pid") != a.get("starter_pid"):
                 # starter_pid: the dispatcher has just made this Run and the supervisor has not taken over; it holds the run lock and must not be killed.
                 processes.end(a, "supervisor_pid")  # by itself: it leads no process group
-            # A person's stop reason: written in Chinese while a Kernel older than ADR-0038 can be rolled back to (resuming.PERSON_STOP).
-            self.runs.end_segment(a, runs.Paused.stopped("决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"))
+            self.runs.end_segment(a, runs.Paused.stopped(runs.NO_ANSWER_REASON))
         return False
 
     def _stop_idle_serve(self) -> tuple[int, str]:
