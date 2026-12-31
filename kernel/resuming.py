@@ -54,7 +54,7 @@ def reason_text(a: dict) -> str:
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.
 # plan / seat / login: carried on by the dispatcher's own loops since #38, ADR-0027 and #22 (kernel/parallel.py);
 #   they wait for a condition, not a fix, and nothing here changes when or how.
-# crash / service / github / word / model / model_gone: ADR-0033, decided here. Each one uses up one of the Run's automatic resumes.
+# crash / service / github / word / model / model_gone: ADR-0033, decided here. Each but model uses up one of the Run's automatic resumes.
 WAITS = ("plan", "seat", "login")
 COUNTED = ("crash", "service", "github", "word", "model", "model_gone")
 CAUSE_PLAIN = {
@@ -72,6 +72,7 @@ CAUSE_PLAIN = {
 PERSON_PLAIN = ("the decision-maker stopped it (`sia stop`, or Ctrl-C or closing the terminal of `sia serve`). "
                 "A person decides whether to carry on: `sia resume` or `sia abandon`")
 GUARD_PLAIN = "the guard's emergency stop (`guard stop`) ended it. A person decides whether to carry on: `sia resume` or `sia abandon`"
+MOST_REST = 1800  # seconds between two automatic resumes, unless self_resume.backoff_seconds itself is longer
 # The same GitHub probe is not repeated for this long (seconds); a failed one is tried again after it.
 PROBE_SECONDS = 30
 
@@ -110,9 +111,9 @@ def settings(raw: dict) -> tuple[Settings, str]:
 
 
 def backoff(done: int, s: Settings) -> float:
-    """How long after the last automatic resume the next one may happen: none before the first, then
-    backoff_seconds, then four times as long each time (60 s, 4 min, 16 min with the defaults)."""
-    return 0.0 if done <= 0 else s.backoff_seconds * 4 ** (done - 1)
+    """How long after the last automatic resume the next one may happen: none before the first, then backoff_seconds, then four
+    times as long each time, up to MOST_REST (60 s, 4 min, 16 min, 30 min with the defaults)."""
+    return 0.0 if done <= 0 else min(s.backoff_seconds * 4 ** min(done - 1, 9), max(MOST_REST, s.backoff_seconds))
 
 
 # ====================================================================== the decision
@@ -187,8 +188,8 @@ def decide(a: dict, now: Now) -> Verdict:
     held = sorted(p for p in (a.get("programs") or {}).values() if p in closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
-    done = counted(a)
-    if len(done) >= s.max_per_run:
+    done = counted(a, kind)
+    if len(done) >= s.max_per_run and (kind != "model" or not s.max_per_run):
         return Verdict("person", kind, f"{plain}; the Kernel has resumed it {len(done)} times by itself. Stopped again, it goes to a person: "
                                        "`sia resume` or `sia abandon`", used_up=True)
     if rid in now.gone:
@@ -209,9 +210,11 @@ def decide(a: dict, now: Now) -> Verdict:
     return Verdict("now", kind, plain)
 
 
-def counted(a: dict) -> list[dict]:
-    """The Run's automatic resumes that count toward its cap."""
-    return [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED]
+def counted(a: dict, cause: str) -> list[dict]:
+    """The Run's automatic resumes that count when this stopped it: those for the same reason when it was its model service, which have no
+    cap unless it is 0, because another try costs nothing while the service is away; else all the others together, which have one."""
+    return [x for x in a.get("self_resumed") or [] if isinstance(x, dict) and x.get("cause") in COUNTED
+            and (x["cause"] == "model") == (cause == "model")]
 
 
 def probe_key(a: dict) -> str:
@@ -408,7 +411,7 @@ class Resumer:
             return  # a person ended it a moment ago; its worker will see that and leave
         a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause})
         k.runs.save(a)
-        count = len(counted(a))
+        count = len(counted(a, v.cause))
         k.record.event("self_resumed", attempt_id, cause=v.cause, count=count if v.cause in COUNTED else None,
                        why=v.why)
 
@@ -418,7 +421,7 @@ class Resumer:
             return
         a["given_up"] = a.get("resumes", 0)
         self.k.runs.save(a)
-        done = len(counted(a))
+        done = len(counted(a, v.cause))
         self.k.record.event("self_resume_gave_up", a["id"], cause=v.cause, resumes=a["given_up"], count=done)
         try:
             dm.report(f"Run {a['number']} stopped again ({CAUSE_PLAIN[v.cause]}). The Kernel has resumed it {done} times by itself, "

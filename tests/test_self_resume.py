@@ -566,7 +566,7 @@ class Decide(unittest.TestCase):
                 self.assertEqual(self.verdict(a, **now), want)
 
     def test_counted_causes_are_spaced_out_and_capped(self):
-        s = Settings(max_per_run=3, backoff_seconds=60)
+        s = Settings(max_per_run=3, backoff_seconds=60.0)  # as a config gives it
         entry = lambda at, cause="crash": {"at": at, "cause": cause}  # noqa: E731
         cases = [
             ([], "now"),
@@ -580,7 +580,17 @@ class Decide(unittest.TestCase):
                 v = decide(run(stop_kind="github", self_resumed=done), Now(T, s, True, github={"sia": True}))
                 self.assertEqual(v.when, when, v.why)
                 self.assertEqual(v.used_up, when == "person")
-        self.assertEqual([resuming.backoff(n, s) for n in range(4)], [0, 60, 240, 960])
+        self.assertEqual([resuming.backoff(n, s) for n in (0, 1, 2, 3, 4, 5, 10_000)], [0, 60, 240, 960, 1800, 1800, 1800])
+        self.assertEqual([resuming.backoff(n, Settings(backoff_seconds=7200)) for n in (1, 4)], [7200, 7200], "as the person set it")
+
+    def test_a_model_service_that_was_not_there_is_tried_as_often_as_it_takes(self):
+        away = [{"at": T - 1801, "cause": "model"}] * 1000
+        for done, kind, when in ((away, "model", "now"), ([*away, {"at": T - 1700, "cause": "model"}], "model", "later"),
+                                 (away, "crash", "now"), ([*away, *[{"at": 0, "cause": "crash"}] * 3], "crash", "person"),
+                                 ([{"at": T - 1, "cause": "crash"}] * 3, "model", "now")):
+            with self.subTest(kind, last=done[-1]):
+                self.assertEqual(self.verdict(run(stop_kind=kind, self_resumed=done)), (when, kind))
+        self.assertEqual(self.verdict(run(stop_kind="model"), settings=Settings(max_per_run=0)), ("person", "model"), "0 is never")
 
     def test_the_config_key_and_its_mistakes(self):
         self.assertEqual(resuming.settings({}), (Settings(), ""))

@@ -475,6 +475,9 @@ class ClaudeWords(unittest.TestCase):
             self.assertEqual((out.cut, out.stop, bool(out.fix)), (is_error, None, is_error))
 
 
+DOWN = {"unserved": True}
+
+
 class CarriesOn(CodexCase):
     """The whole way through `sia serve`: the service is down for the first call and answers the next."""
 
@@ -489,27 +492,24 @@ class CarriesOn(CodexCase):
 
     def test_the_run_waits_and_finishes_without_a_person(self):
         works = implementer_ok()
-        self.serve_until_idle({**works, "turns": [{"unserved": True}, *works["turns"]]})
+        self.serve_until_idle({**works, "turns": [DOWN, *works["turns"]]})
         a, = self.home.attempts()
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")], [("model", 1)])
 
     def test_a_wait_does_not_use_up_the_second_try_of_its_step(self):
         works = implementer_ok()
-        self.serve_until_idle({**works, "turns": [{"unserved": True}, {"error": True}, *works["turns"]]})
+        self.serve_until_idle({**works, "turns": [DOWN, {"error": True}, *works["turns"]]})
         a, = self.home.attempts()
         self.assertEqual(a["status"], "succeeded", a["reason"])
 
-    def test_a_service_that_stays_down_goes_to_a_person_after_the_cap(self):
-        self.serve_until_idle({"turns": [{"unserved": True}]})
+    def test_a_service_that_stays_down_for_long_costs_no_run_and_no_person(self):
+        works = implementer_ok()
+        self.serve_until_idle({**works, "turns": [*[DOWN] * 6, *works["turns"]]})
         a, = self.home.attempts()
-        self.assertEqual((a["status"], a["stop_kind"], len(a["calls"])), ("stopped", "model", 4), a["reason"])
-        self.assertIn("The model service of fake Codex", a["reason"])
-        self.assertEqual(len(self.home.events("self_resume_gave_up")), 1)
-        self.assertIn("the Kernel has resumed it 3 times by itself", self.home.sia("status", "--all").stdout)
-
-
-DOWN = {"unserved": True}
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")], [("model", n) for n in range(1, 7)])
+        self.assertEqual(self.home.events("self_resume_gave_up"), [])
 
 
 class Outage(GatesCase):
@@ -527,33 +527,18 @@ class Outage(GatesCase):
         cfg["agent"]["slots"] = [CROSS[0]]
         f.write_text(json.dumps(cfg, ensure_ascii=False))
 
-    def test_it_does_not_run_through_the_queue_and_one_resume_by_a_person_opens_dispatch_again(self):
-        orders = range(1, 5)
-        self.begin({n: {"turns": [DOWN]} for n in orders}, after=2)
-        self.serve(expect=3)
-        self.assertEqual([(a["stop_kind"], len(a["calls"])) for a in self.home.attempts()], [("model", 4)] * 2)
-        self.assertEqual([e["gate"] for e in self.home.events("dispatch_paused")], ["failures"])
-        self.assertIn("SIA paused new work for fake Codex", self.home.sia("status", "--all").stdout)
-        # The service is back. The two Runs used up their own tries, so a person resumes them; nobody types `sia unpause`.
-        self.home.setup({n: impl_writes({f"sia/f{n}.py": f"N = {n}\n"}) for n in orders}, parallel=2)
-        self.config(pause_after_failures=2)
-        self.codex()
-        r = self.home.sia("resume", timeout=300)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.serve()
-        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 4)
-        self.assertEqual(self.home.events("dispatch_unpaused"), [])
-
-    def test_a_short_one_ends_without_a_person(self):
+    def test_it_does_not_run_through_the_queue_and_ends_without_a_person(self):
         def back(n: int) -> dict:
             works = impl_writes({f"sia/f{n}.py": f"N = {n}\n"})
-            return {**works, "turns": [DOWN, *works["turns"]]}
-        self.begin({n: back(n) for n in (1, 2, 3)}, after=1)
+            return {**works, "turns": [*[DOWN] * (5 if n < 3 else 0), *works["turns"]]}
+        self.begin({n: back(n) for n in range(1, 5)}, after=2)
         self.serve()
-        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 3)
-        ev = [e["event"] for e in self.home.events() if e["event"] in ("dispatch_paused", "dispatch_resumed", "dispatch_unpaused")]
-        self.assertEqual(ev[:2], ["dispatch_paused", "dispatch_resumed"], "closed by the outage, opened by the first success")
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 4)
+        ev = [e["event"] for e in self.home.events() if e["event"] in (
+            "attempt_started", "dispatch_paused", "dispatch_resumed", "dispatch_unpaused", "self_resume_gave_up")]
+        self.assertEqual(ev[:4], ["attempt_started"] * 2 + ["dispatch_paused", "dispatch_resumed"], "closed by the outage, opened by the first success")
         self.assertNotIn("dispatch_unpaused", ev)
+        self.assertNotIn("self_resume_gave_up", ev)
 
 
 class GoneModel(GatesCase):

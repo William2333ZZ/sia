@@ -291,9 +291,15 @@ def attempt_rise(a: dict, program: str) -> float:
 GOOD_STATUS = (None, "", "allowed", "allowed_warning")
 
 
+def nothing_came(tokens: dict | None) -> bool:
+    """Whether the model gave nothing in a call with these tokens: it was a wait for a service, not work. None: nobody knows."""
+    return tokens is not None and not tokens.get("output")
+
+
 def attempt_block(a: dict, program: str, limit: PlanLimit) -> str:
-    """This program has reached its call limit in this Run: returns the reason in plain words, or an empty string if not."""
-    calls = sum(1 for c in a.get("calls", []) if _family(c) == program)
+    """This program has reached its call limit in this Run: returns the reason in plain words, or an empty string if not. A failed
+    call in which nothing came does not count: a Run that waits for its model service makes one now and then, for as long as it takes."""
+    calls = sum(1 for c in a.get("calls", []) if _family(c) == program and (c.get("outcome") == "ok" or not nothing_came(c.get("tokens"))))
     if calls >= limit.per_attempt_calls:
         return (f"This Run has called {supply.program(program).family_plain} {calls} times, which is the per-Run limit "
                 f"(Kernel config plan_limits.{program}.per_attempt_calls, now {limit.per_attempt_calls}).")

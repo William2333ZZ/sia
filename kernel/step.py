@@ -51,9 +51,10 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
     k.record.write_summary(k.runs.all())
     segment_start = time.monotonic()
     base_active = a["active_seconds"]
+    waited = 0.0  # the seconds of calls that a stop ended before the model gave anything: the Run waited for it, and did no work
 
     def active() -> float:
-        return base_active + (time.monotonic() - segment_start)
+        return base_active + (time.monotonic() - segment_start) - waited
 
     def time_left() -> float:
         return float(k.config.live(cfg).limits.per_attempt_seconds) - active()
@@ -88,6 +89,8 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
         station = {"station": nxt["station"]} if "station" in nxt else {}
         ending, result, seconds, inst_dir = calls.call_agent(k, a, team, nxt["role"], words, budget, cfg, time_left, resume,
                                                              station)
+        if result.stop is not None and plan_usage.nothing_came(result.tokens):
+            waited += seconds
         again = once_more(a, ending, result, inst_dir)
         if "_answers" in nxt and result.stop is None:  # else the same session gets the answer when the call is made again
             runs.ctx(a)["history"][-1]["resumed"] = True
@@ -321,7 +324,7 @@ def supplier_pause(k, a: dict, station: str, program: str, result, role: str = "
         return runs.Paused.for_model(
             f"The model service of {supply.program(program).plain}, which works at the {station} station, was not available. "
             f"{brief(result.output, SAID_MAX)} This work did not go wrong: the Kernel stopped and kept the workspace and "
-            f"the approval. {goes_on('a limited number of times')} {result.fix}")
+            f"the approval. {goes_on('with growing rests, as often as it takes')} {result.fix}")
     if isinstance(result.stop, agents.Gone):
         gone = result.stop
         return runs.Paused.for_gone_model(
@@ -337,8 +340,8 @@ def hold(k, a: dict, program: str, result, role: str = "implementer") -> float |
     """Give the program no new work while what stopped its call lasts. A used-up quota: until it resets (returned),
     the time the program or the gateway gave (#38, ADR-0035), else RETRY_SECONDS from now. A broken login, or a key that
     the model service refused: until it works again (login_check). A gateway cap holds nothing: it is this call's or this
-    Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries again a limited
-    number of times (ADR-0033). Nor a model that is gone: the paused Run itself holds the program (gates.failure_streak).
+    Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries again by itself
+    (ADR-0033). Nor a model that is gone: the paused Run itself holds the program (gates.failure_streak).
     Any other stop is refused, so a new kind cannot pass for one of these."""
     if isinstance(result.stop, agents.Quota):
         until = result.stop.until or time.time() + plan_usage.RETRY_SECONDS

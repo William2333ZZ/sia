@@ -102,7 +102,7 @@ class Paused:
 
     @classmethod
     def for_model(cls, reason: str) -> Paused:
-        """An agent program's model service was not there: carried on by itself, a limited number of times (ADR-0033)."""
+        """An agent program's model service was not there: carried on by itself, as often as it takes (ADR-0033)."""
         return cls("stopped", reason, "model")
 
     @classmethod
