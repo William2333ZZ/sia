@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,7 +71,7 @@ class FormatTexts(unittest.TestCase):
         j = judge(GOOD)
         self.assertEqual(j.explain(), "It can be dispatched.")
         bad = judge({**GOOD, "acceptance": [], "line": None})
-        self.assertEqual(bad.explain(), "It cannot be dispatched yet: 验收条件缺失：没写怎么算做成; 没有合适的 Line：没选 Line（能力缺口要如实显示）")
+        self.assertEqual(bad.explain(), "It cannot be dispatched yet: Acceptance conditions are missing: how to tell the work is done is not written; No suitable Line: no Line chosen (a capability gap must be shown as it is)")
         self.assertEqual(order.NOT_DISPATCHABLE_HEADER, "It cannot be dispatched yet:")
 
     def test_wrong_draft_texts(self):
@@ -119,7 +120,7 @@ class FormatTexts(unittest.TestCase):
         missing = "/不存在/o.json"
         with self.assertRaises(order.OrderError) as cm:
             order.load(missing)
-        self.assertTrue(str(cm.exception).startswith(f"Cannot read the Order file {missing}: "), str(cm.exception))
+        self.assertTrue(str(cm.exception).startswith(f"Cannot read the Order file “{missing}”: "), str(cm.exception))
         self.assertEqual(order.main([missing, "extra"]), order.EXIT_UNREADABLE)
         self.assertEqual(order.main([missing]), order.EXIT_UNREADABLE)
 
@@ -134,7 +135,7 @@ class NotDispatchable(unittest.TestCase):
     def test_missing_acceptance(self):
         for acc in ([], [" "]):
             j = self.only({**GOOD, "acceptance": acc}, order.NO_ACCEPTANCE)
-            self.assertIn("验收条件缺失", j.explain())
+            self.assertIn("Acceptance conditions are missing", j.explain())
 
     def test_missing_deliverable(self):
         self.only({**GOOD, "deliverable": ""}, order.NO_DELIVERABLE)
@@ -179,7 +180,7 @@ class NotDispatchable(unittest.TestCase):
     def test_dependency_not_stated_whether_landed(self):
         for dep in ({"ref": "#10"}, {"ref": "#10", "landed": None}):
             j = self.only({**GOOD, "depends_on": [dep]}, order.DEPENDENCY_UNCONFIRMED)
-            self.assertIn("没写明", j.explain())
+            self.assertIn("whether it has landed is not stated", j.explain())
 
     def test_dependency_not_landed(self):
         self.only({**GOOD, "depends_on": [{"ref": "#10", "landed": False}]}, order.DEPENDENCY_NOT_LANDED)
@@ -187,7 +188,7 @@ class NotDispatchable(unittest.TestCase):
     def test_no_suitable_line(self):
         for ln in (None, {"name": "", "reason": "x"}, {"name": "不存在的线", "reason": "x"}):
             j = self.only({**GOOD, "line": ln}, order.NO_LINE)
-            self.assertIn("没有合适的 Line", j.explain())
+            self.assertIn("No suitable Line", j.explain())
         self.only({**GOOD, "line": {"name": "default", "reason": ""}}, order.NO_LINE)
 
     def test_all_reasons_are_listed_together(self):
@@ -299,6 +300,228 @@ class CliTest(unittest.TestCase):
         good["line"]["name"] = "default"
         r = self._run(json.dumps(good))
         self.assertEqual(r.returncode, 0, r.stdout)
+
+
+# A draft for every documented Order judgment fault (docs/order-format.md, "Dispatch check").
+# Each case gives the reason code it must report and the Chinese value (if any) its explanation may quote verbatim.
+GOAL_TEXT = ("## 三、阶段\n\n1. 第一条原文：甲。\n2. 第二条原文：乙。\n\n## 附录：差什么\n\n### 1. 附录标题甲\n")
+PICKING_BASE = copy.deepcopy(GOOD)
+PICKING_BASE.update({
+    "source": "picking",
+    "status": "draft",
+    "raw_request": "选活 Run 自提：goal.md 第三节第 2 条 第二条原文：乙。",
+    "serves": "B2.9",
+    "depends_on": [],
+    "references": [],
+    "title": "SIA answers in one language on every Line",
+    "why": "Today a draft is rejected with text that an English reader cannot follow.",
+})
+CONDITIONS = {"B2.2": True, "B2.3": False, "B2.8": False, "B2.9": False, "B10.6": False, "B10.9": False}
+REAL_ONLY = {"B2.8", "B10.6"}
+
+
+def _fault_drafts():
+    """[(name, reason code, draft, permitted quoted text, judge keyword arguments)] covering every reason code."""
+    base = PICKING_BASE
+
+    def with_(**kw):
+        o = copy.deepcopy(base)
+        o.update(kw)
+        return o
+
+    def without(field):
+        o = copy.deepcopy(base)
+        del o[field]
+        return o
+
+    common = {"goal": GOAL_TEXT, "conditions": CONDITIONS, "real_only": REAL_ONLY}
+    second = [{"ref": "#300", "content": "（p1）#300 A check can be fooled by empty input. Details are copied here."}]
+    return [
+        ("no_deliverable", order.NO_DELIVERABLE, {**GOOD, "deliverable": ""}, [], {}),
+        ("no_acceptance", order.NO_ACCEPTANCE, {**GOOD, "acceptance": []}, [], {}),
+        ("pending_question", order.PENDING_QUESTION,
+         {**GOOD, "qa": [{"question": "要交建议还是能力？", "answer": "", "status": "pending"}]},
+         ["要交建议还是能力？"], {}),
+        ("uncopied_reference", order.UNCOPIED_REFERENCE,
+         {**GOOD, "depends_on": [], "references": [], "acceptance": ["行为与 #10 一致"]}, [], {}),
+        ("dependency_unconfirmed", order.DEPENDENCY_UNCONFIRMED,
+         {**GOOD, "depends_on": [{"ref": "#10"}]}, [], {}),
+        ("dependency_not_landed", order.DEPENDENCY_NOT_LANDED,
+         {**GOOD, "depends_on": [{"ref": "#10", "landed": False}]}, [], {}),
+        ("no_line", order.NO_LINE, {**GOOD, "line": None}, [], {}),
+        ("thin_deliverable", order.THIN_DELIVERABLE, {**GOOD, "deliverable": "x"}, [], {}),
+        ("thin_acceptance", order.THIN_ACCEPTANCE, {**GOOD, "acceptance": ["好"]}, ["好"], {}),
+        ("placeholder_reference", order.PLACEHOLDER_REFERENCE,
+         {**GOOD, "references": [{"ref": "#10", "content": "略"}]}, ["略"], {}),
+        ("status_blocked", order.STATUS_BLOCKED, {**GOOD, "status": "blocked"}, [], {}),
+        ("kernel_names_file", order.NO_KERNEL_FILES,
+         with_(labels=["kernel-line"], deliverable="在 kernel/keeper.py 里加上失败原因的输出"), ["kernel/keeper.py"], common),
+        ("picking_not_draft", order.PICKING_NOT_DRAFT, with_(status="ready"), [], common),
+        ("no_goal_ref", order.NO_GOAL_REF, with_(raw_request="x"), [], common),
+        ("no_serves", order.NO_SERVES, without("serves"), [], common),
+        ("serves_void", order.SERVES_VOID, with_(serves="B2.2"), [], common),
+        ("empty_out_of_scope", order.EMPTY_OUT_OF_SCOPE, with_(out_of_scope=[]), [], common),
+        ("goal_text_mismatch", order.GOAL_TEXT_MISMATCH,
+         with_(raw_request="选活 Run 自提：goal.md 第三节第 2 条 第二条原文：甲。"), ["第二条原文：乙。"], common),
+        ("real_only_not_b28", order.REAL_ONLY_NOT_B28, with_(serves="B10.6"), [], common),
+        ("no_picked_reference", order.NO_PICKED_REFERENCE, with_(serves="B2.8", references=[]), [], common),
+        ("no_priority", order.NO_PRIORITY,
+         with_(serves="B2.8", references=[{"ref": "#300", "content": "#300 A check can be fooled. Details are copied here."}]),
+         [], common),
+        ("no_title", order.NO_TITLE, without("title"), [], common),
+        ("no_why", order.NO_WHY, without("why"), [], common),
+        ("title_multiline", order.TITLE_MULTILINE, with_(title="SIA starts work\nwhen a folder is stuck"), [], common),
+        ("title_too_long", order.TITLE_TOO_LONG, with_(title="a" * 71), [], common),
+        ("title_ends_full_stop", order.TITLE_ENDS_FULL_STOP, with_(title="SIA starts work."), [], common),
+        ("title_bad_char", order.TITLE_BAD_CHAR, with_(title="SIA starts work (today"), [], common),
+        ("title_dot_in_word", order.TITLE_DOT_IN_WORD, with_(title="SIA starts work at 1.2"), [], common),
+        ("title_has_evidence", order.TITLE_HAS_EVIDENCE, with_(title="SIA starts work as 实测 shows"), ["实测"], common),
+        ("why_multiline", order.WHY_MULTILINE, with_(why="The Run stops.\nThe person waits."), [], common),
+        ("why_too_long", order.WHY_TOO_LONG, with_(why="a" * 401), [], common),
+        ("bad_format", order.BAD_FORMAT, {**GOOD, "extra": 1}, [], {}),
+    ]
+
+
+def _strip_quoted(text, permitted=None):
+    """Remove quoted spans (“...”) and any permitted source values before looking for generated Chinese."""
+    text = re.sub(r"“[^”]*”", "", text)
+    for value in permitted or ():
+        text = text.replace(value, "")
+    return text
+
+
+class EnglishExplanations(unittest.TestCase):
+    """Order #1432 / B10.9: every Order judgment reason is explained in English; only verbatim quotes from the draft stay Chinese."""
+
+    def documented_codes(self):
+        documented = set()
+        text = (SIA.parent / "docs" / "order-format.md").read_text(encoding="utf-8")
+        section = text.partition("## Dispatch check")[2].partition("## What `judge` cannot check")[0]
+        for line in section.splitlines():
+            m = re.match(r"^\| `([a-z0-9_]+)` \|", line)
+            if m:
+                documented.add(m.group(1))
+        return documented
+
+    def test_every_reason_code_is_covered(self):
+        covered = {code for _, code, _, _, _ in _fault_drafts()}
+        self.assertEqual(covered, self.documented_codes())
+
+    # The goal item the draft cites: the fixed form and the item's own text are quoted in explanations, so they may hold Chinese.
+    def permitted(self, draft, values):
+        cited = draft.get("raw_request") if isinstance(draft.get("raw_request"), str) else ""
+        return list(values) + (["选活 Run 自提：goal.md 第三节第 2 条"] if cited.startswith("选活 Run 自提：goal.md") else [])
+
+    def test_each_fault_is_explained_in_english_with_unchanged_code(self):
+        from sia.han import CJK
+        for name, code, draft, values, kw in _fault_drafts():
+            with self.subTest(fault=name):
+                j = order.judge(draft, LINES, **kw)
+                self.assertFalse(j.ok)
+                self.assertIn(code, j.codes())
+                explanation = j.explain()
+                self.assertTrue(explanation.startswith(order.NOT_DISPATCHABLE_HEADER + " "), explanation)
+                rest = _strip_quoted(explanation, self.permitted(draft, values))
+                self.assertIsNone(CJK.search(rest), f"{name}: generated Chinese in {explanation!r}")
+
+    def test_cli_explains_every_fault_in_english_with_exit_code_three(self):
+        from sia.han import CJK
+        import subprocess
+        import sys
+        items = order.goal_items()
+        good_picking = copy.deepcopy(PICKING_BASE)
+        good_picking["raw_request"] = "选活 Run 自提：goal.md 第三节第 2 条 " + items[(3, 2)]
+        good_picking["serves"] = "B2.9"
+
+        def picking(**kw):
+            o = copy.deepcopy(good_picking)
+            o.update(kw)
+            return o
+
+        def picking_without(field):
+            o = copy.deepcopy(good_picking)
+            del o[field]
+            return o
+
+        picking_faults = {
+            order.NO_SERVES: picking(serves="B99.9"),
+            order.SERVES_VOID: picking(serves="B2.2"),
+            order.REAL_ONLY_NOT_B28: picking(serves="B10.6"),
+            order.NO_TITLE: picking_without("title"),
+            order.NO_WHY: picking_without("why"),
+            order.PICKING_NOT_DRAFT: picking(status="ready"),
+            order.NO_GOAL_REF: picking(raw_request="x"),
+            order.GOAL_TEXT_MISMATCH: picking(raw_request="选活 Run 自提：goal.md 第三节第 2 条 第二条原文：甲。"),
+            order.EMPTY_OUT_OF_SCOPE: picking(out_of_scope=[]),
+            order.NO_KERNEL_FILES: picking(labels=["kernel-line"], deliverable="在 kernel/keeper.py 里加上失败原因的输出"),
+            order.NO_PICKED_REFERENCE: picking(serves="B2.8", references=[]),
+            order.NO_PRIORITY: picking(serves="B2.8", references=[{"ref": "#300", "content": "#300 A check can be fooled by empty input."}]),
+            order.TITLE_MULTILINE: picking(title="SIA starts work\nwhen a folder is stuck"),
+            order.TITLE_TOO_LONG: picking(title="a" * 71),
+            order.TITLE_ENDS_FULL_STOP: picking(title="SIA starts work."),
+            order.TITLE_BAD_CHAR: picking(title="SIA starts work (today"),
+            order.TITLE_DOT_IN_WORD: picking(title="SIA starts work at 1.2"),
+            order.TITLE_HAS_EVIDENCE: picking(title="SIA starts work as 实测 shows"),
+            order.WHY_MULTILINE: picking(why="The Run stops.\nThe person waits."),
+            order.WHY_TOO_LONG: picking(why="a" * 401),
+        }
+        # Every documented reason code must be reached by a real python3 -m sia.order call in this test.
+        documented = self.documented_codes()
+        reached = set()
+        with tempfile.TemporaryDirectory() as d:
+            for name, code, draft, values, _ in _fault_drafts():
+                if draft.get("source") == "picking":
+                    continue  # picking faults need the real repository's goal.md and conditions; checked in picking_faults below
+                with self.subTest(fault=name):
+                    p = Path(d) / "draft.json"
+                    p.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+                    r = subprocess.run([sys.executable, "-m", "sia.order", str(p)], capture_output=True, text=True,
+                                       cwd=SIA.parent)
+                    self.assertEqual(r.returncode, order.EXIT_NOT_DISPATCHABLE, r.stdout + r.stderr)
+                    self.assertTrue(r.stdout.startswith(order.NOT_DISPATCHABLE_HEADER + "\n"), r.stdout)
+                    self.assertIn(f"- [{code}] ", r.stdout)
+                    self.assertIsNone(CJK.search(_strip_quoted(r.stdout, self.permitted(draft, values))), f"{name}: {r.stdout!r}")
+                    self.assertEqual(r.stderr, "")
+                    reached.add(code)
+            for code, draft in picking_faults.items():
+                with self.subTest(code=code):
+                    p = Path(d) / "draft.json"
+                    p.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+                    r = subprocess.run([sys.executable, "-m", "sia.order", str(p)], capture_output=True, text=True,
+                                       cwd=SIA.parent)
+                    self.assertEqual(r.returncode, order.EXIT_NOT_DISPATCHABLE, r.stdout + r.stderr)
+                    self.assertTrue(r.stdout.startswith(order.NOT_DISPATCHABLE_HEADER + "\n"), r.stdout)
+                    self.assertIn(f"- [{code}] ", r.stdout)
+                    # the only Chinese allowed is the goal item's own text quoted back, the marker words quoted in explanations, or a quoted draft value
+                    rest = _strip_quoted(r.stdout, [items[(3, 2)], "goal.md 第三节第 2 条"])
+                    self.assertIsNone(CJK.search(rest), f"{code}: {r.stdout!r}")
+                    self.assertEqual(r.stderr, "")
+                    reached.add(code)
+        self.assertEqual(reached, documented)
+
+    def test_malformed_pending_question_is_reported_not_a_crash(self):
+        from sia.han import CJK
+        import subprocess
+        import sys
+        for question in (None, 7, ["x"], {"a": 1}):
+            with self.subTest(question=question):
+                draft = {**GOOD, "qa": [{"question": question, "answer": "", "status": "pending"}]}
+                j = order.judge(draft, LINES)
+                self.assertFalse(j.ok)
+                self.assertIn(order.BAD_FORMAT, j.codes())
+                self.assertIn(order.PENDING_QUESTION, j.codes())
+                self.assertIsNone(CJK.search(j.explain()), j.explain())
+        draft = {**GOOD, "qa": [{"question": None, "answer": "", "status": "pending"}]}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "draft.json"
+            p.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+            r = subprocess.run([sys.executable, "-m", "sia.order", str(p)], capture_output=True, text=True,
+                               cwd=SIA.parent)
+        self.assertEqual(r.returncode, order.EXIT_NOT_DISPATCHABLE, r.stdout + r.stderr)
+        self.assertIn(f"- [{order.BAD_FORMAT}] ", r.stdout)
+        self.assertIn(f"- [{order.PENDING_QUESTION}] ", r.stdout)
+        self.assertIsNone(CJK.search(r.stdout), r.stdout)
+        self.assertEqual(r.stderr, "")
 
 
 class SourceLanguage(unittest.TestCase):
