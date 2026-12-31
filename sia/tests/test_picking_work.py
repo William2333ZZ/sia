@@ -13,7 +13,7 @@ PAGE = ROOT / "docs" / "agents" / "picking-work.md"
 ORDER_FORMAT = ROOT / "docs" / "order-format.md"
 TRIAGE_LABELS = ROOT / "docs" / "agents" / "triage-labels.md"
 FIRST_FORM = "选活 Run 自提：goal.md 第三节第 2 条"
-SECOND_FORM = "（p1）#9452"
+SECOND_FORM = "(p1)#9452"
 
 
 def page_text():

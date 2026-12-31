@@ -56,7 +56,8 @@ class Source(unittest.TestCase):
 
     def test_goal_ref_message_names_format(self):
         r = [x for x in judge(with_(PICKING, raw_request="x")).reasons if x.code == order.NO_GOAL_REF]
-        self.assertIn("第三节第 2 条", r[0].text)
+        self.assertIn("fixed form", r[0].text)
+        self.assertIn("docs/order-format.md", r[0].text)
 
     def test_picking_raw_request_needs_goal_item(self):
         for rr in ("x", "选活 Run 自提", "选活 Run 自提：goal.md", "SIA 自己选下一件事",
@@ -131,7 +132,7 @@ class Serves(unittest.TestCase):
     def test_void_serves(self):
         j = judge_c(with_(PICKING, serves="B2.2"))
         self.assertEqual(j.codes(), [order.SERVES_VOID])
-        self.assertIn("作废", j.explain())
+        self.assertIn("void", j.explain())
 
     def test_malformed_serves_is_bad_format(self):
         self.assertIn(order.BAD_FORMAT, judge_c(with_(PICKING, serves="三.2")).codes())
@@ -235,10 +236,11 @@ class SecondClass(unittest.TestCase):
 
     def test_priority_lead_required(self):
         body = "#300 某检查能被空输入绕过：正文要点抄在这里。"
-        for lead in ("（p0）", "（p1）", "（p2）"):
+        for lead in ("(p0)", "(p1)", "(p2)", "（p0）", "（p1）", "（p2）"):
             j = judge(self.draft(references=[{"ref": "#300", "content": lead + body}]))
             self.assertTrue(j.ok, j.explain())
-        for content in (body, "(p1)" + body, "（p3）" + body, "取自 #300（p1）正文要点抄在这里"):
+        for content in (body, "(p3)" + body, "（p3）" + body,
+                        "取自 #300(p1)正文要点抄在这里", "取自 #300（p1）正文要点抄在这里"):
             c = judge(self.draft(references=[{"ref": "#300", "content": content}])).codes()
             self.assertEqual(c, [order.NO_PRIORITY], content)
 

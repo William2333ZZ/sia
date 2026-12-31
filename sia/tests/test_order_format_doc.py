@@ -37,6 +37,37 @@ class OrderFormatDocLanguage(unittest.TestCase):
         for heading in ("## Fields", "### `title` and `why` examples", "## Dispatch check"):
             self.assertIn(heading, text)
 
+    def test_placeholder_examples_are_rejected_by_judge(self):
+        import copy
+        from sia import order
+        from sia.tests.test_order import GOOD, LINES
+        text = DOC.read_text(encoding="utf-8")
+        rows = [line for line in text.splitlines()
+                if line.startswith("| `placeholder_reference` |")]
+        self.assertEqual(len(rows), 1, "placeholder_reference row missing from docs/order-format.md")
+        example_part = rows[0].split("it looks like a placeholder", 1)
+        self.assertEqual(len(example_part), 2, "placeholder examples wording changed; sync this test")
+        examples = re.findall(r"`([^`]+)`", example_part[1])
+        self.assertTrue(examples, "no placeholder examples on the placeholder_reference row")
+        for content in examples:
+            draft = copy.deepcopy(GOOD)
+            draft["references"] = [{"ref": "#10", "content": content}]
+            codes = order.judge(draft, LINES).codes()
+            self.assertIn(order.PLACEHOLDER_REFERENCE, codes,
+                          f"documented placeholder accepted: {content!r}")
+
+    def test_unobservable_acceptance_example_is_not_thin(self):
+        import copy
+        from sia import order
+        from sia.tests.test_order import GOOD, LINES
+        text = DOC.read_text(encoding="utf-8")
+        match = re.search(r"a condition like `([^`]+)` is long enough", text)
+        self.assertIsNotNone(match, "unobservable acceptance example changed; sync this test")
+        draft = copy.deepcopy(GOOD)
+        draft["acceptance"] = [match.group(1)]
+        self.assertNotIn(order.THIN_ACCEPTANCE, order.judge(draft, LINES).codes(),
+                         f"documented long-enough example is thin: {match.group(1)!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

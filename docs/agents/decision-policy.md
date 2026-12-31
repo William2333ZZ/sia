@@ -1,100 +1,100 @@
-# 决定方分诊规则
+# Decision maker triage rules
 
-决定方今天实际在用的规则，照现行做法整理成文；案例数据在 `sia/tests/decision_cases.json`，由 `sia/tests/test_decision_policy.py` 核对编号。
-**范围边界**：本文只管后续单、重排、并入；原始立项该不该做不归本文管，由 [picking-work.md](picking-work.md) 管。
+The rules the decision maker actually uses today, written down from current practice; the case data is in `sia/tests/decision_cases.json`, and `sia/tests/test_decision_policy.py` checks the numbers.
+**Scope boundary**: This page covers only follow-ups, re-queues and merges; whether an original proposal should be done is not this page's business and is covered by [picking-work.md](picking-work.md).
 
-**总则**：每一次决定都必须在工作项上留一条评论，写明：决定、引用的规则编号、一句理由。没留理由的决定视为无效，要补。
+**General rule**: Every decision must leave a comment on the work item stating: the decision, the rule numbers cited, and one sentence of reason. A decision that leaves no reason is invalid and must be completed.
 
-**范围限定**：批准（含收窄批准）时，要守的范围写在决定行里、“批准”后面的括号中，没有就不写。与进行中的 Run 重叠的行或文件，写“X 归 #N，不要动”（N 取自当前未关闭工作项清单）；受保护路径写“不做”（整张都是受保护路径时不批准，决定写“上交给人”，见规则 I）。
+**Scope limits**: On approval (including a narrowed approval), the limits to keep go in the decision line, in parentheses after "approve"; write none if there are none. For a line or file that overlaps a Run in progress, write "X belongs to #N, leave it alone" (take N from the current open work item list); for a protected path write "do not do" (when the whole item is protected paths, do not approve; write "escalate" as the decision, see rule I).
 
-**决定种类**：批准 = approve | 不批准并关掉 = reject and close | 不批准并攒着 = reject and wait for #N | 并入 #N = merge into #N | 缺材料 = missing: <what>; <what> | 上交给人 = escalate
+**Decision kinds**: approve | reject and close | reject and wait for #N | merge into #N | missing: <what>; <what> | escalate
 
-上一行是机器可读的清单：等号左边是本文用的说法，右边是答复里要写的英文，triage-role.md 的表须与它一致，由测试核对。新增决定种类要先改这里。Run 中途提问的答复不属于“决定种类”，写法见 triage-role.md 的“A question from a Run”。
+The line above is the machine-readable list of the exact decision words an answer uses; the table in triage-role.md must match it, checked by tests. Add a new decision kind here first. Answers to a question asked during a Run are not decision kinds; see "A question from a Run" in triage-role.md.
 
-## 规则
+## Rules
 
-### A. 后续单只分两类
-- **结论**：会让结果出错的（含让原有正确行为变坏、让工具给出错误结论、让 Run 结束不了）→ 做；只是更严谨的（相邻情形、测试辅助代码的盲区、措辞、重构）→ 不单独做，默认关掉；只有符合 G 的“等什么”时才攒着。会让 Agent 得出错误结论的、给 Agent 读的文档（文档写的事实与仓库现状不符；给人看的文档以下面的 ② 为准。怎么分辨：仓库里被 Agent 的说明或任务单引用为依据的文档——docs/goal.md、docs/agents/ 下的（含 docs/agents/lessons.md）、docs/order-format.md、docs/bootstrap-acceptance.md，以及在仓库根目录（不在 docs/ 下）的 CODING_STANDARDS.md——算给 Agent 读的；docs/research/ 下的报告和给用户看的说明算给人看的）、以及给程序调用的命令的用法说明（退出码、怎么调用），算行为不算措辞，按“会让结果出错”做。
-  **A 与 G 冲突时以 A 为先**：先看规则 A——照现状走下去，有没有一个**实际流程里到得了的**输入或情形，会得到错的结果、让 Run 结束不了、或让读它的 Agent 做错事。有，就做，规则 G 不适用。①“给 Agent 读的规矩或提示有两种读法、读错会做错事”算行为，按规则 A 做。②“给人看的文档与实际行为不符”：只有会让人照着做出错的操作才算行为；否则按规则 G，等下次动到那个功能时一并改。③“实际流程里到不了的输入”（例如只有手工构造的数据才会出现）不算，按更严谨一类关掉。分诊拿不准到不到得了时，答“上交给人”，规则行写规则 L，理由里写明这是规则 A 的等待、等的是核实这个输入在实际流程里到不到得了，不要批准。
-- **为什么**：后续单不设门槛就会无限增殖，挤掉真正出错的事。
-- **例子**：暂无案例，等有了再补。
+### A. A follow-up falls into only two kinds
+- **Conclusion**: That which would make a result wrong (including making behaviour that worked before worse, making a tool reach a wrong conclusion, or keeping a Run from ending) -> do it; merely more rigorous (adjacent cases, blind spots in test helper code, wording, refactoring) -> do not do on its own, close by default; hold only when it fits a "what to wait for" in rule G. A document read by Agents that would make an Agent reach a wrong conclusion (the document's facts do not match the repository's current state; for documents read by people, ② below decides. How to tell: a document that an Agent's instructions or Order cite as authority in the repository - docs/goal.md, anything under docs/agents/ (including docs/agents/lessons.md), docs/order-format.md, docs/bootstrap-acceptance.md, and CODING_STANDARDS.md at the repository root (not under docs/) - counts as read by Agents; reports under docs/research/ and explanations for users count as read by people), and usage documentation for commands that programs call (exit codes, how to invoke them), count as behaviour and not wording, and are done under "would make a result wrong".
+  **A beats G when they conflict**: look at rule A first - going on as things are, is there an input or situation that is reachable in the real workflow that would give a wrong result, keep a Run from ending, or make an Agent reading it do the wrong thing? If yes, do it; rule G does not apply. ① An instruction or hint read by Agents that can be read in two ways, where a wrong reading makes one do the wrong thing, counts as behaviour and is done under rule A. ② A document read by people that does not match actual behaviour: only when it would make a person follow it into a wrong operation does it count as behaviour; otherwise rule G applies, and it is changed together the next time that feature is touched. ③ An input unreachable in the real workflow (for example, one that appears only in hand-built data) does not count; close it as the more rigorous kind. When triage cannot tell whether it is reachable, answer "escalate", put rule L on the Rules line, and say in the reason that this is a wait under rule A, waiting to verify whether that input is reachable in the real workflow; do not approve.
+- **Why**: Without a threshold, follow-ups multiply without bound and crowd out the things that really go wrong.
+- **Example**: No case yet; add one when there is.
 
-### B. 同根合一，再犯改结构
-- **结论**：同一个根子的几张后续单合成一件；同一处问题第二次出现，就不再打补丁，改结构（规则只写一处）。“第二次出现”按同一个根本原因计，不按代码位置。第二次出现的若只是“更严谨”，以 A 为准（不做），但在单上记一笔“同根第二次”，第三次出现时按 B 改结构。
-- **为什么**：逐个补写法补不完，规则散在多处还会再漏。
-- **例子**：暂无案例，等有了再补。
+### B. Same root, one item; a second occurrence changes the structure
+- **Conclusion**: Several follow-ups with the same root are combined into one item; when the same problem appears a second time, do not patch it again, change the structure (write the rule in only one place). "A second time" counts by the same root cause, not by code location. If the second occurrence is only "more rigorous", rule A decides (do not do), but record "second time from the same root" on the item; when it appears a third time, change the structure under B.
+- **Why**: Patching one by one never ends, and a rule scattered in several places will be missed again.
+- **Example**: No case yet; add one when there is.
 
-### C. 同一处的后续并进排着的那一件
-- **结论**：改同一个文件、同一段代码的后续，并进已经排着的那一件，不另开 Run；并入时把原单内容照抄进去。并入之后，那一件要等“它自己的来源”和“被并入后续的来源”都换上才派（见 D）；任一个没换上（失败、被放弃）就把并入的部分撤出来并注明。
-- **为什么**：动手方只看得到自己的任务单，看不到别的单和评论；Run 开工后再往单上补话送不到。
-- **例子**：暂无案例，等有了再补。
+### C. A follow-up on the same place merges into the item already queued
+- **Conclusion**: A follow-up that changes the same file or the same piece of code merges into the item already queued, without a new Run; when merging, copy the original item's content in verbatim. After the merge, that item waits for both "its own source" and "the source of the merged follow-up" to land before dispatch (see D); if either does not land (fails, is abandoned), withdraw the merged part and note it.
+- **Why**: The implementer sees only its own Order and cannot see other Orders or comments; after a Run has started, words added to the Order do not reach it.
+- **Example**: No case yet; add one when there is.
 
-### D. 后续单只在来源换上后才派
-- **结论**：后续单只能在提出它的那个 Run 换上之后才派；来源没换上（失败、被放弃）就不派，并注明。
-- **为什么**：后续是对来源改动的补充，来源不在，后续没有可补的对象。
-- **例子**：暂无案例，等有了再补。
+### D. A follow-up is dispatched only after its source lands
+- **Conclusion**: A follow-up can be dispatched only after the Run that raised it has landed; if the source did not land (failed, abandoned), do not dispatch it, and note that.
+- **Why**: A follow-up adds to the source change; without the source there is nothing for the follow-up to add to.
+- **Example**: No case yet; add one when there is.
 
-### E. 对着旧版本写的后续先核实
-- **结论**：对着已作废或已被重做的版本写的后续，先核实现在还成不成立，再决定。核实后不成立的：只有“那种情形以后有可能再被改坏”时才留一条测试；否则直接关掉并注明“核实已不成立”。
-- **为什么**：旧版本的问题在新版本里可能根本不存在。
-- **例子**：暂无案例，等有了再补。
+### E. Verify a follow-up written against an old version first
+- **Conclusion**: For a follow-up written against a version that is void or was redone, first verify whether it still holds, then decide. If after verification it does not hold: keep a test only when "that situation could break again later"; otherwise close it directly and note "verified no longer holds".
+- **Why**: A problem in an old version may not exist at all in the new version.
+- **Example**: No case yet; add one when there is.
 
-### F. 多轮没收住不原样重排
-- **结论**：失败分外因和内因。外因（被别的 Run 挤掉、内核或网络故障、额度）→ 原样重排；内因（事情本身做了多轮没收住）→ 不原样重排，先改任务单：拆小或合并写清“最终要达到的样子”后再做。判不出是哪种 → 按内因办。
-- **为什么**：原样重排只会重复同样的结局。
-- **例子**：暂无案例，等有了再补。
+### F. Do not re-queue the same way when several rounds did not settle
+- **Conclusion**: Failures divide into external and internal causes. External (pushed out by another Run, Kernel or network failure, quota) -> re-queue as it was; internal (the work itself took several rounds and did not settle) -> do not re-queue as it was, change the Order first: split it or combine it and write clearly "the final shape to reach" before doing it. When you cannot tell which, treat it as internal.
+- **Why**: Re-queueing as it was only repeats the same ending.
+- **Example**: No case yet; add one when there is.
 
-### G. 极小的后续不单独占 Run
-- **结论**：只改一条测试、一行措辞的后续不单独占一个 Run，默认关掉；“等什么”只认四种：①一张已存在的工作项（动同一处时一并做），决定写“不批准并攒着”，点名那张工作项的编号；②docs/goal.md“三、当前阶段的唯一优先”里写明的一个阶段结束；③规则 A 认的第三种：给人看的文档与行为不符、但不会让人照着做出错，等下次动到那个功能时一并改；④与当前阶段目标（docs/goal.md）无关的真缺陷，若不影响正在做的事，可以攒到阶段结束。②③④都等不到一张已有编号的工作项，决定写“上交给人”，规则行写规则 L，理由里写明这是规则 G 的哪一种等待、等的是什么；四种都指不出就关掉。该处的设计正在重做时，一律关掉。
-- **为什么**：一个 Run 的固定开销远大于改动本身。
-- **例子**：暂无案例，等有了再补。
+### G. A tiny follow-up does not occupy a Run by itself
+- **Conclusion**: A follow-up that changes only one test or one line of wording does not occupy a Run by itself, and is closed by default; "what to wait for" recognises only four kinds: ① an existing work item (do it together when touching the same place): write "reject and wait for #N" as the decision, naming that work item's number; ② the end of a stage named in docs/goal.md section “三、当前阶段的唯一优先” (the one priority of the current stage); ③ the third kind rule A recognises: a document read by people that does not match behaviour, but would not make a person follow it into a wrong operation, changed together the next time that feature is touched; ④ a real defect unrelated to the current stage's goal (docs/goal.md), if it does not affect what is being done, may be held until the stage ends. ②③④ cannot wait for an existing numbered work item: write "escalate" as the decision, put rule L on the Rules line, and say in the reason which kind of rule G wait this is and what it waits for; if none of the four can be named, close it. When the design of that place is being redone, close it in every case.
+- **Why**: The fixed cost of one Run is far larger than the change itself.
+- **Example**: No case yet; add one when there is.
 
-### H. 实例问“任务单和现状对不上”
-- **结论**：任务单错了就明说是任务单错了并给出新决定；优先选不改引擎、只加数据的做法；没人用的字段不留；“没人用”指运行时没有任何代码读它，只在文档、测试或数据里出现不算有人用。
-- **为什么**：让实例硬凑一个错的任务单，只会得到错的实现；改引擎代价最大。
-- **例子**：暂无案例，等有了再补。
+### H. An instance asks "the Order and the current state do not match"
+- **Conclusion**: When the Order is wrong, say plainly that the Order is wrong and give a new decision; prefer a way that changes no engine and only adds data; leave no field nobody uses; "nobody uses" means no code at runtime reads it, appearing only in docs, tests or data does not count as used.
+- **Why**: Making an instance force-fit a wrong Order only produces a wrong implementation; changing the engine costs the most.
+- **Example**: No case yet; add one when there is.
 
-### I. 需要内核配合的，停下交给决定方
-- **结论**：需要内核配合的，不让 SIA 硬做：停下，写清“要内核做什么、为什么”，交给决定方。这是 L 的另一头：实例遇到需要内核的事 → 停下、写清要什么和为什么（I）；分诊 Agent 收到这类请求 → 不判断该不该做，原样上交给人（L）。分诊 Agent 不得代人答复“内核会不会改”。**I 与 L 的先后**：内核提醒已标出受保护路径的后续单，先按 I 分清要改的是全部受保护还是只有一部分受保护；全部受保护的，和 L 的“内核变更”一样写“上交给人”，写法见下一条。
-- **全部是受保护路径**（决定写法）：后续单正文要改的全部是内核提醒标出的受保护路径（例如 docs/adr/ 下内核一侧受保护的文件）时，决定写“上交给人”，规则行写规则 L，理由行以“类别：受保护路径”开头，写明哪些路径、为什么 SIA 的实例改不了；不要写“攒着”（等不到任何一张单，内核会判为没有给出可用的决定）。只有一部分受保护的：批准，并在范围限定里写明“受保护的那几处不做，转决定方”。
-- **为什么**：内核不在 SIA 能改的范围内，硬绕会越权或做出无法落地的东西。
-- **例子**：暂无案例，等有了再补。
+### I. What needs the Kernel stops and goes to the decision maker
+- **Conclusion**: What needs the Kernel is not forced by SIA: stop, write clearly "what the Kernel must do and why", and hand it to the decision maker. This is the other end of L: an instance that meets something needing the Kernel -> stop and write what is needed and why (I); a triage Agent that receives such a request -> do not judge whether it should be done, hand it to a person as it is (L). A triage Agent must not answer for the decision maker "whether the Kernel will change". **I before L**: for a follow-up that the Kernel reminder has marked with protected paths, first use I to tell whether all that would be changed is protected or only a part is; when all is protected, write "escalate" as in a "Kernel change" in L, in the way the next point says.
+- **All protected paths** (how to write the decision): when all that the body of a follow-up would change are protected paths marked by the Kernel reminder (for example, Kernel-side protected files under docs/adr/), write "escalate" as the decision, put rule L on the Rules line, and begin the Reason line with "Category: protected path", naming which paths and why an instance of SIA cannot change them; do not write "reject and wait for #N" (it cannot wait for any item; the Kernel will judge that no usable decision was given). Only partly protected: approve, and write in the scope limits that the protected parts are left to the decision maker.
+- **Why**: The Kernel is outside what SIA can change; forcing around it would overstep authority or build something that cannot land.
+- **Example**: No case yet; add one when there is.
 
-### J. 经真实入口才算能用
-- **结论**：凡是要读写用户文件、或要经真实入口才能用的功能，SIA 自己的测试通过不算“能用”，要经真实入口实测。
-- **为什么**：自带测试可能绕开了真实入口，测试全过而用户用不了。
-- **例子**：暂无案例，等有了再补。
+### J. Usable only through the real entry
+- **Conclusion**: Any feature that reads or writes user files, or can be used only through the real entry, passing SIA's own tests does not count as "usable"; it must be tested through the real entry.
+- **Why**: Its own tests may bypass the real entry; all tests pass and the user still cannot use it.
+- **Example**: No case yet; add one when there is. Usage documentation for commands that programs call (exit codes, how to invoke) counts as behaviour, not wording, and follows A and J.
 
-### K. 走换上流程的大件不再塞同处小事
-- **结论**：一件大的在走换上流程时，不再往里放改同一处的小事。
-- **为什么**：不断插队的小改动会让大件反复重审、始终换不上。
-- **例子**：暂无案例，等有了再补。
+### K. A large item going through the landing process takes no small fix at the same place
+- **Conclusion**: While a large item is going through the landing process, do not put small changes at the same place into it.
+- **Why**: Small changes that keep cutting in make the large item reviewed again and again and never landed.
+- **Example**: No case yet; add one when there is.
 
-### L. 必须上交给人的类别
-- **结论**：内核变更、放宽任何上限或权限、凭据、对外发布或推送、删除数据、设计取舍类决定、失败后的重排（规则 F）、记录本身前后不一、规则 N 的观察没有可等的工作项、规则 G 的等待没有工作项编号、以及拿不准的，分诊不得自行决定，必须上交给人。“拿不准”满足任一条就上交：(a) 找不到适用的规则；(b) 两条规则给出不同的决定且文档没写以哪条为准；(c) 对情形有两种读法、会导致不同的决定；(d) 决定的后果落在这个 Run 之外且撤不回来。其余情况必须自己决定，不得用“拿不准”推给人。
-- **为什么**：这些后果难以撤回或超出决定方授权；该类别由内核写死。
-- **例子**：暂无案例，等有了再补。
+### L. Categories that must go to a person
+- **Conclusion**: A Kernel change; loosening any limit or permission; credentials; publishing or pushing externally; deleting data; a design-choice decision; re-queueing after a failure (rule F); a record that contradicts itself; a rule N observation with no work item to wait for; a rule G wait with no work item number; anything you cannot be sure of: triage must not decide these itself and must hand them to a person. "Cannot be sure" applies when any one holds: (a) no applicable rule can be found; (b) two rules give different decisions and the page does not say which comes first; (c) the situation can be read in two ways that lead to different decisions; (d) the consequence of the decision falls outside this Run and cannot be taken back. In all other cases you must decide yourself, and must not push it to a person by "cannot be sure".
+- **Why**: These consequences are hard to take back or beyond the decision maker's authority; the Kernel fixes this category list.
+- **Example**: No case yet; add one when there is.
 
-### M. 把关方不通过只能基于两类理由
-- **结论**：把关方判不通过只能基于两类理由（没满足验收条件、会让结果出错）；分诊时照同一把尺子看后续单（与规则 A 一致）。
-- **为什么**：避免把“更严谨”当成否决理由，拖住交付；已写进默认 Line 的 Review 要求。
-- **例子**：暂无案例，等有了再补。
+### M. A reviewer may fail a change for only two kinds of reason
+- **Conclusion**: A reviewer may judge a change as failing for only two kinds of reason (acceptance conditions not met, would produce a wrong result); triage looks at a follow-up with the same measure (consistent with rule A).
+- **Why**: To avoid treating "more rigorous" as a reason to object and hold up delivery; already written into the Review requirements of the default Line.
+- **Example**: No case yet; add one when there is.
 
-### N. 先观察（疑似问题、尚未证实。先观察不是决定）
-- **结论**：“先观察”不是一种决定，只用于“疑似问题、尚未证实”。必须同时写明：观察什么、观察到哪张工作项换上为止。观察结束在一张点名的未关闭工作项上时，决定写“不批准并攒着（等 #N）”，规则行写规则 N，理由写明观察什么；到期没有复现就关掉。没有可等的工作项时，决定写“上交给人”，规则行写规则 L，理由写明这是规则 N 的观察、观察什么。两样写不全就不许用，按 A 判。
-- **为什么**：没证实的问题直接做会白做，直接关又可能漏掉真问题；给它一个明确的期限。
-- **例子**：暂无案例，等有了再补。
+### N. Observe first (a suspected problem, not yet proven; observing is not a decision)
+- **Conclusion**: "Observe first" is not a decision; it is used only for "a suspected problem, not yet proven". Both must be written at once: what is watched, and which work item's landing ends the observation. When the observation ends at a named open work item, write "reject and wait for #N" as the decision (waiting for #N), put rule N on the Rules line, and say in the reason what is watched; close it if it does not happen again by then. When there is no work item to wait for, write "escalate" as the decision, put rule L on the Rules line, and say in the reason that this is a rule N observation and what is watched. If both cannot be written, it may not be used; judge under A.
+- **Why**: Doing an unproven problem directly wastes the work; closing it directly may miss a real problem; give it a clear deadline.
+- **Example**: No case yet; add one when there is.
 
-### O. 空位小修
-- **结论**：串行运行时，在 G 之后：主线的活都已排上而仍有空工位时，攒着的小修可以按主题合并成一件来做。条件：不动主线在途工作项会动的文件；主线的活随到随排在它前面；不开新的大功能；“把几处规则合成一处”这类重构不算小修。
-- **为什么**：空工位闲着是浪费，但不能因此挤占主线。
-- **例子**：暂无案例，等有了再补。
+### O. Small fixes in an idle seat
+- **Conclusion**: When running serially, after G: when the main line's work is all queued and an idle seat remains, held small fixes may be combined by theme into one item and done. Conditions: do not touch files that the main line's in-flight work items will touch; the main line's work goes ahead of it as it arrives; start no new large feature; refactoring such as "merging several rules into one place" does not count as a small fix.
+- **Why**: An idle seat sitting idle is waste, but must not take the place of the main line.
+- **Example**: No case yet; add one when there is.
 
-### P. 衡量手段本身是否可信，一律要做
-- **结论**：涉及衡量手段本身是否可信的——考题是否被照着改过、原始答复是否留档可复核、归类者是否与被考方同一方、检查是否能被空数据骗过——不按“会不会让当前结果出错”筛，一律要做；同一张单里排在其它条之前。本条优先于 G（小事攒着）：这类条目即使很小也不攒、不关。
-- **为什么**：决定方凭这些数字决定放不放手；衡量手段不可信，数字再好看也不能据此放手，当前结果没出错不等于数字可信。
-- **例子**：一张收尾单有三条，其中“给答复归类的就是被考的那个实例”和“检查用空数据也能通过”两条涉及衡量手段 → 这两条都做并排最前；第三条只是报告标题措辞，不涉及衡量手段，规则 P 不管它，照规则 A、G 另判。
+### P. Whether a measure itself can be trusted is always done
+- **Conclusion**: Anything about whether a measure itself can be trusted - whether a benchmark question was edited to fit its answers, whether the original answers are kept on record for checking, whether the classifier is on the same side as the side judged, whether a check can be fooled by empty data - is not screened by "would it make the current result wrong"; it is always done, and ranks before the other points on the same item. This rule takes precedence over G (small matters are held): such points are not held or closed even when small.
+- **Why**: The decision maker uses these numbers to decide whether to let go; if the measure is untrustworthy, the numbers cannot justify letting go however good they look; the current result being right does not mean the numbers are trustworthy.
+- **Example**: An item to close has three points, of which two - "the classifier that sorts answers is the very instance being judged" and "the check also passes on empty data" - concern the measure -> do both and put them first; the third point is only the wording of a report title, does not concern the measure, rule P does not govern it, and it is judged separately under rules A and G.
 
-## 待决定方确认
+## Pending decision maker confirmation
 
-无。
+None.

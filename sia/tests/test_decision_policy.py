@@ -10,11 +10,12 @@ POLICY = (ROOT / "docs/agents/decision-policy.md").read_text(encoding="utf-8")
 CASES = json.loads(
     (Path(__file__).parent / "decision_cases.json").read_text(encoding="utf-8")
 )["cases"]
+RULE_IDS = set("ABCDEFGHIJKLMNOP")
 
 
 def policy_rules():
     """Map rule id to its section text."""
-    body = POLICY.split("## 规则", 1)[1].split("## 待决定方确认", 1)[0]
+    body = POLICY.split("## Rules", 1)[1].split("## Pending decision maker confirmation", 1)[0]
     parts = re.split(r"^### ([A-Z])\. ", body, flags=re.MULTILINE)
     return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
 
@@ -37,49 +38,90 @@ class DecisionPolicy(unittest.TestCase):
         cited = {r for c in CASES for r in c["rules"]}
         for rid, text in policy_rules().items():
             self.assertTrue(
-                rid in cited or "暂无案例" in text, f"rule {rid} has no case"
+                rid in cited or "No case yet" in text, f"rule {rid} has no case"
             )
 
     def test_each_rule_has_conclusion_reason_example(self):
         for rid, text in policy_rules().items():
-            for label in ("**结论**", "**为什么**", "**例子**"):
+            for label in ("**Conclusion**", "**Why**", "**Example**"):
                 self.assertIn(label, text, f"rule {rid} lacks {label}")
 
+    def test_all_rule_identifiers_are_retained(self):
+        self.assertEqual(set(policy_rules()), RULE_IDS)
+
     def test_new_rules_in_body(self):
-        self.assertIn("范围边界", POLICY)
-        self.assertIn("没留理由的决定视为无效", POLICY)
+        self.assertIn("**Scope boundary**", POLICY)
+        self.assertIn("A decision that leaves no reason is invalid", POLICY)
         rules = policy_rules()
-        for rid, words in (("N", ("观察什么", "到期没有复现就关掉")), ("O", ("空位小修", "不算小修"))):
+        for rid, words in (("N", ("what is watched", "close it if it does not happen again by then")),
+                           ("O", ("Small fixes in an idle seat", "does not count as a small fix"))):
             for w in words:
                 self.assertIn(w, rules[rid])
-        self.assertNotIn("原话", rules["O"])
-        self.assertNotIn("如果串行那种", rules["O"])
-        self.assertNotIn("不要浪费主线", rules["O"])
-        self.assertIn("判不出是哪种 → 按内因办", rules["F"])
+        self.assertNotIn("in the owner's words", rules["O"])
+        self.assertNotIn("the owner said", rules["O"])
+        self.assertNotIn("in the owner's own words", rules["O"])
+        self.assertNotIn("original words", rules["O"])
+        self.assertNotIn("if it is the serial kind", rules["O"])
+        self.assertNotIn("do not waste the main line", rules["O"])
+        self.assertNotIn("don't waste the main line", rules["O"])
+        self.assertIn("When you cannot tell which, treat it as internal", rules["F"])
         self.assertIn("三、当前阶段的唯一优先", rules["G"])
+        self.assertIn("the one priority of the current stage", rules["G"])
         goal = (Path(__file__).resolve().parents[2] / "docs/goal.md").read_text(encoding="utf-8")
         self.assertRegex(goal, r"(?m)^## 三、当前阶段的唯一优先")
 
-    def test_rule_o_has_no_han_quoted_personal_speech(self):
+    def test_rule_o_has_no_han_or_quoted_personal_speech(self):
+        from sia.han import CJK
         o = policy_rules()["O"]
-        self.assertNotIn("原话", o, "规则 O 里还有“原话”标记")
-        for quoted in re.findall(r"“([^”]*)”", o):
-            self.assertNotRegex(quoted, r"[，。；：！？]",
-                                f"规则 O 里有用中文引号括起来的一句话：{quoted}")
+        self.assertEqual(CJK.findall(o), [], "rule O still holds Chinese text")
+        for phrase in ("in the owner's words", "the owner said", "the owner's own words"):
+            self.assertNotIn(phrase, o)
+        for quoted in re.findall(r'"([^"]*)"', o):
+            self.assertNotRegex(quoted, r"[,.;:!?]",
+                                f"rule O has a quoted sentence: {quoted}")
 
     def test_agent_doc_list_files_exist(self):
         a = policy_rules()["A"]
-        seg = a.split("怎么分辨：", 1)[1].split("算给 Agent 读的", 1)[0]
+        seg = a.split("How to tell: ", 1)[1].split("counts as read by Agents", 1)[0]
         for name in ("docs/goal.md", "docs/agents/",
                      "docs/order-format.md", "docs/bootstrap-acceptance.md",
                      "docs/agents/lessons.md", "CODING_STANDARDS.md"):
             self.assertIn(name, seg)
         self.assertNotIn("docs/CODING_STANDARDS.md", seg)
-        self.assertNotIn("docs/ 下被", seg)
+        self.assertIn("at the repository root (not under docs/)", seg)
         for rel in ("docs/goal.md", "docs/order-format.md",
                     "docs/bootstrap-acceptance.md", "CODING_STANDARDS.md",
                     "docs/agents/lessons.md", "docs/agents"):
             self.assertTrue((ROOT / rel).exists(), rel)
+
+    def test_every_precedence_statement_is_retained(self):
+        rules = policy_rules()
+        precedence = (
+            ("A", 'hold only when it fits a "what to wait for" in rule G'),
+            ("A", "A beats G when they conflict"),
+            ("A", "look at rule A first"),
+            ("A", "rule G does not apply"),
+            ("A", "otherwise rule G applies, and it is changed together the next time that feature is touched"),
+            ("B", 'If the second occurrence is only "more rigorous", rule A decides (do not do)'),
+            ("B", "when it appears a third time, change the structure under B"),
+            ("C", 'waits for both "its own source" and "the source of the merged follow-up" to land before dispatch (see D)'),
+            ("D", "can be dispatched only after the Run that raised it has landed"),
+            ("E", "first verify whether it still holds, then decide"),
+            ("F", "When you cannot tell which, treat it as internal"),
+            ("H", "prefer a way that changes no engine and only adds data"),
+            ("I", "I before L"),
+            ("I", "first use I to tell whether all that would be changed is protected or only a part is"),
+            ("J", "follows A and J"),
+            ("L", "In all other cases you must decide yourself, and must not push it to a person by \"cannot be sure\""),
+            ("M", "triage looks at a follow-up with the same measure (consistent with rule A)"),
+            ("N", "judge under A"),
+            ("O", "When running serially, after G"),
+            ("O", "the main line's work goes ahead of it as it arrives"),
+            ("P", "ranks before the other points on the same item"),
+            ("P", "takes precedence over G"),
+        )
+        for rid, phrase in precedence:
+            self.assertIn(phrase, rules[rid], f"rule {rid} lost precedence statement: {phrase!r}")
 
     def test_policy_is_linked_from_domain_doc(self):
         domain = (ROOT / "docs/agents/domain.md").read_text(encoding="utf-8")
