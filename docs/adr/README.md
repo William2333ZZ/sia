@@ -146,13 +146,15 @@ Enforced by `kernel/kernels.py`, `tests/test_kernel_switch.py` and `tests/test_i
 
 People see calls, time, tokens and plan windows, never dollars. Each Run is capped by
 `limits.per_attempt_minutes`, by `limits.per_attempt_usd` as a backstop at public prices, and by
-`plan_limits.<program>.per_attempt_calls` (default 80). What a Run waited for its model counts in neither: the time of a
-call that was stopped before the model gave anything, and that call. New dispatch for one program pauses after
-`pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`; while its plan's quota is used
+`plan_limits.<program>.per_attempt_calls` (default 80). A call that was stopped before the model gave anything counts in
+neither. That is known from its tokens, so a stopped call of Codex, which tells none, still counts. New dispatch for one program
+pauses after `pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`; while its plan's quota is used
 up, until the reset; and while its login does not work. A login that a real call refused stays on record until a real
 call goes through, which means that its model answered. A look that asks a model is such a call. One that only finds
 somebody signed in lets the next call try, and each try that is refused doubles the rest before the next look, up to an
-hour. So one trouble is told once, and its end once.
+hour. A quota whose time is over is there again for the person when a real call has ended well: nobody may have named that time, and
+a used-up credit comes back only when somebody adds some. So one trouble is told once and its end once, also when two of them take
+turns in holding a program.
 Claude Code and Codex stand in for each other: a seat that names both works with the one while the quota of the other is
 used up or its login does not work. A seat with any other pair, such as Cursor and Claude Code, waits until both can work.
 In a home where a seat is given to an Agency, none stands in for another.
@@ -295,16 +297,20 @@ While `sia serve` runs, a Run stopped by a crash, by the service manager, by Git
 that does not show whether everyone may read a project (ADR-0025), or by an agent program's model service not being there
 resumes by itself, with waits that grow up to half an hour. It does so at most `self_resume.max_per_run` (3) times. The model
 service has no such cap, unless it is 0: another try costs nothing while the service is away, and a night without it should
-need nobody in the morning. For GitHub and for that config the Kernel looks first, and uses no try while the answer is missing.
+need nobody in the morning. After as many tries without a call that went through, the person hears of it, of one Run for all that
+call the same program and once a day at most. The service may be away, its address may be wrong, or this Run's own request may be
+what breaks it, and an HTTP 500 says nothing of which. For GitHub and for that config the Kernel looks first, and uses no try while
+the answer is missing.
 The model service was not there (`agents.Unavailable`) when a call failed or ran out of time and upstream answered the
 program's last request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last
-try to reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use, a 4xx)
+try to reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use)
 comes first: the gateway cannot tell a request the agent made itself from the program's. The call's recorded outcome
 stays `error`, because a Kernel this one is rolled back to knows no new word there.
 A refusal that the service has for everybody is not held against the work. One kind says so itself: the credit does not cover the
 request (ADR-0035). For any other failed call without a known cause the Kernel asks the same model with the same key for one word
 (`calls.even_a_word`). When that is answered, the program or what it asked was at fault, and the failure counts. When the word is
-turned down too, a person has to put something right, such as a closed account or a wrong address. The program then counts as one
+turned down too, or a page or an error comes in its place, a person may have to put something right, such as a closed account or a
+wrong address. The program then counts as one
 whose login does not work: the person is told once, and the Kernel asks for the word again (ADR-0021). A program that speaks to its
 service by the Responses interface is not asked, because the Kernel does not speak that, so there the failure counts.
 Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, as a Run waiting for its plan does:
@@ -317,7 +323,7 @@ one whose every source is switched off just now, and nothing in the answer tells
 again, with the waits of an outage and no cap, and at once when the Kernel config asks for another model or at another address.
 Its program gets no new work meanwhile, and a person is told once what to change. Picking does not wait on it.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
-cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped
+cap the Kernel tells a person once, and picking no longer waits on that Run, also when it goes on trying. Picking does not wait either on a stopped
 Run that needs a program no slot in the config uses.
 A call that ends in any other error of its program stops nothing. The step is made once more, without the Workflow hearing of
 the first try, and a second error at the same step ends the Run as failed. Of 4,900 calls in one home three Runs died of a

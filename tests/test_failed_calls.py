@@ -179,15 +179,31 @@ class CursorCall(unittest.TestCase):
     def test_a_service_that_refuses_even_one_word_stops_the_run_as_a_login_that_does_not_work(self):
         """An account that is closed, an address or a model that the settings name wrong: nothing that anybody asks there goes through."""
         self.stderr = NOTE + api_error("this account is closed for now", 400)
-        for status in (400, 403, 404, 413, 302):  # SIA follows no redirect
-            with self.subTest(status):
+        account, closed = "It may be the account there, or the address in the settings", {"error": {"message": "closed for now"}}
+        both = {"choices": [{"finish_reason": "stop", "message": {"content": ""}}], **closed}
+        for status, says, why in (*((n, closed, account) for n in (400, 403, 404, 413, 200)),
+                                  *((200, says, account) for says in ("<html>back soon</html>", {"choices": []}, {"status": "ok"}, both)),
+                                  (302, closed, "redirects to another one, which SIA does not follow")):
+            with self.subTest(status, says=says):
                 login_check.forget(self.k, ["cursor"])
-                end = self.paused(200, status, word=(status, {"error": {"message": "closed for now"}}))
+                end = self.paused(200, status, word=(status, says))
                 self.assertEqual((end.stop_kind, self.words), ("login", [[{"role": "user", "content": calls.ONE_WORD}]]))
                 said = login_check.said(self.k, "cursor")
-                for words in ("Not even one word goes through", "It may be the account there", "this account is closed for now"):
+                for words in ("Not even one word goes through", why, "this account is closed for now"):
                     self.assertIn(words, said)
+                self.assertEqual(account in said, why == account)
                 self.assertNotIn(KEY, said)
+
+    def test_a_model_that_answers_one_word_in_an_odd_form_has_answered_it(self):
+        ok = {"finish_reason": "stop", "message": {"content": "ok"}}
+        for says in ({"choices": [ok]}, {"choices": [ok, ok]}, {"choices": [{**ok, "finish_reason": "length"}]}):
+            with self.subTest(says):
+                self.upstream, self.word = [400], (200, says)
+                self.failed()
+
+    def test_a_refusal_before_the_service_went_away_says_nothing_of_the_work(self):
+        self.stderr = api_error("API error (status 400 Bad Request)", 400)
+        self.assertEqual((self.paused(400, 503).stop_kind, self.words), ("model", []))
 
     def test_what_one_word_meets_is_what_the_run_waits_for(self):
         for word, kind in (((401, {}), "login"), ((402, {}), "plan"), ((429, {}), "model"), ((503, {}), "model"),
@@ -382,8 +398,7 @@ class CursorCall(unittest.TestCase):
     def test_a_cause_the_program_states_itself_wins_over_what_the_service_last_answered(self):
         """The agent can ask the gateway itself (a curl for a model that is not there): a 503 to that is no outage."""
         port = "OSError: [Errno 48] Address already in use (while attempting to bind on address ('127.0.0.1', 23456))\n"
-        for stderr, printed, said in (("Error: max turns reached\n", [INIT], "turns"), (port, [], "port 23456"),
-                                      (api_error("API error (status 404 Not Found): model_not_found", 404), [INIT], "404")):
+        for stderr, printed, said in (("Error: max turns reached\n", [INIT], "turns"), (port, [], "port 23456")):
             with self.subTest(said):
                 self.upstream, self.stderr, self.printed = [200, 503], stderr, printed
                 self.failed(said)
@@ -625,14 +640,6 @@ class CarriesOn(CodexCase):
         a, = self.home.attempts()
         self.assertEqual(a["status"], "succeeded", a["reason"])
 
-    def test_a_service_that_stays_down_for_long_costs_no_run_and_no_person(self):
-        works = implementer_ok()
-        self.serve_until_idle({**works, "turns": [*[DOWN] * 6, *works["turns"]]})
-        a, = self.home.attempts()
-        self.assertEqual(a["status"], "succeeded", a["reason"])
-        self.assertEqual([(e["cause"], e["count"]) for e in self.home.events("self_resumed")], [("model", n) for n in range(1, 7)])
-        self.assertEqual(self.home.events("self_resume_gave_up"), [])
-
 
 class Outage(GatesCase):
     """The service is down with a queue of approved Orders: dispatch pauses after `pause_after_failures` Runs."""
@@ -652,7 +659,7 @@ class Outage(GatesCase):
     def test_it_does_not_run_through_the_queue_and_ends_without_a_person(self):
         def back(n: int) -> dict:
             works = impl_writes({f"sia/f{n}.py": f"N = {n}\n"})
-            return {**works, "turns": [*[DOWN] * (5 if n < 3 else 0), *works["turns"]]}
+            return {**works, "turns": [*[DOWN] * (3 if n < 3 else 0), *works["turns"]]}
         self.begin({n: back(n) for n in range(1, 5)}, after=2)
         self.serve()
         self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 4)

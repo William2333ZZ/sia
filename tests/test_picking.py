@@ -1325,9 +1325,10 @@ class WaitingOnRunsInProgress(Case):
         self.setup_busy(["a-0001"])
         self.serve(expect=3)
         k = supervisor.Kernel(self.home.path)
-        for kind, waits in (("model", ["a-0001"]), ("model_gone", [])):
-            self.stop("a-0001", stop_kind=kind)
-            self.assertEqual([a["id"] for a in picking.waits_on(k, k.runs.all())], waits, kind)
+        tried = {"at": time.time(), "cause": "model", "calls": len(k.runs.get("a-0001")["calls"])}
+        for kind, tries, waits in (("model", [tried] * 2, ["a-0001"]), ("model_gone", [], []), ("model", [tried] * 3, [])):
+            self.stop("a-0001", stop_kind=kind, self_resumed=tries)
+            self.assertEqual([a["id"] for a in picking.waits_on(k, k.runs.all())], waits, (kind, tries))
 
     def test_a_config_whose_program_has_a_section_of_its_own_is_read_whole(self):
         """The live config: its slots use Cursor, whose settings are at the top of the file."""

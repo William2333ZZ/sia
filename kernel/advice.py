@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from kernel import (agents, calls, desks, gates, inbox, keeper, launcher, login_check, order_drafts, order_ops, picking, runs,
+from kernel import (agents, calls, desks, gates, inbox, keeper, launcher, order_drafts, order_ops, picking, runs,
                     step, supply, workflow_host)
 from kernel.decision import NO_OPINION
 from kernel.limits import ConfigError
@@ -277,7 +277,7 @@ def _give(k, round_id: str, began: float, finished, asked: list[Thing], extra: d
                                     lambda: limit - (time.monotonic() - started))
     extra.update(program=program, model=result.model or None, seconds=round(time.monotonic() - started, 2), tokens=result.tokens,
                  session=result.session_id)
-    login_check.went_through(k, program, ending, result, time.monotonic() - started)
+    gates.call_ended(k, program, ending, result, time.monotonic() - started)
     if result.stop is not None:  # its plan, login or model service
         step.hold(k, a, program, result, launcher.KEEPER)
     if ending == "ok":

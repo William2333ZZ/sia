@@ -65,7 +65,7 @@ from functools import partial
 from pathlib import Path
 
 from kernel import (agents, calls, decision, desks, filelock, gates, kernel_gate, landing, launcher, merge, ops, order_drafts,
-                    order_ops, projects, review_copy, runs, sandbox_run, supply, version_flow, workflow_host)
+                    order_ops, projects, resuming, review_copy, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
 from kernel.records import Follower, brief, exactly_now, follow, now, warnings
 
@@ -1383,11 +1383,13 @@ def _waiting_on(k, a: dict) -> tuple[list[str], list[str]]:
 
 
 def _stuck(k, a: dict) -> str:
-    """Why this Run gets no further until a person acts; "" when it can. Picking never waits on a stuck Run."""
+    """Why nobody knows when this Run gets further, or why it does not until a person acts; "" when it does. Picking never waits on it."""
     if runs.given_up(a):
         return "The Kernel gave up carrying it on"
     if runs.is_stopped(a) and a.get("stop_kind") == "model_gone":
         return "Its model is not there"
+    if resuming.unanswered(k, a):
+        return "Its model service gave it no answer for a while"
     try:
         used = agents.from_config(agent_of(k.config.raw())).programs
     except ConfigError:

@@ -253,6 +253,13 @@ class AQuestion(unittest.TestCase):
                  "the model asked for a tool, and it was offered none", "")):
             self.assertEqual(read(data, status), (False, why, said), data)
 
+    def test_what_the_service_says_in_the_models_place_is_no_answer_of_the_model(self):
+        for data, its in ((item("Half an"), True), ({"promptFeedback": {"blockReason": "SAFETY"}}, True), (b"<html>", False), ([], False),
+                          ({"status": "ok"}, False), ({"candidates": []}, False), (json.loads(NO_KEY), False),
+                          ({**item("It works.", finish="STOP"), **json.loads(NO_KEY)}, False)):
+            with self.subTest(data):
+                self.assertEqual(gemini.Gemini().replied(data if isinstance(data, bytes) else json.dumps(data).encode()), its)
+
 
 class Proxy:
     """A made-up HTTP proxy that joins a CONNECT to any place on this machine. asked: the lines it was sent. refuses: it says no."""

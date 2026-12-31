@@ -871,7 +871,7 @@ def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | No
                                     lambda: limit - (time.monotonic() - started))
     extra.update(seconds=round(time.monotonic() - started, 2), tokens=result.tokens, session=result.session_id,
                  model=result.model or None, answered=ending == "ok", **result.seen())
-    login_check.went_through(k, name, ending, result, time.monotonic() - started)
+    gates.call_ended(k, name, ending, result, time.monotonic() - started)
     words = brief(f"{result.output}: {result.error}" if model and result.error else result.output, 200)
     if ending == "stopped":
         return "stopped", "It was stopped", extra

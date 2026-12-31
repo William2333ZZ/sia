@@ -282,10 +282,10 @@ class ReviewerStopped(Case):
         f.write_text(json.dumps(cfg, ensure_ascii=False))
 
     def another_run(self, end) -> None:
-        """A Run implemented by fake Codex ends this way. It has used up its own tries: the dispatcher leaves it alone."""
+        """A Run implemented by fake Codex ends this way. It tried again a moment ago: the dispatcher leaves it alone."""
         k = Kernel(self.home.path)
         a = k.runs.create("another Order")
-        a.update(programs={"implementer": "fake-codex", "reviewer": "fake-codex"}, self_resumed=[{"cause": "model", "at": 0}] * 3)
+        a.update(programs={"implementer": "fake-codex", "reviewer": "fake-codex"}, self_resumed=[{"cause": "model", "at": time.time()}] * 3)
         k.runs.end_segment(a, end)
 
     def test_an_outage_in_another_run_does_not_leave_the_review_waiting_for_a_person(self):

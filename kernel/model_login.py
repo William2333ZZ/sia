@@ -582,7 +582,7 @@ def _own_word(k, adapter: agents.Adapter, role: str, model_answers: bool, stoppe
         return adapter.capped(k, "") or agents.Unready(out.output, WAIT)
     if agents.PORT_IN_USE.search(printed.strip()):
         return agents.Unready(out.output, "Try again: it then takes another port.")
-    if out.stop or out.own_cause:  # the service again: it takes a question, and not what the program asks with it
+    if out.stop or out.own_cause or out.turned_down:  # the service again: it takes a question, and not what the program asks with it
         where, fix = agents.asked_for(adapter.settings, role)[1], login_check.what_to_do(k, adapter.name).strip()
         if isinstance(out.stop, agents.Gone) and where.endswith(f".models.{role}"):  # that login leaves this one as it is
             fix = f"Name another model in {where}, in {k.config.real}."

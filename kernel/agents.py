@@ -87,7 +87,8 @@ class CallOutcome:
     # What a person can do about a failed call, in plain words, when its cause is known; "" when it is not.
     fix: str = ""
     # The program itself said what ended the call, and it was not its model service: the gateway's count of answers
-    # does not overrule it (Gateway.ended_by). turned_down: the service was there and refused the request, for no reason that SIA knows.
+    # does not overrule it (Gateway.ended_by). turned_down: the service was there and refused the request, or gave something that is no
+    # answer, for no reason that SIA knows.
     own_cause: bool = False
     turned_down: bool = False
     reading: dict | None = None
@@ -1026,6 +1027,11 @@ class Chat:
     def answer(self, status: int, body: bytes) -> tuple[str | None, str, str]:
         return chat_answer(status, body)
 
+    def replied(self, body: bytes) -> bool:
+        """Whether the model said something in it, in however odd a form, and not the service in its place."""
+        data = _json_object(body)
+        return bool(data.get("choices")) and not data.get("error")
+
 
 @dataclass(frozen=True)
 class OpenCode:
@@ -1550,7 +1556,7 @@ def cursor_failure(stderr: str, session: str, exit_code: int) -> dict:
             status = refused.get("http_status")
             turned_down = isinstance(status, int) and status < 500
             return {"output": f"Cursor said: {wiped(str(refused['message']), CURSOR_REPORT_MAX)}.",
-                    "fix": f"Check {endpoint_settings(Cursor.section)}.", "own_cause": turned_down, "turned_down": turned_down}
+                    "fix": f"Check {endpoint_settings(Cursor.section)}.", "turned_down": turned_down}
     if said == "max turns reached":
         return {"output": f"Cursor reached its cap of {CURSOR_MAX_TURNS} turns for one call before it finished.",
                 "fix": "What it wrote is kept in the workspace; the Kernel takes no result from it, because nothing says a call "

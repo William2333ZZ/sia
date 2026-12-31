@@ -610,7 +610,8 @@ can come late, and SIA never goes by it against your yes.
   once that the login works again: after your repair, or when a call has gone through.
 - A Run stopped by a crash, the service manager or GitHub not answering resumes by itself while `sia serve` runs, up to 3
   times. When its model service is down or does not have the model, it tries again for as long as that takes, at most half
-  an hour after the last try. A used-up credit is waited for like a used-up plan. A Run you stopped waits for you.
+  an hour after the last try. SIA tells you after the third try, and once a day at most. A used-up credit is waited for like a
+  used-up plan, and SIA tells you once. A Run you stopped waits for you.
 - When a program breaks off a step with an error, SIA does that step once more. When it does so twice at the same step,
   the Run fails. When Cursor, Claude Code or Antigravity says that the model's reply grew too long, the step goes on where it
   was, up to three times.
@@ -695,7 +696,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `antigravity` | none | Required when a seat uses `antigravity`: the same settings as `cursor`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
-| `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off. `max_per_run` (3) is no limit for the model service, unless it is 0 |
+| `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off. For the model service `max_per_run` (3) is no limit, unless it is 0: after so many tries SIA tells you, and goes on |
 | `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux). `"saves": true` at a folder: [SIA makes the commits there](#when-sia-makes-the-commits) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
@@ -858,14 +859,14 @@ as a plugin it finds by itself).
   name `sia cursor-login`, which takes a new key; see [Keep it running](#keep-it-running). SIA asks the model
   that was refused for one word every five minutes, and at once when the key file or the config was written. A 401 or 403
   says that the key is still refused. When the service does not answer, SIA tells you both: the key was refused, and
-  nobody could tell since. When it answers the word, the service takes the key, and SIA goes on by itself. In a call, an HTTP 500 or above,
+  nobody could tell since. Once the word does not fail for the key any more, SIA goes on by itself. In a call, an HTTP 500 or above,
   or no answer, means the model service is down: the Run pauses and tries again, as often as it takes. An HTTP 402, or an
   error code that says that the credit does not cover the request, is a used-up plan: SIA tries again every ten minutes.
   An answer with the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run
   pauses at once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on
   by themselves. SIA also asks for that model again now and then, in case it comes back. Any other refusal, such as an
-  HTTP 400, counts against the work only when the model still answers one word. When that is turned down too, it is a login
-  stop: your account there may be closed, or `cursor.base_url` may be wrong.
+  HTTP 400, or a web page in the place of an answer, counts against the work only when the model still answers one word. When
+  that fails in the same way, it is a login stop: your account there may be closed, or `cursor.base_url` may be wrong.
 
 ### What SIA would answer
 

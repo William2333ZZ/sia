@@ -24,7 +24,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
-from kernel import agents, filelock, launcher, limits, login_check, plan_usage, runs, sandbox_run, supply, versions
+from kernel import agents, filelock, gates, launcher, limits, login_check, plan_usage, runs, sandbox_run, supply, versions
 from kernel.records import brief, duration, wiped
 
 
@@ -226,7 +226,7 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
                 out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended, fix="")
             elif out.stop is None and not out.own_cause:  # what the program itself reported says more
                 kind, out = "finished", gw.not_served(out)
-        elif kind == "finished" and not out.ok and out.stop is None and (out.turned_down or not out.own_cause):
+        elif kind == "finished" and not out.ok and out.stop is None and not out.own_cause:
             out = gw.turned_away(out)
             if out.stop is None and getattr(adapter.settings, "api", "chat") == "chat":  # else not a service that the Kernel can ask
                 kind, out = even_a_word(k, a, adapter.name, inst.role, gw.model, kind, out)
@@ -262,7 +262,9 @@ def even_a_word(k, a: dict, program: str, role: str, model: str, kind: str, out:
     stop = agents.Login() if said.turned_down else agents.Unavailable() if asked == "refused" else said.stop
     if stop is None:
         return kind, out
-    why = f"Not even one word goes through at its model service: {said.output}." + (" It may be the account there." if said.turned_down else "")
+    known = said.error in (agents.POINTS_ELSEWHERE, agents.COMPRESSED)  # the gateway's own words; the service's stay in the call's log
+    why = (f"Not even one word goes through at its model service: {said.error if known else said.output}."
+           + (" It may be the account there, or the address in the settings." if said.turned_down and not known else ""))
     return kind, dataclasses.replace(out, stop=stop, output=f"{why} {out.output}", fix="")
 
 
@@ -283,7 +285,7 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
     within timeout seconds.
     It ends as refused, an ending `call` does not have, when the endpoint turned the request down as it is set up: any
     other status of 300 and above (no such address, not allowed, a redirect, too long: outcome.turned_down), or no such model
-    by any status (agents.Gone)."""
+    by any status (agents.Gone). HTTP 200 with a page or an error in place of an answer is outcome.turned_down too, and ends as error."""
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program, role, model)
     gw.unseen = REASONING_MAX
     path, asked = gw.wire.question(model, messages)
@@ -335,8 +337,10 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         gone = isinstance(stop, agents.Gone)
         if not out.ok and stop and not gone:
             out = dataclasses.replace(out, stop=stop, output=gw.hit_text or out.output)
-        elif code >= 300 or gone:
+        elif gone or code >= 300:
             refused, out = True, dataclasses.replace(out, turned_down=not gone, fix=f"Check {agents.endpoint_settings(gw.settings.section)}.")
+        elif not out.ok and not gw.wire.replied(said):
+            out = dataclasses.replace(out, turned_down=True)
     out = dataclasses.replace(out, model=model, tokens=dict(gw.tokens), output=out.output if out.ok else wiped(out.output))
     return out.stop.ending if out.stop else "refused" if refused else "ok" if out.ok else "error", out
 
@@ -385,7 +389,7 @@ def run_triage(k, a: dict, kind: str, matter: str) -> tuple[str | None, str, str
         ending, result = call(k, a, adapter, inst, prompt, budget, cfg, lambda: float("inf"))
     except limits.ConfigError as e:
         return None, policy, str(e)
-    login_check.went_through(k, name, ending, result, time.monotonic() - started)
+    gates.call_ended(k, name, ending, result, time.monotonic() - started)
     cost = result.session_total_usd or Decimal("0")
     spend(a, cost, {"role": launcher.TRIAGE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                     "seconds": round(time.monotonic() - started, 2), "session": result.session_id,

@@ -580,6 +580,7 @@ class Decide(unittest.TestCase):
                 self.assertEqual(v.used_up, when == "person")
         self.assertEqual([resuming.backoff(n, s) for n in (0, 1, 2, 3, 4, 5, 10_000)], [0, 60, 240, 960, 1800, 1800, 1800])
         self.assertEqual([resuming.backoff(n, Settings(backoff_seconds=7200)) for n in (1, 4)], [7200, 7200], "as the person set it")
+        self.assertEqual([resuming.backoff(n, Settings(backoff_seconds=0)) for n in (1, 2, 3, 4)], [0, 0, 60, 60], "no try after the other for ever")
 
     def test_a_model_service_that_was_not_there_is_tried_as_often_as_it_takes(self):
         away = [{"at": T - 1801, "cause": "model"}, {"at": T - 1801, "cause": "model_gone"}] * 500
@@ -594,6 +595,13 @@ class Decide(unittest.TestCase):
                     self.assertEqual(self.verdict(a), ("now", "model_gone"), "the setup changed")
         for kind in ("model", "model_gone"):
             self.assertEqual(self.verdict(run(stop_kind=kind), settings=Settings(max_per_run=0)), ("person", kind), "0 is never")
+
+    def test_only_the_tries_since_the_last_call_that_went_through_count_for_the_model_service(self):
+        tries = [{"at": T - 100, "cause": "model", "calls": n} for n in (1, 2, 3)]
+        for outcomes, when, used_up in (("ok error error error", "later", True), ("error ok error error", "later", False), ("error error error ok", "now", False)):
+            with self.subTest(outcomes):
+                v = decide(run(stop_kind="model", self_resumed=tries, calls=[{"outcome": x} for x in outcomes.split()]), Now(T, can_start=True))
+                self.assertEqual((v.when, v.used_up), (when, used_up))
 
     def test_the_config_key_and_its_mistakes(self):
         self.assertEqual(resuming.settings({}), (Settings(), ""))

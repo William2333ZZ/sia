@@ -95,7 +95,7 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
         if "_answers" in nxt and result.stop is None:  # else the same session gets the answer when the call is made again
             runs.ctx(a)["history"][-1]["resumed"] = True
         program = record_call(k, a, nxt, budget, ending, result, seconds, inst_dir, again)
-        login_check.went_through(k, program, ending, result, seconds)
+        gates.call_ended(k, program, ending, result, seconds)
         end = ending_after_call(k, a, cfg, station_of(a, nxt), program, ending, result, money_left, again, nxt["role"])
         if end is not None:
             break
