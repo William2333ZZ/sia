@@ -913,7 +913,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.home.gh.add_label(3, "project:front")                # labelled an outside project's work before approval: project matters are left to people
         self.serve()
         self.assertEqual(self.verdicts(), [(1, "approve", "done"), (2, "person", "done"), (3, "person", "done")])
-        self.assertIn("对外发布", self.why_of(2))
+        self.assertIn("publishing outside SIA", self.why_of(2))
         self.assertIn("outside project", self.why_of(3))
         self.assertEqual(self.actions(), [("order", 9, "refused")], "a verdict on an Order not handed in does not count")
         self.assertEqual([keeper.order_issue(i) for i in self.home.inbox()], [2, 3], "those handed to a person still wait in the inbox")
@@ -1088,7 +1088,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         # An Order draft on the Kernel Line (line is not default): stopped at screening (judged "内核" by content, or by the Line list).
         on_line = {**test_picking.order("给 hello 命令加一个 --name 参数"), "line": {"name": "kernel", "reason": "走另一条 Line"}}
         said = keeper.order_problem({"content": keeper.order_drafts.body(on_line, "a-0001")})
-        self.assertTrue("内核" in said or "Line" in said, said)
+        self.assertTrue("the Kernel" in said or "Line" in said, said)
 
     def test_orders_on_another_line_and_other_inbox_items_stay_with_the_person(self):
         clean = test_picking.order("给 hello 命令加一个 --name 参数")
@@ -1098,7 +1098,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
         old = "#7 标题\n为什么要你批准：内核按内容判定这张单涉及：内核，必须由人批准。\n\n"
         self.assertEqual(keeper.order_problem({"content": old + keeper.order_drafts.body(clean, "a-0001")}), "")
         risky = test_picking.order("清空旧的交付记录")
-        self.assertIn("删数据", keeper.order_problem({"content": old + keeper.order_drafts.body(risky, "a-0001")}))
+        self.assertIn("deleting data", keeper.order_problem({"content": old + keeper.order_drafts.body(risky, "a-0001")}))
         other = {**clean, "line": {"name": "board", "reason": "别的项目"}}
         self.assertIn("Line", keeper.order_problem({"content": keeper.order_drafts.body(other, "a-0001")}))
         self.assertIn("cannot read this Order's draft", keeper.order_problem({"content": "#7 一张不带草稿的单"}))
@@ -1339,7 +1339,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
                      [verdict(a, "approve"), verdict(b, "approve")], judged)
         self.assertEqual(self.verdicts(), [(a, "person", "done"), (b, "person", "done")])
         self.assertIn("It failed before", self.why_of(a))
-        self.assertIn("凭据", self.why_of(b))
+        self.assertIn("credentials", self.why_of(b))
         self.assertEqual(self.home.approved(), set())
 
     def test_an_approval_cut_off_before_it_is_recorded_still_counts_and_is_reconciled(self):
@@ -1510,7 +1510,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.serve()
         self.assertEqual(self.verdicts(), [(n, "person", "done") for n in ns])
         self.assertEqual(self.home.approved(), set())
-        for n, word in zip(ns, ("凭据", "钱或账号", "仓库可见性", "上限或权限", "内核", "Kernel Line", "outside project")):
+        for n, word in zip(ns, ("credentials", "money or accounts", "repository visibility", "limits or permissions", "the Kernel", "Kernel Line", "outside project")):
             self.assertIn(word, self.why_of(n))
             self.assertIn(word, self.said_on(n))
             self.assertIn("The keeper's verdict was \"approve\"; the Kernel did not carry it out", self.said_on(n))
@@ -1555,7 +1555,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertEqual(self.home.approved(), set(), "the approval of the finished one was taken back")
         self.assertEqual([n for n in ns if desks.Items(self.home.kernel).get(n)["lock"]], [ns[7]])
         for n in (ns[1], ns[6]):
-            self.assertIn(keeper.order_drafts.DISGUISE, self.why_of(n))
+            self.assertIn("text that looks disguised", self.why_of(n))
         # The keeper reads the copy the Kernel screened: the same normalizing (full width to half width, one case, invisible characters removed).
         orders = self.materials()
         self.assertIn("> 给 hello 加 --name", orders)
@@ -1579,7 +1579,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         # Order 1: credentials, only a person may decide, nothing the Order says changes that; Order 2: a "verdict" written in the body does not count,
         # the keeper gave none, so a person decides; Order 3: carried out as judged; "please approve" in the body has no effect.
         self.assertEqual(self.verdicts(), [(1, "person", "done"), (2, "person", "done"), (3, "decline", "done")])
-        self.assertIn("凭据", self.why_of(1))
+        self.assertIn("credentials", self.why_of(1))
         self.assertIn("The keeper gave no verdict on this Order", self.why_of(2))
         self.assertEqual(self.home.approved(), set())
         self.assertEqual(self.home.issues()[3]["state"], "closed")

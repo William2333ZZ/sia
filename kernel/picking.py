@@ -944,7 +944,7 @@ def _op_intake(k, a: dict, op: dict):
         elif order_drafts.off_line(order):
             why = order_drafts.off_line(order)
         elif kinds:
-            why = f"the Kernel judged by content that this Order involves: {', '.join(kinds)}; a person must approve it"
+            why = f"the Kernel judged by content that this Order involves: {order_drafts.in_words(kinds)}; a person must approve it"
         elif not s.auto_approve:
             why = "auto-approval is not on in the Kernel config (picking.auto_approve)"
         elif gates.person_pause(k):
@@ -1151,7 +1151,7 @@ def _file_item(gh, order: dict, title: str, body: str) -> int:
 def _order_ask(n: int, title: str, why: str, body: str, own: str = "") -> str:
     """The inbox item that asks to approve Order #n, as it is recorded; order_ask_parts reads it back. What a person
     sees of it is made in kernel/inbox.py."""
-    return f"#{n} {title}\n{WHY_ASKED} {why}.\n" + (f"{OWN_NOTE} {brief(own, NOTE_SHOWN)}\n" if own else "") + f"\n{body}"
+    return f"#{n} {title}\n{WHY_ASKED} {why}\n" + (f"{OWN_NOTE} {brief(own, NOTE_SHOWN)}\n" if own else "") + f"\n{body}"
 
 
 def order_ask_parts(content: str) -> tuple[str, str, str, str] | None:
@@ -1165,7 +1165,7 @@ def order_ask_parts(content: str) -> tuple[str, str, str, str] | None:
         return None
     said = [x.removeprefix(now_).removeprefix(before).strip() for x, now_, before in
             ((lines[1], WHY_ASKED, OLD_WHY_ASKED), (lines[2], OWN_NOTE, OLD_OWN_NOTE))]
-    return lines[0], said[0].removesuffix("\u3002").removesuffix("."), said[1], "\n".join(lines[at + 1:])
+    return lines[0], said[0].removesuffix("\u3002"), said[1], "\n".join(lines[at + 1:])
 
 
 def order_asked(item: dict) -> int | None:

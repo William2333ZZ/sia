@@ -33,10 +33,30 @@ EXIT_SAID = 4  # `sia open --clicked`: no page, and it said why. An app that was
 # "abandon"; waiting is for an answer to a question or an approval (kernel/decision.py), then it resumes. While
 # stopped, no process runs: no time is counted and nothing is spent.
 PENDING = ("stopped", "limit_reached", "waiting")
-STOPPED_REASON = "Stopped by the decision maker. All agents have ended, and the workspace is kept."
-NO_ANSWER_REASON = "Stopped by the decision maker. The Run did not answer in time, so SIA ended all its agents."
+# Why a Run ended that somebody stopped. end_segment finds out who it was, and puts the others in the place of a person.
+BY_PERSON = "Stopped by the decision maker."
+STOPPED_REASON = f"{BY_PERSON} Everything it ran has ended, and the workspace is kept."
+NO_ANSWER_REASON = f"{BY_PERSON} It did not answer in time, so SIA ended everything it ran, and the workspace is kept."
+NOT_BY_PERSON = {"service": "The system ended SIA (a restart of its service, or a shutdown).",
+                 "guard": "The guard's emergency stop ended it."}
+ASKED_BEFORE = "决定方叫停"  # how a Kernel up to SIA 0.4.0 began each of these reasons, whoever had asked
 SEAT_REASON = ("This Run has no seat now. The Kernel stopped to wait, keeping the workspace and the approval. "
                "When a seat frees up, the running SIA resumes it by itself.")
+
+
+def by_whom(a: dict, reason: str) -> str:
+    """The reason of a stop that somebody asked for, once the Run's `stop_kind` says who it was."""
+    who = NOT_BY_PERSON.get(a.get("stop_kind"))
+    return who + reason.removeprefix(BY_PERSON) if who and reason.startswith(BY_PERSON) else reason
+
+
+def _read(record: str) -> dict:
+    """A Run's record. A stop that a Kernel up to SIA 0.4.0 wrote down is in today's words for whoever reads it (ADR-0038)."""
+    a = json.loads(record)
+    reason = str(a.get("reason")) if isinstance(a, dict) else ""  # a damaged record goes on as it is
+    if reason.startswith(ASKED_BEFORE):
+        a["reason"] = by_whom(a, STOPPED_REASON if reason.startswith(f"{ASKED_BEFORE}\u3002") else NO_ANSWER_REASON)
+    return a
 
 
 @dataclass(frozen=True)
@@ -263,7 +283,7 @@ class RunStore:
     def all(self) -> list[dict]:
         if not self.k.state_dir.exists():
             return []
-        out = [json.loads(p.read_text()) for p in self.k.state_dir.glob("*.json")]
+        out = [_read(p.read_text()) for p in self.k.state_dir.glob("*.json")]
         return sorted(out, key=lambda a: a["number"])
 
     def current(self, also=()) -> list[dict]:
@@ -274,7 +294,7 @@ class RunStore:
         for name in self._awake | (also & self._files.keys()):
             try:
                 with open(self.k.state_dir / name, encoding="utf-8") as f:
-                    read, a = filelock.identity(os.fstat(f.fileno())), json.load(f)
+                    read, a = filelock.identity(os.fstat(f.fileno())), _read(f.read())
             except FileNotFoundError:
                 continue  # gone since the look
             if not unfinished(a) and not self.seated(a):
@@ -324,7 +344,7 @@ class RunStore:
         self._folder = at, time.monotonic() + EVERY_FILE_SECONDS if old else 0.0
 
     def get(self, attempt_id: str) -> dict:
-        return json.loads((self.k.state_dir / f"{attempt_id}.json").read_text())
+        return _read((self.k.state_dir / f"{attempt_id}.json").read_text())
 
     def save(self, a: dict) -> None:
         self.k.state_dir.mkdir(parents=True, exist_ok=True)
@@ -383,6 +403,8 @@ class RunStore:
         if status == "stopped" and a.get("stop_kind") not in resuming.WAITS and resuming.ended_by_guard(self.k, a):
             # The guard's hard stop ended it, whenever it started: a person's stop, decided now (ADR-0033).
             a["stop_kind"] = "guard"
+        if status == "stopped":
+            reason = by_whom(a, reason)
         a.update(status=status, reason=reason, supervisor_pid=owner, agent_pgid=None)
         if owner is None:
             a.pop("began", None)

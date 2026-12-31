@@ -728,9 +728,8 @@ def _unmarked(item: dict, note: str = "") -> list[Line]:
 def _reason(why: str, draft: dict | None = None) -> str:
     """Why the Kernel asks a person, in plain words. draft: the Order's, to name the words the screen stopped at."""
     if m := _SCREENED.search(why):
-        words = {h["category"]: h["word"] for h in order_drafts.sensitive_hits(draft)} if draft else {}
-        found = [order_drafts.REASON_EN.get(x, x) + (f" (it says {_said(brief(words[x], 60))})" if x in words else "")
-                 for x in m[1].split(", ")]
+        words = {order_drafts.REASON_EN[h["category"]]: h["word"] for h in order_drafts.sensitive_hits(draft)} if draft else {}
+        found = [x + (f" (it says {_said(brief(words[x], 60))})" if x in words else "") for x in order_drafts.named(m[1].split(", "))]
         return f"The Kernel screens every Order and stopped this one for: {'; '.join(found)}."
     for pattern, plain in _REASONS:
         if m := pattern.search(why):

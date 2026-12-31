@@ -18,8 +18,9 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
-from kernel import resuming
+from kernel import resuming, supervisor
 from kernel.resuming import Now, Settings, decide
 from kernel.runs import NO_ANSWER_REASON, STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
@@ -336,6 +337,22 @@ class Stops(Case):
                     self.serve(expect=3)
                     self.assertEqual(self.run_()["status"], "stopped")
                     self.assertEqual(self.causes(), [])
+
+
+class NoAnswer(Case):
+    def test_a_stop_that_the_runs_own_process_does_not_answer_is_still_a_persons(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=2)
+        self.approve(1)
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: len(self.home.events("call_started")) >= 1)
+        worker = self.run_()["supervisor_pid"]
+        self.addCleanup(lambda: gone(worker) or os.kill(worker, signal.SIGKILL))
+        os.kill(worker, signal.SIGSTOP)
+        with mock.patch.object(supervisor, "STOP_ACK_SECONDS", 0.5):
+            self.assertEqual(self.kernel().stop()[0], 0)
+        a = self.run_()
+        self.assertEqual((a["status"], a.get("stop_kind"), a["reason"]), ("stopped", "person", NO_ANSWER_REASON))
 
 
 class TerminalClosed(Case):

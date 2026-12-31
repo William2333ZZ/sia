@@ -25,27 +25,16 @@ from kernel import agents, decision, desks, filelock, gates, kernel_flow, plan_u
 from kernel.limits import ConfigError
 from kernel.records import Follower, follow
 
-# How each reason that the Kernel writes for a person's stop starts (runs.STOPPED_REASON, runs.NO_ANSWER_REASON), and
-# how a Kernel up to SIA 0.4.0 started it (ADR-0038). A SIGTERM stop keeps that reason but is marked
-# `stop_kind: service`; a person's stop is marked `stop_kind: person` too.
-PERSON_STOP = ("stopped by the decision maker", "决定方叫停")
-
 
 def person_reason(reason) -> bool:
-    """Whether a stop reason is a person's stop, in either language."""
-    return str(reason or "").lower().startswith(PERSON_STOP)
+    """Whether these are the words for a person's stop. What counts first is the Run's `stop_kind`."""
+    return str(reason or "").startswith(runs.BY_PERSON)
 
 
 def reason_text(a: dict) -> str:
-    """A Run's reason as a person reads it: the record keeps the words that the Kernel knows a person's stop by."""
+    """A Run's reason as the person who decides reads it."""
     reason = a.get("reason") or ""
-    if not person_reason(reason):
-        return reason
-    who = {"service": "The system ended SIA (a restart of its service, or a shutdown).",
-           "guard": "The guard's emergency stop ended it."}.get(a.get("stop_kind"), "You stopped it.")
-    how = ("It did not answer in time, so SIA ended everything it ran" if reason == runs.NO_ANSWER_REASON else
-           "Everything it ran has ended")
-    return f"{who} {how}, and the workspace is kept."
+    return f"You stopped it.{reason.removeprefix(runs.BY_PERSON)}" if reason.startswith(runs.BY_PERSON) else reason
 
 
 # What stopped a Run (`stop_kind`), when the dispatcher may carry it on by itself.

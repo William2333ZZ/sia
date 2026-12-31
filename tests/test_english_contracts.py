@@ -34,8 +34,16 @@ def record(number: int, **fields) -> dict:
 class StoppedByAPerson(unittest.TestCase):
     """A12. A Run a person stopped never carries on by itself, whatever wrote its record."""
 
+    def read(self, **fields):
+        """This stopped Run's record, as each reader in the Kernel gets it from its file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (at := self.store(Path(tmp), service=False)).save(record(1, status="stopped", **fields))
+            [a], [same] = at.all(), at.current()
+            self.assertEqual([a, a], [same, at.get("a-0001")])
+            return a
+
     def decide(self, **fields):
-        v = resuming.decide({"id": "a-0001", "number": 1, "status": "stopped", **fields}, resuming.Now(1e9, can_start=True))
+        v = resuming.decide(self.read(**fields), resuming.Now(1e9, can_start=True))
         return v.when, v.cause
 
     def test_the_reason_in_either_language_and_the_kind_each_mean_a_person(self):
@@ -52,10 +60,13 @@ class StoppedByAPerson(unittest.TestCase):
 
     def test_a_person_reads_the_same_words_for_either_record(self):
         for kind, who in (("person", "You stopped it."), ("service", "The system ended SIA"), ("guard", "The guard's emergency stop ended it.")):
-            now, before = (resuming.reason_text({"stop_kind": kind, "reason": reason}) for reason in (runs.STOPPED_REASON, OLD_STOP))
-            self.assertEqual(now, before)
-            self.assertTrue(now.startswith(who) and now.endswith("Everything it ran has ended, and the workspace is kept."), now)
-        self.assertIn("It did not answer in time", resuming.reason_text({"stop_kind": "person", "reason": runs.NO_ANSWER_REASON}))
+            for now_, before, how in ((runs.STOPPED_REASON, OLD_STOP, "Everything it ran has ended"),
+                                      (runs.NO_ANSWER_REASON, OLD_NO_ANSWER, "It did not answer in time")):
+                recorded = runs.by_whom({"stop_kind": kind}, now_)
+                self.assertEqual(self.read(stop_kind=kind, reason=before), a := self.read(stop_kind=kind, reason=recorded))
+                said = resuming.reason_text(a)
+                self.assertTrue(said.startswith(f"{who}") and f" {how}" in said and said.endswith(", and the workspace is kept."), said)
+                self.assertEqual(recorded == said, kind != "person", "only a person is addressed in other words than the record's")
         self.assertEqual(resuming.reason_text({"stop_kind": "crash", "reason": "Its process ended."}), "Its process ended.")
 
     def store(self, tmp: Path, *, service: bool):
@@ -76,7 +87,7 @@ class StoppedByAPerson(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a = record(1, status="running", spent_usd="0")
             self.store(Path(tmp), service=True).end_segment(a, runs.Paused.stopped())
-            self.assertEqual(a["stop_kind"], "service")
+            self.assertEqual((a["stop_kind"], a["reason"].startswith("The system ended SIA")), ("service", True), a["reason"])
 
 
 class KeeperStatus(unittest.TestCase):
@@ -135,7 +146,9 @@ class PickedOrderInInbox(unittest.TestCase):
 
     def test_an_order_is_known_by_either_what(self):
         for what in (picking.APPROVAL_WHAT, OLD_WHAT):
-            self.assertTrue(keeper._is_order({"kind": "approval", "what": what}))
+            item = {"kind": "approval", "what": what, "content": picking._order_ask(5, "title", "why", "body")}
+            self.assertTrue(keeper._is_order(item))
+            self.assertEqual(picking.order_asked(item), 5)
         self.assertFalse(keeper._is_order({"kind": "approval", "what": triage.LABEL_APPROVAL}))
 
     def test_the_question_body_drops_either_opening(self):

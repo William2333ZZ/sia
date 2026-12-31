@@ -279,8 +279,8 @@ class ReviewCopy(Case):
         a = self.home.attempts()[0]
         copy = Path(a["workspace"]) / "review" / "copy"
         log = self.home.git_log(copy)
-        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"Order #{n}", "start"])
-        for name in ("start", "\u57fa\u7ebf"):  # the second is what SIA's own part up to 0.3.0 types
+        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"Order #{n}", "start (\u57fa\u7ebf)"])
+        for name in ("start", "\u57fa\u7ebf"):  # the second is what SIA's own part up to 0.3.0 looks for
             changed = subprocess.run(["git", "-C", str(copy), "diff", "--name-only", f"{name}..HEAD"], capture_output=True, text=True)
             self.assertIn("feature.py", changed.stdout.split(), changed.stderr)
         self.assertTrue((copy / "feature.py").exists())

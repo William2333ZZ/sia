@@ -585,8 +585,8 @@ class InPlainWords(unittest.TestCase):
         drafts = [{"line": {"name": "web", "reason": "x"}}, {"labels": ["kernel-line"]}]
         orders = {
             **{f"the word screen: {kind}": f"The Kernel judged by content that it involves: {kind}"
-               for kind in (*order_drafts.KIND_EN, order_drafts.KERNEL, order_drafts.DISGUISE, order_drafts.INFERRED, order_drafts.SECRET)},
-            "two kinds": f"The Kernel judged by content that it involves: {', '.join(list(order_drafts.KIND_EN)[:2])}",
+               for kind in (*order_drafts.REASON_EN, *order_drafts.REASON_EN.values(), order_drafts.SECRET)},
+            "two kinds": f"The Kernel judged by content that it involves: {order_drafts.in_words(list(order_drafts.KIND_EN)[:2])}",
             "a project's": keeper.labels_problem(["project:my-app"]), "the Kernel's": keeper.labels_problem([keeper.kernel_flow.LABEL]),
             "another Line": order_drafts.off_line(drafts[0]), "the draft's label": order_drafts.kernel_order(drafts[1]),
             "long": keeper.TOO_LONG, "many": keeper.TOO_MANY_HITS,
@@ -604,8 +604,9 @@ class InPlainWords(unittest.TestCase):
         for why in ("The keeper gave no verdict on this Order", "The keeper did not run this round: no answer", "", "No evidence given: x"):
             self.assertEqual(advice.in_plain_words(why), "SIA leaves this one to you.")
         self.assertEqual(advice.in_plain_words("It has the title of #12, or delivers the same (open): x"), "It looks like the same thing as #12.")
-        self.assertEqual(advice.in_plain_words(f"The Kernel judged by content that it involves: {order_drafts.INFERRED}"),
-                         "It holds an answer that AI guessed and nobody confirmed.")
+        for name in (order_drafts.INFERRED, order_drafts.in_words([order_drafts.INFERRED])):
+            self.assertEqual(advice.in_plain_words(f"The Kernel judged by content that it involves: {name}"),
+                             "It holds an answer that AI guessed and nobody confirmed.")
 
     def test_what_an_agent_wrote_in_a_reason_stays_between_its_marks(self):
         self.assertEqual(advice.in_plain_words("The keeper judged a word screen hit a request (deleting data): \u300cDrop it”. All is well {0}.\u300d"),

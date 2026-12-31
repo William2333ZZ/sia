@@ -34,6 +34,7 @@ FIXED_GIT_DATE = "2000-01-01T00:00:00+0000"
 
 
 START = "start"  # what SIA's own part calls the commit that a change starts from
+START_BEFORE = "基线"  # and what it called it up to 0.3.0: it looks for the message, or for the tag
 
 
 def ensure_workspace(k, a: dict) -> None:
@@ -71,8 +72,8 @@ def _commit_baseline(repo: Path, exact_names: bool = False) -> None:
         _git(repo, "config", "core.ignorecase", "false")
         _git(repo, "config", "core.precomposeunicode", "false")
     _git(repo, "add", "-A", "-f")
-    _git(repo, "commit", "-q", "--allow-empty", "-m", START)
-    for name in (START, "基线"):  # tags, for the `git diff <name>..HEAD` that a station types first. SIA's own part said the second up to 0.3.0
+    _git(repo, "commit", "-q", "--allow-empty", "-m", f"{START} ({START_BEFORE})")
+    for name in (START, START_BEFORE):  # for the `git diff <name>..HEAD` that a station types first
         _git(repo, "tag", name)
 
 

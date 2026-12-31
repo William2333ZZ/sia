@@ -336,7 +336,7 @@ class Approval(Case):
                                 implementers={1: impl_writes({"sia/a.py": "A = 1\n"})})
         self.serve()
         self.assertEqual(self.home.events("order_auto_approved"), [])
-        self.assertIn("删数据", self.home.inbox()[0]["content"])
+        self.assertIn("deleting data", self.home.inbox()[0]["content"])
 
     def test_a_delete_request_shaped_like_a_test_mention_is_not_auto_approved(self):
         # Measured in review round two: the first version's per-word mask took it for a mention like "the test fails after deleting a line", and auto-approval approved it.
@@ -345,7 +345,7 @@ class Approval(Case):
                                 implementers={1: impl_writes({"sia/a.py": "A = 1\n"})})
         self.serve()
         self.assertEqual(self.home.events("order_auto_approved"), [])
-        self.assertIn("删数据", self.home.inbox()[0]["content"])
+        self.assertIn("deleting data", self.home.inbox()[0]["content"])
 
     def test_sensitive_drafts_are_never_auto_approved_whatever_the_draft_says_about_itself(self):
         self.home.setup_picking(
@@ -362,9 +362,9 @@ class Approval(Case):
         self.assertEqual(set(why), {"#1", "#2", "#4", "#5"})
         # Only a mention of the Kernel: auto-approval does not weigh evidence, it is left to the approver (ADR-0034); a Kernel Order by structure, or one raising limits, needs a person.
         self.assertIn("`kernel/limits.py`", why["#1"])
-        self.assertIn("上限或权限", why["#2"])
+        self.assertIn("limits or permissions", why["#2"])
         self.assertIn("'kernel' Line", why["#4"])
-        self.assertIn("the Kernel judged by content that this Order involves: 内核", why["#5"])
+        self.assertIn("the Kernel judged by content that this Order involves: the Kernel", why["#5"])
 
 
 class SensitiveByContent(unittest.TestCase):
