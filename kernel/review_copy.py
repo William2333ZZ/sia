@@ -9,6 +9,7 @@ call runs with `_GIT_ENV`: no user or repository config, no hooks. The orchestra
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import stat
@@ -198,7 +199,8 @@ def _place_lessons(k, a: dict) -> bool:
 def _seen(k, a: dict, copy: Path) -> dict:
     """The fingerprint of the copy the reviewer gets. It is computed from the Kernel's copy, not the work copy:
     whether that changed after the copy does not matter."""
-    seen = {"digest": impl_digest(a, copy), "executables": executables(copy)}
+    base = baseline_dir(k, a) if a.get("kind") == projects.KIND else None
+    seen = {"digest": impl_digest(a, copy, base), "executables": executables(copy, base)}
     if a.get("kind") == projects.KIND and a.get("phase", "work") == "work":
         seen["tree"] = project_tree.candidate_tree(k, a, copy)
     return seen
@@ -320,11 +322,23 @@ def build_review_copy(k, a: dict, in_place: bool = True) -> Path:
     if is_project:
         tracked = subprocess.run(["git", "-C", str(tmp), "ls-tree", "-r", "-z", "--name-only", "HEAD"],
                                  check=True, capture_output=True, env=_GIT_ENV).stdout
+        tracked_paths = set(tracked.split(b"\0")) - {b""}
         _git(tmp, "read-tree", "--empty")
         # Only a file or symbolic link still at that very path counts: one whose parent became a symbolic link, or
         # that became a directory, is no longer tracked.
         # --literal-pathspecs: names in the baseline ([id], *, a leading colon) are literal paths, not patterns.
-        kept = sorted(set(tracked.split(b"\0")) & _entries(tmp))
+        kept = sorted(tracked_paths & _entries(tmp))
+        # A file that a tool makes and no person puts there stays as the baseline has it: a Run's change of it, a link
+        # in its place or a pipe or socket there is no part of the change. Checkout, not writing by hand: git replaces
+        # a link that stands there, and nothing is written through it. Gone from the work copy, it stays gone, as
+        # `read-tree --empty` left it.
+        odd = {os.fsencode(path) for path, what in found.items() if what == "odd"}
+        back = sorted({path for path in tracked_paths & (set(kept) | odd)
+                       if project_tree.by_nobody(os.fsdecode(path))})
+        if back:
+            _git(tmp, "--literal-pathspecs", "checkout", "-q", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul",
+                 input_=b"\0".join(back) + b"\0")
+        kept = [path for path in kept if path not in back]
         if kept:
             _git(tmp, "--literal-pathspecs", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
                  input_=b"\0".join(kept) + b"\0")
@@ -352,27 +366,59 @@ def _place_review_copy(k, a: dict) -> Path:
 # ====================================================================== the bottom line for done
 
 
-def impl_digest(a: dict, root: Path) -> str:
+def impl_digest(a: dict, root: Path, base: Path | None = None) -> str:
     """This Run's work copy fingerprint: the same files as its review copy (a project Run leaves out only .git and
-    .sia, ADR-0025)."""
-    return tree_digest(root, project_tree.is_own) if a.get("kind") == projects.KIND else tree_digest(root)
+    .sia, ADR-0025). For a project Run, a tracked file in a folder __pycache__ or called .DS_Store counts as base
+    has it: the review copy and the staged tree both keep the baseline entry for such a file."""
+    return tree_digest(root, project_tree.is_own, base) if a.get("kind") == projects.KIND else tree_digest(root)
 
 
-def executables(root: Path) -> list[str]:
+def executables(root: Path, base: Path | None = None) -> list[str]:
     """The files in root with the executable bit (the fingerprint does not hold this bit, and a Run in progress during
-    a Kernel switch recorded the old fingerprint, so it is recorded apart)."""
+    a Kernel switch recorded the old fingerprint, so it is recorded apart). base: as in tree_digest."""
     out = []
     for d, dirs, files in os.walk(root):
         dirs[:] = [x for x in dirs if not ownership.is_noise(x)]
-        out += [os.path.relpath(os.path.join(d, n), root) for n in files if not ownership.is_noise(n)
-                and stat.S_ISREG(m := os.lstat(os.path.join(d, n)).st_mode) and m & 0o111]
+        for n in files:
+            if ownership.is_noise(n):
+                continue
+            p = os.path.join(d, n)
+            rel = os.path.relpath(p, root)
+            source = _from_base(Path(p), rel, base)
+            if stat.S_ISREG(m := os.lstat(source).st_mode) and m & 0o111:
+                out.append(rel)
     return sorted(out)
 
 
-def tree_digest(root: Path, outside=ownership.is_noise) -> str:
+def _from_base(path: Path, rel: str, base: Path | None) -> Path:
+    """The file to read for this path of the work copy: the baseline's file where the path is one that a tool makes
+    and no person puts there (project_tree.by_nobody) and the baseline has it as a file or symbolic link."""
+    if base is None or not project_tree.by_nobody(rel):
+        return path
+    kept = base / rel
+    if not os.path.lexists(kept) or os.path.isdir(kept) and not os.path.islink(kept):
+        return path
+    return kept
+
+
+def _digest_entry(h, rel: str, source: Path) -> None:
+    st = os.lstat(source)
+    if stat.S_ISLNK(st.st_mode):
+        h.update(f"L{rel}\0{os.readlink(source)}\0".encode())
+    elif stat.S_ISREG(st.st_mode):
+        h.update(f"F{rel}\0".encode())
+        fh = hashlib.sha256()
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                fh.update(chunk)
+        h.update(fh.digest())
+
+
+def tree_digest(root: Path, outside=ownership.is_noise, base: Path | None = None) -> str:
     """The fingerprint of the work copy's contents (the same files as the review copy: everything outside
-    ownership.NOISE). Symbolic links are not followed."""
-    import hashlib
+    ownership.NOISE). Symbolic links are not followed. base: the baseline whose files count for the paths of
+    project_tree.by_nobody (project Runs)."""
     h = hashlib.sha256()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if not outside(d))
@@ -381,21 +427,12 @@ def tree_digest(root: Path, outside=ownership.is_noise) -> str:
                 continue
             p = Path(dirpath) / name
             rel = str(p.relative_to(root))
-            st = os.lstat(p)
-            if stat.S_ISLNK(st.st_mode):
-                h.update(f"L{rel}\0{os.readlink(p)}\0".encode())
-            elif stat.S_ISREG(st.st_mode):
-                h.update(f"F{rel}\0".encode())
-                fh = hashlib.sha256()
-                fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                with os.fdopen(fd, "rb") as f:
-                    for chunk in iter(lambda: f.read(1 << 20), b""):
-                        fh.update(chunk)
-                h.update(fh.digest())
+            _digest_entry(h, rel, _from_base(p, rel, base))
         for d in dirnames:  # os.walk does not follow symbolic links to directories, but they count in the fingerprint
             p = Path(dirpath) / d
             if p.is_symlink():
-                h.update(f"L{p.relative_to(root)}\0{os.readlink(p)}\0".encode())
+                rel = str(p.relative_to(root))
+                _digest_entry(h, rel, _from_base(p, rel, base))
     return h.hexdigest()
 
 
@@ -406,12 +443,13 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
     root: the copy to check (the candidate the Kernel holds and will install); without it, the work copy."""
     c = runs.ctx(a)
     root = root or Path(c["workspace"]) / "impl"
+    base = baseline_dir(k, a)
+    normalized = base if a.get("kind") == projects.KIND else None
     try:
-        now_digest, now_executables = impl_digest(a, root), executables(root)
+        now_digest, now_executables = impl_digest(a, root, normalized), executables(root, normalized)
     except OSError as e:
         return f"The work copy holds something the Kernel cannot read ({os.path.basename(e.filename or '')}: {e.strerror}). It ends as a failure."
-    base = baseline_dir(k, a)
-    if now_digest == impl_digest(a, base) and now_executables == executables(base):
+    if now_digest == impl_digest(a, base, normalized) and now_executables == executables(base, normalized):
         return ""
     copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
     if not copies:

@@ -1246,6 +1246,15 @@ def made_by_tools(tracked: Iterable[str]) -> list[str]:
     return [x for x in MADE if x in _BY_NOBODY or x.rstrip("/") not in own]
 
 
+def by_nobody(path: str) -> bool:
+    """Whether this path of a project is a file that a tool makes and no person puts there (_BY_NOBODY): one in a folder
+    __pycache__, or one called .DS_Store. A committed one stays as the base tree has it, or gone when it is gone."""
+    folders = {x[:-1] for x in _BY_NOBODY if x.endswith("/")}
+    names = {x for x in _BY_NOBODY if not x.endswith("/")}
+    parts = path.split("/")
+    return parts[-1] in names or bool(folders & set(parts[:-1]))
+
+
 def rules_for(made: Iterable[str], root: Path, paths: Iterable[str]) -> list[str]:
     """What leaves each of these out, as lines of .gitignore. Where a .gitignore among these paths of root takes back something of such a name with
     a !, it alone decides from there down: git takes nothing back from a folder that is left out as a whole."""
@@ -1281,17 +1290,17 @@ def _ignored(repo: Path, copy: Path, dirs: list[str], made: tuple[str, str]) -> 
 
 
 def _copy_candidate(repo: Path, src: Path, copy: Path, tracked, made: Callable[[Iterable[str]], tuple[str, str]]) -> dict[str, str]:
-    """Copy src level by level into copy, and return {path: "file" / "link"} (names exactly as spelled on disk).
+    """Copy src level by level into copy, and return {path: "file" / "link" / "odd"} (names exactly as spelled on disk).
     A directory that is ignored and holds no tracked file (node_modules and the like) is not copied at all; pipes,
-    sockets and the like are skipped; symbolic links are not followed."""
+    sockets and the like are skipped, and their paths stay in the result as "odd" (occupied, but not copiable);
+    symbolic links are not followed."""
     holding = {"/".join(p.split("/")[:i]) for p in tracked for i in range(1, p.count("/") + 1)}
     above: set[str] = set()  # the .gitignore files on the way down
 
     def closed(dirs: list[str]) -> set[str]:
         above.update(x for d in dirs if os.path.isfile(copy / (x := f"{d.rpartition('/')[0]}/.gitignore".lstrip("/"))))
         return _ignored(repo, copy, dirs, made(above)) - holding
-    found = zone_copy.copy_tree(src, copy, skip=is_own, closed=closed)
-    return {path: what for path, what in found.items() if what != "odd"}
+    return zone_copy.copy_tree(src, copy, skip=is_own, closed=closed)
 
 
 def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
@@ -1311,7 +1320,8 @@ def _hash_files(repo: Path, root: Path, paths: list[str]) -> dict[str, str]:
 def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
     """Store the src directory as a tree in the mirror and return the tree id. The index is first read as base_tree:
     tracked files stay tracked (even if .gitignore matches them);
-    only new files that the project's own .gitignore ignores, or that a tool makes, stay out. Files are stored as they are (--no-filters),
+    only new files that the project's own .gitignore ignores, or that a tool makes, stay out. A tracked file that a tool
+    makes and no person puts there (by_nobody) keeps the entry of the base tree, unless it is gone. Files are stored as they are (--no-filters),
     modes are only executable or not, and symbolic links are stored as links.
     src is first copied into the Kernel's own temporary directory, so git never runs in a directory the instance
     holds."""
@@ -1329,17 +1339,22 @@ def stage(repo: Path, src: Path, base_tree: str = EMPTY_TREE) -> str:
         def made(paths: Iterable[str]) -> tuple[str, str]:
             return leaves_out(rules_for(names, copy, paths), Path(tmp) / "made")
         found = _copy_candidate(repo, src, copy, tracked, made)
+        live = {path for path, what in found.items() if what != "odd"}
         new = [x for x in git(repo, *made(found), "ls-files", "-z", "--others", "--exclude-standard", index=index,
                                cwd=copy, work_tree=copy).split("\0") if x]
         info, keep = [], []
         for path, mode in tracked.items():
             if mode == "160000" or not _safe_rel(path):
                 continue  # submodule entries and the Kernel's own directories: as in the base
-            if path in found:
+            if by_nobody(path):
+                if path not in found:
+                    info.append(f"0 {'0' * 40}\t{path}")
+                continue  # as the base has it, also when the Run changed it, made it a link or left a pipe or socket there
+            if path in live:
                 keep.append(path)
             else:
                 info.append(f"0 {'0' * 40}\t{path}")
-        keep += [x for x in new if x not in tracked and x in found and _safe_rel(x)]
+        keep += [x for x in new if x not in tracked and x in live and _safe_rel(x)]
         return _write(repo, index, info + _rows(repo, copy, keep))
 
 
