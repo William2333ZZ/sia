@@ -323,6 +323,12 @@ def warnings(a: dict) -> list[str]:
     return out
 
 
+def given_pull_request(a: dict) -> list[str]:
+    """The line on the pull request that this Run began with (review_copy.pull_request); [] without one. In the text of the pull request
+    that SIA opens it has GitHub show on that one that the two belong together."""
+    return [f"- It was given pull request #{a['pull_request']['number']} to begin with"] if a.get("pull_request") else []
+
+
 def attempt_text(a: dict, stands: str = "", going: float = 0.0) -> str:
     """stands, going: at which station a Run at work is, and how many seconds ago it started or went on (0: not known). Its
     own record counts its time only when it stops."""
@@ -333,6 +339,7 @@ def attempt_text(a: dict, stands: str = "", going: float = 0.0) -> str:
              *([f"- Belongs to an external project: {a['project']['name']}" + (f" ({a['project']['repo']})" if a['project'].get('repo') else "")]
                if a.get("project") else []),
              *([f"- It was given the change of Run {a['last_try']['run']}, which failed at this Order"] if a.get("last_try") else []),
+             *given_pull_request(a),
              f"- Result: {result}" + (f", {stands}" if stands else "")]
     if runs.is_running(a) and a.get("phase") and not stands:
         lines.append(f"- Reached: {phase_plain(a)}")

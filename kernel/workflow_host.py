@@ -107,8 +107,8 @@ def orchestrator_input(a: dict) -> dict:
     request, item = c["request"], desks.order_of(c)
     if item and c.get("order"):  # the Workflow sees an Order shaped like SIA's own
         item = {key: v for key, v in item.items() if key not in ("desk", "repo")}
-    note = (a.get("merge_note") or _last_try(a)) if a.get("phase", "work") == "work" else None
-    if note:  # sent back after a merge conflict (ADR-0016), or a new try: same fields; the request text says what to do about it
+    note = (a.get("merge_note") or _last_try(a) or _pull_request(a)) if a.get("phase", "work") == "work" else None
+    if note:  # sent back after a merge conflict (ADR-0016), or not from nothing: same fields; the request text says what to do about it
         # Under a heading of its own: an Order that SIA drafted ends with a section for programs (order_drafts.body), and no station is shown that.
         note = f"\n\n## From the Kernel, not a part of the Order\n\n{note}"
         request = f"{request}{note}"
@@ -129,10 +129,24 @@ def _last_try(a: dict) -> str:
         return ""
     return (f"Run {last['run']} worked on this Order before and failed: “{last['why']}” The whole change that it left is in "
             "../last-try/change.patch, and what Review said last, perhaps of an earlier form of it, is in ../last-try/review.md. The builder "
-            "begins with that change where it is sound, and then repairs what stopped it. `git apply --reject ../last-try/change.patch` puts "
-            "in all that still fits and names what does not: that is worked in by hand, and the .rej files that it leaves are deleted. Where "
-            "`git log` or `git status` shows that the work copy has the change already, it is not put in again. The reviewer judges the whole "
-            "change anew.")
+            f"begins with that change where it is sound, and then repairs what stopped it. {_PUT_IN.format('last-try')} The reviewer judges "
+            "the whole change anew.")
+
+
+_PUT_IN = ("`git apply --reject ../{}/change.patch` puts in all that still fits and names what does not: that is worked in by hand, and the "
+           ".rej files that it leaves are deleted. Where `git log` or `git status` shows that the work copy has the change already, it is not "
+           "put in again.")
+
+
+def _pull_request(a: dict) -> str:
+    """The note about an open pull request that has to do with this Order (review_copy.pull_request); "" without one."""
+    if not (pr := a.get("pull_request")):
+        return ""
+    return (f"Pull request #{pr['number']}, “{pr['title']}”, is open in this repository, and it names this Order or this Order names it. "
+            "What it changes is in ../pull-request/change.patch, where a picture or another file that is no text is only named, and what its "
+            "author wrote is in ../pull-request/text.md. Where it does what "
+            "this Order asks and is sound, the builder begins with it and does not build the same once more. "
+            f"{_PUT_IN.format('pull-request')} What the Order does not ask stays out. The reviewer judges the whole change anew.")
 
 
 def sanitize_next(a: dict, nxt: dict) -> dict:

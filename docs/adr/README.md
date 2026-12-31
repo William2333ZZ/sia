@@ -972,3 +972,21 @@ A change may not open a terminal or the keychain to this program, nor send its r
 that belongs to Google's own programs.
 Enforced by `kernel/gemini.py`, `kernel/command_tool.py`, `kernel/agents.py` (`Chat`, `Antigravity`, `AntigravityAdapter`),
 `kernel/supply.py`, `tests/test_gemini.py`, `tests/test_command_tool.py` and `tests/test_antigravity.py`.
+
+## ADR-0054. A Run begins with the open pull request that has to do with its Order
+
+The change that an Order asks for may exist already, in a pull request of the owner or of another program. SIA did not see it and built
+the same a second time.
+Now the first Run on an Order gets it. In its workspace, `pull-request/change.patch` is what the pull request changes, as GitHub shows
+it: a picture or another file that is no text is only named there. `pull-request/text.md` is what its author wrote. A note at the end of
+the Order's text tells both stations, as it does for a failed try (ADR-0051).
+It is the newest open one by a trusted account (ADR-0036) that names the Order, that GitHub closes together with it, or that the Order
+names. The one that SIA opens for each Run does not count. SIA looks only in the repository where the Order stands. So an Order in SIA's
+own queue for a project in another repository gets none, not even when it gives the full address.
+The builder sees whether it does what the Order asks, and puts it in. The Kernel does not, for the reasons in ADR-0051. Review judges the
+whole change anew, so nothing passes more easily. A new try goes on with what the failed Run left, and not with the pull request.
+The Kernel neither closes that pull request nor writes on it. Only its author knows whether something in it is still wanted. The one that
+SIA opens for the Run names it, so GitHub shows there that the two belong together.
+It is a help and no condition. When GitHub does not answer, or the change has more than 5 MB, the Run begins from nothing, and the event
+`pull_request_left_out` says why.
+Enforced by `review_copy.pull_request`, `tests/test_last_try.py` and `tests/test_orchestration.py` (`ReturnForFixes`).

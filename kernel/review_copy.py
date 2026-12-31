@@ -2,15 +2,16 @@
 
 `ensure_workspace` commits the workspace's baseline when a Run starts; `build_review_copy` builds the reviewer's
 copy as a commit on that baseline; `tree_digest` and `impl_digest` fingerprint the workspace, and `done_gate` is the
-last check before a Run counts as done. `last_try` hands a new Run what a failed one made of the same Order. Every git
-call runs with `_GIT_ENV`: no user or repository config, no hooks. The orchestrator ops `review_copy`, `run_checks` and
-`remote_check` are here too.
+last check before a Run counts as done. `last_try` hands a new Run what a failed one made of the same Order, and
+`pull_request` what is open on GitHub for it. Every git call runs with `_GIT_ENV`: no user or repository config, no
+hooks. The orchestrator ops `review_copy`, `run_checks` and `remote_check` are here too.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -106,10 +107,10 @@ def last_try(k, a: dict) -> None:
     last, into LAST_TRY. a["last_try"] has the stations told so (workflow_host.orchestrator_input).
     Only of a Run that Review judged: what any other left can be half a change. Not of one that another version overtook
     (`first_base`): its change was brought onto that version and can take out what came with it, and the check before the swap looks
-    only at what came in while a Run worked (version_flow), so nobody would ask the new one. A Run that was sent back with its own
-    change (merge_note) is further than that. Without all this a Run starts from nothing, so no fault here ends it."""
+    only at what came in while a Run worked (version_flow), so nobody would ask the new one. Without all this a Run starts from
+    nothing, so no fault here ends it."""
     into = Path(a["workspace"]) / LAST_TRY
-    if not _order(a) or a.get("phase", "work") != "work" or a.get("history") or a.get("merge_note"):
+    if not _order(a) or _has_begun(a):
         return
     a.pop("last_try", None)
     shutil.rmtree(into, ignore_errors=True)  # stopped before its first call was over, this Run begins once more
@@ -135,6 +136,51 @@ def last_try(k, a: dict) -> None:
     except Exception as e:  # noqa: BLE001
         shutil.rmtree(into, ignore_errors=True)
         k.record.event("last_try_left_out", a["id"], reason=brief(repr(e)))
+
+
+def _has_begun(a: dict) -> bool:
+    """Whether its first call is over. A Run that was sent back with its own change (merge_note) is further than that."""
+    return a.get("phase", "work") != "work" or bool(a.get("history") or a.get("merge_note"))
+
+
+PULL_REQUEST = "pull-request"  # beside LAST_TRY
+_RUN_BRANCH = re.compile(r"(?:^|[/-])a-\d{4,}$")  # SIA's own pull request for a Run
+
+
+def pull_request(k, a: dict) -> None:
+    """Before the first call of a Run: put what an open pull request changes, and what its author wrote, into PULL_REQUEST (ADR-0054). It is
+    the newest one by a trusted account that names this Order or is named in it. a["pull_request"] has the stations told so
+    (workflow_host.orchestrator_input). A Run keeps the one that it was given. A new try goes on with what the last one left (last_try)
+    instead. No fault here ends a Run."""
+    into, order = Path(a["workspace"]) / PULL_REQUEST, desks.order_of(a)
+    if a.get("pull_request") or not order or _has_begun(a):
+        return
+    shutil.rmtree(into, ignore_errors=True)
+    if a.get("last_try") or order.get("repo") != (a.get("project") or {}).get("repo"):  # the numbers of another repository
+        return
+    try:
+        gh, asked = desks.of_run(k, a).gh, f"{order['title']}\n{order['body']}"
+        pr = next((p for p in gh.open_prs() if not _RUN_BRANCH.search(p["head"]) and (
+            order["number"] in p["closes"] or _names(f"{p['title']}\n{p['body']}", gh.repo, order["number"])
+            or _names(asked, gh.repo, p["number"]))), None)
+        if pr is None:
+            return
+        change = gh.pr_diff(pr["number"]).encode(errors="surrogateescape")
+        if not 0 < len(change) <= MAX_LAST_CHANGE:
+            raise ValueError(f"the change of pull request #{pr['number']} has {len(change)} bytes")
+        into.mkdir()
+        (into / "change.patch").write_bytes(change)
+        (into / "text.md").write_text(f"# {pr['title']}\n\n{pr['body']}\n", encoding="utf-8")
+        k.record.event("pull_request_handed_on", a["id"], pull=pr["number"], bytes=len(change))
+        a["pull_request"] = {"number": pr["number"], "title": pr["title"]}
+    except Exception as e:  # noqa: BLE001
+        shutil.rmtree(into, ignore_errors=True)
+        k.record.event("pull_request_left_out", a["id"], reason=brief(repr(e)))
+
+
+def _names(text: str, repo: str, number: int) -> bool:
+    """Whether it says #number, or gives the address of that issue or pull request of this repository."""
+    return re.search(rf"(?:(?<![\w/])#|github\.com/{re.escape(repo)}/(?:issues|pull)/){number}(?!\w)", text, re.IGNORECASE | re.ASCII) is not None
 
 
 def failed_before(k, a: dict) -> dict | None:

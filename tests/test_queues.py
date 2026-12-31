@@ -734,7 +734,7 @@ class ByTheRules(unittest.TestCase):
         writes of code and PRs are checked fresh each time by project_tree._PrivateRepo; a push takes git_remote's address and
         is checked first by project_tree.push."""
         here = {name for name in vars(github_channel.GitHubChannel) if not name.startswith("_")}
-        reads = {"get_issue", "list_issues", "list_finished", "visibility", "files", "read_file", "labels", "find_pr", "get_pr"}
+        reads = {"get_issue", "list_issues", "list_finished", "visibility", "files", "read_file", "labels", "find_pr", "get_pr", "open_prs", "pr_diff"}
         remotes = {"git_remote", "look_remote"}
         self.assertEqual(here - reads - remotes, set(desks._PrivateOnly.WRITES) | set(project_tree._PrivateRepo.WRITES))
 

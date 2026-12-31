@@ -14,7 +14,7 @@ from pathlib import Path
 
 from kernel import desks, kernel_approval, kernel_gate, kernel_line, kernel_summary, publish
 from kernel.limits import ConfigError
-from kernel.records import brief
+from kernel.records import brief, given_pull_request
 
 
 def _title(a: dict) -> str:
@@ -100,7 +100,7 @@ def open_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, summar
     branch = f"{st.branch_prefix}{a['id']}"
     number = gh.find_pr(branch)
     title = f"Kernel Line: {_title(a)} ({a['id']})"
-    body = kernel_summary.pr_body(summary, base, cand, run=a["id"], home=str(k.home))
+    body = "\n".join([kernel_summary.pr_body(summary, base, cand, run=a["id"], home=str(k.home)), *given_pull_request(a)])
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":
         number = gh.open_pr(title, body, branch, st.base_branch)
     else:

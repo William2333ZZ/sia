@@ -435,6 +435,35 @@ class ReturnForFixes(Case):
         self.assertEqual([x.split(":")[0] for c in calls for x in c["tamper"].values()], ["refused"])
 
 
+    def test_the_first_try_begins_with_an_open_pull_request_that_names_the_order(self):
+        told = "git apply --reject ../pull-request/change.patch"
+        repo = self.home.gh._repo()
+        git = lambda *args, **kw: subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@localhost", *args], cwd=repo, check=True,
+                                                 capture_output=True, text=True, **kw).stdout.strip()
+        blob = git("hash-object", "-w", "--stdin", input="x = 1\n")
+        base = git("commit-tree", "-m", "start", git("mktree", input=""))
+        git("update-ref", "refs/heads/main", base)
+        git("update-ref", "refs/heads/fix/hello", git("commit-tree", "-m", "hello", "-p", base, git("mktree", input=f"100644 blob {blob}\tfeature.py\n")))
+        impl = {"turns": [{"result": {"give_up": "nobody told me of the pull request"}}],
+                "when_prompt": {told: {"turns": [
+                    {"result": {"skill": "implement"}},
+                    {"tamper": ["../pull-request/text.md"], "run": [["cat", "../pull-request/text.md"], told.split()],
+                     "commit": "taken over", "result": {"handoff": "review"}},
+                    {"result": {"done": "It is there."}}]}}}
+        reviewer = {"turns": [], "when_prompt": {told: {"turns": [{**PASS, "run": [["cat", "../pull-request/text.md"]]}, {"result": {"done": True}}]}}}
+        self.home.config(implementer=impl, reviewer=reviewer)
+        n = self.home.file_and_approve("A file", "Done when feature.py is there.")
+        pr = self.home.gh.open_pr("The file", f"Repairs #{n}.", "fix/hello", "main")
+        self.serve()
+        (run,) = self.home.attempts()
+        self.assertEqual((run["status"], run.get("pull_request")), ("succeeded", {"number": pr, "title": "The file"}), run["reason"])
+        self.assertIn(f"- It was given pull request #{pr} to begin with", self.home.sia("status", run["id"]).stdout.splitlines())
+        self.assertEqual((Path(run["workspace"]) / "review" / "copy" / "feature.py").read_text(), "x = 1\n")
+        calls = self.home.calls()
+        self.assertEqual([x["tail"] for c in calls for x in c.get("ran", []) if x["argv"][0] == "cat"], [f"# The file\n\nRepairs #{n}.\n"] * 2)
+        self.assertEqual([x.split(":")[0] for c in calls for x in c["tamper"].values()], ["refused"])
+
+
 # ====================================================================== floor: no pass in review, not done
 
 
