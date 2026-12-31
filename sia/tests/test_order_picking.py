@@ -52,7 +52,8 @@ class Source(unittest.TestCase):
 
     def test_goal_ref_message_names_format(self):
         r = [x for x in judge(with_(PICKING, raw_request="x")).reasons if x.code == order.NO_GOAL_REF]
-        self.assertIn("第三节第 2 条", r[0].text)
+        self.assertIn("fixed form", r[0].text)
+        self.assertIn("docs/order-format.md", r[0].text)
 
     def test_picking_raw_request_needs_goal_item(self):
         for rr in ("x", "选活 Run 自提", "选活 Run 自提：goal.md", "SIA 自己选下一件事",
@@ -152,7 +153,7 @@ class Serves(unittest.TestCase):
     def test_void_serves(self):
         j = judge_c(with_(PICKING, serves="B2.2"))
         self.assertEqual(j.codes(), [order.SERVES_VOID])
-        self.assertIn("作废", j.explain())
+        self.assertIn("void", j.explain())
 
     def test_malformed_serves_is_bad_format(self):
         self.assertIn(order.BAD_FORMAT, judge_c(with_(PICKING, serves="三.2")).codes())
