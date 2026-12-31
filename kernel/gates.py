@@ -153,7 +153,7 @@ def tell_of_silence(k, program: str) -> bool:
     since = time.time() - _load(k).get("silent", {}).get(program, 0)
     if 0 <= since < SILENCE_IS_NEWS:  # below 0 the clock was set back
         return False
-    _update(k, "silent", lambda last: {**last, program: round(time.time(), 3)})
+    _update(k, "silent", lambda last: {**last, program: time.time()})  # not rounded: that can be later than now
     return True
 
 

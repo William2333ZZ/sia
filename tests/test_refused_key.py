@@ -737,7 +737,9 @@ class WhatThePersonHears(Case):
         self.assertEqual(self.hears(), [])
         two = self.waits("Two")
         self.waits("Three")
-        first, = self.hears()
+        looks = int(time.time()) + 0.0006  # to three places that is later than now
+        with mock.patch.object(gates, "time", SimpleNamespace(time=lambda: looks)):
+            first, = self.hears()
         self.assertIn("Run 2 got no answer from its model service again, after 3 more tries", first)
         self.waits("Four", "fake")
         self.assertRegex("".join(self.hears()), "^Run 4 got no answer")
