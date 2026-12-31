@@ -563,7 +563,7 @@ Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `curs
 ## ADR-0044. `sia open` runs one pinned commit of the console
 
 `sia open` downloads SIA console, a program from a repository of its own, and runs it as the person, outside every
-sandbox. It answers the inbox for the person (`sia accept`, `sia answer`), and its chat starts their own Claude Code.
+sandbox. It answers the inbox for the person (`sia accept`, `sia answer`), and it starts work as they would.
 Code there can do all that the person can, so who chooses it matters:
 
 - The Kernel names one commit by its full hash, `COMMIT` in `kernel/console.py`. A branch or a tag can be moved by
@@ -603,7 +603,7 @@ Code there can do all that the person can, so who chooses it matters:
   server's own network, and nothing names the port, the key file or the name in their ssh settings. A guessed address would
   look right and fail, so the printed line has a gap for what the person knows. No browser is started then, because it would
   come up where they are not.
-- The page listens on 127.0.0.1 only. It keeps the chat for each home apart. For a home in the temporary folder, such
+- The page listens on 127.0.0.1 only. It keeps what it knows of each home apart. For a home in the temporary folder, such
   as the demo's, `sia open` has it kept beside that home, so removing the demo removes that too. The copy of the page
   and the small lock file stay in `~/.sia-open`.
 
@@ -626,10 +626,9 @@ Code there can do all that the person can, so who chooses it matters:
   `sia open --app` first runs what the app will run, as it will run it, and writes no app when that fails.
 - A click ends with the page or with one sentence. Whoever clicked can end nothing by hand, so the click does it. It ends
   what holds the lock of its home's page when that is not usable after the time its step takes: 5 seconds for a page that is
-  up, 10 for one that starts, 3 minutes for a command that may be downloading. The page's chat is on disk and stays.
-  A reply that SIA is writing at that moment breaks off and is lost, and the page tells the person to send the message
-  again. A click goes only by the process in the locked file. What holds up the download for another home it leaves alone,
-  and says so.
+  up, 10 for one that starts, 3 minutes for a command that may be downloading. A draft that SIA is writing for the
+  person at that moment is lost, because the page keeps it in its memory alone. A click goes only by the process in
+  the locked file. What holds up the download for another home it leaves alone, and says so.
 - What an app needs to say is said in a dialog, by the app itself and not by SIA. SIA's own sentence stands alone there. Its
   exit code, 4, says that there is one. With any other code SIA did not start, because its Python is gone for example, and
   then the app says how to make it again. An app stays when SIA changes, so that number has to stay too.
@@ -990,3 +989,33 @@ SIA opens for the Run names it, so GitHub shows there that the two belong togeth
 It is a help and no condition. When GitHub does not answer, or the change has more than 5 MB, the Run begins from nothing, and the event
 `pull_request_left_out` says why.
 Enforced by `review_copy.pull_request`, `tests/test_last_try.py` and `tests/test_orchestration.py` (`ReturnForFixes`).
+
+## ADR-0055. A person's own words become an issue, with whichever program SIA works with
+
+`sia order write [--project NAME] --json` reads a talk from standard input and answers with its next entry: a draft of an issue, or one
+question that only the person can answer. It is for SIA's page. So a person need not know how an Order is written, and no other program is
+needed for it than the one their SIA has.
+The talk is one list. An entry is `{"text"}`, what the person said, `{"question"}`, SIA's question, or `{"title", "body"}`, SIA's draft, as
+the person may have changed it. What comes out of one call goes into the next as it is, and SIA keeps nothing between them. When there is no
+next entry it answers `{"why"}`, in words for a person, with exit code 1 when no answer came and 2 when it was refused. A draft is only a
+text. Nothing is filed, approved or started, so this is no Run and takes no seat. A pause and `sia stop` are about Runs, so it works then
+too: the person just asked for it.
+The first program of the home's seats that nothing holds back writes it. One is held back while its plan is used up, while its tokens for the
+day are used up, and while its login is on record as broken and a look finds that it still is. A call would be refused, and what is on record
+for the Runs beside it would move. When all are held back, the answer says why the first one is and until when. Where the Kernel can ask the
+program's model by itself (`calls.ask`), it does: one request, no tool and no process, with the model that the program's calls of the role
+`triage` use. Every other program is started in the sandbox with that role, in an empty folder, and its last words are the answer. Both get
+the same words, and one function reads both answers. One that cannot be read is asked for once more, with what was wrong.
+Each of the two tries has a folder of its own. The Kernel stands in no sandbox, so it writes nothing where a program has worked: a link there
+could lead to any file of the person's.
+Most programs take their prompt on the command line, where every program on the computer can read it. So the words are in a file in that
+folder, and the prompt only names the file. No event holds one of them: `wish_written` says which program and model, how long, how many
+tokens and what came. The folder goes as those of the keeper's rounds go: the last 20 stay. The folder under `run/` in which the program
+keeps its own copy of the talk goes with the call. What a killed call left there goes with the first wish after an hour. MiniMax Code alone
+keeps its conversations elsewhere, in its own data folder (`mcode.data_dir`), and SIA deletes none of them.
+The model knows what SIA has of the project on this computer, and no network is asked for more. Of Orders on GitHub those are the ones that
+had a yes. Each part stands between marks, with every `<`, `>` and `&` in it escaped, so a README or a title that closes a mark or gives orders
+stays a text about the project. What comes back is a title and a body or a question, within limits, without characters that nobody can see
+but the two that join and part letters (U+200C, U+200D). The limits are for a model: a draft that the person has changed is taken as it is.
+A change may not have this file an Order, and may not put a person's words into a command line, an environment or an event. Enforced by
+`kernel/wish.py`, `kernel/wish_rules.md` and `tests/test_wish.py`.

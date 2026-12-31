@@ -26,6 +26,8 @@ On `master` since 0.4.0:
   find out that it waits for you.
 - Files that a program writes by itself, those in a folder `__pycache__` and `.DS_Store`, no longer stand in the changes to a
   project that has them in git. Before, every run of the tests changed them, and two pieces of work could stop at a conflict there.
+- `sia order write` makes a draft of an issue from what a person says in their own words, or asks the one thing that only they can
+  decide, with every program that SIA works with. It is for SIA's page, and it files nothing.
 
 ## 0.4.0 (2026-12-31)
 
