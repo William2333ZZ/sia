@@ -102,6 +102,7 @@ NOTE = ("## What changed\nsia versions prints a line for an empty list.\n\n## Wh
         "## What did not run\nNone: the change has one test and it ran.\n\n## Returns\n0\n")
 OLD_NOTE = "## 改了什么\n空清单时打印一行。\n\n## 跑了什么\n- 新测试：通过\n\n## 没跑什么\n无：都跑了。\n\n## 退回几次\n0\n"
 FAIL = call(REV, {"verdict": "fail", "report": "Reason 1: the empty list still crashes."}, step="review")
+NO_VERDICT = call(REV, {}, step="review", output="The change is good; I wrote the result.")
 COPY = kernel("review_copy")
 
 
@@ -449,11 +450,88 @@ class ResumedTurns(unittest.TestCase):
         self.assertEqual(nxt["prompt"], "You wrote no next step in .sia/result.json. "
                                         "Write one: handoff, done, give_up, amend, or a question.")
 
+    def test_no_verdict(self):
+        for extra in ({}, {"project": PROJECT}):
+            for n in range(1, workflow.MAX_IDLE_TURNS + 1):
+                nxt = decide(handoff(), COPY, *[NO_VERDICT] * n, **extra)["next"]
+                self.assertEqual((nxt["role"], nxt["step"], nxt["continue"]), (REV, "review", True))
+                self.assertEqual(nxt["prompt"], "/mattpocock-skills:code-review Your review ended without a verdict: "
+                                                'write the whole result, with "verdict": "pass" or "fail", to '
+                                                ".sia/result.json in the root of the review area (the folder that "
+                                                "holds copy/), not inside copy/.")
+
     def test_kernel_reply(self):
         refused = {"step": "amend", "kernel": "amend", "ok": False, "data": {"why": "no reason given"}, "output": "not sent"}
         nxt = decide(call(IMPL, {"amend": {"body": TEXT + " And more.", "reason": ""}}), refused)["next"]
         self.assertEqual((nxt["role"], nxt["continue"]), (IMPL, True))
         self.assertEqual(nxt["prompt"], 'Kernel reply: not sent\n{"why": "no reason given"}')
+
+    AMEND = {"amend": {"body": TEXT + "\n2. The other commands stay.", "reason": "why"}}
+    APPROVED = {"step": "amend", "kernel": "amend", "ok": True, "data": {"issue": 9, "approved": True},
+                "output": "The decision maker approved it."}
+    NOT_STARTED = ('SIA did not start the skill "tdd". The skills you may start: code-review, triage, retro. '
+                   "Write another request.")
+    RESULT = ('write the whole result, with "verdict": "pass" or "fail", to .sia/result.json in the root of the review area '
+              "(the folder that holds copy/), not inside copy/.")
+
+    def test_outside_a_review_the_reply_stands_alone(self):
+        """The builder's amend and the wrap-up bring no verdict, so nothing asks for one."""
+        reply = 'Kernel reply: The decision maker approved it.\n{"issue": 9, "approved": true}'
+        for history in ([], [handoff(), COPY, FAIL], [handoff(), COPY, passed()]):
+            nxt = decide(*history, call(IMPL, self.AMEND, step="fix" if history else "work"), self.APPROVED)["next"]
+            self.assertEqual((nxt["role"], nxt["prompt"]), (IMPL, reply))
+        wrapup = [handoff(), COPY, passed(), call(IMPL, {"done": "done"})]
+        filed = {"step": "wrapup-op", "kernel": "file_issue", "ok": True, "data": {"issue": 12}, "output": "Filed #12."}
+        nxt = decide(*wrapup, call(REV, {"file_issue": {"title": "t", "body": "b"}}, step="wrapup:ok"), filed)["next"]
+        self.assertEqual((nxt["role"], nxt["prompt"]), (REV, 'Kernel reply: Filed #12.\n{"issue": 12}'))
+        nxt = decide(*wrapup, call(REV, {"skill": "tdd"}, step="wrapup:ok"))["next"]
+        self.assertEqual((nxt["role"], nxt["prompt"]), (REV, self.NOT_STARTED))
+
+    def asked(self, *rounds, **extra):
+        """What SIA says to the reviewer after these rounds of a review, without the review command it starts with."""
+        nxt = decide(handoff(), COPY, *rounds, **extra)["next"]
+        self.assertEqual((nxt["role"], nxt["continue"]), (REV, True))
+        command, _, text = nxt["prompt"].partition(" ")
+        self.assertEqual(command, "/mattpocock-skills:code-review")
+        return text
+
+    def test_an_amend_approved_during_a_review_asks_for_the_review_against_the_new_text(self):
+        # The Kernel adds the decision maker's note to the locked text, after the JSON copy: the reviewer has not seen it before.
+        amended, note = self.AMEND["amend"]["body"], "## Note from the approval\n\nKeep the exit code."
+        for extra in ({}, {"project": PROJECT}):
+            text = self.asked(call(REV, self.AMEND, step="review"), self.APPROVED,
+                              item={**ORDER, "body": f"{amended}\n\n{JSON_COPY}\n\n{note}"}, **extra)
+            self.assertEqual(text, "Kernel reply: The decision maker approved it.\n"
+                                   '{"issue": 9, "approved": true}\n'
+                                   f"Review the repo in copy/ again, against the Order as it reads now (below), and {self.RESULT}\n"
+                                   f"<order>\n{amended}\n\n{note}\n</order>")
+
+    def test_an_amend_refused_during_a_review_leaves_every_way_open(self):
+        refused = {"step": "amend", "kernel": "amend", "ok": False, "data": {"issue": 9, "approved": False, "note": "no"},
+                   "output": "The decision maker did not approve it: no"}
+        self.assertEqual(self.asked(call(REV, self.AMEND, step="review"), refused),
+                         "Kernel reply: The decision maker did not approve it: no\n"
+                         '{"issue": 9, "approved": false, "note": "no"}\n'
+                         'The Order stays as it was. Write a "verdict" on the change, another "amend", '
+                         "or put your question in .sia/question.md.")
+
+    def test_what_sia_does_not_carry_out_during_a_review(self):
+        for result, item, text in (
+                ({"amend": {"body": "Only a part.", "reason": "why"}}, ORDER,
+                 'SIA did not send the amend: its "body" is not the full new Order text. Write {"amend": ...} again: '
+                 'in "body" the whole text, with every criterion that stays, and in "reason" why it changes.'),
+                ({**self.AMEND, "verdict": "pass"}, ORDER,
+                 'You wrote "amend" and "verdict" together, so neither counts. '
+                 'Write one of them: "amend" to change the Order, "verdict" to judge the change.'),
+                (self.AMEND, None, 'There is no Order to amend. Write a "verdict", or put your question in .sia/question.md.'),
+                ({"skill": "tdd"}, ORDER, self.NOT_STARTED)):
+            self.assertEqual(self.asked(call(REV, result, step="review"), item=item), text)
+
+    def test_a_pass_in_the_turn_of_another_skill(self):
+        for skill in ("triage", "retro"):
+            self.assertEqual(self.asked(call(REV, {"skill": skill}, step="review"),
+                                        {**passed(), "step": f"skill:{skill}"}),
+                             "Your pass in another skill's turn does not count: " + self.RESULT)
 
     WRAPUP = ('The verdict is in: {verdict}. Wrap up: file follow-ups that earn their place '
               '({{"file_issue": {{"title","body"}}}}; the title says in plain words what gets better, in at most 70 characters), suggest labels ({{"suggest_label": {{"issue","label","note"}}}}), '
@@ -472,6 +550,7 @@ class ResumedTurns(unittest.TestCase):
         limit = [e for _ in range(workflow.MAX_RETURNS + 1) for e in (handoff(), COPY, FAIL)]
         skills = [handoff(), COPY] + [call(REV, {"skill": "code-review"}, step="review")] * (workflow.MAX_SKILL_REQUESTS + 1)
         notes = [handoff(), COPY] + [passed(note="")] * (workflow.MAX_NOTE_RETRIES + 1)
+        silent = [handoff(), COPY] + [NO_VERDICT] * (workflow.MAX_IDLE_TURNS + 1)
         cases = {
             "the builder gave up": [handoff(), COPY, FAIL, call(IMPL, {"give_up": "cannot"}, step="fix")],
             "fail (the last review failed and the builder wrapped up without fixing it)":
@@ -479,6 +558,7 @@ class ResumedTurns(unittest.TestCase):
             f"fail (returned to the builder {workflow.MAX_RETURNS} times, the limit)": limit,
             f"fail (the reviewer asked for a skill more than {workflow.MAX_SKILL_REQUESTS} times in a row)": skills,
             f"fail (the change note was sent back {workflow.MAX_NOTE_RETRIES} times and is still not acceptable)": notes,
+            f"fail (the reviewer was asked for its verdict {workflow.MAX_IDLE_TURNS} times and gave none)": silent,
         }
         for verdict, h in cases.items():
             nxt = decide(*h)["next"]
@@ -501,6 +581,7 @@ class ResumedTurns(unittest.TestCase):
 
     def test_no_resumed_turn_repeats_the_long_protocol(self):
         turns = [prompt(handoff(), COPY, FAIL), prompt(handoff(), COPY, passed()), prompt(call(IMPL, {})),
+                 prompt(handoff(), COPY, NO_VERDICT),
                  prompt(handoff(), COPY, passed(), call(IMPL, {"done": "done"}))]
         for p in turns:
             self.assertLess(len(p), 500)

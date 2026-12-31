@@ -1,5 +1,11 @@
 # Changelog
 
+On `master` since 0.4.0:
+
+- Good work no longer ends as failed because of the way in which its review ended. When Review stops without a verdict, SIA asks for
+  one. Before, that counted as a no and the work went back to the builder. When Review first had the Order corrected and then
+  passed the change, the pass did not count and the work was lost. Now it counts.
+
 ## 0.4.0 (2026-12-31)
 
 Give SIA any folder on your computer, let Google's Gemini do the work if you like, see the whole factory on one screen, and lose

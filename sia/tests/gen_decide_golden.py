@@ -145,6 +145,8 @@ IMPL_FINAL = {"done": {"done": "做完了"}, "handoff": {"handoff": "review"}}
 # A turn that only requests a skill is not a review verdict: it does not count as a return, and the cap on consecutive skill requests covers it (#86)
 NO_PASS_WRITES = tuple(k for k in REVIEW_WRITES if k != "pass" and k not in REVIEW_SKILL_WRITES)
 LOOP_WRITES = tuple(k for k in REVIEW_WRITES if k not in REVIEW_SKILL_WRITES)
+# A turn without a verdict is not a return either: the reviewer is asked for the verdict, and the cap on those requests covers it
+NO_VERDICT_WRITES = ("empty", "report_only")
 
 
 def review_starts():
@@ -187,6 +189,31 @@ def review_cases():
                 for fname, fres in IMPL_FINAL.items():
                     cs[f"review/{sname}/{wname}/{step}/{nname}/impl={fname}"] = (
                         h2 + [impl_record(h2, fres)], ITEM)
+    return cs
+
+
+# What a reviewer can write before it judges the change, with the Kernel's answer where SIA passes the request on
+AMEND = call(REV, REQUESTS["amend"], step="review")
+BEFORE_THE_VERDICT = {
+    "amend_approved": [AMEND, kernel("amend", "amend")],
+    "amend_refused": [AMEND, kernel("amend", "amend", ok=False)],
+    "amend_not_full": [call(REV, {"amend": {"body": f"{workflow.DIFF_NOTE_PREFIX}，只改第 1 条）", "reason": "理由"}}, step="review")],
+    "amend+pass": [call(REV, {**REQUESTS["amend"], **REVIEW_WRITES["pass"]}, step="review")],
+    "amend+fail": [call(REV, {**REQUESTS["amend"], **REVIEW_WRITES["fail"]}, step="review")],
+    "triage": [call(REV, {"skill": "triage"}, step="review")],
+    "retro": [call(REV, {"skill": "retro"}, step="review")],
+}
+
+
+def before_the_verdict_cases():
+    """Each of these, and the verdict or the empty turn in the round that SIA sends the reviewer after it."""
+    cs, base = {}, review_starts()["first"]
+    for name, rounds in BEFORE_THE_VERDICT.items():
+        h = base + rounds
+        cs[f"review/first/{name}"] = (h, ITEM)
+        step = decide(h, ITEM)["next"]["step"]
+        for wname in ("pass", "fail", "empty"):
+            cs[f"review/first/{name}/{wname}"] = (h + [call(REV, REVIEW_WRITES[wname], step=step)], ITEM)
     return cs
 
 
@@ -244,7 +271,15 @@ def cases():
     cs["verdict/pass"] = (review_round("pass"), ITEM)
     cs["verdict/pass+fu"] = (review_round("pass", FOLLOWUPS), ITEM)
     cs["verdict/pass_after_fail"] = (failing_loop(1) + review_round("pass", step="fix"), ITEM)
+    # Turns without a verdict in one review: asked again up to the cap; a verdict that comes then counts as usual
+    for n in range(1, workflow.MAX_IDLE_TURNS + 2):
+        h = [call(IMPL, {"handoff": "review"}), kernel("review_copy", "review-copy")] + [call(REV, {}, step="review")] * n
+        cs[f"verdict/none{n}"] = (h, ITEM)
+        if n <= workflow.MAX_IDLE_TURNS:
+            for verdict in ("pass", "fail"):
+                cs[f"verdict/none{n}+{verdict}"] = (h + [review(verdict)], ITEM)
     cs.update(review_cases())
+    cs.update(before_the_verdict_cases())
     # Wrap-up stage: every start x every request combination
     for wname, (base, verdict) in wrapup_histories().items():
         step = f"wrapup:{verdict}"
