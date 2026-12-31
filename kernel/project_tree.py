@@ -1128,6 +1128,13 @@ def text_of(repo: Path, commit: str, path: str) -> str | None:
     return None if code else said.decode(errors="replace")
 
 
+def text_behind(repo: Path, commit: str, path: str) -> str | None:
+    """text_of, and of a link the file of that commit that it leads to. None when it leads to no file there."""
+    head, _, said = git(git_dir(repo), "cat-file", "--batch", "--follow-symlinks", stdin=f"{commit}:{path}\n", binary=True).partition(b"\n")
+    found = re.fullmatch(rb"[0-9a-f]+ blob ([0-9]+)", head)
+    return said[:int(found[1])].decode(errors="replace") if found else None
+
+
 def _entries(repo: Path, tree: str) -> list[tuple[str, str, str]]:
     """Every entry in the tree (mode, object id, path), all the way down."""
     out = []

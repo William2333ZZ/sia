@@ -311,9 +311,10 @@ LAYERS = {
     "advice": (5, ("inbox", "keeper", "picking")),  # not in the table: what the keeper would answer to what stands there
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "desktop", "status", "changes")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "desktop", "status", "changes", "wish")),
     "status": (6, ()),  # not in the table: what `sia status` shows
     "changes": (6, ("status",)),  # not in the table: what `sia changes` shows
+    "wish": (6, ()),  # not in the table: `sia order write`
     "doing": (2, ()),  # not in the table: what a program's output tells of its work, for status
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`

@@ -178,9 +178,9 @@ while True:
 
 class Service:
     """Its answers. asked: what each request it served was, as (model, the last message). broken: what it answers instead,
-    as (status, body). points: where a redirect says to go. plays: as Google, what the model answers next, one part each; "ok" when
-    there is nothing more. closed: what it answers for one model instead, by the model's name; None: nothing at all. lists: what it
-    says when it is asked which models it has, if not those that it has."""
+    as (status, body). points: where a redirect says to go. plays: what the model answers next, one part each (for another
+    service than Google's, a text each); "ok" when there is nothing more. closed: what it answers for one model instead, by the
+    model's name; None: nothing at all. lists: what it says when it is asked which models it has, if not those that it has."""
 
     def __init__(self, test=None, certificate: Path | None = None) -> None:
         """test: ends with it. certificate: speaks https with that one (made by certify), else plain http."""
@@ -253,7 +253,8 @@ class Service:
         if body["model"] != MODEL:
             return 404, {"error": {"code": "model_not_found", "message": f"The model {body['model']} does not exist"}}
         self.asked.append((body["model"], body["messages"][-1]["content"]))
-        return 200, {"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
+        return 200, {"choices": [{"index": 0, "finish_reason": "stop", "message": {
+            "role": "assistant", "content": self.plays.pop(0)["text"] if self.plays else "ok"}}],
                      "usage": {"prompt_tokens": 12, "completion_tokens": 1, "total_tokens": 13}}
 
     def bad_key(self) -> tuple[int, dict]:

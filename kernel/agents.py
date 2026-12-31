@@ -1467,6 +1467,13 @@ def asked_model(adapter: Adapter, role: str) -> str | None:
     return settings.models.get(role, "") if isinstance(settings, Cursor) else None
 
 
+def model_to_ask(adapter: Adapter, role: str) -> str | None:
+    """The model that this role's calls go to, for a question that the Kernel puts to it itself (calls.ask) and that judges
+    nothing. None: only the program can be asked."""
+    settings = getattr(adapter, "settings", None)
+    return cursor_model_for(settings, role) if isinstance(settings, Cursor) else None
+
+
 def cursor_config(settings: Cursor, port: int, role: str = "") -> str:
     """The config.toml of the instance's own GROK_HOME: the model table -m names, whose model is the one this role asks
     for (cursor_model_for; the name the gateway passes on to the endpoint), and the plugin cursor loads

@@ -164,6 +164,7 @@ FROZEN = (
     "kernel/order_changes.py",  # and what a change does to an Order, as they read it there
     "kernel/status.py", "kernel/doing.py",  # what a person reads to know how SIA stands, and what goes on at a station
     "kernel/changes.py",  # and what a finished change changed
+    "kernel/wish.py", "kernel/wish_rules.md",  # what a person says they want, on its way to a model and back (ADR-0055)
     "kernel/triage.py",
     "kernel/cli.py",
     "kernel/tidy.py",  # deletes the copies of Runs that succeeded and ended long ago, by their records: by itself, and as sia tidy
@@ -196,11 +197,11 @@ FROZEN = (
 # runs in the gate's process, so changing it changes the gate itself (candidate one loosens it, and nobody checks
 # candidate two). The TrustedBase in tests/test_core_review.py
 # works it out again from the imports: one more edge that brings a file not listed here into the base, and the test fails.
-# Size now: 76 of the 89 .py files under kernel/ are in the base (including the 10 credentials files below). The only
+# Size now: 76 of the 90 .py files under kernel/ are in the base (including the 10 credentials files below). The only
 # ones outside are query.py (open tier),
 # own_commands.py and command_tool.py (other core) and fake_agent.py (part of the existing tests, must not change).
 # Also outside the base: sia_switch.py (open), service.py (only cli.py, start.py and status.py import it; guard class, ADR-0031) and
-# console.py, desktop.py, doctor.py, demo.py, start.py, status.py and changes.py (only kernel/cli.py reaches them;
+# console.py, desktop.py, doctor.py, demo.py, start.py, status.py, changes.py and wish.py (only kernel/cli.py reaches them;
 # listed with the gate, as the entry is).
 CORE_GATE = (
     "kernel/kernel_line.py", "kernel/kernel_approval.py", "kernel/kernel_summary.py", "kernel/kernel_flow.py",
@@ -209,6 +210,7 @@ CORE_GATE = (
     "kernel/doctor.py",  # sia init and sia doctor: only kernel/cli.py imports it, and it is held like the entry
     "kernel/demo.py", "kernel/start.py",  # sia demo and sia start: the same
     "kernel/status.py", "kernel/changes.py",  # sia status and sia changes: the same
+    "kernel/wish.py",  # sia order write: the same
     "kernel/console.py",  # sia open: runs a downloaded program outside every sandbox
     "kernel/desktop.py",  # sia open --app: writes the app that runs it: the same
     # Reached through imports:
