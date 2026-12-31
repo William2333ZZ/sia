@@ -65,7 +65,7 @@ from functools import partial
 from pathlib import Path
 
 from kernel import (agents, calls, decision, desks, filelock, gates, kernel_gate, landing, launcher, merge, ops, order_drafts,
-                    order_ops, projects, runs, sandbox_run, supply, version_flow, workflow_host)
+                    order_ops, projects, review_copy, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
 from kernel.records import Follower, brief, exactly_now, follow, now, warnings
 
@@ -627,11 +627,14 @@ def _touched_line(k, x: dict) -> str:
 
 
 def _touched(k, x: dict) -> list[str] | None:
-    """The files this Run's work copy changed from the version it started on; None if that cannot be read."""
+    """The files this Run's work copy changed from the start the Kernel kept of its work (the baseline); None if that cannot be read.
+    The start is the work's, also while the self-change check runs in its own folder. A Run without one has not made its first call
+    and touches no file yet."""
     try:
-        base = merge.files(version_flow.store(k).tree(x["base_version"]))
-        mine = set(x.get("kernel_visible") or {})  # read-only files the Kernel put in the work copy at the start: not its changes
-        return sorted(merge.changed(base, merge.files(Path(x["workspace"]) / "impl")) - mine)
+        base = review_copy.baseline_dir(k, {**x, "phase": "work"})
+        if not base.is_dir():
+            return []
+        return sorted(merge.changed(merge.files(base), merge.files(Path(x["workspace"]) / "impl")))
     except (OSError, KeyError):
         return None
 

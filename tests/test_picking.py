@@ -20,7 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import desks, ops, order_drafts, picking, supervisor, workflow_host
+from kernel import desks, ops, order_drafts, picking, review_copy, supervisor, workflow_host
 from kernel.github_channel import FakeGitHub
 from kernel.limits import ConfigError
 from tests.test_orchestration import LIMITS, REPO, SMALL_WORKFLOW
@@ -1200,6 +1200,38 @@ class ApprovalNoteBecomesPartOfTheItem(Case):
         self.serve()
         self.assertIn("选活这一轮自己的说明：越过 p0 的 #61：已并进 #513，在等批准", json.dumps(self.home.inbox()[0], ensure_ascii=False))
 
+
+class KernelRunsInProgress(unittest.TestCase):
+    def test_a_kernel_run_is_listed_by_its_work_copy_against_the_start_the_kernel_kept(self):
+        """Live Run 886: a Kernel Line Run's work copy began as the running Kernel, so comparing it with SIA's version
+        listed 692 files for a change of eight."""
+        root = Path(tempfile.mkdtemp(prefix="sia-kernel-touched-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        ws, check_ws = root / "a-0886", root / "a-0886-check"
+        impl = ws / "impl"
+        (impl / "docs").mkdir(parents=True)
+        (impl / "a.md").write_text("a\n")
+        (impl / "b.md").write_text("b\n")
+        (impl / "docs" / "kept.md").write_text("kept\n")
+        k = SimpleNamespace(kernel_dir=root / "kernel")
+        x = {"kind": "kernel", "number": 886, "id": "a-0886", "workspace": str(ws), "phase": "work"}
+        self.assertIn("none yet", picking._touched_line(k, x), "no start kept yet: no call made, no file touched")
+        review_copy.ensure_workspace(k, x)
+        self.assertIn("none yet", picking._touched_line(k, x))
+        (impl / "a.md").write_text("changed\n")
+        (impl / "b.md").unlink()
+        (impl / "c.md").write_text("new\n")
+        want = ["a.md", "b.md", "c.md"]
+        (check_ws / "impl").mkdir(parents=True)
+        (check_ws / "impl" / "a.md").write_text("changed\n")
+        (check_ws / "impl" / "c.md").write_text("new\n")
+        (check_ws / "impl" / "d.md").write_text("only in the check copy\n")
+        for phase, more in (("work", {}), ("kernel_verify", {}),
+                            ("check", {"check": {"workspace": str(check_ws)}})):
+            with self.subTest(phase=phase):
+                line = picking._touched_line(k, {**x, "phase": phase, **more})
+                self.assertTrue(line.startswith("  Files it touches: "), line)
+                self.assertEqual(line.split("  Files it touches: ")[1].split(", "), want)
 
 
 class ProjectRunsInProgress(unittest.TestCase):
