@@ -5,7 +5,7 @@
 - 退回修复的那一轮提醒动手方再带 repro；
 - 变更说明里照抄进围栏的 repro 行不当说明正文查（金额、小节标题）；围栏照通用 Markdown 认；
   围栏在输出自带的反引号行上提前收尾时，退回重写的提示里说出原因和改法；
-- pstack 的做法（interrogate）只在默认 Line 的短说明里，别的 Line、Line 包都不带它。
+- 项目自己的 Line 上每站都读 pstack 的 worker.md 和它那类活的技能（worker.md 和 Line 自己的话冲突时听 Line 的）。
 
 默认 Line 各条说明的原文在 test_kickoff.py 里逐字查，这里只查上面这些行为。
 这里的单不带 kernel-line 标签：那个标签只给 SIA 自己对象下动手方的第一条说明多加一段（kickoff.BUILDER_KERNEL_LINE），
@@ -537,7 +537,7 @@ class FixPromptMentionsRepro(unittest.TestCase):
 
 
 class OtherStationsUnchanged(unittest.TestCase):
-    """别的 Line 上的站不带这些做法：修毛病的单走到那里，提示里也没有，判定也不受那两段输出影响。"""
+    """别的 Line 上的站不带修毛病的 repro 做法：修毛病的单走到那里，提示里也没有，判定也不受那两段输出影响。"""
 
     def test_custom_definition_prompts_do_not_carry_either_rule(self):
         obj = {"nodes": [
@@ -550,7 +550,6 @@ class OtherStationsUnchanged(unittest.TestCase):
         for p in (first["prompt"], second["prompt"]):
             self.assertNotIn("repro", p)
             self.assertNotIn("弄坏这次改动", p)
-            self.assertNotIn("pstack", p)
         done = run_line(obj, call(IMPL, {"handoff": "review"}, step="draft"),
                         call(REV, {"verdict": "pass", "change_note": GOOD_NOTE}, step="check"), item=BUG)
         self.assertTrue(done["done"]["ok"])
