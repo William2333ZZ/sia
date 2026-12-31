@@ -132,8 +132,8 @@ class Structure(unittest.TestCase):
         self.assertTrue(kinds)
         historical = {
             "approve": "批准",
-            "reject and close": "不批准",
-            "reject and wait for #N": "不批准",
+            "reject and close": "不批准并关掉",
+            "reject and wait for #N": "不批准并攒着",
             "merge into #N": "并入",
             "missing: <what>; <what>": "缺材料",
             "escalate": "上交给人",

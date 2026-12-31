@@ -60,6 +60,10 @@ class DecisionPolicy(unittest.TestCase):
         self.assertNotIn("in the owner's words", rules["O"])
         self.assertNotIn("the owner said", rules["O"])
         self.assertNotIn("in the owner's own words", rules["O"])
+        self.assertNotIn("original words", rules["O"])
+        self.assertNotIn("if it is the serial kind", rules["O"])
+        self.assertNotIn("do not waste the main line", rules["O"])
+        self.assertNotIn("don't waste the main line", rules["O"])
         self.assertIn("When you cannot tell which, treat it as internal", rules["F"])
         self.assertIn("三、当前阶段的唯一优先", rules["G"])
         self.assertIn("the one priority of the current stage", rules["G"])
@@ -75,6 +79,9 @@ class DecisionPolicy(unittest.TestCase):
         self.assertEqual(CJK.findall(o), [], "rule O still holds Chinese text")
         for phrase in ("in the owner's words", "the owner said", "the owner's own words"):
             self.assertNotIn(phrase, o)
+        for quoted in re.findall(r'"([^"]*)"', o):
+            self.assertNotRegex(quoted, r"[,.;:!?]",
+                                f"rule O has a quoted sentence: {quoted}")
 
     def test_case_1_crash_split_out_and_marked_historical(self):
         case1 = next(c for c in CASES if c["id"] == 1)
