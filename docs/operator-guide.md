@@ -629,8 +629,8 @@ can come late, and SIA never goes by it against your yes.
 - When a program breaks off a step with an error, SIA does that step once more. When it does so twice at the same step,
   the Run fails. When Cursor, Claude Code or Antigravity says that the model's reply grew too long, the step goes on where it
   was, up to three times.
-- The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
-  `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
+- The guard rolls back a new Kernel that does not come up. Work that was under way goes on with the Kernel before. Install the
+  guard from the terminal where you start `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
 
   ```bash
   python3 ~/.local/share/sia/guard install --home ~/sia-home

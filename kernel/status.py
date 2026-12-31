@@ -214,7 +214,7 @@ def _beside_the_inbox(home: _Home, asked: list[tuple[str, str]]) -> Iterator[Row
     for a, v in home.paused:
         if v.by_itself or runs.is_waiting(a):  # what it waits for is above, or under "Held up" (_guard)
             continue
-        yield Row(f"sia resume {a['number']}", f"Run {a['number']} {_stopped(a, v)}: {about(a)}")
+        yield Row(f"sia {'abandon' if v.cause == 'kernel' else 'resume'} {a['number']}", f"Run {a['number']} {_stopped(a, v)}: {about(a)}")
     settled_there = {(desks.SIA, picking.order_asked(i)) for i in home.inbox.open_items()}  # `sia accept` is above
     for at, title, failed in _without_yes(home):
         command = f"sia approve {_show(at).lstrip('#')}"
@@ -232,7 +232,8 @@ def _without_yes(home: _Home) -> Iterator[tuple[tuple[str, int], str, bool]]:
 
 def _stopped(a: dict, v: resuming.Verdict) -> str:
     said = {"answered": "has its answers and can go on", "limit": "reached its limit, so raise the limit first",
-            "person": "is stopped, as you asked", "guard": "is stopped by the guard"}
+            "person": "is stopped, as you asked", "guard": "is stopped by the guard",
+            "kernel": "changes a Kernel that the guard went back from"}
     return said.get(v.cause) or (f"is stopped ({resuming.CAUSE_PLAIN[v.cause]})" if v.cause in resuming.CAUSE_PLAIN else
                                  f"is stopped (`sia status {a['id']}` says why)")
 

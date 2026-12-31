@@ -18,6 +18,8 @@ import time
 import unittest
 from pathlib import Path
 
+from guard import __main__ as guard
+from kernel import kernels, supervisor
 from tests.test_orchestration import REPO, Home, implementer_ok
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
@@ -203,6 +205,33 @@ class RollingSwitch(Case):
         self.assertEqual(st["current"], self.kernel_id("v1"))
         r = self.switch("v1")
         self.assertIn("already this copy", r.stdout)
+
+    def test_what_a_kernel_had_begun_goes_on_with_the_one_that_the_guard_went_back_to(self):
+        """The guard's own steps: it goes back, ends the dispatcher and starts it anew from the Kernel before."""
+        self.configure(sleep=3)
+        self.switch("v1", "--repo", str(self.repo))
+        self.switch("v2")
+        v1, v2 = self.kernel_id("v1"), self.kernel_id("v2")
+        self.home.file_and_approve(title="one")
+        p = self.serve_in_background()
+        self.wait_for(lambda: self.home.events("call_started"), "the implementer starts")
+        self.assertEqual(self.attempt(1)["kernel"], v2)
+        paths = guard.Paths(self.home.path)
+        self.assertTrue(guard.apply_rollback(paths, {"from": v2, "to": v1, "why": "its heartbeat stopped"}))
+        self.assertTrue(guard.apply_restart(paths, v1))
+        self.procs.append(paths.restarted)
+        self.assertNotIn("Traceback", p.communicate(timeout=60)[0])
+        self.wait_for(lambda: self.attempt(1).get("phase") == "done", "the Run finishes with nobody's help")
+        self.home.sia("stop")
+        a = self.attempt(1)
+        self.assertEqual((a["status"], a["kernel"]), ("succeeded", v1), a["reason"])
+        self.assertEqual([Path(e["code"]).name for e in self.home.events("worker_code")], [v2, v1])
+        self.assertEqual([e["cause"] for e in self.home.events("self_resumed")], ["service"])
+        k = supervisor.Kernel(self.home.path)
+        self.assertEqual([kernels.taken_out(k, x) for x in (v1, v2)], [False, True])
+        self.switch("v2")
+        self.assertFalse(kernels.taken_out(k, v2), "a person put it in use again")
+        self.assertFalse(self.home.events("kernel_files_handed_back"))
 
     def test_unknown_version_is_refused_in_plain_words(self):
         self.configure()

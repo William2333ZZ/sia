@@ -2,7 +2,8 @@
 
 - Kernel copies live in the Kernel store: <home>/kernel/kernels/<id>/, each a whole repo file tree (Kernel code, bin/sia,
   the copies of the docs and skills the Kernel holds). SIA's instances can neither read nor change them (the Kernel store is outside the sandbox).
-- Each Run records which Kernel copy it uses when it starts (the Run state's kernel). Its supervisor starts from that copy, from start to end, resumes included:
+- Each Run records which Kernel copy it uses when it starts (the Run state's kernel). Its supervisor starts from that copy, from start to end, resumes included
+  (unless the guard went back from that copy meanwhile, taken_out):
   the orchestration protocol, sandbox and launch arguments, accounting, and the merge and checks of the version swap all go with the Run.
 - `sia switch-kernel <version>` (the decision maker runs it in a terminal):
   - Same state format: a rolling switch. New Runs use the new Kernel, Runs in progress finish as before; the dispatcher moves to the
@@ -29,6 +30,7 @@ import time
 from pathlib import Path
 
 from kernel import filelock, runs
+from kernel.records import Follower, follow
 
 # State file format version. No change needed when only adding fields an old Kernel ignores; add one when an old Kernel can no longer read what is written.
 STATE_FORMAT = 1
@@ -86,6 +88,23 @@ def running_id(k) -> str | None:
 
 def current(k) -> str | None:
     return state(k).get("current")
+
+
+class _TakenOut(Follower):
+    KINDS = ("guard_rolled_back", "kernel_switched")
+
+    def forget(self) -> None:
+        self.ids: set[str] = set()
+
+    def take(self, e: dict) -> None:
+        self.ids.discard(e.get("kernel"))
+        if e["event"] == "guard_rolled_back" and e.get("previous"):
+            self.ids.add(e["previous"])
+
+
+def taken_out(k, kernel_id: str | None) -> bool:
+    """Whether the guard went back from this Kernel and nobody has put it in use again since."""
+    return kernel_id in follow(k, _TakenOut).ids
 
 
 def about() -> str:
@@ -198,7 +217,8 @@ def code_root(k, a: dict) -> Path:
 
 
 def stamp(k, a: dict) -> None:
-    """A new Run records which Kernel it uses: the dispatcher dispatches by the current copy (in a rolling switch it may be newer than the dispatcher's own)."""
+    """A Run records which Kernel it uses, a new one or one whose Kernel the guard took out of use: the dispatcher dispatches by the
+    current copy (in a rolling switch it may be newer than the dispatcher's own)."""
     kid = current(k) if path_of(k, current(k)) else running_id(k)
     if kid:
         a["kernel"] = kid

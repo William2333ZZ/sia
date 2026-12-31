@@ -24,6 +24,8 @@ On `master` since 0.4.0:
   more either.
 - When a piece of work reaches one of your limits, such as its time, SIA tells you once. Before, you had to look at `sia status` to
   find out that it waits for you.
+- When the guard takes a new Kernel out of use, the work that was under way goes on by itself, with the Kernel before. Until now it
+  waited for you, and only `sia status` said so. The Kernel before does this, so it needs this change too.
 - Files that a program writes by itself, those in a folder `__pycache__` and `.DS_Store`, no longer stand in the changes to a
   project that has them in git. Before, every run of the tests changed them, and two pieces of work could stop at a conflict there.
 - When Review has an Order corrected and then sends the work back, the builder gets the whole new text. Before, it got only the

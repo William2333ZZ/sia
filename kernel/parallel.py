@@ -86,7 +86,10 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
     seq = len(list(log_dir.glob("worker-*.log"))) + 1
     log = open(log_dir / f"worker-{seq}.log", "w")
     # The supervisor starts from the Kernel recorded when this Run began (a Kernel switch does not touch Runs already started, #88).
-    code = kernels.code_root(k, k.runs.get(attempt_id))
+    a = k.runs.get(attempt_id)
+    if kernels.taken_out(k, a.get("kernel")):
+        kernels.stamp(k, a)
+    code = kernels.code_root(k, a)
     k.record.event("worker_started", attempt_id, action=action, code=str(code))
     with log:
         return subprocess.Popen([sys.executable, "-I", "-c", WORKER_BOOT, str(code), str(k.home), attempt_id,

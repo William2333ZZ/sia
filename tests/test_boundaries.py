@@ -378,6 +378,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/projects.py", "project_tree"): "L4 -> L4, same layer: registry, registered, add and 4 more",
     ("kernel/records.py", "plan_usage"): "L0 -> L0, same layer: program_usage, _quota_span, usage_lines and 2 more",
     ("kernel/records.py", "runs"): "L0 -> L1, local import (cycle): summary_text, attempt_text",
+    ("kernel/resuming.py", "kernels"): "L5 -> L5, same layer: _now",
     ("kernel/review_copy.py", "project_flow"): "L3 -> L4, local import (cycle): op_run_checks",
     ("kernel/review_copy.py", "project_tree"): "L3 -> L4, upward: _seen, op_remote_check, build_review_copy and 1 more",
     ("kernel/review_copy.py", "projects"): "L3 -> L4, upward: _seen, op_remote_check, build_review_copy and 1 more",

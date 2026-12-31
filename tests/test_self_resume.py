@@ -569,7 +569,7 @@ class Decide(unittest.TestCase):
             (run(reason=NO_ANSWER_REASON), {}, ("person", "person")),
             (run(stop_kind="service", reason=STOPPED_REASON), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"person": frozenset({"a-0001"})}, ("person", "person")),
-            (run(stop_kind="crash"), {"rolled_back": frozenset({"a-0001"})}, ("person", "guard")),
+            (run(stop_kind="crash"), {"baseless": frozenset({"a-0001"})}, ("person", "kernel")),
             (run(stop_kind="guard", reason=STOPPED_REASON), {}, ("person", "guard")),  # `guard stop` ended it
             (run(reason="SIA 的内核进程意外退出"), {}, ("person", "other")),  # stopped before stops were marked
             (run(reason="这次改动碰了核心文件，要由另一家程序来做核心复审"), {}, ("person", "other")),
@@ -650,20 +650,17 @@ class EventLog(unittest.TestCase):
         with open(self.log, "a") as f:
             f.write(json.dumps({"time": at, "event": event, "attempt": attempt}) + "\n")
 
-    def test_a_person_stop_counts_until_the_run_starts_again_and_a_rollback_holds_what_had_started(self):
+    def test_a_persons_stop_counts_until_the_run_starts_again(self):
         self.add("attempt_started", "a-0001", "2026-12-11T10:00:00+08:00")
         self.add("attempt_started", "a-0002", "2026-12-11T10:00:00+08:00")
-        self.add("stop_requested", "a-0001", "2026-12-11T10:05:00+08:00")
-        self.add("stop_requested", None, "2026-12-11T10:05:00+08:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002"]), ({"a-0001"}, set()))
+        for stopped in ("a-0001", "a-0002", None):
+            self.add("stop_requested", stopped, "2026-12-11T10:05:00+08:00")
+        self.assertEqual(self.history.read().person, {"a-0001", "a-0002"})
         self.add("attempt_resumed", "a-0001", "2026-12-11T11:00:00+08:00")
-        self.add("guard_rolled_back", None, "2026-12-11T11:30:00+08:00")
-        self.add("attempt_started", "a-0003", "2026-12-11T12:00:00+08:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"]),
-                         (set(), {"a-0001", "a-0002"}))
+        self.assertEqual(self.history.read().person, {"a-0002"})
         # By the order of the events, not their times: a clock that went back changes nothing.
         self.add("attempt_resumed", "a-0002", "2001-01-01T00:00:00+00:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"]), (set(), {"a-0001"}))
+        self.assertEqual(self.history.read().person, set())
         # A half-written last line waits for the next read.
         with open(self.log, "a") as f:
             f.write('{"time": "2026-12-11T12:01:00+08:00", "event": "stop_requested", "attempt": "a-0003"')
