@@ -117,7 +117,7 @@ class Case(test_keeper_asks.Asked, PickingCase):
         order = test_inbox.draft(deliverable, **draft)
         body = order_drafts.body(order, "a-0712")
         n = self.gh.create_issue(order_drafts.title(order), body, labels=on_github)
-        return self.ask(picking.APPROVAL_WHAT_EN, picking._order_ask(n, order_drafts.title(order), "auto-approval is not on", body), n)
+        return self.ask(picking.APPROVAL_WHAT, picking._order_ask(n, order_drafts.title(order), "auto-approval is not on", body), n)
 
     def failed(self, title: str = "Print the list", body: str = "Newest first.", reason: str = "The check failed twice.",
                report: str = "The list is printed in the old order.") -> str:

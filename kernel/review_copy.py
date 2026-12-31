@@ -33,7 +33,7 @@ FIXED_GIT_DATE = "2000-01-01T00:00:00+0000"
 # ====================================================================== when a Run starts
 
 
-START = "基线"  # what SIA's own part calls the commit that a change starts from
+START = "start"  # what SIA's own part calls the commit that a change starts from
 
 
 def ensure_workspace(k, a: dict) -> None:
@@ -72,7 +72,7 @@ def _commit_baseline(repo: Path, exact_names: bool = False) -> None:
         _git(repo, "config", "core.precomposeunicode", "false")
     _git(repo, "add", "-A", "-f")
     _git(repo, "commit", "-q", "--allow-empty", "-m", START)
-    for name in (START, "start"):  # tags, so that the `git diff <name>..HEAD` that a station types first works
+    for name in (START, "基线"):  # tags, for the `git diff <name>..HEAD` that a station types first. SIA's own part said the second up to 0.3.0
         _git(repo, "tag", name)
 
 

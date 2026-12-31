@@ -25,7 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from kernel import agents, launcher, review_copy  # noqa: E402
+from kernel import agents, launcher  # noqa: E402
 from kernel.github_channel import FakeGitHub  # noqa: E402
 
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
@@ -279,8 +279,8 @@ class ReviewCopy(Case):
         a = self.home.attempts()[0]
         copy = Path(a["workspace"]) / "review" / "copy"
         log = self.home.git_log(copy)
-        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"Order #{n}", "基线"])
-        for name in (review_copy.START, "start"):
+        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"Order #{n}", "start"])
+        for name in ("start", "\u57fa\u7ebf"):  # the second is what SIA's own part up to 0.3.0 types
             changed = subprocess.run(["git", "-C", str(copy), "diff", "--name-only", f"{name}..HEAD"], capture_output=True, text=True)
             self.assertIn("feature.py", changed.stdout.split(), changed.stderr)
         self.assertTrue((copy / "feature.py").exists())

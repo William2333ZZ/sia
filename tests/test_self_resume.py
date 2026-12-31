@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 from kernel import resuming
 from kernel.resuming import Now, Settings, decide
-from kernel.runs import STOPPED_REASON
+from kernel.runs import NO_ANSWER_REASON, STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
 from tests.test_orchestration import REPO
 from tests.test_parallel import impl_writes
@@ -549,7 +549,7 @@ class Decide(unittest.TestCase):
             (run(status="waiting"), {"holding": frozenset({"a-0001"})}, ("person", "waiting")),
             (run(status="limit_reached"), {}, ("person", "limit")),
             (run(reason=STOPPED_REASON), {}, ("person", "person")),  # `sia stop`, Ctrl-C
-            (run(reason="决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"), {}, ("person", "person")),
+            (run(reason=NO_ANSWER_REASON), {}, ("person", "person")),
             (run(stop_kind="service", reason=STOPPED_REASON), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"rolled_back": frozenset({"a-0001"})}, ("person", "guard")),

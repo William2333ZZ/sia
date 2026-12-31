@@ -43,13 +43,9 @@ class NoRunMayStart(ConfigError):
     """The config reads well, and still no Run may start now: what has to change is not in the file, or not only there."""
 
 
-# How a refusal to start begins: written in Chinese for now, read in both languages (ADR-0038).
-REFUSED, REFUSED_EN = "SIA 没有启动：", "SIA did not start: "
-
-
 def refusal_reason(e: Exception) -> str:
     """The message of a refusal to start without its opening words."""
-    return str(e).removeprefix(REFUSED).removeprefix(REFUSED_EN)
+    return str(e).removeprefix("SIA did not start: ")
 
 
 @dataclass(frozen=True)

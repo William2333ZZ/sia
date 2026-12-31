@@ -58,8 +58,6 @@ def prepare(k, a: dict, cfg) -> None:
                 a["project_refused"] = why
                 return
             a["line"] = {"name": line, "number": line_packages.line_current(k, line)}  # fixed to this copy: a later install or roll back does not change it
-        if a.get("order"):
-            a["project_refused"] = desks.old_kernel_mark(a)
     except Exception as e:  # noqa: BLE001 - no project problem may affect the dispatch loop
         a["project_refused"] = f"The registered project cannot be read ({type(e).__name__}: {brief(str(e), 200)})"
 
@@ -130,7 +128,7 @@ def advance(k, a: dict, cfg, team, turn: contextlib.ExitStack) -> landing.Outcom
     """Carry a project Run on from its phase (kernel/landing.py drives it and settles the outcome)."""
     refused = a.get("project_refused")
     if desks.is_old_kernel_mark(a, refused):
-        refused = ""  # this sentence is written for an old Kernel to read
+        refused = ""
     refused = refused or keychain_problem(k, a)
     if refused:
         return landing.Done(runs.Finished.failed(refused.rstrip("。.") + "."))

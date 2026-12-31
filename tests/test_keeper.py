@@ -349,7 +349,7 @@ class Resume(Case):
             self.sia_ok("status", "--all")
         a = self.home.attempts()[0]
         self.assertEqual(a["status"], "stopped")
-        self.assertEqual(a["reason"].startswith(keeper.HUMAN_STOP), how != "crash", a["reason"])
+        self.assertEqual(resuming.person_reason(a["reason"]), how != "crash", a["reason"])
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)  # not slow this time
 
     def test_a_run_whose_kernel_process_died_is_carried_on_by_the_kernel_not_the_keeper(self):
@@ -379,7 +379,6 @@ class Resume(Case):
         self.assertEqual(seen.resumable, (), "a stopped Run is not something to look at: no instance for it")
 
     def test_a_run_the_decision_maker_stopped_is_left_alone(self):
-        self.assertTrue(runs.STOPPED_REASON.startswith(keeper.HUMAN_STOP))
         for how in ("stop", "ctrl_c"):
             with self.subTest(how):
                 self.setUp()
@@ -865,7 +864,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
                                 implementers={n: impl_writes({f"sia/hello{n}.py": "X = 1\n"}) for n in (1, 2, 3)},
                                 decision=test_picking.CLI)
         self.serve()                                              # the picking Run proposed drafts; they wait for the decision maker's approval
-        self.assertEqual([i["what"] for i in self.home.inbox()], ["选活提出的工作项"] * len(orders))
+        self.assertEqual([i["what"] for i in self.home.inbox()], [picking.APPROVAL_WHAT] * len(orders))
         self.assertEqual([keeper.order_issue(i) for i in self.home.inbox()], list(range(1, len(orders) + 1)))
         self.keep("on", **keep)
 
@@ -1093,7 +1092,7 @@ class PickedOrders(OrderMixin, test_picking.Case):
 
     def test_orders_on_another_line_and_other_inbox_items_stay_with_the_person(self):
         clean = test_picking.order("给 hello 命令加一个 --name 参数")
-        body = "#7 标题\n为什么要你批准：没开自动批准。\n\n" + keeper.order_drafts.body(clean, "a-0001")
+        body = picking._order_ask(7, "Add a flag", "auto-approval is not on", keeper.order_drafts.body(clean, "a-0001"))
         self.assertEqual(keeper.order_problem({"content": body}), "")
         # An old screen said a person must approve it when the Order was made; it is judged again by the current screen (ADR-0034): that inbox line no longer pins it to a person.
         old = "#7 标题\n为什么要你批准：内核按内容判定这张单涉及：内核，必须由人批准。\n\n"

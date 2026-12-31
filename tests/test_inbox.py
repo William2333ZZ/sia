@@ -426,7 +426,7 @@ The whole Order after the change:
 
 
     def test_a_program_can_tell_the_kinds_apart(self):
-        kinds = {picking.APPROVAL_WHAT: "order", picking.APPROVAL_WHAT_EN: "order", decision.LABEL_APPROVAL: "follow_up", decision.ORDERS: "split",
+        kinds = {**dict.fromkeys(picking.APPROVAL_WHATS, "order"), decision.LABEL_APPROVAL: "follow_up", decision.ORDERS: "split",
                  decision.SPEC: "spec", decision.CHANGE: "change", picking.DONE_BY_WHAT: "already_done", "some older request": "other"}
         for n, what in enumerate(kinds):
             self.ask("approve", what, "#5 x", f"a-0712:{n}")
@@ -787,9 +787,11 @@ class HandedUp(Case):
 class RecordsOfOlderKernels(Case):
     def test_both_recorded_forms_of_a_proposed_order_read_alike_and_keep_their_answer(self):
         body = order_drafts.body(draft(), "a-0715")
-        for n, what, why, own in ((5, picking.APPROVAL_WHAT, picking.WHY_ASKED, picking.OWN_NOTE),
-                                  (6, picking.APPROVAL_WHAT_EN, picking.WHY_ASKED_EN, picking.OWN_NOTE_EN)):
-            content = f"#{n} Add a flag\n{why}auto-approval is not on in the Kernel config\n{own}My note.\n\n{body}"
+        now, before = picking.APPROVAL_WHATS
+        for n, what, why, end, own in ((5, now, picking.WHY_ASKED + " ", ".", picking.OWN_NOTE + " "),
+                                       (6, before, picking.OLD_WHY_ASKED, "\u3002", picking.OLD_OWN_NOTE)):
+            content = f"#{n} Add a flag\n{why}auto-approval is not on in the Kernel config{end}\n{own}My note.\n\n{body}"
+            self.assertEqual(n == 6 or content, n == 6 or picking._order_ask(5, "Add a flag", "auto-approval is not on in the Kernel config", body, "My note."))
             self.ask("approve", what, content, f"a-0715:{n}")
             self.assertEqual(keeper.screened_body(content, n, "Add a flag"), body)
         five, six = self.shown()
@@ -797,8 +799,8 @@ class RecordsOfOlderKernels(Case):
         self.assertEqual((five["about"], six["about"]), ("Approve this Order? #5 “Add a flag”", "Approve this Order? #6 “Add a flag”"))
         self.dm.reply(1, "accept", "go on")
         self.dm.reply(2, "reject", "no")
-        self.assertEqual(self.dm.approve(picking.APPROVAL_WHAT, "x", "a-0715:5"), (True, "go on"))
-        self.assertEqual(self.dm.approve(picking.APPROVAL_WHAT_EN, "x", "a-0715:6"), (False, "no"))
+        self.assertEqual(self.dm.approve(now, "x", "a-0715:5"), (True, "go on"))
+        self.assertEqual(self.dm.approve(before, "x", "a-0715:6"), (False, "no"))
 
     def test_showing_an_item_does_not_rewrite_its_record(self):
         content = self.propose()

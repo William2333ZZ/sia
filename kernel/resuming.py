@@ -25,29 +25,26 @@ from kernel import agents, decision, desks, filelock, gates, kernel_flow, plan_u
 from kernel.limits import ConfigError
 from kernel.records import Follower, follow
 
-# Every reason the Kernel writes for a person's stop starts with this (runs.STOPPED_REASON and the stop that
-# timed out). A SIGTERM stop keeps that reason but is marked `stop_kind: service`.
-PERSON_STOP = "决定方叫停"
-# The English form of the same prefix (docs/adr/0038). Written by a later Kernel; read from now on, so a Kernel this one
-# is rolled back to still knows a person's stop. Since ADR-0038 a person's stop is also marked `stop_kind: person`.
-PERSON_STOP_EN = "stopped by the decision maker"
+# How each reason that the Kernel writes for a person's stop starts (runs.STOPPED_REASON, runs.NO_ANSWER_REASON), and
+# how a Kernel up to SIA 0.4.0 started it (ADR-0038). A SIGTERM stop keeps that reason but is marked
+# `stop_kind: service`; a person's stop is marked `stop_kind: person` too.
+PERSON_STOP = ("stopped by the decision maker", "决定方叫停")
 
 
 def person_reason(reason) -> bool:
     """Whether a stop reason is a person's stop, in either language."""
-    text = str(reason or "")
-    return text.startswith(PERSON_STOP) or text.lower().startswith(PERSON_STOP_EN)
+    return str(reason or "").lower().startswith(PERSON_STOP)
 
 
 def reason_text(a: dict) -> str:
-    """A Run's reason as a person reads it now: the record keeps the words that older Kernels know a person's stop by."""
+    """A Run's reason as a person reads it: the record keeps the words that the Kernel knows a person's stop by."""
     reason = a.get("reason") or ""
-    if not reason.startswith(PERSON_STOP):
+    if not person_reason(reason):
         return reason
     who = {"service": "The system ended SIA (a restart of its service, or a shutdown).",
            "guard": "The guard's emergency stop ended it."}.get(a.get("stop_kind"), "You stopped it.")
-    how = ("Everything it ran has ended" if reason == runs.STOPPED_REASON else
-           "It did not answer in time, so SIA ended everything it ran")
+    how = ("It did not answer in time, so SIA ended everything it ran" if reason == runs.NO_ANSWER_REASON else
+           "Everything it ran has ended")
     return f"{who} {how}, and the workspace is kept."
 
 

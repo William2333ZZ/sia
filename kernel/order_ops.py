@@ -161,7 +161,7 @@ def run_over(desk: desks.Desk, n: int, run: str | None) -> dict | None:
         a = desk.k.runs.get(run) if run else None
     except (OSError, ValueError):
         return None
-    if a is None or desks.where(a) != (desk.name, n) or runs.unfinished(a) or runs.is_abandoned(a) or desks.ended_by_old_kernel(a):
+    if a is None or desks.where(a) != (desk.name, n) or runs.unfinished(a) or runs.is_abandoned(a):
         return None
     return a
 

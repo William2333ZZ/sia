@@ -33,7 +33,8 @@ EXIT_SAID = 4  # `sia open --clicked`: no page, and it said why. An app that was
 # "abandon"; waiting is for an answer to a question or an approval (kernel/decision.py), then it resumes. While
 # stopped, no process runs: no time is counted and nothing is spent.
 PENDING = ("stopped", "limit_reached", "waiting")
-STOPPED_REASON = "决定方叫停。所有智能体已结束，现场保留。"
+STOPPED_REASON = "Stopped by the decision maker. All agents have ended, and the workspace is kept."
+NO_ANSWER_REASON = "Stopped by the decision maker. The Run did not answer in time, so SIA ended all its agents."
 SEAT_REASON = ("This Run has no seat now. The Kernel stopped to wait, keeping the workspace and the approval. "
                "When a seat frees up, the running SIA resumes it by itself.")
 

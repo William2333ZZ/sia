@@ -24,7 +24,7 @@ from unittest import mock
 from kernel import agents, calls, core_review, gates, kernel_approval, kernel_flow, launcher, runs, sandbox_run
 from kernel.limits import ConfigError
 from kernel.supervisor import Kernel
-from tests.test_core_review import good_answer
+from tests.test_core_review import GROUNDS, good_answer
 from tests.test_kernel_flow import Case as FlowCase
 from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO
@@ -99,7 +99,7 @@ class PassedReviewThenApproval(Case):
         self.assertIn("tests.test_kernel_approval", text)
         self.assertIn("pass on the candidate", text)
         self.assertIn("the review did not follow it", text)
-        self.assertIn("1. 防得住：看了改动的那几行，核对还在。", text)
+        self.assertIn(f"1. holds: {GROUNDS}", text)
         self.assertIn("added_by_a_run", text)
         self.assertRegex(text, r"(?m)^- core_review: passed \(\S+ to \S+\)$")
         # After approval as usual: the checks outside the sandbox, the swap
@@ -145,7 +145,7 @@ class NotPassed(Case):
         self.assertEqual(self.reviews(), [])
 
     def test_a_reviewer_fail_is_final_and_the_approver_cannot_turn_it_over(self):
-        bad = GOOD.replace("1. 防得住", "1. 防不住", 1).replace("结论：通过", "结论：不通过")
+        bad = GOOD.replace("1. holds", "1. broken", 1).replace("Verdict: pass", "Verdict: fail")
         self.begin(writes(bad))
         a = self.rejected()
         self.assertIn("the core review failed", a["reason"])

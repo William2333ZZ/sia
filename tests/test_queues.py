@@ -26,7 +26,7 @@ from tests.test_seats import FAKE, FRONT, Case as SeatsCase
 
 CLI = {"kind": "cli"}
 QUEUE = "queue/someone/sia-front"  # where the records of the project's own queue are
-BEFORE = "ae19678"  # the previous Kernel (before step 1c)
+RELEASES = {"0.1.0": "75603a9d", "0.4.0": "90eb7144"}
 
 
 def writes(n: int, **more) -> dict:
@@ -639,7 +639,7 @@ class TriageOnlySuggests(Case):
             self.assertEqual(dm.ask("用哪个？", "", "a-0002:work:1:question", attempt={"id": "a-0002"}), "行")
 
 
-def old_kernel(commit: str = BEFORE) -> Path | None:
+def old_kernel(commit: str) -> Path | None:
     p = subprocess.run(["git", "-C", str(REPO), "archive", commit], capture_output=True)
     if p.returncode != 0:
         return None
@@ -649,66 +649,34 @@ def old_kernel(commit: str = BEFORE) -> Path | None:
     return d
 
 
-class BackToTheKernelBefore(Case):
-    """Back to the Kernel before step 1c: it does not crash, not one of SIA's Orders is touched, and the project's Run is void
-    and not merged."""
+class BackToARelease(Case):
+    """The Kernel of a release goes on with what this one left: a project's Run that waits for an answer, and an approved Order. It takes
+    neither for SIA's own Order with the same number."""
 
-    def setUp(self) -> None:
-        super().setUp()
-        self.old = old_kernel()
-        if self.old is None:
-            self.skipTest(f"the previous Kernel ({BEFORE}) cannot be fetched here")
-        self.addCleanup(shutil.rmtree, self.old, True)
-
-    def back(self, parallel: int | None, *then: tuple) -> None:
-        self.own({1: writes(1, ask="用哪个颜色？"), 2: writes(2)}, parallel=parallel, decision=CLI)
-        m = self.front_item()
+    def back(self, release: str) -> None:
+        old = old_kernel(RELEASES[release])
+        if old is None:
+            self.skipTest(f"the Kernel of SIA {release} cannot be fetched here")
+        self.addCleanup(shutil.rmtree, old, True)
+        self.own({1: writes(1, ask="Which colour?"), 2: writes(2)}, parallel=2, decision=CLI)
+        self.assertEqual(self.front_item(), 1)
         self.serve(expect=3)
-        n = self.home.gh.create_issue("SIA 的一号", "验收条件：做完。")  # the same number as the stopped project Run, not approved yet
-        self.assertEqual((m, n), (1, 1))
-        waiting = self.front_item("第二张")
-        self.home.sia("answer", "1", "蓝色")
-
-        def old(*args: str) -> subprocess.CompletedProcess:
-            r = subprocess.run([sys.executable, str(self.old / "bin" / "sia"), "--home", str(self.home.path), *args],
+        self.assertEqual(self.home.gh.create_issue("SIA's own first one", "Done when it is there."), 1)  # not approved
+        self.front_item("The second")
+        self.home.sia("answer", "1", "blue")
+        before = self.home.gh.get_issue(1)
+        for args in (("status",), ("serve", "--until-idle"), ("status",)):
+            r = subprocess.run([sys.executable, str(old / "bin" / "sia"), "--home", str(self.home.path), *args],
                                capture_output=True, text=True, timeout=300)
             self.assertNotIn("Traceback", r.stdout + r.stderr)
-            return r
-        old("status")
-        before = self.home.gh.get_issue(1), self.items_of_sia()
-        for args in then:
-            old(*args)
-        a = self.home.attempts()[0]
-        self.assertEqual(a["status"], "failed", a["reason"])
-        self.assertIn("ADR-0027 之后的 Kernel", a["reason"])
-        self.assertEqual(before, (self.home.gh.get_issue(1), self.items_of_sia()), "SIA's #1 was not touched")
-        self.assertEqual(self.project_gh()._load()["prs"], {})
-        self.assertNotIn("sia/n1.py", self.files_on_main())
-        old("status")
-        self.assertTrue(self.front_items()[str(waiting)]["approved"])
-        # Switch back: SIA's Orders are done, and the project's two are dispatched again by themselves.
-        self.assertEqual(self.home.sia("approve", "1").returncode, 0)
-        for _ in range(4):
-            self.home.sia("serve", "--until-idle", timeout=300)
-            left = [i["number"] for i in json.loads((self.home.kernel / "channel" / "inbox.json").read_text())["items"]
-                    if i["status"] == "open"]
-            for number in left:
-                self.home.sia("answer", str(number), "蓝色")
-        done = {at for at, st in self.places() if st == "succeeded"}
-        self.assertEqual(done, {("sia", 1), ("front", 1), ("front", 2)})
+        self.assertEqual(self.places(), [(("front", 1), "succeeded"), (("front", 2), "succeeded")])
+        self.assertEqual(self.home.gh.get_issue(1), before)
 
-    def items_of_sia(self) -> str | None:
-        f = self.home.kernel / "state" / "items.json"
-        return f.read_text() if f.exists() else None
+    def test_the_first_release(self):
+        self.back("0.1.0")
 
-    def test_in_parallel(self):
-        self.back(2, ("resume", "1"), ("serve", "--until-idle"))
-
-    def test_in_parallel_straight_to_serving(self):
-        self.back(2, ("serve", "--until-idle"))
-
-    def test_one_at_a_time(self):
-        self.back(None, ("resume",), ("serve", "--until-idle"))
+    def test_the_last_release(self):
+        self.back("0.4.0")
 
 
 class ByTheRules(unittest.TestCase):

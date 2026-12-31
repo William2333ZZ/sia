@@ -139,10 +139,10 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
             kernel.record.event("kernel_files_handed_back", a["id"], reason=brief(owned, 300))
             a["kernel_files_handed_back"] = True
             _hand_back(kernel, a, st, candidate, a["base_version"],
-                       f"【内核说明：碰了归内核的文件】{owned.rstrip('。')}。这些文件归受保护的内核，SIA 改不了。"
-                       "实现区现在是你交出的样子：请把对这些文件的改动撤掉（内核的文件恢复原样；"
-                       "SIA 自己的决策记录从 1001 起编号，例如 docs/adr/1001-…），其余照旧，再交把关方审查。"
-                       "再碰一次，内核就拒绝替换。", "merge")
+                       f"Kernel note: this change touches the Kernel's files. {owned.rstrip('.')}. SIA cannot change those. "
+                       "The implementation area is as you handed it in. Undo the changes to these files (SIA's own decision "
+                       "records are numbered from 1001, for example docs/adr/1001-my-decision.md), keep the rest, and hand it "
+                       "to the reviewer again. If it happens once more, the Kernel refuses the change.", "merge")
             shutil.rmtree(candidate.parent, ignore_errors=True)
             return landing.Again()
         ownership.strip(candidate, baseline)
@@ -376,16 +376,17 @@ def _catch_up(kernel, a: dict) -> landing.Outcome | None:
     lost = _not_confirmed(lost, a.get("overwrite_confirmed") or {})
     extra = ""
     if lost:
-        extra = ("\n\n另外，内核初步核对到下面这些别的尝试换上的行，在合并结果里已经不见了、或按你交出的样子会被丢掉（冲突解决前只是初步结果）：\n"
-                 f"{_lost_listing(lost)}\n动手方：请把它们保留下来，或在变更说明里逐条写明去向。"
-                 f"把关方：请逐条确认，写在把关区根目录的 {OVERWRITE_CHECK} 里。")
+        extra = ("\n\nThe Kernel also took a first look at what other Runs brought in. These lines of theirs are gone from the "
+                 f"merge, or would be lost with your files:\n{_lost_listing(lost)}\n"
+                 "Implement: keep them, or say in the change note where each of them went.\n"
+                 f"Review: check them one by one, and write what you find in {OVERWRITE_CHECK} at the root of the review area.")
         a["overwrite_pending"] = lost
     a["landing_priority"] = True  # swap it in first after it passes review again
     _hand_back(kernel, a, st, merged, current,
-               f"【内核说明：合并冲突】你做完这项之后，别的尝试已经换上了第 {current} 版，你的改动有些地方和它"
-               f"合不上。实现区现在是第 {current} 版加上你的改动；下面这些文件合不上（文本文件里有 <<<<<<< 标记，"
-               f"其余的保留了第 {current} 版的样子）：\n{listed}\n请在保留别的尝试的改动的前提下，把这一项的改动"
-               "合进去，再交把关方审查。别的尝试已经换上的改动一行都不能丢，否则内核拒绝替换。" + extra, "merge")
+               f"Kernel note: merge conflict. While you worked, other Runs brought in version {current}. The implementation area "
+               f"is now version {current} plus your changes. These files do not merge (text files hold <<<<<<< marks, the others "
+               f"are as in version {current}):\n{listed}\nResolve them without losing a line of the other changes, or the Kernel "
+               "refuses the change. Then hand it to the reviewer." + extra, "merge")
     shutil.rmtree(merged)
     shutil.rmtree(candidate)  # the work segment hands in a new candidate when it is done again
     return None
@@ -402,21 +403,21 @@ def _deleted_note(st, rel: str, old: int, current: int) -> str:
         except Exception:
             continue
         if gone:
-            return (f"（这个文件已被第 {v} 版删除：你改了它，但运行版本里已经没有它了。请把你的改动挪到现在"
-                    "负责这件事的地方，或者说明为什么还需要它）")
-    return f"（这个文件已在第 {current} 版里被删除）"
+            return (f" (version {v} deleted this file, and you changed it. Move your change to where this is done now, or say "
+                    "why the file is still needed)")
+    return f" (deleted in version {current})"
 
 
 def _lost_listing(lost: dict) -> str:
     shown, count = [], 0
     for rel in sorted(lost):
-        shown.append(f"{rel}：")
+        shown.append(f"{rel}:")
         for line in lost[rel]:
             count += 1
             if count <= 40:
                 shown.append(f"    {brief(line, 200)}")
     if count > 40:
-        shown.append(f"（还有 {count - 40} 行没列出）")
+        shown.append(f"({count - 40} more lines are not listed)")
     return "\n".join(shown)
 
 
@@ -450,12 +451,12 @@ def _overwrite_found(kernel, a: dict, st, candidate: Path, current: int, lost: d
     listed = _lost_listing(lost)
     kernel.record.event("overwrite_handed_back", a["id"], version=current, paths=paths, lines=count)
     _hand_back(kernel, a, st, candidate, current,
-               f"【内核说明：别人的改动不见了】别的尝试已经换上了第 {current} 版。下面这些是它们换上的行，"
-               f"在你的候选版本里不见了：\n{listed}\n"
-               f"动手方：实现区现在是第 {current} 版加上你的改动。请逐条处理：要么把这些行保留下来；要么在变更说明里"
-               "逐条写明为什么挪走或改写、挪到了哪里。\n"
-               f"把关方：请逐条确认这些行确实还在，或者确实被等价地保留了（挪到了别处、改写后作用不变），"
-               f"把逐条的确认写在把关区根目录的 {OVERWRITE_CHECK} 里。没有这份确认，内核不会换上。", "overwrite")
+               f"Kernel note: changes of other Runs are gone. Other Runs brought in version {current}, and these lines of theirs "
+               f"are not in your candidate:\n{listed}\n"
+               f"Implement: the implementation area is now version {current} plus your changes. Keep each of these lines, or say "
+               "in the change note why it moved or changed, and where it is now.\n"
+               "Review: check one by one that each line is still there, or is kept somewhere else with the same effect, and write "
+               f"it in {OVERWRITE_CHECK} at the root of the review area. Without it the Kernel does not bring the change in.", "overwrite")
     a["overwrite_pending"] = lost
     kernel.runs.save(a)
     shutil.rmtree(candidate)
@@ -475,10 +476,10 @@ def _hand_back_after_merge(kernel, a: dict, failure: str) -> bool:
     current = a["base_version"]
     kernel.record.event("merged_checks_failed", a["id"], version=current, reason=brief(failure, 300))
     _hand_back(kernel, a, st, candidate, current,
-               f"【内核说明：合并后的检查没过】你做完这项之后，别的尝试已经换上了第 {current} 版。你的改动和它"
-               f"合得上，但合在一起之后检查没过。实现区现在是第 {current} 版加上你的改动。没过的检查原文：\n\n"
-               f"{failure}\n\n请照第 {current} 版的样子调整这一项的改动（例如更新被新版本改变的期望），"
-               "让检查通过，再交把关方审查。别的尝试已经换上的改动一行都不能丢，否则内核拒绝替换。", "merge")
+               f"Kernel note: a check failed after the merge. While you worked, other Runs brought in version {current}. With both "
+               f"together, a check did not pass:\n\n{failure}\n\nThe implementation area is now version {current} plus your changes. "
+               f"Adjust your work to version {current} (for example an expectation that it changed) until the check passes, without "
+               "losing a line of the other changes, or the Kernel refuses the change. Then hand it to the reviewer.", "merge")
     shutil.rmtree(candidate)
     return True
 

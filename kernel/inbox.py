@@ -614,7 +614,7 @@ def _other(item: dict, run: dict | None, here: Home) -> Shown:
 
 # What a request asks to approve: its name for a program, and how it is shown.
 _APPROVALS = {
-    picking.APPROVAL_WHAT: ("order", _proposed), picking.APPROVAL_WHAT_EN: ("order", _proposed),
+    **dict.fromkeys(picking.APPROVAL_WHATS, ("order", _proposed)),
     decision.LABEL_APPROVAL: ("follow_up", _follow_up), decision.ORDERS: ("split", _split), decision.SPEC: ("spec", _spec),
     decision.CHANGE: ("change", _change), picking.DONE_BY_WHAT: ("already_done", _already_done),
 }

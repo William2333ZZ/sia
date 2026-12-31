@@ -1198,7 +1198,7 @@ class ApprovalNoteBecomesPartOfTheItem(Case):
                                        result={"note": "越过 p0 的 #61：已并进 #513，在等批准"}),
                                 {"max_empty_rounds": 1}, decision=CLI)
         self.serve()
-        self.assertIn("选活这一轮自己的说明：越过 p0 的 #61：已并进 #513，在等批准", json.dumps(self.home.inbox()[0], ensure_ascii=False))
+        self.assertIn(f"\n{picking.OWN_NOTE} 越过 p0 的 #61：已并进 #513，在等批准\n", self.home.inbox()[0]["content"])
 
 
 class KernelRunsInProgress(unittest.TestCase):
