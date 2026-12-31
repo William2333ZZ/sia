@@ -302,17 +302,20 @@ DIFF_NOTE_PREFIX = "（原任务单全文不变"
 def _amend_problem(r: dict, item: dict | None) -> str:
     """If the amend body is not the complete new text (only a description of the difference, or less than half the
     original body's length), returns the send-back text; returns an empty string when it is fine (#61).
-    No length check when the original body is empty or there is no Order."""
+    The length is measured against the Order's own text, without the section the Kernel appends on approval with a
+    note (#1434). No length check when the original body is empty or there is no Order."""
     a = r.get("amend")
     if not isinstance(a, dict) or not item:
         return ""
     body, old = a.get("body"), item.get("body") or ""
     if _LINE.get() is None:
         old = kickoff.order_text(item)  # #828: a plain Order's text shown to the instance has no JSON copy, so length is judged against what it saw
+    old_body = old
+    old = kickoff.without_approval_note(old)
     if isinstance(body, str) and body.lstrip().startswith(DIFF_NOTE_PREFIX):
         short = True
     else:
-        short = bool(old) and (not isinstance(body, str) or len(body) * 2 <= len(old))
+        short = bool(old_body) and (not isinstance(body, str) or len(body) * 2 <= len(old))
     if not short:
         return ""
     return kickoff.AMEND_NOT_FULL
@@ -983,6 +986,8 @@ def _decide(msg: dict, defn=None) -> dict:
         if legacy and not wrapping and role == REVIEWER:  # all that a review asks of the Kernel is an amend
             return _ask_reviewer(kickoff.order_changed(reply, item, request, REVIEW_COPY) if last.get("ok")
                                  else kickoff.order_stays(reply), step)
+        if legacy and not wrapping and role == IMPLEMENTER and last.get("kernel") == "amend" and last.get("ok") and item:
+            return _next(role, step, kickoff.order_changed_builder(reply, item, request), True)
         if not legacy and not wrapping:  # Line package: when a reply goes back, the step name is the current node's id
             cur = _current(defn, _walk(defn, h, item)[0])
             if cur and cur.kind == "agent" and cur.role == role:
@@ -993,7 +998,7 @@ def _decide(msg: dict, defn=None) -> dict:
         return _reviewer_wrapup(h, r, wrapping, defn,
                                 _wrapup_end_text(defn, h, item, request, wrapping == "ok"))
     if last.get("role") == REVIEWER and legacy:
-        return _verdict(h, r, item, defn)
+        return _verdict(h, r, item, defn, request)
     return _implementer(h, r, item, defn, request, last.get("role") or IMPLEMENTER, legacy)
 
 
@@ -1183,7 +1188,17 @@ def _review_station(defn) -> str:
     return next((n.id for n in (defn.nodes if defn else ()) if _sia_gate(defn, n)), "review")
 
 
-def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
+def _order_amended_since_builder_turn(h: list[dict]) -> bool:
+    """True when an amend was approved after the builder's last turn and before now (#1434)."""
+    for e in reversed(h):
+        if e.get("role") == IMPLEMENTER and not e.get("kernel"):
+            return False
+        if e.get("kernel") == "amend" and e.get("ok"):
+            return True
+    return False
+
+
+def _verdict(h: list[dict], r: dict, item: dict | None, defn=None, request: str = "") -> dict:
     if _bad_amend(r, item):
         return _bad_amend(r, item)
     if "verdict" not in r and _amend_problem(r, item):
@@ -1229,7 +1244,9 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None) -> dict:
         _record_end(False, _return_cap_text(_review_station(defn), MAX_RETURNS, report))
         return _next(REVIEWER, "wrapup:fail",
                      _wrapup_text(f"fail (returned to the builder {MAX_RETURNS} times, the limit)", False), True)
-    return _next(IMPLEMENTER, "fix", kickoff.fix(report, is_bugfix(item), last=fails == MAX_RETURNS), True)
+    return _next(IMPLEMENTER, "fix",
+                 kickoff.fix(report, is_bugfix(item), last=fails == MAX_RETURNS,
+                             item=item if _order_amended_since_builder_turn(h) else None, request=request), True)
 
 
 def _pending_followups(h: list[dict]) -> dict | None:

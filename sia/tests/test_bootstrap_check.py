@@ -612,8 +612,8 @@ class EnglishOutput(unittest.TestCase):
         self.assertIn("B1.6: cannot check — There is no automatic check yet; the list records Now: not met (recorded in the list, not an automatic check)", r.stdout)
         self.assertIn("B2.7: met — ", r.stdout)
         self.assertIn("B10.9: cannot check — ", r.stdout)
-        self.assertIn("B1: 9 conditions, 3 met found automatically, 3 met recorded in the list, 3 not met or cannot check", r.stdout)
-        self.assertIn("Of 59 conditions, 52 are met (9 found automatically, 43 recorded in the list)", r.stdout)
+        self.assertIn("B1: 9 conditions, 3 met found automatically, 4 met recorded in the list, 2 not met or cannot check", r.stdout)
+        self.assertIn("Of 59 conditions, 53 are met (9 found automatically, 44 recorded in the list)", r.stdout)
         # Generated text is English; the only Chinese that may remain is quoted from the list (e.g. the one Chinese section heading).
         self.assertIsNone(CJK.search(r.stdout.replace("只能靠真实运行满足的条件", "")), r.stdout)
 
@@ -623,10 +623,10 @@ class EnglishOutput(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertEqual(r.stderr, "")
         data = json.loads(r.stdout)
-        self.assertEqual(data["total"], {"met": 52, "found_automatically": 9, "recorded_in_list": 43, "total": 59})
+        self.assertEqual(data["total"], {"met": 53, "found_automatically": 9, "recorded_in_list": 44, "total": 59})
         self.assertEqual(data["steps"]["B1"], {"met": 3, "not met": 0, "cannot check": 6, "total": 9,
-                                               "met_found_automatically": 3, "met_recorded_in_list": 3,
-                                               "not_met_or_cannot_check": 3})
+                                               "met_found_automatically": 3, "met_recorded_in_list": 4,
+                                               "not_met_or_cannot_check": 2})
         by_id = {c["id"]: c for c in data["conditions"]}
         self.assertEqual(by_id["B1.1"]["status"], "met")
         self.assertEqual(by_id["B1.6"]["status"], "cannot check")
