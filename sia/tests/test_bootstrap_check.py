@@ -443,7 +443,7 @@ class RealEntry(unittest.TestCase):
     def test_manifest_from_data_files_and_missing_repo_files_are_unknown(self):
         r = self.call(["bootstrap-check", self.NAME], self._files())
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("B1：7 个条件", r.stdout)
+        self.assertIn("B1：9 个条件", r.stdout)
         self.assertIn("B1.1：满足", r.stdout)      # what sia/ can prove
         self.assertIn("B2.1：查不了——现场里没有", r.stdout)  # docs/ is not on site
         self.assertNotIn("B2.1：不满足", r.stdout)
