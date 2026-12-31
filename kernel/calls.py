@@ -188,8 +188,9 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     quota or login when the program, or the model gateway, stopped it for a plan quota, a login or a token cap
     (outcome.stop), which is not the work's fault. A model service that was not there is such a stop too, and so is one
     that does not have the model; both end as error (agents.Unavailable, agents.Gone): ask outcome.stop, not the ending,
-    whether to pause. A Kernel ending always stands: a
-    stop the program reports on a call the Kernel ended is dropped. The program's plan reading after the call is saved
+    whether to pause. Before a failure counts against the work, the service is asked for one word (even_a_word). A Kernel ending
+    stands, and a stop the program reports on a call the Kernel ended is dropped, but for a time that ran out while the program waited
+    for a service that was not there. The program's plan reading after the call is saved
     (#38), with the one before it in outcome.quota. Raises NotStarted when the adapter refused the prompt, ConfigError
     when the model gateway could not be set up."""
     try:
@@ -219,13 +220,16 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
             out = dataclasses.replace(out, output=agents.service_words(out.output, gw.key),
                                       error=agents.service_words(out.error, gw.key))
         ended = gw.ended_by()  # its token cap or the upstream's quota refusal (#715) ended the call: say that
-        if ended and (kind == "quota" or (kind == "finished" and not out.ok)):
-            if not isinstance(ended, agents.Unavailable):
+        away = isinstance(ended, agents.Unavailable)
+        if ended and (kind == "quota" or (kind == "finished" and not out.ok) or (kind in ("timeout", "time_limit") and away)):
+            if not away:
                 out = dataclasses.replace(out, ok=False, output=gw.hit_text, stop=ended, fix="")
             elif out.stop is None and not out.own_cause:  # what the program itself reported says more
-                out = gw.not_served(out)
-        elif kind == "finished" and not out.ok and out.stop is None:
+                kind, out = "finished", gw.not_served(out)
+        elif kind == "finished" and not out.ok and out.stop is None and (out.turned_down or not out.own_cause):
             out = gw.turned_away(out)
+            if out.stop is None and getattr(adapter.settings, "api", "chat") == "chat":  # else not a service that the Kernel can ask
+                kind, out = even_a_word(k, a, adapter.name, inst.role, gw.model, kind, out)
     elif out.tokens:  # it asks its model past the Kernel, and says what that took once it is over
         agents.TokenLog(k.kernel_dir, a["id"], inst.role).add(since, out.tokens)
     if not out.ok:  # these words go into the Run's reason and the event log
@@ -243,6 +247,25 @@ def call(k, a: dict, adapter: agents.Adapter, inst: launcher.Instance, prompt: s
     return ("ok" if out.ok else "error") if kind == "finished" else kind, out
 
 
+ONE_WORD = "Reply with one word: ok"  # a model service that has no answer to this has none for any work
+
+
+def even_a_word(k, a: dict, program: str, role: str, model: str, kind: str, out: agents.CallOutcome) -> tuple[str, agents.CallOutcome]:
+    """(kind, out) of a call that failed, once the Kernel has asked the same model with the same key for one word. When that is
+    answered, both stay as they are: what the program asked is at fault, or the program. Else nothing goes through there for anybody, and
+    the call gets the stop of that question. A service that turns the word down needs a person, for the account there or for the
+    settings, so it stops the call as a login that does not work."""
+    log = Path(a.get("log_dir") or k.runs_dir / a["id"]) / "word"
+    asked, said = ask(k, {**a, "log_dir": str(log)}, program, role, model, [{"role": "user", "content": ONE_WORD}], login_check.KEY_SECONDS)
+    if asked == "stopped":
+        return asked, out
+    stop = agents.Login() if said.turned_down else agents.Unavailable() if asked == "refused" else said.stop
+    if stop is None:
+        return kind, out
+    why = f"Not even one word goes through at its model service: {said.output}." + (" It may be the account there." if said.turned_down else "")
+    return kind, dataclasses.replace(out, stop=stop, output=f"{why} {out.output}", fix="")
+
+
 ANSWER_MAX = 8 * 1024 * 1024  # bytes of one answer to a question of the Kernel's own
 LATE = "it did not answer in time"
 REASONING_MAX = 200_000  # tokens it may cost beyond what was sent and came: all else in such a question is plain text
@@ -256,9 +279,10 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
     the tokens against the program's caps. The caller names the model: there is no default here. The reply is kept in
     the process log, without the key. A reply that is no whole plain text ends as error (agents.answered), and so does
     no reply at all, with a stop: no work was done that could be at fault. That is what the gateway says (a cap, a refused
-    key), else Unavailable: HTTP 429 or 500 and above, no connection, or nothing within timeout seconds.
+    key, no credit), else Unavailable: HTTP 429 or 500 and above, no connection, one that broke off inside the answer, or nothing
+    within timeout seconds.
     It ends as refused, an ending `call` does not have, when the endpoint turned the request down as it is set up: any
-    other status of 300 and above (no such address, not paid for, not allowed, a redirect, too long), or no such model
+    other status of 300 and above (no such address, not allowed, a redirect, too long: outcome.turned_down), or no such model
     by any status (agents.Gone)."""
     gw = agents.gateway(k.kernel_dir, a["id"], k.config.raw(), program, role, model)
     gw.unseen = REASONING_MAX
@@ -298,7 +322,7 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
     if cut or late:
         out = agents.CallOutcome(False, None, LATE, stop=agents.Unavailable())
     elif not came:
-        out = agents.CallOutcome(False, None, "the connection was lost inside the model's answer")
+        out = agents.CallOutcome(False, None, "the connection was lost inside the model's answer", stop=agents.Unavailable())
     elif len(came[0][1]) > ANSWER_MAX:
         out = agents.CallOutcome(False, None, f"its answer is longer than the {ANSWER_MAX >> 20} MB that SIA reads")
     else:
@@ -312,7 +336,7 @@ def ask(k, a: dict, program: str, role: str, model: str, messages: list[dict],
         if not out.ok and stop and not gone:
             out = dataclasses.replace(out, stop=stop, output=gw.hit_text or out.output)
         elif code >= 300 or gone:
-            refused, out = True, dataclasses.replace(out, fix=f"Check {agents.endpoint_settings(gw.settings.section)}.")
+            refused, out = True, dataclasses.replace(out, turned_down=not gone, fix=f"Check {agents.endpoint_settings(gw.settings.section)}.")
     out = dataclasses.replace(out, model=model, tokens=dict(gw.tokens), output=out.output if out.ok else wiped(out.output))
     return out.stop.ending if out.stop else "refused" if refused else "ok" if out.ok else "error", out
 

@@ -330,7 +330,6 @@ class TheAnswer(Asked, test_picking.Case):
                 "an error with a 200": (says({"error": {"message": INSIDE}}), "HTTP 200 and an error", INSIDE),
                 "an error beside a whole answer": (turned_down(200, *orders), "HTTP 200 and an error", INSIDE),
                 "part of an answer": (turned_down(206, *orders), "HTTP 206", INSIDE),
-                "a lost connection": (breaks(ConnectionResetError("reset")), "connection was lost", ""),
             }
         for name in answers():
             with self.subTest(name):
@@ -353,7 +352,7 @@ class TheAnswer(Asked, test_picking.Case):
         n, = self.placed(NAME, orders="act")
         whole = json.dumps(chat(json.dumps([verdict(n)])))
         gone = {"error": {"code": "model_not_found", "message": f"No available channel for model {JUDGE}"}}
-        setup = {**{f"HTTP {s}": turned_down(s, n) for s in (400, 402, 403, 404, 408, 413)},
+        setup = {**{f"HTTP {s}": turned_down(s, n) for s in (400, 403, 404, 408, 413)},
                  "HTTP 503": says(gone, status=503),
                  "redirects to another one": raw(whole, 302, Location="https://elsewhere.example"),
                  "sends its answers compressed": raw(whole, **{"Content-Encoding": "gzip"})}
@@ -382,6 +381,15 @@ class TheAnswer(Asked, test_picking.Case):
         self.round()
         self.assertEqual(self.verdicts(), [(n, "decline", "done"), (more, "decline", "done")], "the first one was never used up")
 
+    def test_a_credit_that_does_not_cover_the_request_is_waited_for_as_a_plan_is(self):
+        n, = self.placed(NAME, orders="act")
+        self.endpoint = turned_down(402, n)
+        got, = self.round()
+        self.assertEqual(got["outcome"], "paused", got)
+        for words in ("out of plan usage", "HTTP 402: the credit there does not cover this request"):
+            self.assertIn(words, got["why"])
+        self.assertEqual((list(gates.exhausted_until(self.kernel())), self.round(), self.verdicts()), (["cursor"], [], []))
+
     def test_an_answer_ends_what_is_on_record_about_the_login(self):
         n, = self.placed(NAME, orders="act")
         f = self.home.kernel / "state" / "login.json"
@@ -403,6 +411,7 @@ class TheAnswer(Asked, test_picking.Case):
             "no connection": (says(ConnectionRefusedError(61, "refused")), ("no answer", "ConnectionRefusedError")),
             "a slow first byte": (says(TimeoutError("timed out")), ("no answer", "TimeoutError")),
             "a reply that stalls": (breaks(TimeoutError("timed out")), ("no answer", "did not answer in time")),
+            "a lost connection": (breaks(ConnectionResetError("reset")), ("no answer", "connection was lost")),
             "nothing within the call timeout": (lambda body: time.sleep(1.5) or says("[]")(body), ("no answer", "did not answer in time")),
         }
         for name, (endpoint, words) in none.items():

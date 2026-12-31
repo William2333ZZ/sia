@@ -175,8 +175,10 @@ class Refusals(Gemini):
         self.ask(gw, self.upstream(b"{}"))
         self.assertEqual(gw.turned_away(failed), failed, "the service answered since")
         cursor = agents.Gateway(agents.Cursor("https://gw.invalid", self.key, LIMITS, "m"), self.d / "kernel", "a-1", "implementer", "m")
-        self.ask(cursor, self.upstream(b"{}", status=429), target="/chat/completions")
-        self.assertEqual(cursor.turned_away(failed), failed, "Cursor asks on by itself, until the third")
+        waits = dataclasses.replace(failed, stop=agents.Quota(NOW + 600), fix="")
+        for model, status, then, why in (("another", 429, failed, "the agent chose that one"), ("m", 429, waits, ""), ("m", 400, failed, "it gave up at another refusal")):
+            self.ask(cursor, self.upstream(b"{}", status=status), target="/chat/completions", body=json.dumps({"model": model}).encode())
+            self.assertEqual(cursor.turned_away(failed), then, why)
 
     def test_a_minutes_quota_waits_as_long_as_google_says_and_only_after_three(self):
         name = "GenerateContentInputTokensPerModelPerMinute-FreeTier"

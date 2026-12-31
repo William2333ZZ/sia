@@ -40,8 +40,10 @@ SECOND = "stand-in-2"  # a model that the service has too
 DONE = '.sia/result.json {"done": "it is there"}'  # what the model has the stand-in program write
 # bin/sia and the supervisors it starts, with a service that speaks plain http and a script for an installed program.
 STAND_INS = model_service.PLAIN_HTTP + """import os, sys; sys.path.insert(0, {})
-from kernel import launcher, login_check; launcher.unreadable_in_sandbox = lambda found: ""
-login_check.RECHECK_SECONDS = float(os.environ.get("RECHECK", login_check.RECHECK_SECONDS))
+from kernel import agents, launcher, login_check, resuming; launcher.unreadable_in_sandbox = lambda found: ""
+if "RECHECK" in os.environ:
+    login_check.RECHECK_SECONDS = agents.REFUSAL_FALLBACK_SECONDS = resuming.MOST_REST = float(os.environ["RECHECK"])
+    agents.REFUSAL_WAIT = 0, 60
 """
 SIA = (sys.executable, "-c", STAND_INS.format(repr(str(REPO))) + f"""
 from kernel import cli, parallel
@@ -335,6 +337,43 @@ class ANight(Case):
         self.morning()
 
 
+class NotTheWork(Case):
+    """A model service that has nothing for anybody while a Run works, and nobody there. No Run is lost for it and none waits for a person:
+    all goes on by itself once the service answers again, however long that took."""
+
+    def away(self, says, stop_kind: str, seconds: float = 8) -> None:
+        self.write(self_resume={"backoff_seconds": 0.1})
+        self.service.says = says
+        self.orders("One")
+        self.serving(RECHECK="1")
+        self.wait_for(lambda: self.events("attempt_paused") or self.events("attempt_ended"))
+        time.sleep(seconds)
+        self.assertEqual({e["stop_kind"] for e in self.events("attempt_paused")}, {stop_kind})
+        self.assertLessEqual(len(self.starts()), seconds + 6, "a rest between two tries")
+        self.service.says, self.service.refuses = None, lambda model, question: False
+        self.wait_for(lambda: self.events("attempt_ended"), 30)
+        self.assertEqual((self.done(), self.events("self_resume_gave_up")), (1, []))
+
+    def test_a_credit_that_is_used_up(self):
+        self.away((402, {"error": {"message": "Insufficient Balance"}}), "plan")
+
+    def test_a_credit_that_covers_one_word_and_not_the_work(self):
+        answer, spent = self.service.answer, (403, {"error": {"message": "the balance does not cover it", "code": "insufficient_user_quota"}})
+        self.service.answer = lambda path, login, body: spent if self.service.says and body["messages"][-1]["content"] != model_login.ONE_WORD else (
+            answer(path, login, body))
+        self.away((200, "ok"), "plan")
+
+    def test_an_account_that_the_service_closed_for_now(self):
+        self.away((400, {"error": {"message": "make sure your account is in good standing", "code": "Arrearage"}}), "login")
+        told, = self.told("SIA paused new work")
+        self.assertIn("Not even one word goes through at its model service: HTTP 400. It may be the account there", told)
+        self.wait_for(lambda: self.told("reopened"))
+
+    def test_a_service_that_is_out_of_order_for_longer_than_three_tries(self):
+        self.away((503, "in repair"), "model")
+        self.assertGreater(len(self.events("self_resumed")), 3)
+
+
 class OneOfTwoPrograms(Case):
     def setUp(self) -> None:
         super().setUp()
@@ -551,10 +590,12 @@ class WhatIsAsked(Case):
         login_check.forget(self.k, ["cursor"])
         self.assertTrue(parallel.Pool.wait_is_over(pool, a))
 
-    def test_only_a_refusal_of_the_key_counts_as_one(self):
+    def test_it_works_again_unless_one_word_is_refused_or_gets_no_answer(self):
+        no_credit, no_model = ({"error": {"code": code, "message": "no"}} for code in ("insufficient_user_quota", "model_not_found"))
         for says, held, words in ((REFUSED, True, ["(HTTP 401)"]), ((403, "no"), True, ["refused the key (HTTP 403)"]),
                                   ((503, "in repair"), True, ["(HTTP 401)", "(HTTP 503)"]), (SILENT, True, ["(HTTP 401)", "did not answer within"]),
-                                  ((404, "no such model"), False, []), ((402, "top up first"), False, []),
+                                  ((404, "no such page"), True, ["(HTTP 404)"]), ((400, "closed for now"), True, ["turned the request down (HTTP 400)"]),
+                                  ((404, no_model), False, []), ((503, no_model), False, []), ((402, "top up first"), False, []), ((403, no_credit), False, []),
                                   ((429, "slow down"), False, []), ((200, "<html>welcome</html>"), False, []), (None, False, [])):
             with self.subTest(says=says):
                 login_check.forget(self.k, ["cursor"])
@@ -567,10 +608,13 @@ class WhatIsAsked(Case):
                     self.assertIn(part, gates.logins(self.k)["cursor"].why)
 
     def test_a_second_refusal_takes_the_place_of_what_came_since_the_first(self):
-        self.mark()
-        for self.service.says in ((503, "in repair"), (403, "no")):
-            self.look()
-        self.assertNotRegex(gates.logins(self.k)["cursor"].why, "HTTP 401|HTTP 503")
+        for refused in ((403, "no"), (400, "closed for now")):
+            with self.subTest(refused):
+                login_check.forget(self.k, ["cursor"])
+                self.mark()
+                for self.service.says in ((503, "in repair"), refused):
+                    self.look()
+                self.assertNotRegex(gates.logins(self.k)["cursor"].why, "HTTP 401|HTTP 503")
 
     def test_the_triage_agent_is_not_started_either(self):
         self.mark()

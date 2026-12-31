@@ -620,10 +620,10 @@ class OneWord(Case):
         """Each time the service or the program is at fault, and never the settings: cursor-login would change nothing."""
         right, sound = model_service.Service.answer, self.program.read_text()
 
-        def service(status: int, message: str = "no", after: int = 0):
-            """It answers so once it has answered that many questions."""
+        def service(status: int, message: str = "no", after: int = 0, times: int = 99):
+            """It answers so, that many times, once it has answered as many questions as after says."""
             asked = []
-            return lambda *a: (asked.append(a), right(self.service, *a) if len(asked) <= after else (status, {"error": {"message": message}}))[1]
+            return lambda *a: (asked.append(a), (status, {"error": {"message": message}}) if after < len(asked) <= after + times else right(self.service, *a))[1]
         shows = 'sys.exit("Error: " + json.load(e)["error"]["message"])'
         says_status = 'sys.exit("Error: " + json.dumps({"message": json.load(e)["error"]["message"], "http_status": e.code}, indent=2))'
         told = 'sys.exit(f"Error: the model cannot be reached: {e}")'
@@ -635,13 +635,16 @@ if "--version\"""", 1)
         for name, answer, program, why, fix in (
                 ("no credit", service(429), sound, r"takes no request now \(HTTP 429\)", wait),
                 ("an outage", service(500), sound, r"a fault of its own \(HTTP 500\)", wait),
+                ("no such model", lambda *a: (503, {"error": {"code": "model_not_found", "message": "No available channel"}}), sound,
+                 r"not that model \(HTTP 503\).* It said: No available channel", "Run `sia .*cursor-login`"),
                 ("an outage after the first question", service(500, after=1), sound, "Its endpoint answered HTTP 500 once", wait),
                 ("too old", service(500, after=9), old, "It printed: error: unexpected argument '--no-memory' found", install),
                 ("wrong program", service(500, after=9), "#!/bin/sh\necho 'Error: Please run agent login first' >&2\nexit 1\n", "Please run agent login first", install),
                 ("port", service(500, after=9), busy, "port 23456", "Try again: it then takes another port"),
-                ("no tools", service(400, "tools are not supported", after=1), sound.replace(told, says_status), "tools are not supported", "Run `sia .*cursor-login`"),
-                ("masked", service(400, f"no plan for {KEY[:5]}****{KEY[-4:]}", after=1), sound.replace(told, shows), LEFT_OUT, install),
-                ("codes", service(400, "\x1b[2Jno \u202eplan\x1b[0m", after=1), sound.replace(told, shows), "Cursor said: no plan\\.", install)):
+                ("closed since", service(400, "this account is closed", after=1), sound, "Not even one word goes through.* It may be the account there", "Run `sia .*cursor-login`"),
+                ("no tools", service(400, "tools are not supported", after=1, times=1), sound.replace(told, says_status), "tools are not supported", "Run `sia .*cursor-login`"),
+                ("masked", service(400, f"no plan for {KEY[:5]}****{KEY[-4:]}", after=1, times=1), sound.replace(told, shows), LEFT_OUT, install),
+                ("codes", service(400, "\x1b[2Jno \u202eplan\x1b[0m", after=1, times=1), sound.replace(told, shows), "Cursor said: no plan\\.", install)):
             with self.subTest(name):
                 self.service.answer = answer
                 self.program.write_text(program)

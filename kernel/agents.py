@@ -87,8 +87,9 @@ class CallOutcome:
     # What a person can do about a failed call, in plain words, when its cause is known; "" when it is not.
     fix: str = ""
     # The program itself said what ended the call, and it was not its model service: the gateway's count of answers
-    # does not overrule it (Gateway.ended_by).
+    # does not overrule it (Gateway.ended_by). turned_down: the service was there and refused the request, for no reason that SIA knows.
     own_cause: bool = False
+    turned_down: bool = False
     reading: dict | None = None
     # What the program itself reported as the error (Claude Code's error result, a Codex or OpenCode error event),
     # never the agent's own words: the only text a stop is read from.
@@ -138,8 +139,8 @@ class Cap:
 
 @dataclass(frozen=True)
 class Unavailable:
-    """The program's model service did not serve it until the program gave up: carry on by itself, a limited number of
-    times (ADR-0033). It ends as "error", a word every Kernel this one may be rolled back to can read in a record."""
+    """The program's model service did not serve it until the program gave up: carry on by itself, as often as it takes
+    (ADR-0033). It ends as "error", a word every Kernel this one may be rolled back to can read in a record."""
     ending = "error"
 
 
@@ -1000,8 +1001,11 @@ class Chat:
     def gone(self, status: int, body: bytes) -> bool:
         return says_gone(body)
 
-    def used_up(self, status: int, body: bytes, now: float) -> tuple[float, str] | None:
-        return None
+    def used_up(self, status: int, body: bytes, now: float) -> tuple[float | None, str] | None:
+        """When to ask again, None for as long as the answer itself says, and why not before: of an answer that needs no repeat to be
+        believed. What is left there does not pay for this request, while a small one may still go through."""
+        return (None, "the credit there does not cover this request, and somebody has to add some") \
+            if status == 402 or error_code(body) in NO_CREDIT else None
 
     def worth_reading(self, line: bytes) -> bool:
         return b'"usage"' in line or b'"delta"' in line
@@ -1029,7 +1033,6 @@ class OpenCode:
     section = "opencode"  # the Kernel config's section these settings are read from (the name the gateway's table keys it by)
     wire = Chat()
     by_proxy = False
-    gives_up = False
     binary: Path
     provider: str
     model: str
@@ -1360,7 +1363,6 @@ class Cursor:
     section = "cursor"  # the section these settings are read from (the name the gateway's table keys it by)
     wire = Chat()  # how the endpoint speaks
     by_proxy = False  # whether the gateway takes the proxy that the config's "network" names, if it names one, to the endpoint
-    gives_up = False  # whether the program may end its work by itself after one refusal of the endpoint (Gateway.turned_away)
     first = CURSOR_MODEL_NAME  # the model of a section that names none
     base_url: str
     key_file: Path
@@ -1386,7 +1388,6 @@ class Antigravity(Cursor):
     section = "antigravity"
     wire = gemini.Gemini()
     by_proxy = True  # some machines reach Google through a proxy alone
-    gives_up = True  # at a limit on the spending, for one, whose answer SIA cannot tell from that of a minute's quota
     first = supply.program("antigravity").models[0]
 
     @staticmethod
@@ -1547,8 +1548,9 @@ def cursor_failure(stderr: str, session: str, exit_code: int) -> dict:
                     "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session)}
         if refused.get("message"):
             status = refused.get("http_status")
+            turned_down = isinstance(status, int) and status < 500
             return {"output": f"Cursor said: {wiped(str(refused['message']), CURSOR_REPORT_MAX)}.",
-                    "fix": f"Check {endpoint_settings(Cursor.section)}.", "own_cause": isinstance(status, int) and status < 500}
+                    "fix": f"Check {endpoint_settings(Cursor.section)}.", "own_cause": turned_down, "turned_down": turned_down}
     if said == "max turns reached":
         return {"output": f"Cursor reached its cap of {CURSOR_MAX_TURNS} turns for one call before it finished.",
                 "fix": "What it wrote is kept in the workspace; the Kernel takes no result from it, because nothing says a call "
@@ -2134,6 +2136,9 @@ REFUSAL_FALLBACK_SECONDS = 600
 REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body that is read and passed on
 LIST_MAX = 8 << 20  # the most of a service's list of its models that is read
 MODEL_GONE = "model_not_found"  # the code of an endpoint's error when it does not have the model asked for
+# The codes by which OpenAI (HTTP 429) and the gateways one-api and new-api (HTTP 403) say that a balance, or what a key may use of it, is
+# used up or does not cover a request.
+NO_CREDIT = ("insufficient_quota", "insufficient_user_quota", "pre_consume_token_quota_failed")
 GONE_IN_A_ROW = 2  # such answers that end the call: the first, and one repeat in case it was a slip
 # Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
 # s / sec / seconds, or ms / millis / milliseconds (the number is then milliseconds). retry_after, retry_in,
@@ -2461,10 +2466,15 @@ def _json_object(body: bytes) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def says_gone(body: bytes) -> bool:
-    """Whether an endpoint's answer says it does not have the model: by its error's code, never by its words."""
+def error_code(body: bytes):
+    """The code of the error in an endpoint's answer, None when it names none. Its words are never read."""
     error = _json_object(body).get("error")
-    return isinstance(error, dict) and error.get("code") == MODEL_GONE
+    return error.get("code") if isinstance(error, dict) else None
+
+
+def says_gone(body: bytes) -> bool:
+    """Whether an endpoint's answer says it does not have the model."""
+    return error_code(body) == MODEL_GONE
 
 
 class _UsageReader:
@@ -2669,6 +2679,7 @@ class Gateway:
         # quota used up (_heard), when to try again. hit_text then says why the call ended.
         self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
         self.again_at = 0.0  # when the last refusal of the streak says to ask again
+        self.quota_last = False  # whether the service's last answer refused this call's model for a quota
         # Answers of 500 and up or broken off, or no connection at all, since the service last answered anything else; and the last one.
         self.unserved, self.unserved_last = 0, ""
         self.gone = 0  # answers in a row that the endpoint does not have this call's model
@@ -2756,8 +2767,8 @@ class Gateway:
         and that time are kept.
         An answer that the model is not there comes from a service that is, whatever its status. It counts only of the
         model this call asks for: the agent can ask for any other itself, and some programs ask a small one for a title. So
-        does a key that may not (HTTP 403), which may hold for one model alone, and every refusal of a service in which each
-        model has a quota of its own."""
+        does a key that may not (HTTP 403), which may hold for one model alone, one answer that says it by itself, and every
+        refusal of a service in which each model has a quota of its own."""
         with self._lock:
             absent = self.wire.gone(status, body)
             lost = f"answered HTTP {status}" if status >= 500 and not absent else "broke off in the middle of an answer" if broke else ""
@@ -2775,14 +2786,17 @@ class Gateway:
                 # a login problem, nothing more goes upstream (ADR-0042)
                 self._mark("login", f"The model service refused the key (HTTP {status})")
             alone = self.wire.used_up(status, body, time.time())
-            if not (alone or status == 429) or (self.wire.quota_by_model and not self.wire.asks_for(self.model, target, asked)):
-                return
+            self.quota_last = (status == 429 or alone is not None) and self.wire.asks_for(self.model, target, asked)
+            if not self.quota_last:
+                alone = None
+                if status != 429 or self.wire.quota_by_model:
+                    return
             now = time.monotonic()
             self.refused += status == 429
             if not self.streak:
                 self.streak_at = now
             self.streak += 1
-            self.again_at = alone[0] if alone else refusal_until(headers, body, time.time())
+            self.again_at = alone and alone[0] or refusal_until(headers, body, time.time())
             if self.refused_until is None and (alone or self.streak >= REFUSALS_IN_A_ROW
                                                and now - self.streak_at >= REFUSAL_SPAN_SECONDS):
                 self.refused_until = self.again_at
@@ -2853,9 +2867,10 @@ class Gateway:
                                    fix=f"If it keeps happening, check {endpoint_settings(self.settings.section)}.")
 
     def turned_away(self, out: CallOutcome) -> CallOutcome:
-        """out, a failed call. When the service refused the program's last request and the program gave up by itself (gives_up), the
-        work is not at fault: the call waits as for a quota, and the program's own words say what it is."""
-        return dataclasses.replace(out, stop=Quota(self.again_at), fix="") if self.streak and self.settings.gives_up else out
+        """out, a failed call. When the service refused the program's last request for a quota and the program gave up by itself, the work
+        is not at fault: the call waits as for a quota, and the program's own words say what it is. Antigravity does so at a limit on the
+        spending, whose answer SIA cannot tell from that of a minute's quota."""
+        return dataclasses.replace(out, stop=Quota(self.again_at), fix="") if self.quota_last else out
 
     # ---- the socket side
 

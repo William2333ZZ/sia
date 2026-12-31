@@ -11,6 +11,7 @@ One command to rerun: python3 -m unittest tests.test_failed_calls -v
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import socket
@@ -23,7 +24,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, calls, gates, launcher, records, resuming, runs, sandbox_run, step, supervisor
+from kernel import agents, calls, gates, launcher, login_check, records, resuming, review_copy, runs, sandbox_run, step, supervisor
 from tests.test_codex import CROSS, Case as CodexCase
 from tests.test_gates import Case as GatesCase
 from tests.test_orchestration import LIMITS, implementer_ok
@@ -39,6 +40,7 @@ MODEL = "some-model"
 GONE = {"error": {"code": "model_not_found", "message": "No available channel for model some-model under group some-group "
                                                         "(distributor) (request id: 20261222)"}}
 # The endings a Kernel from before this change can read in a call's record: it may be rolled back to.
+SAYS_OK = 200, {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]}
 KNOWN_ENDINGS = {"ok", "error", "timeout", "stopped", "time_limit", "quota", "login"}
 
 
@@ -77,6 +79,8 @@ class CursorCall(unittest.TestCase):
         self.cfg = types.SimpleNamespace(call_timeout_seconds=60, limits=types.SimpleNamespace(per_attempt_seconds=3600))
         # What the model's endpoint answers: a status, a status and what it says, or the error of a failed connection.
         self.upstream: list = []
+        self.word: tuple | None = SAYS_OK  # what it answers when SIA asks it for one word (self.words); None: nothing at all
+        self.words: list = []
         self.asked = MODEL
         self.printed, self.stderr, self.code = [INIT], "", 1
 
@@ -98,18 +102,33 @@ class CursorCall(unittest.TestCase):
         keep["stderr"] = self.stderr
         return "finished", "\n".join(json.dumps(e) for e in self.printed) + "\n", self.code
 
-    def end(self, process=None):
-        """How the segment ends after this one call, recorded as a Run's step records it."""
-        process, gateways, make = process or self.asks, [], agents.gateway
+    @contextlib.contextmanager
+    def standing_in(self, process):
+        """process is what runs instead of cursor-agent, and self.word what the service answers to SIA itself."""
+        gateways, make = [], agents.gateway
 
         def gateway(*args):
             gateways.append(make(*args))
-            return gateways[0]
+            return gateways[-1]
+
+        def upstream(gw, path, headers, body):
+            self.words.append(json.loads(body)["messages"])
+            while self.word is None:
+                if gw.closed:
+                    raise OSError("closed")
+                time.sleep(0.01)
+            return self.word[0], {"Content-Type": "application/json"}, iter([json.dumps(self.word[1]).encode()])
 
         def sandboxed(k, a, inst, launch, stdin, timeout, time_left, label, keep=None):
             self.time_left = time_left
             return process(launch, gateways[0], keep)
-        with mock.patch.object(sandbox_run, "_sandboxed", sandboxed), mock.patch.object(agents, "gateway", gateway):
+        with mock.patch.object(sandbox_run, "_sandboxed", sandboxed), mock.patch.object(agents, "gateway", gateway), \
+                mock.patch.object(agents.Gateway, "upstream", upstream):
+            yield
+
+    def end(self, process=None):
+        """How the segment ends after this one call, recorded as a Run's step records it."""
+        with self.standing_in(process or self.asks):
             kind, result, seconds, state = calls.call_agent(
                 self.k, self.a, self.adapter, "implementer", "do it", Decimal("1"), self.cfg, lambda: 100.0)
         nxt = {"role": "implementer", "prompt": "do it"}
@@ -146,6 +165,107 @@ class CursorCall(unittest.TestCase):
                 self.assertEqual(verdict.when, "now", verdict.why)
                 self.assertEqual(self.a["history"], [], "the step is done again when the Run carries on")
                 self.assertIn(self.a["calls"][-1]["outcome"], KNOWN_ENDINGS)
+
+    def paused(self, *answers, word=SAYS_OK) -> runs.Paused:
+        """How the Run waits after a call that ended with these answers of the service, which says this to one word."""
+        self.a.update(history=[], calls=[])
+        self.upstream, self.word, self.words = list(answers), word, []
+        end = self.end()
+        self.assertIsInstance(end, runs.Paused, end)
+        self.assertEqual(self.a["history"], [], "the step is done again when the Run carries on")
+        self.assertIn(self.a["calls"][-1]["outcome"], KNOWN_ENDINGS)
+        return end
+
+    def test_a_service_that_refuses_even_one_word_stops_the_run_as_a_login_that_does_not_work(self):
+        """An account that is closed, an address or a model that the settings name wrong: nothing that anybody asks there goes through."""
+        self.stderr = NOTE + api_error("this account is closed for now", 400)
+        for status in (400, 403, 404, 413, 302):  # SIA follows no redirect
+            with self.subTest(status):
+                login_check.forget(self.k, ["cursor"])
+                end = self.paused(200, status, word=(status, {"error": {"message": "closed for now"}}))
+                self.assertEqual((end.stop_kind, self.words), ("login", [[{"role": "user", "content": calls.ONE_WORD}]]))
+                said = login_check.said(self.k, "cursor")
+                for words in ("Not even one word goes through", "It may be the account there", "this account is closed for now"):
+                    self.assertIn(words, said)
+                self.assertNotIn(KEY, said)
+
+    def test_what_one_word_meets_is_what_the_run_waits_for(self):
+        for word, kind in (((401, {}), "login"), ((402, {}), "plan"), ((429, {}), "model"), ((503, {}), "model"),
+                           ((404, {"error": {"code": "model_not_found"}}), "model")):
+            with self.subTest(word):
+                self.assertEqual(self.paused(400, word=word).stop_kind, kind)
+
+    def test_what_the_credit_does_not_cover_is_waited_for_at_the_first_answer_though_one_word_would_go_through(self):
+        for status, error in ((402, {"message": "Insufficient Balance"}), *((403, {"code": code}) for code in
+                              ("insufficient_quota", "insufficient_user_quota", "pre_consume_token_quota_failed"))):
+            with self.subTest(status, error=error):
+                end = self.paused(200, (status, {"error": error}), 200)
+                self.assertEqual((end.stop_kind, self.words, len(self.upstream)), ("plan", [], 1), "the call ended there")
+                self.assertIn(f"HTTP {status}: the credit there does not cover this request", end.reason)
+
+    def test_a_program_that_gives_up_at_a_quota_before_the_third_refusal_waits_too(self):
+        self.stderr = api_error("API error (status 429 Too Many Requests)", 429)
+        self.assertEqual((self.paused(200, 429).stop_kind, self.words), ("plan", []))
+
+    def test_one_word_is_asked_when_nothing_else_says_what_ended_the_call(self):
+        cut = "Error: Internal error: " + json.dumps({"message": "cut", "error_kind": "max_tokens_truncation"}, indent=2) + "\n"
+        for stderr, answers, asked in (("", [200], 1), ("", [400], 1), (api_error("API error (status 400 Bad Request)", 400), [400], 1),
+                                       ("Error: max turns reached\n", [400], 0), (cut, [400], 0)):
+            with self.subTest(stderr, answers=answers):
+                self.upstream, self.stderr, self.words = answers, stderr, []
+                self.failed()
+                self.assertEqual(len(self.words), asked)
+
+    def test_one_word_without_an_answer_holds_the_run_no_longer_than_a_look_at_a_key(self):
+        with mock.patch.object(login_check, "KEY_SECONDS", 0.3):
+            end = self.paused(400, word=None)
+        self.assertEqual(end.stop_kind, "model", end)
+        self.assertIn(calls.LATE, end.reason)
+
+    def test_a_person_can_stop_it_while_one_word_is_asked(self):
+        with mock.patch.object(self.k, "stop_requested", lambda: bool(self.words)):
+            end = self.paused(400, word=None)
+        self.assertEqual((end.status, end.stop_kind), ("stopped", ""), end)
+
+    def test_one_word_leaves_the_log_of_the_call_as_it_is(self):
+        log = self.k.runs_dir / self.a["id"] / "001-implementer.out"
+        log.parent.mkdir(parents=True)
+        log.write_text("what the program printed")
+        self.upstream = [400]
+        self.failed()
+        self.assertEqual((len(self.words), log.read_text()), (1, "what the program printed"))
+
+    def test_a_service_that_says_nothing_until_the_time_of_the_call_is_over_was_not_there(self):
+        for last, ending, status, kind in ((TimeoutError("timed out"), "timeout", "stopped", "model"), (200, "timeout", "failed", ""),
+                                           (TimeoutError("timed out"), "time_limit", "stopped", "model"), (200, "time_limit", "limit_reached", "")):
+            def waits(launch, gw, keep):
+                self.asks(launch, gw, keep)
+                return ending, json.dumps(INIT) + "\n", -9
+            with self.subTest(last, ending=ending):
+                self.a.update(history=[], calls=[])
+                self.upstream = [200, last]
+                end = self.end(waits)
+                self.assertEqual((end.status, getattr(end, "stop_kind", "")), (status, kind), end)
+
+    def test_time_in_which_the_model_gave_nothing_is_not_the_runs_own(self):
+        ahead, monotonic, gives = [0.0], time.monotonic, (200, {"usage": {"prompt_tokens": 3, "completion_tokens": 7}})
+
+        def takes_long(launch, gw, keep):
+            ahead[0] += 200
+            return self.asks(launch, gw, keep)
+        a = {**self.k.runs.create("an Order"), "workspace": self.a["workspace"], "programs": self.a["programs"]}
+        nxt, team = {"role": "implementer", "prompt": "do it", "station": "work"}, agents.from_config(self.k.config.checked().agent)
+        for answers, counted in (([503], 0), ([(402, {})], 0), ([401], 0), ([gives, 503], 1), ([gives, (402, {})], 1), ([400], 2)):
+            with self.subTest(answers):
+                a.update(active_seconds=60.0, history=[], calls=[])
+                self.upstream = list(answers)
+                ends = [{"next": nxt}, {"next": nxt}, runs.Finished.failed("no step is left")]
+                with self.standing_in(takes_long), mock.patch.object(time, "monotonic", lambda: monotonic() + ahead[0]), \
+                        mock.patch.object(self.k, "catch_stop_signals"), mock.patch.multiple(review_copy, ensure_workspace=mock.DEFAULT, last_try=mock.DEFAULT), \
+                        mock.patch.multiple(step, next_step=mock.Mock(side_effect=ends), gate_before_call=lambda *_: Decimal("1")):
+                    step.run_segment(self.k, a, self.k.config.checked(), team)
+                self.assertAlmostEqual(a["active_seconds"], 60 + counted * 200, delta=30)
+                self.assertEqual(sum(c["seconds"] for c in a["calls"]) // 200, max(counted, 1), "each call's own record says how long it took")
 
     def gone(self, answers: list) -> runs.Paused:
         """The Run is paused because its model is gone; the reason says so and what to change."""
