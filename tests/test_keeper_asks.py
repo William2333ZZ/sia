@@ -692,6 +692,27 @@ class ARealDispatcher(Asked, test_picking.Case):
         self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()]), ([], [n]))
 
 
+class AfterFailuresInARow(Asked, test_keeper.Case):
+    seats = [FAKES, CURSOR]
+
+    def test_the_model_lets_new_work_start_only_where_the_owner_allows_it(self):
+        self.home.setup({1: test_keeper.FAILS, 2: test_keeper.impl_writes({"sia/two.py": "Y = 1\n"})}, parallel=2)
+        self.keep("off")
+        self.config(pause_after_failures=1)
+        self.approve(1)
+        self.serve()
+        self.home.file_and_approve(title="The second", body="Done when it is there.")
+        lift = test_keeper.proposes(test_keeper.act("unpause", "fake-codex", "The network was down.", ["a-0001"]))
+        for allow, outcome, held in (([], "shadow", ["fake-codex"]), (["unpause"], "executed", [])):
+            self.keep("on", lift, allow=allow)
+            self.again()
+            self.round()
+            self.assertEqual(self.actions()[-1], ("unpause", "fake-codex", outcome))
+            self.assertEqual(list(gates.failure_streak(self.kernel(), 1)), held)
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["failed", "succeeded"])
+
+
 class SameRules(Asked, test_picking.Case):
     """The caps, what only a person may decide, and the screen: the tests of the instance's path, on this one. serve runs
     the round here first; the real `sia serve` then works on what it approved."""

@@ -111,6 +111,10 @@ class Links(unittest.TestCase):
                     broken.append(f"{doc}: {link}")
         self.assertEqual(broken, [])
 
+    def test_the_form_that_a_page_asks_for_is_there(self):
+        asked = {link.partition("?template=")[2] for doc in DOCS for link in links(read(doc)) if "/issues/new?" in link}
+        self.assertEqual(asked, {p.name for p in (REPO / ".github/ISSUE_TEMPLATE").iterdir()})
+
     def test_every_named_link_has_its_address_and_every_address_is_used(self):
         for doc in DOCS:
             text = CODE.sub("", prose(read(doc)))

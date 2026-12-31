@@ -135,7 +135,7 @@ SIA 会问你 key 和用量上限。如果你的电脑要通过 HTTP 代理才�
 
 已经在用的 SIA，也是同一条命令。它先试 Gemini，让 Gemini 接手之前会问你。你的项目、Order 和限制都不变。想换回来，就把命令里的名字换成原来的程序，`cursor` 或 `claude-code`，再运行一次。比本页旧的 SIA 要先[升级](docs/operator-guide.md#upgrade)。
 
-这项功能很新。2026 年 12 月 30 日，在一台 Mac 上，SIA 用真正的 Antigravity 做完了第一条 Order，从批准一直到合并，Google 的模型由脚本代替。还没有哪个 Gemini 模型在 SIA 里干过活。如果你试了，请[告诉我们结果](https://github.com/William2333ZZ/sia/issues)。在 Linux 上用 Antigravity 是[要你自己打开的](docs/operator-guide.md#linux)实验。操作手册里有[更多关于 Antigravity 的说明](docs/operator-guide.md#antigravity-as-the-worker)。
+这项功能很新。2026 年 12 月 30 日，在一台 Mac 上，SIA 用真正的 Antigravity 做完了第一条 Order，从批准一直到合并，Google 的模型由脚本代替。还没有哪个 Gemini 模型在 SIA 里干过活。如果你试了，请[告诉我们结果](https://github.com/William2333ZZ/sia/issues/new?template=how-it-went.yml)。在 Linux 上用 Antigravity 是[要你自己打开的](docs/operator-guide.md#linux)实验。操作手册里有[更多关于 Antigravity 的说明](docs/operator-guide.md#antigravity-as-the-worker)。
 
 ## 安全限制
 
@@ -226,6 +226,8 @@ SIA 不会自己去改你的文件夹。做好的改动先放在 SIA 的副本�
 ### 它做到什么程度了？
 
 还很年轻。最新的发布版本是 `v0.4.0`，本页写的是 `master` 上的代码，可能比发布版本新。SIA 说的是英文，只剩一行中文：你让它自己挑活以后，它给自己提的 Order 的第一行。操作手册等其他文档目前只有英文版。
+
+你装过或者升级过 SIA 吗？请[告诉我们过程怎么样](https://github.com/William2333ZZ/sia/issues/new?template=how-it-went.yml)，一切顺利也请说一声。
 
 ### 怎么升级，怎么卸载？
 

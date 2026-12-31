@@ -207,7 +207,8 @@ before, `cursor` or `claude-code`. A SIA that is older than this page needs an [
 
 This is new. On 30 December 2026, on a Mac, SIA took a first Order from approval to merge with the real Antigravity and a
 script in place of Google's model. No Gemini model has done work in SIA yet. If you try it, please
-[say how it went](https://github.com/William2333ZZ/sia/issues). On Linux, Antigravity is an experiment that you
+[say how it went](https://github.com/William2333ZZ/sia/issues/new?template=how-it-went.yml).
+On Linux, Antigravity is an experiment that you
 [turn on yourself](docs/operator-guide.md#linux). The operator guide has
 [more on Antigravity](docs/operator-guide.md#antigravity-as-the-worker).
 
@@ -336,6 +337,9 @@ No. Run `sia service start`. SIA is then back after a crash, and when you log in
 It is young. The newest release is `v0.4.0`, and this page describes the code on `master`, which can be ahead of it.
 SIA speaks English. One line is left in Chinese, the first one of an Order that it proposes for itself once you let it
 pick its own work.
+
+Did you install it, or update it? Please [say how it went](https://github.com/William2333ZZ/sia/issues/new?template=how-it-went.yml), also when
+all went well.
 
 ### How do I upgrade or remove it?
 
