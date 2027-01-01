@@ -50,6 +50,10 @@ class Heartbeat(Case):
         last = self.beat().stat().st_mtime_ns
         time.sleep(1)
         self.assertEqual(self.beat().stat().st_mtime_ns, last)
+        os.utime(self.beat(), (1, 1))  # long ago: `sia stop` does not wait for a dispatcher that is about to take the lock again
+        begin = time.monotonic()
+        r = self.home.sia("stop")
+        self.assertEqual((r.returncode, time.monotonic() - begin < 6), (2, True), r.stdout)
 
 
 if __name__ == "__main__":

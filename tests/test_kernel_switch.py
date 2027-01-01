@@ -11,15 +11,17 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from guard import __main__ as guard
-from kernel import kernels, supervisor
+from kernel import desks, kernels, parallel, supervisor, workflow_host
 from tests.test_orchestration import REPO, Home, implementer_ok
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
@@ -83,9 +85,9 @@ class Case(unittest.TestCase):
     def switch(self, *args: str) -> subprocess.CompletedProcess:
         return self.home.sia("switch-kernel", *args)
 
-    def serve_in_background(self) -> subprocess.Popen:
+    def serve_in_background(self, **env: str) -> subprocess.Popen:
         p = subprocess.Popen([str(REPO / "bin" / "sia"), "--home", str(self.home.path), "serve"],
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, **env})
         self.procs.append(p)
         return p
 
@@ -217,7 +219,11 @@ class RollingSwitch(Case):
         self.wait_for(lambda: self.home.events("call_started"), "the implementer starts")
         self.assertEqual(self.attempt(1)["kernel"], v2)
         paths = guard.Paths(self.home.path)
+        # The signal waits while the dispatcher is held, so it comes before the dispatcher can change over by itself.
+        p.send_signal(signal.SIGSTOP)
+        p.send_signal(signal.SIGTERM)
         self.assertTrue(guard.apply_rollback(paths, {"from": v2, "to": v1, "why": "its heartbeat stopped"}))
+        p.send_signal(signal.SIGCONT)
         self.assertTrue(guard.apply_restart(paths, v1))
         self.procs.append(paths.restarted)
         self.assertNotIn("Traceback", p.communicate(timeout=60)[0])
@@ -232,6 +238,82 @@ class RollingSwitch(Case):
         self.switch("v2")
         self.assertFalse(kernels.taken_out(k, v2), "a person put it in use again")
         self.assertFalse(self.home.events("kernel_files_handed_back"))
+
+    def test_a_stop_that_comes_just_before_the_dispatcher_changes_over_is_not_lost(self):
+        """After this round looked for one: a signal, `sia stop`, and a signal when the config changed with the Kernel (#792)."""
+        self.configure()
+        config = self.home.kernel / "config.json"
+        for by, changed in (("signal", False), ("sia stop", False), ("signal", True)):
+            with self.subTest(by, config_changed=changed):
+                k = supervisor.Kernel(self.home.path)
+                pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), [], resident=True)
+                other = Path("the-other-kernel")
+                if changed:
+                    config.write_text(config.read_text() + " ")
+                    pool.asked_new = (other.name, parallel._stamp(k.config.real), True)
+
+                def switched(k):
+                    if by == "signal":
+                        k.signalled = signal.SIGTERM
+                    else:
+                        k.stop_switch.write_text("all")
+                    return other
+                with mock.patch.object(kernels, "should_reexec", switched), mock.patch.object(kernels, "reexec") as changes_over, \
+                        mock.patch.object(pool, "look_around") as goes_on:
+                    self.assertTrue(pool.tick())
+                    changes_over.assert_not_called()
+                    goes_on.assert_not_called()
+                    self.assertFalse(pool.tick(), "the next round stops")
+                self.assertFalse(k.stop_switch.exists())
+
+    def test_a_signal_ends_the_dispatcher_from_the_moment_in_which_it_changes_over(self):
+        """The process would forget it, and nothing is at work in this process then."""
+        self.configure()
+        k = supervisor.Kernel(self.home.path)
+        pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), [], resident=True)
+        signals, seen = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP), []
+        with mock.patch.dict(os.environ), mock.patch.object(kernels, "reexec", lambda *_: seen.extend(map(signal.getsignal, signals))):
+            pool.change_over(Path("the-other-kernel"))
+            self.assertEqual(os.environ[kernels.CHANGED_OVER], str(os.getpid()))
+        self.assertEqual(seen, [signal.SIG_DFL] * 3)
+        self.assertNotIn(signal.SIG_DFL, map(signal.getsignal, signals))
+
+    def between_two_kernels(self, **env: str) -> subprocess.Popen:
+        """A dispatcher that has just left its Kernel, and comes up with the next one three seconds later."""
+        self.configure()
+        self.switch("v1", "--repo", str(self.repo))
+        late = self.repo / "bin" / "sia"
+        text = late.read_text()
+        late.write_text(text.replace("import sys\n", f"import os, sys, time\nif {kernels.CHANGED_OVER!r} in os.environ:\n    time.sleep(3)\n", 1))
+        for args in (("commit", "-qam", "late"), ("tag", "-f", "late"), ("reset", "-q", "--hard", "v3")):
+            subprocess.run([*GIT, "-C", str(self.repo), *args], check=True)
+        p = self.serve_in_background(**env)
+        self.wait_for(lambda: self.home.events("idle_waiting"), "it waits for work")
+        self.assertEqual(self.switch("late").returncode, 0)
+        self.wait_for(lambda: self.home.events("dispatcher_reexec"), "it changes over")
+        return p
+
+    def stops(self, p: subprocess.Popen) -> None:
+        out, _ = p.communicate(timeout=20)
+        self.assertEqual(p.returncode, 0, out)
+
+    def stopped_by_command(self, p: subprocess.Popen) -> None:
+        r = self.home.sia("stop")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SIA has stopped", r.stdout)
+        self.stops(p)
+
+    def test_sia_stop_counts_while_the_dispatcher_is_between_two_kernels(self):
+        self.stopped_by_command(self.between_two_kernels())
+
+    def test_sia_stop_says_so_when_the_one_of_the_service_ends_at_its_mark(self):
+        """It never takes the lock again."""
+        self.stopped_by_command(self.between_two_kernels(SIA_SERVICE="1"))
+
+    def test_what_sia_stop_wrote_just_before_the_dispatcher_left_still_counts(self):
+        p = self.between_two_kernels()
+        (self.home.kernel / "state" / "stop").write_text("all")
+        self.stops(p)
 
     def test_unknown_version_is_refused_in_plain_words(self):
         self.configure()

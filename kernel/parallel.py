@@ -133,8 +133,11 @@ def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: ""
 
 def _forget_old_stop(k) -> None:
     """A stop that no one took up before does not apply to the dispatcher that has just taken the lock. One that comes from now on
-    does, also while it still checks that the programs can log in. A stop by the service was for the dispatcher before this one. When
-    that one had to end before its Runs did, as the guard gives it a few seconds only, they stop first and then go on here."""
+    does, also while it still checks that the programs can log in, and so does one that came while this dispatcher changed to
+    another Kernel. A stop by the service was for the dispatcher before this one. When that one had to end before its Runs did, as
+    the guard gives it a few seconds only, they stop first and then go on here."""
+    if os.environ.pop(kernels.CHANGED_OVER, "") == str(os.getpid()):
+        return
     if k.stopped_by_service():
         k.see_stopped([a for a in k.runs.current() if runs.is_running(a)], runs.is_running)
         if not k.stopped_by_service():
@@ -146,6 +149,14 @@ def _forget_old_stop(k) -> None:
 def _heartbeat(k) -> Path:
     """The dispatch loop's heartbeat file: the guard (guard/) reads its change time to tell whether dispatch is stuck (ADR-0023 point 6)."""
     return k.kernel_dir / "state" / "dispatcher-heartbeat"
+
+
+def was_there_lately(k, seconds: float) -> bool:
+    """Whether a dispatcher gave its heartbeat in the last `seconds`. One that stopped leaves none."""
+    try:
+        return 0 <= time.time() - _heartbeat(k).stat().st_mtime < seconds
+    except OSError:
+        return False
 
 
 def _beat(k) -> None:
@@ -332,7 +343,7 @@ class Pool:
         """Reread a changed Kernel config, and switch Kernels (#88). False: draining, nothing new this round."""
         k, dm, conf = self.k, self.dm, self.conf
         if self.desk is not None and self.switch_first():
-            return True
+            return not k.stop_requested()
         # The Kernel config changed (slots, places, limits): reread it before dispatching new Runs; Runs already going are not touched (#88).
         conf.refresh(dm)
         self.cfg, self.team = conf.cfg, conf.team
@@ -355,8 +366,8 @@ class Pool:
                     dm.report(f"SIA should switch to Kernel {target.name}, but it would not start now, so SIA does not switch yet and "
                               f"goes on dispatching. It switches by itself once this is fixed. Reason: {conf.why_not()}")
             elif target is not None and all(_taken_over(k, i, p) for i, p in self.workers.items()):
-                self.end_ask()
-                kernels.reexec(k, target, "rolling")
+                self.change_over(target)
+                return False
         if self.desk is not None and kernels.draining(k):
             time.sleep(POLL_SECONDS * 2)
             return False
@@ -409,8 +420,20 @@ class Pool:
         if not self.asked_new[2]:
             return False
         if all(_taken_over(k, i, p) for i, p in self.workers.items()):
-            kernels.reexec(k, target, "rolling")
+            self.change_over(target)
         return True
+
+    def change_over(self, target: Path) -> None:
+        """Go on as Kernel `target` in this process. It comes back from here only when a stop was asked for, which the next round sees.
+        One that comes later is not lost either: a signal ends this process at once, and the word of `sia stop` waits for the new
+        code (_forget_old_stop)."""
+        k = self.k
+        self.end_ask()
+        k.catch_stop_signals(False)
+        if not k.stop_requested():
+            os.environ[kernels.CHANGED_OVER] = str(os.getpid())
+            kernels.reexec(k, target, "rolling")
+        k.catch_stop_signals()
 
     def end_ask(self) -> None:
         """End and reap the check process of switch_first when one is still there, so none is left behind (#878)."""

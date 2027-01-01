@@ -648,6 +648,9 @@ def hand_over(argv: list[str], elsewhere: str = "") -> None:
     os.execv(sys.executable, [sys.executable, str(target / "bin" / "sia"), *argv])
 
 
+CHANGED_OVER = "SIA_CHANGED_OVER"  # in a dispatcher that worked as another Kernel until now: its process id
+
+
 def reexec(k, target: Path, why: str) -> None:
     """Restart this dispatcher from the new Kernel with its original command line (same pid; the new process takes over the running slots)."""
     import sys

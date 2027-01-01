@@ -542,17 +542,23 @@ class Kernel:
         return False
 
     def _stop_idle_serve(self) -> tuple[int, str]:
-        """With no Run in progress, the stop is for the dispatcher that waits for new work (#39)."""
-        if not self.run_lock_held():
-            return runs.EXIT_REFUSED, "No Run is in progress now; there is nothing to stop."
+        """With no Run in progress, the stop is for the dispatcher that waits for new work (#39). Nobody holds the lock for about a
+        second while that one changes to another Kernel, before this writes the switch or afterwards. Then the switch is still there.
+        The service's one may not take the lock again: it meets the mark of this stop first."""
+        stopped = runs.EXIT_OK, "SIA has stopped: the `sia serve` waiting for new work has exited."
+        worked = pool.was_there_lately(self, STOP_ACK_SECONDS)
+        while not self.run_lock_held():
+            if not pool.was_there_lately(self, STOP_ACK_SECONDS):
+                return stopped if worked else (runs.EXIT_REFUSED, "No Run is in progress now; there is nothing to stop.")
+            time.sleep(sandbox_run.POLL_SECONDS)
         self.record.event("stop_requested", None)
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
         self.stop_switch.write_text("all")
         deadline = time.monotonic() + STOP_ACK_SECONDS
-        while time.monotonic() < deadline:
-            if not self.run_lock_held():
-                return runs.EXIT_OK, "SIA has stopped: the `sia serve` waiting for new work has exited."
+        while (self.run_lock_held() or self.stop_switch.exists()) and time.monotonic() < deadline:
             time.sleep(sandbox_run.POLL_SECONDS)
+        if not self.run_lock_held():
+            return stopped
         return runs.EXIT_REFUSED, ("Stop requested. `sia serve` has not ended yet. It ends when what it does at this moment is over, such as "
                                    "the check that its programs can log in. Ctrl-C ends it at once, if it runs in a terminal.")
 
@@ -725,12 +731,13 @@ class Kernel:
     def _on_signal(self, signum=None, *_):
         self.signalled = signum or True  # Ctrl-C / closing the terminal / SIGTERM act like the stop switch; record which one (ADR-0033)
 
-    def catch_stop_signals(self) -> None:
+    def catch_stop_signals(self, catch: bool = True) -> None:
         """Stop the way `sia stop` does on Ctrl-C (SIGINT), the terminal closing (SIGHUP) and the system ending the
-        process (SIGTERM). Only SIGTERM is not a person (ADR-0033). A SIGHUP that is ignored (`nohup`) stays ignored."""
+        process (SIGTERM). Only SIGTERM is not a person (ADR-0033). A SIGHUP that is ignored (`nohup`) stays ignored.
+        catch False: from now on they end this process."""
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             if sig != signal.SIGHUP or signal.getsignal(sig) != signal.SIG_IGN:
-                signal.signal(sig, self._on_signal)
+                signal.signal(sig, self._on_signal if catch else signal.SIG_DFL)
 
     def works_on(self, a: dict) -> None:
         at = desks.where(a)
