@@ -40,6 +40,9 @@ On `master` since 0.4.0:
   waited for you, and only `sia status` said so. The Kernel before does this, so it needs this change too.
 - `sia stop` counts also in the second in which SIA changes to another version of its Kernel. Before, it could say that SIA had
   stopped while SIA went on.
+- Only `sia stop`, and the guard's emergency stop, keep SIA down now. Before, when something else ended SIA while no work was under
+  way, the background service did not start it again. That could be the system, or the guard on its way back to the Kernel before.
+  On Linux, run `sia service install` once to have that hold also while SIA is still starting.
 - Files that a program writes by itself, those in a folder `__pycache__` and `.DS_Store`, no longer stand in the changes to a
   project that has them in git. Before, every run of the tests changed them, and two pieces of work could stop at a conflict there.
 - On Linux, SIA works when your `python3` is a link in your home folder to a Python that is installed elsewhere. Before, every piece

@@ -611,10 +611,10 @@ can come late, and SIA never goes by it against your yes.
 ## Keep it running
 
 - `sia service start` has launchd (macOS) or systemd (Linux) run `sia serve` in the background, and start it again after a
-  crash, and when you log in after a reboot. It says whether SIA works, or why it does not. `sia stop` ends that, across a
-  reboot too, and `sia service start` starts it again. The first start writes the job, with the `PATH` and proxy settings
-  of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
-  `sia service install` writes it anew.
+  crash or whatever else ended it, and when you log in after a reboot. It says whether SIA works, or why it does not. After
+  `sia stop` SIA stays stopped, across a reboot too, until `sia service start`. The first start writes the job, with the `PATH`
+  and proxy settings of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
+  `sia service install` writes it anew, and `sia service uninstall` stops SIA and takes the job away.
 - When the login of a program stops working, or its model service refuses the key or turns down even one word, SIA tells you
   once, with the command that repairs it, such as `sia claude-login`. It starts nothing with that program until then. The
   other programs work on, and a Run that stopped for the login keeps its place. SIA looks at the login again every five
