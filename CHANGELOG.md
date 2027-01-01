@@ -58,6 +58,7 @@ On `master` since 0.4.0:
   exited by accident.
 - When the agent that approves Orders for you breaks off, or GitHub does not answer in that moment, SIA asks it again. You hear of it
   after three times in a row. Before, such an Order went to you at the first time, or it waited and nobody looked at it again.
+- An Order that SIA makes from a follow-up that it had filed earlier is no longer closed as a copy of that follow-up.
 - When work on a project goes back to be done again and its pull request is open, SIA closes that one and says why. What comes of
   the work gets a new one. Before, it stayed open, also when the work failed in the end, and you could merge what did not pass.
   While GitHub does not answer, the work waits. If work ends and its pull request cannot be closed, SIA tells you so.

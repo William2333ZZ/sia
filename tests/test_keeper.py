@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, desks, gates, keeper, launcher, limits, order_ops, picking, processes, resuming, runs, workflow_host
+from kernel import agents, decision, desks, gates, keeper, launcher, limits, order_ops, picking, processes, resuming, runs, workflow_host
 from kernel.supervisor import Kernel
 from tests import test_picking
 from tests.test_gates import FAILS, Case as GatesCase, Died, a_run_fails, died, unpause_cut
@@ -1088,6 +1088,62 @@ class PickedOrders(OrderMixin, test_picking.Case):
             no = verdict(1, "decline", "Not now.", evidence=["“Add a --name option”"])
             _, undone = keeper.apply(k, self.cfg(), keeper.settings(k.config.raw())[0], "k-1", [no], self.waiting())
         self.assertEqual((undone, self.verdicts(), self.home.inbox()), ("", [(1, "decline", "done")], []))
+
+    def test_an_order_made_from_a_note_that_waits_for_triage_is_no_duplicate_of_it(self):
+        lines = "Add a --name option to the hello command", "Add a --loud option to the hello command"
+        self.picked(*(test_picking.order(f"{line}. It works.") for line in lines), behavior=proposes(), orders="act")
+        note, held = (self.home.gh.create_issue(line, "Seen in a review.", labels=("needs-triage",)) for line in lines)
+        for n in (note, held):
+            desks.sia(self.kernel()).items.set_source(n, "a-0001")  # the Run that filed it
+        self.sia_ok("order", "hold", str(held))  # the person said: not now
+        self.keep("on", proposes(*(verdict(n, "approve", evidence=[f"“{line}”"]) for n, line in enumerate(lines, 1))), orders="act")
+        self.serve()
+        self.assertEqual(self.verdicts(), [(1, "approve", "done"), (2, "person", "done")])
+        self.assertIn(f"It has the title of #{held}", self.why_of(2))
+        self.assertNotIn(f"- #{note} ", self.materials())
+
+    def test_a_note_is_an_order_once_somebody_decided_on_it_or_is_asked_about_it(self):
+        self.home.setup({1: FAILS}, decision=test_picking.CLI)
+        k, gh = self.kernel(), self.home.gh
+        items = desks.sia(k).items
+
+        def note(*labels: str) -> int:
+            return gh.create_issue("Add a --name option", "Seen in a review.", labels=("needs-triage", *labels))
+        orders = {"its failure is only on its label": note("sia-failed"), "its yes is only on its label": note("ready-for-agent")}
+        run = {**k.runs.create("a review"), "phase": "work"}
+
+        def suggested(n: int, at: int) -> bool:
+            """A reviewer suggests to approve this one: what came of the question."""
+            return order_ops.op_suggest_label(k, {**run, "op_memo": {"at": at, "done": {}}}, {"issue": n, "label": "ready-for-agent"})[1]["applied"]
+        for at, what in enumerate(("held", "taken back", "approved", "failed", "over and open again", "asked about", "refused")):
+            orders[what] = n = note()
+            items.set_source(n, "a-0001")
+            if what in ("held", "taken back"):
+                items.hold(n)
+            if what == "taken back":
+                items.let_go(n)
+            if what in ("approved", "failed", "over and open again"):
+                items.approve(n, "Add a --name option", "Seen in a review.", "approved", None, None, lambda run: False)
+            if what == "failed":
+                items.fail(n, "a-0002")
+            if what == "over and open again":
+                items.over(n)
+            if what in ("asked about", "refused"):
+                with self.assertRaises(decision.Waiting):
+                    suggested(n, at)
+            if what == "refused":
+                self.sia_ok("reject", str(self.home.inbox()[-1]["number"]), "Not this.")
+                self.assertFalse(suggested(n, at))
+        notes = note(), note()
+        items.set_source(notes[1], "a-0001")
+        for n, what in [(None, "no damage"), (notes[0], "damaged")]:
+            if n:
+                items.file.write_text(json.dumps({**json.loads(items.file.read_text()), str(n): "?"}))
+                orders[what] = n
+            known = keeper.known_orders(k, gh.list_issues(), k.runs.all(), notes=False)
+            self.assertEqual({w for w, m in orders.items() if m not in known}, set(), what)
+            self.assertEqual(set(known), set(orders.values()), what)
+        self.assertEqual(set(keeper.known_orders(k, gh.list_issues(), k.runs.all())), {*orders.values(), *notes}, "the advice sees them all")
 
     def test_an_order_for_an_item_on_the_kernel_line_stays_with_the_person(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"), behavior=proposes(), orders="act")

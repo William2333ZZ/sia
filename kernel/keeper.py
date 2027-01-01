@@ -838,7 +838,7 @@ def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | No
             most = SHRINK[min(_load(k).get("failures", 0), len(SHRINK) - 1)] if model else MAX_ORDERS
             orders = tuple(waiting_orders(k, facts["items"], issues, s.screen, most))
             done = finished() if orders else None
-            known = known_orders(k, issues, facts["attempts"], done or [])
+            known = known_orders(k, issues, facts["attempts"], done or [], notes=False)
         except ConfigError as e:  # GitHub does not answer now: no Order is judged, and the round counts as failed for it
             orders, unread = (), f"The Orders could not be read ({brief(str(e), 200)}); none was judged this round"
     seen = look(k, cfg, busy, facts, tuple(o.number for o in orders))
@@ -1691,11 +1691,16 @@ def finished_lately(k) -> list[dict] | None:
         return None
 
 
-def known_orders(k, issues: list[dict], attempts: list[dict], finished: list[dict] = ()) -> dict[int, Known]:
+def known_orders(k, issues: list[dict], attempts: list[dict], finished: list[dict] = (), notes: bool = True) -> dict[int, Known]:
     """For duplicate checks: open Orders in SIA's queue, and Orders delivered in the last RECENT_DAYS days (a Run
-    succeeded on it, or it is one of finished), by their numbers."""
+    succeeded on it, or it is one of finished), by their numbers. notes: also the follow-ups that wait for triage, on
+    which nobody decided anything and about which nobody is asked now. SIA proposes Orders from them (picking), and such an
+    Order is no duplicate of its note."""
     damaged: list[str] = []
     approvals, delivers = desks.sia(k).items.load(damaged), picking.deliverables(attempts)
+    log, dm = _events(k, ("attempt_ended", "label_rejected")), _dm(k)
+    # An Order's record does not say that somebody is asked about it, or said no to what a review suggested.
+    asked = {e.get("issue") for e in log if e["event"] == "label_rejected"} | {i.get("issue") for i in (dm.open_items() if dm is not None else [])}
 
     def known(n: int, title: str, state: str) -> Known:
         return Known(title, state, "" if delivers.get(n) == title else delivers.get(n, ""))
@@ -1703,9 +1708,15 @@ def known_orders(k, issues: list[dict], attempts: list[dict], finished: list[dic
     def standing(n: str) -> str:
         return "open" if n in damaged else "open, approved" if approvals.get(n, {}).get("approved") else "open, not approved"
 
-    out = {i["number"]: known(i["number"], i["title"], standing(str(i["number"]))) for i in issues if i["state"] == "open"}
-    ended = {e.get("attempt"): str(e.get("time", "")) for e in _events(k, ("attempt_ended",))
-             if runs.is_succeeded(e)}
+    def a_note(i: dict) -> bool:
+        n, labels = str(i["number"]), set(i["labels"])
+        decided = n in damaged or any(v for field, v in approvals.get(n, {}).items() if field != "source") \
+            or labels & {order_ops.READY, order_ops.FAILED_LABEL}  # what its record says when that was lost
+        return "needs-triage" in labels and not decided and i["number"] not in asked
+
+    out = {i["number"]: known(i["number"], i["title"], standing(str(i["number"]))) for i in issues
+           if i["state"] == "open" and (notes or not a_note(i))}
+    ended = {e.get("attempt"): str(e.get("time", "")) for e in log if e["event"] == "attempt_ended" and runs.is_succeeded(e)}
     since = time.time() - RECENT_DAYS * 86400
     for a in attempts:
         n, at = (a.get("item") or {}).get("number"), ended.get(a["id"])
@@ -1980,7 +1991,7 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
     (each Order is judged once). Returns how many of each verdict, and why one could not be carried out ("" when all were)."""
     tier, undone = s.order_tier, ""
     if known is None:
-        known = known_orders(k, desks.sia(k).gh.list_issues(), k.runs.all())
+        known = known_orders(k, desks.sia(k).gh.list_issues(), k.runs.all(), notes=False)
     room = _Room(s, s.orders_per_round, s.orders_per_day - _today(k).get("approved", 0)) if tier == "act" else None
     tally: dict[str, int] = {}
     decided = []

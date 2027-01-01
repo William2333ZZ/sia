@@ -264,7 +264,8 @@ Amended 2027-01-02: a round that broke off or could not read the Orders judges n
 out is none. A later round judges those Orders again. After three such rounds in a row the keeper tells a person, and
 waits until something new comes. Before, one unreadable answer, a crash between a yes and its carrying out, or ten
 seconds without GitHub left an Order to a person for good, who had nothing to decide that the keeper could not, or to
-nobody.
+nobody. And a follow-up that waits for triage is a note, no Order, as long as nobody decided anything on it and nobody
+is asked about it: an Order that picking makes from it is no duplicate of it (`known_orders`).
 Enforced by `kernel/keeper.py` (`person_only`, `grounded`, `_judge`, `reconcile_orders`), `kernel/calls.py` (`ask`),
 `kernel/agents.py` (`asked_model`, `chat_answer`), `tests/test_keeper.py` and `tests/test_keeper_asks.py`.
 
