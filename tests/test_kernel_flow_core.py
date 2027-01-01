@@ -309,13 +309,22 @@ class ReviewerStopped(Case):
         k = Kernel(self.home.path)
         k.unpause()
         self.another_run(runs.Paused.for_model("the service was not there"))
-        gates.mark_exhausted(k, "fake-codex", {"id": "a-0001"}, "used up", time.time() + 3600)
-        first = self.home.attempts()[1]
+        until = time.time() + 3600
+        gates.mark_exhausted(k, "fake-codex", {"id": "a-0001"}, "used up", until)
+        failed = self.home.attempts()[1]
         self.home.sia("resume", "2", timeout=600)
-        for a in (first, self.home.attempts()[1]):
+        out = self.home.attempts()[1]
+        for a, why in ((failed, "its dispatch is paused"), (out, "reported its plan usage used up")):
             self.assertEqual(a["status"], "stopped", a["reason"])
-            self.assertIn("its dispatch is paused", a["reason"])
+            self.assertIn(why, a["reason"])
             self.assertNotIn(core_review.ROLE, [c["role"] for c in a["calls"]])
+        self.assertEqual((out["stop_kind"], out["plan_wait"]["until"]), ("plan", until))
+        # An hour later the running SIA carries on by itself.
+        gates.mark_exhausted(k, "fake-codex", out, "used up", time.time())
+        k.runs.save({**out, "plan_wait": {**out["plan_wait"], "until": time.time()}})
+        self.serve()
+        a = self.home.attempts()[1]
+        self.assertEqual((a["status"], a["phase"]), ("waiting", "kernel_waiting"), a["reason"])
 
 
 class Waits(Case):
