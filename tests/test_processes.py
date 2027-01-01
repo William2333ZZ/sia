@@ -322,6 +322,22 @@ class EndsWhileSomebodyLooks(unittest.TestCase):
             self.assertEqual(looks.runs.get(run)["reason"], runs.NO_ANSWER_REASON)
             self.assertEqual((Path(d) / "kernel/records/events.jsonl").read_text().count('"attempt_paused"'), 1)
 
+    def test_what_a_run_wrote_last_stays_when_it_is_ended_for_giving_no_answer(self):
+        """It is over in the very moment in which the wait for it is. Only when something was left to do was it stopped."""
+        for phase, reason in (("done", "It is in."), ("check", runs.NO_ANSWER_REASON)):
+            with self.subTest(phase), tempfile.TemporaryDirectory() as d:
+                looks, its_own, run = self.made(d)
+                its_own.runs.take_up(run, "start")
+
+                def ends(*_) -> bool:
+                    its_own.runs.end_segment({**its_own.runs.get(run), "phase": phase}, runs.Finished.succeeded("It is in."))
+                    return True
+
+                with mock.patch.object(supervisor, "STOP_ACK_SECONDS", 0), mock.patch.object(processes, "end", ends), \
+                        mock.patch.object(looks, "kill_run"):
+                    looks.see_stopped([looks.runs.get(run)], runs.is_running)
+                self.assertEqual(looks.runs.get(run)["reason"], reason)
+
 
 class AfterARestart(Case):
     def test_programs_with_the_numbers_of_a_run_live_on_and_the_run_goes_on(self):
