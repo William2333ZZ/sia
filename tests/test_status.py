@@ -286,7 +286,7 @@ class InLine(MadeUp):
             self.run_on(5, status="stopped", stop_kind=kind, reason="It was cut off.")
         told = self.run_on(6, status="stopped", stop_kind="person", reason=runs.STOPPED_REASON)
         self.assertEqual(parts(self.shown())[""][0], "1 thing waits for you, no Run is at work, 2 Orders are in line.")
-        status.resuming.request(self.k, [told["id"]])
+        status.resuming.request(self.k, [told])
         shown = parts(self.shown())
         self.assertEqual(shown[""][0], "Nothing waits for you, no Run is at work, 3 Orders are in line.")
         self.assertIn("#6  “Fix the parser”  Run 3 goes on by itself", shown[status.IN_LINE])

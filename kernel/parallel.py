@@ -117,6 +117,7 @@ def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: ""
         if held := held_back():  # a stop came since this process looked for one
             return runs.EXIT_OK, held
         _forget_old_stop(k)
+        (k.kernel_dir / "state" / "resume-requests.json").unlink(missing_ok=True)  # 0.4.0's list. Back there, it would start what was stopped since
         k.preflight()
     except runs.Busy as e:  # SIA works. That is no word on how its start went
         return runs.EXIT_REFUSED, str(e)
@@ -124,7 +125,7 @@ def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: ""
         k.record.event("start_refused", None, request="serve", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
     k.record.event("serve_started", None, parallel=cfg.parallel_attempts, **({"by": "service"} if by_the_job else {}))
-    out = Pool.open(k, cfg, desk, dm, resume=[], resident=not until_idle).run()
+    out = Pool.open(k, cfg, desk, dm, resident=not until_idle).run()
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)  # a normal stop leaves no heartbeat. A crash or a kill does not get here, so the file stays for the guard
     return out
@@ -195,12 +196,10 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
         ready = _to_resume(k, dm, number)
     except (limits.ConfigError, runs.Refused) as e:
         return runs.EXIT_REFUSED, str(e)
-    for a in ready:  # a `sia resume` the decision maker typed (with SIA not running): the same event as one typed while it runs
-        desks.take_up(k, a)
-        k.record.event("resume_requested", a["id"], by="decision_maker")
+    resuming.request(k, ready)
     for program in sorted({p for a in ready for p in (a.get("programs") or {}).values()} & login_check.held(k).keys()):
         questions.say(login_check.looks_at(program))  # each Run looks before it calls that program
-    out = Pool.open(k, cfg, None, dm, resume=[a["id"] for a in ready]).run()
+    out = Pool.open(k, cfg, None, dm).run()
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)
     return out
@@ -210,11 +209,10 @@ def resume(k, cfg, number: int | None) -> tuple[int, str]:
 class Pool:
     """The serve loop's state. Each pass of `run` (`tick`) takes the steps below in this order: reap the
     workers that ended, stop, switch the Kernel, carry on paused Runs, start new ones, then the keeper and idling.
-    desk None: `sia resume`, which carries on only the Runs in `resume` and takes no new Order."""
+    desk None: `sia resume` while SIA does not run. It carries on only the Runs that somebody had go on, and takes no new Order."""
     k: Any
     desk: Any
     dm: Any
-    resume: list[str]
     resident: bool  # stays running: does not stop when the queue is empty, waits for new approvals
     cfg: Any
     conf: InUse
@@ -246,12 +244,12 @@ class Pool:
     held: int = 0  # when dispatching by seat: how many Runs held a seat last round
 
     @classmethod
-    def open(cls, k, cfg, desk, dm, resume: list[str], resident: bool = False) -> Pool:
+    def open(cls, k, cfg, desk, dm, resident: bool = False) -> Pool:
         k.catch_stop_signals()
         # Supervisors still running that the last dispatcher left when it exited by accident: adopt them; they keep
         # their slots, which are refilled when they finish (#39).
         k.runs.recover()
-        pool = cls(k, desk, dm, resume, resident, cfg, conf=InUse(k, cfg), queues=project_queues.Queues(k),
+        pool = cls(k, desk, dm, resident, cfg, conf=InUse(k, cfg), queues=project_queues.Queues(k),
                    keeping=keeper.Watch(k), resumer=resuming.Resumer(k), adopted={}, touched=[])
         pool.adopt()
         if pool.adopted:
@@ -331,6 +329,8 @@ class Pool:
                 # Ctrl-C, SIGTERM: stop every supervisor. SIGTERM comes from the system (service restart, shutdown),
                 # so the supervisor records the Run as one that carries on by itself (ADR-0033); Ctrl-C or closing the
                 # terminal is a person, so it waits for one.
+                if k.signalled != signal.SIGTERM:
+                    resuming.stop(k)
                 k.stop_switch.write_text(S.SERVICE_STOP if k.signalled == signal.SIGTERM else "all")
             self.stopping = True
         return self.stopping
@@ -457,7 +457,7 @@ class Pool:
         may carry on."""
         k = self.k
         self.adopt()
-        attempts = k.runs.current(also=self.resume)
+        attempts = k.runs.current()
         self.room = seats.room(k, self.cfg, self.team, self.workers, self.adopted)
         if self.team.assigned:
             if len(self.room.runs) < self.held:
@@ -477,7 +477,7 @@ class Pool:
         return sat
 
     def resume_answered(self, attempts: list[dict]) -> None:
-        """Carry on stopped Runs first (those the decision maker has answered, and those `sia resume` names)."""
+        """Carry on first the Runs that the decision maker has answered."""
         for a in attempts:
             if self.room.full:
                 break
@@ -486,12 +486,10 @@ class Pool:
             # A person's resume rule, for a wait only, and not while the Kernel Line holds it.
             answered = (runs.is_waiting(a) and runs.ready_to_resume(a, self.dm.open_items)
                         and not kernel_flow.holding(self.k, a))  # a Kernel change waiting for approval: carry on only once decided (ADR-0023)
-            if a["id"] in self.resume or (self.desk is not None and answered):
+            if self.desk is not None and answered:
                 seat = self.room.resume_seat(a)
-                if seat is None:
-                    continue  # every seat of its Agency is taken: wait for one to free up
-                if self.launch(a["id"], "resume", seat) and a["id"] in self.resume:
-                    self.resume.remove(a["id"])
+                if seat is not None:  # else every seat of its Agency is taken: wait for one to free up
+                    self.launch(a["id"], "resume", seat)
 
     def look_around(self) -> bool:
         """Project queues and new approvals: whether to look for new work this round. Looking also sends what GitHub
@@ -549,13 +547,17 @@ class Pool:
                 self.looks[name].start()
 
     def resume_requested(self) -> None:
-        """A `sia resume` the decision maker typed while SIA runs: resumed here."""
-        for aid in _resumable(self.k, self.cfg, self.workers, self.adopted):
-            seat = self.room.resume_seat(self.k.runs.get(aid))
-            if seat is None:
-                continue
-            if self.launch(aid, "resume", seat):
-                resuming.withdraw(self.k, aid)
+        """Carry on the Runs that somebody had go on (`sia resume`)."""
+        for a in self.requested():
+            seat = self.room.resume_seat(a)
+            if seat is not None:
+                self.launch(a["id"], "resume", seat)
+
+    def requested(self) -> list[dict]:
+        """Those that are still paused and that no process is on its way to, in the order asked."""
+        ids = [i for i in resuming.requested(self.k) if i not in self.workers and i not in self.adopted]
+        paused = {a["id"]: a for a in self.k.runs.current() if runs.is_pending(a)} if ids else {}
+        return [paused[i] for i in ids if i in paused]
 
     def resume_paused(self, can_spawn: bool) -> None:
         """Runs paused for the plan, a seat, a login, or a cause that passed, carry on; the dispatch gates are read and
@@ -680,8 +682,8 @@ class Pool:
             self.next_look = 0.0  # it may have reopened dispatch or approved an Order: look again at once
         if started or self.workers or self.adopted:
             self.idle_now = False
-        if not self.workers and not self.adopted and not started and not self.resume and not kept \
-                and not self.queues.pending and not self.looks:
+        if not self.workers and not self.adopted and not started and not kept and not self.queues.pending and not self.looks \
+                and (self.desk is not None or not self.requested()):
             if not self.resident:
                 return self.desk is not None and time.monotonic() >= self.next_look  # a gate opened just now: look for its Orders first
             # just went idle (with GitHub unreachable it is unknown whether the queue is empty, so say nothing): report
@@ -820,25 +822,10 @@ def request_resume(k, number: int | None, by: str = "decision_maker") -> tuple[i
         ready = _to_resume(k, workflow_host.decision_maker(k), number)
     except (limits.ConfigError, runs.Refused) as e:
         return runs.EXIT_REFUSED, str(e)
-    if by == "decision_maker":  # first: the Run reads whether it is held as soon as it goes on
-        for a in ready:
-            desks.take_up(k, a)
-    resuming.request(k, [a["id"] for a in ready])
-    for a in ready:
-        k.record.event("resume_requested", a["id"], by=by)
+    resuming.request(k, ready, by)
     names = ", ".join(f"Run {a['number']}" for a in ready)
     return runs.EXIT_OK, (f"SIA is running: {names} handed to it to resume (still the same Run, taking a slot; when every slot is "
                        "busy it is first in line and starts when one frees up). See progress with `sia status`.")
-
-
-def _resumable(k, cfg, workers: dict, adopted: dict) -> list[str]:
-    """Runs the decision maker asked to resume while SIA runs (in the order asked)."""
-    attempts = {a["id"]: a for a in k.runs.current()}
-    out = [aid for aid in resuming.requested(k) if aid in attempts and runs.is_pending(attempts[aid])]
-    for aid in resuming.requested(k):  # ones that need no resume any more (done, abandoned) are dropped from the requests
-        if aid not in out:
-            resuming.withdraw(k, aid)
-    return [aid for aid in out if aid not in workers and aid not in adopted]
 
 
 def _stamp(path: Path):

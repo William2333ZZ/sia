@@ -384,8 +384,9 @@ class RunStore:
         return a
 
     def in_one_hand(self):
-        """Until the with block ends nobody else says who has a Run: gives it a seat, takes it up, or puts it down because its process is
-        gone or did not answer. Each of them reads the record and writes it whole. The name of the file is an interface between Kernels."""
+        """Until the with block ends nobody else says who has a Run: gives it a seat, takes it up, puts it down because its process is gone
+        or did not answer, or writes down that a person has it go on or holds its Order. Each of them reads the record first. The name of
+        the file is an interface between Kernels."""
         return filelock.hold(self.k.kernel_dir / "state" / "seats.lock")
 
     def resumed(self, a: dict) -> None:

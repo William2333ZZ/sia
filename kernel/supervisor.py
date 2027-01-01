@@ -506,10 +506,9 @@ class Kernel:
         """Stop every Run in progress, and the `sia serve` that works on them."""
         self.runs.recover()
         running = [a for a in self.runs.all() if runs.is_running(a)]
+        resuming.stop(self, running)
         if not running:
             return self._stop_idle_serve()
-        for a in running:
-            self.record.event("stop_requested", a["id"])
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
         self.stop_switch.write_text(" ".join(a["id"] for a in running))
         if not self.see_stopped(running, runs.is_running):

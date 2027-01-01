@@ -1356,9 +1356,8 @@ class WaitingOnRunsInProgress(Case):
         self.assertTrue(waits(crashed, "crash", "crash", *["model"] * 9))
         self.assertFalse(waits(crashed, "crash", "crash", "crash"))
         self.assertFalse(waits(runs.Paused.limit_reached("its time is over")))
-        resuming.request(k, [a["id"]])
-        self.assertTrue(waits(runs.Paused.limit_reached("its time is over")), "somebody had it go on")
-        resuming.withdraw(k, a["id"])
+        resuming.request(k, [a])
+        self.assertTrue(picking.waits_on(k, k.runs.all()), "somebody had it go on")
         f = self.home.kernel / "config.json"
         f.write_text(json.dumps({**json.loads(was := f.read_text()), "self_resume": {"enabled": False}}))
         self.assertFalse(waits(crashed))
@@ -1372,7 +1371,7 @@ class WaitingOnRunsInProgress(Case):
         k = supervisor.Kernel(self.home.path)
         k.runs.end_segment(k.runs.get("a-0001"), runs.Paused.limit_reached("its time is over"))
         self.assertEqual(parallel.request_resume(k, 1)[0], 0)
-        pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), [], resident=True)
+        pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), resident=True)
         with mock.patch.object(parallel, "_spawn", return_value=mock.Mock(**{"poll.return_value": None})) as worker:
             pool.tick()
         worker.assert_called_once()

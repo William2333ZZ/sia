@@ -377,7 +377,7 @@ class AfterARestart(Case):
         self.home.setup({}, parallel=3)
         k = self.kernel()
         lands = self.at_work(status="succeeded", phase="verify")
-        pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), [], resident=True)
+        pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), resident=True)
         self.assertEqual([*pool.adopted], [lands[0]])
         late, its_own = self.at_work(), self.at_work()
         pool.workers[its_own[0]] = its_own[1]

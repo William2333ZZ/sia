@@ -35,6 +35,9 @@ On `master` since 0.4.0:
 - When SIA starts again after a crash, it knows the work again whose change is just going in. Before, the next stop did not wait for
   it. When the system stopped SIA while that change was still going in, such work could wait for your `sia resume` as if you had
   stopped it.
+- Work that you stopped goes on once you say so with `sia resume`, also when SIA crashes at that very moment. Before, SIA could forget
+  your word and ask for it again. When you stop SIA, work that still waits in line after such a `sia resume` waits for your word again,
+  like the work that was going on.
 - A change to SIA's Kernel that a second program has to check goes on by itself when that program's plan is used up and has reset.
   Before, it waited for your `sia resume`.
 - When a pull request that is open on GitHub names an Order, or the Order names it, SIA begins with that change instead of building the
