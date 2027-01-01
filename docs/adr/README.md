@@ -108,6 +108,8 @@ implementer at most `landing.MAX_HAND_BACKS` (2) times. When nothing of the chan
 not done, and the Run fails. An Order has at most one unfinished Run.
 Parallel work is cheap; two writers to the store are not.
 A change may not let two Runs land at once.
+A pull request into a project is what one delivery hands in. It is closed before that work goes back, so that nobody merges what
+does not fit or does not pass. What comes of the work gets a new one.
 Amended 2026-12-26: there is one serve loop, `kernel/parallel.py`, also for one seat. What a home does must not depend
 on how many seats it has. Before, a home with one seat had a loop of its own, which ended when a Run waited.
 Enforced by `kernel/parallel.py`, `kernel/landing.py`, `tests/test_parallel.py`, `tests/test_landing_rules.py`,
@@ -331,8 +333,10 @@ again, with the waits of an outage and no cap, and at once when the Kernel confi
 Its program gets no new work meanwhile, and a person is told once what to change. Picking does not wait on it.
 A Run whose work is done and whose change was going in when its process died is stopped by a crash too, and goes on from there.
 For that, a process that takes a Run up puts it on record as running first, and a record is saved only when all that it speaks of is
-there. In SIA's own Line, what the record before it speaks of stays until then (`tests/landing_crashes.py` kills the process at each
-step).
+there. In SIA's own Line, what the record before it speaks of stays until then. Before SIA opens a pull request, it is on record that
+there may be one, and before it cleans up after a refused change, why that one was refused. A git that is killed too leaves its lock
+files. In the repositories that are SIA's own they go once they are older than any git of SIA lives.
+`tests/landing_crashes.py`, `project_crashes.py` and `kernel_crashes.py` kill the process at each step.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run, also when it goes on trying. The person hears of a
 Run that reaches a limit in the same way. Picking does not wait on such a one either, nor on a stopped Run that needs a program no

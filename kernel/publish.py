@@ -543,6 +543,7 @@ def verb(args) -> str:
 
 
 def init_repo(repo: Path) -> None:
+    filelock.drop_dead_git_locks(repo)
     if not (repo / "HEAD").exists():
         repo.mkdir(parents=True, exist_ok=True)
         git(repo, "init", "-q", "--bare")

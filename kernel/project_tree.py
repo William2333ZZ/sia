@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import desks, github_channel, launcher, publish, zone_copy
+from kernel import desks, filelock, github_channel, launcher, publish, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -245,6 +245,7 @@ def mirror_at(k, name: str) -> Path:
 
 def mirror(k, p: Project) -> Path:
     repo = mirror_at(k, p.name)
+    filelock.drop_dead_git_locks(repo)
     if not (repo / "HEAD").exists():
         repo.mkdir(parents=True, exist_ok=True)
         git(repo, "init", "-q", "--bare")

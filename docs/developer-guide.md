@@ -56,7 +56,7 @@ The last line points the home at the fake agent (`kernel/fake_agent.py`): no log
 | Check a Kernel change | `bin/test -j 6 tests.test_x tests.test_y` | Name the modules your change touches and their neighbours |
 | Run everything | `bin/test -j 6` | About 1,600 tests, over 20 minutes. Before a release, or when a change is broad |
 | Run tests SIA added through the Kernel Line | `bin/test --added` | They run in a sandbox with no network, which only a Mac has |
-| Kill a landing at each step | `python3 -m tests.landing_crashes --jobs 8` | After a change of how a version goes in. Over 20,000 trials, each of about a second, so name some of its ways first |
+| Kill a landing at each step | `python3 -m tests.landing_crashes --jobs 8` | After a change of how a version goes in; `tests.project_crashes` for a project's work, `tests.kernel_crashes` for a Kernel change. Over 20,000 trials of a second or more, so name some of the ways first |
 | Check SIA's own part | `python3 -m unittest discover -s sia -t .` | On `master` it checks the seed; on a checkout of `sia-live`, the newest version |
 
 Inside an agent's sandbox `bin/test` refuses the whole suite: name modules, and run a test in `tests/added/` as

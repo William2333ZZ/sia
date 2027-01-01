@@ -456,7 +456,7 @@ elif args[:2] == ["pr", "create"]:
 elif args[:2] == ["pr", "list"]:
     print("[]")
 elif args[:2] == ["pr", "view"]:
-    print(json.dumps({"number": int(args[2]), "title": "t", "body": "b", "headRefName": "sia/a-0001",
+    print(json.dumps({"number": int(args[2]), "title": "t", "body": "b", "headRefName": "sia/a-0001", "headRefOid": "abc123",
                       "baseRefName": "sia-live", "state": "MERGED", "comments": [{"body": "c"}]}))
 elif args[:2] == ["issue", "edit"] and "boom" in args:
     sys.stderr.write("HTTP 422 something broke")
@@ -541,8 +541,8 @@ class GhChannelWithFakeGh(unittest.TestCase):
 
     def test_pr_operations_become_gh_commands_on_the_one_repo(self):
         self.assertEqual(self.gh.open_pr("标题", "正文", "sia/a-0001", "sia-live"), 77)
-        self.assertIsNone(self.gh.find_pr("sia/a-0001"))
-        self.assertEqual(self.gh.get_pr(77)["state"], "merged")
+        self.assertIsNone(self.gh.find_pr("sia/a-0001", "sia-live"))
+        self.assertEqual({x: self.gh.get_pr(77)[x] for x in ("state", "sha")}, {"state": "merged", "sha": "abc123"})
         self.gh.edit_pr(77, "新标题", "新正文")
         self.gh.pr_comment(77, "评论")
         self.gh.merge_pr(77, "abc123", "第 2 版：说明", "合并说明")
@@ -552,6 +552,8 @@ class GhChannelWithFakeGh(unittest.TestCase):
         cmds = [c["args"][:-2] for c in calls]
         self.assertIn(["pr", "create", "--base", "sia-live", "--head", "sia/a-0001", "--title", "标题",
                        "--body-file", "-"], cmds)
+        self.assertIn(["pr", "list", "--head", "sia/a-0001", "--base", "sia-live", "--state", "all", "--json",
+                       "number,state,isCrossRepository,author"], cmds)
         self.assertIn(["pr", "merge", "77", "--merge", "--match-head-commit", "abc123", "--subject", "第 2 版：说明",
                        "--body-file", "-"], cmds)
         self.assertIn(["pr", "close", "77"], cmds)

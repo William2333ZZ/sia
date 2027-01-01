@@ -286,6 +286,8 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         _take_newer(k, a, p)
         try:
             gh = project_tree.channel(k, p)
+            if _landed(k, a):
+                return _merged(k, a, p)
             head = project_tree.fetch(k, p, gh)
             if head is None and pr["base_commit"] is not None:
                 return landing.Rejected(f"Branch {p.branch} of the project repo {p.repo} is gone")
@@ -296,8 +298,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         except project_tree.NoBranch as e:
             return landing.Rejected(f"Project repo {p.repo}: {e}")
         except ConfigError as e:
-            return landing.Parked(runs.Paused.for_github(f"Cannot reach the project repo {p.repo}: {brief(str(e), 200)}. "
-                                                         "When the network is back, run `sia resume` to go on with the delivery"))
+            return _out_of_reach(p, e)
         base_tree, head_tree = project_tree.tree_of(repo, pr["base_commit"]), project_tree.tree_of(repo, head)
         final, merged = pr["candidate_tree"], False
         if head_tree != base_tree:
@@ -311,22 +312,21 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
                     return landing.Rejected(f"It does not merge with other changes on {p.branch} (" + project_tree.listed(conflicts)
                                             + f"). It was sent back to Implement {landing.MAX_HAND_BACKS} times, and is not sent back again")
                 k.record.event("project_merge_conflict", a["id"], paths=[project_tree.show(x) for x in conflicts[:20]], head=head)
-                _hand_back(k, a, head, f"Kernel note: merge conflict. While you worked, other changes were merged into {p.branch}. "
-                                       "Both sides changed these files and they do not merge: "
-                                       + ", ".join(map(project_tree.show, conflicts)) +
-                                       ". The implementation area is now the new end of the branch plus your changes, with "
-                                       "the conflicts marked. Resolve them without losing a line of the other changes, "
-                                       "then hand it to the reviewer.", content_tree=final)
-                return landing.Again()
+                return _goes_back(k, a, p, head, f"Kernel note: merge conflict. While you worked, other changes were merged into {p.branch}. "
+                                                 "Both sides changed these files and they do not merge: "
+                                                 + ", ".join(map(project_tree.show, conflicts)) +
+                                                 ". The implementation area is now the new end of the branch plus your changes, with "
+                                                 "the conflicts marked. Resolve them without losing a line of the other changes, "
+                                                 "then hand it to the reviewer.", content_tree=final)
             merged = True
             problem = project_tree.shape_problems(repo, head_tree, final)
             # The merged tree must pass the shape check too (for example a candidate using .gitattributes to have the merge delete files under .github/)
             if problem:
                 return landing.Rejected(f"The tree merged with {p.branch} {problem}")
-        if final == head_tree:
-            if pr.get("pr"):
-                pr["merged"] = True  # this Run's own pull request brought them in, and its process ended before it said so
-            return _done(a, f"{p.branch} already has this Run's changes. There is nothing to merge.")
+        if final == head_tree:  # somebody else brought the same in
+            still = close_pr(k, a, f"{p.branch} already has these changes")
+            pr.pop("pr", None)  # nobody has to merge it any more
+            return _done(a, f"{p.branch} already has this Run's changes. There is nothing to merge. {still}".rstrip())
         with tempfile.TemporaryDirectory(prefix="sia-project-land-") as tmp:
             project_tree.export(repo, final, Path(tmp) / "final")
             ran: dict = {}
@@ -360,21 +360,19 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
                 k.record.event("project_check_handed_back", a["id"], project=p.name, merged=merged,
                                reason=brief(failure, 300))
             if back and not merged:
-                _hand_back(k, a, pr["base_commit"],
-                           f"Kernel note: a check failed. The Kernel ran {what} on your work, and it did not pass:\n\n"
-                           f"{failure}\n\n{output}"
-                           "The implementation area is as you handed it in. Change it until the check passes, then hand it to "
-                           "the reviewer for a new review.",
-                           content_dir=Path(a["workspace"]) / "impl")
-                return landing.Again()
+                return _goes_back(k, a, p, pr["base_commit"],
+                                  f"Kernel note: a check failed. The Kernel ran {what} on your work, and it did not pass:\n\n"
+                                  f"{failure}\n\n{output}"
+                                  "The implementation area is as you handed it in. Change it until the check passes, then hand it to "
+                                  "the reviewer for a new review.",
+                                  content_dir=Path(a["workspace"]) / "impl")
             if merged and back:
-                _hand_back(k, a, head, f"Kernel note: a check failed after the merge. While you worked, other changes were merged "
-                                       f"into {p.branch}. With both together, {what} did not pass:\n\n{failure}\n\n"
-                                       + (output if remote else "") +
-                                       "The implementation area is now the new end of the branch plus your changes. Adjust your "
-                                       "work until the check passes, then hand it to the reviewer.",
-                           content_tree=final)
-                return landing.Again()
+                return _goes_back(k, a, p, head, f"Kernel note: a check failed after the merge. While you worked, other changes were merged "
+                                                 f"into {p.branch}. With both together, {what} did not pass:\n\n{failure}\n\n"
+                                                 + (output if remote else "") +
+                                                 "The implementation area is now the new end of the branch plus your changes. Adjust your "
+                                                 "work until the check passes, then hand it to the reviewer.",
+                                  content_tree=final)
             if closed:
                 pr["closed_hosts"] = closed  # until the person allows them, the next Run would end the same (order_queue._once_more)
             return landing.Rejected(failure + (f" (sent back to Implement {rounds} times, and not sent back again)" if rounds else ""),
@@ -385,8 +383,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         try:
             latest = project_tree.fetch(k, p, gh)
         except ConfigError as e:
-            return landing.Parked(runs.Paused.for_github(f"Cannot reach the project repo {p.repo}: {brief(str(e), 200)}. "
-                                                         "When the network is back, run `sia resume` to go on with the delivery"))
+            return _out_of_reach(p, e)
         if latest != head:  # someone pushed to the target branch during the checks: an untested mix is not merged; merge and check again
             k.record.event("project_branch_moved", a["id"], project=p.name, was=head, now=latest)
             continue
@@ -402,12 +399,7 @@ def _land(k, a: dict, cfg) -> landing.Outcome:
         if not merge:
             return _done(a, f"Opened PR #{number} into branch {p.branch} of the project repo {p.repo}, for you to "
                             "review and merge (merge_projects is false in the Kernel config).")
-        if p.here:
-            without = f" It was made without your latest changes: {pr['without_newer']}." if pr.get("without_newer") else ""
-            out = f" {pr['left_out']}." if pr.get("left_out") else ""
-            return _done(a, f"Merged into branch {p.branch} of SIA's copy of the project.{without} `sia project bring {p.name}` brings it "
-                            f"into your own folder.{out}")
-        return _done(a, f"Merged into branch {p.branch} of the project repo {p.repo} (PR #{number}).")
+        return _merged(k, a, p)
     return landing.Parked(runs.Paused.stopped(f"{p.branch} moved {MAX_MOVES} times in a row during the checks, so this was not "
                                               "merged. Run `sia resume` to try again"))
 
@@ -416,6 +408,11 @@ def _may_not_write(k, a: dict, e: desks.NotPrivate) -> landing.Parked:
     """Without the person's word the Run waits for them. While nobody can tell, it waits until one can."""
     return landing.Parked(runs.Paused.stopped(project_tree.public_reason(k, a)) if e.public else
                           runs.Paused.for_word(f"{e}. The delivery waits until that is put right"))
+
+
+def _out_of_reach(p: project_tree.Project, e: ConfigError) -> landing.Parked:
+    return landing.Parked(runs.Paused.for_github(f"Cannot reach the project repo {p.repo}: {brief(str(e), 200)}. "
+                                                 "When the network is back, run `sia resume` to go on with the delivery"))
 
 
 def _initial_commit(k, p: project_tree.Project, gh, repo: Path) -> str:
@@ -506,21 +503,20 @@ def _deliver(k, a: dict, p: project_tree.Project, gh, repo: Path, head: str, tre
     sha = project_tree.git(repo, "commit-tree", tree, "-p", head, stdin=f"{title}\n").strip()
     branch = f"{projects.BRANCH_PREFIX}{a['id']}"
     project_tree.push(gh, repo, sha, f"refs/heads/{branch}", force=True)
-    number = gh.find_pr(branch)
+    a["project"]["head"] = sha
+    k.runs.save(a)  # from here on there may be a pull request whose number is not on record yet (close_pr)
+    number = gh.find_pr(branch, p.branch)
     body = _body(k, a, p, merge)
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":
         number = gh.open_pr(title, body, branch, p.branch)
     else:
         gh.edit_pr(number, title, body)
-    a["project"].update(pr=number, head=sha)
+    a["project"]["pr"] = number
     k.runs.save(a)
     k.record.event("project_pr_opened", a["id"], project=p.name, pr=number, branch=branch)
     if not merge:
         return number
     gh.merge_pr(number, sha, title, f"The Order's checks passed; merged by SIA's Kernel ({a['id']})")
-    a["project"]["merged"] = True
-    k.runs.save(a)
-    k.record.event("project_pr_merged", a["id"], project=p.name, pr=number)
     return number
 
 
@@ -546,6 +542,19 @@ def _copy_regular(src, dst) -> None:
     review_copy.copy_regular(src, dst)  # pipes, sockets and the like are skipped
 
 
+def _goes_back(k, a: dict, p: project_tree.Project, new_base: str | None, note: str, **content) -> landing.Outcome:
+    """_hand_back from a delivery, once its pull request is closed: nobody is to merge what does not fit or does not pass. While that
+    cannot be done the Run waits, and then it goes this way again from the start of the delivery."""
+    try:
+        _close(k, a, "the work on it goes on, and what comes of that gets a pull request of its own")
+    except desks.NotPrivate as e:
+        return _may_not_write(k, a, e)
+    except ConfigError as e:
+        return _out_of_reach(p, e)
+    _hand_back(k, a, new_base, note, **content)
+    return landing.Again()
+
+
 def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | None = None,
                content_dir: Path | None = None) -> None:
     """Hand back to the implementer: put the new starting point (new_base) into the new workspace's work copy and
@@ -558,7 +567,7 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
     rounds = a.get("merge_rounds", 0) + 1
     ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
     b = {key: v for key, v in a.items() if key not in ("op_memo", "merged")}
-    b["project"] = {key: v for key, v in a["project"].items() if key != "candidate_tree"} | {"base_commit": new_base}
+    b["project"] = {key: v for key, v in a["project"].items() if key not in ("candidate_tree", "pr", "merged")} | {"base_commit": new_base}
     b.update(merge_rounds=rounds, phase="work", workspace=str(ws), history=[], merge_note=note)
     shutil.rmtree(ws, ignore_errors=True)  # left by an earlier hand-back that died halfway: start over, its baseline too
     shutil.rmtree(review_copy.baseline_dir(k, b), ignore_errors=True)
@@ -589,23 +598,53 @@ def _done(a: dict, text: str) -> landing.Done:
     return landing.Done(runs.Finished.succeeded(f"{_last_words(a)}. {text}{mended}"))
 
 
-def close_pr(k, a: dict, why: str) -> None:
-    """Close the pull request this Run opened and did not merge, if there is one."""
-    pr = a["project"].get("pr")
-    if pr and not a["project"].get("merged"):
-        try:
-            p = project_tree.project(a)
-            project_tree.channel(k, p).close_pr(pr, f"Not merged: {_said(k, a, p, why.rstrip('.'))}.")
-        except ConfigError as e:
-            k.record.event("project_pr_failed", a["id"], error=brief(str(e), 300))
+def _merged(k, a: dict, p: project_tree.Project) -> landing.Done:
+    pr = a["project"]
+    if not pr.get("merged"):
+        k.record.event("project_pr_merged", a["id"], project=p.name, pr=pr["pr"])
+        pr["merged"] = True
+        k.runs.save(a)
+    if not p.here:
+        return _done(a, f"Merged into branch {p.branch} of the project repo {p.repo} (PR #{pr['pr']}).")
+    without = f" It was made without your latest changes: {pr['without_newer']}." if pr.get("without_newer") else ""
+    out = f" {pr['left_out']}." if pr.get("left_out") else ""
+    return _done(a, f"Merged into branch {p.branch} of SIA's copy of the project.{without} `sia project bring {p.name}` brings it "
+                    f"into your own folder.{out}")
+
+
+def _close(k, a: dict, why: str) -> None:
+    """Close the pull request this Run handed in and did not merge, if one is open. It takes two looks: the number on record is that of an
+    earlier one when a process was killed right after it opened the next, and the look by the branch misses one that somebody gave another
+    target, or that an account opened which gh is not logged in as any more."""
+    if not a["project"].get("head") or a["project"].get("merged"):
+        return
+    p = project_tree.project(a)
+    gh = project_tree.channel(k, p)
+    for number in {a["project"].get("pr"), gh.find_pr(f"{projects.BRANCH_PREFIX}{a['id']}", p.branch)} - {None}:
+        if (gh.get_pr(number) or {}).get("state") == "open":
+            try:
+                gh.close_pr(number, f"Not merged: {_said(k, a, p, why.rstrip('.'))}.")
+            except github_channel.CommentLost as e:  # closed all the same
+                k.record.event("project_pr_failed", a["id"], error=brief(str(e), 300))
+
+
+def close_pr(k, a: dict, why: str) -> str:
+    """_close for a Run that ends here whether it works or not. Returns what the person has to do when it did not."""
+    try:
+        _close(k, a, why)
+    except ConfigError as e:
+        k.record.event("project_pr_failed", a["id"], error=brief(str(e), 300))
+        return (f"SIA could not close its pull request ({brief(str(e), 200)}). If branch {projects.BRANCH_PREFIX}{a['id']} has an open one, "
+                "close it: nobody is to merge it.")
+    return ""
 
 
 def _rejected(k, a: dict, why: str) -> str:
     """A refused candidate (landing.Rejected): its PR closed if it has one. Returns the Run's reason."""
     why = brief(why, 1500).rstrip("。.")
-    close_pr(k, a, why)
+    still = close_pr(k, a, why)
     k.record.event("project_candidate_rejected", a["id"], project=a["project"]["name"], reason=brief(why, 500))
-    return f"{why}. So nothing was delivered; the project repo {a['project'].get('repo', '')} stays as it is."
+    return f"{why}. So nothing was delivered; the project repo {a['project'].get('repo', '')} stays as it is. {still}".rstrip()
 
 
 def _parked(k, a: dict, ending: runs.Paused) -> None:
@@ -618,9 +657,20 @@ def _parked(k, a: dict, ending: runs.Paused) -> None:
 
 
 def _landed(k, a: dict) -> bool:
-    p = a["project"]
-    return bool(p.get("merged") or p.get("pr") and
-                (project_tree.channel(k, project_tree.project(a)).get_pr(p["pr"]) or {}).get("state") == "merged")
+    """What was in once is in: it is not done again when the person's newer commits have put it aside since."""
+    pr, p = a["project"], project_tree.project(a)
+    if pr.get("merged") or not pr.get("pr"):
+        return bool(pr.get("merged"))
+    handed_in = project_tree.channel(k, p).get_pr(pr["pr"]) or {}
+    if (handed_in.get("state"), handed_in.get("base")) == ("merged", p.branch):  # somebody can give it another target
+        return True
+    if not p.here:
+        return False
+    # Its merge moves the branch first, and notes it then.
+    copy, run = project_tree.local_copy(k, p.name), a["id"]
+    beside = project_tree.git(copy, "for-each-ref", f"{project_tree.ASIDE}{run}", f"{project_tree.LEFT}{run}", ok=(0, 128))[1]
+    return bool(beside) or project_tree.git(copy, "merge-base", "--is-ancestor", f"refs/heads/{projects.BRANCH_PREFIX}{run}",
+                                            f"refs/heads/{p.branch}", ok=(0, 1, 128))[0] == 0
 
 
 LINE = landing.Line(kind=projects.KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims,

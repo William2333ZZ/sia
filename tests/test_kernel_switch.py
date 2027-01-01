@@ -351,7 +351,11 @@ class CrashDuringSwitch(Case):
         self.configure()
         self.switch("v1", "--repo", str(self.repo))
         store = self.home.kernel / "kernels"
-        (store / ".tmp-99999-v2-deadbeef").mkdir()  # left by a crash halfway through storing last time
+        half = store / ".tmp-99999-v2-deadbeef" / "kernel"  # left by a crash halfway through storing last time. The copy of a frozen tree is read-only
+        half.mkdir(parents=True)
+        (half / "status.py").write_text("")
+        half.chmod(0o555)
+        self.addCleanup(lambda: half.exists() and half.chmod(0o755))
         st = json.loads((store / "current.json").read_text())
         self.switch("v3")  # no Run running: swap in straight away
         self.assertFalse(any(p.name.startswith(".tmp-") for p in store.iterdir()))

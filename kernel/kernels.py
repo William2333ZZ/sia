@@ -29,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from kernel import filelock, runs
+from kernel import filelock, kernel_box, runs
 from kernel.records import Follower, follow
 
 # State file format version. No change needed when only adding fields an old Kernel ignores; add one when an old Kernel can no longer read what is written.
@@ -257,7 +257,7 @@ def install_tree(k, kid: str, fill, meta: dict, verify=None) -> str:
     root = store(k)
     root.mkdir(parents=True, exist_ok=True)
     for stale in root.glob(".tmp-*"):
-        shutil.rmtree(stale, ignore_errors=True)
+        kernel_box.remove(stale)  # the copy of a frozen tree is read-only until all of it is there
     if path_of(k, kid):
         problem = verify(path_of(k, kid)) if verify else ""
         if problem:

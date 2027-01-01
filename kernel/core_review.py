@@ -533,7 +533,7 @@ CHECKLIST = {
                  "those that came back?",
                  "When the core reviewer runs out of plan usage or its login breaks, does the Run still stop and "
                  "wait, instead of counting one failure and having this tree refused outright later?"),
-        "tests": ("tests.test_kernel_flow", "tests.test_kernel_flow_core", "tests.test_kernel_review_tests"),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_flow_core", "tests.test_kernel_review_tests", "tests.test_crashes"),
     },
     "kernel/kernel_gate.py": {
         "prevents": "The Kernel Line only runs when the Kernel config says it is on; the core tier, scope all and "
@@ -585,7 +585,7 @@ CHECKLIST = {
                  "approval and the checks?",
                  "Is the pushed tree the frozen one (not the work area, not the instance's git repo)? Does it bring "
                  "in credentials or anything from the Kernel store?"),
-        "tests": ("tests.test_kernel_flow", "tests.test_kernel_withdraw"),
+        "tests": ("tests.test_kernel_flow", "tests.test_kernel_withdraw", "tests.test_crashes"),
     },
     "kernel/parallel.py": {
         "prevents": "The dispatcher dispatches by seats and dispatch gates, writes the heartbeat (the guard judges "
@@ -767,7 +767,7 @@ CHECKLIST = {
                  "reviewed?",
                  "Are the checks before a start (prepare, keychain_problem) still there, with no condition "
                  "loosened?"),
-        "tests": ("tests.test_projects", "tests.test_check_hand_back", "tests.test_reviewed_is_installed"),
+        "tests": ("tests.test_projects", "tests.test_check_hand_back", "tests.test_reviewed_is_installed", "tests.test_crashes"),
     },
     "kernel/decision.py": {
         "prevents": "Something a person must decide only counts once a person answers it through the decision "

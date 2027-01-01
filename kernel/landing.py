@@ -16,7 +16,7 @@ outcome is settled, so the Run's ending is written while it still holds the turn
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
 from kernel import desks, runs, step
@@ -130,7 +130,7 @@ def drive(k, a: dict, cfg, team) -> tuple[int, str]:
             if desks.held(k, a):  # also once a no to the Order came while this Run was handed out
                 return settle(k, a, line, Parked(runs.Paused.stopped()))
             with ExitStack() as turn:
-                out = line.advance(k, a, cfg, team, turn)
+                out = Rejected(**a["refused"]) if "refused" in a else line.advance(k, a, cfg, team, turn)
                 if not isinstance(out, Again):
                     return settle(k, a, line, out)
 
@@ -140,8 +140,11 @@ def drive(k, a: dict, cfg, team) -> tuple[int, str]:
 def settle(k, a: dict, line: Line, out: Outcome) -> tuple[int, str]:
     """Write the Run's ending for `out` and give (exit code, plain-language report)."""
     if isinstance(out, Rejected):
+        a["refused"] = asdict(out)
+        k.runs.save(a)  # the clean-up takes away what it is refused for, and its process can end before it is through
         a["phase"] = "done"
         why = " ".join(x for x in (line.rejected(k, a, out.why), out.to_do) if x)
+        del a["refused"]
         k.runs.end_segment(a, runs.Finished.failed(why, out.refused_by))
         return runs.EXIT_FAILED, attempt_text(a)
     if isinstance(out, Parked):

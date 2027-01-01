@@ -131,7 +131,7 @@ def _rejected(k, a: dict, why: str) -> str:
     line = a.setdefault("kernel_line", {})
     line["rejected"] = brief(why, 500)  # the next picking round reads it from the Run record (kernel/picking.py), not the whole delivery log; settle saves it
     kernel_approval.withdraw(kernel_gate.state_dir(k), a["id"])
-    kernel_pr.close_pr(k, a, why)
+    kernel_pr.close_pr(k, a, f"Not swapped in: {why}")
     kernel_box.remove(kernel_gate.candidate(k, a).parent)
     k.record.event("kernel_candidate_rejected", a["id"], reason=line["rejected"], kernel=line.get("base"))
     return f"{why.rstrip('。.')}. So the Kernel was not switched; the running one is still {kernels.current(k)}."
@@ -786,11 +786,13 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
     d, fp = kernel_gate.state_dir(k), line["fingerprint"]
     gate = kernel_gate.gate_state(k)
     if line.get("installed") and kernels.current(k) == line["installed"]:
+        if not _on_record(k, line["installed"], "kernel_switched"):
+            _switched(k, a)
         return _installed(k, a)  # last time the process was gone at the last step of the swap: it is swapped in, so finish up
     if line.get("installed") and not _was_current(k, line["installed"]):
         # It recorded which copy to swap in, and the process was gone before current.json changed: it was never swapped in. Forget it and go on as usual.
         k.record.event("kernel_switch_unfinished", a["id"], kernel=line["installed"])
-        for key in ("installed", "replaced", "approved"):
+        for key in ("installed", "replaced", "approved", "approved_by"):
             line.pop(key, None)
         k.runs.save(a)
     if line.get("installed"):
@@ -915,13 +917,12 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
         if line.get("merged"):
             return landing.Rejected(problem + ". " + kernel_gate.close_line(k, kernel_gate.MERGED_NOT_SWITCHED, kernel=kid, fingerprint=fp))
         return landing.Rejected(problem + "; not swapped")
-    line.update(installed=kid, replaced=current, approved=verdict.note)
+    line.update(installed=kid, replaced=current, approved=verdict.note, approved_by=verdict.by)
     k.runs.save(a)  # first record which copy to swap in: if the process is gone halfway, a resume knows it is swapped in
     state.update(previous=current, current=kid, pending=None, switched_at=time.time())
     kernels.save_state(k, state)
     switching.close()
-    k.record.event("kernel_switched", a["id"], kernel=kid, previous=current, mode="kernel_line",
-                   fingerprint=fp[:12], approved_by=verdict.by)
+    _switched(k, a)
     return _installed(k, a)
 
 
@@ -964,16 +965,22 @@ def _was_current(k, kid: str) -> bool:
     previous copy in current.json, the guard's mark, and the event log."""
     state = kernels.state(k)
     guard = state.get("guard") if isinstance(state.get("guard"), dict) else {}
-    if kid in (state.get("current"), state.get("previous"), guard.get("rolled_back_from")):
-        return True
+    return kid in (state.get("current"), state.get("previous"), guard.get("rolled_back_from")) \
+        or _on_record(k, kid, "kernel_switched", "guard_rolled_back")
+
+
+def _on_record(k, kid: str, *events: str) -> bool:
     try:
         with open(k.kernel_dir / "records" / "events.jsonl", encoding="utf-8") as f:
-            for row in f:
-                if kid in row and ('"kernel_switched"' in row or '"guard_rolled_back"' in row):
-                    return True
+            return any(kid in row and any(f'"{x}"' in row for x in events) for row in f)
     except OSError:
-        pass
-    return False
+        return False
+
+
+def _switched(k, a: dict) -> None:
+    line = a["kernel_line"]
+    k.record.event("kernel_switched", a["id"], kernel=line["installed"], previous=line["replaced"], mode="kernel_line",
+                   fingerprint=line["fingerprint"][:12], approved_by=line.get("approved_by"))
 
 
 def _installed(k, a: dict) -> landing.Done:
@@ -1020,7 +1027,7 @@ def catch_up(k, dm) -> None:
             why = {"abandoned": "this Run was abandoned", "failed": "this Run has failed",
                    "succeeded": "this Run has ended"}.get(a["status"], "this Run has ended")
             kernel_approval.withdraw(d, p["run"])
-            kernel_pr.close_pr(k, a, why)
+            kernel_pr.close_pr(k, a, f"Not swapped in: {why}")
             kernel_box.remove(kernel_gate.candidate(k, a).parent)
             k.record.event("kernel_candidate_withdrawn", p["run"], reason=why, status=a["status"], phase=a.get("phase"),
                            fingerprint=str(p.get("fingerprint") or "")[:12])

@@ -74,7 +74,7 @@ elif args[:2] == ["pr", "list"]:
 elif args[:2] == ["pr", "diff"]:
     sys.stdout.buffer.write(b"+one\r\n+caf\xe9\n")
 elif args[:2] == ["pr", "view"]:
-    print(json.dumps({"number": int(args[2]), "title": "t", "body": "b", "headRefName": "sia/a-0001",
+    print(json.dumps({"number": int(args[2]), "title": "t", "body": "b", "headRefName": "sia/a-0001", "headRefOid": "abc123",
                       "baseRefName": "main", "state": "OPEN", "comments": [{"body": "MARK-STRANGER-PR-COMMENT"}]}))
 elif args[:2] == ["repo", "view"]:
     print(json.dumps({"isPrivate": False, "hasIssuesEnabled": True}))

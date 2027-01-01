@@ -1,10 +1,11 @@
 """The process that carries a Run is killed at any moment, and another one takes the Run up again.
 
 Each way is one course that a Run can take: nobody else came first, somebody else's change came and merges, it does not merge, and so on
-(tests/landing_crashes.py). A process carries one Run along it and is killed just before the n-th thing that it changes on the disk (or
-when it has only opened a file to write). Then another process takes the Run up again, as the dispatcher does, and brings it to its end.
-What is there then must be what it is without the crash. Each point is tried four times: as it is, with a change of somebody else that
-came in before the Run was taken up again, and with a second crash, somewhere on the way or right after the record of the Run was saved.
+(tests/landing_crashes.py for SIA's own part, project_crashes.py for a project, kernel_crashes.py for the Kernel). A process carries one
+Run along it and is killed just before the n-th thing that it changes on the disk (or when it has only opened a file to write). Then
+another process takes the Run up again, as the dispatcher does, and brings it to its end. What is there then must be what it is without
+the crash. Each point is tried four times: as it is, with a change of somebody else that came in before the Run was taken up again, and
+with a second crash, somewhere on the way or right after the record of the Run was saved.
 
 Agents, checks and GitHub are stand-ins in the same process, so one trial takes about a second. What lands a Run is the Kernel's own
 code: landing.start and landing.drive.
@@ -20,6 +21,7 @@ import os
 import random
 import sys
 import tempfile
+import time
 import traceback
 import uuid
 from dataclasses import dataclass, field
@@ -27,7 +29,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Callable
 
-from kernel import agents, landing, publish, resuming, runs, step, supervisor, version_flow, workflow_host
+from kernel import agents, landing, publish, resuming, review_copy, runs, step, supervisor, version_flow, workflow_host
 from tests.test_orchestration import LIMITS, SMALL_WORKFLOW
 
 KILLED = 137
@@ -63,7 +65,8 @@ def put(tree: Path, files: dict[str, str | Path | None]) -> None:
 class Way:
     """first: what Implement writes. again: what it makes of the work area after each hand back. theirs: what somebody else brings in
     meanwhile. ends: how the Run ends, told and refused_by: what it says then. mine: what must be there of it then. nothing: it succeeds
-    and brings nothing in, as nothing of it is left to bring. same: what somebody else brings in after the crash holds its change too."""
+    and brings nothing in, as nothing of it is left to bring. same: what somebody else brings in after the crash holds its change too.
+    passes: whether Review passes it also after it went back."""
     first: dict[str, str]
     again: tuple[dict[str, str | None], ...] = ()
     theirs: dict[str, str] = field(default_factory=dict)
@@ -72,6 +75,7 @@ class Way:
     note: str = "What changed: a line. Why: it was asked for. Evidence: the tests pass."
     nothing: bool = False
     same: bool = False
+    passes: bool = True
     told: str = ""
     refused_by: str = ""
 
@@ -123,6 +127,7 @@ class Trial:
         step.calls.call_agent = self.own(self.agent)
         workflow_host.ask_orchestrator = self.own(self.workflow)
         publish.flush = lambda k, force=False: ""  # what is to be sent stays in the queue
+        review_copy._GIT_ENV["TMPDIR"] = tempfile.gettempdir()  # without it, each git of macOS takes seconds in the Kernel's closed box
 
     def workflow(self, k, a, cfg, time_left):
         c = runs.ctx(a)
@@ -136,6 +141,8 @@ class Trial:
         if last.get("role") == "implementer" and (self.way.first or a.get("merge_note") or a["id"] != MINE):
             return {"kernel": {"op": "review_copy", "step": "copy"}}, ""
         if last.get("kernel") and last["ok"]:
+            if a.get("merge_rounds") and not self.way.passes:
+                return {"done": {"ok": False, "summary": "Review did not pass it."}}, ""
             return {"next": {"role": "reviewer", "prompt": "/mattpocock-skills:code-review Review it.", "step": "review"}}, ""
         return {"done": {"ok": last["ok"], "summary": last.get("output") or "It is done."}}, ""
 
@@ -235,6 +242,11 @@ class Trial:
         f = self.home / "kernel/state/attempts" / f"{MINE}.json"
         return f.exists() and not runs.unfinished(json.loads(f.read_text()))
 
+    def on_record(self, event: str) -> list[dict]:
+        """What the event log says of this kind about the Run."""
+        return [e for x in (self.home / "kernel/records/events.jsonl").read_text().splitlines()
+                if (e := json.loads(x))["event"] == event and e.get("attempt") == MINE]
+
     def faults(self, later: bool, over: bool = False) -> list[str]:
         """over: its end was on record when it was killed. Then nobody takes it up again, and its end may be missing in the event log."""
         k, out = self.kernel(), self.said()
@@ -247,8 +259,7 @@ class Trial:
             out.append(f"it still says why it waited: {waits}")
         if "by accident" in a["reason"] or not a["reason"]:
             out.append(f"it ends with these words: {a['reason'][:200]!r}")
-        ended = [e for x in (self.home / "kernel/records/events.jsonl").read_text().splitlines()
-                 if (e := json.loads(x))["event"] == "attempt_ended" and e.get("attempt") == MINE]
+        ended = self.on_record("attempt_ended")
         if len(ended) != 1 and not (over and not ended):
             out.append(f"its end is on record {len(ended)} times")
         if self.way.told not in a["reason"] or ended and ended[-1].get("refused_by", "") != self.way.refused_by:
@@ -271,7 +282,7 @@ HERE = str(Path(version_flow.__file__).parent) + os.sep
 class Point:
     at: str        # the lines of the Kernel that do it, innermost first, and what it is
     time: int      # the how manieth time that they do
-    torn: bool = False  # the file is open and empty: nothing of its text is written yet
+    torn: bool = False  # the file is open and empty: nothing of its text is written yet. Or the git that it starts is killed as well
 
     def step(self, places: tuple[str, ...]) -> str:
         """The line of the landing itself that it belongs to, if it does."""
@@ -280,7 +291,7 @@ class Point:
 
 def watch(trial: Trial, heard: Callable[[str, str, int], None]) -> None:
     """Call heard(where, path, flags) before each change on the disk that the Kernel's code makes in this process. The path and
-    the flags are those of a file that is opened to write."""
+    the flags are those of a file that is opened to write, or the Kernel's own repository that a git is started for."""
     busy = False
 
     def hook(event: str, args) -> None:
@@ -294,6 +305,9 @@ def watch(trial: Trial, heard: Callable[[str, str, int], None]) -> None:
                 return
         elif event not in CHANGES:
             return
+        elif event == "subprocess.Popen" and "--git-dir" in args[1]:
+            repo = str(args[1][args[1].index("--git-dir") + 1])
+            path, flags = (repo, os.O_EXCL) if repo.startswith(str(trial.home)) else ("", 0)
         busy = True
         try:
             frames, f = [], sys._getframe(1)
@@ -307,6 +321,17 @@ def watch(trial: Trial, heard: Callable[[str, str, int], None]) -> None:
         finally:
             busy = False
     sys.addaudithook(hook)
+
+
+def torn(path: str, flags: int) -> None:
+    """What is left there. A git leaves the locks of all that it may write, and an hour goes by before anybody looks."""
+    if not os.path.isdir(path):
+        return os.close(os.open(path, flags))
+    refs = [p for p in Path(path, "refs").rglob("*") if p.is_file()]
+    for lock in [Path(path, name) for name in ("config", "packed-refs", "shallow")] + refs:
+        lock = lock.with_name(lock.name + ".lock")
+        lock.touch()
+        os.utime(lock, (time.time() - 3600,) * 2)
 
 
 def in_child(go: Callable[[], None]) -> int:
@@ -375,7 +400,7 @@ def crashed(kind: type[Trial], way: str, point: Point, then: str, left: int = 0)
             count += where == point.at
             if where == point.at and count == point.time:
                 if point.torn:
-                    os.close(os.open(path, flags))
+                    torn(path, flags)
                 os._exit(KILLED)
 
         def logged(go: Callable[[], None]) -> Callable[[], None]:
