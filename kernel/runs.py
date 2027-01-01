@@ -7,9 +7,8 @@ recovering Runs whose process died, finding paused Runs, and the exit codes the 
 
 `k.runs` is the store of one home. It keeps the Kernel handle for what still lives there: the stop switch and
 signals that tell a service stop from a person's, the guard's mark, and the leftover-process cleanup recovery does.
-It is given `interrupted` (landing.interrupted): how a Run whose process died part-way through landing is paused;
-`ended` (calls.clean_ended): what is done once a Run has its result, last of all; and `seated` (seats.promised):
-whether a supervisor may sit, or be about to, in a Run's seat.
+It is given `ended` (calls.clean_ended): what is done once a Run has its result, last of all; and `seated`
+(seats.promised): whether a supervisor may sit, or be about to, in a Run's seat.
 
 Almost every Run in a home is over, and the dispatcher asks several times a second. So what it asks is `current` (all
 but the Runs at rest) and `kept` (an answer that holds until a record changes): neither reads a Run at rest again.
@@ -268,10 +267,8 @@ EVERY_FILE_SECONDS = 5
 
 
 class RunStore:
-    def __init__(self, k, interrupted: Callable[[dict], Paused | None], ended: Callable[..., None],
-                 seated: Callable[[dict], bool]) -> None:
+    def __init__(self, k, ended: Callable[..., None], seated: Callable[[dict], bool]) -> None:
         self.k = k
-        self.interrupted = interrupted
         self.ended = ended
         self.seated = seated
         self._files: dict[str, tuple] = {}  # each Run's file, and which writing of it was there at the last look
@@ -367,13 +364,14 @@ class RunStore:
         self.save(a)
 
     def resumed(self, a: dict) -> None:
-        """The Run carries on where it paused: what stopped it no longer holds, and it counts one more resume.
-        Not saved here: the transition that follows (entering running, or ending the segment) saves it, so a
-        process that dies before then leaves the Run as it stopped, stop_kind and all."""
+        """This process carries the Run on from where it paused: what stopped it no longer holds, and it counts one more resume.
+        It is on record as running at once. Else a change that goes in would save it as stopped for no cause, and when this process
+        is killed then, nobody takes it up and nobody is told."""
         a["resumes"] += 1
-        a.pop("stop_kind", None)
-        a.pop("plan_wait", None)
+        for over in ("stop_kind", "plan_wait", "in_line"):
+            a.pop(over, None)
         self.k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
+        self.enter_running(a)
 
     def end_segment(self, a: dict, ending: Paused | Finished, *, more: bool = False) -> None:
         """Record how this segment ended. Each Run has one attempt_ended: a Run stopped part-way records attempt_paused;
@@ -420,17 +418,19 @@ class RunStore:
             self.ended(self.k, a)
 
     def recover(self) -> None:
-        """When a supervisor process exits by accident, its "running" Runs are treated as stopped: end the processes left, keep the workspace.
-        A Run its Line says was interrupted part-way through landing is paused the Line's way (`interrupted`)."""
+        """A Run whose supervisor process exited by accident counts as stopped, whatever phase it is in: one that was at work,
+        once the processes left of it are ended, and one whose work was done and whose change was going in. Its workspace is
+        kept, and the dispatcher resumes it by itself (ADR-0033): every Line can carry on from each of its phases."""
         for a in self.current():
-            paused = self.interrupted(a)
-            if paused is not None and not driven(a):
-                # The Kernel process is gone: the dispatcher resumes it by itself (ADR-0033)
-                self.end_segment(a, paused)
-            elif a["status"] == "running" and not driven(a):
+            if driven(a):
+                continue
+            if a["status"] == "running":
                 self.k.kill_run(a)
                 self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended what was "
                                                    "still running and treated it as stopped."))
+            elif is_succeeded(a) and unfinished(a):
+                self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident while the finished change was going in. "
+                                                   "The Kernel treated it as stopped."))
 
     def pending(self, number: int | None = None, one: bool = False) -> dict:
         """The Runs stopped part-way. number: which Run; one: without a number, only one may be stopped (in parallel several can be)."""

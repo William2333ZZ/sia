@@ -154,8 +154,9 @@ CHECKLIST = {
         "prevents": "A candidate must pass the fixed checks and the self-change check before the swap; a candidate "
                     "that touches Kernel paths is refused; the swap is done in one step and can be rolled back.",
         "asks": ("Is every check before the swap still there, with its order and conditions not loosened?",
-                 "On a failure, is still nothing swapped in?"),
-        "tests": ("tests.test_version_store",),
+                 "On a failure, is still nothing swapped in?",
+                 "Is the record still saved only when all it speaks of is there, and does what it spoke of before stay until then?"),
+        "tests": ("tests.test_version_store", "tests.test_crashes"),
     },
     "kernel/merge.py": {
         "prevents": "When the changes of several Runs are put together, no one's change is quietly overwritten; what does not merge is said plainly.",
@@ -499,14 +500,15 @@ CHECKLIST = {
     },
     "kernel/landing.py": {
         "prevents": "Only here do the three Lines' results become a Run's ending, exit code and account; a refused "
-                    "candidate is always cleared; a Run whose process is gone is taken back by its Line's rules.",
+                    "candidate is always cleared; a Run whose process is gone can carry on from each of its phases.",
         "asks": ("Has how any result (Done, Rejected, Parked, Again, Recorded, Stuck) ends changed? After a "
                  "refusal, could a candidate, an approval or a PR be left behind?",
                  "Has routing changed: which Line claims which Run? Can any Run land while bypassing its Line's "
                  "checks?",
                  "Is the cap on send-backs for rework still there?",
-                 "recover asks the Line's interrupted: is what happens in each phase the same as before?"),
-        "tests": ("tests.test_kernel_skeleton", "tests.test_landing_rules", "tests.test_kernel_flow", "tests.test_self_resume"),
+                 "Can a process that is killed anywhere in it still be followed by another that starts over from the record?"),
+        "tests": ("tests.test_kernel_skeleton", "tests.test_landing_rules", "tests.test_crashes", "tests.test_kernel_flow",
+                  "tests.test_self_resume"),
     },
     "kernel/kernel_flow.py": {
         "prevents": "A Kernel Line Run: the work copy is a copy of the running Kernel; freeze, static gate, core "
