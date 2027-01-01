@@ -71,7 +71,7 @@ class Withdraw(unittest.TestCase):
         self.assertFalse(tree.exists())
         got = {run: kw for name, run, kw in self.events if name == "kernel_candidate_withdrawn"}
         self.assertEqual(sorted(got), ["a-0000", "a-0001", "a-0002"])
-        self.assertIn("abandoned", got["a-0000"]["reason"])
+        self.assertIn("given up", got["a-0000"]["reason"])
         self.assertEqual(got["a-0000"]["status"], "abandoned")
         self.assertEqual(got["a-0000"]["fingerprint"], "ab" * 6)
 

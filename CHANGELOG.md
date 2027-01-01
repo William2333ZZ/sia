@@ -101,6 +101,9 @@ On `master` since 0.4.0:
   ready to send.
 - While SIA is still stopping, the guard no longer says that it "is running again". Before, it could tell you so after a `sia stop`
   that had to wait for work in progress, and ask you to type a command that nobody needed.
+- `sia status` says more plainly how things stand. When nothing is to do, it says that SIA is running. An Order for which nothing had
+  to change ends as "done without a change", and under "Lately" each Order stands once. What you stopped, dropped or gave up is told
+  as what you did, and not as what "the decision maker" did.
 
 ## 0.4.0 (2026-12-31)
 

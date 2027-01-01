@@ -168,7 +168,7 @@ def source_holds(desk: desks.Desk, n: int, rec: dict, filed: dict | None = None)
     return False
 
 
-STATUS_PLAIN_SHORT = {"failed": "failed", "abandoned": "was abandoned"}
+STATUS_PLAIN_SHORT = {"failed": "failed", "abandoned": "was given up"}
 
 
 def done_here(desk: desks.Desk, n: int, rec: dict) -> bool:

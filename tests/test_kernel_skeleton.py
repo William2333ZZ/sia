@@ -345,11 +345,11 @@ class StopResumeAbandon(KernelTestCase):
         run.communicate(timeout=10)
         r = self.home.sia("abandon")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("- Result: abandoned", r.stdout)
+        self.assertIn("- Result: given up", r.stdout)
         self.assertIn("abandon_requested", [e["event"] for e in self.home.events()])
         self.assertTrue((self.home.workspace("a-0001") / "impl" / ".sia" / "fake-calls.jsonl").exists())
         self.assertTrue((self.home.workspace("a-0001") / "review" / ".sia" / "fake-calls.jsonl").exists())
-        self.assertIn("- Result: abandoned", self.home.sia("status", "--all").stdout)
+        self.assertIn("- Result: given up", self.home.sia("status", "--all").stdout)
         # After abandon you cannot resume; you can start a new Run.
         self.assertEqual(self.home.sia("resume").returncode, 2)
 
@@ -526,12 +526,13 @@ class DeliveryRecord(KernelTestCase):
         for e in finished:
             self.assertTrue({"role", "outcome", "cost_usd", "seconds", "output"} <= e.keys())
         summary = self.home.summary()
-        for text in ("会失败的一条", "会超支的一条", "会成功的一条", "failed", "abandoned", "done",
+        for text in ("会失败的一条", "会超支的一条", "会成功的一条", "failed", "given up", "done",
                      "## Run 1 (a-0001)", "## Run 2 (a-0002)", "## Run 3 (a-0003)", "implementer", "reviewer"):
             self.assertIn(text, summary)
         title, now, record = self.home.sia("status", "--all").stdout.split("\n\n", 2)
         self.assertIn("Slots: 0 busy of 1. No Orders are queued.", now)
-        self.assertEqual(f"{title}\n\n{record}".strip(), summary.strip() + "\n\n" + kernels.about())
+        self.assertEqual(f"{title}\n\n{record}".strip(),  # what they did themselves is told to them as "you"
+                         summary.strip().replace("The decision maker chose", "You chose") + "\n\n" + kernels.about())
 
     def test_refused_start_is_recorded_too(self):
         self.home.write_config({"per_attempt_usd": 1})
