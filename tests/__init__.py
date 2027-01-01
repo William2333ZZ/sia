@@ -9,8 +9,9 @@ os.environ.setdefault("SIA_TEST_QUIET_PASSES", "2")
 # nor the shell's SIA_HOME (tests/test_which_home.py gives it a HOME of its own). gh finds no login, and a git that a test starts
 # reaches only folders on this computer. The git of a project takes no GIT_ variable (project_tree._env), so there a test gives
 # git_remote a folder. A stand-in for gh on the PATH is not enough, because SIA looks for gh in fixed places.
+AS_NOBODY = {"SIA_HOME": "", "GH_CONFIG_DIR": os.devnull, "GIT_ALLOW_PROTOCOL": "file"}
 if not (os.environ.get("SIA_LIVE") or os.environ.get("SIA_LIVE_GITHUB")):
-    os.environ.update(SIA_HOME="", GH_CONFIG_DIR=os.devnull, GIT_ALLOW_PROTOCOL="file")
+    os.environ.update(AS_NOBODY)
     for token in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
         os.environ.pop(token, None)
 
