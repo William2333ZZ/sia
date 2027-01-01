@@ -88,7 +88,7 @@ BUILDER_REPRO = ('Also put "repro": {"check": "<command>", "before": "<failing o
 QUESTION = ('write .sia/question.md (a plain question, what decides it, then "Choices:" with 2 to 4 "- " '
             "lines below it, yours first) and end the turn")
 BUILDER_TAIL = """\
-Other results: {"done": "<one paragraph>"} after a pass; {"give_up": "<why>"}; {"amend": {"body": "<full new Order text>", "reason": "<why>"}} if the Order cannot be met as written.
+Other results: {"done": "<one paragraph>"} when nothing has to change; {"give_up": "<why>"}; {"amend": {"body": "<full new Order text>", "reason": "<why>"}} if the Order cannot be met as written.
 You may ask the decision-maker what to build or which tradeoff to take, not technical facts: """ + QUESTION + """. This overrides worker.md on questions.
 Keep plans and notes in .sia/, not in the repo."""
 
@@ -157,7 +157,6 @@ REVIEWER_LAST = ("This is the last look: a fail ends the work and throws the who
                  "left can do harm. When all that is left are single cases in which a criterion is not met, pass: put "
                  "them first in followups, each with the command that shows it, and say so under What changed.")
 
-PASS = 'The reviewer passed the change. Write {"done": "<one paragraph>"}.'
 IDLE = "You wrote no next step in .sia/result.json. Write one: handoff, done, give_up, amend, or a question."
 # #1371: SIA's answers on the default Line when a station writes something SIA cannot carry out.
 AMEND_NOT_FULL = ('SIA did not send the amend: its "body" is not the full new Order text. '
@@ -166,8 +165,6 @@ AMEND_NOT_FULL = ('SIA did not send the amend: its "body" is not the full new Or
 AMEND_AND_VERDICT = ('You wrote "amend" and "verdict" together, so neither counts. '
                      'Write one of them: "amend" to change the Order, "verdict" to judge the change.')
 AMEND_WITHOUT_ORDER = 'There is no Order to amend. Write a "verdict", or put your question in .sia/question.md.'
-REMOTE_CHECK_AFTER_PASS = ('The reviewer passed the change. Write {"done": "<one paragraph>"}. '
-                           "No remote check runs after a pass.")
 # #730: a builder that fixed a bug-fix Order handed off again without the repro, and SIA holds a pass that has none.
 FIX_REPRO = 'This is a bug fix: put "repro" (check, before, after) in the handoff again.'
 # #1169: a return names one finding, so fixing only that example brings the change back with the next one of the same

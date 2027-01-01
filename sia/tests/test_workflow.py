@@ -10,6 +10,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sia import workflow
 from sia.tests.test_change_note import SAMPLE
@@ -68,18 +69,21 @@ class Skills(unittest.TestCase):
 
 
 class Review(unittest.TestCase):
-    def test_wrapup_skill_requests_are_capped(self):
-        hist = [call(REV, step="wrapup:ok")]
-        for _ in range(workflow.MAX_SKILL_REQUESTS):
-            hist.append(call(REV, {"skill": "retro"}, step="skill:retro"))
-            self.assertIn("/mattpocock-skills:retro", decide(*hist)["next"]["prompt"])
-        hist.append(call(REV, {"skill": "retro"}, step="skill:retro"))
-        self.assertFalse(decide(*hist)["done"]["ok"])
-
-    def test_wrapup_rejected_skill_requests_also_count(self):
-        hist = [call(REV, step="wrapup:ok")] + [call(REV, {"skill": "tdd"}, step="work")
-                                                  for _ in range(workflow.MAX_SKILL_REQUESTS + 1)]
-        self.assertFalse(decide(*hist)["done"]["ok"])
+    def test_a_wrapup_has_a_number_of_turns_and_ends_with_the_verdict_it_came_with(self):
+        """Whatever it asks for, taken or not. Before, one that asked for a fourth skill in a row ended a passed change as failed."""
+        filing = {"file_issue": {"title": "t", "body": "b"}}
+        for verdict, ok in (("ok", True), ("fail", False)):
+            for asks, step in (({"skill": "retro"}, "skill:retro"), ({"skill": "code-review"}, "work"), (filing, "wrapup-op")):
+                with self.subTest(verdict=verdict, asks=asks):
+                    h = [call(REV, asks, step=f"wrapup:{verdict}")]
+                    while "done" not in (out := decide(*h)):
+                        if "kernel" in out:
+                            h.append({**kernel("file_issue"), "step": "wrapup-op"})
+                        else:
+                            self.assertEqual(out["next"]["role"], REV)
+                        h.append(call(REV, asks, step=step))
+                    self.assertEqual(out["done"]["ok"], ok)
+                    self.assertEqual(sum(1 for e in h if e.get("role") == REV), workflow.MAX_WRAPUP_TURNS)
 
     def test_done_after_failed_review_is_not_a_pass_wrapup(self):
         failed = call(REV, {"verdict": "fail", "report": "x"}, step="review")
@@ -89,10 +93,6 @@ class Review(unittest.TestCase):
         self.assertNotIn("判定已经做出：通过", nxt["prompt"])
         end = decide(failed, done, call(REV, step="wrapup:fail"))
         self.assertFalse(end["done"]["ok"])
-
-    def test_done_after_passing_review_still_wraps_up_ok(self):
-        nxt = decide(call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "ok"}))["next"]
-        self.assertEqual(nxt["step"], "wrapup:ok")
 
     def test_handoff_asks_the_kernel_for_a_review_copy_then_the_reviewer_reviews_it(self):
         self.assertEqual(decide(call(IMPL, {"handoff": "review"}))["kernel"]["op"], "review_copy")
@@ -110,12 +110,12 @@ class Review(unittest.TestCase):
                 self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
                 self.assertIn(why, nxt["prompt"])
         ok = decide(call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review"))["next"]
-        self.assertEqual(ok["role"], IMPL)
+        self.assertEqual((ok["role"], ok["step"]), (REV, "wrapup:ok"))
 
     def test_bad_change_note_retries_are_capped(self):
         bad = call(REV, {"verdict": "pass"}, step="review")
         nxt = decide(*[bad] * (workflow.MAX_NOTE_RETRIES + 1))["next"]
-        self.assertEqual(nxt["step"], "wrapup:fail")
+        self.assertEqual(nxt["step"], "wrapup:ok")  # the change has passed all the same
 
     # ---- #154：变更说明这道检查 ----
     def _bad_pass(self, **extra):
@@ -125,10 +125,9 @@ class Review(unittest.TestCase):
     def test_rewrite_keeps_original_verdict_report_and_followups(self):
         rewrite = call(REV, {"change_note": SAMPLE}, step="review")
         nxt = decide(self._bad_pass(), rewrite)["next"]
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))  # 按通过处理（不通过会是 fix）
-        done = call(IMPL, {"done": "ok"})
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "wrapup:ok"))  # 按通过处理（不通过会是 fix）
         wrap = call(REV, {}, step="wrapup:ok")
-        out = decide(self._bad_pass(), rewrite, done, wrap)
+        out = decide(self._bad_pass(), rewrite, wrap)
         self.assertEqual(out["kernel"]["op"], "file_issue")  # 原来的 followups 没丢
         self.assertIn("后续A", out["kernel"]["title"])
 
@@ -152,7 +151,7 @@ class Review(unittest.TestCase):
                 self.assertEqual(nxt["step"], "review")
                 self.assertIn(f"rewrite {k} of at most {n}", nxt["prompt"])
         for item in (KL, None):
-            self.assertEqual(decide(*[bad] * (n + 1), item=item)["next"]["step"], "wrapup:fail")
+            self.assertEqual(decide(*[bad] * (n + 1), item=item)["next"]["step"], "wrapup:ok")
 
     def test_rewrite_count_restarts_in_a_new_review_round(self):
         n = workflow.MAX_NOTE_RETRIES
@@ -167,26 +166,21 @@ class Review(unittest.TestCase):
     def test_pass_with_duration_in_change_note_is_not_sent_back(self):
         note = SAMPLE.replace("：通过", "：通过，花了 3 秒，2 元组用例也过")
         nxt = decide(call(REV, {"verdict": "pass", "change_note": note}, step="review"))["next"]
-        self.assertEqual((nxt["role"], nxt["step"]), (IMPL, "work"))
+        self.assertEqual((nxt["role"], nxt["step"]), (REV, "wrapup:ok"))
         bad = SAMPLE + "\n花了 5 美元\n"
         nxt = decide(call(REV, {"verdict": "pass", "change_note": bad}, step="review"))["next"]
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "review"))
 
-    def test_rewrite_prompt_names_the_other_ways_out(self):
-        nxt = decide(self._bad_pass(), item={"number": 7, "title": "t", "body": "b"})["next"]
-        self.assertIn("amend", nxt["prompt"])
-        self.assertIn("question.md", nxt["prompt"])
-
-    def test_rewrite_prompt_does_not_offer_amend_without_a_work_item(self):
-        nxt = decide(self._bad_pass())["next"]
-        self.assertNotIn("amend", nxt["prompt"])
-        self.assertIn("question.md", nxt["prompt"])
-
-    def test_reviewer_can_amend_instead_of_rewriting(self):
+    def test_a_pass_that_waits_for_its_note_is_asked_for_nothing_else(self):
+        """The Order is not changed any more once the change has passed: that would take the pass back (B1.8)."""
         item = {"number": 7, "title": "t", "body": "b"}
-        res = call(REV, {"amend": {"body": "新", "reason": "因"}}, step="review")
-        out = decide(self._bad_pass(), res, item=item)
-        self.assertEqual(out["kernel"]["op"], "amend")
+        for other in ({"amend": {"body": "新", "reason": "因"}}, {"skill": "code-review"}, {"skill": "nope"}, {}):
+            out = decide(self._bad_pass(), call(REV, other, step="review"), item=item)
+            self.assertNotIn("kernel", out, other)
+            self.assertEqual((out["next"]["role"], out["next"]["step"]), (REV, "review"), other)
+            self.assertIn("rewrite 2 of at most 2", out["next"]["prompt"], other)
+            self.assertNotIn("amend", out["next"]["prompt"], other)
+            self.assertIn("question.md", out["next"]["prompt"], other)
 
     def test_reviewer_never_sees_the_implementers_words_or_the_round(self):
         secret = "我的自我说明：这样写最稳妥"
@@ -256,8 +250,7 @@ class Review(unittest.TestCase):
 
     def test_pass_after_skill_wraps_up_ok_and_files_followups(self):
         h = [call(REV, {"skill": "code-review"}, step="review"),
-             call(REV, {"verdict": "pass", "followups": [{"title": "后续A", "body": "b"}]}, step="skill:code-review"),
-             call(IMPL, {"done": "好了"})]
+             call(REV, {"verdict": "pass", "change_note": SAMPLE, "followups": [{"title": "后续A", "body": "b"}]}, step="skill:code-review")]
         self.assertEqual(decide(*h)["next"]["step"], "wrapup:ok")
         k = decide(*h, call(REV, {"done": True}, step="wrapup:ok"))["kernel"]
         self.assertEqual(k["op"], "file_issue")
@@ -266,15 +259,15 @@ class Review(unittest.TestCase):
     def _followup_history(self, *tail):
         return [kernel("handoff"), kernel("review_copy"),
                 call(REV, {"verdict": "pass", "followups": [{"title": "A", "body": "b"}], "change_note": "x"}, step="review"),
-                call(IMPL, {"done": "好"}), call(REV, {"skill": "code-review"}, step="wrapup:ok"), *tail]
+                call(REV, {"skill": "retro"}, step="wrapup:ok"), *tail]
 
     def test_wrapup_reply_verdict_does_not_replace_followups(self):  # A
-        h = self._followup_history(call(REV, {"verdict": "pass"}, step="skill:code-review"))
+        h = self._followup_history(call(REV, {"verdict": "pass"}, step="skill:retro"))
         k = decide(*h)["kernel"]
         self.assertEqual((k["op"], k["title"]), ("file_issue", "A"))
 
     def test_wrapup_reply_followups_are_ignored(self):  # B
-        h = self._followup_history(call(REV, {"verdict": "pass", "followups": [{"title": "B"}]}, step="skill:code-review"))
+        h = self._followup_history(call(REV, {"verdict": "pass", "followups": [{"title": "B"}]}, step="skill:retro"))
         self.assertEqual(decide(*h)["kernel"]["title"], "A")
 
     def test_wrapup_work_reply_after_refused_skill_keeps_followups(self):  # C
@@ -296,17 +289,8 @@ class Review(unittest.TestCase):
         h.append(call(REV, {"skill": "code-review"}, step="skill:code-review"))
         self.assertEqual(decide(*h)["next"]["step"], "wrapup:fail")
 
-    def test_wrapup_streak_ignores_review_turns_before_it(self):
-        # 收尾前最后一次只请求技能的 review 轮不占收尾阶段的名额：收尾阶段仍可连续请求 MAX_SKILL_REQUESTS 次
-        h = [call(REV, {"skill": "code-review"}, step="review"), call(REV, {"skill": "retro"}, step="wrapup:fail")]
-        for _ in range(workflow.MAX_SKILL_REQUESTS - 1):
-            h.append(call(REV, {"skill": "retro"}, step="skill:retro"))
-        self.assertIn("/mattpocock-skills:retro", decide(*h)["next"]["prompt"])
-        h.append(call(REV, {"skill": "retro"}, step="skill:retro"))
-        self.assertFalse(decide(*h)["done"]["ok"])
-
-    def test_pass_then_done_then_reviewer_wraps_up_successfully(self):
-        h = [call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "做完了"})]
+    def test_pass_then_reviewer_wraps_up_successfully(self):
+        h = [call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review")]
         nxt = decide(*h)["next"]
         self.assertEqual((nxt["role"], nxt["step"]), (REV, "wrapup:ok"))
         done = decide(*h, call(REV, {"done": True}, step="wrapup:ok"))["done"]
@@ -323,7 +307,7 @@ class Review(unittest.TestCase):
                 self.assertIn("Reproduce on start before you file anything.", prompt)
 
     def test_passing_wrapup_has_no_not_adopted_note(self):
-        h = [call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "做完了"})]
+        h = [call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review")]
         nxt = decide(*h)["next"]
         self.assertEqual(nxt["step"], "wrapup:ok")
         prompt = nxt["prompt"]
@@ -334,7 +318,7 @@ class Review(unittest.TestCase):
     def test_pass_with_followups_files_one_merged_issue_during_wrapup(self):
         fu = [{"title": "甲", "body": "a"}, {"title": "乙", "body": "b"}, {"title": "丙", "body": "c"}]
         h = [call(REV, {"verdict": "pass", "followups": fu, "followups_title": "总"}, step="review"),
-             call(IMPL, {"done": "好"}), call(REV, {}, step="wrapup:ok")]
+             call(REV, {}, step="wrapup:ok")]
         k = decide(*h)["kernel"]
         self.assertEqual((k["op"], k["title"]), ("file_issue", "总"))
         for t in "甲乙丙":
@@ -343,13 +327,11 @@ class Review(unittest.TestCase):
         self.assertTrue(decide(*h)["done"]["ok"])
 
     def test_pass_without_followups_wraps_up_as_before(self):
-        h = [call(REV, {"verdict": "pass"}, step="review"), call(IMPL, {"done": "好"}),
-             call(REV, {"done": True}, step="wrapup:ok")]
+        h = [call(REV, {"verdict": "pass"}, step="review"), call(REV, {"done": True}, step="wrapup:ok")]
         self.assertTrue(decide(*h)["done"]["ok"])
 
     def _followup_title(self, followups):
-        h = [call(REV, {"verdict": "pass", "followups": followups}, step="review"),
-             call(IMPL, {"done": "好"}), call(REV, {"done": True}, step="wrapup:ok")]
+        h = [call(REV, {"verdict": "pass", "followups": followups}, step="review"), call(REV, {"done": True}, step="wrapup:ok")]
         out = decide(*h)
         self.assertEqual(out["kernel"]["op"], "file_issue")
         return out["kernel"]["title"]
@@ -481,9 +463,9 @@ class ReviewWithoutVerdict(unittest.TestCase):
 
     def test_a_pass_after_it_ends_the_work_as_passed(self):
         h = self.opened() + [self.silent(), self.judged("pass", report="all met", change_note=SAMPLE)]
-        self.assertEqual(self.route(*h), (IMPL, "work", True))
-        h += [call(IMPL, {"done": "d"}), call(REV, {"done": True}, step="wrapup:ok")]
-        self.assertEqual(decide(*h)["done"], {"ok": True, "summary": "It passed: d"})
+        self.assertEqual(self.route(*h), (REV, "wrapup:ok", True))
+        h.append(call(REV, {"done": True}, step="wrapup:ok"))
+        self.assertEqual(decide(*h)["done"], {"ok": True, "summary": "Review passed the change."})
 
     def test_a_fail_after_it_goes_to_the_builder_as_the_first_return(self):
         nxt = decide(*self.opened(), self.silent(), self.judged("fail", report="the list still crashes"))["next"]
@@ -538,10 +520,12 @@ class PassTheKernelCounts(unittest.TestCase):
 
     ITEM = {"number": 7, "title": "t", "body": "1. An empty list prints one line.\n2. The other commands stay as they are."}
     AMEND = {"amend": {"body": "1. An empty list prints a short line.\n2. The other commands stay as they are.", "reason": "why"}}
-    # What a reviewer can write in one round of a review, and for an amend what the decision maker says to it.
+    SKILLS = {skill: {"skill": skill} for skill in ("code-review", "triage", "retro", "tdd")}
+    PASS = {"verdict": "pass", "report": "all met", "followups": [{"title": "one more case", "body": "b"}]}
+    # What a reviewer can write in one round of a review. A last word "refused" is what the Kernel says to it.
     WRITES = {
-        "pass": {"verdict": "pass", "report": "all met", "change_note": SAMPLE},
-        "pass, bad note": {"verdict": "pass", "report": "all met", "change_note": "done"},
+        "pass": {**PASS, "change_note": SAMPLE},
+        "pass, bad note": {**PASS, "change_note": "done"},
         "only the note": {"change_note": SAMPLE},
         "fail": {"verdict": "fail", "report": "criterion 1 is not met"},
         "nothing": {},
@@ -550,21 +534,35 @@ class PassTheKernelCounts(unittest.TestCase):
         "amend, not full": {"amend": {"body": "a short line", "reason": "why"}},
         "amend and pass": {**AMEND, "verdict": "pass"},
         "amend and fail": {**AMEND, "verdict": "fail"},
-        **{skill: {"skill": skill} for skill in ("code-review", "triage", "retro", "tdd")},
+        **SKILLS,
     }
-    TAKEN, ASKED = (IMPL, "work"), (REV, "review")
+    BROKEN = {"broke off": {"verdict": "fail", "change_note": SAMPLE, "skill": "triage"}}  # its program did, after it wrote that
+    # The same for one round of the wrap-up.
+    CLOSES = {
+        "done": {"done": True},
+        "nothing": {},
+        "fail": WRITES["fail"],
+        "amend": AMEND,
+        "give up": {"give_up": "cannot"},
+        "issue": {"file_issue": {"title": "t", "body": "b"}},
+        "issue, refused": {"file_issue": {"title": "t", "body": "b"}},
+        "label, refused": {"suggest_label": {"issue": 7, "label": "p1"}},
+        **SKILLS,
+        **BROKEN,
+    }
+    TAKEN, ASKED = (REV, "wrapup:ok"), (REV, "review")
 
-    def turn(self, state, write, item=ITEM):
-        """(history, SIA's next step) once the reviewer wrote this in the round that `state` ends with."""
+    def turn(self, state, write, item=ITEM, writes=WRITES):
+        """(history, SIA's answer) once the reviewer wrote this in the round that `state` ends with."""
         h, nxt = state
         command = re.match(r"/mattpocock-skills:(\S+)", nxt["prompt"])
-        h = [*h, {**call(REV, self.WRITES[write], step=nxt["step"]), "skill": command.group(1) if command else ""}]
+        h = [*h, {**call(REV, writes[write], write not in self.BROKEN, nxt["step"]), "skill": command.group(1) if command else ""}]
         out = decide(*h, item=item)
         if "kernel" in out:
-            approved = write == "amend, approved"
-            h.append(kernel("amend", ok=approved, data={"issue": 7, "approved": approved}))
+            ok = not write.endswith("refused")
+            h.append({**kernel(out["kernel"]["op"], ok=ok, data={"issue": 7, "approved": ok}), "step": out["kernel"]["step"]})
             out = decide(*h, item=item)
-        return h, out["next"]
+        return h, out.get("next") or out["done"]
 
     def review(self, *writes, item=ITEM):
         h = [call(IMPL, {"handoff": "review"}), kernel("review_copy")]
@@ -588,8 +586,7 @@ class PassTheKernelCounts(unittest.TestCase):
     def test_a_pass_counts_whatever_the_reviewer_wrote_before_it(self):
         for before in (["amend, approved"], ["amend, approved", "amend, approved"], ["amend, refused"], ["amend, not full"],
                        ["amend, not full", "amend, approved"], ["amend and pass"], ["amend and fail"], ["tdd"],
-                       ["code-review"], ["nothing"], ["amend, approved", "nothing"], ["pass, bad note", "amend, approved"],
-                       ["pass, bad note", "amend, refused"], ["pass, bad note", "tdd"]):
+                       ["code-review"], ["nothing"], ["amend, approved", "nothing"]):
             with self.subTest(before=before):
                 self.assert_taken(self.review(*before, "pass"))
         with self.subTest("an amend where there is no Order"):
@@ -609,12 +606,6 @@ class PassTheKernelCounts(unittest.TestCase):
         self.assertEqual(self.route(self.review(*rounds)), self.ASKED)
         self.assertEqual(self.route(self.review(*rounds, "triage", "pass")), (REV, "wrapup:fail"))
 
-    def test_a_pass_that_waits_for_its_change_note_is_void_once_the_order_changed(self):
-        asked = self.review("pass, bad note", "amend, approved", "only the note")
-        self.assertEqual(self.route(asked), self.ASKED)
-        self.assert_taken(self.turn(asked, "pass"))
-        self.assert_taken(self.review("pass, bad note", "amend, refused", "only the note"))
-
     def test_no_way_through_a_review_ends_in_a_pass_that_does_not_count(self):
         for item, rounds in ((self.ITEM, 4), (None, 3)):
             taken, going = 0, [self.review(item=item)]
@@ -626,6 +617,49 @@ class PassTheKernelCounts(unittest.TestCase):
                         self.assertTrue(self.counts(h), [e["result"] for e in h if e.get("role") == REV])
                 going = [(h, nxt) for h, nxt in ends if nxt["role"] == REV and not nxt["step"].startswith("wrapup:")]
             self.assertGreater(taken, 100)
+
+    def test_only_a_fail_of_the_reviewer_takes_its_pass_back_while_the_note_is_out_of_its_form(self):
+        for item in (self.ITEM, None):
+            going = [self.review("pass, bad note", item=item)]
+            for left in range(workflow.MAX_NOTE_RETRIES, 0, -1):
+                after = []
+                for state in going:
+                    self.assertEqual(self.route(state), self.ASKED)
+                    for write in (writes := {**self.WRITES, **self.BROKEN}):
+                        new = self.turn(state, write, item, writes)
+                        if "fail" in write:
+                            self.assertEqual(self.route(new), (IMPL, "fix"))
+                        elif left == 1 or write in ("pass", "only the note"):
+                            self.assert_taken(new)
+                        else:
+                            after.append(new)
+                going = after
+
+    def test_a_review_that_broke_off_gave_no_verdict(self):
+        broken = {**call(REV, {"verdict": "pass", "change_note": "done"}, False, "review", "the service is gone"), "skill": "code-review"}
+        out = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), broken, item=self.ITEM)
+        self.assertEqual(out, {"done": {"ok": False, "summary": "The step review did not end well: the service is gone"}})
+
+    def test_a_closing_turn_that_broke_off_asks_for_nothing(self):
+        h, _ = self.turn(self.review("pass"), "broke off", writes=self.CLOSES)
+        self.assertEqual(h[-1]["step"], "wrapup-followup", "the review's own follow-up is filed, and no skill starts")
+
+    def test_every_way_from_a_taken_pass_to_the_end_of_the_run_is_done(self):
+        """No agent can lose a change that has passed (B1.8). The wrap-up has fewer turns here, so that every way can be gone."""
+        with patch.object(workflow, "MAX_WRAPUP_TURNS", 4):
+            for before, says in ((["pass"], ""), (["pass, bad note"] * 3, " Its change note is still not in its form: ")):
+                ends, going = [], [self.review(*before)]
+                self.assert_taken(going[0])
+                for _ in range(workflow.MAX_WRAPUP_TURNS + 1):  # one more where the follow-up of the review is filed last
+                    after = [self.turn(state, write, writes=self.CLOSES) for state in going for write in self.CLOSES]
+                    ends += [x for x in after if "ok" in x[1]]
+                    going = [x for x in after if "ok" not in x[1]]
+                self.assertEqual(len(going), 0)
+                self.assertGreater(len(ends), 1000)
+                for h, done in ends:
+                    self.assertTrue(done["ok"] and done["summary"].startswith("Review passed the change." + says), done)
+                    self.assertTrue(self.counts(h))
+                    self.assertEqual([e["step"] for e in h].count("wrapup-followup"), 1)
 
 
 class Entry(unittest.TestCase):
@@ -957,8 +991,7 @@ class RefusedReviewCopyDone(unittest.TestCase):
     def test_normal_path_after_a_refusal_still_passes(self):
         from sia.tests import gen_decide_golden as gen
         h = [call(IMPL, {"handoff": "review"}), kernel("review_copy", ok=False),
-             call(IMPL, {"handoff": "review"}), kernel("review_copy"), gen.review("pass"),
-             call(IMPL, {"done": "x"})]
+             call(IMPL, {"handoff": "review"}), kernel("review_copy"), gen.review("pass")]
         out = decide(*h, item=self.item)
         self.assertEqual(out["next"]["step"], "wrapup:ok")
 
@@ -966,10 +999,9 @@ class RefusedReviewCopyDone(unittest.TestCase):
 class WrapupSummary(unittest.TestCase):
     """#1287: the wrap-up ends with the ordered text read from the last step."""
 
-    def test_a_passed_wrapup_says_it_passed_with_the_builders_summary(self):
-        h = [call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review"),
-             call(IMPL, {"done": "d"}), call(REV, {"done": True}, step="wrapup:ok")]
-        self.assertEqual(decide(*h)["done"], {"ok": True, "summary": "It passed: d"})
+    def test_a_passed_wrapup_says_that_review_passed_the_change(self):
+        h = [call(REV, {"verdict": "pass", "change_note": SAMPLE}, step="review"), call(REV, {"done": True}, step="wrapup:ok")]
+        self.assertEqual(decide(*h)["done"], {"ok": True, "summary": "Review passed the change."})
 
     def test_a_failed_wrapup_after_a_give_up_says_the_builder_gave_up(self):
         h = [call(REV, {"verdict": "fail", "report": "r", "why": "The list still crashes."}, step="review"),
@@ -1009,14 +1041,13 @@ class WrapupSummary(unittest.TestCase):
                 "summary": 'The Line did not pass: station "review" did not pass the work, and it had gone '
                            "back as often as it may (2): 漏了边界"})
 
-    def test_a_wrapup_after_too_many_bad_change_notes_keeps_the_ordered_reason(self):
+    def test_a_wrapup_after_too_many_bad_change_notes_passes_and_names_what_is_wrong_with_it(self):
         h = [call(IMPL, {"handoff": "review"}), kernel("review_copy")]
         h += [call(REV, {"verdict": "pass", "report": "r"}, step="review")] * (workflow.MAX_NOTE_RETRIES + 1)
-        out = decide(*h, call(REV, {"done": True}, step="wrapup:fail"))
-        self.assertEqual(out["done"]["ok"], False)
+        out = decide(*h, call(REV, {"done": True}, step="wrapup:ok"))
+        self.assertEqual(out["done"]["ok"], True)
         self.assertTrue(out["done"]["summary"].startswith(
-            'The Line did not pass: station "review" passed the work, but its change note is still not '
-            'acceptable after 2 rewrites: section "What changed" is missing'), out["done"]["summary"])
+            'Review passed the change. Its change note is still not in its form: section "What changed" is missing; '), out["done"]["summary"])
 
     def test_a_wrapup_after_too_many_skill_requests_keeps_the_ordered_reason(self):
         h = [call(IMPL, {"handoff": "review"}), kernel("review_copy")]
