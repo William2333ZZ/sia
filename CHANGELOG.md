@@ -42,7 +42,8 @@ On `master` since 0.4.0:
   stopped while SIA went on.
 - Only `sia stop`, and the guard's emergency stop, keep SIA down now. Before, when something else ended SIA while no work was under
   way, the background service did not start it again. That could be the system, or the guard on its way back to the Kernel before.
-  On Linux, run `sia service install` once to have that hold also while SIA is still starting.
+  On Linux, run `sia service install` once to have that hold also while SIA is still starting. The event log says of each start
+  whether the service made it or a person.
 - Finished work is not lost when SIA's process is killed just while the change goes in, by a crash or a restart of the computer. SIA
   goes on from there. Before, such work counted as failed and was done again, and now and then it stayed stuck. A stop while a check
   ran could count as a failed check too.

@@ -298,6 +298,8 @@ No person should have to restart the dispatcher.
 Only a stop mark from `sia stop` or the guard keeps the service down, until a person starts it. Whatever else ends the
 dispatcher, the service starts it again. `sia service start` lifts what `sia stop` left, the guard's mark too, and says
 whether the dispatcher came up. The guard's emergency stop waits for a person's `guard resume`.
+The event log shows who started SIA: `serve_started` has `by` when it was the service, and `service_start_asked` is a person's
+`sia service start`.
 Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself

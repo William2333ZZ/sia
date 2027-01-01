@@ -71,10 +71,15 @@ def held(home: Path) -> list[tuple[str, str]]:
     return [(who, lift) for f, who, lift in marks(home) if f.exists()]
 
 
+def by_the_job() -> bool:
+    """Whether the system's service manager started this process, and not a person in a terminal."""
+    return os.environ.get(ENV) == "1"
+
+
 def held_back(argv: list[str]) -> str:
     """Called first thing by kernel/cli.py, before the hand-over to the current Kernel. For a serve started by the
     job while a deliberate-stop mark exists, returns what to print before exiting 0. Otherwise an empty string."""
-    if os.environ.get(ENV) != "1":
+    if not by_the_job():
         return ""
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--home", default=os.environ.get("SIA_HOME"))
@@ -89,7 +94,7 @@ def held_back(argv: list[str]) -> str:
 def its_end(home: Path, code: int) -> int:
     """The exit code of a serve. The job's one ends with 0 only while a mark is there. Without one it was ended by something that
     wants it back, or does not know of it: the guard for a moment, when it goes back to the Kernel before, or the system."""
-    return EXIT_PAUSED if code == EXIT_OK and os.environ.get(ENV) == "1" and not held(home) else code
+    return EXIT_PAUSED if code == EXIT_OK and by_the_job() and not held(home) else code
 
 
 def mark_stopped(k) -> str:
@@ -362,6 +367,7 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
     if action in ("start", "install"):
         asked = _left(k)
         try:
+            k.record.event("service_start_asked", None)  # by a person: a start without it is the system's own
             with filelock.hold(u.log.with_name("start.lock")):  # two at the same moment would unload each other's job
                 return _start(k, u, kind, action == "install", run, asked)
         except OSError as e:
