@@ -20,7 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import resuming, supervisor
+from kernel import parallel, resuming, supervisor
 from kernel.resuming import Now, Settings, decide
 from kernel.runs import NO_ANSWER_REASON, STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
@@ -41,6 +41,7 @@ class Case(GatesCase):
         """One Run is half done when it stops. how:
         crash  - the dispatcher and the Run's own process both died (power, out of memory): nobody recorded the stop;
         term   - the dispatcher got SIGTERM (a service manager restarting it, the machine shutting down);
+        cut    - the dispatcher got SIGTERM and was ended before the Run's own process had stopped (the guard waits a few seconds);
         stop   - a person ran `sia stop`;
         ctrl_c - a person pressed Ctrl-C in the terminal of `sia serve`."""
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=parallel)
@@ -54,6 +55,14 @@ class Case(GatesCase):
             proc.communicate(timeout=60)
             os.kill(worker, signal.SIGKILL)
             self.home.wait_for(lambda: gone(worker))
+        elif how == "cut":
+            worker = self.home.attempts()[0]["supervisor_pid"]
+            self.addCleanup(lambda: gone(worker) or os.kill(worker, signal.SIGKILL))
+            os.kill(worker, signal.SIGSTOP)
+            proc.send_signal(signal.SIGTERM)
+            self.home.wait_for((self.home.kernel / "state" / "stop").exists)
+            proc.kill()
+            proc.communicate(timeout=60)
         elif how == "stop":
             r = self.home.sia("stop")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -337,6 +346,22 @@ class Stops(Case):
                     self.serve(expect=3)
                     self.assertEqual(self.run_()["status"], "stopped")
                     self.assertEqual(self.causes(), [])
+
+
+    def test_a_run_that_has_not_stopped_when_the_next_dispatcher_comes_is_stopped_first(self):
+        self.interrupted("cut")
+        self.serve()
+        self.assertEqual(self.run_()["status"], "succeeded", self.run_()["reason"])
+        self.assertEqual(self.causes(), [("service", 1)])
+
+    def test_a_persons_stop_that_comes_meanwhile_counts(self):
+        self.home.setup({}, parallel=2)
+        k = self.kernel()
+        k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
+        k.stop_switch.write_text(supervisor.SERVICE_STOP)
+        with mock.patch.object(k, "see_stopped", side_effect=lambda *_: k.stop_switch.write_text("all")):
+            parallel._forget_old_stop(k)
+        self.assertEqual(k.stop_switch.read_text(), "all")
 
 
 class NoAnswer(Case):

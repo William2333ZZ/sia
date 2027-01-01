@@ -512,7 +512,7 @@ class Kernel:
             self.record.event("stop_requested", a["id"])
         self.stop_switch.parent.mkdir(parents=True, exist_ok=True)
         self.stop_switch.write_text(" ".join(a["id"] for a in running))
-        if not self._see_stopped(running, runs.is_running):
+        if not self.see_stopped(running, runs.is_running):
             self.stop_switch.unlink(missing_ok=True)
         return runs.EXIT_OK, "\n\n".join(attempt_text(self.runs.get(a["id"])) for a in running)
 
@@ -520,10 +520,10 @@ class Kernel:
         """Stop this one Run, whose Order the person holds: that is what its supervisor stops for (stop_requested).
         Nothing is left for the others, the service or the guard. Returns the Run as it is then."""
         self.record.event("stop_requested", a["id"])
-        self._see_stopped([a], runs.in_work)
+        self.see_stopped([a], runs.in_work)
         return self.runs.get(a["id"])
 
-    def _see_stopped(self, asked: list[dict], going: Callable[[dict], bool]) -> bool:
+    def see_stopped(self, asked: list[dict], going: Callable[[dict], bool]) -> bool:
         """Wait for the supervisors of these Runs to stop them. False: one did not in time, and the Kernel ended it."""
         deadline = time.monotonic() + STOP_ACK_SECONDS
         while time.monotonic() < deadline:

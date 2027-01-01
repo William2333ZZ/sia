@@ -342,7 +342,8 @@ Unattended work should survive a restart.
 A stop by a person, the guard's emergency stop, a limit, or a pending approval always waits for a person.
 When the guard goes back to the Kernel before (ADR-0023), a Run goes on as after any other stop. One that began with the Kernel
 taken out of use goes on with the one in use. A Run that changes the Kernel taken out of use does not, because its change could not
-be put in, and the person hears of it.
+be put in, and the person hears of it. The guard gives the dispatcher a few seconds to end. A Run that needs longer to stop is
+waited for by the next dispatcher, which ends it when it does not answer, and then it goes on too.
 Enforced by `kernel/resuming.py`, `step.once_more`, `tests/test_self_resume.py`, `tests/test_kernel_skeleton.py` and
 `tests/test_failed_calls.py`.
 
