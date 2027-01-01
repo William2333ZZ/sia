@@ -113,7 +113,7 @@ You can check each of these in the code.
 
 | To | You need |
 |---|---|
-| Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
+| Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. SIA finds it, whichever `python3` your terminal starts. On Linux, also bubblewrap. |
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a folder on this computer. If it is no git repository yet, SIA offers to make it one. A command that tests it is best: without tests, only Review looks at a change. Have 2 GB of disk space free. |
 | Use Gemini instead | Google's [Antigravity](https://github.com/google-antigravity/antigravity-cli) for the command line, and a Gemini API key with billing. [Use SIA with Gemini](#use-sia-with-gemini) has the steps. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |

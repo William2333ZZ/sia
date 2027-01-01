@@ -47,6 +47,8 @@ On `master` since 0.4.0:
   goes on from there. Before, such work counted as failed and was done again, and now and then it stayed stuck.
 - Files that a program writes by itself, those in a folder `__pycache__` and `.DS_Store`, no longer stand in the changes to a
   project that has them in git. Before, every run of the tests changed them, and two pieces of work could stop at a conflict there.
+- `sia` finds a Python that it can work with. On a Mac it stopped at the first command when your `python3` was the old one of macOS,
+  or Conda's, pyenv's or a virtual environment in your home folder, also when a good one was installed beside it.
 - On Linux, SIA works when your `python3` is a link in your home folder to a Python that is installed elsewhere. Before, every piece
   of work failed there, and `sia doctor` called that Python fine. When a Python cannot start in the sandbox at all, `sia doctor`,
   `sia start` and `sia demo` say so now, and SIA begins no work on it.

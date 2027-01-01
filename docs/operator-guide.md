@@ -113,8 +113,10 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   is stored. A home whose seats do not include Claude Code reads no keychain at all and needs no such login.
 - `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, the program that does the work and
   disk space, then has that program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
-- Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
-  `/usr/bin/python3` that ships with macOS is too old.
+- On macOS, Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
+  `/usr/bin/python3` that ships with macOS is too old. When your `python3` is one of these, such as Conda's or a virtual
+  environment in your home folder, `sia` takes the first other one that fits: from your `PATH`, or from the folders of Homebrew,
+  python.org and MacPorts. Any will do, because SIA needs no packages.
 - **Connect a Project…** on SIA's page does all of this by clicks: it takes your folder, makes the first commit when
   there is none, suggests a test command where it finds one, and tries it. In a terminal, `sia project onboard` takes
   your folder. Nothing about it goes to GitHub, also when SIA's own Orders are [on GitHub](#orders-on-github): its

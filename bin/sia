@@ -1,22 +1,67 @@
 #!/usr/bin/env python3
 """The SIA command line: bin/sia --home <SIA home> <command> ... (bin/sia --help lists the commands).
 
-Before anything of the Kernel loads, this file checks the Python version and stops with one line when it is too old,
-so it is written to parse on any Python: no f-strings, annotations or non-ASCII text.
+Before anything of the Kernel loads, this file looks at the Python that runs it. One that is too old, or that SIA's sandbox
+hides on macOS, such as Conda's or a virtual environment in a home folder, gives way to another one on this machine. SIA
+needs no packages, so each one that is new enough will do. This file is written to parse on any Python: no f-strings,
+annotations or non-ASCII text.
 """
+import json
+import os
+import subprocess
 import sys
 
 MINIMUM = (3, 10)  # kernel/doctor.py says the same; nothing older runs the Kernel
+HIDDEN = ("/Users", "/Volumes", "/private/tmp", "/private/var/folders")  # on macOS, as READ_DENY_ROOTS of kernel/launcher.py
+FOLDERS = ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin")  # where one can be that is not on the PATH
+GAVE_WAY = "SIA_GAVE_WAY"  # names the one that gave way until one that fits runs. Then it is empty, and kernel/doctor.py knows that `sia` finds one
+ASKED = ("import json, os, sys; print(json.dumps([sys.version_info[:2], "
+         "[os.path.realpath(x) for x in (sys.prefix, sys.base_prefix, sys.executable)]]))")
 
-if sys.version_info < MINIMUM:
-    sys.stderr.write("sia: SIA needs Python %d.%d or newer; %s is Python %d.%d. Run it with a newer python3: "
-                     "on macOS for example Homebrew's (brew install python), on Linux your package manager's.\n"
-                     % (MINIMUM + (sys.executable or "this python",) + tuple(sys.version_info[:2])))
-    sys.exit(2)
 
-from pathlib import Path  # noqa: E402
+def fits(version, places):
+    """SIA can work on a Python of this version, with its parts in these places."""
+    hidden = HIDDEN + (os.path.realpath(os.path.expanduser("~")),) if sys.platform == "darwin" else ()
+    return tuple(version) >= MINIMUM and not any((p + "/").startswith(h + "/") for p in places for h in hidden)
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from kernel.cli import main  # noqa: E402
 
-sys.exit(main(sys.argv[1:]))
+def another():
+    """The first Python on this machine that fits, or "". A python3 comes before one that is named by its version."""
+    names = ["python3"] + ["python3.%d" % n for n in range(MINIMUM[1] + 9, MINIMUM[1] - 1, -1)]
+    folders = [d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d)]
+    for path in [os.path.join(d, name) for name in names for d in folders + list(FOLDERS)]:
+        if not os.access(path, os.X_OK) or sys.platform == "darwin" and os.path.dirname(path) == "/usr/bin":
+            continue  # Apple's is too old, and opens a window where its developer tools are missing
+        try:
+            said = subprocess.check_output([path, "-I", "-c", ASKED], stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=20)
+            if fits(*json.loads(said.decode())):
+                return path
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+            pass
+    return ""
+
+
+if __name__ == "__main__":
+    here = (sys.version_info[:2], [os.path.realpath(x) for x in (sys.prefix, getattr(sys, "base_prefix", sys.prefix), sys.executable)])
+    if fits(*here):
+        if GAVE_WAY in os.environ:
+            os.environ[GAVE_WAY] = ""  # a `sia` that this one starts has to look as well
+    elif not os.environ.get(GAVE_WAY) and here[0] >= (3, 3):  # one before that cannot ask
+        found = another()
+        if found:
+            for name in ("PYTHONHOME", "__PYVENV_LAUNCHER__"):
+                os.environ.pop(name, None)  # they belong to the one that gives way
+            os.environ[GAVE_WAY] = sys.executable
+            os.execv(found, [found] + sys.argv)
+    if here[0] < MINIMUM:
+        sys.stderr.write("sia: SIA needs Python %d.%d or newer; %s is Python %d.%d, and SIA found no other. Install one: on macOS for "
+                         "example Homebrew's (brew install python), on Linux your package manager's. SIA finds it by itself.\n"
+                         % (MINIMUM + (sys.executable,) + here[0]))
+        sys.exit(2)
+
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from kernel.cli import main
+
+    sys.exit(main(sys.argv[1:]))
