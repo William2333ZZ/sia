@@ -158,7 +158,7 @@ class Starting(unittest.TestCase):
         port = str(launcher.cursor_port(self.inst.state_dir))
         nowhere = () if LINUX else ("/usr/bin/env", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1")
         self.assertEqual(launch.argv, (
-            sys.executable, "-I", "-c", agents.EGRESS_BOOT, str(self.inst.state_dir / launcher.GATEWAY_SOCKET), port, *nowhere,
+            launcher.python(), "-I", "-c", agents.EGRESS_BOOT, str(self.inst.state_dir / launcher.GATEWAY_SOCKET), port, *nowhere,
             str(self.program), "--input-format", "stream-json", "--output-format", "stream-json", "--model", "gemini-4-hydrogen",
             "--dangerously-skip-permissions", "--disable-slash-commands"))
         self.assertEqual(dict(launch.env), {"GEMINI_API_KEY": "not-a-key", "GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{port}",

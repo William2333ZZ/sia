@@ -147,8 +147,9 @@ def shown(checks: list[Check]) -> list[str]:
 def _python() -> Check:
     here = f"Python {'.'.join(map(str, sys.version_info[:3]))} at {sys.executable}"
     fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's on macOS (`brew install python`) or your "
-           "package manager's on Linux: "
-           "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, shlex.quote(str(kernels.entry()))))
+           "package manager's on Linux: {} {} ...".format(
+               *MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, launcher.SYSTEM_PYTHON if launcher.SYSTEM == "linux" else "python3",
+               shlex.quote(str(kernels.entry()))))
     if sys.version_info < MINIMUM_PYTHON:
         return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
     if why := launcher.python_problem():

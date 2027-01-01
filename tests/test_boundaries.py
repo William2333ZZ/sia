@@ -716,6 +716,11 @@ class SandboxCommands(unittest.TestCase):
         self.assertEqual(sorted(places), ["kernel_box.py", "launcher.py", "launcher.py"],
                          "Have the command built by launcher.sandboxed_argv or kernel_box.box_command")
 
+    def test_python_has_the_path_there_that_the_sandbox_shows(self):
+        """sys.executable can be a link in a home folder, which the sandbox hides."""
+        for name in ("agents", "own_commands", "self_check", "workflow_host"):  # what these start runs in the sandbox
+            self.assertNotIn("sys.executable", (KERNEL / f"{name}.py").read_text(encoding="utf-8"), "launcher.python() is the one to take")
+
 
 class GitHubThroughTheChannel(unittest.TestCase):
     """GitHub data enters the Kernel only through kernel/github_channel.py, which drops what untrusted accounts wrote
