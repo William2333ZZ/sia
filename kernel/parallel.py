@@ -138,10 +138,10 @@ def _forget_old_stop(k) -> None:
     if os.environ.pop(kernels.CHANGED_OVER, "") == str(os.getpid()):
         return
     if k.stopped_by_service():
-        k.see_stopped([a for a in k.runs.current() if runs.is_running(a)], runs.is_running)
+        k.see_stopped([a for a in k.runs.current() if runs.in_work(a)], runs.in_work)
         if not k.stopped_by_service():
             return  # `sia stop` came meanwhile
-    if not any(runs.is_running(a) for a in k.runs.current()):
+    if not any(runs.in_work(a) for a in k.runs.current()):
         k.stop_switch.unlink(missing_ok=True)
 
 
@@ -251,11 +251,12 @@ class Pool:
         # Supervisors still running that the last dispatcher left when it exited by accident: adopt them; they keep
         # their slots, which are refilled when they finish (#39).
         k.runs.recover()
-        adopted = {a["id"]: a["supervisor_pid"] for a in k.runs.current() if runs.is_running(a)}
-        if adopted:
-            k.record.event("workers_adopted", None, attempts=sorted(adopted))
-        return cls(k, desk, dm, resume, resident, cfg, conf=InUse(k, cfg), queues=project_queues.Queues(k),
-                   keeping=keeper.Watch(k), resumer=resuming.Resumer(k), adopted=adopted, touched=list(adopted))
+        pool = cls(k, desk, dm, resume, resident, cfg, conf=InUse(k, cfg), queues=project_queues.Queues(k),
+                   keeping=keeper.Watch(k), resumer=resuming.Resumer(k), adopted={}, touched=[])
+        pool.adopt()
+        if pool.adopted:
+            k.record.event("workers_adopted", None, attempts=sorted(pool.adopted))
+        return pool
 
     def run(self) -> tuple[int, str]:
         """Dispatch until nothing is left to do (resident: does not stop, waits for new approvals)."""
@@ -314,6 +315,12 @@ class Pool:
                 _never_taken_over(k, attempt_id)
         k.runs.recover()  # a supervisor that exited by accident: wrapped up as stopped
 
+    def adopt(self) -> None:
+        """Take in the supervisors at work that an earlier dispatcher started, also one that took over only since the last look."""
+        found = seats.strays(self.k, {*self.workers, *self.adopted})
+        self.adopted.update(found)
+        self.touched.extend(found)
+
     def stop(self) -> bool:
         """A stop was asked for: every worker sees it through the stop switch. True: the pool is stopping."""
         k = self.k
@@ -332,6 +339,7 @@ class Pool:
         """Stopping: wait until every worker (and the keeper's round, and a look at a login) has stopped, then clear the
         switch. False: done."""
         kept = self.desk is not None and self.keeping.wind_down()  # the keeper's round in progress stops too
+        self.adopt()
         if not self.workers and not self.adopted and not kept and not any(x.is_alive() for x in self.looks.values()):
             self.k.stop_switch.unlink(missing_ok=True)
             return False
@@ -448,10 +456,7 @@ class Pool:
         """This round's seats (and workers an earlier dispatcher started that took over just now). Returns the Runs that
         may carry on."""
         k = self.k
-        if self.team.assigned:
-            for aid, pid in seats.strays(k, {*self.workers, *self.adopted}).items():
-                self.adopted[aid] = pid
-                self.touched.append(aid)
+        self.adopt()
         attempts = k.runs.current(also=self.resume)
         self.room = seats.room(k, self.cfg, self.team, self.workers, self.adopted)
         if self.team.assigned:

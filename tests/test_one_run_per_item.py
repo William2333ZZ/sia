@@ -13,6 +13,7 @@ from __future__ import annotations
 import unittest
 
 from tests.test_parallel import Case, impl_writes
+from tests.test_processes import program
 
 
 class OneRunPerItem(Case):
@@ -20,29 +21,39 @@ class OneRunPerItem(Case):
         from kernel.supervisor import Kernel
         return Kernel(str(self.home.path))
 
-    def started_for(self, n: int, status: str, phase: str) -> dict:
-        """As an old Kernel would leave it: a Run doing #n, stopped at the given status and phase."""
-        from kernel import desks, landing, order_queue
+    def started_for(self, n: int, status: str, phase: str, pid: int | None = None) -> dict:
+        """As the dispatcher before would leave it: a Run doing #n at the given status and phase, driven by the process with this number."""
+        from kernel import desks, landing, order_queue, processes
         k = self.kernel()
         cfg, _ = k.config.startable(k)
         item = order_queue.take_next(desks.sia(k))
         self.assertEqual(item["number"], n)
         a = landing.start(k, f"#{n} {item['title']}", cfg, item)
         a.update(status=status, phase=phase)
+        if pid:
+            processes.name(a, "supervisor_pid", pid)
         k.runs.save(a)
         return a
 
     def test_a_run_waiting_to_land_or_for_an_answer_keeps_its_item(self):
+        """The next dispatcher has room for it, does the other Order, and leaves this one alone."""
         for status, phase in (("succeeded", "landing"), ("waiting", "work"), ("succeeded", "check")):
             with self.subTest(status=status, phase=phase):
                 self.home.cleanup()
                 self.setUp()
-                self.home.setup({1: impl_writes({"sia/x.py": "X = 1\n"})}, parallel=2)
-                n = self.approve(1)[0]
-                self.started_for(n, status, phase)
-                self.serve()
-                self.assertEqual(len(self.home.attempts()), 1, "the same Order was dispatched again")
-                self.assertFalse(self.home.events("work_picked"))
+                self.home.setup({n: impl_writes({f"sia/x{n}.py": "X = 1\n"}) for n in (1, 2)}, parallel=3)
+                n, other = self.approve(2)
+                at_work = program(self)
+                self.started_for(n, status, phase, at_work.pid)
+                serve = self.home.background("serve")
+                try:
+                    self.home.wait_for(lambda: any(a["phase"] == "done" for a in self.home.attempts()))
+                finally:  # first the stop: once that process is gone, SIA goes on with its Run
+                    serve.terminate()
+                    at_work.kill()
+                    serve.communicate(timeout=60)
+                self.assertEqual(len(self.home.attempts()), 2, "the same Order was dispatched again")
+                self.assertEqual([e["issue"] for e in self.home.events("work_picked")], [other])
 
     def test_a_duplicate_that_slipped_through_is_closed_before_it_calls_anyone(self):
         from kernel import desks, landing, step
