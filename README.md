@@ -333,6 +333,12 @@ cannot count on a `node_modules` folder or a virtual environment.
 No. Run `sia service start`. SIA is then back after a crash, and when you log in after a restart, until `sia stop`. See
 [Keep it running](docs/operator-guide.md#keep-it-running).
 
+### Does a crash or a restart lose work?
+
+At most the step that was under way, and SIA does it again. To test that, SIA's process was killed at every step of bringing
+a finished change in, in over 90,000 trials with made-up work. No change was lost, and none went in twice. A power cut in
+which the computer loses what it had not written yet is not tested.
+
 ### How finished is it?
 
 It is young. The newest release is `v0.4.0`, and this page describes the code on `master`, which can be ahead of it.
