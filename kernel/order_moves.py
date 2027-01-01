@@ -99,7 +99,10 @@ def _drop(desk: desks.Desk, n: int, a: dict | None, why: str) -> tuple[int, str]
             return runs.EXIT_REFUSED, f"{shown} is not dropped: {run} ended before it could be stopped, and {shown} is done. {_ending(a)}"
         if runs.is_pending(a):
             reason = f"The decision maker dropped {shown}{f': {why}' if why else ''}."
-            said = f" {run} is given up, and its workspace is kept.{k.give_up(a, reason, reason)}"
+            try:
+                said = f" {run} is given up, and its workspace is kept.{k.give_up(a, reason, reason)}"
+            except runs.Refused:  # the process that has it just now lets go by itself, because the Order is held
+                return _drop(desk, n, a, why)
     said += settle_inbox(desk, n, "reject", "The decision maker dropped this Order.")
     try:
         desks.close(desk, n, f"The decision maker dropped this Order{f': {why}' if why else ''}. SIA does not do it.", None,

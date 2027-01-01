@@ -30,7 +30,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from kernel import ownership, publish
+from kernel import ownership, publish, version_flow
 from kernel.config import Config
 from kernel.github_channel import GhGitHub
 from kernel.limits import ConfigError
@@ -123,6 +123,16 @@ class PublishedAttempts(Case):
         self.assertIn("The self-change check failed", pr["comments"][-1])
         self.assertIn("The current version stays as it is: version 1", pr["comments"][-1])
         self.assert_live_is_version(1)
+
+    def test_a_close_that_was_cut_off_is_asked_for_again(self):
+        self.home.configure(GOOD_IMPL)
+        k, a = Kernel(str(self.home.path)), {"id": "a-0001", "published": True}
+        version_flow.store(k).bootstrap(lambda tree: (tree / "GLOSSARY.md").write_text("Words.\n"))
+        with unittest.mock.patch.object(publish, "init_repo", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            publish.closed(k, a, "given up")
+        for _ in range(2):
+            publish.closed(k, a, "given up")
+        self.assertEqual([e["op"] for e in self.home.events() if e["event"] == "published"], ["start", "close"])
 
     def test_attempt_refused_before_the_queue_opens_no_pr(self):
         # No change note: refused before entering the queue to swap in; no PR opened, GitHub not touched.

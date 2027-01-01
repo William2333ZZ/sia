@@ -371,7 +371,8 @@ class RunStore:
     def take_up(self, attempt_id: str, action: str) -> dict | None:
         """This process drives the Run from here, if it is still there for the taking: a new one that nobody took up yet ("start"), or
         one that waits ("resume"). Else None. It is named in the record before it starts anything, so nobody takes the Run for a crash.
-        A new one keeps starter_pid until its first step (enter_running): until then a process that ends has not begun."""
+        A new one keeps starter_pid until its first step (enter_running): until then a process that ends has not begun.
+        "give_up": one that waits, only so that nobody else has it meanwhile. Returned as it was before."""
         with self.in_one_hand():
             a = self.get(attempt_id)
             if action == "start" and is_running(a) and a["supervisor_pid"] == a.get("starter_pid"):
@@ -379,6 +380,8 @@ class RunStore:
                 self.save(a)
             elif action == "resume" and is_pending(a):
                 self.resumed(a)
+            elif action == "give_up" and is_pending(a):
+                self.enter_running(dict(a))
             else:
                 return None
         return a

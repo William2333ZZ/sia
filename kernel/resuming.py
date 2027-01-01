@@ -268,7 +268,8 @@ class History(Follower):
     """What people said of each Run, with `sia stop` and `sia resume`, and whether it still holds: by the order of the events, not
     their times. A word to go on stands nowhere else, so no process has to take it back, an older Kernel's either."""
 
-    KINDS = ("attempt_started", "attempt_resumed", "attempt_paused", "attempt_ended", "resume_requested", "stop_requested")
+    KINDS = ("attempt_started", "attempt_resumed", "attempt_paused", "attempt_ended", "resume_requested", "stop_requested",
+             "abandon_requested")
 
     def forget(self) -> None:
         self.person: set[str] = set()   # a person stopped it and did not have it go on since
@@ -281,7 +282,7 @@ class History(Follower):
         kind, rid = e.get("event"), e.get("attempt")
         if not rid:
             return  # `sia stop` while no Run was at work
-        if kind == "stop_requested":
+        if kind in ("stop_requested", "abandon_requested"):  # the second also when the command was cut off before it was done
             self.person.add(rid)
             self.requested.pop(rid, None)
         elif kind == "resume_requested":

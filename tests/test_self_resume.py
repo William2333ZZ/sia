@@ -23,7 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import desks, order_moves, parallel, processes, resuming, runs, seats, supervisor, workflow_host
+from kernel import desks, order_moves, parallel, processes, publish, resuming, runs, seats, supervisor, workflow_host
 from kernel.resuming import Now, Settings, decide
 from kernel.runs import NO_ANSWER_REASON, STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
@@ -634,6 +634,92 @@ class ToldToGoOn(Case):
                 worker.join(30)
                 self.assertEqual(code, 0, said)
                 self.assertEqual((took[0]["id"], self.run_()["status"], self.run_()["supervisor_pid"]), ("a-0001", "running", os.getpid()))
+
+
+class GivenUp(Case):
+    """A person gives up a Run that SIA would carry on by itself."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.interrupted("crash")
+        self.status()  # recorded: a crash, due now
+        self.k, self.sent = self.kernel(), []
+
+        def spawn(k, attempt_id, action, token=None):
+            self.sent.append((attempt_id, action))
+            return subprocess.Popen([sys.executable, "-c", ""])
+        sends = mock.patch.object(parallel, "_spawn", spawn)
+        sends.start()
+        self.addCleanup(sends.stop)
+
+    def dispatcher(self) -> parallel.Pool:
+        k = self.k
+        return parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), resident=True)
+
+    def test_nothing_carries_it_on_while_its_pull_request_is_closed(self):
+        pool, took = self.dispatcher(), []
+
+        def closed(*_):
+            pool.tick()
+            took.append(self.k.runs.take_up("a-0001", "resume"))  # a process that was on its way to it already
+        with mock.patch.object(publish, "closed", closed):
+            code, said = self.k.abandon(1)
+        self.assertEqual((code, self.sent, took, self.run_()["status"]), (0, [], [None], "abandoned"), said)
+
+    def cut_off(self, how: str) -> None:
+        """The command ends so while GitHub takes its time."""
+        abandon = ("import os, sys\nfrom pathlib import Path\nfrom kernel import publish\nfrom kernel.supervisor import Kernel\n"
+                   f"def closed(*_): {how}\npublish.closed = closed\nKernel(Path(sys.argv[1])).abandon(1)")
+        r = subprocess.run([sys.executable, "-B", "-c", abandon, str(self.home.path)], cwd=REPO, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    def waits_for_them(self) -> None:
+        self.assertIn("sia resume 1 ", self.home.sia("status").stdout)
+        self.dispatcher().tick()
+        self.assertEqual((self.run_()["status"], self.sent), ("stopped", []))
+
+    def gives_it_up(self) -> None:
+        code, said = self.k.abandon(1)
+        self.assertEqual((code, self.run_()["status"]), (0, "abandoned"), said)
+
+    def test_it_is_interrupted(self):
+        """The Run waits for the person then, also when it had waited for something that comes by itself. The same command again does the rest."""
+        plan = {"stop_kind": "plan", "plan_wait": {"program": "fake", "until": time.time() - 1}}
+        for waited in ({}, plan, {"stop_kind": "seat"}, {"stop_kind": "login", "login_of": "fake"}):
+            with self.subTest(waited):
+                self.record(**waited)
+                self.cut_off("raise KeyboardInterrupt")
+                self.waits_for_them()
+        self.gives_it_up()
+
+    def test_it_is_interrupted_while_it_asks_them_something(self):
+        self.record(status="waiting")
+        before = self.run_()
+        self.cut_off("raise KeyboardInterrupt")
+        self.assertEqual(self.run_(), before, "the answer has it go on")
+
+    def test_it_is_killed(self):
+        self.cut_off("os.kill(os.getpid(), 9)")
+        self.waits_for_them()
+        self.gives_it_up()
+
+    def test_a_process_that_has_it_just_then(self):
+        """`sia abandon` leaves the Run to it. The Run of a dropped Order is held, so that process lets go of it by itself."""
+        k, give_up = self.k, self.k.give_up
+
+        def just_then(*args):
+            k.give_up = give_up
+            threading.Timer(0.3, k.runs.end_segment, (k.runs.take_up("a-0001", "resume"), runs.Paused.stopped())).start()
+            return give_up(*args)
+        k.give_up = just_then
+        code, said = k.abandon(1)
+        self.assertEqual((code, self.run_()["status"]), (2, "running"), said)
+        self.assertIn("Run 1 went on just now. Stop SIA with `sia stop`, and then give it up.", said)
+        self.home.wait_for(lambda: self.run_()["status"] == "stopped")
+        k.give_up = just_then
+        code, said = order_moves.command(k, "drop", self.run_()["item"]["number"])
+        self.assertEqual((code, self.run_()["status"]), (0, "abandoned"), said)
+        self.assertIn("Run 1 is given up", said)
 
 
 class GitHubBlip(Case):

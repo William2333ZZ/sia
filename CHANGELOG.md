@@ -38,6 +38,8 @@ On `master` since 0.4.0:
 - Work that you stopped goes on once you say so with `sia resume`, also when SIA crashes at that very moment. Before, SIA could forget
   your word and ask for it again. When you stop SIA, work that still waits in line after such a `sia resume` waits for your word again,
   like the work that was going on.
+- Work that you give up stays given up, also when SIA was just about to go on with it. Before, it could go on all the same while GitHub
+  took its time. When SIA cannot close the pull request of such work, it says so now.
 - A change to SIA's Kernel that a second program has to check goes on by itself when that program's plan is used up and has reset.
   Before, it waited for your `sia resume`.
 - When a pull request that is open on GitHub names an Order, or the Order names it, SIA begins with that change instead of building the
