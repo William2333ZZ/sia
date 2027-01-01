@@ -795,20 +795,10 @@ def _never_taken_over(k, attempt_id: str, resumes: int | None = None) -> None:
         # Written now, because resuming.ended_by_guard goes by when the record was last written: a Run paused since before
         # the guard's last stop was not ended by it.
         k.runs.save(a)
-        said = _last_words(k, attempt_id)
+        said = k.runs.last_words(attempt_id)
         # Carries on by itself, with a cap on the count (ADR-0033): if what stops it from starting does not pass, it goes to a person after a few tries
         k.runs.end_segment(a, runs.Paused.crashed("This Run's supervisor could not start, so the Kernel treated it as stopped. "
                                                   + (f"It said last: {said}" if said else "See the worker log in the process log.")))
-
-
-def _last_words(k, attempt_id: str) -> str:
-    """The last line the Run's latest supervisor wrote: the error, when it died of one."""
-    logs = (k.runs_dir / attempt_id).glob("worker-*.log")
-    try:
-        text = max(logs, key=lambda f: f.stat().st_mtime_ns).read_text(errors="replace")
-    except (OSError, ValueError):
-        return ""
-    return brief(next((x for x in reversed(text.splitlines()) if x.strip()), ""), 300)
 
 
 def _wait_for_a_seat(k, attempt_id: str) -> bool:

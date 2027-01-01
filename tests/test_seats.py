@@ -459,19 +459,21 @@ class WhenNothingNewCanStart(Case):
         self.stop(p)
 
     def test_a_worker_that_cannot_start_does_not_leave_its_run_running(self):
-        """It ends at once, or right before the Run's first step. Then a person reads why."""
+        """It ends at once, or right before the Run's first step. Then a person reads why, also when it was tried again."""
         self.home.setup({n: impl_writes({f"sia/n{n}.py": "X = 1\n"}) for n in (1, 2)}, parallel=2)
         full = ("import sys; sys.path.insert(0, sys.argv[1]); from kernel import landing, parallel\n"
                 "def drive(*_): raise OSError(28, 'No space left on device')\n"
                 "landing.drive = drive; parallel.worker_main(*sys.argv[2:])")
-        for boot, why in ("raise SystemExit(5)", "could not start"), (full, "could not start.*No space left on device"):
-            with self.subTest(why):
+        for boot, first, then in (("raise SystemExit(5)", "could not start", "could not start"),
+                                  (full, "could not start.*No space left on device", "No space left on device")):
+            with self.subTest(first):
                 p = self.dispatcher(f"parallel.WORKER_BOOT = {boot!r}")
                 one = self.item()
                 stops = lambda: [e["reason"] for e in self.home.events("attempt_paused") if e["attempt"] == self.runs()[one]["id"]]
-                self.home.wait_for(lambda: one in self.runs() and stops())
+                self.home.wait_for(lambda: one in self.runs() and len(stops()) > 1)
                 self.stop(p)
-                self.assertRegex(stops()[0], why)
+                self.assertRegex(stops()[0], first)
+                self.assertRegex(stops()[1], then)
 
     def test_the_kernel_is_not_switched_while_the_config_is_broken(self):
         self.home.setup({}, parallel=2)

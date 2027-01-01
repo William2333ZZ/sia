@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from kernel import desks, filelock, processes
-from kernel.records import COST_BASIS, STATUS_PLAIN
+from kernel.records import COST_BASIS, STATUS_PLAIN, brief
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
 EXIT_SAID = 4  # `sia open --clicked`: no page, and it said why. An app that was made earlier goes by this number (kernel/desktop.py)
@@ -453,13 +453,24 @@ class RunStore:
                 a = self._left(a)
                 if a is None:
                     continue
+                said = self.last_words(a["id"])
+                said = f" It said last: {said}" if said else ""
                 if is_running(a):
                     self.k.kill_run(a)
                     self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended what was "
-                                                       "still running and treated it as stopped."))
+                                                       f"still running and treated it as stopped.{said}"))
                 else:
                     self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident while the finished change was going "
-                                                       "in. The Kernel treated it as stopped."))
+                                                       f"in. The Kernel treated it as stopped.{said}"))
+
+    def last_words(self, attempt_id: str) -> str:
+        """The last line that the Run's latest process wrote: the error, when it died of one."""
+        logs = (self.k.runs_dir / attempt_id).glob("worker-*.log")
+        try:
+            text = max(logs, key=lambda f: f.stat().st_mtime_ns).read_text(errors="replace")
+        except (OSError, ValueError):
+            return ""
+        return brief(next((x for x in reversed(text.splitlines()) if x.strip()), ""), 300)
 
     def _left(self, a: dict) -> dict | None:
         """This Run as its process left it, if it was at work until then. So it is read again until nothing was written since that

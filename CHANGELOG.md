@@ -54,6 +54,8 @@ On `master` since 0.4.0:
   pull request that SIA had opened just before does not stay open when the work then fails. Work that is in already does not go in
   a second time when somebody changed the same lines since. A lock file that git left behind in the crash no longer stops your
   project until somebody deletes it.
+- When a process of SIA's own dies of an error, such as a full disk, SIA tells you which one. Before, you could read only that it had
+  exited by accident.
 - When work on a project goes back to be done again and its pull request is open, SIA closes that one and says why. What comes of
   the work gets a new one. Before, it stayed open, also when the work failed in the end, and you could merge what did not pass.
   While GitHub does not answer, the work waits. If work ends and its pull request cannot be closed, SIA tells you so.
