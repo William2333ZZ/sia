@@ -382,7 +382,9 @@ PASSED = "Review passed the change."
 
 
 def _note_still_bad_text(bad: list[str]) -> str:
-    return PASSED + (f" Its change note is still not in its form: {'; '.join(bad)}" if bad else "")
+    # Defects of several review stations are joined here: one defect text is named once (#1488 point 1).
+    unique = list(dict.fromkeys(bad))
+    return PASSED + (f" Its change note is still not in its form: {'; '.join(unique)}" if unique else "")
 
 
 def _return_cap_text(node_id: str, max_reworks: int, report: str) -> str:

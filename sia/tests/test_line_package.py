@@ -913,6 +913,61 @@ class PassNeedsNote(Base):
         self.assertNotIn("change note is acceptable", n["prompt"])
 
 
+def two_review_nodes():
+    """One build station, a review_copy gate, and two independent review stations (#1488 point 1)."""
+    return [
+        {"id": "analysis", "kind": "agent", "station": "analyze", "produces": ["analysis"]},
+        {"id": "transpile", "kind": "agent", "station": "transpile", "needs": ["analysis"],
+         "criteria": ["Keep behaviour"], "produces": ["work_product"]},
+        {"id": "review-copy", "kind": "gate", "role": "implementer", "needs": ["transpile"], "op": "review_copy"},
+        {"id": "r1", "kind": "agent", "station": "review", "needs": ["review-copy"],
+         "reject_to": "transpile", "max_reworks": 2},
+        {"id": "r2", "kind": "agent", "station": "review", "needs": ["review-copy"],
+         "reject_to": "transpile", "max_reworks": 2},
+    ]
+
+
+class TwoReviewStationsNote(Base):
+    """#1488 point 1: two independent review stations that both pass with an out-of-form note name each defect once."""
+
+    def setUp(self):
+        super().setUp()
+        self.two = make_pkg(Path(self.root) / "two", two_review_nodes(), name="two-review-line",
+                            extra={"wrapup": {"node": "r1"}})
+
+    def decide_two(self, *history):
+        return self.decide(*history, d=self.two, name="two-review-line")
+
+    def capped_pass(self, station):
+        """The history entries of one review station passing with BAD_NOTE until MAX_NOTE_RETRIES rewrites are used up."""
+        return [ent("reviewer", station, {"verdict": "pass", "report": "好", "change_note": BAD_NOTE})] \
+            + [ent("reviewer", station, {"change_note": BAD_NOTE})] * workflow.MAX_NOTE_RETRIES
+
+    def finish(self, h):
+        out = self.decide_two(*h)
+        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-ok"))
+        end = self.decide_two(*h, ent("reviewer", "wrapup-ok", {"done": True}))["done"]
+        self.assertEqual(end["ok"], True)
+        return end["summary"]
+
+    def test_each_missing_section_defect_appears_once_when_both_stations_exhaust_the_note_cap(self):
+        h = [ANALYZED, TRANSPILED, kern()] + self.capped_pass("r1") + self.capped_pass("r2")
+        summary = self.finish(h)
+        self.assertTrue(summary.startswith(workflow.PASSED + " Its change note is still not in its form: "), summary)
+        defects = summary.split(" Its change note is still not in its form: ", 1)[1].split("\n\n", 1)[0].split("; ")
+        self.assertEqual(len(defects), len(set(defects)), defects)
+        for section in ("What ran", "How to try it", "What was not done"):
+            self.assertEqual(summary.count(f'section "{section}" is missing'), 1, summary)
+
+    def test_defects_of_the_one_station_whose_note_stays_bad_still_appear(self):
+        h = [ANALYZED, TRANSPILED, kern()] + self.capped_pass("r1") \
+            + [ent("reviewer", "r2", {"verdict": "pass", "report": "好", "change_note": GOOD_NOTE})]
+        summary = self.finish(h)
+        self.assertTrue(summary.startswith(workflow.PASSED + " Its change note is still not in its form: "), summary)
+        for section in ("What ran", "How to try it", "What was not done"):
+            self.assertEqual(summary.count(f'section "{section}" is missing'), 1, summary)
+
+
 def _with_summary():
     nodes = json.loads(json.dumps(NODES))
     nodes[3]["produces"] = ["summary"]
