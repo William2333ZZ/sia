@@ -36,8 +36,8 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from kernel import (agents, calls, candidate_checks, core_review, desks, filelock, gates, kernel_approval, kernel_box, kernel_checks,
-                    kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, login_check, ops,
-                    review_copy, runs, step, supply, zone_copy)
+                    kernel_gate, kernel_line, kernel_pr, kernel_summary, kernels, landing, launcher, ops,
+                    plan_usage, review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import STATUS_PLAIN, brief, duration, now
 
@@ -131,7 +131,7 @@ def _rejected(k, a: dict, why: str) -> str:
     line = a.setdefault("kernel_line", {})
     line["rejected"] = brief(why, 500)  # the next picking round reads it from the Run record (kernel/picking.py), not the whole delivery log; settle saves it
     kernel_approval.withdraw(kernel_gate.state_dir(k), a["id"])
-    kernel_pr.close_pr(k, a, why)
+    kernel_pr.close_pr(k, a, f"Not swapped in: {why}")
     kernel_box.remove(kernel_gate.candidate(k, a).parent)
     k.record.event("kernel_candidate_rejected", a["id"], reason=line["rejected"], kernel=line.get("base"))
     return f"{why.rstrip('。.')}. So the Kernel was not switched; the running one is still {kernels.current(k)}."
@@ -185,7 +185,7 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     if fp == kernel_approval.fingerprint(base):
         kernel_box.remove(cand.parent)
         k.record.event("no_candidate", a["id"], kernel=line["base"])
-        return landing.Done(runs.Finished.succeeded(a["reason"]),
+        return landing.Done(runs.Finished.succeeded(a["reason"] or "Done"),
                             f"\nThe work copy has no change against the running Kernel, so there is no candidate; the Kernel is still {line['base']}.")
     line["fingerprint"], a[kernel_checks.RECORD] = fp, []
     problems = _gate(k, a, base, cand)
@@ -622,7 +622,7 @@ def _ask_reviewer(k, a: dict, cfg, adapter, ws: Path, time_left) -> tuple[str, a
                                     label=core_review.ROLE)
     except calls.NotStarted:  # no answer; a model gateway that cannot be set up is the Kernel's problem and goes up
         return "error", None, None
-    login_check.went_through(k, adapter.name, ending, result, time.monotonic() - started)
+    gates.call_ended(k, adapter.name, ending, result, time.monotonic() - started)
     cost = result.session_total_usd or Decimal("0")
     calls.spend(a, cost, {"role": core_review.ROLE, "program": adapter.name, "outcome": ending, "cost_usd": str(cost),
                           "seconds": round(time.monotonic() - started, 2), "session": result.session_id,
@@ -699,8 +699,8 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     def time_left() -> float:
         return float(cfg.limits.per_attempt_seconds) - (spent + time.monotonic() - start)
 
-    def park(paused: runs.Paused) -> landing.Parked:
-        a["active_seconds"] = spent + time.monotonic() - start
+    def park(paused: runs.Paused, waited: bool = False) -> landing.Parked:
+        a["active_seconds"] = spent if waited else spent + time.monotonic() - start  # after a wait the tests run anew too
         k.clear_stop()
         return landing.Parked(paused)
 
@@ -735,7 +735,7 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
                 return stop(ending)
             if result is not None and result.stop is not None:
                 # the reviewer's plan, login or model service, not the candidate: wait, review it later
-                return park(step.supplier_pause(k, a, "Core review", name, result, launcher.TRIAGE))
+                return park(step.supplier_pause(k, a, "Core review", name, result, launcher.TRIAGE), plan_usage.nothing_came(result.tokens))
             scored = core_review.score(answer, core, trap)
             k.record.event("core_review_answered", a["id"], fingerprint=fp[:12], try_no=attempt, ending=ending,
                            outcome=scored.outcome, why=brief(scored.why, 300), trap=trap is not None,
@@ -777,16 +777,6 @@ def holding(k, a: dict) -> bool:
     return st.require_guard and not kernel_approval.guard_in_place(k.kernel_dir, base=line.get("base"))
 
 
-def _interrupted(a: dict) -> runs.Paused | None:
-    """A Kernel Line Run whose work segment is recorded as succeeded but that has not paused for approval yet.
-    If its process is gone, k.runs.recover pauses it the way it pauses a project Run; resuming re-runs
-    _verify or _settle, which both start over from what is on disk."""
-    if runs.is_succeeded(a) and a.get("phase") in ("kernel_verify", "kernel_waiting"):
-        return runs.Paused.crashed("SIA's Kernel process exited by surprise while handing the Kernel change to wait for approval; "
-                                   "the Kernel treats it as stopped. The workspace is kept.")
-    return None
-
-
 def _evidence(k, line: dict) -> dict:
     return {**(line.get("evidence") or {}), "guard": kernel_approval.guard_in_place(k.kernel_dir, base=line.get("base"))}
 
@@ -796,11 +786,13 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
     d, fp = kernel_gate.state_dir(k), line["fingerprint"]
     gate = kernel_gate.gate_state(k)
     if line.get("installed") and kernels.current(k) == line["installed"]:
+        if not _on_record(k, line["installed"], "kernel_switched"):
+            _switched(k, a)
         return _installed(k, a)  # last time the process was gone at the last step of the swap: it is swapped in, so finish up
     if line.get("installed") and not _was_current(k, line["installed"]):
         # It recorded which copy to swap in, and the process was gone before current.json changed: it was never swapped in. Forget it and go on as usual.
         k.record.event("kernel_switch_unfinished", a["id"], kernel=line["installed"])
-        for key in ("installed", "replaced", "approved"):
+        for key in ("installed", "replaced", "approved", "approved_by"):
             line.pop(key, None)
         k.runs.save(a)
     if line.get("installed"):
@@ -925,13 +917,12 @@ def _settle(k, a: dict, turn: ExitStack) -> landing.Outcome:
         if line.get("merged"):
             return landing.Rejected(problem + ". " + kernel_gate.close_line(k, kernel_gate.MERGED_NOT_SWITCHED, kernel=kid, fingerprint=fp))
         return landing.Rejected(problem + "; not swapped")
-    line.update(installed=kid, replaced=current, approved=verdict.note)
+    line.update(installed=kid, replaced=current, approved=verdict.note, approved_by=verdict.by)
     k.runs.save(a)  # first record which copy to swap in: if the process is gone halfway, a resume knows it is swapped in
     state.update(previous=current, current=kid, pending=None, switched_at=time.time())
     kernels.save_state(k, state)
     switching.close()
-    k.record.event("kernel_switched", a["id"], kernel=kid, previous=current, mode="kernel_line",
-                   fingerprint=fp[:12], approved_by=verdict.by)
+    _switched(k, a)
     return _installed(k, a)
 
 
@@ -974,16 +965,22 @@ def _was_current(k, kid: str) -> bool:
     previous copy in current.json, the guard's mark, and the event log."""
     state = kernels.state(k)
     guard = state.get("guard") if isinstance(state.get("guard"), dict) else {}
-    if kid in (state.get("current"), state.get("previous"), guard.get("rolled_back_from")):
-        return True
+    return kid in (state.get("current"), state.get("previous"), guard.get("rolled_back_from")) \
+        or _on_record(k, kid, "kernel_switched", "guard_rolled_back")
+
+
+def _on_record(k, kid: str, *events: str) -> bool:
     try:
         with open(k.kernel_dir / "records" / "events.jsonl", encoding="utf-8") as f:
-            for row in f:
-                if kid in row and ('"kernel_switched"' in row or '"guard_rolled_back"' in row):
-                    return True
+            return any(kid in row and any(f'"{x}"' in row for x in events) for row in f)
     except OSError:
-        pass
-    return False
+        return False
+
+
+def _switched(k, a: dict) -> None:
+    line = a["kernel_line"]
+    k.record.event("kernel_switched", a["id"], kernel=line["installed"], previous=line["replaced"], mode="kernel_line",
+                   fingerprint=line["fingerprint"][:12], approved_by=line.get("approved_by"))
 
 
 def _installed(k, a: dict) -> landing.Done:
@@ -1030,7 +1027,7 @@ def catch_up(k, dm) -> None:
             why = {"abandoned": "this Run was abandoned", "failed": "this Run has failed",
                    "succeeded": "this Run has ended"}.get(a["status"], "this Run has ended")
             kernel_approval.withdraw(d, p["run"])
-            kernel_pr.close_pr(k, a, why)
+            kernel_pr.close_pr(k, a, f"Not swapped in: {why}")
             kernel_box.remove(kernel_gate.candidate(k, a).parent)
             k.record.event("kernel_candidate_withdrawn", p["run"], reason=why, status=a["status"], phase=a.get("phase"),
                            fingerprint=str(p.get("fingerprint") or "")[:12])
@@ -1183,6 +1180,5 @@ def _landed(k, a: dict) -> bool:
     return bool(installed) and installed == kernels.current(k) or kernel_pr.merged(k, a)
 
 
-LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims,
-                    interrupted=_interrupted)
+LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims)
 ops.for_line(KIND, "review_copy", ops.Op(_op_review_copy, in_check=True, timed=True))

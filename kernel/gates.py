@@ -7,14 +7,15 @@ Kept per program (one Line, one program: Claude Code, Codex); one program paused
   no candidate to swap in, do not count and do not break the count.
   A Run paused because its model service was not there counts too, once however often it tries again, until it ends:
   an outage must not run through the whole queue. This gate does not hold such Runs back (kernel/resuming.py): each
-  tries again a few times by itself, and the first that succeeds breaks the count, which reopens dispatch.
+  tries again by itself, and the first that succeeds breaks the count, which reopens dispatch.
   A Run paused because its model is gone closes the gate alone: the next one would end the same. It holds the program
-  whose model it is, until a Run succeeds or the Kernel config asks for another model or at another address.
+  whose model it is, until a Run succeeds, that one maybe, or the Kernel config asks for another model or at another address.
   Nor does a Kernel Line Run whose candidate the approver or the static gate refused (#780).
   The decision maker runs `sia unpause` to reopen it; the count starts over after that.
 - Plan limit hit (kind "quota"): a call reports its plan usage used up or rate limited. That Run is treated as
   stopped (kernel.supervisor). The program reopens by itself at the reset time (fifteen minutes later if unknown),
-  and the dispatcher carries on the Runs that stopped for it.
+  and the dispatcher carries on the Runs that stopped for it. The decision maker is told that it reopened when a call has gone
+  through: a time that nobody gave is a guess, and a used-up credit may last for days.
 - Login not working (kind "login"): it is on record as that (kernel/login_check.py). The program reopens by itself once a look
   finds nothing wrong, and the dispatcher carries on the Runs that stopped for it. The decision maker is told that it works again
   when a call has gone through, or at once when they changed something themselves.
@@ -111,18 +112,49 @@ def clear(k, programs: list[str]) -> None:
     _update(k, "cleared", lambda c: {**c, **{p: now() for p in programs}})
 
 
+def _troubles(k, closed: dict) -> dict[str, dict[str, float]]:
+    """{program: {kind: since}}: all that holds each program, also what stands behind the trouble that its gate names. A login or a
+    quota lasts until a call has proved it. since: when a quota was used up, which tells one from the next; 0 for the other kinds."""
+    quotas = {p: mark for p, mark in _quota_marks(k).items() if isinstance(mark, dict)}
+    out = {p: {g.kind: 0} for p, g in closed.items()}
+    for kind, programs in (("login", login_check.broken(k).keys() | login_check.unproved(k).keys()), ("failures", failed_in_a_row(k)),
+                           ("quota", quotas)):
+        for p in programs:
+            out.setdefault(p, {})[kind] = quotas[p].get("since", 0) if kind == "quota" else 0
+    return out
+
+
 def announce(k, closed: dict) -> tuple[list[Gate], list[str]]:
     """Compare with what the decision maker was last told: (newly closed gates, programs reopened). Kept in the
-    state, so a dispatcher restart (a Kernel switch) does not repeat it. A login that no call has proved yet is still the
-    trouble they were told of, though its gate is open."""
-    told = _load(k).get("told", {})
-    unproved = login_check.broken(k).keys() | login_check.unproved(k).keys()
-    still = {p: kind for p, kind in told.items() if p not in closed and kind == "login" and p in unproved}
-    new = [g for p, g in closed.items() if told.get(p) != g.kind]
-    reopened = [p for p in told if p not in closed and p not in still]
-    if new or reopened:
-        _update(k, "told", lambda _: {**still, **{p: g.kind for p, g in closed.items()}})
+    state, so a dispatcher restart (a Kernel switch) does not repeat it. A trouble that they were told of is no news until it is
+    over, also when another one holds the program for a while."""
+    state, lasts = _load(k), _troubles(k, closed)
+    told, heard = state.get("told", {}), state.get("heard", {})  # {program: kind}, which older Kernels read too, and as _troubles
+    known = {p: {kind: lasts.get(p, {}).get(kind, "over"), **heard.get(p, {})} for p, kind in told.items()}
+    still = {p: {kind: since for kind, since in kinds.items() if lasts.get(p, {}).get(kind) == since} for p, kinds in known.items()}
+    new = [g for p, g in closed.items() if g.kind not in still.get(p, {})]
+    reopened = [p for p, kinds in still.items() if p not in closed and not kinds]
+    for p, g in closed.items():
+        still.setdefault(p, {})[g.kind] = lasts[p][g.kind]
+    heard_now = {p: kinds for p, kinds in still.items() if kinds}
+    shows = {p: [*kinds][-1] for p, kinds in heard_now.items()}
+    if (shows, heard_now) != (told, heard):
+        _update(k, "told", lambda _: shows)
+        _update(k, "heard", lambda _: heard_now)
     return new, reopened
+
+
+SILENCE_IS_NEWS = 86400  # seconds after which the person hears again that a model service gives no answer
+
+
+def tell_of_silence(k, program: str) -> bool:
+    """Whether the person is to hear now that this program's model service gives no answer. They do once a day at most, however
+    many Runs wait for it and however often it comes and goes, because SIA goes on trying by itself."""
+    since = time.time() - _load(k).get("silent", {}).get(program, 0)
+    if 0 <= since < SILENCE_IS_NEWS:  # below 0 the clock was set back
+        return False
+    _update(k, "silent", lambda last: {**last, program: time.time()})  # not rounded: that can be later than now
+    return True
 
 
 class Ended(Follower):
@@ -203,8 +235,13 @@ def failure_streak(k, n: int, attempts: list[dict] | None = None, unserved: bool
 
 def exhausted_until(k) -> dict[str, float]:
     """Programs that hit their plan limit and have not reached their reset time: {adapter name: when it reopens} (ADR-0021's second gate)."""
+    return {name: v["until"] for name, v in _used_up(_quota_marks(k)).items()}
+
+
+def _used_up(marks: dict) -> dict[str, dict]:
+    """The same programs, each with what mark_exhausted wrote."""
     now_ = time.time()
-    return {name: v["until"] for name, v in _quota_marks(k).items()
+    return {name: v for name, v in marks.items()
             if isinstance(v, dict) and isinstance(v.get("until"), (int, float)) and v["until"] > now_}
 
 
@@ -231,8 +268,24 @@ def _quota_marks(k) -> dict:
 
 def mark_exhausted(k, program: str, a: dict, text: str, until: float) -> None:
     with filelock.rewriting(_programs_file(k), lambda: _quota_marks(k)) as data:
-        data[program] = {"until": until, "attempt": a["id"]}
+        was = data.get(program)
+        data[program] = {"until": until, "attempt": a["id"], "said": brief(text, 300),
+                         "since": was.get("since", 0) if isinstance(was, dict) else round(time.time(), 3)}
     k.record.event("program_exhausted", a["id"], program=program, output=brief(text, 300))
+
+
+def call_ended(k, program: str, ending: str, result: agents.CallOutcome, seconds: float) -> None:
+    """What the end of a call says of its program's login and quota. Everything that calls a program says so here. A quota whose time
+    is over is there again once a call ended as it should, or brought something before it is used up anew. Before that call nobody
+    knew it."""
+    login_check.went_through(k, program, ending, result, seconds)
+
+    def over(marks: dict) -> bool:
+        return program in marks.keys() - _used_up(marks).keys()
+    if (ending == "ok" or (result.tokens or {}).get("output")) and over(_quota_marks(k)):
+        with filelock.rewriting(_programs_file(k), lambda: _quota_marks(k)) as data:
+            if over(data):  # else another call was refused just now
+                del data[program]
 
 
 def plan_gate(k, a: dict, team, role: str, cfg: limits.KernelConfig) -> tuple[agents.Unready, str] | None:
@@ -326,10 +379,11 @@ def little_room(k) -> str:
 def paused(k, cfg, picking_gate: Gate | None) -> dict[str, Gate]:
     """Programs whose dispatch is paused now, and why. The caller passes the picking gate (kernel/picking.py's gate, or None to leave it out)."""
     out = {program: g for program, g in logins(k).items() if not g.trying}
-    for program, until in exhausted_until(k).items():
+    for program, mark in _used_up(_quota_marks(k)).items():
+        said = str(mark.get("said") or "").rstrip(".")
         out.setdefault(program, Gate(
-            program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)",
-            f"It reopens by itself at about {_when(until)}, and work that stopped for it carries on then", until))
+            program, "quota", f"{supply.program(program).plain} reported its plan usage used up (or rate limited)" + (f": {said}" if said else ""),
+            f"It is asked again at about {_when(mark['until'])}, and once it answers, all of its work carries on by itself", mark["until"]))
     n = getattr(cfg, "pause_after_failures", DEFAULT_PAUSE_AFTER_FAILURES)
     rests_on = follow(k, Ended).changes, k.config.raw()
     for program, g in k.runs.kept(("failures", n), rests_on, lambda: _failures(k, n)).items():
@@ -363,8 +417,8 @@ def _failures(k, n: int) -> dict[str, Gate]:
         recover = "Read the reasons, then run `sia unpause` to reopen dispatch"
         if gone := next((_gone(k, a) for a in attempts if a["number"] == numbers[-1]), None):
             why = f"the model {gone['model']} is not there (Run {numbers[-1]})"
-            recover = (f"{gone['fix']}, and it reopens by itself. If the model is there again, run `sia resume "
-                       f"{numbers[-1]}`, and `sia unpause` to reopen it before that Run is done")
+            recover = (f"{gone['fix']}, and it reopens by itself. SIA also asks for that model again now and then. If it comes back, this "
+                       f"reopens when Run {numbers[-1]} is done, or sooner by `sia unpause`")
         out[program] = Gate(program, "failures", why, recover, None, outage=program not in without_outages, gone=bool(gone))
     return out
 

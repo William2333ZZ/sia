@@ -26,10 +26,11 @@ kernel/publish.py).
 
 Who counts (ADR-0036). GitHub data enters the Kernel only through this file, and only what a trusted account wrote
 gets past it: an issue opened by anyone else is not there (get_issue is None, a listing leaves it out), a comment
-by anyone else is dropped, and find_pr never names a pull request from a fork or by anyone else. Trusted on a repo
-is the account that owns it plus github.trusted_authors in the Kernel config, by the login GitHub reports, never by
-text. No login (a deleted account, a field gh left out) is not trusted. The local queue has no other writer and
-no filter. Listings ask GitHub for each trusted login's issues alone, so strangers' issues cannot crowd them out.
+by anyone else is dropped, and find_pr never names a pull request from a fork or by anyone else but the account that gh
+is logged in as, which opens SIA's own. Trusted on a repo is the account that owns it plus github.trusted_authors in the
+Kernel config, by the login GitHub reports, never by text. No login (a deleted account, a field gh left out) is not
+trusted. The local queue has no other writer and no filter. Listings ask GitHub for each trusted login's issues alone,
+so strangers' issues cannot crowd them out.
 """
 
 from __future__ import annotations
@@ -123,13 +124,21 @@ class GitHubChannel(Protocol):
 
     def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
 
-    def find_pr(self, head: str) -> int | None:
-        """The PR opened from branch head (an open one first); None when there is none. Never one from a fork or one
-        a trusted account did not open."""
+    def find_pr(self, head: str, base: str | None = None) -> int | None:
+        """The PR opened from branch head (an open one first), into branch base when that is given; None when there is none. Never one
+        from a fork, and only one that a trusted account opened or the one that gh is logged in as: SIA opens its own so, also where an
+        organization owns the repo."""
 
     def get_pr(self, number: int) -> dict | None:
-        """{"number", "title", "body", "head", "base", "state" (open / closed / merged)}. No comments: anyone can
-        write them."""
+        """{"number", "title", "body", "head", "sha" (the last commit of head), "base", "state" (open / closed / merged)}. No
+        comments: anyone can write them."""
+
+    def open_prs(self) -> list[dict]:
+        """The open PRs that trusted accounts opened, the newest first and at most LIST_COMMENTS, from a fork too: {"number", "title", "body",
+        "head", "closes" (the issues of this repo that GitHub closes with it)}."""
+
+    def pr_diff(self, number: int) -> str:
+        """All that the PR changes, as one patch. A byte that is no text comes as a surrogate."""
 
     def edit_pr(self, number: int, title: str, body: str) -> None: ...
 
@@ -209,7 +218,7 @@ class FakeGitHub:
     def __init__(self, store: Path, repo: str | None = None, allow: tuple[str, ...] = ()) -> None:
         """repo: the Kernel's channel to that repo, which shows only what trusted accounts wrote (trusted_view).
         None: the store as it is, for a test looking at the whole fake GitHub and for the local queue."""
-        self.store = store
+        self.store, self.repo = store, repo or ""
         self.trusted = None if repo is None else trusted_set(repo, allow) | {self.LOGIN}
 
     def _writer(self, data: dict) -> str | None:
@@ -406,6 +415,7 @@ class FakeGitHub:
 
     def _repo(self) -> Path:
         repo = self.store.with_name(self.REPO)
+        filelock.drop_dead_git_locks(repo)
         if not (repo / "HEAD").exists():
             repo.mkdir(parents=True, exist_ok=True)
             _git(repo, "init", "-q", "--bare")
@@ -428,19 +438,30 @@ class FakeGitHub:
         n = data.get("next_pr", 1001)
         data["next_pr"] = n + 1
         data["prs"][str(n)] = {"number": n, "title": title, "body": body, "head": head, "base": base,
-                               "state": "open", "comments": []}
+                               "state": "open", "comments": [], "author": self._writer(data)}
         self._write(data)
         return n
 
-    def find_pr(self, head):
+    def find_pr(self, head, base=None):
         self._maybe_fail("find_pr")
-        prs = [p for p in self._load()["prs"].values() if p.get("head") == head]
+        prs = [p for p in self._load()["prs"].values() if p.get("head") == head and base in (None, p.get("base"))]
         prs.sort(key=lambda p: (p["state"] != "open", -p["number"]))
         return prs[0]["number"] if prs else None
 
     def get_pr(self, number):
         self._maybe_fail("get_pr")
-        return self._load()["prs"].get(str(number))
+        pr = self._load()["prs"].get(str(number))
+        return pr and {"sha": self._branch(pr["head"]), **pr}
+
+    def open_prs(self):
+        self._maybe_fail("open_prs")
+        prs = [p for p in self._load()["prs"].values() if p["state"] == "open" and (self.trusted is None or trusts(self.trusted, p.get("author")))]
+        return [{**{f: p[f] for f in ("number", "title", "body", "head")}, "closes": []} for p in sorted(prs, key=lambda p: -p["number"])]
+
+    def pr_diff(self, number):
+        self._maybe_fail("pr_diff")
+        pr = self._pr(self._load(), number)
+        return _git(self._repo(), "diff", f"{pr['base']}...{pr['head']}")
 
     @_fallible("edit_pr")
     def edit_pr(self, number, title, body):
@@ -470,7 +491,7 @@ class FakeGitHub:
                               f"into {pr['base']}")
         merged = self._merged(repo, base, head, f"{subject}\n\n{body}")
         _git(Path(repo), "update-ref", f"refs/heads/{pr['base']}", merged, base)
-        pr.update(state="merged", merge_commit=merged)
+        pr.update(state="merged", merge_commit=merged, sha=head)
         self._write(data)
 
     def _merged(self, repo: str, base: str, head: str, message: str) -> str:
@@ -534,29 +555,35 @@ def _login(raw: dict) -> str | None:
     return (raw.get("author") or {}).get("login") or None
 
 
-def gh_account() -> tuple[launcher.Found, str, str]:
-    """Where gh is on this machine and who it is logged in as, for `sia doctor`: (found, login, "") or (found, "", what
-    is wrong, in plain words). It asks GitHub for the account's name only (gh api user), never a token."""
+def gh_account() -> tuple[launcher.Found, str | None, str]:
+    """Where gh is on this machine and who it is logged in as: (found, login, "") or (found, "", what is wrong, in plain
+    words). The login is None when GitHub gave no answer, because then nobody knows. It asks GitHub for the account's name
+    only (gh api user), never a token."""
     found = launcher.find("gh")
     login, why = _account(found) if found.path else ("", found.missing())
     return found, login, why
 
 
-def _account(found: launcher.Found) -> tuple[str, str]:
+LOG_IN = "gh auth login"
+
+
+def _account(found: launcher.Found) -> tuple[str | None, str]:
     try:
         p = subprocess.run([found.path, "api", "user", "--jq", ".login"], capture_output=True, text=True,
                            timeout=GH_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL, env=launcher.outside_env())
     except (OSError, subprocess.TimeoutExpired) as e:
-        return "", f"gh did not answer ({type(e).__name__})"
-    if p.returncode != 0 or not p.stdout.strip():
-        return "", f"gh is not logged in, or cannot reach GitHub (it said: {' '.join(p.stderr.split())[-200:]})"
-    return p.stdout.strip(), ""
+        return None, f"gh did not answer ({type(e).__name__})"
+    if p.returncode == 0 and p.stdout.strip():
+        return p.stdout.strip(), ""
+    if p.returncode == 4 or "HTTP 401" in p.stderr:  # nobody is logged in (`gh help exit-codes`), or GitHub takes the login no longer
+        return "", "gh is not logged in"
+    return None, f"gh got no answer from GitHub (it said: {' '.join(p.stderr.split())[-200:]})"
 
 
-# An @ in front of a name, or what is left as it is: a fenced block, inline code on one line, an address. GitHub calls
-# nobody from those.
-_CALLS = re.compile(r"(?P<kept>^ {0,3}(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*? {0,3}(?P=fence)[`~]*[ \t\r]*$"
-                    r"|(?<![`\\])`[^`\n]+`(?!`)|https?://[^\s<>()]+)|(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", re.MULTILINE)
+# Where GitHub reads no name and no number: a fenced block, inline code on one line, an address (to compile with re.MULTILINE).
+VERBATIM = (r"^ {0,3}(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*? {0,3}(?P=fence)[`~]*[ \t\r]*$"
+            r"|(?<![`\\])`[^`\n]+`(?!`)|https?://[^\s<>()]+")
+_CALLS = re.compile(rf"(?P<kept>{VERBATIM})|(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", re.MULTILINE)
 
 
 def calls_nobody(text: str) -> str:
@@ -594,13 +621,13 @@ class GhGitHub:
     def _run(self, *args: str, stdin: str | None = None, anywhere: bool = False) -> str:
         try:
             # Always give a standard input (empty when there is nothing), so gh never stops to wait for the terminal.
-            p = subprocess.run([self.gh, *args, *(() if anywhere else ("-R", self.repo))], input=stdin or "", capture_output=True,
-                               text=True, timeout=GH_TIMEOUT_SECONDS, env=launcher.outside_env())
+            p = subprocess.run([self.gh, *args, *(() if anywhere else ("-R", self.repo))], input=(stdin or "").encode(), capture_output=True,
+                               timeout=GH_TIMEOUT_SECONDS, env=launcher.outside_env())
         except subprocess.TimeoutExpired:
             raise ConfigError(f"GitHub did not answer within {GH_TIMEOUT_SECONDS} seconds (gh {args[0]} {args[1]}).") from None
         if p.returncode != 0:
-            raise ConfigError(f"GitHub operation did not succeed (gh {args[0]} {args[1]}): {p.stderr.strip()[-300:]}")
-        return p.stdout
+            raise ConfigError(f"GitHub operation did not succeed (gh {args[0]} {args[1]}): {p.stderr.decode(errors='replace').strip()[-300:]}")
+        return p.stdout.decode(errors="surrogateescape")  # with each line end as it is: a patch needs them (pr_diff)
 
     def _issue(self, raw: dict) -> dict | None:
         """What gh read, as the Kernel may use it (trusted_view): None for an issue someone untrusted opened."""
@@ -755,24 +782,37 @@ class GhGitHub:
             raise ConfigError(f"GitHub opened the PR but gave no number (gh output: {url[-200:]}).")
         return int(m.group(1))
 
-    def find_pr(self, head):
-        # --head matches a fork's branch of the same name too: only this repo's own branch, opened by a trusted account.
-        prs = json.loads(self._run("pr", "list", "--head", head, "--state", "all", "--json",
-                                   "number,state,isCrossRepository,author"))
-        prs = [p for p in prs if p.get("isCrossRepository") is False and trusts(self.trusted, _login(p))]
+    def find_pr(self, head, base=None):
+        # --head matches a fork's branch of the same name too: only this repo's own branch.
+        prs, trusted = json.loads(self._run("pr", "list", "--head", head, *(("--base", base) if base else ()), "--state", "all", "--json",
+                                            "number,state,isCrossRepository,author")), self.trusted
+        prs = [p for p in prs if p.get("isCrossRepository") is False]
+        if not all(trusts(trusted, _login(p)) for p in prs):
+            trusted |= {self._run("api", "user", "--jq", ".login", anywhere=True).strip().lower()}
+        prs = [p for p in prs if trusts(trusted, _login(p))]
         prs.sort(key=lambda p: (str(p["state"]).lower() != "open", -p["number"]))
         return prs[0]["number"] if prs else None
 
     def get_pr(self, number):
         try:
             raw = json.loads(self._run("pr", "view", str(int(number)), "--json",
-                                       "number,title,body,headRefName,baseRefName,state"))
+                                       "number,title,body,headRefName,headRefOid,baseRefName,state"))
         except ConfigError as e:
             if "Could not resolve to a PullRequest" in str(e) or "no pull requests found" in str(e).lower():
                 return None
             raise
         return {"number": raw["number"], "title": raw["title"], "body": raw["body"],
-                "head": raw["headRefName"], "base": raw["baseRefName"], "state": str(raw["state"]).lower()}
+                "head": raw["headRefName"], "sha": raw["headRefOid"], "base": raw["baseRefName"], "state": str(raw["state"]).lower()}
+
+    def open_prs(self):
+        prs = json.loads(self._run("pr", "list", "--state", "open", "-L", str(LIST_COMMENTS), "--json",
+                                   "number,title,body,headRefName,author,closingIssuesReferences"))
+        return [{"number": p["number"], "title": p["title"], "body": p["body"], "head": p["headRefName"],
+                 "closes": [i["number"] for i in p.get("closingIssuesReferences") or [] if self._here(i)]}
+                for p in sorted(prs, key=lambda p: -p["number"]) if trusts(self.trusted, _login(p))]
+
+    def pr_diff(self, number):
+        return self._run("pr", "diff", str(int(number)))
 
     def edit_pr(self, number, title, body):
         self._run("pr", "edit", str(int(number)), "--title", title, "--body-file", "-", stdin=calls_nobody(body))
@@ -803,7 +843,7 @@ class Retrying:
     """Adds retries to a GitHub channel's read-only operations and to the writes that are safe to redo; every other
     operation passes through as is."""
 
-    READS = ("get_issue", "list_issues", "list_finished", "find_pr", "get_pr", "read_file", "files", "labels")
+    READS = ("get_issue", "list_issues", "list_finished", "find_pr", "get_pr", "open_prs", "pr_diff", "read_file", "files", "labels")
     WRITES = ("add_label", "remove_label", "comment", "reopen")
 
     def __init__(self, inner) -> None:

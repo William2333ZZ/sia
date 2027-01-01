@@ -215,6 +215,8 @@ def _events_tail(p: Paths) -> list[dict]:
 
 
 def observe(p: Paths, now: float) -> dict:
+    # The Runs before the Kernel in use: one that a new Kernel starts in between is new to the next look, which sees the switch
+    runs = [{"number": a["number"], "kernel": a.get("kernel"), "status": a["status"], "phase": a.get("phase")} for a in _attempts(p)]
     cur = _json(p.current, {})
     current = cur.get("current") if isinstance(cur, dict) else None
     stored = sorted(d.name for d in p.store.iterdir() if (d / "bin" / "sia").is_file()) if p.store.is_dir() else []
@@ -225,9 +227,7 @@ def observe(p: Paths, now: float) -> dict:
         beat = None
     return {"current": current if isinstance(current, str) else None, "stored": stored, "dispatcher_alive": alive,
             "reexec_pending_age": logic.reexec_pending_age(_events_tail(p), current, now) if current else None,
-            "heartbeat_age": beat, "stopped": p.stopped.exists(),
-            "runs": [{"number": a["number"], "kernel": a.get("kernel"), "status": a["status"], "phase": a.get("phase")}
-                     for a in _attempts(p)]}
+            "heartbeat_age": beat, "stopped": p.stopped.exists(), "runs": runs}
 
 
 def _config(p: Paths) -> dict:
@@ -323,12 +323,15 @@ def apply_restart(p: Paths, kernel: str) -> bool:
 
 def why_it_left(p: Paths) -> str:
     """If the dispatcher just started from the Kernel rolled back to exited by itself within a few seconds: its last
-    words (say, a wrong Kernel config, refused to start)."""
+    words (say, a wrong Kernel config, refused to start). Not when another one works: the service may start its own
+    faster, and the second finds the lock taken."""
     if p.restarted is None:
         return ""
     try:
         p.restarted.wait(timeout=START_WAIT_SECONDS)
     except subprocess.TimeoutExpired:
+        return ""
+    if _lock_held(p.run_lock):
         return ""
     try:
         said = p.dispatcher_log.read_text(encoding="utf-8", errors="replace").strip()

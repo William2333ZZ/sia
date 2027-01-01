@@ -12,7 +12,8 @@ import json
 import os
 import re
 import stat
-from contextlib import contextmanager
+import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 
@@ -49,6 +50,28 @@ def replace_text(path: Path, text: str) -> None:
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(text)
     tmp.replace(path)
+
+
+NO_GIT_LIVES_SO_LONG = 150  # seconds. The slow ones talk to GitHub, and publish.GIT_TIMEOUT_SECONDS ends those
+
+
+def drop_dead_git_locks(repo: Path) -> None:
+    """repo is one of the Kernel's own. A git that is killed leaves its lock files, and no other git gets past them."""
+    with suppress(OSError):  # a git at work took one away, or a folder of refs that it emptied: what is left goes the next time
+        for lock in (*repo.glob("*.lock"), *repo.glob("refs/**/*.lock")):
+            if time.time() - lock.stat().st_mtime > NO_GIT_LIVES_SO_LONG:
+                lock.unlink()
+
+
+def to_disk(folder: Path) -> None:
+    """Return once all that is in folder is on the disk, so that no power cut leaves it with empty files."""
+    for d, _, names in os.walk(folder, topdown=False):
+        for name in (*names, "."):
+            fd = os.open(os.path.join(d, name), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
 
 
 def stamp(path: Path) -> tuple[int, int, int] | None:

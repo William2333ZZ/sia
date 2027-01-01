@@ -1,6 +1,7 @@
 """What the reviewer sees is what gets installed and pushed (the review comments on Order #598).
 
 - A copy to install that does not match the review copy is refused, and so is one pushed to a project repo;
+- what the Kernel would not push to a project repo is no change, so it needs no review;
 - someone changing paths while the work copy is copied cannot get things from outside copied; what cannot be copied fails this
 Run cleanly.
 """
@@ -15,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import landing, project_flow, project_tree, review_copy, runs, step, version_flow, versions
+from kernel import calls, landing, project_flow, project_tree, projects, review_copy, runs, step, version_flow, versions
 from tests import test_stage_links
 from tests.test_stage_links import SECRET
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
@@ -31,7 +32,7 @@ class Reviewed(unittest.TestCase):
         (self.ws / "impl" / "sia" / "a.py").write_text("x = 1\n")
         self.events = []
         self.k = types.SimpleNamespace(kernel_dir=self.root / "kernel", works_on=lambda a: None,
-                                       runs=types.SimpleNamespace(save=lambda a: None),
+                                       runs=types.SimpleNamespace(save=lambda a: None), home=self.root,
                                        record=types.SimpleNamespace(
             event=lambda *a, **f: self.events.append((a, f))))
         self.a = {"id": "a-0001", "workspace": str(self.ws), "item": {"number": 1}, "kind": "sia", "history": []}
@@ -41,15 +42,26 @@ class Reviewed(unittest.TestCase):
     def reviewed(self) -> dict:
         ok, data, _ = review_copy.op_review_copy(self.k, self.a, {"op": "review_copy"})
         self.a["history"] = [{"kernel": "review_copy", "ok": ok, "data": data},
-                             {"role": "reviewer", "skill": "code-review", "result": {"verdict": "pass"}}]
+                             {"role": "reviewer", "skill": "code-review", "ok": True, "result": {"verdict": "pass"}}]
         return data
+
+    def test_what_a_call_that_broke_off_wrote_is_no_verdict(self):
+        self.reviewed()
+        copy, passed = self.a["history"]
+        failed = {**passed, "result": {"verdict": "fail"}}
+        for history, counts in (([passed, {**failed, "ok": False}], True), ([{**passed, "ok": False}], False), ([failed, {**passed, "ok": False}], False)):
+            self.a["history"] = [copy, *history]
+            self.assertEqual((review_copy.had_passed(self.k, self.a), "did not pass Review" in review_copy.done_gate(self.k, self.a)), (counts, not counts))
+        self.a["history"] = [copy, passed]
+        (self.ws / "impl" / "sia" / "a.py").write_text("x = 3\n")
+        self.assertFalse(review_copy.had_passed(self.k, self.a), "the program that broke off had changed the copy")
 
     def test_what_is_recorded_is_the_copy_the_reviewer_gets(self):
         real = review_copy._git
 
         def late(cwd, *args, **kw):  # after the copy and before the fingerprint is recorded, the work copy changes again
             real(cwd, *args, **kw)
-            if args[0] == "commit" and args[-1] != "基线":
+            if args[0] == "commit" and not args[-1].startswith(review_copy.START):
                 (self.ws / "impl" / "sia" / "a.py").write_text("x = 3  # the reviewer did not see this\n")
         with mock.patch.object(review_copy, "_git", late):
             data = self.reviewed()
@@ -87,6 +99,7 @@ class Reviewed(unittest.TestCase):
         self.assertEqual(self.flow(lambda: None), [])
         [why] = self.flow(lambda: f.write_text("x = 9\n"))
         self.assertIn("the change was not reviewed", why)
+        calls.clean_ended(self.k, self.a)  # last of all, when the end of the Run is on record
         self.assertFalse((self.root / "kernel" / "versions" / "candidates" / "a-0001").exists())
 
     def test_making_a_file_executable_after_the_review_counts(self):
@@ -158,8 +171,99 @@ class Reviewed(unittest.TestCase):
         self.assertEqual(after([copy], "other")[0], "refused")
         self.assertEqual(after([], "other")[0], "refused")
         self.assertEqual(after([copy, {**copy, "ok": False, "data": {}}], "other")[0], "refused")
-        # A review copy made before a Kernel switch did not record this: only the fingerprint is checked, as before
-        self.assertIsNone(after([{**copy, "data": {"digest": "d"}}], "other"))
+        self.assertEqual(after([{**copy, "data": {"digest": "d"}}], "other")[0], "refused")
+
+
+def put(file: Path, text: str = "x\n") -> None:
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text)
+
+
+NAMED = "*.log\nout/\n"  # the .gitignore of the project
+LEFT = {  # what the tests of a project leave in its work copy
+    "a folder that .gitignore names": lambda d, text: put(d / "out" / "report", text),
+    "a file that .gitignore names": lambda d, text: put(d / "web" / "new.log", text),
+    "what a tool makes, with a link to somewhere else": lambda d, text: (
+        put(d / "web" / "node_modules" / "dep" / "index.js", text), (d / "web" / "node_modules" / text.strip()).symlink_to("/usr/bin")),
+    "a cache": lambda d, text: (put(d / "__pycache__" / "t.pyc", text), put(d / ".DS_Store", text)),
+    "a folder whose own .gitignore names all of it": lambda d, text: (put(d / ".cache" / "x", text), put(d / ".cache" / ".gitignore", f"# {text}*\n")),
+}
+CHANGED = {  # what the Kernel would push
+    "a new file": lambda d: put(d / "new.py"),
+    "a changed file": lambda d: put(d / "app.py", "x = 9\n"),
+    "a file of the project that .gitignore names": lambda d: put(d / "kept.log", "changed\n"),
+    "a file that is gone": lambda d: (d / "app.py").unlink(),
+    "a file that can be run now": lambda d: (d / "app.py").chmod(0o755),
+    "a link in the place of a file": lambda d: ((d / "app.py").unlink(), (d / "app.py").symlink_to("kept.log")),
+    "a new file that .gitignore names since then": lambda d: (put(d / "new.py"), put(d / ".gitignore", f"{NAMED}new.py\n")),
+    "what a tool makes, and .gitignore takes back": lambda d: (put(d / "node_modules" / "own.js"), put(d / ".gitignore", f"{NAMED}!node_modules/\n")),
+}
+
+
+class OfAProject(unittest.TestCase):
+    """In a project only what the Kernel would push counts as a change."""
+
+    reviewed = Reviewed.reviewed
+
+    def start(self) -> Path:
+        """A new Run: the work copy of the project, before anybody works on it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ws = Path(tmp.name) / "ws"
+        self.k = types.SimpleNamespace(kernel_dir=Path(tmp.name) / "kernel")
+        self.a = {"id": "a-0001", "workspace": str(ws), "item": {"number": 1}, "kind": projects.KIND, "history": [],
+                  "project": {"name": "front", "repo": "x/y", "branch": "main", "check": ["true"]}}
+        files = {"app.py": "x = 1\n", "kept.log": "the project has this one\n", ".gitignore": NAMED}
+        for rel, text in files.items():
+            put(ws / "impl" / rel, text)
+        (ws / "review").mkdir()
+        repo = project_tree.mirror(self.k, project_tree.project(self.a))
+        self.a["project"]["base_commit"] = project_tree.put(repo, ws / "impl", sorted(files))
+        review_copy.ensure_workspace(self.k, self.a)
+        return ws / "impl"
+
+    def leave_all(self, impl: Path, text: str) -> None:
+        for leave in LEFT.values():
+            leave(impl, text)
+
+    def test_what_would_not_be_pushed_needs_no_review(self):
+        for what, leave in LEFT.items():
+            with self.subTest(what):
+                leave(self.start(), "one\n")
+                self.assertEqual(review_copy.done_gate(self.k, self.a), "")
+
+    def test_what_would_be_pushed_needs_one(self):
+        for what, change in CHANGED.items():
+            with self.subTest(what):
+                change(self.start())
+                self.assertIn("the change never went to Review", review_copy.done_gate(self.k, self.a))
+
+    def test_what_changes_after_the_review(self):
+        for what, change in CHANGED.items():
+            with self.subTest(what):
+                impl = self.start()
+                put(impl / "app.py", "x = 2\n")
+                self.leave_all(impl, "before\n")
+                self.reviewed()
+                self.leave_all(impl, "after\n")
+                self.assertEqual((review_copy.done_gate(self.k, self.a), review_copy.had_passed(self.k, self.a)), ("", True))
+                change(impl)
+                self.assertIn("the change was not reviewed", review_copy.done_gate(self.k, self.a))
+                self.assertFalse(review_copy.had_passed(self.k, self.a))
+
+    def test_a_file_that_nobody_can_read(self):
+        impl = self.start()
+        put(impl / "out" / "locked")
+        (impl / "out" / "locked").chmod(0)
+        self.assertEqual(review_copy.done_gate(self.k, self.a), "")
+        put(impl / "new.py")
+        (impl / "new.py").chmod(0)
+        self.assertIn("cannot read: new.py", review_copy.done_gate(self.k, self.a))
+
+    def test_a_review_copy_that_does_not_say_what_was_in_it_counts_for_nothing(self):
+        put(self.start() / "app.py", "x = 2\n")
+        del self.reviewed()["tree"]
+        self.assertIn("the change was not reviewed", review_copy.done_gate(self.k, self.a))
 
 
 class Cleanly(test_stage_links.Stage):

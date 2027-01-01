@@ -113,11 +113,11 @@ You can check each of these in the code.
 
 | To | You need |
 |---|---|
-| Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. On Linux, also bubblewrap. |
+| Run the demo, and see it in your browser | `git`, and Python 3.10 or newer. On a Mac it must be outside your home folder, such as [Homebrew](https://brew.sh)'s: the Python that comes with macOS is too old. SIA finds it, whichever `python3` your terminal starts. On Linux, also bubblewrap. |
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a folder on this computer. If it is no git repository yet, SIA offers to make it one. A command that tests it is best: without tests, only Review looks at a change. Have 2 GB of disk space free. |
 | Use Gemini instead | Google's [Antigravity](https://github.com/google-antigravity/antigravity-cli) for the command line, and a Gemini API key with billing. [Use SIA with Gemini](#use-sia-with-gemini) has the steps. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
-| Get pull requests on GitHub | Also `gh`, logged in. For a public repository, SIA first asks whether everyone may read what it writes there. |
+| Get pull requests on GitHub | Also [`gh`](https://cli.github.com), logged in. Then connect your repository with **Connect a Project…** on SIA's page, or with `sia project onboard <owner>/<repo>`. [A project on GitHub](docs/operator-guide.md#a-project-on-github) has the steps. For a public repository, SIA first asks whether everyone may read what it writes there. |
 | Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. On a server, `sia open` says how to see the page in the browser on your own computer. Claude Code and Antigravity on Linux are experiments that you turn on yourself. |
 
 **Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
@@ -170,10 +170,13 @@ To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes ea
 `sia service start` has the system do that.
 
 The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run,
-answer its questions, and ask for the next thing and start it. With **Connect a Project…** you give SIA another folder
-there, by clicks alone. If you let `sia start` put SIA among your apps, a click on it opens the page without a terminal.
+answer its questions, and ask for the next thing and start it. Say in your own words what you want, and
+**Let SIA Write It** makes a full issue of that, and you can change it before you send it. When you want a lot at once,
+SIA writes the first step. Once that is done, its page has the next one ready to send. With **Connect a Project…** you
+give SIA another project there, a folder or a repository on GitHub. If you let `sia start` put SIA among your apps, a
+click on it opens the page without a terminal.
 On a Mac, press ⌘ and Space, type SIA, and press Enter.
-To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
+To get a pull request instead, see [A project on GitHub](docs/operator-guide.md#a-project-on-github).
 
 ## Use SIA with Gemini
 
@@ -205,7 +208,8 @@ before, `cursor` or `claude-code`. A SIA that is older than this page needs an [
 
 This is new. On 30 December 2026, on a Mac, SIA took a first Order from approval to merge with the real Antigravity and a
 script in place of Google's model. No Gemini model has done work in SIA yet. If you try it, please
-[say how it went](https://github.com/William2333ZZ/sia/issues). On Linux, Antigravity is an experiment that you
+[say how it went](https://github.com/William2333ZZ/sia/issues/new?template=how-it-went.yml).
+On Linux, Antigravity is an experiment that you
 [turn on yourself](docs/operator-guide.md#linux). The operator guide has
 [more on Antigravity](docs/operator-guide.md#antigravity-as-the-worker).
 
@@ -329,10 +333,20 @@ cannot count on a `node_modules` folder or a virtual environment.
 No. Run `sia service start`. SIA is then back after a crash, and when you log in after a restart, until `sia stop`. See
 [Keep it running](docs/operator-guide.md#keep-it-running).
 
+### Does a crash or a restart lose work?
+
+At most the step that was under way, and SIA does it again. To test that, SIA's process was killed at every step of bringing
+a finished change in, in over 90,000 trials with made-up work. No change was lost, and none went in twice. A power cut in
+which the computer loses what it had not written yet is not tested.
+
 ### How finished is it?
 
 It is young. The newest release is `v0.4.0`, and this page describes the code on `master`, which can be ahead of it.
-Some messages, mostly from the part that SIA changes itself, are still in Chinese.
+SIA speaks English. One line is left in Chinese, the first one of an Order that it proposes for itself once you let it
+pick its own work.
+
+Did you install it, or update it? Please [say how it went](https://github.com/William2333ZZ/sia/issues/new?template=how-it-went.yml), also when
+all went well.
 
 ### How do I upgrade or remove it?
 

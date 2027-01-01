@@ -2,16 +2,18 @@
 
     sia service start       start SIA in the background and say whether it works. The job is written when there is none
     sia service install     the same, and write the job anew: a launchd agent on macOS, a systemd user unit on Linux
-    sia service uninstall   unload it and remove the job file
+    sia service uninstall   stop SIA, unload the job and remove its file
     sia service status      what is installed, whether it runs, and what holds it back
 
 The stop rule. The job restarts the dispatcher only after it failed: a non-zero exit or a signal (launchd
-KeepAlive SuccessfulExit=false, systemd Restart=on-failure), at most once a minute. A deliberate stop is a mark
-on disk, not an exit code: `sia stop` writes <home>/kernel/service/stopped before it stops anything, and the
-guard's hard stop leaves <home>/kernel/guard/stopped. A serve started by the job (SIA_SERVICE=1 in its
-environment) looks for either mark before anything else and, if one is there, exits 0, so the manager leaves it
-down, across reboots too. `sia stop` leaves both when the guard is installed, and `sia service start` lifts both. The
-guard's emergency stop is lifted only by a person's `guard resume`. A serve the operator starts by hand ignores both.
+KeepAlive SuccessfulExit=false, systemd Restart=on-failure and RestartForceExitStatus), at most once a minute. A
+deliberate stop is a mark on disk, not an exit code: `sia stop` and `sia service uninstall` write
+<home>/kernel/service/stopped before they stop anything, and the guard's hard stop leaves
+<home>/kernel/guard/stopped. A serve started by the job (SIA_SERVICE=1 in its environment) looks for either mark
+before anything else and, if one is there, exits 0, so the manager leaves it down, across reboots too. It exits 0
+for nothing else (its_end), so after any other end the manager starts it again.
+`sia stop` leaves both when the guard is installed, and `sia service start` lifts both. The guard's emergency stop is
+lifted only by a person's `guard resume`. A serve the operator starts by hand ignores both.
 
 The job runs the Kernel copy that installed it (bin/sia of this process's tree). That copy hands serve to the
 current Kernel on every start (kernels.hand_over), and a running dispatcher re-executes itself in place on a
@@ -39,7 +41,7 @@ from pathlib import Path
 
 from kernel import filelock, gates, kernels, runs
 from kernel.records import Follower, follow
-from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
+from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_PAUSED, EXIT_REFUSED
 
 ENV = "SIA_SERVICE"  # set to "1" in the job: this serve was started by the service manager
 RESTART_SECONDS = 60
@@ -69,10 +71,15 @@ def held(home: Path) -> list[tuple[str, str]]:
     return [(who, lift) for f, who, lift in marks(home) if f.exists()]
 
 
+def by_the_job() -> bool:
+    """Whether the system's service manager started this process, and not a person in a terminal."""
+    return os.environ.get(ENV) == "1"
+
+
 def held_back(argv: list[str]) -> str:
     """Called first thing by kernel/cli.py, before the hand-over to the current Kernel. For a serve started by the
     job while a deliberate-stop mark exists, returns what to print before exiting 0. Otherwise an empty string."""
-    if os.environ.get(ENV) != "1":
+    if not by_the_job():
         return ""
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--home", default=os.environ.get("SIA_HOME"))
@@ -82,6 +89,12 @@ def held_back(argv: list[str]) -> str:
         return ""
     why = held(Path(os.path.realpath(known.home)))
     return "; ".join(f"The service did not start dispatch: {who} is still there. To keep it running again: {lift}." for who, lift in why)
+
+
+def its_end(home: Path, code: int) -> int:
+    """The exit code of a serve. The job's one ends with 0 only while a mark is there. Without one it was ended by something that
+    wants it back, or does not know of it: the guard for a moment, when it goes back to the Kernel before, or the system."""
+    return EXIT_PAUSED if code == EXIT_OK and by_the_job() and not held(home) else code
 
 
 def mark_stopped(k) -> str:
@@ -179,6 +192,7 @@ def render(u: Unit) -> str:
         "ExecStart=" + " ".join(quoted(a).replace("$", "$$") for a in u.argv),  # ExecStart expands $VARS
         "Environment=" + " ".join(quoted(f"{k}={v}") for k, v in u.env),
         "Restart=on-failure",  # a non-zero exit or a fatal signal; exit 0 means stay down
+        "RestartForceExitStatus=SIGHUP SIGINT SIGTERM SIGPIPE",  # fatal too, until serve catches them; systemd takes them for a clean exit
         f"RestartSec={RESTART_SECONDS}",
         "KillMode=process",  # the Runs' processes outlive a dying dispatcher; the next one adopts them
         f"StandardOutput=append:{spec(str(u.log))}",
@@ -353,6 +367,7 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
     if action in ("start", "install"):
         asked = _left(k)
         try:
+            k.record.event("service_start_asked", None)  # by a person: a start without it is the system's own
             with filelock.hold(u.log.with_name("start.lock")):  # two at the same moment would unload each other's job
                 return _start(k, u, kind, action == "install", run, asked)
         except OSError as e:
@@ -361,8 +376,9 @@ def command(k, action: str, run=_run, system: str | None = None, user_home: Path
     if action == "status":
         return EXIT_OK, _status(k, u, kind, state, detail)
     if action == "uninstall":
-        if state == "running":
-            k.stop()  # as `sia stop` does: its Runs wait for a person, not carry on at the next start (ADR-0033)
+        if state == "running":  # as `sia stop` does: its Runs wait for a person, not carry on at the next start (ADR-0033)
+            mark_stopped(k)
+            k.stop()
         failed = _apply(run, uninstall_steps(u, state))
         if failed:
             return EXIT_FAILED, "The service was not uninstalled: " + failed

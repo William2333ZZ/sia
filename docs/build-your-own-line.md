@@ -30,7 +30,9 @@ agents' working folders, so scripts are at `../line/tools/<file>`. When the proj
 (`sia project goal`), the Run also gets it as `../goal.md`, as it was when the Run started, and SIA
 tells each Station so before the role's prompt. When an earlier Run failed at the same Order after your review Station
 had judged its change, the new Run gets the change as that one left it, in `../last-try/change.patch`, and the last report on it
-in `../last-try/review.md`. SIA says so at the end of the Order's text, under a heading of its own.
+in `../last-try/review.md`. When a pull request that is open on GitHub has to do with the Order, the first Run gets its change in
+`../pull-request/change.patch`, and what its author wrote in `../pull-request/text.md`. SIA says so at the end of the Order's text,
+under a heading of its own.
 
 The example below is a Line that ports one page at a time: plan, build, review against the plan.
 
@@ -85,9 +87,11 @@ The example below is a Line that ports one page at a time: plan, build, review a
 Each role has a `name` and a `prompt`; `description` and `skills` are optional. Every node without a `brief`
 must find its role here. Without this file an agent gets only the role's name.
 
-SIA puts its own text before the role's prompt: the project, its check command, the `.github/` rule, the tools,
-the data rule and the result format. So a prompt says only what its Station adds. `{pstack}` in a prompt becomes
-the path of a pstack copy the agent can read, so `Read {pstack}/skills/poteto-mode/worker.md` opens.
+SIA puts its own text before the role's prompt: how to work, the project, its check command, the `.github/` rule, the
+tools, the data rule and the result format. So a prompt says only what its Station adds. How to work is pstack's guide:
+a Station with a verdict reviews by its skill `interrogate`, and every other one works by `poteto-mode`. Where your
+prompt says something else, your prompt holds. `{pstack}` in a prompt becomes the path of a pstack copy the agent can
+read, so `Read {pstack}/skills/unslop/SKILL.md` opens another of its skills.
 
 ## 5. stations/*.json
 

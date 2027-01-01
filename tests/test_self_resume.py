@@ -18,10 +18,11 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
-from kernel import resuming
+from kernel import parallel, resuming, supervisor
 from kernel.resuming import Now, Settings, decide
-from kernel.runs import STOPPED_REASON
+from kernel.runs import NO_ANSWER_REASON, STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
 from tests.test_orchestration import REPO
 from tests.test_parallel import impl_writes
@@ -40,6 +41,7 @@ class Case(GatesCase):
         """One Run is half done when it stops. how:
         crash  - the dispatcher and the Run's own process both died (power, out of memory): nobody recorded the stop;
         term   - the dispatcher got SIGTERM (a service manager restarting it, the machine shutting down);
+        cut    - the dispatcher got SIGTERM and was ended before the Run's own process had stopped (the guard waits a few seconds);
         stop   - a person ran `sia stop`;
         ctrl_c - a person pressed Ctrl-C in the terminal of `sia serve`."""
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=parallel)
@@ -53,6 +55,14 @@ class Case(GatesCase):
             proc.communicate(timeout=60)
             os.kill(worker, signal.SIGKILL)
             self.home.wait_for(lambda: gone(worker))
+        elif how == "cut":
+            worker = self.home.attempts()[0]["supervisor_pid"]
+            self.addCleanup(lambda: gone(worker) or os.kill(worker, signal.SIGKILL))
+            os.kill(worker, signal.SIGSTOP)
+            proc.send_signal(signal.SIGTERM)
+            self.home.wait_for((self.home.kernel / "state" / "stop").exists)
+            proc.kill()
+            proc.communicate(timeout=60)
         elif how == "stop":
             r = self.home.sia("stop")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -338,6 +348,57 @@ class Stops(Case):
                     self.assertEqual(self.causes(), [])
 
 
+    def test_a_stop_while_the_new_version_tries_its_own_command_is_no_failure_of_the_change(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
+        config = self.home.kernel / "config.json"
+        cfg = json.loads(config.read_text())
+        slow = "echo 'import time; time.sleep(6)' >> sia/__init__.py"  # where that command is written, so it holds up nothing else
+        cfg["agent"]["behaviors"]["implementer"]["turns"][1]["run"] = [["sh", "-c", slow]]
+        config.write_text(json.dumps(cfg, ensure_ascii=False))
+        self.approve(1)
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: any(e["phase"] == "check" for e in self.home.events("segment_ended")))
+        proc.send_signal(signal.SIGTERM)
+        proc.communicate(timeout=60)
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"], a.get("stop_kind")), ("stopped", "check", "service"), a["reason"])
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
+        self.assertEqual(self.home.running_files()["sia/one.py"], "X = 1\n")
+
+    def test_a_run_that_has_not_stopped_when_the_next_dispatcher_comes_is_stopped_first(self):
+        self.interrupted("cut")
+        self.serve()
+        self.assertEqual(self.run_()["status"], "succeeded", self.run_()["reason"])
+        self.assertEqual(self.causes(), [("service", 1)])
+
+    def test_a_persons_stop_that_comes_meanwhile_counts(self):
+        self.home.setup({}, parallel=2)
+        k = self.kernel()
+        k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
+        k.stop_switch.write_text(supervisor.SERVICE_STOP)
+        with mock.patch.object(k, "see_stopped", side_effect=lambda *_: k.stop_switch.write_text("all")):
+            parallel._forget_old_stop(k)
+        self.assertEqual(k.stop_switch.read_text(), "all")
+
+
+class NoAnswer(Case):
+    def test_a_stop_that_the_runs_own_process_does_not_answer_is_still_a_persons(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=2)
+        self.approve(1)
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: len(self.home.events("call_started")) >= 1)
+        worker = self.run_()["supervisor_pid"]
+        self.addCleanup(lambda: gone(worker) or os.kill(worker, signal.SIGKILL))
+        os.kill(worker, signal.SIGSTOP)
+        with mock.patch.object(supervisor, "STOP_ACK_SECONDS", 0.5):
+            self.assertEqual(self.kernel().stop()[0], 0)
+        a = self.run_()
+        self.assertEqual((a["status"], a.get("stop_kind"), a["reason"]), ("stopped", "person", NO_ANSWER_REASON))
+
+
 class TerminalClosed(Case):
     """Closing the terminal `sia serve` runs in sends SIGHUP to its process group. A person did that: the Run is
     stopped like Ctrl-C and waits for them. A serve started with `nohup` ignores SIGHUP and keeps going, as before."""
@@ -549,16 +610,14 @@ class Decide(unittest.TestCase):
             (run(status="waiting"), {"holding": frozenset({"a-0001"})}, ("person", "waiting")),
             (run(status="limit_reached"), {}, ("person", "limit")),
             (run(reason=STOPPED_REASON), {}, ("person", "person")),  # `sia stop`, Ctrl-C
-            (run(reason="决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"), {}, ("person", "person")),
+            (run(reason=NO_ANSWER_REASON), {}, ("person", "person")),
             (run(stop_kind="service", reason=STOPPED_REASON), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"person": frozenset({"a-0001"})}, ("person", "person")),
-            (run(stop_kind="crash"), {"rolled_back": frozenset({"a-0001"})}, ("person", "guard")),
+            (run(stop_kind="crash"), {"baseless": frozenset({"a-0001"})}, ("person", "kernel")),
             (run(stop_kind="guard", reason=STOPPED_REASON), {}, ("person", "guard")),  # `guard stop` ended it
             (run(reason="SIA 的内核进程意外退出"), {}, ("person", "other")),  # stopped before stops were marked
             (run(reason="这次改动碰了核心文件，要由另一家程序来做核心复审"), {}, ("person", "other")),
             (run(stop_kind="crash"), {"settings": Settings(enabled=False)}, ("person", "crash")),
-            (run(stop_kind="model_gone", gone_model={"model": "m", "fix": "Name another"}), {"gone": frozenset({"a-0001"})},
-             ("person", "model_gone")),  # the config still asks for that model: no timer brings it back
             (run(status="running"), {}, ("person", "other")),
         ]
         for a, now, want in rows:
@@ -566,7 +625,7 @@ class Decide(unittest.TestCase):
                 self.assertEqual(self.verdict(a, **now), want)
 
     def test_counted_causes_are_spaced_out_and_capped(self):
-        s = Settings(max_per_run=3, backoff_seconds=60)
+        s = Settings(max_per_run=3, backoff_seconds=60.0)  # as a config gives it
         entry = lambda at, cause="crash": {"at": at, "cause": cause}  # noqa: E731
         cases = [
             ([], "now"),
@@ -579,8 +638,31 @@ class Decide(unittest.TestCase):
             with self.subTest(done=done):
                 v = decide(run(stop_kind="github", self_resumed=done), Now(T, s, True, github={"sia": True}))
                 self.assertEqual(v.when, when, v.why)
-                self.assertEqual(v.used_up, when == "person")
-        self.assertEqual([resuming.backoff(n, s) for n in range(4)], [0, 60, 240, 960])
+                self.assertEqual(v.news, when == "person")
+        self.assertEqual([resuming.backoff(n, s) for n in (0, 1, 2, 3, 4, 5, 10_000)], [0, 60, 240, 960, 1800, 1800, 1800])
+        self.assertEqual([resuming.backoff(n, Settings(backoff_seconds=7200)) for n in (1, 4)], [7200, 7200], "as the person set it")
+        self.assertEqual([resuming.backoff(n, Settings(backoff_seconds=0)) for n in (1, 2, 3, 4)], [0, 0, 60, 60], "no try after the other for ever")
+
+    def test_a_model_service_that_was_not_there_is_tried_as_often_as_it_takes(self):
+        away = [{"at": T - 1801, "cause": "model"}, {"at": T - 1801, "cause": "model_gone"}] * 500
+        for done, kind, when in ((away, "model", "now"), ([*away, {"at": T - 1700, "cause": "model"}], "model", "later"),
+                                 (away, "crash", "now"), ([*away, *[{"at": 0, "cause": "crash"}] * 3], "crash", "person"),
+                                 ([{"at": T - 1, "cause": "crash"}] * 3, "model", "now")):
+            with self.subTest(kind, last=done[-1]):
+                self.assertEqual(self.verdict(run(stop_kind=kind, self_resumed=done)), (when, kind))
+                if kind == "model":  # nor one that did not have the model, while the config asks for no other
+                    a = run(stop_kind="model_gone", gone_model={"model": "m", "fix": "Name another"}, self_resumed=done)
+                    self.assertEqual(self.verdict(a, gone=frozenset({"a-0001"})), (when, "model_gone"))
+                    self.assertEqual(self.verdict(a), ("now", "model_gone"), "the setup changed")
+        for kind in ("model", "model_gone"):
+            self.assertEqual(self.verdict(run(stop_kind=kind), settings=Settings(max_per_run=0)), ("person", kind), "0 is never")
+
+    def test_only_the_tries_since_the_last_call_that_went_through_count_for_the_model_service(self):
+        tries = [{"at": T - 100, "cause": "model", "calls": n} for n in (1, 2, 3)]
+        for outcomes, when, news in (("ok error error error", "later", True), ("error ok error error", "later", False), ("error error error ok", "now", False)):
+            with self.subTest(outcomes):
+                v = decide(run(stop_kind="model", self_resumed=tries, calls=[{"outcome": x} for x in outcomes.split()]), Now(T, can_start=True))
+                self.assertEqual((v.when, v.news), (when, news))
 
     def test_the_config_key_and_its_mistakes(self):
         self.assertEqual(resuming.settings({}), (Settings(), ""))
@@ -612,20 +694,17 @@ class EventLog(unittest.TestCase):
         with open(self.log, "a") as f:
             f.write(json.dumps({"time": at, "event": event, "attempt": attempt}) + "\n")
 
-    def test_a_person_stop_counts_until_the_run_starts_again_and_a_rollback_holds_what_had_started(self):
+    def test_a_persons_stop_counts_until_the_run_starts_again(self):
         self.add("attempt_started", "a-0001", "2026-12-11T10:00:00+08:00")
         self.add("attempt_started", "a-0002", "2026-12-11T10:00:00+08:00")
-        self.add("stop_requested", "a-0001", "2026-12-11T10:05:00+08:00")
-        self.add("stop_requested", None, "2026-12-11T10:05:00+08:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002"]), ({"a-0001"}, set()))
+        for stopped in ("a-0001", "a-0002", None):
+            self.add("stop_requested", stopped, "2026-12-11T10:05:00+08:00")
+        self.assertEqual(self.history.read().person, {"a-0001", "a-0002"})
         self.add("attempt_resumed", "a-0001", "2026-12-11T11:00:00+08:00")
-        self.add("guard_rolled_back", None, "2026-12-11T11:30:00+08:00")
-        self.add("attempt_started", "a-0003", "2026-12-11T12:00:00+08:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"]),
-                         (set(), {"a-0001", "a-0002"}))
+        self.assertEqual(self.history.read().person, {"a-0002"})
         # By the order of the events, not their times: a clock that went back changes nothing.
         self.add("attempt_resumed", "a-0002", "2001-01-01T00:00:00+00:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"]), (set(), {"a-0001"}))
+        self.assertEqual(self.history.read().person, set())
         # A half-written last line waits for the next read.
         with open(self.log, "a") as f:
             f.write('{"time": "2026-12-11T12:01:00+08:00", "event": "stop_requested", "attempt": "a-0003"')

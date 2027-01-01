@@ -1,4 +1,4 @@
-"""Every contract the Kernel matches reads its old Chinese form and its English form alike (ADR-0038).
+"""What the Kernel stored in Chinese up to SIA 0.4.0 reads like what it stores now (ADR-0038).
 
 Each test feeds both forms to the reader a Kernel runs and asserts the same decision. The Chinese literals here are
 the old forms: stored records, locked Order bodies and older SIA versions still carry them.
@@ -15,12 +15,15 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from kernel import (core_review, desks, keeper, limits, merge, order_drafts, picking, resuming, runs,
+from kernel import (core_review, desks, keeper, merge, order_drafts, picking, resuming, runs,
                     self_check, triage)
 from kernel.records import attempt_text, run_heading
 from kernel.version_flow import _not_confirmed
 
 REPO = Path(__file__).resolve().parent.parent
+# Word for word what a Kernel up to SIA 0.4.0 stored.
+OLD_STOP, OLD_NO_ANSWER = "决定方叫停。所有智能体已结束，现场保留。", "决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"
+OLD_WHAT, OLD_SAYS, OLD_WHY, OLD_NOTE = "选活提出的工作项", "选活 Run 说需要你取舍：", "为什么要你批准：", "选活这一轮自己的说明："
 
 
 def record(number: int, **fields) -> dict:
@@ -31,28 +34,45 @@ def record(number: int, **fields) -> dict:
 class StoppedByAPerson(unittest.TestCase):
     """A12. A Run a person stopped never carries on by itself, whatever wrote its record."""
 
+    def read(self, **fields):
+        """This stopped Run's record, as each reader in the Kernel gets it from its file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (at := self.store(Path(tmp), service=False)).save(record(1, status="stopped", **fields))
+            [a], [same] = at.all(), at.current()
+            self.assertEqual([a, a], [same, at.get("a-0001")])
+            return a
+
     def decide(self, **fields):
-        v = resuming.decide({"id": "a-0001", "number": 1, "status": "stopped", **fields}, resuming.Now(1e9, can_start=True))
+        v = resuming.decide(self.read(**fields), resuming.Now(1e9, can_start=True))
         return v.when, v.cause
 
     def test_the_reason_in_either_language_and_the_kind_each_mean_a_person(self):
-        for fields in ({"reason": runs.STOPPED_REASON},
-                       {"reason": "决定方叫停；内核进程没有按时回应，内核直接结束了所有智能体。"},
-                       {"reason": "Stopped by the decision maker. All agents have ended; the workspace is kept."},
-                       {"reason": "stopped by the decision maker"},
-                       {"stop_kind": "person", "reason": runs.STOPPED_REASON},
-                       {"stop_kind": "person", "reason": "Stopped by the decision maker."},
+        for fields in ({"reason": runs.STOPPED_REASON}, {"reason": runs.NO_ANSWER_REASON},
+                       {"reason": OLD_STOP}, {"reason": OLD_NO_ANSWER},
+                       {"stop_kind": "person", "reason": runs.STOPPED_REASON}, {"stop_kind": "person", "reason": OLD_STOP},
                        {"stop_kind": "person", "reason": ""}):
             with self.subTest(fields):
                 self.assertEqual(self.decide(**fields), ("person", "person"))
 
     def test_a_stop_by_the_service_still_carries_on_in_either_language(self):
-        self.assertEqual(self.decide(stop_kind="service", reason=runs.STOPPED_REASON), ("now", "service"))
+        for reason in (runs.STOPPED_REASON, OLD_STOP):
+            self.assertEqual(self.decide(stop_kind="service", reason=reason), ("now", "service"))
+
+    def test_a_person_reads_the_same_words_for_either_record(self):
+        for kind, who in (("person", "You stopped it."), ("service", "The system ended SIA"), ("guard", "The guard's emergency stop ended it.")):
+            for now_, before, how in ((runs.STOPPED_REASON, OLD_STOP, "Everything it ran has ended"),
+                                      (runs.NO_ANSWER_REASON, OLD_NO_ANSWER, "It did not answer in time")):
+                recorded = runs.by_whom({"stop_kind": kind}, now_)
+                self.assertEqual(self.read(stop_kind=kind, reason=before), a := self.read(stop_kind=kind, reason=recorded))
+                said = resuming.reason_text(a)
+                self.assertTrue(said.startswith(f"{who}") and f" {how}" in said and said.endswith(", and the workspace is kept."), said)
+                self.assertEqual(recorded == said, kind != "person", "only a person is addressed in other words than the record's")
+        self.assertEqual(resuming.reason_text({"stop_kind": "crash", "reason": "Its process ended."}), "Its process ended.")
 
     def store(self, tmp: Path, *, service: bool):
         k = SimpleNamespace(kernel_dir=tmp, state_dir=tmp / "state", stopped_by_service=lambda: service,
                             record=SimpleNamespace(event=lambda *a, **kw: None, write_summary=lambda *a: None))
-        return runs.RunStore(k, lambda a: None, lambda k, a: None, lambda a: False)
+        return runs.RunStore(k, lambda k, a: None, lambda a: False)
 
     def test_a_persons_stop_is_written_with_its_kind_over_any_left_from_before(self):
         for left in (None, "service", "crash", "github", "plan"):
@@ -67,7 +87,7 @@ class StoppedByAPerson(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a = record(1, status="running", spent_usd="0")
             self.store(Path(tmp), service=True).end_segment(a, runs.Paused.stopped())
-            self.assertEqual(a["stop_kind"], "service")
+            self.assertEqual((a["stop_kind"], a["reason"].startswith("The system ended SIA")), ("service", True), a["reason"])
 
 
 class KeeperStatus(unittest.TestCase):
@@ -118,32 +138,33 @@ class PickedOrderInInbox(unittest.TestCase):
         self.assertIsNone(keeper.draft_in("no draft here"))
 
     def test_the_screened_body_reads_either_form_of_the_lines_before_it(self):
-        for why, note in ((picking.WHY_ASKED, picking.OWN_NOTE), (picking.WHY_ASKED_EN + " ", picking.OWN_NOTE_EN + " ")):
+        for why, note in ((picking.WHY_ASKED + " ", picking.OWN_NOTE + " "), (OLD_WHY, OLD_NOTE)):
             with self.subTest(why=why):
                 content = f"#5 title\n{why}it names the Kernel.\n{note}fine\n\nthe body\nline 2"
                 self.assertEqual(keeper.screened_body(content, 5, "title"), "the body\nline 2")
                 self.assertIsNone(keeper.screened_body(content.replace(why, "something else: "), 5, "title"))
 
     def test_an_order_is_known_by_either_what(self):
-        for what in (picking.APPROVAL_WHAT, picking.APPROVAL_WHAT_EN):
-            self.assertTrue(keeper._is_order({"kind": "approval", "what": what}))
+        for what in (picking.APPROVAL_WHAT, OLD_WHAT):
+            item = {"kind": "approval", "what": what, "content": picking._order_ask(5, "title", "why", "body")}
+            self.assertTrue(keeper._is_order(item))
+            self.assertEqual(picking.order_asked(item), 5)
         self.assertFalse(keeper._is_order({"kind": "approval", "what": triage.LABEL_APPROVAL}))
 
     def test_the_question_body_drops_either_opening(self):
         a = {"number": 3, "id": "a-0003"}
-        for says in (picking.DECISION_SAYS, picking.DECISION_SAYS_EN):
-            n = {"id": "which one?", "text": f"{says}which one?\n选项 1：a\n选项 2：b"}
-            self.assertIn("\n\nwhich one?\n\n选项 1：a\n选项 2：b\n", picking._question_body(a, n))
+        for says in (picking.DECISION_SAYS, OLD_SAYS):
+            n = {"id": "which one?", "text": f"{says}which one?\nOption 1: a\nOption 2: b"}
+            self.assertIn("\n\nwhich one?\n\nOption 1: a\nOption 2: b\n", picking._question_body(a, n))
 
 
 class StoredMarks(unittest.TestCase):
 
-    def test_a10_the_project_mark_in_either_language_is_no_refusal(self):
-        a = {"order": {"desk": "front", "number": 3}}
-        for mark in (desks.old_kernel_mark(a), desks.OLD_KERNEL_EN.format("front")):
-            self.assertTrue(desks.is_old_kernel_mark(a, mark))
-        self.assertFalse(desks.is_old_kernel_mark(a, "项目 front 没有登记"))
-        self.assertFalse(desks.is_old_kernel_mark({}, desks.old_kernel_mark(a)))
+    def test_a10_the_mark_that_a_project_run_got_is_no_refusal(self):
+        mark, a = "这次 Run 的单在 front 仓库，要用 ADR-0027 之后的 Kernel 接着做", {"order": {"desk": "front", "number": 3}}
+        self.assertTrue(desks.is_old_kernel_mark(a, mark))
+        self.assertFalse(desks.is_old_kernel_mark(a, "Project front is not registered"))
+        self.assertFalse(desks.is_old_kernel_mark({}, mark))
 
     def test_a11_an_approval_note_already_there_in_either_language_is_not_added_again(self):
         for by in (desks.BY_PERSON, desks.BY_SIA):
@@ -154,15 +175,11 @@ class StoredMarks(unittest.TestCase):
                 self.assertEqual(desks.without_note(body, "only the API", by), "body")
                 self.assertNotEqual(desks.with_note(body, "another note", by), body)
 
-    def test_a14_a_refusal_to_start_reads_the_same_in_either_language(self):
-        for prefix in (limits.REFUSED, limits.REFUSED_EN):
-            self.assertEqual(limits.refusal_reason(limits.ConfigError(prefix + "limits are missing.")),
-                             "limits are missing.")
-
     def test_a17_a_confirmed_placeholder_counts_in_either_language(self):
-        for zh, en in merge.PLACEHOLDERS_EN.items():
-            for lost, confirmed in ((zh, zh), (zh, en), (en, zh)):
-                self.assertEqual(_not_confirmed({"f": [lost, "x"]}, {"f": [confirmed]}), {"f": ["x"]})
+        self.assertEqual(set(merge.STORED_BEFORE), {merge.BACK_AGAIN, merge.GONE, merge.DIFFERENT, merge.BINARY})
+        for line, before in merge.STORED_BEFORE.items():
+            for confirmed in (line, before):
+                self.assertEqual(_not_confirmed({"f": [line, "x"]}, {"f": [confirmed]}), {"f": ["x"]})
 
 
 class CoreReviewAnswer(unittest.TestCase):

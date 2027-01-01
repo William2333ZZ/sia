@@ -109,7 +109,7 @@ class Init(Case):
                 self.assertEqual(raw["github"], {"kind": "local"})
                 self.assertEqual(raw["agent"], {"slots": [{"implementer": agent, "reviewer": agent}]})
                 entry = f"python3 {REPO / 'bin' / 'sia'} --home {self.home}"
-                for line in (f"1. {entry} {login}", f"2. {entry} doctor", f"3. {entry} project onboard <your project folder>",
+                for line in (f"1. {entry} {login}", f"2. {entry} doctor", f"3. {entry} project onboard <your project folder, or owner/repo>",
                              f"4. {entry} serve"):
                     self.assertIn(line, out)
                 if agent == "cursor":
@@ -212,6 +212,8 @@ class PrintedCommands(Case):
         python.unlink()
         python.symlink_to(other)
         self.assertEqual(says(), [sys.executable, str(kernels.entry()), *rest], "`sia` would start with another Python")
+        with mock.patch.dict(os.environ, SIA_GAVE_WAY="/Users/x/conda/bin/python3"):
+            self.assertEqual(says(), ["sia", *rest], "that other one gives way to this one each time (bin/sia)")
         python.unlink()
         python.symlink_to(sys.executable)
         command.unlink()
@@ -252,6 +254,19 @@ class Doctor(Case):
         for line in ("ok    Python 3.", "ok    sandbox: a program runs in it", "ok    git version",
                      "is complete", "GB free", "Nothing required is missing."):
             self.assertIn(line, out)
+
+    def test_gh_is_needed_as_soon_as_something_is_on_github(self):
+        folder, shop = {"repo": "local/front", "check": ["true"]}, {"repo": "ann/shop", "check": ["true"]}
+        gone, there = launcher.Found("gh", "gh", None, ("/x/gh",)), launcher.Found("gh", "gh", "/usr/bin/true", ())
+        for github, projects, needed in (({"kind": "local"}, {}, False), ({"kind": "local"}, {"front": folder}, False),
+                                         ({"kind": "local"}, {"front": folder, "shop": shop}, True), ({"kind": "gh", "repo": "ann/sia"}, {}, True)):
+            for found, login, fix in ((gone, "", "`gh auth login`"), (there, "", "Log in: `gh auth login`."),
+                                      (there, None, "Look at the internet connection.")):
+                with self.subTest(github=github, projects=list(projects), gh=found.path, login=login), \
+                        mock.patch.object(github_channel, "gh_account", lambda: (found, login, "gh is not there")):
+                    last = doctor._gh({"github": github, "projects": projects})[-1]
+                    self.assertEqual((last.ok, "Only Orders or projects on GitHub need it" in last.fix), (False if needed else None, not needed))
+                    self.assertIn(fix, last.fix)
 
     def test_the_room_that_it_asks_for(self):
         self.make()

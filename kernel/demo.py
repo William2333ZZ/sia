@@ -27,7 +27,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from kernel import console, doctor, runs, supply
+from kernel import console, doctor, launcher, runs, supply
 
 FORM = "The demo makes a home of its own and takes none. Run it without --home: sia demo"
 STOP_SECONDS = 20  # after Ctrl-C the Kernel stops its agents itself; one that does not end in time is killed
@@ -174,7 +174,7 @@ def _play(root: Path, yes: bool) -> bool:
     _run(root, *git, "add", "-A")
     _run(root, *git, "commit", "-q", "-m", "A sample project")
     sia = (sys.executable, str(doctor.ENTRY), "--home", str(home))
-    _run(root, *sia, "project", "onboard", str(app), "--check", f"{shlex.quote(sys.executable)} -m unittest")
+    _run(root, *sia, "project", "onboard", str(app), "--check", f"{shlex.quote(launcher.python())} -m unittest")
     _run(root, *sia, "order", "add", "--project", APP, "--title", TITLE, "--body-file", "order.md")
     say(f"Project:   {APP}, a small Python program with one test", f"Order #1:  {TITLE}", f"           {ORDER}")
     if yes:

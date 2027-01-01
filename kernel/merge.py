@@ -99,24 +99,23 @@ def lost_lines(first_base: Path, current: Path, original: Path, candidate: Path)
 
 
 # The lines that stand for a whole file in `lost`. A reviewer's confirmation is stored on the Run (overwrite_confirmed)
-# and compared with them later, maybe by another Kernel: written in Chinese for now, either language counts as the
-# same line (ADR-0038).
-BACK_AGAIN = "（别的尝试删掉了这个文件，候选版本里它又回来了）"
-GONE = "（别的尝试改过的这个文件，在候选版本里整个不见了）"
-DIFFERENT = "（这个文件和新的运行版本不一样）"
-BINARY = "（二进制文件和新的运行版本不一样）"
-PLACEHOLDERS_EN = {
-    BACK_AGAIN: "(Another Run deleted this file, and it is back in the candidate)",
-    GONE: "(Another Run changed this file, and it is gone from the candidate)",
-    DIFFERENT: "(This file is not the same as in the new current version)",
-    BINARY: "(This binary file is not the same as in the new current version)",
+# and compared with them later, maybe by another Kernel.
+BACK_AGAIN = "(Another Run deleted this file, and it is back in the candidate)"
+GONE = "(Another Run changed this file, and it is gone from the candidate)"
+DIFFERENT = "(This file is not the same as in the new current version)"
+BINARY = "(This binary file is not the same as in the new current version)"
+# What a Kernel up to SIA 0.4.0 stored for each of them (ADR-0038).
+STORED_BEFORE = {
+    BACK_AGAIN: "（别的尝试删掉了这个文件，候选版本里它又回来了）",
+    GONE: "（别的尝试改过的这个文件，在候选版本里整个不见了）",
+    DIFFERENT: "（这个文件和新的运行版本不一样）",
+    BINARY: "（二进制文件和新的运行版本不一样）",
 }
-_TWINS = {**PLACEHOLDERS_EN, **{en: zh for zh, en in PLACEHOLDERS_EN.items()}}
 
 
 def same_line(line: str) -> set[str]:
-    """The line and its twin in the other language, if it is one of the placeholders above."""
-    return {line, _TWINS[line]} if line in _TWINS else {line}
+    """The line, and what an older Kernel stored for it when it stands for a whole file."""
+    return {line, STORED_BEFORE.get(line, line)}
 
 
 def _missing(theirs: bytes, result: bytes) -> list[str]:

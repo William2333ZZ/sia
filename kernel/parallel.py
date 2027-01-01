@@ -86,7 +86,10 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
     seq = len(list(log_dir.glob("worker-*.log"))) + 1
     log = open(log_dir / f"worker-{seq}.log", "w")
     # The supervisor starts from the Kernel recorded when this Run began (a Kernel switch does not touch Runs already started, #88).
-    code = kernels.code_root(k, k.runs.get(attempt_id))
+    a = k.runs.get(attempt_id)
+    if kernels.taken_out(k, a.get("kernel")):
+        kernels.stamp(k, a)
+    code = kernels.code_root(k, a)
     k.record.event("worker_started", attempt_id, action=action, code=str(code))
     with log:
         return subprocess.Popen([sys.executable, "-I", "-c", WORKER_BOOT, str(code), str(k.home), attempt_id,
@@ -96,10 +99,11 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
 
 # ---------------------------------------------------------------- dispatch
 
-def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: "") -> tuple[int, str]:
+def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: "", by_the_job: bool = False) -> tuple[int, str]:
     """Dispatch. The approved Orders are the queue: whichever slot frees up takes the next one. When the queue is empty
     and all slots are free, it stays and waits for new approvals (`sia stop` or Ctrl-C stops it); with until_idle it
-    stops and reports (#39). held_back: whether the service has to leave SIA stopped, and what to say then."""
+    stops and reports (#39). held_back: whether the service has to leave SIA stopped, and what to say then. by_the_job: the
+    service started this, so the record says it."""
     target = kernels.should_reexec(k)
     if target is not None:  # the decision maker switched Kernels: the dispatcher starts straight from the current one (#88)
         kernels.reexec(k, target, "serve_start")
@@ -121,7 +125,7 @@ def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: ""
     except (limits.ConfigError, runs.Refused, decision.Damaged) as e:
         k.record.event("start_refused", None, request="serve", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
-    k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
+    k.record.event("serve_started", None, parallel=cfg.parallel_attempts, **({"by": "service"} if by_the_job else {}))
     out = Pool.open(k, cfg, desk, dm, resume=[], resident=not until_idle).run()
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)  # a normal stop leaves no heartbeat. A crash or a kill does not get here, so the file stays for the guard
@@ -130,7 +134,15 @@ def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: ""
 
 def _forget_old_stop(k) -> None:
     """A stop that no one took up before does not apply to the dispatcher that has just taken the lock. One that comes from now on
-    does, also while it still checks that the programs can log in."""
+    does, also while it still checks that the programs can log in, and so does one that came while this dispatcher changed to
+    another Kernel. A stop by the service was for the dispatcher before this one. When that one had to end before its Runs did, as
+    the guard gives it a few seconds only, they stop first and then go on here."""
+    if os.environ.pop(kernels.CHANGED_OVER, "") == str(os.getpid()):
+        return
+    if k.stopped_by_service():
+        k.see_stopped([a for a in k.runs.current() if runs.is_running(a)], runs.is_running)
+        if not k.stopped_by_service():
+            return  # `sia stop` came meanwhile
     if not any(runs.is_running(a) for a in k.runs.current()):
         k.stop_switch.unlink(missing_ok=True)
 
@@ -138,6 +150,14 @@ def _forget_old_stop(k) -> None:
 def _heartbeat(k) -> Path:
     """The dispatch loop's heartbeat file: the guard (guard/) reads its change time to tell whether dispatch is stuck (ADR-0023 point 6)."""
     return k.kernel_dir / "state" / "dispatcher-heartbeat"
+
+
+def was_there_lately(k, seconds: float) -> bool:
+    """Whether a dispatcher gave its heartbeat in the last `seconds`. One that stopped leaves none."""
+    try:
+        return 0 <= time.time() - _heartbeat(k).stat().st_mtime < seconds
+    except OSError:
+        return False
 
 
 def _beat(k) -> None:
@@ -214,8 +234,9 @@ class Pool:
     seen_approvals: list | None = None
     github_error: str = ""
     github_fails: int = 0  # how many times in a row GitHub was unreachable when taking Orders
-    said_held: dict[str, str] | None = None  # the gates {program: kind} that the last idle report was about; None: nothing held new work
-    idle_since: int | None = 0  # while resident: where in touched to count from since the last idle report; None means idle now (already reported)
+    said_idle: tuple = ()  # the last idle report: (the gates {program: kind} that held new work then, None: nothing did). (): none yet
+    said_upto: int = 0  # while resident: how many entries touched had at the last idle report
+    idle_now: bool = False  # nothing is at work, and that was reported
     drain_told: bool = False
     no_start: str = ""  # why no worker could start, when that was last looked at
     looks: dict[str, threading.Thread] = field(default_factory=dict)  # under way: a look at a login that is on record as broken
@@ -323,7 +344,7 @@ class Pool:
         """Reread a changed Kernel config, and switch Kernels (#88). False: draining, nothing new this round."""
         k, dm, conf = self.k, self.dm, self.conf
         if self.desk is not None and self.switch_first():
-            return True
+            return not k.stop_requested()
         # The Kernel config changed (slots, places, limits): reread it before dispatching new Runs; Runs already going are not touched (#88).
         conf.refresh(dm)
         self.cfg, self.team = conf.cfg, conf.team
@@ -346,8 +367,8 @@ class Pool:
                     dm.report(f"SIA should switch to Kernel {target.name}, but it would not start now, so SIA does not switch yet and "
                               f"goes on dispatching. It switches by itself once this is fixed. Reason: {conf.why_not()}")
             elif target is not None and all(_taken_over(k, i, p) for i, p in self.workers.items()):
-                self.end_ask()
-                kernels.reexec(k, target, "rolling")
+                self.change_over(target)
+                return False
         if self.desk is not None and kernels.draining(k):
             time.sleep(POLL_SECONDS * 2)
             return False
@@ -400,8 +421,20 @@ class Pool:
         if not self.asked_new[2]:
             return False
         if all(_taken_over(k, i, p) for i, p in self.workers.items()):
-            kernels.reexec(k, target, "rolling")
+            self.change_over(target)
         return True
+
+    def change_over(self, target: Path) -> None:
+        """Go on as Kernel `target` in this process. It comes back from here only when a stop was asked for, which the next round sees.
+        One that comes later is not lost either: a signal ends this process at once, and the word of `sia stop` waits for the new
+        code (_forget_old_stop)."""
+        k = self.k
+        self.end_ask()
+        k.catch_stop_signals(False)
+        if not k.stop_requested():
+            os.environ[kernels.CHANGED_OVER] = str(os.getpid())
+            kernels.reexec(k, target, "rolling")
+        k.catch_stop_signals()
 
     def end_ask(self) -> None:
         """End and reap the check process of switch_first when one is still there, so none is left behind (#878)."""
@@ -548,7 +581,7 @@ class Pool:
         # session), with a cap on the count. Whether and when is decided only by resuming.decide (ADR-0033).
         busy = {*self.workers, *self.adopted, *resuming.requested(k)}
         for a, v in self.resumer.verdicts(k.runs.current(), busy, can_spawn, closed):
-            if v.used_up:
+            if v.news:
                 self.resumer.hand_over(a, v, dm)
             if not v.resume or room.full:
                 continue
@@ -585,7 +618,8 @@ class Pool:
         started = False
         # One Order has at most one unended Run at a time: Runs at work, stopped, waiting for the decision maker, or
         # passed review and not yet swapped in all hold it.
-        doing = dispatch.doing(k, {*self.workers, *self.adopted})
+        at_work = {*self.workers, *self.adopted}
+        doing = dispatch.doing(k, at_work)
         taken = desks.on(desk, doing)
         seated = (lambda p: room.new_seat(p or seats.SIA, closed) is not None) if self.team.assigned else None
         try:
@@ -617,7 +651,7 @@ class Pool:
             return False
         if item is None and not self.github_error and room.new_seat(seats.SIA, closed) is not None:
             # The queue is empty and a slot is free: start a picking Run if it is time, which takes a slot too (kernel/picking.py, ADR-0024).
-            a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats)
+            a = picking.maybe_start(k, cfg, desk, dm, taken, room.has_own_seats, at_work)
             if a is not None:
                 kernels.stamp(k, a)
                 started = self.launch(a["id"], "start", room.new_seat(seats.SIA, closed)) \
@@ -642,28 +676,27 @@ class Pool:
         if kept == "finished":
             self.next_look = 0.0  # it may have reopened dispatch or approved an Order: look again at once
         if started or self.workers or self.adopted:
-            if self.idle_since is None:
-                self.idle_since = len(self.touched) - (1 if started else 0)
+            self.idle_now = False
         if not self.workers and not self.adopted and not started and not self.resume and not kept \
                 and not self.queues.pending and not self.looks:
             if not self.resident:
                 return self.desk is not None and time.monotonic() >= self.next_look  # a gate opened just now: look for its Orders first
             # just went idle (with GitHub unreachable it is unknown whether the queue is empty, so say nothing): report
             # once, then wait quietly without repeating
-            if self.idle_since is not None and not self.github_error:
-                self.say_idle(self.touched[self.idle_since:])
-                self.idle_since = None
+            if not self.idle_now and not self.github_error:
+                self.say_idle(self.touched[self.said_upto:])
+                self.idle_now, self.said_upto = True, len(self.touched)
         time.sleep(POLL_SECONDS if started else POLL_SECONDS * 2)
         return True
 
 
     def say_idle(self, touched: list[str]) -> None:
-        """The idle report. While the same gates hold and no Run ended, the last one still says it all: a login that is tried again and
-        again opens its gate each time, for a call that is refused once more."""
+        """The idle report. While the same gates hold and no Run ended, the last one still says it all: a Run that waits for its login or
+        its model service is tried again and again, and SIA is idle after each try."""
         held = {p: g.kind for p, g in self.closed.items()} if self.kept_from() else None
-        if held is None or held != self.said_held or not all(runs.is_pending(self.k.runs.get(i)) for i in touched):
+        if (held,) != self.said_idle or not all(runs.is_pending(self.k.runs.get(i)) for i in touched):
             _idle_report(self.k, self.dm, touched, held is not None)
-        self.said_held = held
+        self.said_idle = (held,)
 
 
 class InUse:

@@ -8,6 +8,7 @@ tests.test_projects -v
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
@@ -23,8 +24,8 @@ from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import (claude_login, config, desks, dispatch, order_ops, project_flow, project_queues, project_tree, projects, review_copy,
-                    runs, status, workflow_host)
+from kernel import (claude_login, config, desks, dispatch, filelock, order_ops, project_flow, project_queues, project_tree, projects,
+                    publish, review_copy, runs, status, workflow_host)
 from kernel.github_channel import FakeGitHub
 from kernel.supervisor import Kernel
 from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_says
@@ -269,6 +270,58 @@ class Delivered(Case):
         self.assertEqual(self.files_on_main(), {"README.md": "front end\n"}, "main stays as it was")
         self.assertEqual(gates.failure_streak(supervisor.Kernel(self.home.path), 1), {})
 
+    def left_open(self) -> tuple:
+        """(Kernel, GitHub, Run, number) of work whose pull request is open."""
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=1)
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "merge_projects": False}))
+        self.seed({"README.md": "front end\n"})
+        self.register()
+        self.file_for()
+        self.serve()
+        k, gh, (a,) = Kernel(self.home.path), self.project_gh(), self.home.attempts()
+        self.assertEqual(gh.get_pr(a["project"]["pr"])["state"], "open")
+        return k, gh, a, a["project"]["pr"]
+
+    def test_a_pull_request_of_work_that_was_refused_is_closed_or_the_person_hears_that_it_may_be_open(self):
+        k, gh, a, number = self.left_open()
+        kept = gh._load()
+        # As a process leaves it that was killed right after it opened the second one.
+        a["project"]["pr"], earlier = number + 1, {**kept["prs"][str(number)], "number": number + 1, "state": "closed"}
+        gh._write({**kept, "prs": {**kept["prs"], str(number + 1): earlier}, "private": False})
+        with mock.patch("kernel.github_channel.READ_RETRY_DELAYS", ()):
+            waits = project_flow._goes_back(k, a, project_tree.project(a), None, "Its check failed")
+            self.assertIn("run `sia project public front yes`", waits.ending.reason)
+            gh._write({**gh._load(), "private": True, "fail": {"find_pr": 1}})
+            self.assertRegex(project_flow._rejected(k, a, "Its check failed"),
+                             rf"^Its check failed\. So nothing was delivered; .* If branch sia/{a['id']} has an open one, close it: nobody is to merge it\.$")
+            self.assertEqual(gh.get_pr(number)["state"], "open")
+            self.assertRegex(project_flow._rejected(k, a, "Its check failed"), r" stays as it is\.$")
+        self.assertEqual(gh.get_pr(number)["state"], "closed")
+
+    def test_only_a_pull_request_into_the_projects_branch_hands_its_work_in(self):
+        k, gh, a, number = self.left_open()
+        kept = gh._load()
+        ours = kept["prs"][str(number)]
+        theirs = {**ours, "number": number + 1, "base": "staging", "title": "Try it"}
+        for target in ("main", "develop"):  # somebody can give SIA's own another target too
+            gh._write({**kept, "prs": {str(number): {**ours, "base": target, "state": "merged"}}})
+            self.assertEqual(project_flow._landed(k, a), target == "main")
+            gh._write({**kept, "prs": {str(number): {**ours, "base": target}, str(number + 1): theirs}, "next_pr": number + 2, "fail": {"pr_comment": 1}})
+            # That only the comment is missing is nothing for the person to do.
+            self.assertRegex(project_flow._rejected(k, a, "Its check failed"), r" stays as it is\.$")
+            self.assertEqual([gh.get_pr(n)["state"] for n in (number, number + 1)], ["closed", "open"], target)
+        self.assertIn(f"Opened PR #{number + 2} into branch main", project_flow._land(k, a, k.config.startable(k)[0]).ending.reason)
+        self.assertEqual([(pr["base"], pr["title"] == "Try it") for pr in map(gh.get_pr, (number + 1, number + 2))], [("staging", True), ("main", False)])
+
+    def test_when_somebody_brought_the_same_in_the_person_hears_that_its_pull_request_may_be_open(self):
+        k, gh, a, number = self.left_open()
+        project_tree.git(self.remote(), "update-ref", "refs/heads/main", f"refs/heads/sia/{a['id']}")
+        gh._write({**gh._load(), "fail": {"find_pr": -1}})
+        with mock.patch("kernel.github_channel.READ_RETRY_DELAYS", ()):
+            self.assertRegex(project_flow._land(k, a, {}).ending.reason,
+                             rf"There is nothing to merge\. .* If branch sia/{a['id']} has an open one, close it: nobody is to merge it\.$")
+
     def test_merge_projects_is_true_or_false(self):
         self.home.setup({})
         f = self.home.kernel / "config.json"
@@ -315,6 +368,35 @@ class Delivered(Case):
         self.file_for()
         self.serve()
         self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt"])
+
+    def test_a_question_is_answered_also_when_the_tests_leave_files_behind(self):
+        """What they leave never gets into a change, so there is none that Review has to see, and the answer counts."""
+        leave = "mkdir -p out __pycache__ web/node_modules && echo x > out/log && echo x > __pycache__/t.pyc && ln -s /usr/bin web/node_modules/.bin"
+        self.home.setup({1: {"turns": [{"run": [["sh", "-c", leave]], "result": {"done": "The title is in README.md."}}]}}, parallel=2)
+        self.seed({"README.md": "front end\n", ".gitignore": "out/\n"})
+        self.register()
+        n = self.file_for(title="where is the title?")
+        self.serve()
+        a = self.home.attempts()[0]
+        self.assertEqual([x["code"] for c in self.home.calls() for x in c["ran"]], [0])
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        issue = self.home.gh.get_issue(n)
+        self.assertEqual(issue["state"], "closed")
+        self.assertIn("The title is in README.md. Nothing was changed, so front stays as it is.", issue["comments"][-1])
+        self.assertEqual(sorted(self.files_on_main()), [".gitignore", "README.md"])
+        self.assertEqual([c["role"] for c in a["calls"]], ["implementer"])
+
+    def test_what_the_tests_leave_after_the_review_does_not_undo_it(self):
+        script = impl_writes({"app.txt": "x\n", "out/log": "x\n"})
+        script["turns"][-1]["write_files"] = {"out/log": "the tests ran again\n", "node_modules/dep/index.js": "x\n"}
+        self.home.setup({1: script}, parallel=2)
+        self.seed({".gitignore": "out/\n"})
+        self.register()
+        self.file_for()
+        self.serve()
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(sorted(self.files_on_main()), [".gitignore", "app.txt"])
 
     def test_a_failing_check_delivers_nothing(self):
         self.home.setup({1: impl_writes({"other.txt": "x\n"})}, parallel=2)
@@ -365,6 +447,21 @@ class HandedBack(Case):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt"])
 
+    def test_an_order_whose_change_was_taken_out_after_the_hand_back_is_not_done(self):
+        """Also when the tests left files there, which are no part of a change."""
+        taken_out = {"delete_files": ["other.txt"], "run": [["sh", "-c", "mkdir node_modules && echo x > node_modules/x.js"]],
+                     "result": {"done": "The check does not pass with it, so I took it out."}}
+        self.home.setup({1: {**impl_writes({"other.txt": "x\n"}), "when_prompt": {"Kernel note: a check failed": {"turns": [taken_out]}}}}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        self.register()
+        n = self.file_for()
+        self.home.sia("serve", "--until-idle", timeout=300)
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("nothing of it is left, so the Order counts as not done. The Run's last words: “The check does not pass with it, so I took it out”.",
+                      a["reason"])
+        self.assertEqual(self.home.gh.get_issue(n)["state"], "open")
+
 
 class GitLayer(unittest.TestCase):
     """The Kernel's git: done straight on a mirror repo, without a whole Run. The independent review's probes (p1.sh, p2.py) all
@@ -376,6 +473,19 @@ class GitLayer(unittest.TestCase):
         self.repo = self.d / "mirror.git"
         git(self.d, "init", "-q", "--bare", str(self.repo))
         self.n = 0
+
+    def test_a_lock_goes_only_when_no_git_of_ours_can_hold_it_any_more(self):
+        dead, held = (self.repo / "refs" / "remotes" / "origin" / "main.lock", self.repo / "HEAD.lock"), self.repo / "packed-refs.lock"
+        dead[0].parent.mkdir(parents=True)
+        for lock in (*dead, held):
+            lock.touch()
+        for lock in dead:
+            os.utime(lock, (time.time() - publish.GIT_TIMEOUT_SECONDS - 60,) * 2)
+        with mock.patch.object(Path, "glob", side_effect=FileNotFoundError("a git took that folder away")):  # Python 3.10 and 3.11 say so
+            filelock.drop_dead_git_locks(self.repo)
+        publish.init_repo(self.repo)
+        self.assertEqual([lock for lock in (*dead, held) if lock.exists()], [held])
+        self.assertLess(publish.GIT_TIMEOUT_SECONDS, filelock.NO_GIT_LIVES_SO_LONG)
 
     def dir(self, files: dict[str, str] = {}, links: dict[str, str] = {}, x: tuple = ()) -> Path:
         self.n += 1
@@ -769,6 +879,17 @@ class Gates(unittest.TestCase):
         code, _ = landing.settle(k, a, project_flow.LINE, project_flow._land(k, a, None))
         self.assertEqual((code, k.finished[0]), (runs.EXIT_PAUSED, "stopped"))
 
+
+    def test_a_computer_that_fails_for_a_moment_is_not_held_against_the_work(self):
+        (self.d / "ws" / "impl").mkdir(parents=True)
+        for why in (OSError(errno.EAGAIN, "Resource temporarily unavailable"), subprocess.TimeoutExpired("git", 1)):
+            k = KernelStub(self.d)
+            a = {"id": "a-0001", "number": 1, "kind": "project", "request": "x", "status": "running", "active_seconds": 0.0, "calls": [],
+                 "history": [], "workspace": str(self.d / "ws"),
+                 "project": {"name": "front", "repo": "o/r", "branch": "main", "check": ["t"], "base_commit": None}}
+            with self.subTest(why), mock.patch.object(project_tree.subprocess, "run", side_effect=why):
+                said = project_flow._around(k, a, lambda: review_copy.done_gate(k, a))
+                self.assertEqual(k.finished and k.finished[0], "stopped", said)
 
     def test_waiting_for_the_landing_lock_gives_way_to_a_stop(self):
         k = KernelStub(self.d)
@@ -1390,7 +1511,7 @@ class PublicByThePersonsWord(PublicCase):
         self.assertEqual(pr["state"], "merged")
         for held, named in ((self.home.gh.get_issue(n)["title"], "the Order's title"), (a["change_note"], "what changed and why"),
                             ("Check command `", "your check command"), ("Written by AI: ", "the programs that did the work"),
-                            (f"you/orders#{n}", "the name of the repository with your Orders")):
+                            (f"you/orders#{n}", "when your Orders are on GitHub, the name of their repository")):
             with self.subTest(named):
                 self.assertIn(held, f"{pr['title']}\n{pr['body']}")
                 self.assertIn(named, agreed)

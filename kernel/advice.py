@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from kernel import (agents, calls, desks, gates, inbox, keeper, launcher, login_check, order_drafts, order_ops, picking, runs,
+from kernel import (agents, calls, desks, gates, inbox, keeper, launcher, order_drafts, order_ops, picking, runs,
                     step, supply, workflow_host)
 from kernel.decision import NO_OPINION
 from kernel.limits import ConfigError
@@ -277,7 +277,7 @@ def _give(k, round_id: str, began: float, finished, asked: list[Thing], extra: d
                                     lambda: limit - (time.monotonic() - started))
     extra.update(program=program, model=result.model or None, seconds=round(time.monotonic() - started, 2), tokens=result.tokens,
                  session=result.session_id)
-    login_check.went_through(k, program, ending, result, time.monotonic() - started)
+    gates.call_ended(k, program, ending, result, time.monotonic() - started)
     if result.stop is not None:  # its plan, login or model service
         step.hold(k, a, program, result, launcher.KEEPER)
     if ending == "ok":
@@ -596,9 +596,9 @@ _KINDS = {"limits or permissions": "what SIA may do", "credentials": "passwords 
           "deleting data": "deleting data", "money or accounts": "money or accounts", "repository visibility": "who can see the code"}
 _OWNER_ONLY = "SIA says that only you may decide on a part of it: {0}."
 _WHOLE_KINDS = {
-    order_drafts.KERNEL: inbox.CHANGES_KERNEL_PLAIN,
-    order_drafts.DISGUISE: "A part of its text looks as if it was disguised.",
-    order_drafts.INFERRED: "It holds an answer that AI guessed and nobody confirmed.",
+    order_drafts.REASON_EN[order_drafts.KERNEL]: inbox.CHANGES_KERNEL_PLAIN,
+    order_drafts.REASON_EN[order_drafts.DISGUISE]: "A part of its text looks as if it was disguised.",
+    order_drafts.REASON_EN[order_drafts.INFERRED]: "It holds an answer that AI guessed and nobody confirmed.",
     order_drafts.SECRET: "It has a password or a key written out in it.",
 }
 # What the Kernel says when it leaves something to a person (keeper.person_only, keeper.final_verdict and those beside them),
@@ -610,7 +610,7 @@ _PLAIN = tuple((re.compile(pattern), words) for pattern, words in (
     (r"it takes the ['\"]?(.*?)['\"]? Line \(", "It is work for the {0} Line, not for the one that SIA works on by itself."),
     (r"Too long: over the ", "It is longer than what SIA can read at once."),
     (re.escape(keeper.TOO_MANY_HITS), "It speaks of things like deleting data, money or passwords in too many places for SIA to check each."),
-    (r"contains invisible|has escapes nested|mixes ", _WHOLE_KINDS[order_drafts.DISGUISE]),
+    (r"contains invisible|has escapes nested|mixes ", _WHOLE_KINDS[order_drafts.REASON_EN[order_drafts.DISGUISE]]),
     (r"The title or body is empty", "It does not say what should be done."),
     (r"(?:judged a word screen hit a request|named something only a person may decide)[^\u300c]*\u300c(.*)\u300d$", _OWNER_ONLY),
     (r"cannot read this Order's draft|cannot be read which Run asks", "SIA cannot read all of what was recorded about it."),
@@ -628,9 +628,9 @@ def _kinds(kinds: Iterable[str]) -> str:
 def in_plain_words(why: str) -> str:
     """Why the Kernel leaves a thing to the person."""
     if m := re.search(r"judged by content that it involves: (.*)$", why):
-        kinds = m[1].split(", ")
+        kinds = order_drafts.named(m[1].split(", "))
         whole = next((_WHOLE_KINDS[x] for x in kinds if x in _WHOLE_KINDS), "")
-        return whole or f"It has words about {_kinds(order_drafts.KIND_EN.get(x, x) for x in kinds)}, and that is yours to decide."
+        return whole or f"It has words about {_kinds(kinds)}, and that is yours to decide."
     found = next(((words, m) for pattern, words in _PLAIN if (m := pattern.search(why))), None)
     return found[0].format(*(x if x.isdigit() else inbox.quoted(x) for x in found[1].groups())) if found else LEFT
 

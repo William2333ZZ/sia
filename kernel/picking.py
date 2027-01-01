@@ -65,7 +65,7 @@ from functools import partial
 from pathlib import Path
 
 from kernel import (agents, calls, decision, desks, filelock, gates, kernel_gate, landing, launcher, merge, ops, order_drafts,
-                    order_ops, projects, review_copy, runs, sandbox_run, supply, version_flow, workflow_host)
+                    order_ops, projects, resuming, review_copy, runs, sandbox_run, supply, version_flow, workflow_host)
 from kernel.limits import ConfigError, agent_of
 from kernel.records import Follower, brief, exactly_now, follow, now, warnings
 
@@ -96,17 +96,16 @@ DONE_BY_PLAIN = {"closed": "the Kernel checked it and closed it as not planned (
                  "not_closed": "the decision-maker agreed, but the Kernel's second check failed; not closed (settled)",
                  "refused": "the Kernel's check failed; not closed, not passed on (may be raised again if things change)"}
 SETTLED = ("closed", "asked", "person_closed", "kept_open", "not_closed")
-APPROVAL_WHAT = "选活提出的工作项"
+APPROVAL_WHAT = "Order proposed by picking"
 MAX_NOTES, NOTE_CHARS = 5, 2000
-DECISION_SAYS = "选活 Run 说需要你取舍："  # how one needs_decision passed as it is to the decision maker starts
-WHY_ASKED = "为什么要你批准："  # the inbox item's second line (order_ask_parts)
-OWN_NOTE = "选活这一轮自己的说明："  # the optional third line
-# The English forms of the four above (ADR-0038). Written once no Kernel that reads only the Chinese ones is left to
-# roll back to; read from now on.
-APPROVAL_WHAT_EN = "Order proposed by picking"
-DECISION_SAYS_EN = "The picking Run says you need to choose: "
-WHY_ASKED_EN = "Why you are asked to approve:"
-OWN_NOTE_EN = "Picking Run's own note:"
+DECISION_SAYS = "The picking Run says you need to choose: "  # how one needs_decision passed as it is to the decision maker starts
+WHY_ASKED = "Why you are asked to approve:"  # the inbox item's second line (order_ask_parts)
+OWN_NOTE = "Picking Run's own note:"  # the optional third line
+# How a Kernel up to SIA 0.4.0 wrote the four above. An inbox item and a Run keep them (ADR-0038).
+APPROVAL_WHATS = (APPROVAL_WHAT, "选活提出的工作项")
+OLD_DECISION_SAYS = "选活 Run 说需要你取舍："
+OLD_WHY_ASKED = "为什么要你批准："
+OLD_OWN_NOTE = "选活这一轮自己的说明："
 MAX_TOUCHED_FILES = 40
 # The current version's command that judges whether a draft can be dispatched (run at the root of the version tree;
 # the rules are in that version's docs/agents/picking-work.md): exit 0 can go, 3 cannot, 2 unreadable; anything else
@@ -290,16 +289,20 @@ def _picked_fail(k, s: Settings) -> bool:
     return bool(halt_reason(k, Settings(**{**vars(s), "max_empty_rounds": len(attempts) + 1}), attempts)[0])
 
 
-def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False) -> dict | None:
+def maybe_start(k, cfg, desk, dm, taken, elsewhere=lambda project: False, at_work=()) -> dict | None:
     """The dispatcher asks when "a slot is free and nothing can be dispatched this round": if it is time to pick, build
     one picking Run and hand it back (the dispatcher starts its supervisor).
     taken: Orders a Run is working on (or that stopped halfway).
-    elsewhere(project name): this project has its own seats (ADR-0027). Its queued Orders do not use SIA's slots and do not hold picking back."""
+    elsewhere(project name): this project has its own seats (ADR-0027). Its queued Orders do not use SIA's slots and do not hold picking back.
+    at_work: the ids of the Runs that a worker was sent to. Until it takes over, the Run's record still says what had stopped it."""
     s, _ = settings(k.config.raw())
     if not s.enabled:
         return None
     past = k.runs.kept("picking.past", None, lambda: _past(k.runs.all()))
     recent = k.runs.current(also=past.latest)
+    if any(a["id"] in at_work for a in _rounds(recent)):
+        return None
+    _bury(k, _rounds(recent))
     if waits_on(k, recent):
         return None  # no new round until they all end; then one starts by itself
     held = gate(k)
@@ -941,7 +944,7 @@ def _op_intake(k, a: dict, op: dict):
         elif order_drafts.off_line(order):
             why = order_drafts.off_line(order)
         elif kinds:
-            why = f"the Kernel judged by content that this Order involves: {', '.join(kinds)}; a person must approve it"
+            why = f"the Kernel judged by content that this Order involves: {order_drafts.in_words(kinds)}; a person must approve it"
         elif not s.auto_approve:
             why = "auto-approval is not on in the Kernel config (picking.auto_approve)"
         elif gates.person_pause(k):
@@ -1148,27 +1151,27 @@ def _file_item(gh, order: dict, title: str, body: str) -> int:
 def _order_ask(n: int, title: str, why: str, body: str, own: str = "") -> str:
     """The inbox item that asks to approve Order #n, as it is recorded; order_ask_parts reads it back. What a person
     sees of it is made in kernel/inbox.py."""
-    return f"#{n} {title}\n{WHY_ASKED}{why}。\n" + (f"{OWN_NOTE}{brief(own, NOTE_SHOWN)}\n" if own else "") + f"\n{body}"
+    return f"#{n} {title}\n{WHY_ASKED} {why}\n" + (f"{OWN_NOTE} {brief(own, NOTE_SHOWN)}\n" if own else "") + f"\n{body}"
 
 
 def order_ask_parts(content: str) -> tuple[str, str, str, str] | None:
     """The parts _order_ask put together: ("#n title", why a person is asked, the round's own note or "", the whole
     body). None if the content does not start that way."""
     lines = str(content).split("\n")
-    if len(lines) < 3 or not lines[1].startswith((WHY_ASKED, WHY_ASKED_EN)):
+    if len(lines) < 3 or not lines[1].startswith((WHY_ASKED, OLD_WHY_ASKED)):
         return None
-    at = 3 if lines[2].startswith((OWN_NOTE, OWN_NOTE_EN)) else 2
+    at = 3 if lines[2].startswith((OWN_NOTE, OLD_OWN_NOTE)) else 2
     if len(lines) <= at or lines[at] != "":
         return None
-    said = [x.removeprefix(zh).removeprefix(en).strip() for x, zh, en in
-            ((lines[1], WHY_ASKED, WHY_ASKED_EN), (lines[2], OWN_NOTE, OWN_NOTE_EN))]
+    said = [x.removeprefix(now_).removeprefix(before).strip() for x, now_, before in
+            ((lines[1], WHY_ASKED, OLD_WHY_ASKED), (lines[2], OWN_NOTE, OLD_OWN_NOTE))]
     return lines[0], said[0].removesuffix("\u3002"), said[1], "\n".join(lines[at + 1:])
 
 
 def order_asked(item: dict) -> int | None:
     """The Order this inbox item asks to approve; None when it asks for something else."""
     from kernel import keeper
-    return keeper.order_issue(item) if item.get("what") in (APPROVAL_WHAT, APPROVAL_WHAT_EN) else None
+    return keeper.order_issue(item) if item.get("what") in APPROVAL_WHATS else None
 
 
 def settle_items(dm, n: int) -> list[int]:
@@ -1383,11 +1386,22 @@ def _waiting_on(k, a: dict) -> tuple[list[str], list[str]]:
 
 
 def _stuck(k, a: dict) -> str:
-    """Why this Run gets no further until a person acts; "" when it can. Picking never waits on a stuck Run."""
-    if runs.given_up(a):
-        return "The Kernel gave up carrying it on"
+    """Why nobody knows when this Run gets further, or why it does not until a person acts; "" when it does. A round never waits on it."""
     if runs.is_stopped(a) and a.get("stop_kind") == "model_gone":
         return "Its model is not there"
+    if resuming.unanswered(k, a):
+        return "Its model service gave it no answer for a while"
+    return _dead(k, a)
+
+
+def _dead(k, a: dict) -> str:
+    """Why this Run gets no further until a person acts; "" when it goes on by itself, however long that takes, and when that person knows
+    of it: they stopped it themselves, or have something to decide."""
+    if not runs.is_pending(a):
+        return ""
+    v = resuming.verdicts(k, [a], ())[a["id"]]
+    if v.when == "person" and v.cause != "person":
+        return "It reached its limit, which only a person raises" if v.cause == "limit" else "Only a person can carry it on"
     try:
         used = agents.from_config(agent_of(k.config.raw())).programs
     except ConfigError:
@@ -1404,16 +1418,24 @@ def _in_progress(k, a: dict) -> bool:
 
 
 def waits_on(k, attempts: list[dict]) -> list[dict]:
-    """The Runs picking waits on before it starts a round: a round with no outcome yet, else the Runs the latest round
-    said it waits on that are still in progress. One stuck round is replaced by a new one. With two, the rounds
-    themselves keep failing, so picking waits for a person."""
+    """The Runs picking waits on before it starts a round: a round with no outcome yet, unless it is dead (_bury), else the Runs the
+    latest round said it waits on that are still in progress."""
     rounds = _rounds(attempts)
-    open_ = [a for a in rounds if runs.is_running(a) or runs.is_pending(a)]
-    if len(open_) > 1 or any(_in_progress(k, a) for a in open_):
+    if open_ := [a for a in rounds if (runs.is_running(a) or runs.is_pending(a)) and not _dead(k, a)]:
         return open_
     ended = [a for a in rounds if runs.is_succeeded(a) or runs.is_failed(a)]
     named = (ended[-1].get("picking") or {}).get("waiting_on") or [] if ended else []
     return [a for a in attempts if a["id"] in named and _in_progress(k, a)]
+
+
+def _bury(k, rounds: list[dict]) -> None:
+    """End each round that only a person could carry on: a new one looks at how things stand by then, so nothing is lost. It counts among
+    the rounds that produced nothing (halt_reason), so after a few of them picking stops and tells the person. Its program did not fail."""
+    for a in rounds:
+        if why := _dead(k, a):
+            if not (p := a["picking"]).get("settled"):
+                p.update(settled=True, ok=False, broken=f"{why}, so it ends here. It had stopped with: {a['reason']}")
+            k.runs.end_segment(a, runs.Finished.failed(_summary(a), refused_by="picking"))
 
 
 def _settle(k, a: dict, ok: bool, summary: str = ""):
@@ -1721,7 +1743,7 @@ def _ask_owner(k, a: dict, once) -> None:
 
 def _question_body(a: dict, n: dict) -> str:
     # The options are the lines after the question in the ask's text (kept as it was, so the record is unchanged).
-    options = n["text"].removeprefix(DECISION_SAYS + n["id"]).removeprefix(DECISION_SAYS_EN + n["id"]).strip()
+    options = n["text"].removeprefix(DECISION_SAYS + n["id"]).removeprefix(OLD_DECISION_SAYS + n["id"]).strip()
     return "\n".join([f"Run {a['number']} (picking, {a['id']}) asks you to decide:", "", n["id"], "", options, "",
                       "How to answer: leave a comment on this issue saying which you pick (or another idea). The next picking round reads your comment; "
                       "only comments your account wrote count."])

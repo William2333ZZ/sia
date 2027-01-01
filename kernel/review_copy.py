@@ -2,15 +2,16 @@
 
 `ensure_workspace` commits the workspace's baseline when a Run starts; `build_review_copy` builds the reviewer's
 copy as a commit on that baseline; `tree_digest` and `impl_digest` fingerprint the workspace, and `done_gate` is the
-last check before a Run counts as done. `last_try` hands a new Run what a failed one made of the same Order. Every git
-call runs with `_GIT_ENV`: no user or repository config, no hooks. The orchestrator ops `review_copy`, `run_checks` and
-`remote_check` are here too.
+last check before a Run counts as done. `last_try` hands a new Run what a failed one made of the same Order, and
+`pull_request` what is open on GitHub for it. Every git call runs with `_GIT_ENV`: no user or repository config, no
+hooks. The orchestrator ops `review_copy`, `run_checks` and `remote_check` are here too.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -32,7 +33,8 @@ FIXED_GIT_DATE = "2000-01-01T00:00:00+0000"
 # ====================================================================== when a Run starts
 
 
-START = "基线"  # what SIA's own part calls the commit that a change starts from
+START = "start"  # what SIA's own part calls the commit that a change starts from
+START_BEFORE = "基线"  # and what it called it up to 0.3.0: it looks for the message, or for the tag
 
 
 def ensure_workspace(k, a: dict) -> None:
@@ -49,8 +51,12 @@ def ensure_workspace(k, a: dict) -> None:
     base = baseline_dir(k, a)
     if base.exists():
         return
-    shutil.copytree(impl, base, symlinks=True, copy_function=copy_regular)
+    begun = base.with_name(f"{base.name}.begun")  # it gets its name last: a process killed before that has done nothing
+    shutil.rmtree(begun, ignore_errors=True)
+    shutil.rmtree(impl / ".git", ignore_errors=True)
+    shutil.copytree(impl, begun, symlinks=True, copy_function=copy_regular)
     _commit_baseline(impl)
+    begun.rename(base)
 
 
 def _commit_baseline(repo: Path, exact_names: bool = False) -> None:
@@ -70,8 +76,8 @@ def _commit_baseline(repo: Path, exact_names: bool = False) -> None:
         _git(repo, "config", "core.ignorecase", "false")
         _git(repo, "config", "core.precomposeunicode", "false")
     _git(repo, "add", "-A", "-f")
-    _git(repo, "commit", "-q", "--allow-empty", "-m", START)
-    for name in (START, "start"):  # tags, so that the `git diff <name>..HEAD` that a station types first works
+    _git(repo, "commit", "-q", "--allow-empty", "-m", f"{START} ({START_BEFORE})")
+    for name in (START, START_BEFORE):  # for the `git diff <name>..HEAD` that a station types first
         _git(repo, "tag", name)
 
 
@@ -106,10 +112,10 @@ def last_try(k, a: dict) -> None:
     last, into LAST_TRY. a["last_try"] has the stations told so (workflow_host.orchestrator_input).
     Only of a Run that Review judged: what any other left can be half a change. Not of one that another version overtook
     (`first_base`): its change was brought onto that version and can take out what came with it, and the check before the swap looks
-    only at what came in while a Run worked (version_flow), so nobody would ask the new one. A Run that was sent back with its own
-    change (merge_note) is further than that. Without all this a Run starts from nothing, so no fault here ends it."""
+    only at what came in while a Run worked (version_flow), so nobody would ask the new one. Without all this a Run starts from
+    nothing, so no fault here ends it."""
     into = Path(a["workspace"]) / LAST_TRY
-    if not _order(a) or a.get("phase", "work") != "work" or a.get("history") or a.get("merge_note"):
+    if not _order(a) or _has_begun(a):
         return
     a.pop("last_try", None)
     shutil.rmtree(into, ignore_errors=True)  # stopped before its first call was over, this Run begins once more
@@ -135,6 +141,51 @@ def last_try(k, a: dict) -> None:
     except Exception as e:  # noqa: BLE001
         shutil.rmtree(into, ignore_errors=True)
         k.record.event("last_try_left_out", a["id"], reason=brief(repr(e)))
+
+
+def _has_begun(a: dict) -> bool:
+    """Whether its first call is over. A Run that was sent back with its own change (merge_note) is further than that."""
+    return a.get("phase", "work") != "work" or bool(a.get("history") or a.get("merge_note"))
+
+
+PULL_REQUEST = "pull-request"  # beside LAST_TRY
+_RUN_BRANCH = re.compile(r"(?:^|[/-])a-\d{4,}$")  # SIA's own pull request for a Run
+
+
+def pull_request(k, a: dict) -> None:
+    """Before the first call of a Run: put what an open pull request changes, and what its author wrote, into PULL_REQUEST (ADR-0054). It is
+    the newest one by a trusted account that names this Order or is named in it. a["pull_request"] has the stations told so
+    (workflow_host.orchestrator_input). A Run keeps the one that it was given. A new try goes on with what the last one left (last_try)
+    instead. No fault here ends a Run."""
+    into, order = Path(a["workspace"]) / PULL_REQUEST, desks.order_of(a)
+    if a.get("pull_request") or not order or _has_begun(a):
+        return
+    shutil.rmtree(into, ignore_errors=True)
+    if a.get("last_try") or order.get("repo") != (a.get("project") or {}).get("repo"):  # the numbers of another repository
+        return
+    try:
+        gh, asked = desks.of_run(k, a).gh, f"{order['title']}\n{order['body']}"
+        pr = next((p for p in gh.open_prs() if not _RUN_BRANCH.search(p["head"]) and (
+            order["number"] in p["closes"] or _names(f"{p['title']}\n{p['body']}", gh.repo, order["number"])
+            or _names(asked, gh.repo, p["number"]))), None)
+        if pr is None:
+            return
+        change = gh.pr_diff(pr["number"]).encode(errors="surrogateescape")
+        if not 0 < len(change) <= MAX_LAST_CHANGE:
+            raise ValueError(f"the change of pull request #{pr['number']} has {len(change)} bytes")
+        into.mkdir()
+        (into / "change.patch").write_bytes(change)
+        (into / "text.md").write_text(f"# {pr['title']}\n\n{pr['body']}\n", encoding="utf-8")
+        k.record.event("pull_request_handed_on", a["id"], pull=pr["number"], bytes=len(change))
+        a["pull_request"] = {"number": pr["number"], "title": pr["title"]}
+    except Exception as e:  # noqa: BLE001
+        shutil.rmtree(into, ignore_errors=True)
+        k.record.event("pull_request_left_out", a["id"], reason=brief(repr(e)))
+
+
+def _names(text: str, repo: str, number: int) -> bool:
+    """Whether it says #number, or gives the address of that issue or pull request of this repository."""
+    return re.search(rf"(?:(?<![\w/])#|github\.com/{re.escape(repo)}/(?:issues|pull)/){number}(?!\w)", text, re.IGNORECASE | re.ASCII) is not None
 
 
 def failed_before(k, a: dict) -> dict | None:
@@ -198,7 +249,8 @@ def _place_lessons(k, a: dict) -> bool:
 
 def _seen(k, a: dict, copy: Path) -> dict:
     """The fingerprint of the copy the reviewer gets. It is computed from the Kernel's copy, not the work copy:
-    whether that changed after the copy does not matter."""
+    whether that changed after the copy does not matter. For a project done_gate goes by the tree. The digest and the
+    executables are there for an older Kernel, which goes by those when it takes the Run over."""
     base = baseline_dir(k, a) if a.get("kind") == projects.KIND else None
     seen = {"digest": impl_digest(a, copy, base), "executables": executables(copy, base)}
     if a.get("kind") == projects.KIND and a.get("phase", "work") == "work":
@@ -440,34 +492,39 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
     """The Kernel's check when the Workflow says "done": if the work copy changed from the baseline, there must be a
     review copy, the reviewer's verdict after it must be a pass, and the work copy must not have changed since.
     Otherwise return the reason (in plain words); if all hold, an empty string.
+    In a project only what the Kernel would push is a change: the tests there leave many files that it would not, also
+    when the Run only answers a question.
     root: the copy to check (the candidate the Kernel holds and will install); without it, the work copy."""
     c = runs.ctx(a)
-    root = root or Path(c["workspace"]) / "impl"
-    base = baseline_dir(k, a)
-    normalized = base if a.get("kind") == projects.KIND else None
+    root, base = root or Path(c["workspace"]) / "impl", baseline_dir(k, a)
+    is_project = a.get("kind") == projects.KIND
     try:
-        now_digest, now_executables = impl_digest(a, root, normalized), executables(root, normalized)
+        now = project_tree.candidate_tree(k, a, root) if is_project else (impl_digest(a, root), executables(root))
+    except zone_copy.CopyFailed as e:
+        return f"The work copy holds something the Kernel cannot read: {e}. It ends as a failure."
     except OSError as e:
+        if is_project:
+            raise  # the computer is at fault, not the work copy: the Run pauses (project_flow._around)
         return f"The work copy holds something the Kernel cannot read ({os.path.basename(e.filename or '')}: {e.strerror}). It ends as a failure."
-    if now_digest == impl_digest(a, base, normalized) and now_executables == executables(base, normalized):
+    if now == (project_tree.start_tree(k, a) if is_project else (impl_digest(a, base), executables(base))):
         return ""
     copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
     if not copies:
         return "The work copy changed, but the change never went to Review. The Kernel does not accept this as done, so it ends as a failure."
     last_copy = copies[-1]
     seen = c["history"][last_copy]["data"]
-    if seen.get("digest") != now_digest or seen.get("executables", now_executables) != now_executables:
+    if now != (seen.get("tree") if is_project else (seen.get("digest"), seen.get("executables", now[1]))):
         return ("The work copy changed again after Review, and the change was not reviewed. "
                 "The Kernel does not accept this as done, so it ends as a failure.")
     # Only the verdict the reviewer wrote after this review copy, in the round started with code-review, counts (not
-    # one written in passing at the end).
+    # one written in passing at the end), and none of a call that broke off.
     # If the locked Order changed after the review (an approved amend, locked again), the earlier verdict was on the
     # old text, so the new text needs a new verdict.
     amends = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "amend" and h.get("ok")
               and (h.get("data") or {}).get("approved")]
     since = max(last_copy, amends[-1] if amends else -1)
     verdicts = [h["result"].get("verdict") for h in c["history"][since + 1:]
-                if h.get("role") == "reviewer" and h.get("skill") == "code-review"
+                if h.get("role") == "reviewer" and h.get("skill") == "code-review" and h.get("ok")
                 and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
     if (not verdicts or verdicts[-1] != "pass") and amends and amends[-1] > last_copy:
         return ("After the locked Order was changed and locked again, the work did not pass Review (code-review) against the new locked text. "
@@ -475,6 +532,11 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
     if not verdicts or verdicts[-1] != "pass":
         return "The review copy did not pass Review (code-review). The Kernel does not accept this as done, so it ends as a failure."
     return ""
+
+
+def had_passed(k, a: dict) -> bool:
+    """Whether Review has passed the change, and it is still that change."""
+    return any(h.get("kernel") == "review_copy" and h.get("ok") for h in runs.ctx(a)["history"]) and not done_gate(k, a)
 
 
 def change_note(a: dict) -> str:

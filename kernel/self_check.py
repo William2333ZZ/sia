@@ -12,7 +12,6 @@ answer in advance.
 from __future__ import annotations
 
 import secrets
-import sys
 from pathlib import Path
 
 from kernel import calls, launcher, sandbox_run
@@ -32,9 +31,9 @@ def new_task() -> tuple[str, dict]:
     return text, {"file": file, "module": module, "output": token}
 
 
-def verify(kernel, a: dict) -> str:
-    """Score it. Return an empty string on a pass, or the reason in plain words on a fail. kernel/a: the supervisor
-    and the Run being checked."""
+def verify(kernel, a: dict) -> str | None:
+    """Score it. Return an empty string on a pass, the reason in plain words on a fail, or None when SIA was stopped
+    meanwhile. kernel/a: the supervisor and the Run being checked."""
     ctx = a["check"]
     expect = ctx["expect"]
     impl = Path(ctx["workspace"]) / "impl"
@@ -45,8 +44,10 @@ def verify(kernel, a: dict) -> str:
     boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
             "runpy.run_module(sys.argv[2], run_name='__main__')")
     kind, stdout, code = sandbox_run.run(
-        kernel, a, inst, launcher.Launch((sys.executable, "-I", "-c", boot, str(impl), expect["module"])), None,
+        kernel, a, inst, launcher.Launch((launcher.python(), "-I", "-c", boot, str(impl), expect["module"])), None,
         RUN_TIMEOUT_SECONDS, lambda: float(RUN_TIMEOUT_SECONDS))
+    if kind == "stopped":
+        return None
     if kind != "finished":
         return f"Running the new command did not end normally ({kind})"
     if code != 0 or stdout.strip() != expect["output"]:

@@ -510,12 +510,8 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
         argv = test_command(k, check)
     except (ValueError, ConfigError) as e:
         return False, f"Not registered: the check command cannot run. {str(e).rstrip('.')}."
-    here = desks.is_here(repo)
-    if here and not desks.sia(k).here:
+    if desks.is_here(repo) and not desks.sia(k).here:
         return False, "Not registered: a project that is a folder on this computer is connected with `sia project onboard <its folder>`."
-    if not here and desks.sia(k).here:
-        return False, (f"Not registered: this SIA keeps its Orders on this computer, and takes a project from a folder here. Write "
-                       f"`sia project onboard <your folder of {brief(repo, 80)}>`.")
     if not branch:
         branch = there.branch if there else "main"
         if not there and (new := registry({"projects": {name: {"repo": repo, "check": argv}}})[0]):
@@ -534,12 +530,14 @@ def add(k, name: str, repo: str, check: str, branch: str | None = None) -> tuple
     except config.Unchanged as e:
         return False, f"Not registered: {e}."
     k.record.event("project_registered", None, project=name, repo=repo, branch=branch, check=argv)
+    write = (f"`sia order add --project {name}` writes an Order for it" if desks.orders_of(k, registered(k)[name]).here else
+             f"Label an Order {LABEL_PREFIX}{name}")
     now = project_tree.Project(name, repo, branch, tuple(argv))
     if there is None or there.check != now.check:
         tests_found(k, now, None)
     hint = _branch_hint(k, now)
     return True, (f"Registered project {name}: branch {branch} of {repo}, check command `{now.check_text}`. "
-                  f"Label an Order {LABEL_PREFIX}{name}, and once approved it goes to this project." + hint)
+                  f"{write}, and once approved it goes to this project." + hint)
 
 
 def goal_of(k, name: str) -> str:
@@ -580,14 +578,16 @@ def set_queue(k, name: str, queue: str) -> tuple[bool, str]:
     except config.Unchanged as e:
         return False, f"Nothing changed: {e}."
     k.record.event("project_queue_set", None, project=name, queue=queue)
+    where = (f"kept on this computer. `sia order add --project {name}` writes one. " if desks.sia(k).here else
+             f"filed in SIA's repo, with the label {LABEL_PREFIX}{name}. ")
     return True, (f"{name}'s Orders are now filed in {p.repo}. Approve with `sia approve {name}#<number>`." if queue == "own" else
-                  f"{name}'s Orders are now filed in SIA's repo, with the label {LABEL_PREFIX}{name}. "
+                  f"{name}'s Orders are now {where}"
                   f"Orders in {p.repo} are no longer dispatched; their approval records stay.")
 
 
 # What everyone can read of SIA's work in a public repository, for the person who is about to allow it: a consent, so all of it.
 WHAT_IT_WRITES = ("its commits and pull requests, with the Order's title, what changed and why, your check command, the programs that "
-                  "did the work and the name of the repository with your Orders; on issues there, the Orders that SIA writes or "
+                  "did the work and, when your Orders are on GitHub, the name of their repository; on issues there, the Orders that SIA writes or "
                   "changes, its questions, your answers and its reasons")
 NOBODY_READS = "this project is a folder on this computer, and nobody else reads what SIA writes about it"
 STAYS_HERE = "This project is a folder on this computer, so its Orders are kept here too, and not in SIA's queue on GitHub"
@@ -783,9 +783,11 @@ def own_queue_problem(k, p: project_tree.Project) -> str:
         return f"{p.repo} has issues turned off. Turn them on first in the repo's settings on GitHub."
     left = _still_in_sia(k, p.name)
     if left:
-        return (f"SIA's repo still has unfinished work for {p.name}: {', '.join(left)}. If both stay, the same work is done twice.\n"
+        where, close = (("SIA's queue on this computer", "take it back with `sia order drop <number>`") if desks.sia(k).here else
+                        ("SIA's repo", "close it in SIA's repo on GitHub"))
+        return (f"{where} still has unfinished work for {p.name}: {', '.join(left)}. If both stay, the same work is done twice.\n"
                 "Going on or paused: wait for it to finish, or abandon it with `sia abandon <number>`. "
-                "Approved but not started: close it in SIA's repo on GitHub, "
+                f"Approved but not started: {close}, "
                 f"and after this change copy it to {p.repo} and approve it there. When all are settled, make this change again.")
     return ""
 
@@ -857,7 +859,7 @@ def list_text(k) -> str:
                 "connects one.")
     return "Registered outside projects:\n" + "\n".join(
         f"- {p.name}: branch {p.branch} of {p.repo}, {f'check command `{p.check_text}`' if p.has_tests else 'no tests yet'}"
-        + ("" if p.own_queue else f", Order label {LABEL_PREFIX}{p.name}") + "; goal: " + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
+        + ("" if p.own_queue or desks.sia(k).here else f", Order label {LABEL_PREFIX}{p.name}") + "; goal: " + (brief(p.goal, 200) or "not written yet (`sia project goal`)") + _line_said(k, p)
         + ("; everyone may read what SIA writes there" if p.public else "")
         + ("; SIA saves the versions of your folder" if p.saves else "")
         + (f"; installs packages from {', '.join(hosts)}" if (hosts := packages(k, p.name)) else "")

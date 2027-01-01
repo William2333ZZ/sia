@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from kernel import decision, desks, keeper, kernel_flow, kernels, onboard, own_commands, own_folder, publish, tidy, version_flow
-from kernel import changes, console, demo, desktop, doctor, model_login, runs, service, sia_switch, start, status, supply
+from kernel import changes, console, demo, desktop, doctor, model_login, runs, service, sia_switch, start, status, supply, wish
 from kernel.supervisor import Kernel
 
 
@@ -75,7 +75,7 @@ GUIDE = {
     "Begin": (("demo", "start <project folder>", "open"),
               ("init <home>", *supply.LOGINS)),
     "Give it work": (("order add", "approve <N>", "order drop <N>"),
-                     ("order hold <N>", "order back <N>", "order first <N>", "order list", "run \"<request>\"", "project", "line")),
+                     ("order hold <N>", "order back <N>", "order first <N>", "order list", "order write", "run \"<request>\"", "project", "line")),
     "See and answer": (("status", "inbox", "changes <N>", "lines"),
                        ("answer <item> \"<answer>\"", "accept <item>", "reject <item> \"<why>\"", "overrule <N>", "triage",
                         "triage-note", "keeper")),
@@ -258,7 +258,7 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     ln.add_argument("action", choices=("install", "list", "back"))
     ln.add_argument("name", nargs="?", help="for install, the directory (with line/ inside); for back, the Line name")
     od = sub.add_parser("order", description="File an Order, list them, or change your mind about one.").add_subparsers(
-        dest="action", required=True, metavar="{drop,hold,back,first,add,list}")
+        dest="action", required=True, metavar="{drop,hold,back,first,add,list,write}")
     for name, text, more in (
             ("drop", "Take it back: work on it stops", "It is closed as not planned"),
             ("hold", "Take your yes back: work on it stops and is kept", "SIA does not go on until you say so"),
@@ -274,6 +274,10 @@ def _parser() -> tuple[argparse.ArgumentParser, dict, dict[str, str]]:
     sp.add_argument("--title", default="", help="the change in one line")
     sp.add_argument("--body-file", help="the file that says what to change, where, and what counts as done")
     command("order list", "Show the Orders of the home's own queue", under=od)
+    sp = command("order write", "Have SIA draft an issue, for SIA's page", "It reads the talk with a person as JSON on standard input, and "
+                 "answers with a draft or with one question. Nothing is filed", under=od)
+    sp.add_argument("--project", help="which registered project the wish is about; none means SIA itself")
+    sp.add_argument("--json", action="store_true", help="needed: it answers with one JSON object")
     kp = command("keeper", "What the keeper did in your place",
                  "report shows what it proposed, how that compares with what you did, and its plan usage. read marks an item as read")
     kp.add_argument("what", choices=("report", "read"))
@@ -412,7 +416,8 @@ def _main(argv: list[str]) -> int:
     elif args.cmd == "run":
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":
-        code, report = kernel.serve(until_idle=args.until_idle, held_back=lambda: service.held_back(argv))
+        code, report = kernel.serve(until_idle=args.until_idle, held_back=lambda: service.held_back(argv), by_the_job=service.by_the_job())
+        code = service.its_end(kernel.home, code)
     elif args.cmd == "tidy":
         code, report = tidy.command(kernel, args.days, args.yes)
     elif args.cmd == "approve":
@@ -456,6 +461,8 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.order("add", args.project, args.title, args.body_file)
     elif args.cmd == "order" and args.action == "list":
         code, report = kernel.order("list")
+    elif args.cmd == "order" and args.action == "write":
+        code, report = wish.command(kernel, args.project, args.json)
     elif args.cmd == "order":
         code, report = kernel.order_move(args.action, args.number, getattr(args, "why", ""))
     elif args.cmd == "pause":

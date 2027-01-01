@@ -7,9 +7,8 @@ recovering Runs whose process died, finding paused Runs, and the exit codes the 
 
 `k.runs` is the store of one home. It keeps the Kernel handle for what still lives there: the stop switch and
 signals that tell a service stop from a person's, the guard's mark, and the leftover-process cleanup recovery does.
-It is given `interrupted` (landing.interrupted): how a Run whose process died part-way through landing is paused;
-`ended` (calls.clean_ended): what is done once a Run has its result, last of all; and `seated` (seats.promised):
-whether a supervisor may sit, or be about to, in a Run's seat.
+It is given `ended` (calls.clean_ended): what is done once a Run has its result, last of all; and `seated`
+(seats.promised): whether a supervisor may sit, or be about to, in a Run's seat.
 
 Almost every Run in a home is over, and the dispatcher asks several times a second. So what it asks is `current` (all
 but the Runs at rest) and `kept` (an answer that holds until a record changes): neither reads a Run at rest again.
@@ -33,9 +32,30 @@ EXIT_SAID = 4  # `sia open --clicked`: no page, and it said why. An app that was
 # "abandon"; waiting is for an answer to a question or an approval (kernel/decision.py), then it resumes. While
 # stopped, no process runs: no time is counted and nothing is spent.
 PENDING = ("stopped", "limit_reached", "waiting")
-STOPPED_REASON = "决定方叫停。所有智能体已结束，现场保留。"
+# Why a Run ended that somebody stopped. end_segment finds out who it was, and puts the others in the place of a person.
+BY_PERSON = "Stopped by the decision maker."
+STOPPED_REASON = f"{BY_PERSON} Everything it ran has ended, and the workspace is kept."
+NO_ANSWER_REASON = f"{BY_PERSON} It did not answer in time, so SIA ended everything it ran, and the workspace is kept."
+NOT_BY_PERSON = {"service": "The system ended SIA (a restart of its service, or a shutdown).",
+                 "guard": "The guard's emergency stop ended it."}
+ASKED_BEFORE = "决定方叫停"  # how a Kernel up to SIA 0.4.0 began each of these reasons, whoever had asked
 SEAT_REASON = ("This Run has no seat now. The Kernel stopped to wait, keeping the workspace and the approval. "
                "When a seat frees up, the running SIA resumes it by itself.")
+
+
+def by_whom(a: dict, reason: str) -> str:
+    """The reason of a stop that somebody asked for, once the Run's `stop_kind` says who it was."""
+    who = NOT_BY_PERSON.get(a.get("stop_kind"))
+    return who + reason.removeprefix(BY_PERSON) if who and reason.startswith(BY_PERSON) else reason
+
+
+def _read(record: str) -> dict:
+    """A Run's record. A stop that a Kernel up to SIA 0.4.0 wrote down is in today's words for whoever reads it (ADR-0038)."""
+    a = json.loads(record)
+    reason = str(a.get("reason")) if isinstance(a, dict) else ""  # a damaged record goes on as it is
+    if reason.startswith(ASKED_BEFORE):
+        a["reason"] = by_whom(a, STOPPED_REASON if reason.startswith(f"{ASKED_BEFORE}\u3002") else NO_ANSWER_REASON)
+    return a
 
 
 @dataclass(frozen=True)
@@ -102,13 +122,13 @@ class Paused:
 
     @classmethod
     def for_model(cls, reason: str) -> Paused:
-        """An agent program's model service was not there: carried on by itself, a limited number of times (ADR-0033)."""
+        """An agent program's model service was not there: carried on by itself, as often as it takes (ADR-0033)."""
         return cls("stopped", reason, "model")
 
     @classmethod
     def for_gone_model(cls, reason: str, gone: dict) -> Paused:
-        """An agent program's model endpoint does not have the model: carried on by itself once the Kernel config asks
-        for another or at another address (ADR-0033)."""
+        """An agent program's model endpoint does not have the model: tried again by itself like for_model, and at once when the
+        Kernel config asks for another or at another address (ADR-0033)."""
         return cls("stopped", reason, "model_gone", gone_model=gone)
 
     @classmethod
@@ -122,7 +142,8 @@ class Finished:
     """How a segment ended when the Run has its result. With `more` (end_segment) another segment follows."""
     status: str
     reason: str
-    refused_by: str = ""  # "approver" / "gate": a review refused the candidate; the failure pause skips it (#780)
+    # "approver" / "gate": a review refused the candidate. "picking": it ended a round of its own that only a person could carry on.
+    refused_by: str = ""  # The failure pause skips these (#780)
 
     def __post_init__(self) -> None:
         if self.status not in ("succeeded", "failed", "abandoned") or (self.refused_by and self.status != "failed"):
@@ -205,12 +226,6 @@ def is_abandoned(a: dict) -> bool:
     return a.get("status") == "abandoned"
 
 
-def given_up(a: dict) -> bool:
-    """Stopped, and the Kernel does not carry it on any more: its automatic resumes are used up, and a person was told
-    (resuming.Resumer.hand_over). Once a person resumes it and it runs again, this no longer holds."""
-    return is_stopped(a) and a.get("given_up") == a.get("resumes", 0)
-
-
 def is_finished(a: dict) -> bool:
     """Succeeded, failed or abandoned: a Finished ending was recorded. Not the opposite of `unfinished`, which also
     counts a succeeded Run that has not landed yet."""
@@ -252,10 +267,8 @@ EVERY_FILE_SECONDS = 5
 
 
 class RunStore:
-    def __init__(self, k, interrupted: Callable[[dict], Paused | None], ended: Callable[..., None],
-                 seated: Callable[[dict], bool]) -> None:
+    def __init__(self, k, ended: Callable[..., None], seated: Callable[[dict], bool]) -> None:
         self.k = k
-        self.interrupted = interrupted
         self.ended = ended
         self.seated = seated
         self._files: dict[str, tuple] = {}  # each Run's file, and which writing of it was there at the last look
@@ -267,7 +280,7 @@ class RunStore:
     def all(self) -> list[dict]:
         if not self.k.state_dir.exists():
             return []
-        out = [json.loads(p.read_text()) for p in self.k.state_dir.glob("*.json")]
+        out = [_read(p.read_text()) for p in self.k.state_dir.glob("*.json")]
         return sorted(out, key=lambda a: a["number"])
 
     def current(self, also=()) -> list[dict]:
@@ -278,7 +291,7 @@ class RunStore:
         for name in self._awake | (also & self._files.keys()):
             try:
                 with open(self.k.state_dir / name, encoding="utf-8") as f:
-                    read, a = filelock.identity(os.fstat(f.fileno())), json.load(f)
+                    read, a = filelock.identity(os.fstat(f.fileno())), _read(f.read())
             except FileNotFoundError:
                 continue  # gone since the look
             if not unfinished(a) and not self.seated(a):
@@ -328,7 +341,7 @@ class RunStore:
         self._folder = at, time.monotonic() + EVERY_FILE_SECONDS if old else 0.0
 
     def get(self, attempt_id: str) -> dict:
-        return json.loads((self.k.state_dir / f"{attempt_id}.json").read_text())
+        return _read((self.k.state_dir / f"{attempt_id}.json").read_text())
 
     def save(self, a: dict) -> None:
         self.k.state_dir.mkdir(parents=True, exist_ok=True)
@@ -351,13 +364,14 @@ class RunStore:
         self.save(a)
 
     def resumed(self, a: dict) -> None:
-        """The Run carries on where it paused: what stopped it no longer holds, and it counts one more resume.
-        Not saved here: the transition that follows (entering running, or ending the segment) saves it, so a
-        process that dies before then leaves the Run as it stopped, stop_kind and all."""
+        """This process carries the Run on from where it paused: what stopped it no longer holds, and it counts one more resume.
+        It is on record as running at once. Else a change that goes in would save it as stopped for no cause, and when this process
+        is killed then, nobody takes it up and nobody is told."""
         a["resumes"] += 1
-        a.pop("stop_kind", None)
-        a.pop("plan_wait", None)
+        for over in ("stop_kind", "plan_wait", "in_line"):
+            a.pop(over, None)
         self.k.record.event("attempt_resumed", a["id"], spent_so_far_usd=a["spent_usd"])
+        self.enter_running(a)
 
     def end_segment(self, a: dict, ending: Paused | Finished, *, more: bool = False) -> None:
         """Record how this segment ended. Each Run has one attempt_ended: a Run stopped part-way records attempt_paused;
@@ -365,6 +379,7 @@ class RunStore:
         from kernel import resuming
         status, reason, paused = ending.status, ending.reason, isinstance(ending, Paused)
         a.pop("gone_model", None)  # kept while the Run tries again: only another ending says it is over (gates.failure_streak)
+        a.pop("given_up", None)  # what a person was told of was the stop before this one (resuming.Resumer.hand_over)
         if paused and ending.stop_kind:
             a["stop_kind"] = ending.stop_kind
             a.pop("plan_wait", None)  # one left when a Run paused for its plan could not start again
@@ -376,7 +391,7 @@ class RunStore:
                 a["login_of"] = ending.login_of
         # With more segments to come this process goes on (the version flow): record it, so other processes see it is alive.
         owner = os.getpid() if (more and not paused) else None
-        if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k.stopped_by_service():
+        if status == "stopped" and reason in (STOPPED_REASON, NO_ANSWER_REASON) and not a.get("stop_kind") and self.k.stopped_by_service():
             a["stop_kind"] = "service"  # the system ended the dispatcher (service restart, shutdown), not a person: it resumes by itself (ADR-0033)
         elif status == "stopped" and not ending.stop_kind and resuming.person_reason(reason):
             # A person's stop is marked by kind, not only by its words, and a kind left from an earlier stop is
@@ -386,6 +401,8 @@ class RunStore:
         if status == "stopped" and a.get("stop_kind") not in resuming.WAITS and resuming.ended_by_guard(self.k, a):
             # The guard's hard stop ended it, whenever it started: a person's stop, decided now (ADR-0033).
             a["stop_kind"] = "guard"
+        if status == "stopped":
+            reason = by_whom(a, reason)
         a.update(status=status, reason=reason, supervisor_pid=owner, agent_pgid=None)
         if owner is None:
             a.pop("began", None)
@@ -401,17 +418,26 @@ class RunStore:
             self.ended(self.k, a)
 
     def recover(self) -> None:
-        """When a supervisor process exits by accident, its "running" Runs are treated as stopped: end the processes left, keep the workspace.
-        A Run its Line says was interrupted part-way through landing is paused the Line's way (`interrupted`)."""
-        for a in self.current():
-            paused = self.interrupted(a)
-            if paused is not None and not driven(a):
-                # The Kernel process is gone: the dispatcher resumes it by itself (ADR-0033)
-                self.end_segment(a, paused)
-            elif a["status"] == "running" and not driven(a):
+        """A Run whose supervisor process exited by accident counts as stopped, whatever phase it is in: one that was at work,
+        once the processes left of it are ended, and one whose work was done and whose change was going in. Its workspace is
+        kept, and the dispatcher resumes it by itself (ADR-0033): every Line can carry on from each of its phases."""
+        for a in filter(None, map(self._left, self.current())):
+            if a["status"] == "running":
                 self.k.kill_run(a)
                 self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended what was "
                                                    "still running and treated it as stopped."))
+            elif is_succeeded(a) and unfinished(a):
+                self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident while the finished change was going in. "
+                                                   "The Kernel treated it as stopped."))
+
+    def _left(self, a: dict) -> dict | None:
+        """This Run as its process left it; None while one is there. So it is read again until nothing was written since that
+        process was found gone: by then it may have written how the Run ended, or another one may have taken the Run up."""
+        while not driven(a):
+            read, a = a, self.get(a["id"])
+            if a == read:
+                return a
+        return None
 
     def pending(self, number: int | None = None, one: bool = False) -> dict:
         """The Runs stopped part-way. number: which Run; one: without a number, only one may be stopped (in parallel several can be)."""

@@ -48,13 +48,14 @@ LEFT_OUT = {
     "the owner's goal, how far it is, and the tests that quote them": (
         *ownership.NEW_HOME_FILES, "sia/tests/test_goal_doc.py", "sia/tests/test_bootstrap_acceptance.py",
         "sia/tests/test_bootstrap_check.py", "sia/tests/test_order_picking.py::test_real_acceptance_file",
+        "sia/tests/test_order.py::test_cli_explains_every_fault_in_english_with_exit_code_three",
         "sia/tests/test_order_picking.py::test_real_goal_items",
         "sia/tests/test_order_picking.py::test_picking_can_cite_new_item_4_and_serve_b7",
         "sia/tests/test_order_picking.py::test_real_only_read_from_checklist",
         "sia/tests/test_order_picking.py::test_docs_describe_second_class",
         "sia/tests/test_picking_evidence_rule.py::ChecklistAndGoalHonest"),
     "a test that counts on files which only the whole version has": (
-        "sia/tests/test_glossary.py::test_unused_words_are_left_out",),
+        "sia/tests/test_glossary.py::test_legacy_terms_no_longer_used_are_left_out",),
 }
 # The tests of the picking rules judge drafts against the owner's goal and list. Here they get a goal and a list of their
 # own, so a new home's owner may change those pages.
@@ -67,13 +68,15 @@ CONDITIONS = dict.fromkeys({"B2.3", "B2.9", "B4.1", *REAL_ONLY}, False)
 def judge(o):
     return order.judge(o, LINES, goal=GOAL, conditions=CONDITIONS, real_only=REAL_ONLY)
 '''
+NO_CASE = "- **Example**: No case yet; add one when there is."
 # {files: ((what the version says, what a new home gets), ...)}, applied in order.
 REWORDED = {
-    "sia/workflow.py": ((r"；用户本人的方向：\n\"[^\"]*\"）", "）"),),
+    "sia/workflow.py": ((r"(\(Order #14; ADR-0008); the owner's\nown direction: [^)]*\)", r"\1)"),),
     "docs/agents/domain.md": ((r"real cases in", "cases in"),),
     "docs/agents/decision-policy.md": (
-        (r"(?m)^- \*\*例子\*\*：.*#\d.*$", "- **例子**：暂无案例，等有了再补。"),
-        (r"无。原 \d+ 处[^\n]*", "无。")),
+        (r"(?m)^- \*\*Example\*\*: #\d.* (Usage documentation .*): #\d+, #\d+\.$", rf"{NO_CASE} \1."),
+        (r"(?m)^- \*\*Example\*\*: .*#\d.*$", NO_CASE),
+        (r"None\. The original \d+ places [^\n]*", "None.")),
     "docs/order-format.md": (
         (r"Work item #\d+ \(step 1 of #\d+\)\. ", ""),
         (r"; cases are in \[[^\n]*?\]\([^)]*\); the research behind it is in \[order-intake\.md\]\([^)]*\)", ""),
@@ -83,7 +86,6 @@ REWORDED = {
     # Then, on every page: a note in brackets that names an Order goes; a number left in an example becomes a made-up one,
     # which starts with 9 and has four digits or more.
     "*.md": (
-        (r"（[^（）\n]*(?<!`)#(?!9\d{3})\d{2,}[^（）\n]*）", ""),
         (r" \([^()\n]*(?<!`)#(?!9\d{3})\d{2,}[^()\n]*\)", ""),
         (r"(?<!`)#(?!9\d{3})(\d{3,})\b", r"#9\1")),
     "sia/tests/test_decision_policy.py": (

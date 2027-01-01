@@ -1,4 +1,5 @@
-"""What a new Run on an Order gets of the one that failed at it (review_copy.last_try, ADR-0051).
+"""What a new Run on an Order gets of the one that failed at it (review_copy.last_try, ADR-0051), and what a first one gets of an open
+pull request (review_copy.pull_request).
 
 The folders are made by hand, and no Run begins. A whole one, with both stations in the sandbox, is in
 tests/test_orchestration.py (ReturnForFixes). Rerun with one command: python3 -m unittest tests.test_last_try -v
@@ -16,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import order_drafts, projects, review_copy, workflow_host
+from kernel import github_channel, kernel_pr, limits, order_drafts, project_flow, project_tree, projects, publish, review_copy, workflow_host
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -24,7 +25,7 @@ COPY = {"kernel": "review_copy", "ok": True}
 FAIL = {"role": "reviewer", "result": {"verdict": "fail", "report": "The list is printed in the old order."}}
 
 
-class LastTry(unittest.TestCase):
+class Case(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.root)]))
@@ -66,14 +67,16 @@ class LastTry(unittest.TestCase):
         """Order 7 in a project's own queue."""
         return {"desk": "shop", "repo": repo, "number": 7, "title": "t", "body": "b"}
 
+    def left(self, a: dict, folder="last-try") -> list[str]:
+        folder = Path(a["workspace"]) / folder
+        return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+
+class LastTry(Case):
     def begins(self, number: int = 9, **fields) -> dict:
         a = self.run_of(number, status="running", history=(), **fields)
         review_copy.last_try(self.k, a)
         return a
-
-    def left(self, a: dict) -> list[str]:
-        folder = Path(a["workspace"]) / "last-try"
-        return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
 
     def test_the_change_goes_in_with_git_apply_on_files_that_moved_on(self):
         old = self.run_of(3, self.new_order)
@@ -225,6 +228,141 @@ class LastTry(unittest.TestCase):
         with mock.patch.object(self.k.record, "event", side_effect=[OSError("no space left"), None]):
             a = self.begins()
         self.assertEqual((self.left(a), a.get("last_try")), ([], None))
+
+
+class PullRequest(Case):
+    """The first Run on an Order gets the open pull request that has to do with it."""
+
+    def setUp(self):
+        super().setUp()
+        self.gh = github_channel.FakeGitHub(self.root / "gh" / "fake.json", "own/repo")
+        patcher = mock.patch.object(review_copy.desks, "of_run", lambda k, a: types.SimpleNamespace(gh=self.gh, here=False))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def opened(self, by="fake-owner") -> int:
+        """A pull request that repairs Order 7, against the files with which every Run here begins."""
+        there, git = self.root / f"from-{by}", lambda *args: subprocess.run(
+            ["git", "-c", "user.name=p", "-c", "user.email=p@localhost", *args], cwd=there, check=True, capture_output=True)
+        shutil.copytree(Path(self.run_of(100, status="stopped", of=99)["workspace"]) / "impl", there)
+        git("branch", "-M", "main")
+        git("push", "-q", str(self.gh._repo()), "main")
+        git("switch", "-q", "-c", "fix/order")
+        self.new_order(there)
+        git("add", "-A")
+        git("commit", "-q", "-m", "Newest first")
+        git("push", "-q", str(self.gh._repo()), "fix/order")
+        self.gh.act_as(by)
+        return self.gh.open_pr("Newest first", "Repairs #7.", "fix/order", "main")
+
+    def begins(self, **fields) -> dict:
+        a = self.run_of(len(self.every) + 9, status="running", history=(), **fields)
+        review_copy.last_try(self.k, a)
+        review_copy.pull_request(self.k, a)
+        self.assertEqual(bool(self.left(a, "pull-request")), "pull_request" in a)
+        return a
+
+    def test_it_gets_the_change_and_what_the_author_wrote(self):
+        n = self.opened()
+        a = self.begins()
+        there = Path(a["workspace"]) / "pull-request"
+        self.assertEqual((a["pull_request"], self.left(a, "pull-request")), ({"number": n, "title": "Newest first"}, ["change.patch", "text.md"]))
+        self.assertEqual((there / "text.md").read_text(), "# Newest first\n\nRepairs #7.\n")
+        self.assertIn("+the last line", (there / "change.patch").read_text())
+        self.assertEqual([e[::2] for e in self.events], [("pull_request_handed_on", {"pull": n, "bytes": (there / "change.patch").stat().st_size})])
+        note = workflow_host.orchestrator_input({**a, "request": "#7 t"})["item"]["body"]
+        for said in (f"Pull request #{n}, “Newest first”, is open", "`git apply --reject ../pull-request/change.patch` puts in all that still fits"):
+            self.assertIn(said, note)
+
+    def test_it_is_the_newest_one_of_which_the_order_or_which_of_the_order_speaks(self):
+        """Every one here is open and by a trusted account. The first of a row has number 40, the next 39."""
+        here, there = "See https://github.com/Own/repo/", "See https://github.com/own/other/"
+        for order, prs, given in (
+                ("b", [{"title": "Newest first (#7)"}], 40), ("b", [{"body": "Closes #7."}], 40), ("b", [{"closes": [7]}], 40),
+                ("b", [{"body": f"{here}issues/7."}], 40), ("Take in #40.", [{}], 40), (f"{here}pull/40/files", [{}], 40),
+                ("b", [{}, {"body": "Closes #7."}, {"title": "#7"}], 39), ("Take in #39.", [{"title": "#7"}, {}], 40),
+                ("\u628a#40\u7684", [{}], 40),  # a language without spaces
+                ("b", [{"title": "#7", "head": "fix/schema-2026"}], 40), ("b", [{"title": "#7", "head": "a-2026-plan"}], 40),  # not SIA's own
+                ("The link has the colour #40a0ff.", [{}], None),
+                ("b", [{}], None), ("b", [{"body": "Closes #70."}], None), ("b", [{"body": "As own/other#7 does."}], None),
+                ("b", [{"body": f"{there}issues/7"}], None), ("Not #400.", [{}], None), (f"{there}pull/40", [{}], None),
+                ("b", [{"title": "#7", "head": "sia/a-0004"}, {"title": "#7", "head": "kernel/a-0005"}, {"title": "#7", "head": "a-0006"}], None)):
+            with self.subTest(order=order, prs=prs):
+                self.gh = types.SimpleNamespace(repo="own/repo", pr_diff=lambda n: "diff --git a/x b/x\n", open_prs=lambda: [
+                    {"number": 40 - i, "title": "t", "body": "b", "head": "fix", "closes": [], **pr} for i, pr in enumerate(prs)])
+                a = self.begins(item={"number": 7, "title": "t", "body": order})
+                self.assertEqual((a.get("pull_request") or {}).get("number"), given)
+
+    def test_the_numbers_of_another_repository_say_nothing(self):
+        self.opened()
+        shop = {"name": "shop", "repo": "someone/shop"}
+        self.assertNotIn("pull_request", self.begins(project=shop), "an Order in SIA's own queue that is for another project")
+        self.assertIn("pull_request", self.begins(project=shop, order=self.shop()))
+
+    def test_one_by_a_stranger_is_left_alone(self):
+        self.opened(by="mallory")
+        self.begins()
+        self.assertEqual(self.events, [])
+
+    def test_github_is_asked_again_when_it_did_not_answer(self):
+        self.opened()
+        self.gh = github_channel.Retrying(self.gh)
+        for op in ("open_prs", "pr_diff"):
+            self.gh.fail_next(op, 1)
+        with mock.patch.object(github_channel, "READ_RETRY_DELAYS", (0,)):
+            self.assertIn("pull_request", self.begins())
+
+    def test_a_new_try_goes_on_with_what_the_last_one_left(self):
+        self.opened()
+        self.run_of(3, self.new_order)
+        a = self.begins()
+        self.assertEqual((self.left(a), "pull_request" in a), (["change.patch", "review.md"], False))
+
+    def test_a_run_keeps_what_it_has_and_one_that_is_further_gets_nothing(self):
+        early = self.begins()
+        self.opened()
+        a = self.begins()
+        for name, then, has in (("stopped in its first call", a, ["change.patch", "text.md"]), ("further", {**early, "history": [COPY]}, [])):
+            with self.subTest(name), mock.patch.object(self.gh, "open_prs") as asks:
+                review_copy.pull_request(self.k, then)
+                self.assertEqual((asks.call_count, self.left(then, "pull-request"), "pull_request" in then), (0, has, bool(has)))
+
+    def test_a_run_that_was_stopped_before_this_was_on_record_gets_it_again(self):
+        self.opened()
+        a = self.begins()
+        given = a.pop("pull_request")
+        (Path(a["workspace"]) / "pull-request" / "change.patch").write_text("half of it")
+        review_copy.pull_request(self.k, a)
+        self.assertEqual((a.get("pull_request"), self.left(a, "pull-request")), (given, ["change.patch", "text.md"]))
+        self.assertIn("+the last line", (Path(a["workspace"]) / "pull-request" / "change.patch").read_text())
+
+    def test_the_one_that_sia_opens_for_the_run_names_it(self):
+        """GitHub then shows on that one that the two belong together."""
+        given = {"pull_request": {"number": 40, "title": "t"}}
+        a = {**self.run_of(9, status="running", base_version="v-0001", kernel_line={}, project={"name": "shop"}), **given}
+        gh, settings = mock.Mock(**{"find_pr.return_value": None}), types.SimpleNamespace(branch_prefix="kernel/", base_branch="main")
+        self.k.home, self.k.runs.save, self.k.config = "home", lambda a: None, types.SimpleNamespace(raw=dict)
+        with mock.patch.multiple(kernel_pr, _publishing=lambda *_: True, _push_branch=lambda *_: "its commit"), \
+                mock.patch.object(kernel_pr.desks, "sia", lambda k: types.SimpleNamespace(gh=gh)):
+            kernel_pr.open_pr(self.k, a, settings, None, None, "What it changes.\n")
+        shop = project_tree.Project("shop", "ann/shop", "main", ("true",))
+        for text in (publish._body(self.k, a), project_flow._body(self.k, a, shop, False), gh.open_pr.call_args.args[1]):
+            self.assertIn("- It was given pull request #40 to begin with", text.splitlines())
+
+    def test_what_cannot_be_handed_on_is_said_and_stops_nothing(self):
+        self.opened()
+        pr, = self.gh.open_prs()
+        no_word = mock.Mock(side_effect=limits.ConfigError("GitHub does not answer."))
+        for says, most, given in (("GitHub does not answer", 5000, {"open_prs": no_word}), ("GitHub does not answer", 5000, {"pr_diff": no_word}),
+                                  ("has 0 bytes", 5000, {"pr_diff": lambda n: ""}), ("has 9 bytes", 5, {"pr_diff": lambda n: "a change\n"}),
+                                  ("UnicodeEncodeError", 5000, {"open_prs": lambda: [{**pr, "title": "Half a sign: \ud83d"}]})):
+            with self.subTest(says=says, given=list(given)), mock.patch.object(review_copy, "MAX_LAST_CHANGE", most), \
+                    mock.patch.multiple(self.gh, **given):
+                self.events.clear()
+                self.assertNotIn("pull_request", self.begins())
+                (kind, _, why), = self.events
+                self.assertEqual(kind, "pull_request_left_out")
+                self.assertIn(says, why["reason"])
 
 
 class TheNoteReachesBothStations(unittest.TestCase):

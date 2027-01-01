@@ -97,6 +97,13 @@ class VersionStore:
     def meta(self, number: int) -> dict:
         return json.loads((self._vdir(number) / "meta.json").read_text())
 
+    def made_by(self, number: int) -> str:
+        """The Run that made this version. "" when none did, or its record cannot be read."""
+        try:
+            return self.meta(number)["attempt"] or ""
+        except (OSError, ValueError, KeyError, TypeError):
+            return ""
+
     def tree(self, number: int) -> Path:
         return self._vdir(number) / "tree"
 
@@ -163,13 +170,11 @@ class VersionStore:
     def install(self, candidate_tree: Path, change_note: str, cost_usd: str, attempt: str,
                 parent: int | None, self_check: bool = True) -> int:
         """Store a verified candidate as a new version and make it the current version. Return the new version
-        number."""
+        number. The candidate stays: a Run whose process is killed meanwhile starts over from it."""
         number = (self.numbers() or [0])[-1] + 1
         staging = self.dir / f"v-{number:04d}.tmp"
         shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(parents=True)
-        os.replace(candidate_tree, staging / "tree")
-        shutil.rmtree(Path(candidate_tree).parent, ignore_errors=True)  # the candidate was moved: delete the empty directory
+        shutil.copytree(candidate_tree, staging / "tree")
         return self._commit(number, staging / "tree", change_note, cost_usd, attempt, parent, self_check)
 
     def set_current(self, number: int) -> None:
@@ -182,6 +187,7 @@ class VersionStore:
         meta = {"number": number, "installed_at": now(), "change_note": change_note,
                 "cost_usd": str(cost_usd), "attempt": attempt, "parent": parent, "self_check": self_check}
         (tree.parent / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1))
+        filelock.to_disk(tree.parent)
         os.replace(tree.parent, self._vdir(number))  # rename the whole directory at once: the whole version is there or it is not
         self.set_current(number)
         return number

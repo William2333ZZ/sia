@@ -14,7 +14,7 @@ from pathlib import Path
 
 from kernel import desks, kernel_approval, kernel_gate, kernel_line, kernel_summary, publish
 from kernel.limits import ConfigError
-from kernel.records import brief
+from kernel.records import brief, given_pull_request
 
 
 def _title(a: dict) -> str:
@@ -43,8 +43,7 @@ def _changed(base: Path, cand: Path) -> list[str]:
 
 def _push_branch(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, gh) -> str:
     """Add a commit on top of base_branch (with only the files changed this time) and push it to kernel/<Run>. Returns the commit id.
-    When these files on base_branch already hold the candidate's content (the last merge worked but was not recorded
-    in time), push nothing and return an empty string.
+    When these files on base_branch already hold the candidate's content, push nothing and return an empty string.
 
     These files on base_branch must be the same as in the running Kernel (new files must not exist yet), or nothing is pushed:
     that means master and the running Kernel have parted, and merging would overwrite someone else's change."""
@@ -96,11 +95,12 @@ def open_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, summar
     head = _push_branch(k, a, st, base, cand, gh)
     if not head:
         return  # base_branch already holds the candidate's content: no PR to open
+    branch = line["branch"] = f"{st.branch_prefix}{a['id']}"
     line["head"] = head
-    branch = f"{st.branch_prefix}{a['id']}"
+    k.runs.save(a)  # from here on there may be a pull request whose number is not on record yet (close_pr)
     number = gh.find_pr(branch)
     title = f"Kernel Line: {_title(a)} ({a['id']})"
-    body = kernel_summary.pr_body(summary, base, cand, run=a["id"], home=str(k.home))
+    body = "\n".join([kernel_summary.pr_body(summary, base, cand, run=a["id"], home=str(k.home)), *given_pull_request(a)])
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":
         number = gh.open_pr(title, body, branch, st.base_branch)
     else:
@@ -118,45 +118,43 @@ def _pending_summary(k, a: dict) -> str:
 
 
 def merge_pr(k, a: dict, st: kernel_gate.Settings, base: Path, cand: Path, note: str) -> None:
-    if not _publishing(k, st):
+    line = a["kernel_line"]
+    if not _publishing(k, st) or line.get("merged"):
         return
     gh = desks.sia(k).gh
-    line = a["kernel_line"]
-    if line.get("merged"):
-        return
-    if not line.get("pr"):
-        open_pr(k, a, st, base, cand, _pending_summary(k, a))
-    if not line.get("pr"):
-        line["merged"] = True  # not even a PR is needed: base_branch already holds the candidate's content
-        k.runs.save(a)
-        return
-    head = _push_branch(k, a, st, base, cand, gh)  # master may have moved meanwhile: do it again against its head
-    if not head:
-        # The last merge worked, but the process was gone before it was recorded: master holds the candidate, so it counts as merged; go on to the swap.
-        line["merged"] = True
-        k.runs.save(a)
-        k.record.event("kernel_pr_merged", a["id"], pr=line.get("pr"), already=True)
-        return
-    line["head"] = head
-    gh.merge_pr(line["pr"], line["head"], f"Kernel Line: {_title(a)} ({a['id']})",
-                f"Approval: {note}\nCandidate fingerprint: {line['fingerprint']}" + "".join(f"\n{x}" for x in line.get("remote_notes") or []))
+    if not merged(k, a):
+        if not line.get("pr"):
+            open_pr(k, a, st, base, cand, _pending_summary(k, a))
+        head = _push_branch(k, a, st, base, cand, gh)  # master may have moved meanwhile: do it again against its head
+        if head:
+            line["head"] = head
+            k.runs.save(a)  # merged() knows it by this
+            gh.merge_pr(line["pr"], head, f"Kernel Line: {_title(a)} ({a['id']})",
+                        f"Approval: {note}\nCandidate fingerprint: {line['fingerprint']}" + "".join(f"\n{x}" for x in line.get("remote_notes") or []))
+        else:  # somebody else brought the same in
+            close_pr(k, a, f"{st.base_branch} already has this change.")
     line["merged"] = True
     k.runs.save(a)
-    k.record.event("kernel_pr_merged", a["id"], pr=line["pr"])
+    k.record.event("kernel_pr_merged", a["id"], pr=line.get("pr"))
 
 
 def merged(k, a: dict) -> bool:
-    """Whether base_branch has this Run's change, also when its process was gone before it recorded that."""
+    """Whether base_branch has this Run's change, also when its process was gone before it recorded that. When somebody changed the
+    pull request before they merged it, that may be something else than what was approved: then _push_branch compares the files."""
     line = a["kernel_line"]
-    return bool(line.get("merged") or
-                line.get("pr") and (desks.sia(k).gh.get_pr(line["pr"]) or {}).get("state") == "merged")
+    if line.get("merged") or not line.get("pr"):
+        return bool(line.get("merged"))
+    pr = desks.sia(k).gh.get_pr(line["pr"]) or {}
+    return pr.get("state") == "merged" and pr["sha"] == line["head"]
 
 
-def close_pr(k, a: dict, why: str) -> None:
+def close_pr(k, a: dict, comment: str) -> None:
     line = a.get("kernel_line", {})
-    if not line.get("pr") or line.get("merged"):
+    if not line.get("head") or line.get("merged"):
         return
     try:
-        desks.sia(k).gh.close_pr(line["pr"], f"Not swapped in: {why}")
+        gh = desks.sia(k).gh
+        if number := line.get("pr") or gh.find_pr(line["branch"]):
+            gh.close_pr(number, comment)
     except (ConfigError, KeyError) as e:
         k.record.event("kernel_pr_failed", a["id"], error=brief(str(e), 300))

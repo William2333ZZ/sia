@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import processes, runs
+from kernel import processes, runs, supervisor
 from tests.test_parallel import impl_writes
 from tests.test_self_resume import Case
 
@@ -174,6 +174,56 @@ class AtWork(Case):
         self.assertEqual(self.home.sia("stop").returncode, 0)
         proc.communicate(timeout=60)
         self.assertNotIn("began", self.run_(), "nobody works on it now")
+
+
+class EndsWhileSomebodyLooks(unittest.TestCase):
+    def test_how_a_run_ended_is_not_overwritten_by_what_was_read_a_moment_before(self):
+        """The dispatcher reads a Run that is at work. The Run's own process writes how it ended and is gone. Only then does the
+        dispatcher ask the system whether that process is there."""
+        for ending in (runs.Finished.succeeded("It is in."), runs.Finished.failed("Its checks failed."), runs.Paused.for_plan("fake", 2e9, "The plan is used up.")):
+            with self.subTest(ending.status), tempfile.TemporaryDirectory() as d:
+                dispatcher, its_own = (supervisor.Kernel(Path(d)) for _ in range(2))
+                a = its_own.runs.create("a change")
+                its_own.runs.save(a)
+                written = []
+
+                def asked(record: dict, key: str) -> bool:
+                    if not written:
+                        its_own.runs.end_segment(a, ending)
+                        written.append(dispatcher.runs.get(a["id"]))
+                    return False
+
+                with mock.patch.object(processes, "there", asked):
+                    dispatcher.runs.recover()
+                self.assertEqual(written, [dispatcher.runs.get(a["id"])])
+                self.assertEqual(written[0]["reason"], ending.reason)
+
+    def test_a_run_that_another_process_takes_up_just_then_is_no_crash(self):
+        """The dispatcher reads a Run that waits. The process before is gone. Before the dispatcher goes on, the one that it started for
+        this Run has begun to work on it."""
+        for later in ("at work", "over"):
+            with self.subTest(later), tempfile.TemporaryDirectory() as d:
+                dispatcher, its_own = (supervisor.Kernel(Path(d)) for _ in range(2))
+                a = its_own.runs.create("a change")
+                processes.name(a, "supervisor_pid", 2 ** 22 + 1)  # no system gives a number this high
+                its_own.runs.end_segment(a, runs.Paused.for_plan("fake", 2e9, "The plan is used up."))
+                there, ended = processes.there, []
+
+                def asked(record: dict, key: str) -> bool:
+                    found = there(record, key)
+                    if runs.is_stopped(its_own.runs.get(a["id"])):
+                        its_own.runs.resumed(a)
+                    elif later == "over" and not ended:
+                        its_own.runs.end_segment(a, runs.Finished.succeeded("It is in."))
+                        processes.name(a, "supervisor_pid", 2 ** 22 + 2)  # and this one is gone too
+                        its_own.runs.save(a)
+                        ended.append(a["id"])
+                    return found
+
+                with mock.patch.object(processes, "there", asked), mock.patch.object(dispatcher, "kill_run", ended.append):
+                    dispatcher.runs.recover()
+                now = dispatcher.runs.get(a["id"])
+                self.assertEqual((now["status"], ended), ("running", []) if later == "at work" else ("succeeded", [a["id"]]))
 
 
 class AfterARestart(Case):

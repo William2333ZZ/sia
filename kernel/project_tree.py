@@ -29,7 +29,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from kernel import desks, github_channel, launcher, publish, zone_copy
+from kernel import desks, filelock, github_channel, launcher, publish, zone_copy
 from kernel.limits import ConfigError
 from kernel.records import brief
 
@@ -184,7 +184,7 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     if gh.get("kind") == "fake":
         fake = github_channel.FakeGitHub(project_dir(k, p.name) / "fake-github.json", p.repo, github_channel.allowlist(raw))
         return github_channel.Retrying(_PrivateRepo(fake, p.repo, may_write))
-    if gh.get("kind") == "gh":
+    if gh.get("kind") in ("local", "gh"):  # local: only SIA's own Orders are kept on this computer
         real = github_channel.GhGitHub(p.repo, tell_elsewhere=True, allow=github_channel.allowlist(raw))
         return github_channel.Retrying(_PrivateRepo(real, p.repo, may_write))
     raise ConfigError("The Kernel config has no GitHub channel, so project Orders cannot be done.")
@@ -245,6 +245,7 @@ def mirror_at(k, name: str) -> Path:
 
 def mirror(k, p: Project) -> Path:
     repo = mirror_at(k, p.name)
+    filelock.drop_dead_git_locks(repo)
     if not (repo / "HEAD").exists():
         repo.mkdir(parents=True, exist_ok=True)
         git(repo, "init", "-q", "--bare")
@@ -1128,6 +1129,13 @@ def text_of(repo: Path, commit: str, path: str) -> str | None:
     return None if code else said.decode(errors="replace")
 
 
+def text_behind(repo: Path, commit: str, path: str) -> str | None:
+    """text_of, and of a link the file of that commit that it leads to. None when it leads to no file there."""
+    head, _, said = git(git_dir(repo), "cat-file", "--batch", "--follow-symlinks", stdin=f"{commit}:{path}\n", binary=True).partition(b"\n")
+    found = re.fullmatch(rb"[0-9a-f]+ blob ([0-9]+)", head)
+    return said[:int(found[1])].decode(errors="replace") if found else None
+
+
 def _entries(repo: Path, tree: str) -> list[tuple[str, str, str]]:
     """Every entry in the tree (mode, object id, path), all the way down."""
     out = []
@@ -1399,8 +1407,12 @@ def put(repo: Path, root: Path, paths: list[str]) -> str:
 
 def candidate_tree(k, a: dict, src: Path) -> str:
     """The tree stored from src (the work copy, or a copy the Kernel holds) as this Run's candidate."""
-    repo = mirror(k, project(a))
-    return stage(repo, src, tree_of(repo, a["project"]["base_commit"]))
+    return stage(mirror(k, project(a)), src, start_tree(k, a))
+
+
+def start_tree(k, a: dict) -> str:
+    """The tree that this Run started from. A candidate_tree that is the same one changes nothing."""
+    return tree_of(mirror(k, project(a)), a["project"]["base_commit"])
 
 
 def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:

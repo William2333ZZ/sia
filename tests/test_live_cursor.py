@@ -161,11 +161,25 @@ class TheRealProgram(Case):
         steps = [asks_for(("Shell", {"command": "echo A'-FACT'"})), streamed({"content": "half a rep"}, "length")]
         model = plays(steps, heard)
         first = self.ask(inst, "Try it.", model)
-        self.assertEqual((first.ok, first.cut), (False, True), first)
+        self.assertEqual((first.ok, first.cut), (False, "reply"), first)
         steps[:] = [streamed({"content": "going on"}, "stop")]
-        second = self.ask(inst, step.GO_ON, model, first.session_id)
+        second = self.ask(inst, step.GO_ON["reply"], model, first.session_id)
         self.assertEqual((second.ok, second.output, second.session_id), (True, "going on", first.session_id), second)
         for words in ("Try it.", "A-FACT", "cut off"):
+            self.assertIn(words, heard[2])
+
+    def test_a_talk_goes_on_after_the_turns_of_a_call_are_used_up(self):
+        """All that was asked for in the last turn is done, and the model hears what came of it."""
+        inst, heard = calls.new_instance(self.k, self.a, "implementer", "cursor"), []
+        steps = [asks_for(("Shell", {"command": f"echo A'-FACT-{n}'"})) for n in range(3)]
+        model = strict(plays(steps, heard))
+        with mock.patch.object(agents, "CURSOR_MAX_TURNS", 2):
+            first = self.ask(inst, "Try it.", model)
+        self.assertEqual((first.ok, first.cut, len(heard)), (False, "turns", 2), first)
+        steps[:] = [streamed({"content": "going on"}, "stop")]
+        second = self.ask(inst, step.GO_ON["turns"], model, first.session_id)
+        self.assertEqual((second.ok, second.output, second.session_id), (True, "going on", first.session_id), second)
+        for words in ("Try it.", "A-FACT-0", "A-FACT-1", "used up the turns"):
             self.assertIn(words, heard[2])
 
     def test_a_call_goes_on_after_a_reply_that_held_only_thoughts(self):

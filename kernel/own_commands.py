@@ -197,7 +197,7 @@ def _run_sandboxed(inst: launcher.Instance, site: Path, stdin: str, timeout: flo
     in_file.write_text(stdin)
     with open(in_file, "rb") as inp, open(out_file, "wb") as out, open(err_file, "wb") as err:
         proc = subprocess.Popen(
-            launcher.sandboxed_argv(inst, [sys.executable, "-I", "-c", BOOT, str(inst.attempt_dir)]),
+            launcher.sandboxed_argv(inst, [launcher.python(), "-I", "-c", BOOT, str(inst.attempt_dir)]),
             env=launcher.build_env(inst), cwd=str(inst.write_zone), stdin=inp,
             stdout=out, stderr=err, start_new_session=True, preexec_fn=_limit_file_size)
         kind = "finished"

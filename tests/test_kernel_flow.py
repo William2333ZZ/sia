@@ -22,6 +22,7 @@ from unittest import mock
 from kernel import (desks, gates, kernel_approval, kernel_box, kernel_checks, kernel_flow, kernel_gate, kernel_line, kernel_summary,
                     landing, launcher, picking)
 from kernel.supervisor import Kernel
+from tests import AS_NOBODY
 from tests.test_kernel_switch import GIT
 from tests.test_parallel import REPO, SIA, Home, impl_writes, reviewer_says
 
@@ -183,7 +184,7 @@ def refused_then(turn: dict) -> dict:
                       {"result": {"done": "done"}}]}
 
 
-class Refused(Case):
+class RefusedAtHandoff(Case):  # apart from Refused: a change to kernel/picking.py runs the class that uses it, and Refused takes minutes
     def test_a_frozen_file_is_refused_at_handoff_and_never_gets_as_far_as_review(self):
         # The old Kernel's gate runs at handoff: the builder gets the refusals and the command that prints them, in
         # its own sandbox, where bin/test refuses the whole suite. It gives up: the Run fails with the gate's refusal.
@@ -268,6 +269,8 @@ class Refused(Case):
         self.assertNotIn("rejected", a["kernel_line"])
         self.assertEqual(len([c for c in self.home.calls() if c["role"] == "reviewer"]), 2)  # review, then wrap-up
 
+
+class Refused(Case):
     def test_a_summary_too_long_for_a_pr_body_waits_whole_and_the_pr_says_it_is_not_the_summary(self):
         # Each line and the line count are within the gate's caps (what a person must read), but all together the
         # summary is over GitHub's PR body cap. It waits for approval whole; the PR body holds none of it and says so.
@@ -475,9 +478,9 @@ class InsideTheBox(Case):
                  # The environment is written from nothing; SIA_KCHECK is the throwaway mark for cleaning up
                  # processes, SIA_KBOX tells bin/test --added it is already in the outer sandbox
                  "        allowed = {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SIA_KCHECK', 'SIA_KBOX', 'LOGNAME',\n"
-                 # SIA_TEST_QUIET_PASSES and an empty SIA_HOME are set by tests/__init__.py itself inside the box (a new
+                 # SIA_TEST_QUIET_PASSES and those of AS_NOBODY are set by tests/__init__.py itself inside the box (a new
                  # check has them once it imports tests), not brought in from outside
-                 "                   '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE', 'SIA_TEST_QUIET_PASSES', 'SIA_HOME'}\n"
+                 f"                   '__CF_USER_TEXT_ENCODING', 'PYTHONDONTWRITEBYTECODE', 'SIA_TEST_QUIET_PASSES', *{[*AS_NOBODY]}}}\n"
                  "        self.assertLessEqual(set(os.environ), allowed)\n"
                  f"        self.assertNotEqual(os.environ['HOME'], {os.path.expanduser('~')!r})\n"
                  "        open(os.path.join(os.environ['TMPDIR'], 'scratch'), 'w').close()   # the throwaway folder can be written\n")
@@ -598,6 +601,23 @@ class MergedButNotRecorded(Case):
         self.assertEqual((a["status"], a["phase"]), ("succeeded", "done"), a["reason"])
         self.assertEqual(self.current(), a["kernel_line"]["installed"])
         self.assertTrue(a["kernel_line"]["merged"])
+
+    def test_a_pull_request_that_somebody_changed_before_they_merged_it_is_not_what_was_approved(self):
+        self.start({"tests/added/test_added.py": ADDED})
+        self.serve()
+        line, theirs = self.run_()["kernel_line"], self.repo.parent / "theirs"
+        subprocess.run([*GIT, "clone", "-q", "-b", line["branch"], str(self.home.gh._repo()), str(theirs)], check=True)
+        with open(theirs / "tests" / "added" / "test_added.py", "a") as f:
+            f.write("\n# and more\n")
+        for command in (["commit", "-q", "-a", "-m", "and more"], ["push", "-q"]):
+            subprocess.run([*GIT, "-C", str(theirs), *command], check=True)
+        self.home.gh.merge_pr(line["pr"], self.home.gh.get_pr(line["pr"])["sha"], "They merge it", "")
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", line["fingerprint"][:12]).returncode, 0)
+        k = Kernel(self.home.path)
+        landing.drive(k, k.runs.get("a-0001"), *k.config.startable(k))
+        a = self.run_()
+        self.assertEqual((a["status"], self.current()), ("stopped", self.base), a["reason"])
+        self.assertIn("master and the running Kernel are not the same copy", a["reason"])
 
 
 class TakenBack(Case):

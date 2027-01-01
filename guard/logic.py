@@ -5,7 +5,8 @@ The guard belongs to no Kernel: it uses only the Python standard library and nev
 installs and updates it.
 
 It looks after four things:
-- the trial period: when the current Kernel changes, the new one enters its trial period;
+- the trial period: when the current Kernel changes, the new one enters its trial period. The Runs that it started
+  since the guard's last look at the Kernel before it count too;
 - "the last one that passed its trial period" (good): a rollback by itself only goes back to it, never to "the one
   before";
 - an infrastructure failure in the trial period (the dispatcher did not start after the switch, the heartbeat
@@ -34,7 +35,7 @@ ENDED_OK, ENDED_BAD = "succeeded", "failed"
 
 
 def new_state() -> dict:
-    return {"seen": None, "good": None, "probation": None, "tripped": None, "last_tick": None, "stopped_alerted": False}
+    return {"seen": None, "good": None, "probation": None, "tripped": None, "last_tick": None, "last_number": None, "stopped_alerted": False}
 
 
 def _number(v) -> bool:
@@ -51,6 +52,8 @@ def well_formed(state) -> bool:
     if not (name(state.get("seen")) and name(state.get("good"))):
         return False
     if not (state.get("last_tick") is None or _number(state["last_tick"])):
+        return False
+    if not (state.get("last_number") is None or type(state["last_number"]) is int):
         return False
     if not (state.get("tripped") is None or isinstance(state["tripped"], dict)):
         return False
@@ -80,6 +83,9 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     current = obs.get("current")
     if not current:
         return state, []
+    before, last_number = state["last_number"], max((r["number"] for r in obs["runs"]), default=0)
+    if current == state["seen"] or not obs.get("stopped"):  # a switch under the mark is noticed once the mark is lifted
+        state["last_number"] = last_number
     if obs.get("stopped"):
         # A person stopped everything with the hard stop. While the "stopped" mark is there, nothing is judged and
         # nothing started. Only a person's command lifts the mark (guard resume), never the guard itself; if dispatch
@@ -95,7 +101,6 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
         return state, []
     state["stopped_alerted"] = False
     actions: list[dict] = []
-    last_number = max((r["number"] for r in obs["runs"]), default=0)
     if state["good"] is None and state["probation"] is None:
         # No record (first run, or the state file is lost or broken): do not quietly take the running Kernel as good.
         # It goes through a trial period too; with nothing to go back to meanwhile, a failure only raises an alert.
@@ -109,7 +114,8 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
         if current == state["good"]:
             state["probation"] = None
             return state, [_log(f"The current Kernel is {current} again (the last good one); the trial period ends")]
-        state["probation"] = {"kernel": current, "fallback": state["good"], "since": now, "after": last_number}
+        # The Runs since the last look belong to the trial, if this Kernel started them (mine)
+        state["probation"] = {"kernel": current, "fallback": state["good"], "since": now, "after": last_number if before is None else before}
         actions.append(_log(f"Swapped in {current}; its trial period starts. On a failure it goes back to {state['good']}"))
     if not state["probation"] or state["probation"]["kernel"] != current:
         return state, actions
@@ -136,7 +142,8 @@ def tick(state: dict, obs: dict, now: float, cfg: dict = DEFAULTS) -> tuple[dict
     # The machine slept or restarted: the heartbeat is old and "no report after the switch" is long, of course. This
     # check does not count; the next one looks again.
     why = "" if slept else _trouble(obs, cfg, p["stale_ticks"])
-    judged = not slept and not stale  # whether this check can tell if it is good: after a sleep, or with an old heartbeat, it cannot
+    # Whether this check can tell if it is good: after a sleep, with an old heartbeat or before its dispatcher is up, it cannot
+    judged = not slept and not stale and obs.get("reexec_pending_age") is None
     if why:
         if p.get("alerted"):
             return state, actions

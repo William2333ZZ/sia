@@ -1,5 +1,81 @@
 # Changelog
 
+On `master` since 0.4.0:
+
+- Connect a repository on GitHub, and SIA opens a pull request there for each finished Order, also in a new SIA. All it needs is
+  `gh`, logged in. **Connect a Project…** on SIA's page lists your repositories, and `sia project onboard <owner>/<repo>` does
+  the same in a terminal. Your Orders stay on your computer, unless you want them as issues in that repository. Before, a new
+  SIA took only folders, and pull requests needed a second, private repository and a config changed by hand. Before you go back
+  to 0.3.0 or older, take such a project off with `sia project remove`: see [Upgrade](docs/operator-guide.md#upgrade). In a
+  home of 0.1.0 or 0.2.0, a project written as `<owner>/<repo>` could be one that never reached GitHub. Now SIA works on the
+  repository of that name.
+- On a Line of a project's own, every station works by poteto's guide from pstack too, as on SIA's own Line. Where the Line's own
+  words say something else, they hold.
+- Good work no longer ends as failed because of the way in which its review ended. When Review stops without a verdict, SIA asks for
+  one. Before, that counted as a no and the work went back to the builder. When Review first had the Order corrected and then
+  passed the change, the pass did not count and the work was lost. Now it counts.
+- A question about a project gets its answer, also when the tests there left files that are no part of a change, such as
+  `node_modules` or what your `.gitignore` names. Before, SIA took them for a change that nobody had reviewed: the work ended as
+  failed, and the answer was lost. In the same way such files could undo a change that Review had passed.
+- When a change to a project is sent back, because the project's check fails with it for example, and the builder then takes all of it
+  out, the Order stays open as failed, and you read what the builder said. Before, SIA could close it as done.
+- The trial of a new Kernel no longer goes on without an end. The guard did not count the Runs that the new Kernel started before
+  the guard's next look, and the next change to the Kernel waited. `sia status` names the command that renews the guard in your SIA.
+- SIA's note on an Order that names files of the Kernel says that it names them. Before, it said that the Order asks to change
+  them, also when the Order only says what stays, and such an Order went to you.
+- A big piece of work that uses up the 200 turns of one call of Cursor goes on where it was. Before, the step began anew, and the
+  second such call ended the work as failed.
+- When your model service turns everything down for a while, that is not held against the work any more. It waits for as long as that
+  takes and goes on by itself: after an outage, when a used-up credit is filled up again, or when a missing model is back. SIA tells
+  you what the service says, because some of this only you can put right, such as a closed account or a wrong address. Before, such
+  work failed, or waited for you after three tries.
+- When a pull request that is open on GitHub names an Order, or the Order names it, SIA begins with that change instead of building the
+  same again. Review judges the whole as before. Your pull request stays as it is, and the one that SIA opens names it.
+- SIA finds itself new work while a change to its Kernel is on the way. Before, it took such a change as one that may touch any
+  file, and proposed nothing until that was over. A piece of work that has reached its limit and waits for you holds that up no
+  more either.
+- When a piece of work reaches one of your limits, such as its time, SIA tells you once. Before, you had to look at `sia status` to
+  find out that it waits for you.
+- When the guard takes a new Kernel out of use, the work that was under way goes on by itself, with the Kernel before. Until now it
+  waited for you, and only `sia status` said so. The Kernel before does this, so it needs this change too.
+- `sia stop` counts also in the second in which SIA changes to another version of its Kernel. Before, it could say that SIA had
+  stopped while SIA went on.
+- Only `sia stop`, and the guard's emergency stop, keep SIA down now. Before, when something else ended SIA while no work was under
+  way, the background service did not start it again. That could be the system, or the guard on its way back to the Kernel before.
+  On Linux, run `sia service install` once to have that hold also while SIA is still starting. The event log says of each start
+  whether the service made it or a person.
+- Finished work is not lost when SIA's process is killed just while the change goes in, by a crash or a restart of the computer. SIA
+  goes on from there. Before, such work counted as failed and was done again, and now and then it stayed stuck. A stop while a check
+  ran could count as a failed check too.
+- A Run that ends in the very moment in which SIA looks after it is no longer taken for a crash. When SIA was looking for its next
+  work, its proposals could stay open that way without anybody being asked about them.
+- When such a crash comes in the last moment of a delivery to your project, SIA still says how the work gets into your folder. And a
+  pull request that SIA had opened just before does not stay open when the work then fails. Work that is in already does not go in
+  a second time when somebody changed the same lines since. A lock file that git left behind in the crash no longer stops your
+  project until somebody deletes it.
+- When work on a project goes back to be done again and its pull request is open, SIA closes that one and says why. What comes of
+  the work gets a new one. Before, it stayed open, also when the work failed in the end, and you could merge what did not pass.
+  While GitHub does not answer, the work waits. If work ends and its pull request cannot be closed, SIA tells you so.
+- Files that a program writes by itself, those in a folder `__pycache__` and `.DS_Store`, no longer stand in the changes to a
+  project that has them in git. Before, every run of the tests changed them, and two pieces of work could stop at a conflict there.
+- `sia` finds a Python that it can work with. On a Mac it stopped at the first command when your `python3` was the old one of macOS,
+  or Conda's, pyenv's or a virtual environment in your home folder, also when a good one was installed beside it.
+- On Linux, SIA works when your `python3` is a link in your home folder to a Python that is installed elsewhere. Before, every piece
+  of work failed there, and `sia doctor` called that Python fine. When a Python cannot start in the sandbox at all, `sia doctor`,
+  `sia start` and `sia demo` say so now, and SIA begins no work on it.
+- When Review has an Order corrected and then sends the work back, the builder gets the whole new text. Before, it got only the
+  report, and could go on by the old Order.
+- SIA's own instructions are in English now: how to decide, how to sort and pick work, the words of the glossary, and what it says
+  of an Order that it cannot take. Before, some of them were in Chinese.
+- A form on GitHub asks how an installation or an update went. The README links to it.
+- What SIA writes on an Order or into a pull request and tells its stations is in English too, such as why an Order needs a person,
+  or its note on changes that do not merge. What an older SIA stored in Chinese reads as before.
+- On the page, "Let SIA Write It" makes a full issue of what you say in your own words, or asks the one thing that only you can
+  decide. It works with every program that SIA works with. Before, the button was there only for people who have Claude Code. The
+  page calls the new command `sia order write` for it, and nothing is filed before you send it. When you want more than one
+  issue can hold, the draft is its first step and lists the others. Once a step is done, its page has the next one
+  ready to send.
+
 ## 0.4.0 (2026-12-31)
 
 Give SIA any folder on your computer, let Google's Gemini do the work if you like, see the whole factory on one screen, and lose

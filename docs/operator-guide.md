@@ -113,16 +113,19 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   is stored. A home whose seats do not include Claude Code reads no keychain at all and needs no such login.
 - `sia doctor` checks Python, the sandbox, `git`, `gh`, the home, the config, the program that does the work and
   disk space, then has that program answer one word in the sandbox. Each failure prints its fix. `--no-login-check` skips that word.
-- Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
-  `/usr/bin/python3` that ships with macOS is too old.
+- On macOS, Python must be outside `/Users`, `/Volumes` and the temp folders, because the sandbox cannot read those. The
+  `/usr/bin/python3` that ships with macOS is too old. When your `python3` is one of these, such as Conda's or a virtual
+  environment in your home folder, `sia` takes the first other one that fits: from your `PATH`, or from the folders of Homebrew,
+  python.org and MacPorts. Any will do, because SIA needs no packages.
 - **Connect a Project…** on SIA's page does all of this by clicks: it takes your folder, makes the first commit when
   there is none, suggests a test command where it finds one, and tries it. In a terminal, `sia project onboard` takes
   your folder. Nothing about it goes to GitHub, also when SIA's own Orders are [on GitHub](#orders-on-github): its
   Orders are kept in the home, as `my-app#1`, and what SIA finishes comes into the folder with `sia project bring`.
-  Where SIA's own Orders are on GitHub, you can connect a repository there as well. Give `<owner>/<repo>` or the
-  repository's address. SIA then works on its default branch, unless you give `--branch`, and opens a pull request for
-  each finished Order. A folder has to be a git repository with a commit. For one without, SIA says what [the first
+  A folder has to be a git repository with a commit. For one without, SIA says what [the first
   one](#a-folder-without-a-commit) would hold and prints the line that makes it.
+- A repository on GitHub is a project too, and what SIA finishes comes there as a pull request. The page lists your
+  repositories. In a terminal, give `<owner>/<repo>` or its address in place of the folder. See
+  [A project on GitHub](#a-project-on-github).
 - `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy, with the
   newest commits. It takes these from GitHub, or from your folder as `sia project onboard` does. It uses none of your
   plan and says whether the command passed, with the last lines that it printed. Read them once: a test program that
@@ -144,7 +147,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   `{"name": "my-app", "repo": "local/my-app", "connected": false, "steps": [{"text": "…", "change": true, "undo": "…",
   "note": false}], "needs": "", "says": "", "command": ""}`. `steps` are what it would do or did. When there are none, `says`
   is why not, and `needs` is what a person can give to go on: `check`, `name`, `same` for `--same`, `public` for `--public`,
-  or `commit`, a first commit in the folder, which the line in `command` makes. With `commit` there is also `"holds":
+  or `commit`, a first commit in the folder, which the line in `command` makes. When only `gh` or its login is missing, `needs` is
+  empty and `command` is the line that repairs it, or empty where each system has its own. With `commit` there is also `"holds":
   {"files": 34, "bytes": 123456, "out": [{"path": ".env", "why": "secret"}], "more": 0}`, what that commit would have. `out` names at
   most 20 of those that stay out, each as `secret`, `large`, `link` or `made` by a tool, and `more` counts the rest. With `check`
   there is `"found": {"check": "npm ci && npm test", "where": "package.json"}`, the command that seems to test the project
@@ -207,7 +211,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   time with `sia project folder my-app ~/code/my-app`; nothing else uses it there. Without a folder, that command makes SIA
   forget it.
 - A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
-  `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
+  `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [A project on GitHub](#a-project-on-github).
 - Write the check command as in a terminal, such as `cd web && npm test`. The merge happens only when it exits with 0.
   SIA refuses a program that the sandbox does not have, a command such as `cd web` alone that tests nothing, and one
   with `;`, `|` or `&`, where a test that fails would not count. It cannot see everything: when the command passes and
@@ -282,6 +286,7 @@ tests`. When nothing changed, it makes none. In every other folder it makes none
 | `inbox` | Everything waiting for you |
 | `answer <item> "<text>"`, `accept <item>`, `reject <item> "<why>"` | Reply to an inbox item. The running SIA carries its Run on; if SIA is not running, use `resume` |
 | `order add --title "<title>" --body-file <file> [--project <name>]`, `order list` | The Orders that are kept on this computer |
+| `order write [--project <name>] --json` | For SIA's page: what you say in your own words becomes a draft of an issue, or one question back |
 | `approve <N>... [--note "<text>"]` | Approve and lock Orders; `<project>#<N>` for a project's own queue. The note becomes part of the Order's text |
 | `order drop <N> ["<why>"]`, `order hold <N>`, `order back <N>`, `order first <N>` | [Change your mind](#change-your-mind) about one Order |
 | `serve [--until-idle]` | Work approved Orders and wait for more, until `stop`; with `--until-idle`, stop when nothing is left to do |
@@ -309,8 +314,9 @@ Any other word, such as `sia lines`, is a command of SIA's own part, run in the 
 `sia open` runs [SIA console](https://github.com/William2333ZZ/sia-console), a program of its own that runs as you. The
 first time it downloads the commit that this SIA names, into `~/.sia-open`; after that it needs no network. It checks
 every file each time, and gets a damaged copy again. A home has one page at a time: a second `sia open` opens the one
-that is up. `--console` runs a copy of your own instead, as it is, with no check. The page keeps your chat in
-`~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home.
+that is up. `--console` runs a copy of your own instead, as it is, with no check. What the page last knew of your SIA is in
+`~/.sia-console`, apart for each home, and for a home in the temporary folder, such as the demo's, beside that home. The page
+keeps no chat. An older one did, in a file `chat.json` there, which nobody reads any more and which you can delete.
 
 On the page you see all work, ask for something new, start it, and answer what waits for you. You also connect a project there,
 try its tests, give it a goal, bring what SIA finished into your folder, and stop SIA and start it again. Limits, logins, who
@@ -327,6 +333,18 @@ SIA can call you, so that you need not look. Choose Tell Me When Something Waits
 show notices when it asks. While the page is open in a tab that you do not see, a notice then tells you what SIA needs, about
 a minute after it came up. What was done on GitHub alone can take ten minutes. A click on the notice opens the issue, and one notice
 stands for all that came since you were there. The same line in the menu turns it off.
+
+**Let SIA Write It** on the page makes an issue of what you say in your own words. It calls `sia order write`. The first
+program that your SIA works with writes it, whichever that is, so it uses a little of your plan or tokens. One whose plan is
+used up or whose login does not work is passed over. When that is so with all of them, SIA says why and until when, and asks
+none. The program gets what SIA has of the project on this computer: the goal, the command for the tests, the names of the
+files, the beginning of the README and the open issues (of Orders on GitHub, those that you said yes to). It answers with a
+draft, or with one question that only you can decide. An issue is one step, about what one builder does in a day. When you
+want more than that, the draft is the first step and lists the others under "Later, not part of it". Once a step is done,
+the page of that issue has **Ask for the Next Step…**. It opens the form with the first of them and takes the rest along.
+Nothing is filed until you send it, and it works while SIA is paused too. SIA's log holds none of your words. They are in
+the folder of the call, and `work/wish/` in the home keeps the last 20 of those. MiniMax Code keeps its conversations in its
+own data folder as well (`mcode.data_dir` in the [config](#config)), and SIA deletes none of them.
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA and start work as you, so give it
 to nobody. A program that you let control your browser can do that too.
@@ -595,25 +613,30 @@ can come late, and SIA never goes by it against your yes.
 ## Keep it running
 
 - `sia service start` has launchd (macOS) or systemd (Linux) run `sia serve` in the background, and start it again after a
-  crash, and when you log in after a reboot. It says whether SIA works, or why it does not. `sia stop` ends that, across a
-  reboot too, and `sia service start` starts it again. The first start writes the job, with the `PATH` and proxy settings
-  of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
-  `sia service install` writes it anew.
-- When the login of a program stops working, or its model service refuses the key, SIA tells you once, with the command
-  that repairs it, such as `sia claude-login`. It starts nothing with that program until then. The other programs work on,
-  and a Run that stopped for the login keeps its place. SIA looks at the login again every five minutes, when it starts,
-  and before a Run that you resume by hand. Once it works, new work and the stopped Runs go on by themselves.
+  crash or whatever else ended it, and when you log in after a reboot. It says whether SIA works, or why it does not. After
+  `sia stop` SIA stays stopped, across a reboot too, until `sia service start`. The first start writes the job, with the `PATH`
+  and proxy settings of your terminal. A later one leaves it as it is, unless the job names a Python or a SIA that is gone.
+  `sia service install` writes it anew, and `sia service uninstall` stops SIA and takes the job away.
+- When the login of a program stops working, or its model service refuses the key or turns down even one word, SIA tells you
+  once, with the command that repairs it, such as `sia claude-login`. It starts nothing with that program until then. The
+  other programs work on, and a Run that stopped for the login keeps its place. SIA looks at the login again every five
+  minutes, when it starts, and before a Run that you resume by hand. Once it works, new work and the stopped Runs go on by
+  themselves.
   For Codex and MiniMax Code a look only finds that somebody is signed in. SIA then lets the work try, and goes on naming
   the login until a call goes through. While the calls are refused, SIA waits longer each time, up to an hour. It does the
   same with a model that answers the look and refuses the work. A new key or a new sign-in counts at once. SIA tells you
   once that the login works again: after your repair, or when a call has gone through.
-- A Run stopped by a crash, the service manager, GitHub not answering, or its model service being down resumes by
-  itself while `sia serve` runs, up to 3 times. A Run you stopped waits for you.
+- A Run stopped by a crash, the service manager or GitHub not answering resumes by itself while `sia serve` runs, up to 3
+  times. When its model service is down or does not have the model, it tries again for as long as that takes, at most half
+  an hour after the last try. SIA tells you after the third try, and once a day at most. A used-up credit is waited for like a
+  used-up plan, and SIA tells you once. A Run you stopped waits for you.
+- A Run that reaches one of your `limits`, such as its time, waits for you too. SIA tells you once, with the command that has it go
+  on after you raised that limit, and the one that gives it up. New work goes on meanwhile.
 - When a program breaks off a step with an error, SIA does that step once more. When it does so twice at the same step,
   the Run fails. When Cursor, Claude Code or Antigravity says that the model's reply grew too long, the step goes on where it
   was, up to three times.
-- The guard rolls back a new Kernel that does not come up. Install it from the terminal where you start
-  `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
+- The guard rolls back a new Kernel that does not come up. Work that was under way goes on with the Kernel before. Install the
+  guard from the terminal where you start `sia serve`, because the job keeps that terminal's `PATH` and proxy settings:
 
   ```bash
   python3 ~/.local/share/sia/guard install --home ~/sia-home
@@ -664,7 +687,7 @@ reason. The command exits with 1 then, with 2 when there was no terminal to ask 
 | `kernel/records/events.jsonl` | Every event of every Run, append only; `summary.md` beside it in plain words |
 | `kernel/runs/<Run>/` | The full log of each call of a program |
 | `kernel/state/token-log/<day>.jsonl` | What each answer of the model took: when it began and ended (`from`, `to`), the Run and the role that asked, and its tokens. While a long answer comes, a line every 10 seconds says about how much of it is written (`output` alone). Of the lines with one `from` the last one counts. A program that has its own way to its model, such as Claude Code, gives one line for each call, once it is over. The page draws its meters from this. The eight newest files stay |
-| `work/<Run>/` | The Run's workspace: one folder for the change and one for its review. After a try of the Order that failed also `last-try/`, with that one's change and what Review said of it |
+| `work/<Run>/` | The Run's workspace: one folder for the change and one for its review. After a try of the Order that failed also `last-try/`, with that one's change and what Review said of it. When an open pull request names the Order, or the Order names it, `pull-request/` with its change and its text |
 | `run/<Run>/` | The state folders of its sessions and checks. When a call is over its conversation stays, and the rest (program copies, caches, temp files) is deleted |
 | `kernel/state/projects/<name>/local.git` | A local project's repository, where merged results land |
 
@@ -682,7 +705,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex`, `opencode` (Linux only), `mcode`, `cursor` or `antigravity` |
 | `parallel_attempts` | 1 | How many Runs at once, 1 or more |
 | `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
-| `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
+| `github` | required | Where SIA's own Orders are: `{"kind": "local"}`, this computer, or `{"kind": "gh", "repo": "<owner>/<repo>"}`, [issues there](#orders-on-github) |
 | `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops. Until you merge it, the project's next Order starts without it, so two Orders that change the same file conflict. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, and `sia project bring` brings it into your folder |
 | `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
 | `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `cursor`, `antigravity`, `gh` |
@@ -693,8 +716,8 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `cursor` | none | Required when a seat uses `cursor`: `base_url`, `key_file`, `limits` (`per_call`, `per_run`, `per_day`); optional `model`; see below |
 | `antigravity` | none | Required when a seat uses `antigravity`: the same settings as `cursor`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
-| `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off |
-| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux). `"saves": true` at a folder: [SIA makes the commits there](#when-sia-makes-the-commits) |
+| `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off. For the model service `max_per_run` (3) is no limit, unless it is 0: after so many tries SIA tells you, and goes on |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#a-project-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux). `"saves": true` at a folder: [SIA makes the commits there](#when-sia-makes-the-commits) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it. `{"labels": "on", "questions": "on", "projects": "off"}` sets each alone; `projects` is for the follow-up Orders of a project with a queue of its own |
@@ -856,11 +879,14 @@ as a plugin it finds by itself).
   name `sia cursor-login`, which takes a new key; see [Keep it running](#keep-it-running). SIA asks the model
   that was refused for one word every five minutes, and at once when the key file or the config was written. A 401 or 403
   says that the key is still refused. When the service does not answer, SIA tells you both: the key was refused, and
-  nobody could tell since. Any other answer means that the service takes the key, and SIA goes on by itself. In a call, an HTTP 500 or above,
-  or no answer, means the model service is down: the Run pauses and goes on by itself, as after a crash. An answer with
-  the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run pauses at
-  once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on by
-  themselves. If the endpoint offers the model again, run `sia resume <number>`.
+  nobody could tell since. Once the word does not fail for the key any more, SIA goes on by itself. In a call, an HTTP 500 or above,
+  or no answer, means the model service is down: the Run pauses and tries again, as often as it takes. An HTTP 402, or an
+  error code that says that the credit does not cover the request, is a used-up plan: SIA tries again every ten minutes.
+  An answer with the error code `model_not_found` means the endpoint does not have the model, whatever the status: the Run
+  pauses at once, and Cursor's seats get no new work. Name another model or endpoint in the `cursor` section and both go on
+  by themselves. SIA also asks for that model again now and then, in case it comes back. Any other refusal, such as an
+  HTTP 400, or a web page in the place of an answer, counts against the work only when the model still answers one word. When
+  that fails in the same way, it is a login stop: your account there may be closed, or `cursor.base_url` may be wrong.
 
 ### What SIA would answer
 
@@ -909,29 +935,47 @@ keeper's. You choose that model. Until `cursor.models.keeper` names one, `sia st
 config error, so a running `sia serve` keeps the config it last read and **the model goes on judging**. `sia status` then
 says the config is wrong, and SIA does not start with it.
 
-If the endpoint turns the request down (a mistyped model name, an unpaid account, a request too long for the model), no
+A used-up credit at the endpoint (HTTP 402) is waited for like a used-up plan.
+If the endpoint turns the request down (a mistyped model name, a closed account, a request too long for the model), no
 Order is judged and `sia status --all` says why. The keeper tries three times, waiting longer and sending fewer Orders each
 time (10, 3, then 1), then tells you in `sia inbox` and stops. It starts again, at the next interval, when you correct
 `cursor.models.keeper` or `cursor.base_url`, when another Order is waiting, or when you decide or close the first one
-waiting. It cannot see that you paid an account: after that, use one of these.
+waiting. It cannot see that an account was opened again: after that, use one of these.
 
 If the model wraps its answer in a code fence or prints its thinking, the answer is not plain JSON and every Order goes
 to you: choose another model.
 
-## Orders on GitHub
+## A project on GitHub
 
-Create a private repository yourself, for example `gh repo create <owner>/sia-orders --private`, and set
-`"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false, "public": false}`. Open issues there
-and approve them by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part
-there as a pull request into a `sia-live` branch.
+Connect your repository, and each finished Order becomes a pull request there. You need [`gh`](https://cli.github.com), logged in
+with `gh auth login`, and nothing else: no second repository, and no change to the config. **Connect a Project…** on SIA's
+page does it, with your repositories in a list, and **Ask for Something…** there files your first Order. In a terminal:
 
-- A project that is a folder on your computer has no part in this section: SIA writes nothing about it on GitHub.
-- Make this change while no Order is open. The ones so far stay in the queue on this computer, and SIA looks for no work there
-  any more. An Order for a project in a folder you write from then on with `sia order add --project <name>`.
-- Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
-  every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
-- A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
-  put text in front of the AI.
+```bash
+sia project onboard <owner>/my-app --check "npm ci && npm test"
+sia order add --project my-app --title "Say hello" --body-file order.md
+sia approve 1
+sia serve --until-idle
+```
+
+- `order.md` says in your words what you want, and how one can see that it is done. `sia order add` prints the number for
+  `sia approve`. You do not need the last line where SIA [keeps running](#keep-it-running). On Linux, `npm ci` takes [one
+  word from you](#packages-on-linux) first.
+- Did you connect a folder of this project before? Then bring what SIA finished into it, push that, and type
+  `sia project remove my-app` before the first line. Nothing is deleted.
+- SIA works on the repository's default branch, unless you give `--branch`. It starts from the last commit on GitHub, so push
+  first what it should have. A new SIA opens the pull request and leaves the merge to you (`merge_projects` under
+  [Config](#config)).
+- Its Orders are kept where SIA's own are. In a new SIA that is this computer, and only the branches and pull requests go to
+  GitHub. Nobody can open such an Order there, so the pull request gives its number in words, without a link. In the text
+  of one, `#12` is Order 12 of your SIA. An issue on GitHub is `<owner>/my-app#12`.
+- With `--queue own` its Orders are issues in that repository. Open one there, and `sia approve my-app#3` approves number 3.
+  `sia project queue my-app own` changes that later, and `sia project queue my-app sia` changes it back.
+- Without `gh`, or without its login, `sia project onboard` changes nothing and says what repairs that.
+- In that repository only its owner and the logins in `"trusted_authors": ["<login>", ...]` under `github` in the Kernel config
+  count; the Kernel drops every issue and comment anyone else writes. In a repository an organization owns, list yourself
+  there before SIA takes Orders from its issues, or begins with a pull request of yours. SIA's own pull requests need no
+  entry.
 - A project's repository is private, or you have said for it that everyone may read what SIA writes there: its branches and
   commits, its pull requests, and, where the Orders are issues there, the Orders that SIA writes or changes, its questions,
   your answers and its reasons. Say it with `sia project public <name> yes` and take it back with `no`. A `no` counts at
@@ -945,10 +989,30 @@ there as a pull request into a `sia-live` branch.
 - While SIA cannot read the Kernel config, or an entry in its list of projects is wrong, it writes nothing in a public
   repository. A Run that comes to its delivery then waits, says what is wrong there, and goes on by itself once you put that
   right.
-- Before you say it, read a pull request that SIA made. It names your private Orders repository, the check command and the
-  Run. It also holds what the agents wrote, and that can name a path of your computer. SIA takes none of that out.
+- Before you say it, read a pull request that SIA made. It names the check command, the Run and, when your Orders are on GitHub,
+  their repository. It also holds what the agents wrote, and that can name a path of your computer. SIA takes none of that
+  out.
 - The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
   account that can reach only SIA's repositories limits what a mistake can touch.
+
+## Orders on GitHub
+
+SIA's own Orders can be issues too. A [project on GitHub](#a-project-on-github) gets its pull requests without this.
+
+Create a private repository yourself, for example `gh repo create <owner>/sia-orders --private`, and set
+`"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false, "public": false}`. Open issues there
+and approve them by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part
+there as a pull request into a `sia-live` branch.
+
+- A project that is a folder on your computer has no part in this section: SIA writes nothing about it on GitHub.
+- An Order for a project on GitHub is then an issue here with the label `project:<name>`, unless that project's Orders are in its
+  own repository.
+- Make this change while no Order is open. The ones so far stay in the queue on this computer, and SIA looks for no work there
+  any more. An Order for a project in a folder you write from then on with `sia order add --project <name>`.
+- Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
+  every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
+- A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
+  put text in front of the AI.
 
 ## Upgrade
 
@@ -981,7 +1045,11 @@ sia switch-kernel --back
 sia --version
 ```
 
-A Kernel older than 0.1.0 ignores `merge_projects`, so going back to one merges project pull requests again. The Kernel of
+Before you go back to 0.3.0 or older, take each [project on GitHub](#a-project-on-github) off with
+`sia project remove <name>`, if your Orders are on your computer. Those Kernels would do its Orders in an empty copy of
+their own, and nothing of it would reach GitHub. 0.4.0 only refuses its Orders.
+
+Go back to 0.1.0 at the furthest. An older Kernel merges project pull requests again, whatever `merge_projects` says. The Kernel of
 0.2.0 ignores a project's `public` and `packages`, so there you need not remove them. It writes nothing in a public
 repository, and a Run for one stops at its first write. On Linux nothing installs a package there.
 
@@ -1088,9 +1156,9 @@ On macOS programs in the sandbox reach the internet already, so there the comman
 
 ## Remove SIA
 
-Run `sia service uninstall` if you use the service, unload the guard's launchd job if you installed it,
-and delete `$SIA_HOME`. If you used `sia open`, delete `~/.sia-open`, and `~/.sia-console` with the page's chat. If SIA is
-among your apps, delete it there too. Then take the program away:
+Run `sia service uninstall` if you use the service, unload the guard's launchd job if you installed it, and delete
+`$SIA_HOME`. If you used `sia open`, delete `~/.sia-open` and `~/.sia-console`, which can hold the chat of an older page. If
+SIA is among your apps, delete it there too. Then take the program away:
 
 ```bash
 sh ~/.local/share/sia/install.sh --remove

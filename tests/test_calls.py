@@ -13,6 +13,7 @@ import contextlib
 import http.client
 import http.server
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -23,7 +24,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, calls, gates, launcher, login_check, plan_usage, sandbox_run, step, supervisor, supply
+from kernel import agents, calls, gates, kernel_box, launcher, login_check, plan_usage, sandbox_run, step, supervisor, supply
 
 RESETS = int(time.time()) + 3600
 
@@ -150,6 +151,19 @@ class Endings(Case):
             agents.CallOutcome(True, Decimal("0"), "done", stop=agents.Login())
 
 
+def sandboxed(d: Path, code: str, stop: bool = False, **more) -> tuple[str, str, int]:
+    """A Python text run by sandbox_run.run, with no sandbox around it."""
+    k = types.SimpleNamespace(kernel_dir=d, stop_requested=lambda: stop, clear=lambda a, where: None,
+                              runs=types.SimpleNamespace(save=lambda a: None))
+    inst = types.SimpleNamespace(write_zone=d, attempt_dir=d, role="implementer")
+    with mock.patch.object(launcher, "build_env", lambda inst, launch: {"PATH": "/usr/bin:/bin"}), \
+            mock.patch.object(launcher, "serving_egress", lambda inst, launch: contextlib.nullcontext()), \
+            mock.patch.object(launcher, "handed_over", lambda inst, launch, where: ({}, ())), \
+            mock.patch.object(launcher, "sandboxed_argv", lambda inst, argv, *rest, **named: list(argv)):
+        return sandbox_run.run(k, {"id": "a-0001", "log_dir": str(d)}, inst, launcher.Launch((sys.executable, "-c", code)), None, 60,
+                               lambda: 3600.0, **more)
+
+
 class StandardError(Case):
     """#929: a program that says why it failed only on standard error gets those words to its adapter."""
 
@@ -164,23 +178,29 @@ class StandardError(Case):
         self.assertEqual(heard, ["why it failed\n"])
 
     def test_the_sandbox_hands_back_the_tail_and_the_record_keeps_all_of_it(self):
-        k = types.SimpleNamespace(kernel_dir=self.d, stop_requested=lambda: False, clear=lambda a, where: None,
-                                  runs=types.SimpleNamespace(save=lambda a: None))
-        inst = types.SimpleNamespace(write_zone=self.d, attempt_dir=self.d, role="implementer")
         said = "x" * (3 * sandbox_run.STDERR_TAIL) + "\nmcode exec failed: no.\n"
         code = f"import sys; sys.stderr.write({said!r}); print('out'); sys.exit(4)"
         kept = {}
-        with mock.patch.object(launcher, "build_env", lambda inst, launch: {"PATH": "/usr/bin:/bin"}), \
-                mock.patch.object(launcher, "serving_egress", lambda inst, launch: contextlib.nullcontext()), \
-                mock.patch.object(launcher, "handed_over", lambda inst, launch, where: ({}, ())), \
-                mock.patch.object(launcher, "sandboxed_argv", lambda inst, argv, *rest, **named: list(argv)):
-            ended = sandbox_run.run(k, {"id": "a-0001", "log_dir": str(self.d)}, inst,
-                                    launcher.Launch((sys.executable, "-c", code)), None, 60, lambda: 3600.0,
-                                    label="call", keep=kept)
-        self.assertEqual(ended, ("finished", "out\n", 4))
+        self.assertEqual(sandboxed(self.d, code, label="call", keep=kept), ("finished", "out\n", 4))
         self.assertEqual(len(kept["stderr"]), sandbox_run.STDERR_TAIL)
         self.assertTrue(kept["stderr"].endswith("\nmcode exec failed: no.\n"))
         self.assertEqual((self.d / "001-call.err").read_text(), said)
+
+
+class EndedWithSia(Case):
+    def test_a_program_that_is_gone_before_the_stop_is_seen_was_stopped(self):
+        """The guard, or a computer that shuts down, ends SIA and its programs at the same moment."""
+        class Gone(subprocess.Popen):
+            def poll(self):  # it is over before the Kernel looks
+                self.wait()
+                return super().poll()
+        for code, stop, ending in ((143, True, "stopped"), (0, True, "finished"), (143, False, "finished")):
+            with self.subTest(code=code, stop=stop), mock.patch.object(subprocess, "Popen", Gone):
+                text = f"raise SystemExit({code})"
+                self.assertEqual(sandboxed(self.d, text, stop), (ending, "", code))
+                box = kernel_box.run(types.SimpleNamespace(stop_requested=lambda: stop), [sys.executable, "-c", text], self.d,
+                                     self.d / "log", 60, lambda: 3600.0, {"PATH": "/usr/bin:/bin"})
+                self.assertEqual(box, (ending, code, 0))
 
 
 class WhatAStopHolds(Case):

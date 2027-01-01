@@ -79,11 +79,12 @@ def elsewhere(home: Path) -> str:
 
 def sia(home: Path | None = None, *words: str) -> str:
     """The command line that runs this SIA (on that home, with those words), quoted to paste into a shell. It says `sia`
-    where that word starts this very SIA, as after install.sh. Else it names the file, with `python3` when that is the
+    where that word starts this very SIA, as after install.sh. Else it names the file, with `python3` when that leads to the
     Python running now, or that Python's own path. It names the home only where `sia` would mean another one."""
     entry, named = str(kernels.entry()), shutil.which("sia")
-    start = ["python3" if is_python3() else sys.executable, entry]
-    if is_python3() and named and os.path.isabs(named) and os.path.realpath(named) == os.path.realpath(entry):  # its first line asks for python3
+    python3 = is_python3() or "SIA_GAVE_WAY" in os.environ  # bin/sia sets that, and does the same with `python3` the next time
+    start = ["python3" if python3 else sys.executable, entry]
+    if python3 and named and os.path.isabs(named) and os.path.realpath(named) == os.path.realpath(entry):  # its first line asks for python3
         start = ["sia"]
     return shlex.join([*start, *(["--home", str(home)] if home and not needs_no_name(home) else []), *words])
 
@@ -146,11 +147,12 @@ def shown(checks: list[Check]) -> list[str]:
 
 def _python() -> Check:
     here = f"Python {'.'.join(map(str, sys.version_info[:3]))} at {sys.executable}"
-    fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's on macOS (`brew install python`) or your "
-           "package manager's on Linux: "
-           "python3 {} ...".format(*MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, shlex.quote(str(kernels.entry()))))
+    needed = f"Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer"
+    fix = (f"Run SIA with {needed} installed {launcher.OUTSIDE_HIDDEN}, such as your package manager's: {launcher.SYSTEM_PYTHON} "
+           f"{shlex.quote(str(kernels.entry()))} ..." if launcher.SYSTEM == "linux" else
+           f"Install {needed} {launcher.OUTSIDE_HIDDEN}, such as Homebrew's: `brew install python`. SIA finds it by itself then.")
     if sys.version_info < MINIMUM_PYTHON:
-        return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
+        return Check(False, f"{here}: SIA needs {needed}", fix)
     if why := launcher.python_problem():
         return Check(False, f"{here}: {why}, and SIA's own part and the checks run on it there", fix)
     return Check(True, here)
@@ -177,17 +179,18 @@ def _tool(name: str, required: bool, fix: str, found: launcher.Found | None = No
 
 
 def _gh(raw: dict | None) -> list[Check]:
-    """gh: required when the home's queue is on GitHub; useful anyway, to onboard a project from GitHub."""
+    """gh: required when the home's queue or a project is on GitHub; useful anyway, to onboard a project from GitHub."""
     queue = (raw or {}).get("github") if isinstance((raw or {}).get("github"), dict) else None
-    required = bool(queue) and queue.get("kind") != "local"
+    required = bool(queue) and (queue.get("kind") != "local" or not all(p.here for p in projects.registry(raw)[0].values()))
     found, login, why = github_channel.gh_account()
     only = "" if required else "Only Orders or projects on GitHub need it. "
     there = _tool(found.name, required, f"{only}Install it (https://cli.github.com; on macOS `brew install gh`), then "
-                                        "`gh auth login`.", found)
+                                        f"`{github_channel.LOG_IN}`.", found)
     if not there.ok:
         return [there]
     if why:
-        return [there, Check(False if required else None, why, f"{only}Log in: `gh auth login`.")]
+        fix = "Look at the internet connection." if login is None else f"Log in: `{github_channel.LOG_IN}`."
+        return [there, Check(False if required else None, why, f"{only}{fix}")]
     return [there, Check(True, f"gh is logged in as {login}")]
 
 
@@ -631,7 +634,7 @@ def init(argv: list[str]) -> int:
     lines += ["", "Next:"]
     steps = [f"{me} {agent.login}    (you run it once: {_stores(agent)})",
              f"{me} doctor    (it checks this machine and the home)",
-             f'{me} project onboard <your project folder> --check "<test command>" --dry-run',
+             f'{me} project onboard <your project folder, or owner/repo> --check "<test command>" --dry-run',
              f"{me} serve"]
     lines += [f"  {n}. {step}" for n, step in enumerate(steps, 1)]
     print("\n".join(lines))

@@ -482,8 +482,9 @@ class Plumbing(unittest.TestCase):
                 launcher._checked(self.inst, launcher.Launch(("x",), egress=True))
         with self.linux():
             out = agents.through_egress(self.inst, launch)
+            python = launcher.python()
         self.assertTrue(out.egress)
-        self.assertEqual(out.argv, (sys.executable, "-I", "-c", agents.EGRESS_BOOT,
+        self.assertEqual(out.argv, (python, "-I", "-c", agents.EGRESS_BOOT,
                                     str(self.dir / "s" / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT), "x"))
 
     def test_only_for_a_program_with_hosts(self):
@@ -531,8 +532,9 @@ class Plumbing(unittest.TestCase):
 
     def test_packages_open_one_way_out_and_only_on_linux(self):
         launch = launcher.Launch(("x",))
-        boot = [sys.executable, "-I", "-c", agents.EGRESS_BOOT, str(self.dir / "s" / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT)]
         with self.linux():
+            boot = [launcher.python(), "-I", "-c", agents.EGRESS_BOOT, str(self.dir / "s" / launcher.EGRESS_SOCKET),
+                    str(launcher.EGRESS_PORT)]
             self.assertEqual(agents.with_packages(self.inst, launch, ()), launch, "no host is named: nothing opens")
             self.assertEqual(list(agents.with_packages(self.inst, launch, (HOST,)).argv), [*boot, "x"])
             own = agents.through_egress(self.inst, launch)

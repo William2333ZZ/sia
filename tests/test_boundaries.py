@@ -311,9 +311,10 @@ LAYERS = {
     "advice": (5, ("inbox", "keeper", "picking")),  # not in the table: what the keeper would answer to what stands there
     "onboard": (5, ()), "service": (5, ()), "resuming": (5, ()),  # not in the table: verbs and the resume policy
     # 6: the handle and the command line
-    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "desktop", "status", "changes")),
+    "supervisor": (6, ("*",)), "cli": (6, ("supervisor", "doctor", "demo", "start", "console", "desktop", "status", "changes", "wish")),
     "status": (6, ()),  # not in the table: what `sia status` shows
     "changes": (6, ("status",)),  # not in the table: what `sia changes` shows
+    "wish": (6, ()),  # not in the table: `sia order write`
     "doing": (2, ()),  # not in the table: what a program's output tells of its work, for status
     "doctor": (6, ()),  # not in the table: `sia init` and `sia doctor`
     "demo": (6, ("doctor", "console")),  # not in the table: `sia demo`
@@ -367,6 +368,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/parallel.py", "resuming"): "L5 -> L5, same layer: Pool, Pool.open, Pool.launch",
     ("kernel/parallel.py", "supervisor"): "L5 -> L6, local import (cycle): worker_main, Pool.stop",
     ("kernel/picking.py", "keeper"): "L5 -> L5, local import (cycle): _apply_verdict, _done_by, _done_check and 3 more",
+    ("kernel/picking.py", "resuming"): "L5 -> L5, same layer: module level, _stuck",
     ("kernel/project_flow.py", "kernel_flow"): "L4 -> L4, same layer: prepare",
     ("kernel/project_flow.py", "publish"): "L4 -> L5, upward: _body",
     ("kernel/project_queues.py", "order_queue"): "L2 -> L5, upward: look",
@@ -376,6 +378,7 @@ LAYER_EXCEPTIONS = {
     ("kernel/projects.py", "project_tree"): "L4 -> L4, same layer: registry, registered, add and 4 more",
     ("kernel/records.py", "plan_usage"): "L0 -> L0, same layer: program_usage, _quota_span, usage_lines and 2 more",
     ("kernel/records.py", "runs"): "L0 -> L1, local import (cycle): summary_text, attempt_text",
+    ("kernel/resuming.py", "kernels"): "L5 -> L5, same layer: _now",
     ("kernel/review_copy.py", "project_flow"): "L3 -> L4, local import (cycle): op_run_checks",
     ("kernel/review_copy.py", "project_tree"): "L3 -> L4, upward: _seen, op_remote_check, build_review_copy and 1 more",
     ("kernel/review_copy.py", "projects"): "L3 -> L4, upward: _seen, op_remote_check, build_review_copy and 1 more",
@@ -390,7 +393,6 @@ LAYER_EXCEPTIONS = {
     ("kernel/step.py", "review_copy"): "L3 -> L3, same layer: run_segment, next_step",
     ("kernel/survivors.py", "launcher"): "L0 -> L2, upward: find, _look, blind and 1 more",
     ("kernel/version_flow.py", "kernels"): "L4 -> L5, upward: _kernel_visible",
-    ("kernel/version_flow.py", "projects"): "L4 -> L4, same layer: _recover_interrupted",
     ("kernel/workflow_host.py", "line_packages"):
         "L3 -> L4, upward: orchestrator_input, sanitize_next, ask_orchestrator",
     ("kernel/workflow_host.py", "picking"): "L3 -> L5, local import (cycle): ask_orchestrator",
@@ -695,7 +697,7 @@ class SupplierNames(unittest.TestCase):
 GH_READS = {
     "visibility": {("repo", "view")}, "labels": {("label", "list")}, "get_issue": {("issue", "view")},
     "list_issues": {("issue", "list")}, "list_finished": {("issue", "list")}, "read_file": {("api", "?")}, "files": {("api", "?")},
-    "find_pr": {("pr", "list")}, "get_pr": {("pr", "view")},
+    "find_pr": {("pr", "list"), ("api", "user")}, "get_pr": {("pr", "view")}, "open_prs": {("pr", "list")}, "pr_diff": {("pr", "diff")},
 }
 GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),
              ("label", "create"),
@@ -712,6 +714,11 @@ class SandboxCommands(unittest.TestCase):
         # The second one in launcher.py asks with /usr/bin/true whether a sandbox starts at all (sandbox_problem)
         self.assertEqual(sorted(places), ["kernel_box.py", "launcher.py", "launcher.py"],
                          "Have the command built by launcher.sandboxed_argv or kernel_box.box_command")
+
+    def test_python_has_the_path_there_that_the_sandbox_shows(self):
+        """sys.executable can be a link in a home folder, which the sandbox hides."""
+        for name in ("agents", "own_commands", "self_check", "workflow_host"):  # what these start runs in the sandbox
+            self.assertNotIn("sys.executable", (KERNEL / f"{name}.py").read_text(encoding="utf-8"), "launcher.python() is the one to take")
 
 
 class GitHubThroughTheChannel(unittest.TestCase):

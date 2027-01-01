@@ -4,6 +4,7 @@ Fake agents and fake GitHub only. A project's Orders are still filed in SIA's re
 project:<name> label. Without agency, things are as before, guarded by tests/test_replay.py.
 """
 
+import fcntl
 import json
 import os
 import subprocess
@@ -484,6 +485,10 @@ class WhenNothingNewCanStart(Case):
         sia.write_text("print('SIA did not start: the Kernel config is wrong')\nraise SystemExit(2)\n")
         self.assertTrue(guard.apply_restart(p, "k1"))
         self.assertIn("the Kernel config is wrong", guard.why_it_left(p))
+        with open(p.run_lock, "a") as lock:  # the service was faster, and its dispatcher works
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertTrue(guard.apply_restart(p, "k1"))
+            self.assertEqual(guard.why_it_left(p), "")
         sia.write_text("import time; time.sleep(60)\n")
         self.addCleanup(lambda: (p.restarted.kill(), p.restarted.wait()))
         self.assertTrue(guard.apply_restart(p, "k1"))

@@ -33,10 +33,13 @@ ENDED_BY_LINE = "ended_by_line"
 
 SAID_MAX = 300  # characters of what a failed call said in a Run's reason, when the Kernel knows the cause
 
-# What a session hears whose last reply was cut (agents.CallOutcome.cut), and how often it goes on so at one step.
-GO_ON = ("Your last reply grew longer than the model can give in one piece, so it was cut off and lost. Everything before it "
-         "stands, also what you wrote into files. Carry on with the same work in smaller steps: put each part down with your "
-         "tools as soon as you know it, instead of thinking all of it through in one reply.")
+# What a session hears whose call was cut short, by what did it (agents.CallOutcome.cut), and how often it goes on so at one step.
+GO_ON = {
+    "reply": "Your last reply grew longer than the model can give in one piece, so it was cut off and lost. Everything before it "
+             "stands, also what you wrote into files. Carry on with the same work in smaller steps: put each part down with your "
+             "tools as soon as you know it, instead of thinking all of it through in one reply.",
+    "turns": "Your last call had used up the turns that one call may take, so it ended in the middle of the work. Everything you did "
+             "stands. Carry on where you were and finish the work."}
 MOST_CUTS = 3
 MONEY_REASON = ("This Run reached its cost limit (a backstop: Kernel config per_attempt_usd, at public prices; you do not pay "
                 "by it). The Kernel stopped the work and kept the workspace. To carry on, raise per_attempt_usd, then run `sia resume`.")
@@ -48,12 +51,14 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
     k.catch_stop_signals()
     k.runs.enter_running(a)  # from here this process drives it
     review_copy.last_try(k, a)
+    review_copy.pull_request(k, a)
     k.record.write_summary(k.runs.all())
     segment_start = time.monotonic()
     base_active = a["active_seconds"]
+    waited = 0.0  # the seconds of calls that a stop ended before the model gave anything: the Run waited for it, and did no work
 
     def active() -> float:
-        return base_active + (time.monotonic() - segment_start)
+        return base_active + (time.monotonic() - segment_start) - waited
 
     def time_left() -> float:
         return float(k.config.live(cfg).limits.per_attempt_seconds) - active()
@@ -83,16 +88,19 @@ def run_segment(k, a: dict, cfg: limits.KernelConfig, team) -> Ending:
             break
         nxt, words = step["next"], step["next"]["prompt"]
         if cut := cut_session(a):
-            nxt, words = {**nxt, "_resume": cut}, GO_ON
+            session, words = cut
+            nxt = {**nxt, "_resume": session}
         resume = nxt.get("_resume")
         station = {"station": nxt["station"]} if "station" in nxt else {}
         ending, result, seconds, inst_dir = calls.call_agent(k, a, team, nxt["role"], words, budget, cfg, time_left, resume,
                                                              station)
+        if result.stop is not None and plan_usage.nothing_came(result.tokens):
+            waited += seconds
         again = once_more(a, ending, result, inst_dir)
         if "_answers" in nxt and result.stop is None:  # else the same session gets the answer when the call is made again
             runs.ctx(a)["history"][-1]["resumed"] = True
         program = record_call(k, a, nxt, budget, ending, result, seconds, inst_dir, again)
-        login_check.went_through(k, program, ending, result, seconds)
+        gates.call_ended(k, program, ending, result, seconds)
         end = ending_after_call(k, a, cfg, station_of(a, nxt), program, ending, result, money_left, again, nxt["role"])
         if end is not None:
             break
@@ -178,16 +186,16 @@ def gate_before_call(k, a: dict, nxt: dict, cfg: limits.KernelConfig, team, mone
 
 def once_more(a: dict, ending: str, result, state_dir) -> bool:
     """Whether this step is done again: its program broke off, which says little about the work. When it does so twice at the same
-    step, the Run ends. A reply that was cut counts only after MOST_CUTS of them: until then its session goes on (cut_session),
-    because all that the agent read and did before that reply is still there. A hand-back begins the history anew, and its steps
-    are others."""
+    step, the Run ends. A call that was cut short counts only after MOST_CUTS of them: until then its session goes on (cut_session),
+    because all that the agent read and did in it is still there. A hand-back begins the history anew, and its steps are others."""
     c, here = runs.ctx(a), _here(a)
     if ending != "error" or result.stop is not None:
         return False  # a session that goes on outlives a stop
     cut = c.get("cut", {})
     times = cut["times"] if cut.get("at") == here else 0
     if result.cut and times < MOST_CUTS:
-        c["cut"] = {"at": here, "times": times + 1, "session": {"session": result.session_id, "state_dir": str(state_dir)}}
+        c["cut"] = {"at": here, "times": times + 1, "by": result.cut,
+                    "session": {"session": result.session_id, "state_dir": str(state_dir)}}
         return True
     cut.pop("session", None)  # the step begins anew
     if c.get("again") == here:
@@ -196,10 +204,12 @@ def once_more(a: dict, ending: str, result, state_dir) -> bool:
     return True
 
 
-def cut_session(a: dict) -> dict | None:
-    """The session at this step whose reply was cut (once_more), or None. The next call goes on there."""
+def cut_session(a: dict) -> tuple[dict, str] | None:
+    """The session at this step whose call was cut short (once_more) and what it hears, or None. The next call goes on there."""
     cut = runs.ctx(a).get("cut")
-    return cut.get("session") if cut and cut["at"] == _here(a) else None
+    if not cut or cut["at"] != _here(a) or "session" not in cut:
+        return None
+    return cut["session"], GO_ON[cut.get("by", "reply")]  # a Kernel that knew of no other cut wrote no "by"
 
 
 def _here(a: dict) -> str:
@@ -266,16 +276,16 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, station: str, progra
         return supplier_pause(k, a, station, program, result, role)
     if money_left() < 0:
         return runs.Paused.limit_reached(MONEY_REASON)
+    if ending not in ("timeout", "error") or again or review_copy.had_passed(k, a):
+        return None  # a program that breaks off loses no change that has passed: the Workflow says how the Run ends
     who = supply.program(program).plain if program else "The program"  # an old Run's record names none
     if ending == "timeout":
         return runs.Finished.failed(f"{OUTCOME_PLAIN['timeout']}: {who} ran past the single-call timeout at the {station} station "
                                     f"({duration(cfg.call_timeout_seconds)}) without ending, so it counts as failed. This Run's "
                                     "process log shows what it was doing; if the work was too much for one call, split the Order "
                                     "into smaller ones.")
-    if ending == "error" and not again:
-        said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
-        return runs.Finished.failed(f"{who} reported an error more than once at the {station} station, so this Run ends as failed. {said}")
-    return None
+    said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
+    return runs.Finished.failed(f"{who} reported an error more than once at the {station} station, so this Run ends as failed. {said}")
 
 
 def goes_on(when: str) -> str:
@@ -321,14 +331,13 @@ def supplier_pause(k, a: dict, station: str, program: str, result, role: str = "
         return runs.Paused.for_model(
             f"The model service of {supply.program(program).plain}, which works at the {station} station, was not available. "
             f"{brief(result.output, SAID_MAX)} This work did not go wrong: the Kernel stopped and kept the workspace and "
-            f"the approval. {goes_on('a limited number of times')} {result.fix}")
+            f"the approval. {goes_on('with growing rests, as often as it takes')} {result.fix}")
     if isinstance(result.stop, agents.Gone):
         gone = result.stop
         return runs.Paused.for_gone_model(
             f"The model {gone.model} of {supply.program(program).plain}, which works at the {station} station, is not there. {result.output}. "
-            "This is no outage, so waiting does not help. This work did not go wrong: the Kernel stopped and kept the "
-            f"workspace and the approval. {gone.fix}. "
-            f"{goes_on('once that is changed')} If the model is there again, run `sia resume {a['number']}`.",
+            f"This work did not go wrong: the Kernel stopped and kept the workspace and the approval. {gone.fix}. "
+            + goes_on("once that is changed, and asks for this model again now and then, in case it comes back"),
             dataclasses.asdict(gone))
     return _login_pause(k, station, program)
 
@@ -337,8 +346,8 @@ def hold(k, a: dict, program: str, result, role: str = "implementer") -> float |
     """Give the program no new work while what stopped its call lasts. A used-up quota: until it resets (returned),
     the time the program or the gateway gave (#38, ADR-0035), else RETRY_SECONDS from now. A broken login, or a key that
     the model service refused: until it works again (login_check). A gateway cap holds nothing: it is this call's or this
-    Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries again a limited
-    number of times (ADR-0033). Nor a model that is gone: the paused Run itself holds the program (gates.failure_streak).
+    Run's. Nor does a model service that was not there: nothing says when it is back, and each Run tries again by itself
+    (ADR-0033). Nor a model that is gone: the paused Run itself holds the program (gates.failure_streak).
     Any other stop is refused, so a new kind cannot pass for one of these."""
     if isinstance(result.stop, agents.Quota):
         until = result.stop.until or time.time() + plan_usage.RETRY_SECONDS

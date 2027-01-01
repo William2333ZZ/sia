@@ -73,11 +73,11 @@ sia demo
 
 | 想做的事 | 需要 |
 |---|---|
-| 跑演示，并在浏览器里看 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
+| 跑演示，并在浏览器里看 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。不管你的终端启动的是哪个 `python3`，SIA 都会自己找到它。在 Linux 上还要有 bubblewrap。 |
 | 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目就是这台电脑上的一个文件夹。它还不是 git 仓库也没关系，SIA 可以帮你变成仓库。最好有一条能测试它的命令：没有测试的话，每个改动只有 Review 会看。请留出 2 GB 的空闲磁盘空间。 |
 | 换用 Gemini | Google 的命令行程序 [Antigravity](https://github.com/google-antigravity/antigravity-cli)，再加一个开通了付费的 Gemini API key。步骤见[用 Gemini 干活](#用-gemini-干活)。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
-| 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。如果仓库是公开的，SIA 会先问你：它在那里写的内容，是不是谁都可以看。 |
+| 在 GitHub 上收到 pull request | 再加已经登录的 [`gh`](https://cli.github.com)。然后在 SIA 的网页上点 **Connect a Project…** 接上你的仓库，或者用 `sia project onboard <owner>/<repo>`，步骤见 [GitHub 上的项目](docs/operator-guide.md#a-project-on-github)。如果仓库是公开的，SIA 会先问你：它在那里写的内容，是不是谁都可以看。 |
 | 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 26 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，凡是能在那里运行的测试全部通过了。在同一台机器上，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。SIA 装在服务器上时，`sia open` 会告诉你怎样在自己电脑的浏览器里看它的页面。在 Linux 上用 Claude Code 或 Antigravity 是要你自己打开的实验。 |
 
 **Cursor** 负责干活，用的是 SIA 自带的 pstack 指南。这个程序来自 x.ai，自称 grok。cursor.com 安装的 Cursor 程序是另外一个，SIA 用不了。如果你还没装对的那个，`sia start` 会给出安装它的那一行命令。不需要 Cursor 账号。
@@ -112,7 +112,7 @@ SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写�
 
 想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service start` 把这件事交给系统。
 
-它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，回答它的问题，也可以提出下一件事并让它开始。点那里的 **Connect a Project…**，就能把另一个文件夹交给 SIA，全程只用点击。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。在 Mac 上，按 ⌘ 和空格，输入 SIA，再按回车。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
+它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，回答它的问题，也可以提出下一件事并让它开始。用你自己的话说出想要什么，点 **Let SIA Write It**，SIA 就把它写成一份完整的 issue，发出之前你还可以改。一次要的东西很多时，它先写第一步。这一步做完后，它的页面上已经备好下一步，看过就能发出。点那里的 **Connect a Project…**，就能把另一个项目交给 SIA，可以是文件夹，也可以是 GitHub 上的仓库。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。在 Mac 上，按 ⌘ 和空格，输入 SIA，再按回车。想收 pull request 的话，见 [GitHub 上的项目](docs/operator-guide.md#a-project-on-github)。
 
 ## 用 Gemini 干活
 
@@ -135,7 +135,7 @@ SIA 会问你 key 和用量上限。如果你的电脑要通过 HTTP 代理才�
 
 已经在用的 SIA，也是同一条命令。它先试 Gemini，让 Gemini 接手之前会问你。你的项目、Order 和限制都不变。想换回来，就把命令里的名字换成原来的程序，`cursor` 或 `claude-code`，再运行一次。比本页旧的 SIA 要先[升级](docs/operator-guide.md#upgrade)。
 
-这项功能很新。2026 年 12 月 30 日，在一台 Mac 上，SIA 用真正的 Antigravity 做完了第一条 Order，从批准一直到合并，Google 的模型由脚本代替。还没有哪个 Gemini 模型在 SIA 里干过活。如果你试了，请[告诉我们结果](https://github.com/William2333ZZ/sia/issues)。在 Linux 上用 Antigravity 是[要你自己打开的](docs/operator-guide.md#linux)实验。操作手册里有[更多关于 Antigravity 的说明](docs/operator-guide.md#antigravity-as-the-worker)。
+这项功能很新。2026 年 12 月 30 日，在一台 Mac 上，SIA 用真正的 Antigravity 做完了第一条 Order，从批准一直到合并，Google 的模型由脚本代替。还没有哪个 Gemini 模型在 SIA 里干过活。如果你试了，请[告诉我们结果](https://github.com/William2333ZZ/sia/issues/new?template=how-it-went.yml)。在 Linux 上用 Antigravity 是[要你自己打开的](docs/operator-guide.md#linux)实验。操作手册里有[更多关于 Antigravity 的说明](docs/operator-guide.md#antigravity-as-the-worker)。
 
 ## 安全限制
 
@@ -223,9 +223,15 @@ SIA 不会自己去改你的文件夹。做好的改动先放在 SIA 的副本�
 
 不用。运行 `sia service start`，之后 SIA 崩溃了会自己恢复，电脑重启后你一登录它也会回来，直到你运行 `sia stop`。见[让它一直运行](docs/operator-guide.md#keep-it-running)。
 
+### 崩溃或重启会丢掉工作吗？
+
+最多是正在做的那一步，SIA 会重做它。为了验证这一点，在完成的改动合入的每一步，都杀掉过 SIA 的进程，用虚构的工作试了超过 90,000 次。没有丢过改动，也没有哪个改动合入两次。断电时，电脑会丢掉还没写进磁盘的内容，这种情况没有测过。
+
 ### 它做到什么程度了？
 
-还很年轻。最新的发布版本是 `v0.4.0`，本页写的是 `master` 上的代码，可能比发布版本新。有些提示信息还是中文，大多来自 SIA 自己会修改的那部分，其余的都是英文。操作手册等其他文档目前只有英文版。
+还很年轻。最新的发布版本是 `v0.4.0`，本页写的是 `master` 上的代码，可能比发布版本新。SIA 说的是英文，只剩一行中文：你让它自己挑活以后，它给自己提的 Order 的第一行。操作手册等其他文档目前只有英文版。
+
+你装过或者升级过 SIA 吗？请[告诉我们过程怎么样](https://github.com/William2333ZZ/sia/issues/new?template=how-it-went.yml)，一切顺利也请说一声。
 
 ### 怎么升级，怎么卸载？
 

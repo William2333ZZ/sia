@@ -1,0 +1,60 @@
+name: How it went
+description: You installed or updated SIA, or gave it work of your own. Say what worked and where you stopped.
+title: "How it went: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A few words are enough. That all went well is worth knowing too.
+
+        **Everybody can read what you write here.** Leave out names, addresses, keys and what is private in your project.
+  - type: dropdown
+    id: did
+    attributes:
+      label: What did you do?
+      multiple: true
+      options:
+        - I installed SIA and saw it make its first small change
+        - I connected a project of my own
+        - I gave SIA work for that project and got a checked change
+        - I updated SIA
+    validations:
+      required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: Did somebody help you?
+      description: The README and SIA's own pages do not count as help.
+      options:
+        - "No"
+        - "Yes"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Which version is it?
+      description: The number that `sia --version` prints first. After an update also the one before.
+      placeholder: 0.4.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: On which system?
+      placeholder: macOS 26, Ubuntu 24.04, Windows with WSL
+    validations:
+      required: true
+  - type: dropdown
+    id: kept
+    attributes:
+      label: After an update, were your Orders, projects and settings still there?
+      options:
+        - I did not update
+        - Yes, all of them
+        - No, something was gone
+  - type: textarea
+    id: stopped
+    attributes:
+      label: Where did you stop, or what was not clear?
+      description: The command, and the last lines that it printed. Leave this empty when nothing stopped you.

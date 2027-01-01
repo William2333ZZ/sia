@@ -20,7 +20,7 @@
   ["", "idle_waiting", {"done": [], "failed": []}],
   ["", "config_reloaded", {"parallel": 2}],
   ["", "published", {"op": "start"}],
-  ["", "idle_waiting", {"done": [], "failed": []}],
+  ["", "idle_waiting", {"done": [1], "failed": []}],
   ["", "config_reloaded", {"parallel": 3}],
   ["", "item_locked", {"issue": 2, "version": 1}],
   ["", "item_approved", {"issue": 2}],

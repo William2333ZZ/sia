@@ -57,7 +57,7 @@ class ItsOutput(unittest.TestCase):
     def test_a_call_went_through_when_the_result_says_so_and_the_program_too(self):
         out = agents.antigravity_outcome("\n".join([BEGUN, "no JSON", "[1]", tool("read_file", Path="/w/a"), ended(), ""]), 0)
         self.assertEqual((out.ok, out.output, out.session_id, out.session_total_usd, out.tokens, out.stop), (True, "ready\n", TALK, None, None, None))
-        self.assertTrue(agents.can_go_on(out.session_id))
+        self.assertEqual(agents.can_go_on(out.session_id, "reply"), "reply")
         for lines, code in (((BEGUN, ended()), 1), ((BEGUN, ended(status="ERROR", error="it broke")), 0), ((BEGUN, ended(status="CANCELED")), 0),
                             ((BEGUN, ended(finished_reason="error")), 0), ((BEGUN, ended(finished_reason="print_timeout")), 0),
                             ((BEGUN,), 0), ((), 0)):
@@ -84,13 +84,13 @@ class ItsOutput(unittest.TestCase):
                 ("", "error: no settings\nat line 3\n", "", "Antigravity did not start: error: no settings.")):
             with self.subTest(words):
                 out = agents.antigravity_outcome(stdout, 3, stderr)
-                self.assertEqual((out.ok, out.output, out.session_id, out.stop, out.error, out.cut), (False, words, session, None, "", False))
+                self.assertEqual((out.ok, out.output, out.session_id, out.stop, out.error, out.cut), (False, words, session, None, "", ""))
                 self.assertIn("process log", out.fix)
                 self.assertEqual(out.own_cause, "did not start" in words)
 
     def test_a_reply_that_grew_too_long_can_go_on_where_its_session_is_known(self):
         said = "A response attempt was discarded because its combined reasoning and output exceeded the output token limit\nOutput retries exhausted"
-        for talk, goes_on in ((TALK, True), ("no name for a conversation", False)):
+        for talk, goes_on in ((TALK, "reply"), ("no name for a conversation", "")):
             out = agents.antigravity_outcome(ended(conversation_id=talk, status="ERROR", response="", error=said), 3)
             self.assertEqual((out.cut, out.own_cause, out.fix), (goes_on, True, agents.CUT_FIX))
             self.assertIn("cut off", out.output)
@@ -158,7 +158,7 @@ class Starting(unittest.TestCase):
         port = str(launcher.cursor_port(self.inst.state_dir))
         nowhere = () if LINUX else ("/usr/bin/env", "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1")
         self.assertEqual(launch.argv, (
-            sys.executable, "-I", "-c", agents.EGRESS_BOOT, str(self.inst.state_dir / launcher.GATEWAY_SOCKET), port, *nowhere,
+            launcher.python(), "-I", "-c", agents.EGRESS_BOOT, str(self.inst.state_dir / launcher.GATEWAY_SOCKET), port, *nowhere,
             str(self.program), "--input-format", "stream-json", "--output-format", "stream-json", "--model", "gemini-4-hydrogen",
             "--dangerously-skip-permissions", "--disable-slash-commands"))
         self.assertEqual(dict(launch.env), {"GEMINI_API_KEY": "not-a-key", "GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{port}",
@@ -382,7 +382,7 @@ class InTheSandbox(Case):
     def test_after_replies_that_grew_too_long_its_session_goes_on(self):
         inst = self.new()
         ending, out = self.ask(inst, "Write a book.", *(answers({"text": "It was"}, why="MAX_TOKENS") for _ in range(9)))
-        self.assertEqual((ending, out.cut, out.stop), ("error", True, None), out)
+        self.assertEqual((ending, out.cut, out.stop), ("error", "reply", None), out)
         ending, out = self.ask(inst, "In pieces, please.", answers({"text": "Chapter one"}), resume=out.session_id)
         self.assertEqual((ending, out.output.strip()), ("ok", "Chapter one"), out)
         self.assertIn("Write a book.", self.heard[-1])

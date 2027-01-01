@@ -200,6 +200,40 @@ class Arguments(Linux):
         self.assertEqual(env["PATH"].split(":")[:2], [str(self.tmp / "s" / "bin"), str(self.tmp / "node" / "bin")])
 
 
+class ItsPython(Linux):
+    """What runs on Python in the sandbox gets the Kernel's own, by a path that is there (launcher.python)."""
+
+    def setUp(self):
+        super().setUp()
+        self.real = self.link("opt/bin/python3.12")
+
+    def link(self, name, to=None):
+        """A link to `to`. Without it, the program itself."""
+        f = self.tmp / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.symlink_to(to) if to else f.touch()
+        return f
+
+    def named(self, executable):
+        with mock.patch.object(sys, "executable", str(executable)):
+            return launcher.python()
+
+    def test_it_is_the_file_itself_whatever_link_leads_there(self):
+        """`python3 -m venv` names the python3 that it was started with, so a virtual environment leads through the link too."""
+        home = self.link("home/bin/python3", self.real)
+        for path in (self.real, home, self.link("home/app/.venv/bin/python3", home)):
+            with self.subTest(path):
+                self.assertEqual(self.named(path), str(self.real))
+        self.assertEqual(self.named("/usr/bin/python3"), os.path.realpath("/usr/bin/python3"))
+
+    def test_on_macos_only_a_link_that_the_sandbox_hides_gives_way(self):
+        brew = self.link("opt/python@3.12/bin/python3.12", self.real)  # an update takes away what Homebrew's own link leads to
+        home = self.link("home/bin/python3", brew)
+        with mock.patch.multiple(launcher, SYSTEM="darwin", READ_DENY_ROOTS=(str(self.tmp / "home"),)):
+            self.assertEqual(self.named(brew), str(brew))
+            self.assertEqual(self.named(home), str(self.real))
+
+
 class ClaudeCodeOnLinux(Linux):
     """ADR-0039: Claude Code on Linux, behind an opt-in. Its prompt goes on stdin, its way out is the egress relay,
     its login is SIA's own token in a pipe. Nothing here runs the real program or reads a real login."""
@@ -227,7 +261,7 @@ class ClaudeCodeOnLinux(Linux):
         self.assertTrue(launch.egress)
         self.assertEqual(launch.secret, agents.CLAUDE_TOKEN)
         argv = list(launch.argv)
-        self.assertEqual(argv[:6], [sys.executable, "-I", "-c", agents.EGRESS_BOOT,
+        self.assertEqual(argv[:6], [launcher.python(), "-I", "-c", agents.EGRESS_BOOT,
                                     str(self.tmp / "s" / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT)])
         self.assertEqual(argv[6:8], [str(self.native), "-p"])
         self.assertEqual(argv[8], "--output-format")
@@ -334,12 +368,37 @@ class SandboxProbe(Linux):
         bwrap = self.bwrap(f'echo "$@" >> {log}\n')
         with mock.patch.object(launcher, "BWRAP", bwrap):
             launcher.require_sandbox()
+            calls = log.read_text().splitlines()
             launcher.require_sandbox()
-        calls = log.read_text().splitlines()
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(log.read_text().splitlines(), calls)
         for flag in ("--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "true"):
             self.assertIn(flag, calls[0].split())
         self.assertNotIn("--tmpfs", calls[0])
+
+    def test_sias_own_python_is_tried_there_before_it_is_called_fine(self):
+        runs = self.bwrap('while [ "$1" != -- ]; do shift; done; shift; exec "$@"\n')
+        with mock.patch.object(launcher, "BWRAP", runs):
+            self.assertEqual(launcher.python_problem(), "")
+        needs_more = self.tmp / "python3"  # it finds its parts by a setting of the person's shell, which no Run has
+        needs_more.write_text('#!/bin/sh\n[ -n "$LD_LIBRARY_PATH" ] || { echo "its library is not here" >&2; exit 127; }\n')
+        needs_more.chmod(0o755)
+        with mock.patch.object(launcher, "BWRAP", runs), mock.patch.object(launcher, "python", lambda: str(needs_more)), \
+                mock.patch.dict(os.environ, LD_LIBRARY_PATH="/theirs/lib"):
+            said = launcher.python_problem()
+        self.assertIn("does not start in the sandbox", said)
+        self.assertIn("its library is not here", said)
+        with mock.patch.object(launcher, "python", lambda: str(needs_more)):
+            said = self.refusal(runs)
+        self.assertIn("its library is not here", said)
+        self.assertIn(launcher.SYSTEM_PYTHON, said)
+
+    def test_what_is_wrong_with_the_python_or_with_the_sandbox_is_said_of_that_one(self):
+        nothing_starts = self.bwrap("echo 'setting up uid map: Permission denied' >&2; exit 1\n")
+        with mock.patch.object(launcher, "BWRAP", nothing_starts):
+            self.assertEqual(launcher.python_problem(), "")
+            for folder in (launcher.HOME, launcher.KERNEL_CODE_DIR.parent):  # the install script puts SIA into ~/.local, and a Python can be there too
+                with self.subTest(folder), mock.patch.object(sys, "prefix", str(folder)):
+                    self.assertIn("holds your home folder or SIA's own code", launcher.python_problem())
 
     def test_ubuntus_apparmor_rule_gets_the_profile_for_bwrap_alone(self):
         said = self.refusal(self.bwrap("echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1\n"), "1")

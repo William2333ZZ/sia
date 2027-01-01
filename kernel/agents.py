@@ -39,7 +39,6 @@ import socket
 import socketserver
 import ssl
 import stat
-import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -87,8 +86,10 @@ class CallOutcome:
     # What a person can do about a failed call, in plain words, when its cause is known; "" when it is not.
     fix: str = ""
     # The program itself said what ended the call, and it was not its model service: the gateway's count of answers
-    # does not overrule it (Gateway.ended_by).
+    # does not overrule it (Gateway.ended_by). turned_down: the service was there and refused the request, or gave something that is no
+    # answer, for no reason that SIA knows.
     own_cause: bool = False
+    turned_down: bool = False
     reading: dict | None = None
     # What the program itself reported as the error (Claude Code's error result, a Codex or OpenCode error event),
     # never the agent's own words: the only text a stop is read from.
@@ -100,9 +101,9 @@ class CallOutcome:
     pstack_unreadable: str = ""
     # None when none of its tools was to write a file, or the program's output does not show it.
     writes: Writes | None = None
-    # The model's last reply was cut at its greatest length and is lost, but its session can go on from before it
-    # (step.once_more).
-    cut: bool = False
+    # What cut the call short while its session is sound and can go on from there (step.once_more): "reply", the model's last one
+    # grew too long and is lost, or "turns", it had used up those of one call. "" when nothing did.
+    cut: str = ""
 
     def __post_init__(self) -> None:
         if self.ok and self.stop is not None:
@@ -138,16 +139,16 @@ class Cap:
 
 @dataclass(frozen=True)
 class Unavailable:
-    """The program's model service did not serve it until the program gave up: carry on by itself, a limited number of
-    times (ADR-0033). It ends as "error", a word every Kernel this one may be rolled back to can read in a record."""
+    """The program's model service did not serve it until the program gave up: carry on by itself, as often as it takes
+    (ADR-0033). It ends as "error", a word every Kernel this one may be rolled back to can read in a record."""
     ending = "error"
 
 
 @dataclass(frozen=True)
 class Gone:
     """The model this call asks for is not there: the program's endpoint answered so (says_gone), or the program itself does
-    not know it (AntigravityAdapter). Only another model or address helps, or the model being there again. As a dict it is the
-    Run's record of it (runs.Paused.for_gone_model), which still_gone reads."""
+    not know it (AntigravityAdapter). Another model or address helps, or the model being there again: some gateways say so also while
+    what offers it is switched off. As a dict it is the Run's record of it (runs.Paused.for_gone_model), which still_gone reads."""
     program: str   # the gateway program, whose section of the Kernel config names the model and the address
     role: str
     model: str
@@ -373,9 +374,9 @@ CLAUDE_CUT = re.compile(r"response exceeded the \d+ output token maximum")  # th
 CUT_FIX = "Split the Order into smaller ones."
 
 
-def can_go_on(session: str) -> bool:
-    """Whether a session of this name can be asked again: the name goes into a command line and a file name."""
-    return bool(launcher.SESSION_ID.fullmatch(session or ""))
+def can_go_on(session: str, cut: str) -> str:
+    """cut, or "" when no session of this name can be asked again: the name goes into a command line and a file name."""
+    return cut if launcher.SESSION_ID.fullmatch(session or "") else ""
 
 
 def _said(out: CallOutcome, reading: dict | None, tokens: dict | None) -> CallOutcome:
@@ -401,7 +402,7 @@ def claude_outcome(stdout: str, exit_code: int) -> CallOutcome:
     if out.stop is None and CLAUDE_CUT_OFF.search(out.error):
         out = dataclasses.replace(out, stop=Unavailable(), fix=CUT_OFF_FIX)
     if out.stop is None and CLAUDE_CUT.search(out.error):
-        out = dataclasses.replace(out, fix=CUT_FIX, cut=can_go_on(out.session_id))
+        out = dataclasses.replace(out, fix=CUT_FIX, cut=can_go_on(out.session_id, "reply"))
     return dataclasses.replace(out, pstack_reads=claude_tool_calls_under(stdout, launcher.PLUGINS["pstack"].copy))
 
 
@@ -911,7 +912,7 @@ class FakeAdapter:
     def fake_argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
                   resume: str | None = None) -> list[str]:
         # The sandbox cannot read the repository folder, so the fake agent's source goes to Python as the -c argument.
-        return [sys.executable, "-I", "-c", FAKE_AGENT_SOURCE.read_text(),
+        return [launcher.python(), "-I", "-c", FAKE_AGENT_SOURCE.read_text(),
                 json.dumps(self.behaviors.get(inst.role, {})),
                 "--role", inst.role, "--max-budget-usd", usd_arg(max_budget_usd), "-p", prompt,
                 *(("--resume", resume) if resume else ())]
@@ -1000,8 +1001,11 @@ class Chat:
     def gone(self, status: int, body: bytes) -> bool:
         return says_gone(body)
 
-    def used_up(self, status: int, body: bytes, now: float) -> tuple[float, str] | None:
-        return None
+    def used_up(self, status: int, body: bytes, now: float) -> tuple[float | None, str] | None:
+        """When to ask again, None for as long as the answer itself says, and why not before: of an answer that needs no repeat to be
+        believed. What is left there does not pay for this request, while a small one may still go through."""
+        return (None, "the credit there does not cover this request, and somebody has to add some") \
+            if status == 402 or error_code(body) in NO_CREDIT else None
 
     def worth_reading(self, line: bytes) -> bool:
         return b'"usage"' in line or b'"delta"' in line
@@ -1022,6 +1026,11 @@ class Chat:
     def answer(self, status: int, body: bytes) -> tuple[str | None, str, str]:
         return chat_answer(status, body)
 
+    def replied(self, body: bytes) -> bool:
+        """Whether the model said something in it, in however odd a form, and not the service in its place."""
+        data = _json_object(body)
+        return bool(data.get("choices")) and not data.get("error")
+
 
 @dataclass(frozen=True)
 class OpenCode:
@@ -1029,7 +1038,6 @@ class OpenCode:
     section = "opencode"  # the Kernel config's section these settings are read from (the name the gateway's table keys it by)
     wire = Chat()
     by_proxy = False
-    gives_up = False
     binary: Path
     provider: str
     model: str
@@ -1146,7 +1154,7 @@ class OpenCodeAdapter:
             raise ConfigError(f"The prompt for OpenCode is too long ({len(prompt.encode())} bytes, at most {LONGEST_PROMPT}); "
                               "it did not start.")
         s = self.settings
-        argv = [sys.executable, "-I", "-c", GATEWAY_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT),
+        argv = [launcher.python(), "-I", "-c", GATEWAY_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT),
                 "/usr/bin/env", f"OPENCODE_CONFIG_CONTENT={opencode_config(s)}",
                 *(f"OPENCODE_DISABLE_{x}=true" for x in OPENCODE_OFF),
                 str(s.binary), "run", "--format", "json", "--model", f"{s.provider}/{s.model}",
@@ -1360,7 +1368,6 @@ class Cursor:
     section = "cursor"  # the section these settings are read from (the name the gateway's table keys it by)
     wire = Chat()  # how the endpoint speaks
     by_proxy = False  # whether the gateway takes the proxy that the config's "network" names, if it names one, to the endpoint
-    gives_up = False  # whether the program may end its work by itself after one refusal of the endpoint (Gateway.turned_away)
     first = CURSOR_MODEL_NAME  # the model of a section that names none
     base_url: str
     key_file: Path
@@ -1386,7 +1393,6 @@ class Antigravity(Cursor):
     section = "antigravity"
     wire = gemini.Gemini()
     by_proxy = True  # some machines reach Google through a proxy alone
-    gives_up = True  # at a limit on the spending, for one, whose answer SIA cannot tell from that of a minute's quota
     first = supply.program("antigravity").models[0]
 
     @staticmethod
@@ -1458,6 +1464,13 @@ def asked_model(adapter: Adapter, role: str) -> str | None:
     Never their model: whoever judges for a person is named by one. None: this program's model cannot be asked so."""
     settings = getattr(adapter, "settings", None)
     return settings.models.get(role, "") if isinstance(settings, Cursor) else None
+
+
+def model_to_ask(adapter: Adapter, role: str) -> str | None:
+    """The model that this role's calls go to, for a question that the Kernel puts to it itself (calls.ask) and that judges
+    nothing. None: only the program can be asked."""
+    settings = getattr(adapter, "settings", None)
+    return cursor_model_for(settings, role) if isinstance(settings, Cursor) else None
 
 
 def cursor_config(settings: Cursor, port: int, role: str = "") -> str:
@@ -1544,15 +1557,16 @@ def cursor_failure(stderr: str, session: str, exit_code: int) -> dict:
             refused = {}
         if refused.get("error_kind") == CURSOR_CUT:
             return {"output": "The model's reply grew longer than it can give in one piece, so it was cut off and lost.",
-                    "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session)}
+                    "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session, "reply")}
         if refused.get("message"):
             status = refused.get("http_status")
+            turned_down = isinstance(status, int) and status < 500
             return {"output": f"Cursor said: {wiped(str(refused['message']), CURSOR_REPORT_MAX)}.",
-                    "fix": f"Check {endpoint_settings(Cursor.section)}.", "own_cause": isinstance(status, int) and status < 500}
+                    "fix": f"Check {endpoint_settings(Cursor.section)}.", "turned_down": turned_down}
     if said == "max turns reached":
         return {"output": f"Cursor reached its cap of {CURSOR_MAX_TURNS} turns for one call before it finished.",
                 "fix": "What it wrote is kept in the workspace; the Kernel takes no result from it, because nothing says a call "
-                       "that was cut off had finished its work. Split the Order into smaller ones.", "own_cause": True}
+                       f"that was cut off had finished its work. {CUT_FIX}", "own_cause": True, "cut": can_go_on(session, "turns")}
     return {"output": f"Cursor said: {wiped(said, CURSOR_REPORT_MAX)}." if said else
                       f"Cursor gave no result (it exited with code {exit_code}).",
             "fix": "Read its full output in this Run's process log."}
@@ -1817,7 +1831,7 @@ class CursorAdapter:
         """The prompt on standard input behind the boot; the instance's own GROK_HOME with the Kernel's config and the
         pstack copy as a plugin; the model through the gateway."""
         port = launcher.cursor_port(inst.state_dir)
-        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
+        boot = (launcher.python(), "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
         argv = (*boot, *cursor_argv(resume))  # first: it checks the plugin copies before cursor_plugin_files reads one
         plugin_files, executable = cursor_plugin_files(inst)
         return launcher.Launch(argv, env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True, port=port,
@@ -1882,7 +1896,7 @@ def antigravity_files(inst: launcher.Instance) -> tuple[tuple[tuple[str, str], .
     real = {} if launcher.SYSTEM == "linux" else launcher.build_env(inst)
     proxies = {name: real[name] for name in ANTIGRAVITY_PROXIES if name in real}
     left_out = [*launcher.LAUNCH_ENV["antigravity"], *(name for name in ANTIGRAVITY_PROXIES if real and name not in proxies)]
-    tool = {"command": sys.executable, "args": ["-I", str(inst.home / COMMAND_TOOL), *left_out], "env": proxies,
+    tool = {"command": launcher.python(), "args": ["-I", str(inst.home / COMMAND_TOOL), *left_out], "env": proxies,
             "cwd": str(inst.write_zone), "timeoutSeconds": -1,  # the tool has a time limit of its own
             "tools": {"run": {"eager": True, "background": "off"}}}
     return ((f"{ANTIGRAVITY_HOME}/settings.json", json.dumps(ANTIGRAVITY_SETTINGS, indent=2) + "\n"),
@@ -1945,7 +1959,7 @@ def antigravity_failure(result: dict, stderr: str, session: str, exit_code: int)
     fix = "Read its full output in this Run's process log."
     if ANTIGRAVITY_CUT in said:
         return {"output": "The model's reply grew longer than it can give in one piece, so it was cut off and lost.",
-                "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session)}
+                "fix": CUT_FIX, "own_cause": True, "cut": can_go_on(session, "reply")}
     if not session and (said or lines):  # it never began
         return {"output": f"Antigravity did not start: {wiped((said or lines[0]).splitlines()[0], CURSOR_REPORT_MAX).rstrip('.')}.",
                 "fix": fix, "own_cause": True}
@@ -1980,7 +1994,7 @@ class AntigravityAdapter(CursorAdapter):
     def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
                resume: str | None = None) -> launcher.Launch:
         port = launcher.cursor_port(inst.state_dir)
-        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
+        boot = (launcher.python(), "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
         alone = () if launcher.SYSTEM == "linux" else ANTIGRAVITY_ALONE
         argv = (*boot, *alone, *antigravity_argv(asked_for(self.settings, inst.role)[0], resume))  # first: it checks the plugin copies
         files, executable = antigravity_files(inst)
@@ -2104,7 +2118,7 @@ def with_packages(inst: launcher.Instance, launch: launcher.Launch, hosts: tuple
 
 
 def _egress_boot(inst: launcher.Instance) -> tuple[str, ...]:
-    return (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT))
+    return (launcher.python(), "-I", "-c", EGRESS_BOOT, str(inst.state_dir / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT))
 PATHS = ("/responses", "/chat/completions")
 CAPS = {"per_call": "per call", "per_run": "per Run", "per_day": "per day"}
 MAX_HEADERS = 32 * 1024
@@ -2134,6 +2148,9 @@ REFUSAL_FALLBACK_SECONDS = 600
 REFUSAL_BODY_BYTES = 64 * 1024  # the most of a refusal's body that is read and passed on
 LIST_MAX = 8 << 20  # the most of a service's list of its models that is read
 MODEL_GONE = "model_not_found"  # the code of an endpoint's error when it does not have the model asked for
+# The codes by which OpenAI (HTTP 429) and the gateways one-api and new-api (HTTP 403) say that a balance, or what a key may use of it, is
+# used up or does not cover a request.
+NO_CREDIT = ("insufficient_quota", "insufficient_user_quota", "pre_consume_token_quota_failed")
 GONE_IN_A_ROW = 2  # such answers that end the call: the first, and one repeat in case it was a slip
 # Body fields read for the reset time: the key without case, "_" and "-" is one of these, optionally ending in
 # s / sec / seconds, or ms / millis / milliseconds (the number is then milliseconds). retry_after, retry_in,
@@ -2461,10 +2478,15 @@ def _json_object(body: bytes) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def says_gone(body: bytes) -> bool:
-    """Whether an endpoint's answer says it does not have the model: by its error's code, never by its words."""
+def error_code(body: bytes):
+    """The code of the error in an endpoint's answer, None when it names none. Its words are never read."""
     error = _json_object(body).get("error")
-    return isinstance(error, dict) and error.get("code") == MODEL_GONE
+    return error.get("code") if isinstance(error, dict) else None
+
+
+def says_gone(body: bytes) -> bool:
+    """Whether an endpoint's answer says it does not have the model."""
+    return error_code(body) == MODEL_GONE
 
 
 class _UsageReader:
@@ -2669,6 +2691,7 @@ class Gateway:
         # quota used up (_heard), when to try again. hit_text then says why the call ended.
         self.refused, self.streak, self.streak_at, self.refused_until = 0, 0, 0.0, None
         self.again_at = 0.0  # when the last refusal of the streak says to ask again
+        self.quota_last = False  # whether the service's last answer refused this call's model for a quota
         # Answers of 500 and up or broken off, or no connection at all, since the service last answered anything else; and the last one.
         self.unserved, self.unserved_last = 0, ""
         self.gone = 0  # answers in a row that the endpoint does not have this call's model
@@ -2756,8 +2779,8 @@ class Gateway:
         and that time are kept.
         An answer that the model is not there comes from a service that is, whatever its status. It counts only of the
         model this call asks for: the agent can ask for any other itself, and some programs ask a small one for a title. So
-        does a key that may not (HTTP 403), which may hold for one model alone, and every refusal of a service in which each
-        model has a quota of its own."""
+        does a key that may not (HTTP 403), which may hold for one model alone, one answer that says it by itself, and every
+        refusal of a service in which each model has a quota of its own."""
         with self._lock:
             absent = self.wire.gone(status, body)
             lost = f"answered HTTP {status}" if status >= 500 and not absent else "broke off in the middle of an answer" if broke else ""
@@ -2775,14 +2798,17 @@ class Gateway:
                 # a login problem, nothing more goes upstream (ADR-0042)
                 self._mark("login", f"The model service refused the key (HTTP {status})")
             alone = self.wire.used_up(status, body, time.time())
-            if not (alone or status == 429) or (self.wire.quota_by_model and not self.wire.asks_for(self.model, target, asked)):
-                return
+            self.quota_last = (status == 429 or alone is not None) and self.wire.asks_for(self.model, target, asked)
+            if not self.quota_last:
+                alone = None
+                if status != 429 or self.wire.quota_by_model:
+                    return
             now = time.monotonic()
             self.refused += status == 429
             if not self.streak:
                 self.streak_at = now
             self.streak += 1
-            self.again_at = alone[0] if alone else refusal_until(headers, body, time.time())
+            self.again_at = alone and alone[0] or refusal_until(headers, body, time.time())
             if self.refused_until is None and (alone or self.streak >= REFUSALS_IN_A_ROW
                                                and now - self.streak_at >= REFUSAL_SPAN_SECONDS):
                 self.refused_until = self.again_at
@@ -2853,9 +2879,10 @@ class Gateway:
                                    fix=f"If it keeps happening, check {endpoint_settings(self.settings.section)}.")
 
     def turned_away(self, out: CallOutcome) -> CallOutcome:
-        """out, a failed call. When the service refused the program's last request and the program gave up by itself (gives_up), the
-        work is not at fault: the call waits as for a quota, and the program's own words say what it is."""
-        return dataclasses.replace(out, stop=Quota(self.again_at), fix="") if self.streak and self.settings.gives_up else out
+        """out, a failed call. When the service refused the program's last request for a quota and the program gave up by itself, the work
+        is not at fault: the call waits as for a quota, and the program's own words say what it is. Antigravity does so at a limit on the
+        spending, whose answer SIA cannot tell from that of a minute's quota."""
+        return dataclasses.replace(out, stop=Quota(self.again_at), fix="") if self.quota_last else out
 
     # ---- the socket side
 

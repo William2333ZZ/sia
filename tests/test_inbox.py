@@ -271,11 +271,21 @@ class ProposedOrder(Case):
 
     def test_every_reason_of_the_screen_has_an_english_name(self):
         kinds = [*order_drafts.KIND_EN, order_drafts.KERNEL, order_drafts.DISGUISE, order_drafts.INFERRED]
-        self.propose(why=f"the Kernel judged by content that this Order involves: {', '.join(kinds)}; a person must approve it")
-        why = self.shown()[0]["text"].split("\n")[0]
+        said = set()
+        for n, names in enumerate((order_drafts.in_words(kinds), ", ".join(kinds)), 1080):  # as it is written now, and by a Kernel up to SIA 0.4.0
+            self.propose(n, why=f"the Kernel judged by content that this Order involves: {names}; a person must approve it")
+            said.add(self.shown()[-1]["text"].split("\n")[0])
+        [why] = said
         self.assertTrue(why.isascii(), why)
         for name in ("deleting data", "money or accounts", "credentials", "an answer that AI guessed and nobody confirmed"):
             self.assertIn(name, why)
+
+    def test_the_word_that_the_screen_stopped_at_is_shown(self):
+        order = draft(deliverable="Delete the old records.")
+        kinds = order_drafts.sensitive(order)
+        for n, names in enumerate((order_drafts.in_words(kinds), ", ".join(kinds)), 1080):
+            self.propose(n, why=f"the Kernel judged by content that this Order involves: {names}; a person must approve it", order=order)
+            self.assertIn("deleting data (it says \u201cdelete\u201d)", self.shown()[-1]["text"].split("\n")[0].lower())
 
     def test_a_reason_nobody_put_in_plain_words_is_shown_as_recorded(self):
         self.propose(why="The title or body of #1080 changed after you were asked. The Kernel did not lock it")
@@ -426,7 +436,7 @@ The whole Order after the change:
 
 
     def test_a_program_can_tell_the_kinds_apart(self):
-        kinds = {picking.APPROVAL_WHAT: "order", picking.APPROVAL_WHAT_EN: "order", decision.LABEL_APPROVAL: "follow_up", decision.ORDERS: "split",
+        kinds = {**dict.fromkeys(picking.APPROVAL_WHATS, "order"), decision.LABEL_APPROVAL: "follow_up", decision.ORDERS: "split",
                  decision.SPEC: "spec", decision.CHANGE: "change", picking.DONE_BY_WHAT: "already_done", "some older request": "other"}
         for n, what in enumerate(kinds):
             self.ask("approve", what, "#5 x", f"a-0712:{n}")
@@ -787,9 +797,10 @@ class HandedUp(Case):
 class RecordsOfOlderKernels(Case):
     def test_both_recorded_forms_of_a_proposed_order_read_alike_and_keep_their_answer(self):
         body = order_drafts.body(draft(), "a-0715")
-        for n, what, why, own in ((5, picking.APPROVAL_WHAT, picking.WHY_ASKED, picking.OWN_NOTE),
-                                  (6, picking.APPROVAL_WHAT_EN, picking.WHY_ASKED_EN, picking.OWN_NOTE_EN)):
-            content = f"#{n} Add a flag\n{why}auto-approval is not on in the Kernel config\n{own}My note.\n\n{body}"
+        now, before = picking.APPROVAL_WHATS
+        why, kind = "the Kernel judged by content that this Order involves: {}; a person must approve it".format, order_drafts.INFERRED
+        for n, what, content in ((5, now, picking._order_ask(5, "Add a flag", why(order_drafts.in_words([kind])), body, "My note.")),
+                                 (6, before, f"#6 Add a flag\n{picking.OLD_WHY_ASKED}{why(kind)}\u3002\n{picking.OLD_OWN_NOTE}My note.\n\n{body}")):
             self.ask("approve", what, content, f"a-0715:{n}")
             self.assertEqual(keeper.screened_body(content, n, "Add a flag"), body)
         five, six = self.shown()
@@ -797,8 +808,8 @@ class RecordsOfOlderKernels(Case):
         self.assertEqual((five["about"], six["about"]), ("Approve this Order? #5 “Add a flag”", "Approve this Order? #6 “Add a flag”"))
         self.dm.reply(1, "accept", "go on")
         self.dm.reply(2, "reject", "no")
-        self.assertEqual(self.dm.approve(picking.APPROVAL_WHAT, "x", "a-0715:5"), (True, "go on"))
-        self.assertEqual(self.dm.approve(picking.APPROVAL_WHAT_EN, "x", "a-0715:6"), (False, "no"))
+        self.assertEqual(self.dm.approve(now, "x", "a-0715:5"), (True, "go on"))
+        self.assertEqual(self.dm.approve(before, "x", "a-0715:6"), (False, "no"))
 
     def test_showing_an_item_does_not_rewrite_its_record(self):
         content = self.propose()

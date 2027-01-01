@@ -70,7 +70,8 @@ Enforced by `launcher.reads_keychain`, `config.reads_keychain`, `supply.needs_ke
 
 SIA's orchestration chooses the order of steps. The Kernel accepts a Run as done only when
 `review_copy.done_gate` holds: a review copy exists, the verdict comes from a code-review round, and nothing
-changed after it. Kernel actions go only through `ops.OPS`.
+changed after it. In a project, only what would be pushed counts as a change (ADR-0025). Kernel actions go only
+through `ops.OPS`.
 Agents work best when trusted like people; the few invariants are cheaper to hold in code than in a script.
 One agent call can overshoot a spend cap; the Kernel records the overshoot and stops the Run.
 Enforced by `kernel/review_copy.py`, `kernel/ops.py` and `tests/test_orchestration.py`.
@@ -103,13 +104,16 @@ The protocol and its limits are in [its own record](0015-own-commands-run-in-the
 
 `parallel_attempts` is the number of seats. Runs work side by side; landing a version into the store happens
 under a lock, with a three-way merge (`kernel/merge.py`). A failed check or a merge conflict goes back to the
-implementer at most `landing.MAX_HAND_BACKS` (2) times. An Order has at most one unfinished Run.
+implementer at most `landing.MAX_HAND_BACKS` (2) times. When nothing of the change is left after that, the Order counts as
+not done, and the Run fails. An Order has at most one unfinished Run.
 Parallel work is cheap; two writers to the store are not.
 A change may not let two Runs land at once.
+A pull request into a project is what one delivery hands in. It is closed before that work goes back, so that nobody merges what
+does not fit or does not pass. What comes of the work gets a new one.
 Amended 2026-12-26: there is one serve loop, `kernel/parallel.py`, also for one seat. What a home does must not depend
 on how many seats it has. Before, a home with one seat had a loop of its own, which ended when a Run waited.
-Enforced by `kernel/parallel.py`, `kernel/landing.py`, `tests/test_parallel.py`, `tests/test_landing_rules.py`
-and `tests/test_one_run_per_item.py`.
+Enforced by `kernel/parallel.py`, `kernel/landing.py`, `tests/test_parallel.py`, `tests/test_landing_rules.py`,
+`tests/test_projects.py` and `tests/test_one_run_per_item.py`.
 
 ## ADR-0017. Agent programs sit behind one adapter
 
@@ -140,18 +144,22 @@ its own copy before it starts work, and keeps it until `sia switch-kernel`, whic
 installed now. The commit that such an SIA names is the one GitHub wrote into its archive (`kernel/archived/commit`), with
 the id of its tree: files that do not give that id were edited, and each such copy is stored as `-dirty` under an id of its own, never as the release.
 A change that an older Kernel cannot read must raise `STATE_FORMAT`.
+Only a Run of a Kernel that the guard went back from changes over, to the Kernel in use (ADR-0033).
 Enforced by `kernel/kernels.py`, `tests/test_kernel_switch.py` and `tests/test_install.py`.
 
 ## ADR-0020, ADR-0021. Plan usage, not dollars; gates, not a total budget
 
 People see calls, time, tokens and plan windows, never dollars. Each Run is capped by
 `limits.per_attempt_minutes`, by `limits.per_attempt_usd` as a backstop at public prices, and by
-`plan_limits.<program>.per_attempt_calls` (default 80). New dispatch for one program pauses after
-`pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`; while its plan's quota is used
+`plan_limits.<program>.per_attempt_calls` (default 80). A call that was stopped before the model gave anything counts in
+neither. That is known from its tokens, so a stopped call of Codex, which tells none, still counts. New dispatch for one program
+pauses after `pause_after_failures` (default 5) failed Runs in a row, until `sia unpause`; while its plan's quota is used
 up, until the reset; and while its login does not work. A login that a real call refused stays on record until a real
 call goes through, which means that its model answered. A look that asks a model is such a call. One that only finds
 somebody signed in lets the next call try, and each try that is refused doubles the rest before the next look, up to an
-hour. So one trouble is told once, and its end once.
+hour. A quota whose time is over is there again for the person when a real call has ended well: nobody may have named that time, and
+a used-up credit comes back only when somebody adds some. So one trouble is told once and its end once, also when two of them take
+turns in holding a program.
 Claude Code and Codex stand in for each other: a seat that names both works with the one while the quota of the other is
 used up or its login does not work. A seat with any other pair, such as Cursor and Claude Code, waits until both can work.
 In a home where a seat is given to an Agency, none stands in for another.
@@ -193,7 +201,10 @@ The details are in [its own record](0023-kernel-line-old-kernel-gates-approver-i
 With `picking.enabled` (default false), an empty queue starts a picking Run that drafts Orders from SIA's goal.
 The Kernel screens each draft (`order_drafts.screen`) and asks the current version to judge it
 (`python3 -m sia.order`). A person approves each one unless `picking.auto_approve` is on.
-An idle queue should refill without a person.
+An idle queue should refill without a person. So picking waits for a round only as long as that round goes on by itself, however
+long its model service is away, because two rounds that see the same order the same work. One that only a person could carry
+on, such as one at its limit, ends as a round that brought nothing, and a new one begins. After `picking.max_empty_rounds` such rounds
+in a row picking stops and tells the person. A round that a person stopped, or that asks them something, waits for them.
 SIA chooses what to propose; the Kernel decides what becomes an Order.
 Enforced by `kernel/picking.py`, `kernel/order_drafts.py` and `tests/test_picking.py`.
 
@@ -217,8 +228,9 @@ New files that `.gitignore` names are no part of a change. Nor is what a tool ma
 leaves thousands of such files, and not every project names them. But the project decides before SIA's list does. Where it has files
 under such a name already, new ones there go in too, since one of them can be an old file that moved. That is not so for
 `__pycache__/` and `.DS_Store`, where no person puts a file. And they go in where its `.gitignore` takes them back with a `!`.
+What stays out needs no Review either: a Run that left nothing else has changed nothing, and no such file undoes a pass.
 Enforced by `desks.may_write`, `config.Config.still`, `kernel/projects.py`, `kernel/project_tree.py`,
-`kernel/project_flow.py` and `tests/test_projects.py`.
+`kernel/project_flow.py`, `review_copy.done_gate` and `tests/test_projects.py`.
 
 ## ADR-0026, ADR-0032. The keeper
 
@@ -283,41 +295,71 @@ Enforced by `kernel/launcher.py` (`bwrap_argv`), `kernel/line_packages.py`, `tes
 the person logs in after a reboot. `sia service install` also writes the job anew. `sia service uninstall` and
 `sia service status` undo and show it.
 No person should have to restart the dispatcher.
-A stop mark from `sia stop` or the guard keeps the service down until a person starts it. `sia service start` lifts what
-`sia stop` left, the guard's mark too, and says whether the dispatcher came up. The guard's emergency stop waits for a
-person's `guard resume`.
+Only a stop mark from `sia stop` or the guard keeps the service down, until a person starts it. Whatever else ends the
+dispatcher, the service starts it again. `sia service start` lifts what `sia stop` left, the guard's mark too, and says
+whether the dispatcher came up. The guard's emergency stop waits for a person's `guard resume`.
+The event log shows who started SIA: `serve_started` has `by` when it was the service, and `service_start_asked` is a person's
+`sia service start`.
 Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself
 
 While `sia serve` runs, a Run stopped by a crash, by the service manager, by GitHub not answering, by a Kernel config
 that does not show whether everyone may read a project (ADR-0025), or by an agent program's model service not being there
-resumes by itself, at most `self_resume.max_per_run` (3) times, with growing waits. For GitHub and for that config the
-Kernel looks first, and uses no try while the answer is missing.
-The model service was not there (`agents.Unavailable`) when a call failed and upstream answered the program's last
-request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last try to
-reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use, a 4xx)
+resumes by itself, with waits that grow up to half an hour. It does so at most `self_resume.max_per_run` (3) times. The model
+service has no such cap, unless it is 0: another try costs nothing while the service is away, and a night without it should
+need nobody in the morning. After as many tries without a call that went through, the person hears of it, of one Run for all that
+call the same program and once a day at most. The service may be away, its address may be wrong, or this Run's own request may be
+what breaks it, and an HTTP 500 says nothing of which. For GitHub and for that config the Kernel looks first, and uses no try while
+the answer is missing.
+The model service was not there (`agents.Unavailable`) when a call failed or ran out of time and upstream answered the
+program's last request with HTTP 500 or above or could not be reached, or when Codex failed for the reason of its own last
+try to reconnect, unless that reason is an HTTP 4xx. A cause the program states itself (its turn cap, a port in use)
 comes first: the gateway cannot tell a request the agent made itself from the program's. The call's recorded outcome
 stays `error`, because a Kernel this one is rolled back to knows no new word there.
+A refusal that the service has for everybody is not held against the work. One kind says so itself: the credit does not cover the
+request (ADR-0035). For any other failed call without a known cause the Kernel asks the same model with the same key for one word
+(`calls.even_a_word`). When that is answered, the program or what it asked was at fault, and the failure counts. When the word is
+turned down too, or a page or an error comes in its place, a person may have to put something right, such as a closed account or a
+wrong address. The program then counts as one
+whose login does not work: the person is told once, and the Kernel asks for the word again (ADR-0021). A program that speaks to its
+service by the Responses interface is not asked, because the Kernel does not speak that, so there the failure counts.
 Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, as a Run waiting for its plan does:
 otherwise each would wait for the other. The core review (ADR-0023) likewise asks its program when only such pauses
 closed that gate.
 A model that is gone (`agents.Gone`) is no outage: the endpoint answered, with the error code `model_not_found` and any
 HTTP status, for the model the call asks for. Only that code is read, never the words. The gateway ends the call at the
-second such answer in a row, or the program does at the first. No timer carries such a Run on, because waiting changes
-nothing: it goes on by itself once the Kernel config asks for another model or at another address, and otherwise on
-`sia resume <number>`. Picking does not wait on it.
+second such answer in a row, or the program does at the first. Some gateways say so of a model that they will never have and of
+one whose every source is switched off just now, and nothing in the answer tells the two apart. So the Run asks for the model
+again, with the waits of an outage and no cap, and at once when the Kernel config asks for another model or at another address.
+Its program gets no new work meanwhile, and a person is told once what to change. Picking does not wait on it.
+A Run whose work is done and whose change was going in when its process died is stopped by a crash too, and goes on from there.
+For that, a process that takes a Run up puts it on record as running first, and a record is saved only when all that it speaks of is
+there. In SIA's own Line, what the record before it speaks of stays until then. Before SIA opens a pull request, it is on record that
+there may be one, and before it cleans up after a refused change, why that one was refused. A git that is killed too leaves its lock
+files. In the repositories that are SIA's own they go once they are older than any git of SIA lives.
+`tests/landing_crashes.py`, `project_crashes.py` and `kernel_crashes.py` kill the process at each step.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
-cap the Kernel tells a person once, and picking no longer waits on that Run. Picking does not wait either on a stopped
-Run that needs a program no slot in the config uses.
+cap the Kernel tells a person once, and picking no longer waits on that Run, also when it goes on trying. The person hears of a
+Run that reaches a limit in the same way. Picking does not wait on such a one either, nor on a stopped Run that needs a program no
+slot in the config uses.
 A call that ends in any other error of its program stops nothing. The step is made once more, without the Workflow hearing of
 the first try, and a second error at the same step ends the Run as failed. Of 4,900 calls in one home three Runs died of a
 single odd answer, one of them in its third review. A call that ran past `call_timeout_seconds` is not made again.
+Once Review has passed the change, neither ends the Run. The Workflow is asked instead, with that call in its history and `ok`
+false there, because it alone knows whether anything that matters was still to come (`review_copy.had_passed`). One Run had lost a
+passed change to two errors in its last, empty turn.
 A reply that the model cut at its greatest length is such an error, but the session before it is sound. With Cursor and Claude
 Code the same session goes on, up to three times at one step, and is told to work in smaller steps. Two calls in that home had
-lost an hour and 44 minutes and half an hour of work to one such reply each.
+lost an hour and 44 minutes and half an hour of work to one such reply each. A call of Cursor that has used up its turns
+(`CURSOR_MAX_TURNS`) goes on in the same way. The step used to begin anew, and that cost one Run three hours of work that was
+nearly done.
 Unattended work should survive a restart.
-A stop by a person or by the guard, a limit, or a pending approval always waits for a person.
+A stop by a person, the guard's emergency stop, a limit, or a pending approval always waits for a person.
+When the guard goes back to the Kernel before (ADR-0023), a Run goes on as after any other stop. One that began with the Kernel
+taken out of use goes on with the one in use. A Run that changes the Kernel taken out of use does not, because its change could not
+be put in, and the person hears of it. The guard gives the dispatcher a few seconds to end. A Run that needs longer to stop is
+waited for by the next dispatcher, which ends it when it does not answer, and then it goes on too.
 Enforced by `kernel/resuming.py`, `step.once_more`, `tests/test_self_resume.py`, `tests/test_kernel_skeleton.py` and
 `tests/test_failed_calls.py`.
 
@@ -336,9 +378,13 @@ Enforced by `kernel/order_drafts.py`, `tests/test_picking.py` (`StrictScreenCont
 Three quota refusals (HTTP 429) from upstream with no success between, the first and the last at least 10
 seconds apart, pause the program until the time the upstream names, or for 600 seconds when it names none. A
 pause lasts at least 60 seconds and at most one day.
+One answer is enough when it says that a credit does not cover the request: HTTP 402, or an error code in `agents.NO_CREDIT`, which
+OpenAI and two common gateways use, one of them with HTTP 403. A small question may still be answered there while each real one is
+refused, so the Kernel asks for no word first. One refusal is enough too when the program ends by itself at it.
+For these two only a refusal of the call's own model counts, because a program may ask others beside it.
 A retry loop against a spent quota burns the Run's time.
 Free text from upstream never sets the pause.
-Enforced by `kernel/agents.py` (`refusal_until`) and `tests/test_gateway_quota.py`.
+Enforced by `kernel/agents.py` (`refusal_until`, `Chat.used_up`, `Gateway.turned_away`) and `tests/test_gateway_quota.py`.
 
 ## ADR-0036. Only trusted authors count
 
@@ -346,6 +392,9 @@ On GitHub only the repository's owner and the logins in `github.trusted_authors`
 other author's issues, comments and pull requests in `kernel/github_channel.py`. SIA's own queue may be public
 only with `"github": {"public": true}`, and a project's queue only with the word of ADR-0025. That word lets SIA
 write there. It lets no other author in.
+SIA opens its own pull requests as the account that `gh` is logged in as. In a repository that an organization owns,
+that one need not be on the list. So when SIA looks for a pull request of its own again, this account counts too
+(`find_pr`), and nowhere else.
 On a public repository anyone can write text in front of SIA.
 No GitHub call goes around the channel.
 Enforced by `tests/test_trusted_authors.py` and `tests/test_boundaries.py`.
@@ -364,10 +413,11 @@ Enforced by `tests/test_prompt_prereqs.py`.
 
 ## ADR-0038. The Kernel reads both languages before it writes English
 
-The Kernel reads every stored contract in Chinese and in English; the English forms are pinned beside their
-Chinese twins in `tests/test_english_contracts.py`. A stored contract keeps its Chinese written form until no
-Kernel older than the reader can be rolled back to.
-A rollback must never meet text it cannot read.
+The Kernel writes English, also what it stores and what it tells a station. Every released Kernel reads both
+languages, so a rollback never meets text that it cannot read. In the event log the Order screen keeps the keys of its
+categories, which 0.4.0 looks up there. What people read names them in English (`order_drafts.in_words`).
+What a Kernel up to 0.4.0 stored in Chinese reads as before: Runs, inbox items and locked Orders keep it. The old
+forms are pinned beside the ones of today in `tests/test_english_contracts.py`.
 No Kernel file may gain a line with Chinese in it; the caps in `tests/test_language.py` only go down.
 Enforced by `tests/test_language.py`, `tests/test_english_contracts.py` and `tests/test_screen_english.py`.
 
@@ -500,12 +550,12 @@ Five things differ from `mcode` and `opencode`, all measured on 2026-12-16 (curs
   keep `mattpocock-skills` as before.
 - it reports no dollars and no plan reading, so the Run's dollar cap does not bind it, and `plan_limits.cursor` and the
   token limits in `cursor.limits` (per call, per Run, per day) do. A call that fails prints no result line. Its reason is
-  its last report on standard error (`agents.cursor_failure`), which goes into the record and never pauses the Run: the
-  gateway alone decides that. An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
-  person fixes by repairing the key file or the endpoint. A call that ends at its turn cap (`CURSOR_MAX_TURNS`) stays a
-  failure even when `.sia/result.json` is there, because that file does not say the work is done. In the live records up
-  to 22 December, of the calls that ended well, 285 of 1564 Claude Code implementers and 28 of 69 Cursor reviewers wrote
-  it again after they first wrote it, and 38 of those implementers changed code after it;
+  its last report on standard error (`agents.cursor_failure`), which goes into the record and never pauses the Run: what
+  the service answers decides that (ADR-0033). An upstream HTTP 401 is the gateway's login stop (ADR-0042), which a
+  person fixes by repairing the key file or the endpoint. A call that ends at its turn cap (`CURSOR_MAX_TURNS`) is not
+  over even when `.sia/result.json` is there, because that file does not say the work is done. Its session goes on
+  (ADR-0033). In the live records up to 22 December, of the calls that ended well, 285 of 1564 Claude Code implementers and
+  28 of 69 Cursor reviewers wrote it again after they first wrote it, and 38 of those implementers changed code after it;
 - its `-p` starts a background service in its own `GROK_HOME` that listens on a unix socket there, so a relay launch of
   cursor alone gets a sandbox rule for that folder. On macOS it gets a second one, which answers that `/private/tmp` is not
   there: where the look at that folder is forbidden, its file tools refuse every write. The other programs need neither.
@@ -538,7 +588,7 @@ Enforced by `kernel/supply.py` (`PROGRAMS`), `kernel/agents.py` (`Cursor`, `curs
 ## ADR-0044. `sia open` runs one pinned commit of the console
 
 `sia open` downloads SIA console, a program from a repository of its own, and runs it as the person, outside every
-sandbox. It answers the inbox for the person (`sia accept`, `sia answer`), and its chat starts their own Claude Code.
+sandbox. It answers the inbox for the person (`sia accept`, `sia answer`), and it starts work as they would.
 Code there can do all that the person can, so who chooses it matters:
 
 - The Kernel names one commit by its full hash, `COMMIT` in `kernel/console.py`. A branch or a tag can be moved by
@@ -578,7 +628,7 @@ Code there can do all that the person can, so who chooses it matters:
   server's own network, and nothing names the port, the key file or the name in their ssh settings. A guessed address would
   look right and fail, so the printed line has a gap for what the person knows. No browser is started then, because it would
   come up where they are not.
-- The page listens on 127.0.0.1 only. It keeps the chat for each home apart. For a home in the temporary folder, such
+- The page listens on 127.0.0.1 only. It keeps what it knows of each home apart. For a home in the temporary folder, such
   as the demo's, `sia open` has it kept beside that home, so removing the demo removes that too. The copy of the page
   and the small lock file stay in `~/.sia-open`.
 
@@ -601,10 +651,9 @@ Code there can do all that the person can, so who chooses it matters:
   `sia open --app` first runs what the app will run, as it will run it, and writes no app when that fails.
 - A click ends with the page or with one sentence. Whoever clicked can end nothing by hand, so the click does it. It ends
   what holds the lock of its home's page when that is not usable after the time its step takes: 5 seconds for a page that is
-  up, 10 for one that starts, 3 minutes for a command that may be downloading. The page's chat is on disk and stays.
-  A reply that SIA is writing at that moment breaks off and is lost, and the page tells the person to send the message
-  again. A click goes only by the process in the locked file. What holds up the download for another home it leaves alone,
-  and says so.
+  up, 10 for one that starts, 3 minutes for a command that may be downloading. A draft that SIA is writing for the
+  person at that moment is lost, because the page keeps it in its memory alone. A click goes only by the process in
+  the locked file. What holds up the download for another home it leaves alone, and says so.
 - What an app needs to say is said in a dialog, by the app itself and not by SIA. SIA's own sentence stands alone there. Its
   exit code, 4, says that there is one. With any other code SIA did not start, because its Python is gone for example, and
   then the app says how to make it again. An app stays when SIA changes, so that number has to stay too.
@@ -792,7 +841,7 @@ in the folder. So there its queue is always its own, whatever the config says of
 the one that picks work, the keeper and the triage. So they hear nothing of a project with a queue of its own
 (`desks.of`).
 A folder that is a clone of a repository on GitHub is a folder too: its finished work comes into it with `sia project bring`
-(ADR-0048). Who wants pull requests connects the repository.
+(ADR-0048). Who wants pull requests connects the repository, which every home takes too (ADR-0056).
 SIA starts from a commit. A folder without one gets it from SIA, on the person's yes (`new_folder.make`), so that nobody has to
 write git commands first. The AI reads every file in it. So what can hold a secret stays out, and with it what a tool makes anew
 and what is larger than 50 MB. A link that leads out of its folder stays out too: SIA works on no project with one, and would refuse the
@@ -924,7 +973,7 @@ says which requests pass, how the key goes into one, how a refusal reads, what a
 own. The gateway names neither service. Google says with HTTP 400 that a key is none, names a day's quota that is used up in an HTTP 429, and
 says with HTTP 402 that the credit paid in is used up. Each of its models has a quota of its own. The program asks small models beside the
 work, for a title or a search, so a refusal of one of those stops nothing. After a refusal that will not pass soon, such as a limit on the
-spending, `agy` ends by itself. That is no failure of the work, and the call waits as for a quota (`gives_up`).
+spending, `agy` ends by itself. That is no failure of the work, and the call waits as for a quota (ADR-0035).
 `agy` works only with models that it knows by itself. One that it does not know is not there, whether Google has it or not: the login
 asks the program too (`own_models`), and a Run waits for another name instead of failing (`agents.Gone`). A name may end
 in a level of effort, which `agy` takes off and sends as a setting of its own, so the gateway compares names without it. One of its
@@ -947,3 +996,79 @@ A change may not open a terminal or the keychain to this program, nor send its r
 that belongs to Google's own programs.
 Enforced by `kernel/gemini.py`, `kernel/command_tool.py`, `kernel/agents.py` (`Chat`, `Antigravity`, `AntigravityAdapter`),
 `kernel/supply.py`, `tests/test_gemini.py`, `tests/test_command_tool.py` and `tests/test_antigravity.py`.
+
+## ADR-0054. A Run begins with the open pull request that has to do with its Order
+
+The change that an Order asks for may exist already, in a pull request of the owner or of another program. SIA did not see it and built
+the same a second time.
+Now the first Run on an Order gets it. In its workspace, `pull-request/change.patch` is what the pull request changes, as GitHub shows
+it: a picture or another file that is no text is only named there. `pull-request/text.md` is what its author wrote. A note at the end of
+the Order's text tells both stations, as it does for a failed try (ADR-0051).
+It is the newest open one by a trusted account (ADR-0036) that names the Order, that GitHub closes together with it, or that the Order
+names. The one that SIA opens for each Run does not count. SIA looks only in the repository where the Order stands. So an Order in SIA's
+own queue for a project in another repository gets none, not even when it gives the full address.
+The builder sees whether it does what the Order asks, and puts it in. The Kernel does not, for the reasons in ADR-0051. Review judges the
+whole change anew, so nothing passes more easily. A new try goes on with what the failed Run left, and not with the pull request.
+The Kernel neither closes that pull request nor writes on it. Only its author knows whether something in it is still wanted. The one that
+SIA opens for the Run names it, so GitHub shows there that the two belong together.
+It is a help and no condition. When GitHub does not answer, or the change has more than 5 MB, the Run begins from nothing, and the event
+`pull_request_left_out` says why.
+Enforced by `review_copy.pull_request`, `tests/test_last_try.py` and `tests/test_orchestration.py` (`ReturnForFixes`).
+
+## ADR-0055. A person's own words become an issue, with whichever program SIA works with
+
+`sia order write [--project NAME] --json` reads a talk from standard input and answers with its next entry: a draft of an issue, or one
+question that only the person can answer. It is for SIA's page. So a person need not know how an Order is written, and no other program is
+needed for it than the one their SIA has.
+The talk is one list. An entry is `{"text"}`, what the person said, `{"question"}`, SIA's question, or `{"title", "body"}`, SIA's draft, as
+the person may have changed it. What comes out of one call goes into the next as it is, and SIA keeps nothing between them. When there is no
+next entry it answers `{"why"}`, in words for a person, with exit code 1 when no answer came and 2 when it was refused. A draft is only a
+text. Nothing is filed, approved or started, so this is no Run and takes no seat. A pause and `sia stop` are about Runs, so it works then
+too: the person just asked for it.
+The first program of the home's seats that nothing holds back writes it. One is held back while its plan is used up, while its tokens for the
+day are used up, and while its login is on record as broken and a look finds that it still is. A call would be refused, and what is on record
+for the Runs beside it would move. When all are held back, the answer says why the first one is and until when. Where the Kernel can ask the
+program's model by itself (`calls.ask`), it does: one request, no tool and no process, with the model that the program's calls of the role
+`triage` use. Every other program is started in the sandbox with that role, in an empty folder, and its last words are the answer. Both get
+the same words, and one function reads both answers. One that cannot be read is asked for once more, with what was wrong.
+Each of the two tries has a folder of its own. The Kernel stands in no sandbox, so it writes nothing where a program has worked: a link there
+could lead to any file of the person's.
+Most programs take their prompt on the command line, where every program on the computer can read it. So the words are in a file in that
+folder, and the prompt only names the file. No event holds one of them: `wish_written` says which program and model, how long, how many
+tokens and what came. The folder goes as those of the keeper's rounds go: the last 20 stay. The folder under `run/` in which the program
+keeps its own copy of the talk goes with the call. What a killed call left there goes with the first wish after an hour. MiniMax Code alone
+keeps its conversations elsewhere, in its own data folder (`mcode.data_dir`), and SIA deletes none of them.
+The model knows what SIA has of the project on this computer, and no network is asked for more. Of Orders on GitHub those are the ones that
+had a yes. Each part stands between marks, with every `<`, `>` and `&` in it escaped, so a README or a title that closes a mark or gives orders
+stays a text about the project. What comes back is a title and a body or a question, within limits, without characters that nobody can see
+but the two that join and part letters (U+200C, U+200D). The limits are for a model: a draft that the person has changed is taken as it is.
+An issue has to fit into one Run. Two of SIA's own Orders were too big for one, so a wish that is bigger becomes its first step, and the
+draft lists the others under the heading `## Later, not part of it`. The text of the issue is the only place that has them: the page reads
+them there once that step is done, and has the next one ready to send with the rest of the list. A question about which step comes first
+would be one more thing for the person to know.
+A change may not have this file an Order, and may not put a person's words into a command line, an environment or an event. Enforced by
+`kernel/wish.py`, `kernel/wish_rules.md` and `tests/test_wish.py`.
+
+## ADR-0056. A repository on GitHub can be a project in every SIA
+
+A new SIA keeps its own Orders on this computer, and such a home took only folders. Who had a repository on GitHub and wanted
+pull requests there first had to make a second, private one for SIA's Orders, and then to change the Kernel config by hand.
+One setting, `github.kind`, answered two questions. Now each has its own answer, as for a folder (ADR-0049). `github` says where
+SIA's own Orders are, and no more than that. `projects.<name>.repo` says where the code of a project is (`Project.here`). Its
+Orders are in SIA's own queue, wherever that is, or with `"queue": "own"` they are issues in its repository (`desks.orders_of`).
+So where SIA's Orders are on this computer, only the branches and the pull requests of such a project go to GitHub.
+`gh` does all of SIA's work there. Without it or its login `sia project onboard` refuses before it changes anything, and names the
+command that repairs that. `sia doctor` counts `gh` as needed once one project is on GitHub.
+The rules for a public repository, the keychain and trusted accounts hold for the repository of a project in every home
+(ADR-0010, ADR-0036). In one whose own Orders are on this computer, nothing was public before. Now a project there can be, so
+the keychain rule counts it.
+An Order on this computer has no address on GitHub. `#12` in a pull request would lead to another thing there, and the merge of
+one that says "Closes #12" would close that. So the pull request gives the number in words. The stations hear of the Order as #12
+and write so, and the Kernel turns the numbers of Orders into words, but not one that no Order here has, as that can only
+mean something on GitHub. For the same reason no open pull request is looked for that names such an Order (ADR-0054).
+The Kernel of 0.4.0 starts with such a config, and says of an Order for that project that it has no GitHub channel. Older
+ones take the repository for one that is kept on this computer, work on an empty copy, and nothing of it reaches GitHub. So
+the guide has such a project taken off before the way back to one of them.
+A change may not take a home whose own Orders are on this computer for one that has no GitHub.
+Enforced by `project_tree.channel`, `desks.keychain_exposed`, `onboard.look`, `project_flow._said` and
+`tests/test_github_project.py`.

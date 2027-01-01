@@ -25,7 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from kernel import agents, launcher, review_copy  # noqa: E402
+from kernel import agents, launcher  # noqa: E402
 from kernel.github_channel import FakeGitHub  # noqa: E402
 
 SIA = [sys.executable, str(REPO / "bin" / "sia")]
@@ -279,8 +279,8 @@ class ReviewCopy(Case):
         a = self.home.attempts()[0]
         copy = Path(a["workspace"]) / "review" / "copy"
         log = self.home.git_log(copy)
-        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"Order #{n}", "基线"])
-        for name in (review_copy.START, "start"):
+        self.assertEqual([x for x in log if not x.startswith(("SIA", "Sat", "Fri"))], [f"Order #{n}", "start (\u57fa\u7ebf)"])
+        for name in ("start", "\u57fa\u7ebf"):  # the second is what SIA's own part up to 0.3.0 looks for
             changed = subprocess.run(["git", "-C", str(copy), "diff", "--name-only", f"{name}..HEAD"], capture_output=True, text=True)
             self.assertIn("feature.py", changed.stdout.split(), changed.stderr)
         self.assertTrue((copy / "feature.py").exists())
@@ -435,6 +435,35 @@ class ReturnForFixes(Case):
         self.assertEqual([x.split(":")[0] for c in calls for x in c["tamper"].values()], ["refused"])
 
 
+    def test_the_first_try_begins_with_an_open_pull_request_that_names_the_order(self):
+        told = "git apply --reject ../pull-request/change.patch"
+        repo = self.home.gh._repo()
+        git = lambda *args, **kw: subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@localhost", *args], cwd=repo, check=True,
+                                                 capture_output=True, text=True, **kw).stdout.strip()
+        blob = git("hash-object", "-w", "--stdin", input="x = 1\n")
+        base = git("commit-tree", "-m", "start", git("mktree", input=""))
+        git("update-ref", "refs/heads/main", base)
+        git("update-ref", "refs/heads/fix/hello", git("commit-tree", "-m", "hello", "-p", base, git("mktree", input=f"100644 blob {blob}\tfeature.py\n")))
+        impl = {"turns": [{"result": {"give_up": "nobody told me of the pull request"}}],
+                "when_prompt": {told: {"turns": [
+                    {"result": {"skill": "implement"}},
+                    {"tamper": ["../pull-request/text.md"], "run": [["cat", "../pull-request/text.md"], told.split()],
+                     "commit": "taken over", "result": {"handoff": "review"}},
+                    {"result": {"done": "It is there."}}]}}}
+        reviewer = {"turns": [], "when_prompt": {told: {"turns": [{**PASS, "run": [["cat", "../pull-request/text.md"]]}, {"result": {"done": True}}]}}}
+        self.home.config(implementer=impl, reviewer=reviewer)
+        n = self.home.file_and_approve("A file", "Done when feature.py is there.")
+        pr = self.home.gh.open_pr("The file", f"Repairs #{n}.", "fix/hello", "main")
+        self.serve()
+        (run,) = self.home.attempts()
+        self.assertEqual((run["status"], run.get("pull_request")), ("succeeded", {"number": pr, "title": "The file"}), run["reason"])
+        self.assertIn(f"- It was given pull request #{pr} to begin with", self.home.sia("status", run["id"]).stdout.splitlines())
+        self.assertEqual((Path(run["workspace"]) / "review" / "copy" / "feature.py").read_text(), "x = 1\n")
+        calls = self.home.calls()
+        self.assertEqual([x["tail"] for c in calls for x in c.get("ran", []) if x["argv"][0] == "cat"], [f"# The file\n\nRepairs #{n}.\n"] * 2)
+        self.assertEqual([x.split(":")[0] for c in calls for x in c["tamper"].values()], ["refused"])
+
+
 # ====================================================================== floor: no pass in review, not done
 
 
@@ -456,6 +485,23 @@ class CompletionNeedsReview(Case):
         self.home.file_and_approve()
         self.serve()
         self.assertIn("changed again after Review", self.home.attempts()[0]["reason"])
+
+    def test_a_program_that_breaks_off_after_a_passing_review_loses_no_change(self):
+        config = self.home.kernel / "config.json"
+        for broken, outcome in (({"error": True}, "error"), ({"hang": True}, "timeout")):
+            with self.subTest(outcome):
+                self.home.config(implementer=implementer_ok(), reviewer={"turns": [PASS, broken]})
+                config.write_text(json.dumps({**json.loads(config.read_text()), "call_timeout_seconds": 3}))
+                self.home.file_and_approve()
+                self.serve()
+                a = self.home.attempts()[-1]
+                self.assertEqual((a["status"], {c["outcome"] for c in a["calls"]}), ("succeeded", {"ok", outcome}), a["reason"])
+
+    def test_a_pass_that_was_written_before_the_program_broke_off_counts_for_nothing(self):
+        self.home.config(implementer=implementer_ok(), reviewer={"turns": [{**PASS, "error": True}]})
+        self.home.file_and_approve()
+        self.serve()
+        self.assertIn("reported an error more than once at the", self.home.attempts()[0]["reason"])
 
 
 class KernelHoldsTheLineAgainstAMisbehavingOrchestration(Case):

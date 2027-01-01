@@ -109,12 +109,11 @@ def decide(msg: dict) -> dict:
     work = _work(request, item)
     if not h:
         return _next(IMPLEMENTER, "work", f"{ROLE_BRIEF[IMPLEMENTER]}\n\nThe work:\n{work}", False)
-    last = h[-1]
-    if not last.get("ok") and not last.get("kernel"):
+    last, wrapping = h[-1], _wrapup(h)
+    if not last.get("ok") and not last.get("kernel") and not wrapping:
         return _done(False, f"The step \"{last.get('step')}\" did not finish: {last.get('output', '')}")
     # A request the Kernel did not carry out (for example a locked change with no reason, or no approval) goes back to
     # the side that made it, which decides what to do.
-    wrapping = _wrapup(h)
     if last.get("kernel"):
         if last["kernel"] == "review_copy" and last.get("ok"):  # a refused one goes back with the Kernel's reply
             return _next(REVIEWER, "review", _review_prompt(item, work), False)

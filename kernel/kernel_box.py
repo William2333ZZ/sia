@@ -367,6 +367,8 @@ def run(k, argv: list[str], cwd: Path, log: Path, timeout: float, time_left,
                 if kind != "finished":
                     break
                 time.sleep(0.1)
+            if kind == "finished" and proc.returncode and k.stop_requested():
+                kind = "stopped"  # as in sandbox_run
         finally:
             look()
             try:

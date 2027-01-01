@@ -71,6 +71,16 @@ class Readings(unittest.TestCase):
         with self.assertRaises(Exception):
             plan_usage.load_limits({"plan_limits": {"codex": {"per_attempt_calls": 0}}})
 
+    def test_a_call_in_which_nothing_came_from_the_model_is_not_counted(self):
+        def blocked(*calls: dict) -> bool:
+            made = [{"program": "cursor", "outcome": "ok", "tokens": {"input": 9, "output": 1}}, *({"program": "cursor", **c} for c in calls)]
+            return bool(plan_usage.attempt_block({"calls": made}, "cursor", plan_usage.PlanLimit(2)))
+        waits = [{"outcome": outcome, "tokens": {"input": 0, "output": 0}} for outcome in ("quota", "error", "login")] * 30
+        self.assertFalse(blocked(*waits), "it waited ninety times for its model service")
+        for call in ({"outcome": "ok"}, {"outcome": "ok", "tokens": {"output": 0}}, {"outcome": "error"}, {"outcome": "quota", "tokens": {"output": 7}}):
+            with self.subTest(call):
+                self.assertTrue(blocked(*waits, call))
+
 
 def with_plan(behavior: dict, windows: dict, resets_at: float | None = None, status: str = "allowed",
               turns: tuple[int, ...] | None = None) -> dict:
