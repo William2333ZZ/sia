@@ -145,7 +145,7 @@ PROJECT_NOTE_ASK = ("On pass, write change-note.md here in English with exactly:
                     "in the project and never copy/, and what to see then), ## What was not done (each thing with "
                     "its reason, or \"None: ...\"; never empty).")
 REVIEWER_TAIL = """\
-Fail only for (1) an acceptance criterion not met or (2) the change breaking behaviour that worked before; label each reason 1 or 2. All else, and what no user would hit, goes in followups.
+Fail only for (1) an acceptance criterion not met or (2) the change breaking behaviour that worked before; label each reason 1 or 2. What no user would hit goes in the report, other faults in followups.
 If a criterion cannot be met with the builder's actions, do not fail for it: write {"amend": {"body": "...", "reason": "..."}} or .sia/question.md instead of a verdict.
 Write .sia/result.json: {"verdict": "pass" | "fail", "report": "...", "followups": [{"title": "...", "body": "..."}], "followups_title": "...", "change_note": "<text of change-note.md>"}. "followups_title" says in plain words what gets better, in at most 70 characters.
 """ + VERDICT_WHY
@@ -315,7 +315,7 @@ def reviewer(item: dict | None, request: str = "", copy: str = "copy", prior_rep
         listed = "\n".join(f"[{i}]\n{text}" for i, text in enumerate(prior_reports, 1))
         lines.append(f"Your earlier fail reports:\n{listed}\n"
                      "Check each first (fixed or not, with evidence), then what the fixes changed."
-                     + ("" if last else " What else you find now goes in followups, unless it is a reason 2, can do harm, or shows that a criterion is not met at all."))
+                     + ("" if last else " What else you find now is no reason to fail, unless it is a reason 2, can do harm, or shows that a criterion is not met at all."))
     if repro is not None:
         lines.append(f"The builder's repro: {repro}. Rerun the check on start and on HEAD.")
     lines.append(REVIEWER_TAIL)
