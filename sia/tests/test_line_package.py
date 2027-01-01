@@ -779,17 +779,44 @@ class PassNeedsNote(Base):
         self.assertEqual((out["next"]["role"], out["next"]["station"]), ("implementer", "transpile"))
         self.assertIn("细看不对", out["next"]["prompt"])
 
-    def test_still_bad_after_max_retries_closes_as_failure_naming_the_note(self):
+    def test_still_bad_after_max_retries_passes_and_names_the_note(self):
         h = list(self.H)
         for k in range(1, workflow.MAX_NOTE_RETRIES + 1):
             self.assert_sent_back(self.decide(*h), k)
             h.append(ent("reviewer", "check-it", {"change_note": BAD_NOTE}))
         out = self.decide(*h)
-        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-fail"))
-        self.assertIn(f'The Line did not pass: station "check-it" passed the work, but its change note is still '
-                      f"not acceptable after {workflow.MAX_NOTE_RETRIES} rewrites:", out["next"]["prompt"])
-        h.append(ent("reviewer", "wrapup-fail", {"done": True}))
-        self.assertEqual(self.decide(*h)["done"]["ok"], False)
+        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-ok"))
+        self.assertTrue(out["next"]["prompt"].startswith(
+            "The verdict is in: Review passed the change. Its change note is still not in its form: "
+            'section "What ran" is missing'))
+        h.append(ent("reviewer", "wrapup-ok", {"done": True}))
+        end = self.decide(*h)["done"]
+        self.assertEqual(end["ok"], True)
+        self.assertTrue(end["summary"].startswith(workflow.PASSED))
+        self.assertIn('section "What ran" is missing', end["summary"])
+        self.assertIn('section "How to try it" is missing', end["summary"])
+        self.assertIn('section "What was not done" is missing', end["summary"])
+
+    def test_broken_turn_while_the_note_is_pending_counts_as_one_that_wrote_nothing(self):
+        broken = ent("reviewer", "check-it", {}, ok=False, output="broke")
+        h = list(self.H) + [broken]
+        out = self.decide(*h)
+        self.assertNotIn("done", out)
+        self.assert_sent_back(out, 2)
+        h.append(ent("reviewer", "check-it", {"change_note": GOOD_NOTE}))
+        out = self.decide(*h)
+        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-ok"))
+
+    def test_fail_while_the_note_is_pending_sends_the_work_back_with_the_report(self):
+        fail = ent("reviewer", "check-it", {"verdict": "fail", "report": "细看不对"})
+        broken = ent("reviewer", "check-it", {}, ok=False, output="broke")
+        fresh = self.decide(ANALYZED, TRANSPILED, kern(), fail)
+        for extra in ([], [broken]):
+            with self.subTest(before=fail if not extra else broken):
+                out = self.decide(*self.H, *extra, fail)
+                self.assertEqual((out["next"]["role"], out["next"]["station"]), ("implementer", "transpile"))
+                self.assertIn("细看不对", out["next"]["prompt"])
+                self.assertEqual(out, fresh)
 
     def test_note_retries_start_over_in_a_new_round_of_review(self):
         h = list(self.H)
@@ -824,6 +851,127 @@ class PassNeedsNote(Base):
         self.assertNotIn("退回重写", out["next"]["prompt"])
         h.append(ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}))
         self.assertEqual(self.decide(*h, d=d)["next"]["station"], "wrapup-ok")
+
+
+    def test_a_broken_turn_after_the_pass_keeps_the_recorded_pass_and_asks_for_artifacts(self):
+        d = make_pkg(Path(self.root) / "prod", _with_summary())
+        head = [ANALYZED, TRANSPILED, kern()]
+        broken = ent("reviewer", "check-it", {}, ok=False, output="broke")
+        h = [*head, PASS_NO_NOTE, ent("reviewer", "check-it", {"change_note": GOOD_NOTE}), broken]
+        out = self.decide(*h, d=d)
+        self.assertNotIn("done", out)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertIn("The earlier pass is recorded", n["prompt"])
+        self.assertIn("summary", n["prompt"])
+        self.assertEqual(self.decide(*h, ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}), d=d)["next"]["station"], "wrapup-ok")
+
+    def test_a_broken_turn_after_the_note_cap_keeps_the_recorded_pass_and_asks_for_artifacts(self):
+        d = make_pkg(Path(self.root) / "prod", _with_summary())
+        head = [ANALYZED, TRANSPILED, kern()]
+        bad = ent("reviewer", "check-it", {"change_note": BAD_NOTE})
+        broken = ent("reviewer", "check-it", {}, ok=False, output="broke")
+        h = [*head, PASS_NO_NOTE, bad, bad, broken]
+        out = self.decide(*h, d=d)
+        self.assertNotIn("done", out)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertIn("The earlier pass is recorded", n["prompt"])
+        self.assertIn("summary", n["prompt"])
+        self.assertEqual(self.decide(*h, ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}), d=d)["next"]["station"], "wrapup-ok")
+
+    def test_prompt_after_the_note_cap_names_the_note_defects_not_acceptance(self):
+        d = make_pkg(Path(self.root) / "prod", _with_summary())
+        head = [ANALYZED, TRANSPILED, kern()]
+        bad = ent("reviewer", "check-it", {"change_note": BAD_NOTE})
+        h = [*head, PASS_NO_NOTE, bad, bad]
+        out = self.decide(*h, d=d)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertIn("The earlier pass is recorded", n["prompt"])
+        self.assertIn("its change note is still not in its form", n["prompt"])
+        self.assertIn('section "What ran" is missing', n["prompt"])
+        self.assertIn('section "How to try it" is missing', n["prompt"])
+        self.assertIn('section "What was not done" is missing', n["prompt"])
+        self.assertNotIn("change note is acceptable", n["prompt"])
+        self.assertEqual(self.decide(*h, ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}), d=d)["next"]["station"], "wrapup-ok")
+
+    def test_skill_round_after_the_note_cap_names_the_note_defects_not_acceptance(self):
+        d = make_pkg(Path(self.root) / "prod", _with_summary())
+        head = [ANALYZED, TRANSPILED, kern()]
+        bad = ent("reviewer", "check-it", {"change_note": BAD_NOTE})
+        ask = ent("reviewer", "check-it", {"skill": "triage"})
+        verdict = ent("reviewer", "skill-triage", {"verdict": "pass"})
+        out = self.decide(*head, PASS_NO_NOTE, bad, bad, ask, verdict, d=d)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertIn("The earlier pass is recorded", n["prompt"])
+        self.assertIn("its change note is still not in its form", n["prompt"])
+        self.assertIn('section "What ran" is missing', n["prompt"])
+        self.assertNotIn("change note is acceptable", n["prompt"])
+
+
+def two_review_nodes():
+    """One build station, a review_copy gate, and two independent review stations (#1488 point 1)."""
+    return [
+        {"id": "analysis", "kind": "agent", "station": "analyze", "produces": ["analysis"]},
+        {"id": "transpile", "kind": "agent", "station": "transpile", "needs": ["analysis"],
+         "criteria": ["Keep behaviour"], "produces": ["work_product"]},
+        {"id": "review-copy", "kind": "gate", "role": "implementer", "needs": ["transpile"], "op": "review_copy"},
+        {"id": "r1", "kind": "agent", "station": "review", "needs": ["review-copy"],
+         "reject_to": "transpile", "max_reworks": 2},
+        {"id": "r2", "kind": "agent", "station": "review", "needs": ["review-copy"],
+         "reject_to": "transpile", "max_reworks": 2},
+    ]
+
+
+class TwoReviewStationsNote(Base):
+    """#1488 point 1: two independent review stations that both pass with an out-of-form note name each defect once."""
+
+    def setUp(self):
+        super().setUp()
+        self.two = make_pkg(Path(self.root) / "two", two_review_nodes(), name="two-review-line",
+                            extra={"wrapup": {"node": "r1"}})
+
+    def decide_two(self, *history):
+        return self.decide(*history, d=self.two, name="two-review-line")
+
+    def capped_pass(self, station):
+        """The history entries of one review station passing with BAD_NOTE until MAX_NOTE_RETRIES rewrites are used up."""
+        return [ent("reviewer", station, {"verdict": "pass", "report": "好", "change_note": BAD_NOTE})] \
+            + [ent("reviewer", station, {"change_note": BAD_NOTE})] * workflow.MAX_NOTE_RETRIES
+
+    def finish(self, h):
+        out = self.decide_two(*h)
+        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-ok"))
+        end = self.decide_two(*h, ent("reviewer", "wrapup-ok", {"done": True}))["done"]
+        self.assertEqual(end["ok"], True)
+        return end["summary"]
+
+    def test_each_missing_section_defect_appears_once_when_both_stations_exhaust_the_note_cap(self):
+        h = [ANALYZED, TRANSPILED, kern()] + self.capped_pass("r1") + self.capped_pass("r2")
+        summary = self.finish(h)
+        self.assertTrue(summary.startswith(workflow.PASSED + " Its change note is still not in its form: "), summary)
+        defects = summary.split(" Its change note is still not in its form: ", 1)[1].split("\n\n", 1)[0].split("; ")
+        self.assertEqual(len(defects), len(set(defects)), defects)
+        for section in ("What ran", "How to try it", "What was not done"):
+            self.assertEqual(summary.count(f'section "{section}" is missing'), 1, summary)
+
+    def test_defects_of_the_one_station_whose_note_stays_bad_still_appear(self):
+        h = [ANALYZED, TRANSPILED, kern()] + self.capped_pass("r1") \
+            + [ent("reviewer", "r2", {"verdict": "pass", "report": "好", "change_note": GOOD_NOTE})]
+        summary = self.finish(h)
+        self.assertTrue(summary.startswith(workflow.PASSED + " Its change note is still not in its form: "), summary)
+        for section in ("What ran", "How to try it", "What was not done"):
+            self.assertEqual(summary.count(f'section "{section}" is missing'), 1, summary)
+
+
+def _with_summary():
+    nodes = json.loads(json.dumps(NODES))
+    nodes[3]["produces"] = ["summary"]
+    return nodes
 
 
 class NoteRewriteKeepsArtifacts(Base):

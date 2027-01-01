@@ -97,6 +97,7 @@ REWORDED = {
     "sia/tests/test_order_picking.py": (
         (r"第三节第 2 条 “An Agent approves[^”]*”", "第三节第 2 条 第二条的原文。"),
         (r"def judge\(o\):\n    return order\.judge\(o, LINES\)\n", PICKING_TESTS_PAGES),
+        (r"order\.goal_items\(\)\[", "order.goal_items(GOAL)["),
         (r"goal=goal, conditions=COND\)", "goal=goal or GOAL, conditions=COND, real_only=REAL_ONLY)")),
     "sia/tests/test_order_title_why.py": (
         (r"import PICKING\n", "import PICKING, judge\n"),

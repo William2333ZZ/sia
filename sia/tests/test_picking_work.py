@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "docs" / "agents" / "picking-work.md"
 ORDER_FORMAT = ROOT / "docs" / "order-format.md"
 TRIAGE_LABELS = ROOT / "docs" / "agents" / "triage-labels.md"
-FIRST_FORM = "选活 Run 自提：goal.md 第三节第 2 条"
+FIRST_FORM = "Picked by SIA: goal.md section 3 item 2"
 SECOND_FORM = "(p1)#9452"
 
 
@@ -66,9 +66,9 @@ class FormsWork(unittest.TestCase):
     def test_quoting_planning_goal_md_is_refused(self):
         # The owner's goal text is not the repo's goal text: the repo's docs/goal.md adds a Chinese explanation.
         owner_text = "An Agent approves Orders; the owner is asked only for exceptions."
-        rr = "选活 Run 自提：planning/goal.md 第三节第 2 条 " + owner_text
+        rr = "Picked by SIA: planning/goal.md section 3 item 2 " + owner_text
         self.assertEqual(judge(with_(PICKING, raw_request=rr)).codes(), [order.GOAL_TEXT_MISMATCH], rr)
-        self.assertEqual(judge(with_(PICKING, raw_request="选活 Run 自提：planning/goal.md 第一条")).codes(),
+        self.assertEqual(judge(with_(PICKING, raw_request="Picked by SIA: planning/goal.md item 1")).codes(),
                          [order.NO_GOAL_REF])
 
 

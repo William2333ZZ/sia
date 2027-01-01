@@ -89,11 +89,11 @@ def failing_loop(n):
 
 
 def impl_states():
-    """Name -> (history, name of the implementer's next step). After a review pass or fail the next turn is the request itself, with no idle turn in between."""
+    """Name -> (history, name of the implementer's next step). After a failed review the next turn is the request itself, with no idle turn in between. After a pass
+    the implementer has no turn."""
     return {
         "fresh": ([], "work"),
         "started": ([call(IMPL, {"skill": "tdd"}, step="skill:tdd")], "work"),
-        "reviewed": (review_round("pass"), "work"),
         "review_failed": (failing_loop(1), "fix"),
         "at_limit": (failing_loop(workflow.MAX_RETURNS), "fix"),
     }
@@ -105,7 +105,7 @@ def wrapup_histories():
     for pend in (False, True):
         fu = FOLLOWUPS if pend else None
         out["ok+fu" if pend else "ok"] = (
-            review_round("pass", fu) + [call(IMPL, {"done": "做完了"})], "ok")
+            review_round("pass", fu), "ok")
     out["gave_up"] = (review_round("fail") + [call(IMPL, {"give_up": "做不了"}, step="fix")], "fail")
     out["limit"] = (failing_loop(workflow.MAX_RETURNS + 1), "fail")
     return out
@@ -178,7 +178,7 @@ def review_cases():
         for wname, res in REVIEW_WRITES.items():
             h1 = base + [call(REV, res, step="review")]
             cs[f"review/{sname}/{wname}"] = (h1, ITEM)
-            for fname, fres in IMPL_FINAL.items():
+            for fname, fres in IMPL_FINAL.items() if wname != "pass" else ():  # after a pass the implementer has no turn
                 cs[f"review/{sname}/{wname}/impl={fname}"] = (h1 + [impl_record(h1, fres)], ITEM)
             if wname not in REVIEW_SKILL_WRITES:
                 continue
@@ -186,7 +186,7 @@ def review_cases():
             for nname, nres in REVIEW_NEXT.items():
                 h2 = h1 + [call(REV, nres, step=step)]
                 cs[f"review/{sname}/{wname}/{step}/{nname}"] = (h2, ITEM)
-                for fname, fres in IMPL_FINAL.items():
+                for fname, fres in IMPL_FINAL.items() if nname != "pass" else ():
                     cs[f"review/{sname}/{wname}/{step}/{nname}/impl={fname}"] = (
                         h2 + [impl_record(h2, fres)], ITEM)
     return cs
@@ -234,9 +234,8 @@ def cases():
             for rname, res in combos(REQUESTS, IMPL_EXTRA).items():
                 cs[f"impl/{sname}/{iname}/{rname}"] = (base + [call(IMPL, res, step=step)], item)
     # Only one idle turn after a review: a second idle turn hits the idle cap
-    for sname in ("reviewed", "review_failed"):
-        base, step = impl_states()[sname]
-        cs[f"impl/{sname}/idle2"] = (base + [call(IMPL, {}, step=step), call(IMPL, {})], None)
+    base, step = impl_states()["review_failed"]
+    cs["impl/review_failed/idle2"] = (base + [call(IMPL, {}, step=step), call(IMPL, {})], None)
     cs["impl/failed"] = ([call(IMPL, ok=False, output="报错")], None)
     cs["impl/idle2"] = ([call(IMPL, {}), call(IMPL, {})], None)
     # Kernel reply: the preceding turn is the real request that triggered it
@@ -264,7 +263,7 @@ def cases():
     cs["kernel/handoff/refused_x3_after_fail_caps"] = (
         review_round("fail") + [call(IMPL, REQUESTS["handoff"], step="fix"),
                                 kernel("review_copy", "review-copy", False)] + refused * workflow.MAX_RETURNS, ITEM)
-    # After review_copy is refused, the implementer writing done directly is not a pass (#467 item 2); done after it succeeds and the review passes still ends as a pass
+    # After review_copy is refused, the implementer writing done directly is not a pass (#467 item 2)
     cs["impl/review_copy_refused/done"] = (refused + [call(IMPL, REQUESTS["done"])], ITEM)
     for n in range(1, workflow.MAX_RETURNS + 2):
         cs[f"verdict/fail{n}"] = (failing_loop(n), ITEM)

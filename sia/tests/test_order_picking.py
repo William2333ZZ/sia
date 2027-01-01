@@ -183,6 +183,50 @@ class GoalText(unittest.TestCase):
         self.assertEqual(self.rr("选活 Run 自提：goal.md 第三节第 9 条 乙").codes(), [order.GOAL_TEXT_MISMATCH])
         self.assertEqual(self.rr("选活 Run 自提：goal.md 第五节第 1 条 乙").codes(), [order.GOAL_TEXT_MISMATCH])
 
+    def test_english_headings_and_references_match_the_chinese_ones(self):
+        cn = ("## 三、当前阶段\n\n1. First item: A.\n2. Second item: B, C.\n\n"
+              "## 附录：差什么\n\n### 1. Appendix title A\n\n### 2. Appendix title B\n")
+        en = ("## 3. This stage\n\n1. First item: A.\n2. Second item: B, C.\n\n"
+              "## Appendix: what is missing\n\n### 1. Appendix title A\n\n### 2. Appendix title B\n")
+        self.assertEqual(order.goal_items(en), order.goal_items(cn))
+        pairs = [
+            ("选活 Run 自提：goal.md 第三节第 2 条 Second item: B, C.",
+             "Picked by SIA: goal.md section 3 item 2 Second item: B, C.", True),
+            ("选活 Run 自提：goal.md 第三节第 2 条 First item: A.",
+             "Picked by SIA: goal.md section 3 item 2 First item: A.", False),
+            ("选活 Run 自提：goal.md 第三节第 1、2 条 First item: A. Second item: B, C.",
+             "Picked by SIA: goal.md section 3 items 1, 2 First item: A. Second item: B, C.", True),
+            ("选活 Run 自提：goal.md 附录第 2 条 Appendix title B",
+             "Picked by SIA: goal.md appendix item 2 Appendix title B", True),
+        ]
+        for cn_rr, en_rr, ok in pairs:
+            cn_j = judge_c(with_(PICKING, raw_request=cn_rr), goal=cn)
+            en_j = judge_c(with_(PICKING, raw_request=en_rr), goal=en)
+            self.assertEqual(en_j.ok, ok, en_rr)
+            self.assertEqual(en_j.codes(), cn_j.codes(), en_rr)
+        for rr in ("Picked by SIA: goal.md 3.2 x", "Picked by SIA: goal.md section 3 x",
+                   "Picked by SIA: goal.md appendix x"):
+            self.assertEqual(judge_c(with_(PICKING, raw_request=rr), goal=en).codes(), [order.NO_GOAL_REF], rr)
+        item2 = order.goal_items(GOAL)[(3, 2)]
+        item1 = order.goal_items(GOAL)[(3, 1)]
+        self.assertTrue(judge(with_(PICKING, raw_request="Picked by SIA: goal.md section 3 item 2 " + item2)).ok)
+        self.assertEqual(judge(with_(PICKING, raw_request="Picked by SIA: goal.md section 3 item 2 " + item1)).codes(),
+                         [order.GOAL_TEXT_MISMATCH])
+        cn_acc = "## 只能靠真实运行满足的条件\n\nB1.6 and B2.8.\n\n## Other\n\nB2.9\n"
+        en_acc = "## Conditions that only a real run can meet\n\nB1.6 and B2.8.\n\n## Other\n\nB2.9\n"
+        self.assertEqual(order.real_run_only_conditions(en_acc), order.real_run_only_conditions(cn_acc))
+        self.assertEqual(order.real_run_only_conditions(en_acc), {"B1.6", "B2.8"})
+        # Legacy CRLF text, a BOM, leading spaces and legacy headings with trailing text keep every condition.
+        self.assertEqual(order.real_run_only_conditions(cn_acc.replace("\n", "\r\n")), {"B1.6", "B2.8"})
+        self.assertEqual(order.real_run_only_conditions("\ufeff" + cn_acc), {"B1.6", "B2.8"})
+        for pad in (" ", "  ", "   "):
+            self.assertEqual(order.real_run_only_conditions(cn_acc.replace("## 只能", pad + "## 只能")),
+                             {"B1.6", "B2.8"}, pad)
+            self.assertEqual(order.real_run_only_conditions(en_acc.replace("## Conditions", pad + "## Conditions")),
+                             {"B1.6", "B2.8"}, pad)
+        trailing = "## 只能靠真实运行满足的条件（旧）\n\nB1.6\n\n## Other\n\nB2.9\n"
+        self.assertEqual(order.real_run_only_conditions(trailing), {"B1.6"})
+
     def test_multiple_numbers_each_checked(self):
         self.assertTrue(self.rr("选活 Run 自提：goal.md 第三节第 1、2 条 第一条原文：甲。 第二条原文：乙，丙。").ok)
         self.assertEqual(self.rr("选活 Run 自提：goal.md 第三节第 1、2 条 第一条原文：甲。").codes(),
