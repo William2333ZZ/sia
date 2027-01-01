@@ -779,17 +779,44 @@ class PassNeedsNote(Base):
         self.assertEqual((out["next"]["role"], out["next"]["station"]), ("implementer", "transpile"))
         self.assertIn("细看不对", out["next"]["prompt"])
 
-    def test_still_bad_after_max_retries_closes_as_failure_naming_the_note(self):
+    def test_still_bad_after_max_retries_passes_and_names_the_note(self):
         h = list(self.H)
         for k in range(1, workflow.MAX_NOTE_RETRIES + 1):
             self.assert_sent_back(self.decide(*h), k)
             h.append(ent("reviewer", "check-it", {"change_note": BAD_NOTE}))
         out = self.decide(*h)
-        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-fail"))
-        self.assertIn(f'The Line did not pass: station "check-it" passed the work, but its change note is still '
-                      f"not acceptable after {workflow.MAX_NOTE_RETRIES} rewrites:", out["next"]["prompt"])
-        h.append(ent("reviewer", "wrapup-fail", {"done": True}))
-        self.assertEqual(self.decide(*h)["done"]["ok"], False)
+        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-ok"))
+        self.assertTrue(out["next"]["prompt"].startswith(
+            "The verdict is in: Review passed the change. Its change note is still not in its form: "
+            'section "What ran" is missing'))
+        h.append(ent("reviewer", "wrapup-ok", {"done": True}))
+        end = self.decide(*h)["done"]
+        self.assertEqual(end["ok"], True)
+        self.assertTrue(end["summary"].startswith(workflow.PASSED))
+        self.assertIn('section "What ran" is missing', end["summary"])
+        self.assertIn('section "How to try it" is missing', end["summary"])
+        self.assertIn('section "What was not done" is missing', end["summary"])
+
+    def test_broken_turn_while_the_note_is_pending_counts_as_one_that_wrote_nothing(self):
+        broken = ent("reviewer", "check-it", {}, ok=False, output="broke")
+        h = list(self.H) + [broken]
+        out = self.decide(*h)
+        self.assertNotIn("done", out)
+        self.assert_sent_back(out, 2)
+        h.append(ent("reviewer", "check-it", {"change_note": GOOD_NOTE}))
+        out = self.decide(*h)
+        self.assertEqual((out["next"]["role"], out["next"]["station"]), ("reviewer", "wrapup-ok"))
+
+    def test_fail_while_the_note_is_pending_sends_the_work_back_with_the_report(self):
+        fail = ent("reviewer", "check-it", {"verdict": "fail", "report": "细看不对"})
+        broken = ent("reviewer", "check-it", {}, ok=False, output="broke")
+        fresh = self.decide(ANALYZED, TRANSPILED, kern(), fail)
+        for extra in ([], [broken]):
+            with self.subTest(before=fail if not extra else broken):
+                out = self.decide(*self.H, *extra, fail)
+                self.assertEqual((out["next"]["role"], out["next"]["station"]), ("implementer", "transpile"))
+                self.assertIn("细看不对", out["next"]["prompt"])
+                self.assertEqual(out, fresh)
 
     def test_note_retries_start_over_in_a_new_round_of_review(self):
         h = list(self.H)
