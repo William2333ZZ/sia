@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,7 +31,7 @@ FRONT = {**FAKE, "agency": "front"}
 
 # Runs `sia serve` in its own process, so the test can kill the dispatcher, or slow the supervisor, at the moment that matters.
 DISPATCHER = """
-import os, sys
+import os, sys, time
 sys.path.insert(0, sys.argv[1])
 from kernel import parallel, seats
 from kernel.supervisor import Kernel
@@ -41,11 +42,18 @@ def spawn(k, attempt_id, action, token=None):
         return real(k, attempt_id, action, token)
     if how.endswith("-before"):
         os._exit(9)                       # the seat is written, the supervisor not started yet
-    parallel.WORKER_BOOT = (f"import time; time.sleep({delay}); import sys; sys.path.insert(0, sys.argv[1]); "
+    slow = f"time.sleep({delay})"         # the supervisor started and has not taken over yet
+    begun = k.kernel_dir / "begun"
+    if how.endswith("-begun"):            # it has, and has not come to the Run's first step yet
+        slow = ("from pathlib import Path; from kernel import landing; drive = landing.drive; "
+                f"landing.drive = lambda *a: Path({str(begun)!r}).touch() or time.sleep({delay}) or drive(*a)")
+    parallel.WORKER_BOOT = (f"import sys, time; sys.path.insert(0, sys.argv[1]); {slow}; "
                             f"from kernel import seats; seats.TAKEOVER_SECONDS = {seats.TAKEOVER_SECONDS}; "
                             + parallel.WORKER_BOOT)
     real(k, attempt_id, action, token)
-    os._exit(9)                           # the supervisor started and has not taken over yet
+    while how.endswith("-begun") and not begun.exists():
+        time.sleep(0.05)
+    os._exit(9)
 if how != "none":
     parallel._spawn = spawn
 print(parallel.serve(Kernel(sys.argv[2]), until_idle=False))
@@ -451,12 +459,19 @@ class WhenNothingNewCanStart(Case):
         self.stop(p)
 
     def test_a_worker_that_cannot_start_does_not_leave_its_run_running(self):
-        self.home.setup({1: impl_writes({"sia/n1.py": "X = 1\n"})}, parallel=2)
-        p = self.dispatcher("parallel.WORKER_BOOT = 'raise SystemExit(5)'")
-        one = self.item()
-        self.home.wait_for(lambda: self.runs().get(one, {}).get("status") == "stopped")
-        self.assertIn("could not start", self.runs()[one]["reason"])
-        self.stop(p)
+        """It ends at once, or right before the Run's first step. Then a person reads why."""
+        self.home.setup({n: impl_writes({f"sia/n{n}.py": "X = 1\n"}) for n in (1, 2)}, parallel=2)
+        full = ("import sys; sys.path.insert(0, sys.argv[1]); from kernel import landing, parallel\n"
+                "def drive(*_): raise OSError(28, 'No space left on device')\n"
+                "landing.drive = drive; parallel.worker_main(*sys.argv[2:])")
+        for boot, why in ("raise SystemExit(5)", "could not start"), (full, "could not start.*No space left on device"):
+            with self.subTest(why):
+                p = self.dispatcher(f"parallel.WORKER_BOOT = {boot!r}")
+                one = self.item()
+                stops = lambda: [e["reason"] for e in self.home.events("attempt_paused") if e["attempt"] == self.runs()[one]["id"]]
+                self.home.wait_for(lambda: one in self.runs() and stops())
+                self.stop(p)
+                self.assertRegex(stops()[0], why)
 
     def test_the_kernel_is_not_switched_while_the_config_is_broken(self):
         self.home.setup({}, parallel=2)
@@ -596,6 +611,19 @@ class TheDispatcherDies(Case):
         self.assertLess(self.at("worker_code", first)[0], self.at("attempt_started", self.runs()[two]["id"])[0],
                         "the seat goes to another only after the earlier supervisor came and left")
 
+    def test_killed_when_a_new_run_has_just_got_its_process(self):
+        """That process works on. Somebody looks at that moment, as an open page does every few seconds, and finds no crash."""
+        self.front({1: impl_writes({"app.txt": "one\n"})})
+        one = self.file_for(title="Home page")
+        dead = self.dispatcher("start-begun", delay=4)
+        self.assertEqual(dead.wait(60), 9)
+        self.home.sia("status")
+        p = self.dispatcher()
+        self.home.wait_for(lambda: self.done(one), 120)
+        self.stop(p)
+        self.assertEqual(self.runs()[one]["status"], "succeeded", self.runs()[one]["reason"])
+        self.assertEqual([self.home.events(x) for x in ("attempt_paused", "self_resumed", "seat_lost")], [[], [], []])
+
     def test_killed_before_the_worker_even_started(self):
         one, two = self.waiting_run()
         dead = self.dispatcher("resume-before", takeover=3)
@@ -734,7 +762,7 @@ class SittingDown(unittest.TestCase):
         self.k = SimpleNamespace(kernel_dir=Path(d.name), runs=SimpleNamespace(
                                      current=lambda also: json.loads(json.dumps(self.runs)),
                                      get=lambda i: next(a for a in self.k.runs.current(()) if a["id"] == i),
-                                     save=self.saved.append), record=SimpleNamespace(event=lambda *a, **b: None))
+                                     in_one_hand=nullcontext, save=self.saved.append), record=SimpleNamespace(event=lambda *a, **b: None))
         self.room = seats.room(self.k, SimpleNamespace(parallel_attempts=2),
                                agents.from_config({"slots": [FAKE, FRONT]}), set(), set())
 

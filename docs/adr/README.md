@@ -338,6 +338,9 @@ For that, a process that takes a Run up puts it on record as running first, and 
 there. In SIA's own Line, what the record before it speaks of stays until then. Before SIA opens a pull request, it is on record that
 there may be one, and before it cleans up after a refused change, why that one was refused. A git that is killed too leaves its lock
 files. In the repositories that are SIA's own they go once they are older than any git of SIA lives.
+Who has a Run is said under one lock, that of the seats (`RunStore.in_one_hand`): it gets a seat, a process takes it up, or it is put
+down because its process is gone or did not answer. Before, who looked at the wrong moment ended the programs of a process that had
+just begun, and called it a crash.
 `tests/landing_crashes.py`, `project_crashes.py` and `kernel_crashes.py` kill the process at each step.
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run, also when it goes on trying. The person hears of a
