@@ -116,6 +116,7 @@ class Now:
     can_start: bool = False                  # the dispatcher checked this round that a new worker would come up
     closed: frozenset = frozenset()          # programs a dispatch gate holds (ADR-0021)
     failing: frozenset = frozenset()         # those of closed held for failing in a row
+    outage: frozenset = frozenset()          # those of failing that failed Runs alone would not have closed
     asked: frozenset = frozenset()           # Runs with open decision-maker items
     holding: frozenset = frozenset()         # Kernel Line Runs held for an approval or the guard (ADR-0023)
     person: frozenset = frozenset()          # Runs a person stopped with `sia stop` after they last started
@@ -173,8 +174,10 @@ def decide(a: dict, now: Now) -> Verdict:
     if now.halted:
         return Verdict("later", kind, f"{plain}; someone stopped all of SIA (`sia stop` or `guard stop`). It does not carry on by itself until "
                                       "that is lifted")
-    # A Run its model service stopped goes on past the failure gate: such stops close it, and only a success opens it.
-    closed = now.closed - now.failing if kind in THE_SERVICE else now.closed
+    # A Run its model service stopped goes on past the failure gate: such stops close it, and only a success opens it. Unless failed Runs
+    # alone would have closed it, no interrupted Run waits for it: a restart may have stopped the very Runs that it counts, after their
+    # service was back.
+    closed = now.closed - (now.failing if kind in THE_SERVICE else now.outage)
     held = sorted(p for p in (a.get("programs") or {}).values() if p in closed)
     if held:
         return Verdict("later", kind, f"{plain}; dispatch to {supply.program(held[0]).plain} is paused now. It carries on when that gate opens")
@@ -290,7 +293,8 @@ def _now(k, paused: list[dict], asked, can_start: bool, closed, github) -> Now:
     baseless = frozenset(a["id"] for a in paused if kernels.taken_out(k, (a.get("kernel_line") or {}).get("base")))
     holding = {a["id"] for a in paused if runs.is_waiting(a) and kernel_flow.holding(k, a)}
     failing = frozenset(p for p in closed if closed[p].kind == "failures")
-    return Now(time.time(), s, can_start, frozenset(closed), failing, frozenset(asked), frozenset(holding),
+    outage = frozenset(p for p in failing if closed[p].outage)
+    return Now(time.time(), s, can_start, frozenset(closed), failing, outage, frozenset(asked), frozenset(holding),
                frozenset(person), frozenset(requested(k)), baseless, guard_halted(k), gone, dict(github))
 
 

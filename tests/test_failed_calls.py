@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import signal
 import socket
 import subprocess
 import tempfile
@@ -651,10 +652,13 @@ class Outage(GatesCase):
     """The service is down with a queue of approved Orders: dispatch pauses after `pause_after_failures` Runs."""
 
     def begin(self, implementers: dict, after: int) -> None:
+        self.configure(implementers, after)
+        self.approve(len(implementers))
+
+    def configure(self, implementers: dict, after: int) -> None:
         self.home.setup(implementers, parallel=2)
         self.config(pause_after_failures=after, self_resume={"backoff_seconds": 0})
         self.codex()
-        self.approve(len(implementers))
 
     def codex(self) -> None:
         f = self.home.kernel / "config.json"
@@ -674,6 +678,22 @@ class Outage(GatesCase):
         self.assertEqual(ev[:4], ["attempt_started"] * 2 + ["dispatch_paused", "dispatch_resumed"], "closed by the outage, opened by the first success")
         self.assertNotIn("dispatch_unpaused", ev)
         self.assertNotIn("self_resume_gave_up", ev)
+
+    def test_a_restart_before_one_of_them_is_done_leaves_nothing_for_a_person_either(self):
+        """The service is back and both Runs are at work again when SIA is ended. What stopped them last is the restart then, and the pause
+        still waits for one of them."""
+        works = {n: impl_writes({f"sia/f{n}.py": f"N = {n}\n"}) for n in (1, 2, 3)}
+        self.begin({n: {**works[n], "turns": [DOWN, {"hang": True}]} for n in works}, after=2)
+        sia = self.home.background("serve")
+        self.addCleanup(lambda: sia.poll() is None and sia.kill())
+        self.home.wait_for(lambda: len(self.home.events("self_resumed")) == 2 and len(self.home.events("call_started")) == 4)
+        sia.send_signal(signal.SIGTERM)
+        sia.communicate(timeout=60)
+        self.assertEqual([(a["status"], a.get("stop_kind")) for a in self.home.attempts()], [("stopped", "service")] * 2)
+        self.configure(works, after=2)
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"] * 3)
+        self.assertEqual(self.home.events("dispatch_unpaused"), [])
 
 
 class GoneModel(GatesCase):

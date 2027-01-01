@@ -628,6 +628,13 @@ class HeldUp(MadeUp):
             self.run_on(n, status="failed", programs={"implementer": "fake", "reviewer": "fake"})
         self.assertRegex(self.held_up(), r"sia unpause +SIA paused new work for .*: the last 5 Runs with ")
 
+    def test_an_outage_needs_nothing_from_the_person(self):
+        for n in range(1, 6):
+            self.k.runs.end_segment(self.run_on(n, programs={"implementer": "fake", "reviewer": "fake"}), runs.Paused.for_model("No answer."))
+        self.assertRegex(self.held_up(), r"wait +SIA paused new work for .*: the last 5 Runs with .*\. Dispatch reopens by itself when one of ")
+        held, = json.loads(status.for_a_program(self.k))["held_programs"]
+        self.assertEqual((held["kind"], held["settled_by"]), ("failures", ""))
+
     def test_a_wrong_config_is_said_with_its_reason(self):
         self.config(limits={})
         self.assertRegex(self.held_up(), r"edit config\.json +The resource limits are not all filled in")

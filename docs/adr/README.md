@@ -159,7 +159,8 @@ call goes through, which means that its model answered. A look that asks a model
 somebody signed in lets the next call try, and each try that is refused doubles the rest before the next look, up to an
 hour. A quota whose time is over is there again for the person when a real call has ended well: nobody may have named that time, and
 a used-up credit comes back only when somebody adds some. So one trouble is told once and its end once, also when two of them take
-turns in holding a program.
+turns in holding a program. A pause after failures that no longer waits for a model service but for the person is another
+trouble, and they hear of it.
 Claude Code and Codex stand in for each other: a seat that names both works with the one while the quota of the other is
 used up or its login does not work. A seat with any other pair, such as Cursor and Claude Code, waits until both can work.
 In a home where a seat is given to an Agency, none stands in for another.
@@ -330,8 +331,9 @@ wrong address. The program then counts as one
 whose login does not work: the person is told once, and the Kernel asks for the word again (ADR-0021). A program that speaks to its
 service by the Responses interface is not asked, because the Kernel does not speak that, so there the failure counts.
 Such a Run goes on while the failure-streak gate (ADR-0021) holds its program, as a Run waiting for its plan does:
-otherwise each would wait for the other. The core review (ADR-0023) likewise asks its program when only such pauses
-closed that gate.
+otherwise each would wait for the other. So does every other stopped Run, unless failed Runs alone would have closed that
+gate: a restart may have stopped the very Runs that it counts once more, after their service was back. The core review
+(ADR-0023) likewise asks its program then.
 A model that is gone (`agents.Gone`) is no outage: the endpoint answered, with the error code `model_not_found` and any
 HTTP status, for the model the call asks for. Only that code is read, never the words. The gateway ends the call at the
 second such answer in a row, or the program does at the first. Some gateways say so of a model that they will never have and of

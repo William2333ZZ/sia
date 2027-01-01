@@ -29,6 +29,9 @@ On `master` since 0.4.0:
   takes and goes on by itself: after an outage, when a used-up credit is filled up again, or when a missing model is back. SIA tells
   you what the service says, because some of this only you can put right, such as a closed account or a wrong address. Before, such
   work failed, or waited for you after three tries.
+- A restart soon after such an outage no longer leaves SIA standing. When the outage had hit five pieces of work, they could wait for
+  the pause of new work to end, while that pause waited for one of them to be done. Only `sia unpause` helped. And when the same
+  work fails for good once the service is back, SIA tells you that the pause now waits for you. Before, it said nothing more.
 - When a pull request that is open on GitHub names an Order, or the Order names it, SIA begins with that change instead of building the
   same again. Review judges the whole as before. Your pull request stays as it is, and the one that SIA opens names it.
 - SIA finds itself new work while a change to its Kernel is on the way. Before, it took such a change as one that may touch any
