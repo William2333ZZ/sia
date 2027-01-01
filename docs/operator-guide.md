@@ -119,10 +119,10 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   there is none, suggests a test command where it finds one, and tries it. In a terminal, `sia project onboard` takes
   your folder. Nothing about it goes to GitHub, also when SIA's own Orders are [on GitHub](#orders-on-github): its
   Orders are kept in the home, as `my-app#1`, and what SIA finishes comes into the folder with `sia project bring`.
-  Where SIA's own Orders are on GitHub, you can connect a repository there as well. Give `<owner>/<repo>` or the
-  repository's address. SIA then works on its default branch, unless you give `--branch`, and opens a pull request for
-  each finished Order. A folder has to be a git repository with a commit. For one without, SIA says what [the first
+  A folder has to be a git repository with a commit. For one without, SIA says what [the first
   one](#a-folder-without-a-commit) would hold and prints the line that makes it.
+- A repository on GitHub is a project too. In place of the folder, give `<owner>/<repo>` or its address, and what SIA finishes
+  comes there as a pull request. See [A project on GitHub](#a-project-on-github).
 - `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy, with the
   newest commits. It takes these from GitHub, or from your folder as `sia project onboard` does. It uses none of your
   plan and says whether the command passed, with the last lines that it printed. Read them once: a test program that
@@ -144,7 +144,8 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   `{"name": "my-app", "repo": "local/my-app", "connected": false, "steps": [{"text": "…", "change": true, "undo": "…",
   "note": false}], "needs": "", "says": "", "command": ""}`. `steps` are what it would do or did. When there are none, `says`
   is why not, and `needs` is what a person can give to go on: `check`, `name`, `same` for `--same`, `public` for `--public`,
-  or `commit`, a first commit in the folder, which the line in `command` makes. With `commit` there is also `"holds":
+  or `commit`, a first commit in the folder, which the line in `command` makes. When only `gh` or its login is missing, `needs` is
+  empty and `command` is the line that repairs it, or empty where each system has its own. With `commit` there is also `"holds":
   {"files": 34, "bytes": 123456, "out": [{"path": ".env", "why": "secret"}], "more": 0}`, what that commit would have. `out` names at
   most 20 of those that stay out, each as `secret`, `large`, `link` or `made` by a tool, and `more` counts the rest. With `check`
   there is `"found": {"check": "npm ci && npm test", "where": "package.json"}`, the command that seems to test the project
@@ -207,7 +208,7 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   time with `sia project folder my-app ~/code/my-app`; nothing else uses it there. Without a folder, that command makes SIA
   forget it.
 - A public repository on GitHub is connected once you say that everyone may read what SIA writes there.
-  `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [Orders on GitHub](#orders-on-github).
+  `sia project onboard <owner>/<repo>` asks, and with `--public` it does not. See [A project on GitHub](#a-project-on-github).
 - Write the check command as in a terminal, such as `cd web && npm test`. The merge happens only when it exits with 0.
   SIA refuses a program that the sandbox does not have, a command such as `cd web` alone that tests nothing, and one
   with `;`, `|` or `&`, where a test that fails would not count. It cannot see everything: when the command passes and
@@ -700,7 +701,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `agent.slots` | required | Per seat, the `implementer` and `reviewer` program: `claude-code`, `codex`, `opencode` (Linux only), `mcode`, `cursor` or `antigravity` |
 | `parallel_attempts` | 1 | How many Runs at once, 1 or more |
 | `network` | required | `{"proxy": "http://HOST:PORT"}`, or `{"proxy": null}` for a direct connection |
-| `github` | required | `{"kind": "local"}`, or `{"kind": "gh", "repo": "<owner>/<repo>"}`; see below |
+| `github` | required | Where SIA's own Orders are: `{"kind": "local"}`, this computer, or `{"kind": "gh", "repo": "<owner>/<repo>"}`, [issues there](#orders-on-github) |
 | `merge_projects` | true; `sia init` writes false | Merge a GitHub project's pull request once its checks pass; false opens it and stops. Until you merge it, the project's next Order starts without it, so two Orders that change the same file conflict. Projects only: SIA's own part still merges its versions into its own branch. A local project's result lands in the Kernel's copy, and `sia project bring` brings it into your folder |
 | `decision_maker` | required | `{"kind": "cli"}`: questions go to `sia inbox` |
 | `tools` | found on `PATH` | Absolute paths for `claude-code`, `codex`, `cursor`, `antigravity`, `gh` |
@@ -712,7 +713,7 @@ read the keychain. `sia status` then says why, and SIA goes on by itself once th
 | `antigravity` | none | Required when a seat uses `antigravity`: the same settings as `cursor`; see below |
 | `pause_after_failures` | 5 | Failed Runs in a row before a program's new work pauses; a Run paused because its model service is down counts once |
 | `self_resume` | on | Resuming by itself after a crash, a restart, or GitHub or a model service not answering; `{"enabled": false}` turns it off. For the model service `max_per_run` (3) is no limit, unless it is 0: after so many tries SIA tells you, and goes on |
-| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#orders-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux). `"saves": true` at a folder: [SIA makes the commits there](#when-sia-makes-the-commits) |
+| `projects` | none | Written by `sia project`; see the [Line guide](build-your-own-line.md). `"public": "<owner>/<repo>"` at a project: [everyone may read what SIA writes there](#a-project-on-github). `"packages": ["registry.npmjs.org"]`: [the hosts it installs packages from on Linux](#packages-on-linux). `"saves": true` at a folder: [SIA makes the commits there](#when-sia-makes-the-commits) |
 | `line` | SIA's default Line | The installed Line for projects that name none; set by hand |
 | `picking`, `keeper`, `kernel_line` | off | [SIA picking its own work](#let-sia-pick-its-own-work), the keeper, SIA changing its own Kernel (on a Mac only) |
 | `decision_maker.triage` | off | SIA's first opinion on follow-up Orders and on questions: `shadow` to see it, `on` to let SIA decide by it. `{"labels": "on", "questions": "on", "projects": "off"}` sets each alone; `projects` is for the follow-up Orders of a project with a queue of its own |
@@ -940,20 +941,36 @@ waiting. It cannot see that an account was opened again: after that, use one of 
 If the model wraps its answer in a code fence or prints its thinking, the answer is not plain JSON and every Order goes
 to you: choose another model.
 
-## Orders on GitHub
+## A project on GitHub
 
-Create a private repository yourself, for example `gh repo create <owner>/sia-orders --private`, and set
-`"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false, "public": false}`. Open issues there
-and approve them by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part
-there as a pull request into a `sia-live` branch.
+Connect your repository, and each finished Order becomes a pull request there. You need [`gh`](https://cli.github.com), logged in
+with `gh auth login`, and nothing else: no second repository, and no change to the config.
 
-- A project that is a folder on your computer has no part in this section: SIA writes nothing about it on GitHub.
-- Make this change while no Order is open. The ones so far stay in the queue on this computer, and SIA looks for no work there
-  any more. An Order for a project in a folder you write from then on with `sia order add --project <name>`.
-- Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
-  every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
-- A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
-  put text in front of the AI.
+```bash
+sia project onboard <owner>/my-app --check "npm ci && npm test"
+sia order add --project my-app --title "Say hello" --body-file order.md
+sia approve 1
+sia serve --until-idle
+```
+
+- `order.md` says in your words what you want, and how one can see that it is done. `sia order add` prints the number for
+  `sia approve`. You do not need the last line where SIA [keeps running](#keep-it-running). On Linux, `npm ci` takes [one
+  word from you](#packages-on-linux) first.
+- Did you connect a folder of this project before? Then bring what SIA finished into it, push that, and type
+  `sia project remove my-app` before the first line. Nothing is deleted.
+- SIA works on the repository's default branch, unless you give `--branch`. It starts from the last commit on GitHub, so push
+  first what it should have. A new SIA opens the pull request and leaves the merge to you (`merge_projects` under
+  [Config](#config)).
+- Its Orders are kept where SIA's own are. In a new SIA that is this computer, and only the branches and pull requests go to
+  GitHub. Nobody can open such an Order there, so the pull request gives its number in words, without a link. In the text
+  of one, `#12` is Order 12 of your SIA. An issue on GitHub is `<owner>/my-app#12`.
+- With `--queue own` its Orders are issues in that repository. Open one there, and `sia approve my-app#3` approves number 3.
+  `sia project queue my-app own` changes that later, and `sia project queue my-app sia` changes it back.
+- Without `gh`, or without its login, `sia project onboard` changes nothing and says what repairs that.
+- In that repository only its owner and the logins in `"trusted_authors": ["<login>", ...]` under `github` in the Kernel config
+  count; the Kernel drops every issue and comment anyone else writes. In a repository an organization owns, list yourself
+  there before SIA takes Orders from its issues, or begins with a pull request of yours. SIA's own pull requests need no
+  entry.
 - A project's repository is private, or you have said for it that everyone may read what SIA writes there: its branches and
   commits, its pull requests, and, where the Orders are issues there, the Orders that SIA writes or changes, its questions,
   your answers and its reasons. Say it with `sia project public <name> yes` and take it back with `no`. A `no` counts at
@@ -967,10 +984,30 @@ there as a pull request into a `sia-live` branch.
 - While SIA cannot read the Kernel config, or an entry in its list of projects is wrong, it writes nothing in a public
   repository. A Run that comes to its delivery then waits, says what is wrong there, and goes on by itself once you put that
   right.
-- Before you say it, read a pull request that SIA made. It names your private Orders repository, the check command and the
-  Run. It also holds what the agents wrote, and that can name a path of your computer. SIA takes none of that out.
+- Before you say it, read a pull request that SIA made. It names the check command, the Run and, when your Orders are on GitHub,
+  their repository. It also holds what the agents wrote, and that can name a path of your computer. SIA takes none of that
+  out.
 - The Kernel pushes, opens pull requests and merges as whatever account `gh` is logged in as. A separate GitHub
   account that can reach only SIA's repositories limits what a mistake can touch.
+
+## Orders on GitHub
+
+SIA's own Orders can be issues too. A [project on GitHub](#a-project-on-github) gets its pull requests without this.
+
+Create a private repository yourself, for example `gh repo create <owner>/sia-orders --private`, and set
+`"github": {"kind": "gh", "repo": "<owner>/sia-orders", "publish": false, "public": false}`. Open issues there
+and approve them by number. Without `"publish": false` the Kernel also pushes each new version of SIA's own part
+there as a pull request into a `sia-live` branch.
+
+- A project that is a folder on your computer has no part in this section: SIA writes nothing about it on GitHub.
+- An Order for a project on GitHub is then an issue here with the label `project:<name>`, unless that project's Orders are in its
+  own repository.
+- Make this change while no Order is open. The ones so far stay in the queue on this computer, and SIA looks for no work there
+  any more. An Order for a project in a folder you write from then on with `sia order add --project <name>`.
+- Only the repository's owner and the logins in `"trusted_authors": ["<login>", ...]` count; the Kernel drops
+  every issue and comment anyone else writes. In a repository an organization owns, list yourself there.
+- A public queue is opt-in: `"public": true`, and only with `sia claude-login` stored, because anyone can then
+  put text in front of the AI.
 
 ## Upgrade
 
@@ -1002,6 +1039,10 @@ To go back to the Kernel before, remove those keys, then:
 sia switch-kernel --back
 sia --version
 ```
+
+Before you go back to 0.3.0 or older, take each [project on GitHub](#a-project-on-github) off with
+`sia project remove <name>`, if your Orders are on your computer. Those Kernels would do its Orders in an empty copy of
+their own, and nothing of it would reach GitHub. 0.4.0 only refuses its Orders.
 
 Go back to 0.1.0 at the furthest. An older Kernel merges project pull requests again, whatever `merge_projects` says. The Kernel of
 0.2.0 ignores a project's `public` and `packages`, so there you need not remove them. It writes nothing in a public

@@ -77,7 +77,7 @@ sia demo
 | 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目就是这台电脑上的一个文件夹。它还不是 git 仓库也没关系，SIA 可以帮你变成仓库。最好有一条能测试它的命令：没有测试的话，每个改动只有 Review 会看。请留出 2 GB 的空闲磁盘空间。 |
 | 换用 Gemini | Google 的命令行程序 [Antigravity](https://github.com/google-antigravity/antigravity-cli)，再加一个开通了付费的 Gemini API key。步骤见[用 Gemini 干活](#用-gemini-干活)。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
-| 在 GitHub 上收到 pull request | 再加已经登录的 `gh`。如果仓库是公开的，SIA 会先问你：它在那里写的内容，是不是谁都可以看。 |
+| 在 GitHub 上收到 pull request | 再加已经登录的 [`gh`](https://cli.github.com)。然后用 `sia project onboard <owner>/<repo>` 接上你的仓库，步骤见 [GitHub 上的项目](docs/operator-guide.md#a-project-on-github)。如果仓库是公开的，SIA 会先问你：它在那里写的内容，是不是谁都可以看。 |
 | 在 Linux 上运行 | 和在 Mac 上一样。Linux 支持还是[实验性的](docs/operator-guide.md#linux)。2026 年 12 月 26 日，在一台真实的 Ubuntu 22.04 服务器（x86_64）上，凡是能在那里运行的测试全部通过了。在同一台机器上，还用真正的 Cursor 程序和一个照脚本回答的模型，从 `sia start` 一直做到第一条 Order 合并完成。那次没有试过要花钱的模型服务。SIA 装在服务器上时，`sia open` 会告诉你怎样在自己电脑的浏览器里看它的页面。在 Linux 上用 Claude Code 或 Antigravity 是要你自己打开的实验。 |
 
 **Cursor** 负责干活，用的是 SIA 自带的 pstack 指南。这个程序来自 x.ai，自称 grok。cursor.com 安装的 Cursor 程序是另外一个，SIA 用不了。如果你还没装对的那个，`sia start` 会给出安装它的那一行命令。不需要 Cursor 账号。
@@ -112,7 +112,7 @@ SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写�
 
 想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service start` 把这件事交给系统。
 
-它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，回答它的问题，也可以提出下一件事并让它开始。用你自己的话说出想要什么，点 **Let SIA Write It**，SIA 就把它写成一份完整的 issue；一次要的东西很多时，先写第一步。发出之前你还可以改。点那里的 **Connect a Project…**，就能把另一个文件夹交给 SIA，全程只用点击。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。在 Mac 上，按 ⌘ 和空格，输入 SIA，再按回车。想收 pull request 的话，见 [GitHub 上的 Order](docs/operator-guide.md#orders-on-github)。
+它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，回答它的问题，也可以提出下一件事并让它开始。用你自己的话说出想要什么，点 **Let SIA Write It**，SIA 就把它写成一份完整的 issue；一次要的东西很多时，先写第一步。发出之前你还可以改。点那里的 **Connect a Project…**，就能把另一个文件夹交给 SIA，全程只用点击。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。在 Mac 上，按 ⌘ 和空格，输入 SIA，再按回车。想收 pull request 的话，见 [GitHub 上的项目](docs/operator-guide.md#a-project-on-github)。
 
 ## 用 Gemini 干活
 

@@ -825,7 +825,7 @@ in the folder. So there its queue is always its own, whatever the config says of
 the one that picks work, the keeper and the triage. So they hear nothing of a project with a queue of its own
 (`desks.of`).
 A folder that is a clone of a repository on GitHub is a folder too: its finished work comes into it with `sia project bring`
-(ADR-0048). Who wants pull requests connects the repository.
+(ADR-0048). Who wants pull requests connects the repository, which every home takes too (ADR-0056).
 SIA starts from a commit. A folder without one gets it from SIA, on the person's yes (`new_folder.make`), so that nobody has to
 write git commands first. The AI reads every file in it. So what can hold a secret stays out, and with it what a tool makes anew
 and what is larger than 50 MB. A link that leads out of its folder stays out too: SIA works on no project with one, and would refuse the
@@ -1030,3 +1030,27 @@ An issue has to fit into one Run. Two of SIA's own Orders were too big for one, 
 draft names the others. A question about which step comes first would be one more thing for the person to know.
 A change may not have this file an Order, and may not put a person's words into a command line, an environment or an event. Enforced by
 `kernel/wish.py`, `kernel/wish_rules.md` and `tests/test_wish.py`.
+
+## ADR-0056. A repository on GitHub can be a project in every SIA
+
+A new SIA keeps its own Orders on this computer, and such a home took only folders. Who had a repository on GitHub and wanted
+pull requests there first had to make a second, private one for SIA's Orders, and then to change the Kernel config by hand.
+One setting, `github.kind`, answered two questions. Now each has its own answer, as for a folder (ADR-0049). `github` says where
+SIA's own Orders are, and no more than that. `projects.<name>.repo` says where the code of a project is (`Project.here`). Its
+Orders are in SIA's own queue, wherever that is, or with `"queue": "own"` they are issues in its repository (`desks.orders_of`).
+So where SIA's Orders are on this computer, only the branches and the pull requests of such a project go to GitHub.
+`gh` does all of SIA's work there. Without it or its login `sia project onboard` refuses before it changes anything, and names the
+command that repairs that. `sia doctor` counts `gh` as needed once one project is on GitHub.
+The rules for a public repository, the keychain and trusted accounts hold for the repository of a project in every home
+(ADR-0010, ADR-0036). In one whose own Orders are on this computer, nothing was public before. Now a project there can be, so
+the keychain rule counts it.
+An Order on this computer has no address on GitHub. `#12` in a pull request would lead to another thing there, and the merge of
+one that says "Closes #12" would close that. So the pull request gives the number in words. The stations hear of the Order as #12
+and write so, and the Kernel turns the numbers of Orders into words, but not one that no Order here has, as that can only
+mean something on GitHub. For the same reason no open pull request is looked for that names such an Order (ADR-0054).
+The Kernel of 0.4.0 starts with such a config, and says of an Order for that project that it has no GitHub channel. Older
+ones take the repository for one that is kept on this computer, work on an empty copy, and nothing of it reaches GitHub. So
+the guide has such a project taken off before the way back to one of them.
+A change may not take a home whose own Orders are on this computer for one that has no GitHub.
+Enforced by `project_tree.channel`, `desks.keychain_exposed`, `onboard.look`, `project_flow._said` and
+`tests/test_github_project.py`.

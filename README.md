@@ -117,7 +117,7 @@ You can check each of these in the code.
 | Work on your project | Also Cursor and a model service. Both are explained below. The project is a folder on this computer. If it is no git repository yet, SIA offers to make it one. A command that tests it is best: without tests, only Review looks at a change. Have 2 GB of disk space free. |
 | Use Gemini instead | Google's [Antigravity](https://github.com/google-antigravity/antigravity-cli) for the command line, and a Gemini API key with billing. [Use SIA with Gemini](#use-sia-with-gemini) has the steps. |
 | Use Claude Code instead | [Claude Code](https://claude.com/claude-code) and a Claude subscription, with `sia start --agent claude-code`. Other programs need more settings: Codex or MiniMax Code on a Mac, OpenCode on Linux. |
-| Get pull requests on GitHub | Also `gh`, logged in. For a public repository, SIA first asks whether everyone may read what it writes there. |
+| Get pull requests on GitHub | Also [`gh`](https://cli.github.com), logged in. Then connect your repository with `sia project onboard <owner>/<repo>`. [A project on GitHub](docs/operator-guide.md#a-project-on-github) has the steps. For a public repository, SIA first asks whether everyone may read what it writes there. |
 | Run on Linux | The same as on a Mac. Linux is [experimental](docs/operator-guide.md#linux). On 26 December 2026, on a real Ubuntu 22.04 server (x86_64), every test that can run there passed. A new home had gone there from `sia start` to a merged first Order with the real Cursor program and a scripted model. No model service that costs money was tried there. On a server, `sia open` says how to see the page in the browser on your own computer. Claude Code and Antigravity on Linux are experiments that you turn on yourself. |
 
 **Cursor** does the work, with the pstack guide that SIA brings along. The program comes from x.ai and calls itself
@@ -175,7 +175,7 @@ answer its questions, and ask for the next thing and start it. Say in your own w
 send it. With **Connect a Project…** you give SIA another folder there, by clicks alone. If you let `sia start` put SIA
 among your apps, a click on it opens the page without a terminal.
 On a Mac, press ⌘ and Space, type SIA, and press Enter.
-To get a pull request instead, see [Orders on GitHub](docs/operator-guide.md#orders-on-github).
+To get a pull request instead, see [A project on GitHub](docs/operator-guide.md#a-project-on-github).
 
 ## Use SIA with Gemini
 
