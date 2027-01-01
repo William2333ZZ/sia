@@ -24,10 +24,10 @@ class OrderFormatDocLanguage(unittest.TestCase):
         outside = CJK.findall(prose(text))
         self.assertEqual(outside, [], f"Chinese outside backticks: {''.join(outside)}")
 
-    def test_form_signs_stay_in_backticks(self):
+    def test_chinese_form_signs_stay_in_backticks(self):
         text = DOC.read_text(encoding="utf-8")
         spans = " ".join(CODE_SPAN.findall(text))
-        for sign in ("goal.md section N item M", "goal.md appendix item M", "作废"):
+        for sign in ("第N节第M条", "附录第M条", "作废"):
             self.assertIn(sign, spans, sign)
 
     def test_document_is_english(self):

@@ -347,7 +347,7 @@ class Review(unittest.TestCase):
         for item in (KL, None):
             p = decide(call(IMPL, {"handoff": "review"}), kernel("review_copy"), item=item)["next"]["prompt"]
             self.assertIn("Fail only for (1) an acceptance criterion not met or (2) the change breaking behaviour that worked before", p)
-            self.assertIn("What no user would hit goes in the report, other faults in followups.", p)
+            self.assertIn("All else, and what no user would hit, goes in followups.", p)
             self.assertNotIn("round", p)
 
     def test_review_station_holds_only_the_generic_layer(self):

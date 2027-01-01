@@ -378,12 +378,11 @@ def _record_end(ok: bool, text: str) -> None:
         cap.append((ok, text))
 
 
-def _note_cap_text(node_id: str, bad: list[str]) -> str:
-    return (f'The Line did not pass: station "{node_id}" passed the work, but its change note '
-            f"is still not acceptable after {MAX_NOTE_RETRIES} rewrites: " + "; ".join(bad))
-
-
 PASSED = "Review passed the change."
+
+
+def _note_still_bad_text(bad: list[str]) -> str:
+    return PASSED + (f" Its change note is still not in its form: {'; '.join(bad)}" if bad else "")
 
 
 def _return_cap_text(node_id: str, max_reworks: int, report: str) -> str:
@@ -519,6 +518,8 @@ def _walk(defn, h: list[dict], item: dict | None):
     # On a Line package, the change-note check after a review station passes (#671 item 2): node -> {"tries": number of rejections, "bad": latest problems, "ok": acceptable}
     notes: dict = {}
     st["note"] = None  # when a change note is still awaited after the last record: {"tries", "bad"}
+    note_bad: dict = {}  # node -> problems of a change note whose pass stood after MAX_NOTE_RETRIES rewrites (#1472)
+    st["note_bad"] = note_bad
     kept: dict = {}  # artifacts fully handed over in a review round while awaiting an acceptable change note: no need to hand them over again after the note is acceptable (#696 item 1)
     st["note_ok_at"] = {}  # node -> index in h of the round where the rewritten change note became acceptable: later idle turns count from after that round
     # node -> index in h of the first round where a verdict was recorded: the round giving the verdict does not count as idle (#700 item 2).
@@ -532,9 +533,12 @@ def _walk(defn, h: list[dict], item: dict | None):
         st["skill_verdict"] = False
         st["skill_turn"] = False
         st["deliverable_missing"] = None
+        st["broke_waits"] = False
         if cur and cur.kind == "agent" and _data_review(defn, cur) and e.get("role") == cur.role \
-                and e.get("ok") and not e.get("kernel"):
-            r = e.get("result") if isinstance(e.get("result"), dict) else {}
+                and not e.get("kernel") and (e.get("ok") or _note_pending(notes, cur)):
+            # A call that broke off while the change note is awaited wrote nothing that counts: it is a turn that wrote nothing, like an empty result.
+            st["broke_waits"] = not e.get("ok")
+            r = e.get("result") if e.get("ok") and isinstance(e.get("result"), dict) else {}
             if _pre_request(cur.role, r, item):
                 continue
             if str(e.get("step", "")).startswith("skill:") \
@@ -554,7 +558,7 @@ def _walk(defn, h: list[dict], item: dict | None):
             if verdict == "pass" and not notes.get(cur.id, {}).get("ok"):
                 bad = _bad_note(r)
                 if bad:
-                    # Record the verdict first; an unacceptable change note keeps the work at this station for a rewrite; tries counts rejections including the first, and over MAX_NOTE_RETRIES send-backs the Run closes as failed
+                    # Record the verdict first; an unacceptable change note keeps the work at this station for a rewrite; tries counts rejections including the first. Once MAX_NOTE_RETRIES send-backs are over, the pass stands and the ending names the note (#1472).
                     rec = notes[cur.id] = {"tries": notes.get(cur.id, {}).get("tries", 0) + 1, "bad": bad}
                     if cur.id not in verdicts:
                         st["verdict_at"][cur.id] = i
@@ -562,16 +566,21 @@ def _walk(defn, h: list[dict], item: dict | None):
                     if cur.produces and _artifacts(cur, r) is not None:
                         kept[cur.id] = _artifacts(cur, r)  # record artifacts fully handed over in this round first
                     if rec["tries"] > MAX_NOTE_RETRIES:
-                        st["failed"] = _note_cap_text(cur.id, bad)
+                        notes[cur.id] = {"ok": True}
+                        note_bad[cur.id] = bad
+                        st["note_ok_at"][cur.id] = i
                     else:
                         st["awaiting"], st["note"] = cur, rec
-                    continue
-                if cur.id in notes:
-                    st["note_ok_at"][cur.id] = i  # rewrite rounds for the note are capped by MAX_NOTE_RETRIES and do not count as idle turns while artifacts are still missing
-                notes[cur.id] = {"ok": True}  # once acceptable it is not checked again: later rounds that only hand over artifacts need not hand it in again
+                        continue
+                else:
+                    if cur.id in notes:
+                        st["note_ok_at"][cur.id] = i  # rewrite rounds for the note are capped by MAX_NOTE_RETRIES and do not count as idle turns while artifacts are still missing
+                    note_bad.pop(cur.id, None)
+                    notes[cur.id] = {"ok": True}  # once acceptable it is not checked again: later rounds that only hand over artifacts need not hand it in again
             if verdict == "fail":
                 verdicts.pop(cur.id, None)
                 notes.pop(cur.id, None)
+                note_bad.pop(cur.id, None)
                 kept.pop(cur.id, None)
                 st["note_ok_at"].pop(cur.id, None)
                 st["verdict_at"].pop(cur.id, None)
@@ -587,6 +596,7 @@ def _walk(defn, h: list[dict], item: dict | None):
                         arts.pop(k, None)
                         verdicts.pop(k, None)  # a "pass" left by other review stations in the sent-back scope is not carried into the next review (#159)
                         notes.pop(k, None)
+                        note_bad.pop(k, None)
                         kept.pop(k, None)
                         asked.pop(k, None)
                         st["note_ok_at"].pop(k, None)
@@ -866,8 +876,9 @@ def _advance(defn, h, item, request) -> dict | None:
         return None
     nxt = _current(defn, done)
     if nxt is None:
-        return _finish(defn, True, "Each station of the Line is done." + _deliverable(defn, arts),
-                       h[-1].get("role"))
+        bad = [p for n in defn.nodes for p in st["note_bad"].get(n.id, [])]
+        text = (_note_still_bad_text(bad) if bad else "Each station of the Line is done.") + _deliverable(defn, arts)
+        return _finish(defn, True, text, h[-1].get("role"))
     return _enter(defn, nxt, item, request, h, arts, st)
 
 
@@ -966,9 +977,11 @@ def _decide(msg: dict, defn=None) -> dict:
     if not h:
         return _enter(defn, _current(defn, set()), item, request, h, {})
     last, wrapping = h[-1], _wrapup(h) if defn.wrapup else ""
-    # A call that broke off wrote nothing that counts. It ends the work, but not once Review has passed the change.
+    # A call that broke off wrote nothing that counts. It ends the work, but not once Review has passed the change, or while a project's Line awaits its change note.
     if not last.get("ok") and not last.get("kernel") and not wrapping and "note_waits" not in last:
-        return _done(False, f"The step {last.get('step')} did not end well: {last.get('output', '')}")
+        wst = _walk(defn, h, item)[3] if not legacy else {}
+        if not wst.get("broke_waits"):
+            return _done(False, f"The step {last.get('step')} did not end well: {last.get('output', '')}")
     # A request the Kernel did not carry out (for example amending locked content without a reason, or without the decision maker's approval) goes back to the side that made it, which decides what to do next.
     if last.get("kernel"):
         nxt = None if wrapping else _advance(defn, h, item, request)
@@ -1173,7 +1186,7 @@ def _order_amended_since_builder_turn(h: list[dict]) -> bool:
 
 def _passed(bad: list[str]) -> dict:
     """The reviewer's pass stands: the change goes to nobody else, and a note that stayed out of its form is only named."""
-    _record_end(True, PASSED + (f" Its change note is still not in its form: {'; '.join(bad)}" if bad else ""))
+    _record_end(True, _note_still_bad_text(bad))
     return _next(REVIEWER, "wrapup:ok", _wrapup_text("pass", True), True)
 
 
@@ -1187,8 +1200,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None, request: str 
         hint = (f"\nThe builder's output has a line of {short} backticks, which closed your fence early; "
                 f"open and close that fence with at least {short + 1} backticks." if short else "")
         return _next(REVIEWER, "review", kickoff.note_rewrite(bad, turns, MAX_NOTE_RETRIES, False, hint,
-                                                              project=bool(_tgt().get("project")),
-                                                              returns=len(_prior_reports(h))), True)
+                                                              project=bool(_tgt().get("project"))), True)
     if _bad_amend(r, item):
         return _bad_amend(r, item)
     if "verdict" not in r and _amend_problem(r, item):

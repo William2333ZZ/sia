@@ -28,7 +28,7 @@ A seat is free and the queue is empty. Propose the Orders that bring SIA nearest
 
 ## How to write a draft
 
-9. **Run the check on each draft until it passes.** It says what is wrong and what to write instead, and [the format page](../order-format.md) explains each field and shows good titles. Know one form before you start: `raw_request` begins with “Picked by SIA: goal.md section 3 item 2”, with the number of your item, and then has the whole text of that item. The check cannot see the rest:
+9. **Run the check on each draft until it passes.** It says what is wrong and what to write instead, and [the format page](../order-format.md) explains each field and shows good titles. Know one form before you start: `raw_request` begins with “选活 Run 自提：goal.md 第三节第 2 条” (a picking Run's own proposal: goal.md section 3 item 2), with the number of your item, and then has the whole text of that item. The check cannot see the rest:
    - `title` and `why` are for the person who decides. The title says what gets better. `why` says what is wrong today and for whom, and how often if the records say so.
    - `acceptance` asks for things that somebody can observe. It always asks that all tests pass. For code it also describes at least one new test: what it tests, and what counts as a pass.
    - Whoever does the work reads only the Order. Copy in what a document or a decision says when you cite it.
