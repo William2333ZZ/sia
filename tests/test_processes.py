@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, parallel, processes, resuming, runs, seats, supervisor
+from kernel import agents, desks, parallel, processes, resuming, runs, seats, supervisor, workflow_host
 from tests.test_parallel import impl_writes
 from tests.test_self_resume import Case
 
@@ -322,6 +322,22 @@ class EndsWhileSomebodyLooks(unittest.TestCase):
             self.assertEqual(looks.runs.get(run)["reason"], runs.NO_ANSWER_REASON)
             self.assertEqual((Path(d) / "kernel/records/events.jsonl").read_text().count('"attempt_paused"'), 1)
 
+    def test_what_a_run_wrote_last_stays_when_it_is_ended_for_giving_no_answer(self):
+        """It is over in the very moment in which the wait for it is. Only when something was left to do was it stopped."""
+        for phase, reason in (("done", "It is in."), ("check", runs.NO_ANSWER_REASON)):
+            with self.subTest(phase), tempfile.TemporaryDirectory() as d:
+                looks, its_own, run = self.made(d)
+                its_own.runs.take_up(run, "start")
+
+                def ends(*_) -> bool:
+                    its_own.runs.end_segment({**its_own.runs.get(run), "phase": phase}, runs.Finished.succeeded("It is in."))
+                    return True
+
+                with mock.patch.object(supervisor, "STOP_ACK_SECONDS", 0), mock.patch.object(processes, "end", ends), \
+                        mock.patch.object(looks, "kill_run"):
+                    looks.see_stopped([looks.runs.get(run)], runs.is_running)
+                self.assertEqual(looks.runs.get(run)["reason"], reason)
+
 
 class AfterARestart(Case):
     def test_programs_with_the_numbers_of_a_run_live_on_and_the_run_goes_on(self):
@@ -345,6 +361,58 @@ class AfterARestart(Case):
         self.record(phase="check", inert=True)  # it has no self-change check, so nothing is written down of one
         r = self.home.sia("status")
         self.assertEqual((r.returncode, r.stderr, self.run_()["status"]), (0, "", "stopped"))
+
+    def at_work(self, **more) -> tuple[str, subprocess.Popen]:
+        """A Run and the process that drives it. The dispatcher that started it is gone."""
+        k, p = self.kernel(), program(self)
+        a = {**k.runs.create("an Order"), **more}
+        del a["starter_pid"]
+        processes.name(a, "supervisor_pid", p.pid)
+        k.runs.save(a)
+        return a["id"], p
+
+    def test_the_next_dispatcher_knows_each_run_at_work_and_ends_after_them(self):
+        """Review has passed one of them, so its record says "succeeded" while its change goes in. The others' processes took them up
+        after the dispatcher had looked, one before a round and one before the stop."""
+        self.home.setup({}, parallel=3)
+        k = self.kernel()
+        lands = self.at_work(status="succeeded", phase="verify")
+        pool = parallel.Pool.open(k, k.config.startable(k)[0], desks.sia(k), workflow_host.decision_maker(k), [], resident=True)
+        self.assertEqual([*pool.adopted], [lands[0]])
+        late, its_own = self.at_work(), self.at_work()
+        pool.workers[its_own[0]] = its_own[1]
+        k.runs.save(k.runs.create("an Order that this dispatcher has just taken"))
+        pool.tick()
+        self.assertEqual([*pool.adopted], [lands[0], late[0]])
+        self.assertEqual(pool.touched, [*pool.adopted], "its last words name them too")
+        for _, p in (lands, late, its_own):
+            p.kill()
+            p.wait()
+        last = self.at_work()
+        k.stop_switch.write_text(supervisor.SERVICE_STOP)
+        self.assertTrue(pool.tick())
+        self.assertTrue(k.stop_switch.exists(), "it has to see the stop")
+        last[1].kill()
+        last[1].wait()
+        self.assertTrue(any(not pool.tick() for _ in range(20)))
+        self.assertFalse(k.stop_switch.exists())
+
+    def test_a_stop_that_outlived_its_dispatcher_holds_for_a_change_that_is_going_in(self):
+        """What the system's stop did not reach in time, the next dispatcher ends first, and then it goes on with it. A person's stop
+        stands until it has reached everything."""
+        for word, then in ((supervisor.SERVICE_STOP, ("stopped", "service", False)), ("all", ("succeeded", None, True))):
+            with self.subTest(word):
+                self.setUp()
+                self.home.setup({}, parallel=2)
+                k = self.kernel()
+                run, p = self.at_work(status="succeeded", phase="verify")
+                k.stop_switch.write_text(word)
+                with mock.patch.object(supervisor, "STOP_ACK_SECONDS", 0.5):
+                    parallel._forget_old_stop(k)
+                a = k.runs.get(run)
+                self.assertEqual((a["status"], a.get("stop_kind"), k.stop_switch.exists()), then)
+                if word == supervisor.SERVICE_STOP:
+                    self.assertEqual(p.wait(timeout=20), -signal.SIGKILL)
 
 
 if __name__ == "__main__":

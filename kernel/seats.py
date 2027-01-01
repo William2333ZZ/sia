@@ -1,7 +1,7 @@
 """Seats: which slots each Agency (SIA itself, each registered project) gets (protected Kernel, ADR-0027 step 1b).
 
-Used only when some slot in the Kernel config's agent.slots names an agency. When none does, only the Counted path is
-left: dispatch counts free places as before, and each Run picks its slot number at its first agent call.
+When no slot in the Kernel config's agent.slots names an agency, dispatch only counts free places (Counted), and each Run
+picks its slot number at its first agent call. Every home needs `strays`, which finds the supervisors at work.
 
 Once agencies are named:
 - A slot with no agency (or "sia") is in the shared pool, for SIA. A slot with a project name is only for that
@@ -236,10 +236,13 @@ class Assigned:
 
 
 def strays(k, live: set[str]) -> dict[str, int]:
-    """Supervisors the last dispatcher started that only just took over: {Run: process id}. A new dispatcher cannot see them at start; it adopts them later."""
+    """The supervisors at work that an earlier dispatcher started and this one does not know yet: {Run: process id}. Some were there when it
+    began, others took over since. live: the Runs of those that it knows."""
     out = {}
     for a in k.runs.current():
-        pid = claimed_by(a) if a["id"] not in live else None
+        if a["id"] in live:
+            continue
+        pid = a["supervisor_pid"] if runs.in_work(a) and not runs.driven_here(a) else claimed_by(a)
         if pid is not None:
             out[a["id"]] = pid
     return out
