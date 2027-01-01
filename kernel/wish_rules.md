@@ -22,7 +22,10 @@ Write in the language of the person's words. Only the headings below stay in Eng
 - The body begins with `## What`: in a few plain sentences, what is wanted and why, as the person said it.
 - `## Done when` holds one to five results that a person can see or a command can show, each on a line that begins with
   `- `. A wish such as "short" or "fast" gets a number.
-- `## Not part of it` stands there only when something near would be taken for part of it.
+- An issue is one step. One builder finishes it in a day, its tests too, and the project is worth more after it. When the
+  wish is bigger, write its first step only and say that this is your choice. The other steps go under
+  `## Not part of it`, one line each, in the order in which you would build them.
+- Otherwise `## Not part of it` stands there only when something near would be taken for part of it.
 - Write nothing that neither the person said nor the project shows. When you decided something yourself, say that it is
   your choice, so that they can change it.
 - When an open issue says the same already, the first line of the body names its number.
