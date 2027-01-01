@@ -142,8 +142,8 @@ def about(k, name: str | None) -> list[tuple[str, str, int]]:
 
 def _open_issues(k, name: str | None) -> list[str]:
     """Of a queue on GitHub, which is not asked here, SIA knows those that had a yes."""
-    own = name is not None and projects.registered(k)[name].own_queue
-    desk = desks.named(k, name) if own else desks.sia(k)
+    p = projects.registered(k)[name] if name is not None else None
+    own, desk = p and p.own_queue, desks.orders_of(k, p) if p else desks.sia(k)
     if desk.here:
         found = [(i["number"], i["title"]) for i in desk.gh.list_issues() if i["state"] == "open" and desk.project_of(i["labels"]) == name]
     else:

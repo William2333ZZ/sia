@@ -555,16 +555,22 @@ def _behind(home: _Home) -> Iterator[Row]:
 # ---------------------------------------------------------------- when nothing is going on
 
 def _advice(home: _Home) -> str:
-    folders, own = [p.name for p in projects.registry(home.raw)[0].values() if p.here], ""
+    connected, own, number = list(projects.registry(home.raw)[0].values()), "", "<number>"
+    kept = [p.name for p in connected if desks.orders_of(home.k, p).here]
     if picking.settings(home.raw)[0].enabled and picking.gate(home.k, home.attempts) is None:
         own = ("SIA picks no work by itself now (`sia status --all` says why). " if picking.why_idle(home.k, home.attempts) else
                "SIA picks its next work by itself. ")
-    of = f" --project {folders[0] if len(folders) == 1 else '<project>'}" if folders else ""
+    of = f" --project {kept[0] if len(kept) == 1 else '<project>'}" if kept else ""
     add = f'`sia order add{of} --title "<title>" --body-file <file>`'
-    order = f"Write an Order with {add}" if home.local else (
-        f"Open an issue in {(home.raw.get('github') or {}).get('repo') or 'the repository of your SIA'} on GitHub" +
-        (f", or write an Order for {folders[0] if len(folders) == 1 else 'a folder'} with {add}" if folders else ""))
-    return f"{own}{order}, then say yes with `sia approve <number>`."
+    if home.local and connected and not kept:  # each project's Orders are issues in its own repository
+        name, repo = (connected[0].name, connected[0].repo) if len(connected) == 1 else ("<project>", "the repository of a project")
+        order, number = f"Open an issue in {repo} on GitHub", f"{name}#<number>"
+    elif home.local:
+        order = f"Write an Order with {add}"
+    else:
+        order = (f"Open an issue in {(home.raw.get('github') or {}).get('repo') or 'the repository of your SIA'} on GitHub" +
+                 (f", or write an Order for {kept[0] if len(kept) == 1 else 'a folder'} with {add}" if kept else ""))
+    return f"{own}{order}, then say yes with `sia approve {number}`."
 
 
 # ====================================================================== the text

@@ -211,7 +211,7 @@ class Kernel:
         if action == "queue":
             if not name or repo not in ("own", desks.SIA):
                 return runs.EXIT_REFUSED, ("Not changed: write `sia project queue <name> own` (Orders in the project's own "
-                                           "repository) or `... sia` (in SIA's repository).")
+                                           "repository) or `... sia` (in SIA's own queue).")
             ok, text = projects.set_queue(self, name, repo)
             return (runs.EXIT_OK if ok else runs.EXIT_REFUSED), text
         if action == "public":
@@ -298,7 +298,7 @@ class Kernel:
                 body = Path(body_file).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as e:
                 raise runs.Refused(f"No Order opened: the body file cannot be read ({e}).") from None
-            desk = desks.named(self, project) if p and p.own_queue else desks.sia(self)
+            desk = desks.orders_of(self, p) if p else desks.sia(self)
             if not desk.here:
                 raise runs.Refused(f"No Order opened: {f'the Orders of {project}' if project else 'the Orders of this SIA'} are on GitHub. Open an issue there.")
             labels = (f"{projects.LABEL_PREFIX}{project}",) if p and not p.own_queue else ()

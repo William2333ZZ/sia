@@ -551,29 +551,35 @@ def _login(raw: dict) -> str | None:
     return (raw.get("author") or {}).get("login") or None
 
 
-def gh_account() -> tuple[launcher.Found, str, str]:
-    """Where gh is on this machine and who it is logged in as, for `sia doctor`: (found, login, "") or (found, "", what
-    is wrong, in plain words). It asks GitHub for the account's name only (gh api user), never a token."""
+def gh_account() -> tuple[launcher.Found, str | None, str]:
+    """Where gh is on this machine and who it is logged in as: (found, login, "") or (found, "", what is wrong, in plain
+    words). The login is None when GitHub gave no answer, because then nobody knows. It asks GitHub for the account's name
+    only (gh api user), never a token."""
     found = launcher.find("gh")
     login, why = _account(found) if found.path else ("", found.missing())
     return found, login, why
 
 
-def _account(found: launcher.Found) -> tuple[str, str]:
+LOG_IN = "gh auth login"
+
+
+def _account(found: launcher.Found) -> tuple[str | None, str]:
     try:
         p = subprocess.run([found.path, "api", "user", "--jq", ".login"], capture_output=True, text=True,
                            timeout=GH_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL, env=launcher.outside_env())
     except (OSError, subprocess.TimeoutExpired) as e:
-        return "", f"gh did not answer ({type(e).__name__})"
-    if p.returncode != 0 or not p.stdout.strip():
-        return "", f"gh is not logged in, or cannot reach GitHub (it said: {' '.join(p.stderr.split())[-200:]})"
-    return p.stdout.strip(), ""
+        return None, f"gh did not answer ({type(e).__name__})"
+    if p.returncode == 0 and p.stdout.strip():
+        return p.stdout.strip(), ""
+    if p.returncode == 4 or "HTTP 401" in p.stderr:  # nobody is logged in (`gh help exit-codes`), or GitHub takes the login no longer
+        return "", "gh is not logged in"
+    return None, f"gh got no answer from GitHub (it said: {' '.join(p.stderr.split())[-200:]})"
 
 
-# An @ in front of a name, or what is left as it is: a fenced block, inline code on one line, an address. GitHub calls
-# nobody from those.
-_CALLS = re.compile(r"(?P<kept>^ {0,3}(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*? {0,3}(?P=fence)[`~]*[ \t\r]*$"
-                    r"|(?<![`\\])`[^`\n]+`(?!`)|https?://[^\s<>()]+)|(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", re.MULTILINE)
+# Where GitHub reads no name and no number: a fenced block, inline code on one line, an address (to compile with re.MULTILINE).
+VERBATIM = (r"^ {0,3}(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*? {0,3}(?P=fence)[`~]*[ \t\r]*$"
+            r"|(?<![`\\])`[^`\n]+`(?!`)|https?://[^\s<>()]+")
+_CALLS = re.compile(rf"(?P<kept>{VERBATIM})|(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", re.MULTILINE)
 
 
 def calls_nobody(text: str) -> str:

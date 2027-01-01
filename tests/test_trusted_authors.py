@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 from unittest import mock
 
-from kernel import config, desks, github_channel, limits, order_ops, order_queue, picking, project_tree, projects
+from kernel import config, desks, github_channel, limits, order_ops, order_queue, picking, project_flow, project_tree, projects
 from kernel.github_channel import FakeGitHub, GhGitHub
 from kernel.supervisor import Kernel
 from tests import test_picking
@@ -119,7 +119,12 @@ class RealChannel(unittest.TestCase):
 
     def test_a_project_that_everyone_may_read_still_takes_nothing_from_a_stranger(self):
         """This made-up GitHub says that the repo is public. The person's word lets SIA write there, and nobody else in."""
-        raw = {"github": {"kind": "gh", "repo": "own/sia"}, "projects": {"front": {"repo": "own/r", "check": ["true"], "public": "own/r"}}}
+        for github in ({"kind": "gh", "repo": "own/sia"}, {"kind": "local"}):
+            with self.subTest(github=github):
+                self.takes_nothing_from_a_stranger(github)
+
+    def takes_nothing_from_a_stranger(self, github: dict) -> None:
+        raw = {"github": github, "projects": {"front": {"repo": "own/r", "check": ["true"], "public": "own/r"}}}
         (self.gh_path.parent / "config.json").write_text(json.dumps(raw))
         k = SimpleNamespace(kernel_dir=self.gh_path.parent, config=config.Config(self.gh_path.parent))
         made_up = mock.patch.object(github_channel.launcher, "find", lambda name: SimpleNamespace(path=str(self.gh_path)))
@@ -290,12 +295,16 @@ class KeychainNextToAPublicRepo(ParallelCase):
         base = json.loads(f.read_text())
         project = {"repo": "own/front", "branch": "main", "check": ["true"]}
         with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock) as keychain:
-            for kc, public, kind, refused in ((True, True, "fake", True), (True, False, "fake", False), (False, True, "fake", False),
-                                              (True, True, "local", False)):  # without GitHub nothing is public
-                with self.subTest(keychain=kc, public=public, kind=kind):
+            for kc, public, github, refused in (
+                    (True, True, {"kind": "fake"}, True), (True, False, {"kind": "fake"}, False), (False, True, {"kind": "fake"}, False),
+                    (True, True, {"kind": "local"}, True), (False, True, {"kind": "local"}, False),
+                    (True, False, {"kind": "local", "public": True}, False)):  # SIA's own Orders are here, so that says nothing
+                with self.subTest(keychain=kc, public=public, github=github):
                     keychain.return_value = kc
                     said = {"public": "own/front"} if public else {}
-                    f.write_text(json.dumps({**base, "github": {"kind": kind}, "projects": {"front": {**project, **said}}}))
+                    f.write_text(json.dumps({**base, "github": github, "projects": {"front": {**project, **said}}}))
+                    self.assertEqual(bool(project_flow.keychain_problem(k, {"programs": {"implementer": "claude-code"}})), kc,
+                                     "a Run for it does not start then, also when its repository is private")
                     if refused:
                         with self.assertRaisesRegex(limits.ConfigError, "everyone may read what SIA writes for the project front.*claude-login"):
                             k.config.startable(k)

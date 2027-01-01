@@ -32,7 +32,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kernel import config, desks, launcher, line_packages, new_folder, own_folder, project_tree, projects, questions, sandbox_run
+from kernel import config, desks, github_channel, launcher, line_packages, new_folder, own_folder, project_tree, projects, questions, sandbox_run
 from kernel.limits import ConfigError, refusal_reason
 from kernel.records import brief
 from kernel.runs import EXIT_FAILED, EXIT_OK, EXIT_REFUSED
@@ -81,6 +81,21 @@ class NeedsCheck(Refused):
         super().__init__(says, f'Give it with --check "{typed}"' + (f" (SIA goes by {where})" if found else "") + " or, while there are no "
                          "tests yet, --check true")
         self.found = found
+
+
+class NeedsGh(Refused):
+    """The project is on GitHub, and gh, which does all of SIA's work there, is not installed or not logged in. command repairs it."""
+
+    def __init__(self, repo: str, found: launcher.Found, why: str) -> None:
+        says, log_in = f"SIA reaches {repo} with the program gh, and {why}", github_channel.LOG_IN
+        if found.path:
+            self.command, by_hand = log_in, f"To log in, type `{log_in}` in a terminal"
+        elif launcher.SYSTEM == "darwin":
+            self.command = f"brew install gh && {log_in}"
+            says, by_hand = f"{says}. It comes from https://cli.github.com", f"To install it and log in, type `{self.command}` in a terminal"
+        else:  # each system installs it in its own way
+            says, by_hand = f"{says}. Install it (https://cli.github.com), then log in with `{log_in}`", ""
+        super().__init__(says, by_hand)
 
 
 class NeedsWord(Refused):
@@ -203,8 +218,8 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
          same: bool = False, public: bool = False) -> Plan:
     """What connecting target would change, changing nothing. Refused when it cannot be done (NeedsCommit: until the folder has a
     commit; NeedsName and NeedsCheck: until a name or a check command that will do is given; NeedsSame: until the person said it
-    is the same project; NeedsWord: until they said that everyone may read what SIA writes in this public repo), and ConfigError
-    when git cannot read the folder or SIA's copy."""
+    is the same project; NeedsGh: until gh is installed and logged in; NeedsWord: until they said that everyone may read what SIA
+    writes in this public repo), and ConfigError when git cannot read the folder or SIA's copy."""
     try:
         raw = k.config.whole()
     except config.Unchanged as e:
@@ -212,7 +227,8 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     reg, problem = projects.registry(raw)
     if problem:
         raise Refused(f"projects in the Kernel config is written wrong: {problem}")
-    local = (raw.get("github") or {}).get("kind") == "local"
+    kind = (raw.get("github") or {}).get("kind")
+    local = kind == "local"  # SIA's own Orders are on this computer
     seed, mine, repo = None, None, projects.repo_of(target)
     if target and Path(target).is_dir() and (local or not repo):  # code/my-app is a folder too
         if folder is not None:
@@ -223,18 +239,23 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         repo = f"{desks.HERE}{name or slug(seed.name)}"  # only a label: it follows the project's name
     elif not repo:
         if local:
-            raise Refused(f"There is no folder {brief(target, 80)}" if target else "Name your project's folder")
+            raise Refused(f"There is no folder {brief(target, 80)}" if target else "Name your project's folder, or its repository on GitHub",
+                          "A repository on GitHub is written as owner/repo")
         raise Refused(f"{brief(target, 80) or '(not written)'} is no repository on GitHub: write owner/repo, or its address")
-    elif (local or desks.is_here(repo)) and not any(p.repo.lower() == repo.lower() for p in reg.values()):
+    elif desks.is_here(repo) and not any(p.repo.lower() == repo.lower() for p in reg.values()):
         raise Refused(f"This SIA takes a project from a folder on this computer, and there is no folder {repo} here. For the "
                       f"repository {repo} on GitHub, name your own folder of it: `git clone https://github.com/{repo}.git` makes one")
-    before = _registered(reg, repo, name, branch)
+    if not desks.is_here(repo) and kind != "fake":
+        found, login, why = github_channel.gh_account()
+        if login == "":  # None: no answer this time, and the next questions to GitHub are asked again until there is one
+            raise NeedsGh(repo, found, why)
+    before = _registered(raw, reg, repo, name, branch)
     name = name or (before.name if before else slug(repo.split("/", 1)[1]))
     if not name:
         raise NeedsName(f"No project name can be made from {brief(target, 80)} (a to z, digits and hyphens)", "Give one with --name")
     if before is None:
         if name in reg:
-            raise NeedsName(f"The project name {name} is already registered for {reg[name].repo}", "Give another one with --name")
+            raise _taken(raw, reg[name], repo)
         if why := projects.name_problem(name):
             raise NeedsName(why, "Give another one with --name")
     # Only what this run says is written: keys it doesn't name stay as they are, so a rerun rewrites nothing.
@@ -249,6 +270,11 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         _fits(own_folder.Meeting(mine, "new"))
     if mine and entry.get("saves", True) and ("saves" not in entry or projects.folder_of(entry) != str(seed)):  # a no holds for each folder
         entry["saves"] = project_tree.only_sia(mine)
+    if not branch and before is None and mine is None:  # nobody is asked for the test command of a repository that is not there
+        try:
+            entry["branch"] = project_tree.default_branch(k, project_tree.Project(name, repo, "main", ()))
+        except (ConfigError, OSError) as e:
+            raise _unreachable(repo, e, f". There is no folder {target} here either" if local and target == repo else "") from None
     if check:
         here = (seed, mine.at) if mine else (project_tree.local_copy(k, name), f"refs/heads/{before.branch}") if before and before.here else None
         try:
@@ -256,12 +282,7 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
         except ValueError as e:
             raise NeedsCheck(str(e).rstrip(".")) from None
     if not entry.get("check"):
-        raise NeedsCheck(WHAT_TESTS_IT, _found(k, project_tree.Project(name, repo, branch or "", ()), mine))
-    if not branch and before is None and mine is None:
-        try:
-            entry["branch"] = project_tree.default_branch(k, project_tree.Project(name, repo, "main", tuple(entry["check"])))
-        except (ConfigError, OSError) as e:
-            raise _unreachable(repo, e) from None
+        raise NeedsCheck(WHAT_TESTS_IT, _found(k, project_tree.Project(name, repo, entry["branch"], ()), mine))
     if desks.is_here(repo) and not local:
         if queue == "sia":
             raise Refused(projects.STAYS_HERE)
@@ -287,9 +308,9 @@ def look(k, target: str, name: str | None = None, check: str | None = None, bran
     about = [Step(what_sia_does("" if seed else plan.p.branch, plan.p.saves), note=True)] if before is None else []
     plan.copy = _seed_step(k, plan, refs, same, mine)
     plan.steps = [*about, *([] if plan.p.here else [reach]), *_public_step(k, plan), *plan.copy, *install[1:],
-                  _register(plan, before), *([] if local else [_queue(plan, before)]), _line_step(k, plan), seats_step,
+                  _register(plan, before), *([] if local and plan.p.here else [_queue(k, plan, before)]), _line_step(k, plan), seats_step,
                   *_folder_step(k, plan, seed, folder), *_saves_step(plan), *label]
-    plan.first_order = _first_order(raw, plan.p, plan.p.line or projects.line_of(k, None),
+    plan.first_order = _first_order(k, raw, plan.p, plan.p.line or projects.line_of(k, None),
                                     plan.package is not None)
     return plan
 
@@ -302,8 +323,8 @@ def _found(k, p: project_tree.Project, mine: project_tree.Folder | None) -> tupl
             repo, at = (mine.path, mine.at) if mine else (Path(project_tree.channel(k, p).git_remote()[0]), p.branch)
             files, read = project_tree.files_in(repo, at), lambda x: project_tree.text_of(repo, at, x)
         else:
-            gh, ref = project_tree.channel(k, p), p.branch or project_tree.default_branch(k, p)
-            files, read = gh.files(ref), lambda x: gh.read_file(x, ref)
+            gh = project_tree.channel(k, p)
+            files, read = gh.files(p.branch), lambda x: gh.read_file(x, p.branch)
         found = new_folder.found_check(files, read, lambda program: sandbox_run.has(k, program))
         if found:
             projects.test_command(k, found[0])
@@ -363,12 +384,21 @@ def _moved(k, raw: dict, reg: dict, mine: project_tree.Folder, same: bool) -> st
     return None
 
 
-def _registered(reg: dict, repo: str, name: str | None, branch: str | None):
+def _taken(raw: dict, p: project_tree.Project, repo: str) -> NeedsName:
+    """p has the name. A folder here and a repository on GitHub can be one project of the person, and only they know it."""
+    says = f"The project name {p.name} is already registered for {p.here and projects.folder_of(raw['projects'][p.name]) or p.repo}"
+    if p.here == desks.is_here(repo):
+        return NeedsName(says, "Give another one with --name")
+    return NeedsName(f"{says}. If that is the same project, take it off SIA first with `sia project remove {p.name}`. Nothing is deleted",
+                     "If it is not, give this one another name with --name")
+
+
+def _registered(raw: dict, reg: dict, repo: str, name: str | None, branch: str | None):
     """The registration this run is about, if there is one: the name given, else the one registered for this repo."""
     if name:
         p = reg.get(name)
         if p and p.repo.lower() != repo.lower():
-            raise NeedsName(f"The project name {name} is already registered for {p.repo}", "Give another one with --name")
+            raise _taken(raw, p, repo)
         return p
     same = [p for p in reg.values() if p.repo.lower() == repo.lower() and branch in (None, p.branch)]
     if len(same) > 1:
@@ -397,8 +427,8 @@ def _reach(k, plan: Plan) -> tuple[Step, dict]:
                 + ("" if refs or plan.seed else f"; it is empty now, and the Kernel creates the {p.branch} branch when the first Order is done")), refs
 
 
-def _unreachable(repo: str, e: Exception) -> Refused:
-    return Refused(f"Cannot reach {repo} ({brief(str(e), 200)})")
+def _unreachable(repo: str, e: Exception, besides: str = "") -> Refused:
+    return Refused(f"Cannot reach {repo} ({brief(str(e), 200)}){besides}")
 
 
 def _public_step(k, plan: Plan) -> list[Step]:
@@ -574,12 +604,15 @@ def _register(plan: Plan, before) -> Step:
     return Step(f"SIA {on}{how}", changed, undo)
 
 
-def _queue(plan: Plan, before) -> Step:
+def _queue(k, plan: Plan, before) -> Step:
     p, was_own = plan.p, bool(before and before.own_queue)
     if p.here:
         return Step(f"Its Orders are kept on this computer, and not on GitHub. The first one is {p.name}#1", not was_own)
     if p.own_queue:
         return Step(f"Orders are filed as issues in {p.repo} itself", not was_own, f"Undo: `sia project queue {p.name} sia`")
+    if desks.orders_of(k, p).here:
+        return Step("Its Orders are kept on this computer. Only its branches and pull requests go to GitHub", was_own,
+                    f"Undo: `sia project queue {p.name} own`")
     return Step(f"Orders are filed in SIA's queue and pointed there with the label {projects.LABEL_PREFIX}{p.name}", was_own,
                 f"Undo: `sia project queue {p.name} own`")
 
@@ -668,24 +701,30 @@ def _label(k, plan: Plan) -> Step:
                 "Undo: by hand, delete it on the repo's labels page")
 
 
-def _first_order(raw: dict, p: project_tree.Project, line: str | None, new_package: bool) -> list[str]:
-    if p.here:
-        how = f"`sia order add --project {p.name} --title \"<title>\" --body-file <body.md>`, then `sia approve <the number it gives>`"
-    elif p.own_queue:
-        how = f"open an issue in {p.repo}{', which everyone can read' if p.public else ''}, then `sia approve {p.name}#<number>`"
-    else:
-        sia_repo = (raw.get("github") or {}).get("repo")
-        how = (f"open an issue in {sia_repo}" if sia_repo else "open an issue in SIA's repo") \
-            + f" with the label {projects.LABEL_PREFIX}{p.name}, then `sia approve <number>`"
+def how_to_file(k, raw: dict, p: project_tree.Project) -> str:
+    """What a person types or does to give SIA an Order for the project p."""
+    if desks.orders_of(k, p).here:
+        return f"`sia order add --project {p.name} --title \"<title>\" --body-file <body.md>`, then `sia approve <the number it gives>`"
+    if p.own_queue:
+        return f"open an issue in {p.repo}{', which everyone can read' if p.public else ''}, then `sia approve {p.name}#<number>`"
+    sia_repo = (raw.get("github") or {}).get("repo")
+    return (f"open an issue in {sia_repo}" if sia_repo else "open an issue in SIA's repo") \
+        + f" with the label {projects.LABEL_PREFIX}{p.name}, then `sia approve <number>`"
+
+
+def _first_order(k, raw: dict, p: project_tree.Project, line: str | None, new_package: bool) -> list[str]:
+    merges = p.here or raw.get("merge_projects", True)
     return ["The first Order:",
             *([f"- See first whether the check command passes: `sia project try {p.name}` runs it once, and uses none of your plan."]
               if p.has_tests else []),
-            f"- How to file it: {how}.",
+            f"- How to file it: {how_to_file(k, raw, p)}.",
             "- One Order does one thing (one page or one feature). The body says: which thing, and where it is in the "
             "source; the absolute paths and commit ids of reference material; "
             "acceptance items, one visible result each; what not to do. Every station works from the body that you approved, and from nothing said elsewhere.",
-            (f"- The Kernel runs the check command `{p.check_text}` in the sandbox, and merges into {p.branch} of {p.repo} only when the exit code is 0"
-             if p.has_tests else f"- {p.name} has no tests yet, so a change that passes Review is merged into {p.branch} of {p.repo} untested")
+            (f"- The Kernel runs the check command `{p.check_text}` in the sandbox, and {'merges' if merges else 'opens a pull request for you to merge'}"
+             f" into {p.branch} of {p.repo} only when the exit code is 0"
+             if p.has_tests else f"- {p.name} has no tests yet, so a change that passes Review "
+             f"{'is merged' if merges else 'comes as a pull request for you to merge'} into {p.branch} of {p.repo} untested")
             + (f"; this Order uses Line {line}." if line else "."),
             *(["- Whether the Line package is written right is checked only when a Run starts and reads it. To check it before the first Order, "
                "run the loading code once as section 7 of docs/build-your-own-line.md says."] if new_package else [])]

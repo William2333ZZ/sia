@@ -1390,7 +1390,7 @@ class PublicByThePersonsWord(PublicCase):
         self.assertEqual(pr["state"], "merged")
         for held, named in ((self.home.gh.get_issue(n)["title"], "the Order's title"), (a["change_note"], "what changed and why"),
                             ("Check command `", "your check command"), ("Written by AI: ", "the programs that did the work"),
-                            (f"you/orders#{n}", "the name of the repository with your Orders")):
+                            (f"you/orders#{n}", "when your Orders are on GitHub, the name of their repository")):
             with self.subTest(named):
                 self.assertIn(held, f"{pr['title']}\n{pr['body']}")
                 self.assertIn(named, agreed)

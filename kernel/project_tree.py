@@ -184,7 +184,7 @@ def channel(k, p: Project) -> github_channel.GitHubChannel:
     if gh.get("kind") == "fake":
         fake = github_channel.FakeGitHub(project_dir(k, p.name) / "fake-github.json", p.repo, github_channel.allowlist(raw))
         return github_channel.Retrying(_PrivateRepo(fake, p.repo, may_write))
-    if gh.get("kind") == "gh":
+    if gh.get("kind") in ("local", "gh"):  # local: only SIA's own Orders are kept on this computer
         real = github_channel.GhGitHub(p.repo, tell_elsewhere=True, allow=github_channel.allowlist(raw))
         return github_channel.Retrying(_PrivateRepo(real, p.repo, may_write))
     raise ConfigError("The Kernel config has no GitHub channel, so project Orders cannot be done.")

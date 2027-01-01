@@ -301,6 +301,15 @@ class Idle(MadeUp):
         self.assertIn("Nothing is going on. SIA picks its next work by itself. Open an issue in ", self.shown())
         self.config(github={"kind": "local"}, projects={"my-app": {"repo": "local/my-app", "branch": "main", "check": ["true"]}})
         self.assertIn("Write an Order with `sia order add --project my-app --title", " ".join(self.shown().split()))
+        shop = {"repo": "ann/shop", "branch": "main", "check": ["true"]}
+        for projects, says in (({"shop": shop}, "Write an Order with `sia order add --project shop --title"),
+                               ({"shop": {**shop, "queue": "own"}}, "Open an issue in ann/shop on GitHub, then say yes with `sia approve shop#<number>`."),
+                               ({"shop": {**shop, "queue": "own"}, "blog": {**shop, "repo": "ann/blog", "queue": "own"}},
+                                "Open an issue in the repository of a project on GitHub, then say yes with `sia approve <project>#<number>`."),
+                               ({"shop": {**shop, "queue": "own"}, "blog": {**shop, "repo": "ann/blog"}}, "`sia order add --project blog --title")):
+            with self.subTest(says):
+                self.config(github={"kind": "local"}, projects=projects)
+                self.assertIn(says, " ".join(self.shown().split()))
 
 
 class Waits(MadeUp):

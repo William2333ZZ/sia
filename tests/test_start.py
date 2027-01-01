@@ -609,6 +609,24 @@ class AnExistingHome(Case):
         self.assertTrue(out.rstrip().endswith(f" --home {shlex.quote(str(old))} open"), out)
         self.assertFalse(self.home.exists())
 
+    def test_the_first_order_of_a_project_on_github_has_no_folder(self):
+        self.start("start", str(self.app), answers=self.answered(*HOME, TEST, CONNECT))
+        gh, raw = self.person / "bin" / "gh", self.raw()
+        gh.write_text("#!/bin/sh\necho ann\n")  # logged in, and nothing else is asked of it
+        gh.chmod(0o755)
+        shop = {"repo": "ann/shop", "branch": "main", "check": ["true"]}
+        issue = "  To file it, open an issue in ann/shop, then `sia approve shop#<number>`.\n"
+        for project, to_file, number in ((shop, "    sia order add --project shop ", "1"), ({**shop, "queue": "own"}, issue, "shop#<number>")):
+            with self.subTest(to_file):
+                (self.home / "kernel/config.json").write_text(json.dumps(
+                    {**raw, "tools": {**raw.get("tools", {}), "gh": str(gh)}, "projects": {"shop": project}}))
+                code, out = self.start()
+                self.assertEqual(code, runs.EXIT_OK, out)
+                self.assertIn(to_file, out)
+                self.assertEqual("sia order add" in out, project is shop)
+                self.assertIn(f"`sia changes {number}` what it changed and where its pull request is.", out)
+                self.assertNotIn("sia project bring", out)
+
     def test_a_folder_named_for_the_home_that_is_none_leads_to_the_question_not_into_it(self):
         full = self.person / "notes"
         full.mkdir()
