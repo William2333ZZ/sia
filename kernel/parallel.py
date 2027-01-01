@@ -99,10 +99,11 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
 
 # ---------------------------------------------------------------- dispatch
 
-def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: "") -> tuple[int, str]:
+def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: "", by_the_job: bool = False) -> tuple[int, str]:
     """Dispatch. The approved Orders are the queue: whichever slot frees up takes the next one. When the queue is empty
     and all slots are free, it stays and waits for new approvals (`sia stop` or Ctrl-C stops it); with until_idle it
-    stops and reports (#39). held_back: whether the service has to leave SIA stopped, and what to say then."""
+    stops and reports (#39). held_back: whether the service has to leave SIA stopped, and what to say then. by_the_job: the
+    service started this, so the record says it."""
     target = kernels.should_reexec(k)
     if target is not None:  # the decision maker switched Kernels: the dispatcher starts straight from the current one (#88)
         kernels.reexec(k, target, "serve_start")
@@ -124,7 +125,7 @@ def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: ""
     except (limits.ConfigError, runs.Refused, decision.Damaged) as e:
         k.record.event("start_refused", None, request="serve", reason=str(e))
         return runs.EXIT_REFUSED, str(e)
-    k.record.event("serve_started", None, parallel=cfg.parallel_attempts)
+    k.record.event("serve_started", None, parallel=cfg.parallel_attempts, **({"by": "service"} if by_the_job else {}))
     out = Pool.open(k, cfg, desk, dm, resume=[], resident=not until_idle).run()
     InUse.over(k)
     _heartbeat(k).unlink(missing_ok=True)  # a normal stop leaves no heartbeat. A crash or a kill does not get here, so the file stays for the guard

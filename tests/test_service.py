@@ -498,13 +498,15 @@ class Install(Case):
                 self.assertEqual(["Not logged in" in said, "log in to SIA's own Codex again" in said], [says, says], said)
 
     def test_a_file_that_cannot_be_written_is_said(self):
-        agents = self.job().file.parent
-        agents.mkdir(parents=True)
-        agents.chmod(0o500)
-        self.addCleanup(agents.chmod, 0o700)
-        code, said = self.service("start", Manager(print=ABSENT))
-        self.assertEqual(code, 1)
-        self.assertRegex(said, rf"^SIA did not start, because {re.escape(str(agents))}/\S+ cannot be read or written \(Permission denied\)\.$")
+        for folder in (self.home / "kernel" / "records", self.job().file.parent):
+            with self.subTest(folder.name):
+                folder.mkdir(parents=True)
+                folder.chmod(0o500)
+                self.addCleanup(folder.chmod, 0o700)
+                code, said = self.service("start", Manager(print=ABSENT))
+                folder.chmod(0o700)
+                self.assertEqual(code, 1)
+                self.assertRegex(said, rf"^SIA did not start, because {re.escape(str(folder))}/\S+ cannot be read or written \(Permission denied\)\.$")
 
     def test_two_starts_at_the_same_moment_go_one_after_the_other(self):
         first, inside, go_on = Manager(print=ABSENT), threading.Event(), threading.Event()
@@ -702,6 +704,15 @@ class StopRule(Case):
             self.assertGreater(len(self.waits()), before)
             ends(p)
             self.assertEqual(p.wait(60), code)  # 0: launchd and systemd leave it down
+
+    def test_the_record_tells_a_start_by_the_system_from_one_by_a_person(self):
+        self.working_home()
+        self.kernel = Kernel(self.home)
+        self.sia("serve", "--until-idle", by_service=True)
+        self.sia("serve", "--until-idle")
+        self.service("start", Manager(print=ABSENT))
+        said = [(e["event"], e.get("by")) for e in self.events("serve_started", "service_start_asked")]
+        self.assertEqual(said[:3], [("serve_started", "service"), ("serve_started", None), ("service_start_asked", None)])
 
     def test_a_damaged_record_is_a_reason_not_to_start_and_no_crash_after_it(self):
         self.working_home()
