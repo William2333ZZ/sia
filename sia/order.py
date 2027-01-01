@@ -80,11 +80,12 @@ NOT_DISPATCHABLE_HEADER = "It cannot be dispatched yet:"
 _REF = re.compile(r"#\d+")
 _NUM = r"[一二三四五六七八九十0-9]+"
 # Only accepts the item reference right after goal.md, not an incidental item mention in the text
-_GOAL_ITEM = re.compile(rf"goal\.md\s*(?:第\s*{_NUM}\s*节|附录)\s*第\s*{_NUM}(?:\s*[、，,]\s*{_NUM})*\s*条")
-
-
-_GOAL_ITEM_PARTS = re.compile(
-    rf"goal\.md\s*(?P<where>第\s*(?P<sec>{_NUM})\s*节|附录)\s*第\s*(?P<nums>{_NUM}(?:\s*[、，,]\s*{_NUM})*)\s*条")
+_GOAL_ITEM = re.compile(
+    rf"goal\.md(?:"
+    rf"\s*(?P<zh_where>第\s*(?P<zh_sec>{_NUM})\s*节|附录)\s*第\s*(?P<zh_nums>{_NUM}(?:\s*[、，,]\s*{_NUM})*)\s*条"
+    rf"|\s+(?P<en_where>section\s+(?P<en_sec>\d+)|appendix)\s+items?\s+(?P<en_nums>\d+(?:\s*[、，,]\s*\d+)*)"
+    rf")"
+)
 _SERVES = re.compile(r"B\d+\.\d+")
 _PRIORITY_LEAD = re.compile(r"(?:（p[012]）|\(p[012]\))")  # Priority at the start of an item's content, such as a p1 in brackets before #452
 _CN = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -122,11 +123,11 @@ def goal_items(text: str | None = None) -> dict:
                 continue
             cur = None
         if ln.startswith("## "):
-            if ln.startswith("## 附录"):
+            if ln.startswith("## 附录") or re.match(r"##\s+Appendix\b", ln):
                 sec = "附录"
             else:
-                h = re.match(r"##\s+(\S+?)、", ln)
-                sec = _num(h.group(1)) if h else None
+                h = re.match(r"##\s+(?:(?P<cn>\S+?)、|(?P<en>\d+)\.[ \t])", ln)
+                sec = _num(h.group("cn") or h.group("en")) if h else None
             continue
         if sec == "附录":
             m = re.match(r"###\s+(\d+)\.\s*(.+?)\s*$", ln)
@@ -149,9 +150,14 @@ def _quote_if_cjk(text) -> str:
 def _goal_text_problem(raw: str, items: dict):
     """Whether the text of each item cited in raw_request follows the citation (compared with whitespace removed). Returns a problem text, or None."""
     flat = _nospace(raw)
-    for m in _GOAL_ITEM_PARTS.finditer(raw):
-        sec = "附录" if m.group("where") == "附录" else _num(m.group("sec"))
-        for n in re.split(r"[、，,]", m.group("nums")):
+    for m in _GOAL_ITEM.finditer(raw):
+        if m.group("zh_where") is not None:
+            sec = "附录" if m.group("zh_where") == "附录" else _num(m.group("zh_sec"))
+            nums = re.split(r"[、，,]", m.group("zh_nums"))
+        else:
+            sec = "附录" if m.group("en_where") == "appendix" else int(m.group("en_sec"))
+            nums = re.split(r"[、，,]", m.group("en_nums"))
+        for n in nums:
             key = (sec, _num(n))
             if key not in items:
                 return f"goal.md has no item {_quote_if_cjk(n.strip())} named in “{m.group(0)}”"
@@ -169,11 +175,17 @@ def acceptance_conditions(text: str | None = None) -> dict:
             for m in re.finditer(r"^- \*\*(B\d+\.\d+) ([^*]*)\*\*", text, re.MULTILINE)}
 
 
+_REAL_ONLY_HEADINGS = ("## 只能靠真实运行满足的条件", "## Conditions that only a real run can meet")
+
+
 def real_run_only_conditions(text: str | None = None) -> set:
     """The B IDs listed in the "conditions that only a real run can satisfy" section of the acceptance list (read from the list, not hard-coded)."""
     if text is None:
         text = ACCEPTANCE_PATH.read_text(encoding="utf-8")
-    sec = text.partition("## 只能靠真实运行满足的条件")[2].partition("\n## ")[0]
+    starts = [i for i in (text.find(h) for h in _REAL_ONLY_HEADINGS) if i != -1]
+    if not starts:
+        return set()
+    sec = text[min(starts):].partition("\n## ")[0]
     return set(_SERVES.findall(sec))
 
 
