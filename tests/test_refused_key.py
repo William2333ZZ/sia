@@ -737,7 +737,9 @@ class WhatThePersonHears(Case):
         self.assertEqual(self.hears(), [])
         two = self.waits("Two")
         self.waits("Three")
-        first, = self.hears()
+        looks = int(time.time()) + 0.0006  # to three places that is later than now
+        with mock.patch.object(gates, "time", SimpleNamespace(time=lambda: looks)):
+            first, = self.hears()
         self.assertIn("Run 2 got no answer from its model service again, after 3 more tries", first)
         self.waits("Four", "fake")
         self.assertRegex("".join(self.hears()), "^Run 4 got no answer")
@@ -776,6 +778,27 @@ class WhatThePersonHears(Case):
         a = {**self.k.runs.get("a-0001"), "self_resumed": [{"at": 0, "cause": "crash", "calls": 0}] * 3}
         self.k.runs.end_segment(a, runs.Paused.crashed("its supervisor could not start"))  # they had it go on, and it never ran
         self.assertRegex("".join(self.hears() + self.hears()), "^Run 1 stopped again [^.]*. The Kernel has resumed it 3 times[^:]*: its supervisor could not start$")
+
+    def test_of_a_change_to_a_kernel_that_the_guard_took_out_of_use(self):
+        """Every other Run goes on, whichever Kernel had begun it."""
+        for title, more in (("One", {"kernel_line": {"base": "k2"}}), ("Two", {"kernel_line": {"base": "k1"}}), ("Three", {"kernel": "k2"})):
+            self.k.runs.end_segment({**self.k.runs.create(title), **more}, runs.Paused.crashed("its supervisor is gone"))
+        stands = lambda: [(v.when, v.cause) for _, v in resuming.Resumer(self.k).verdicts(self.k.runs.current(), (), True, {})]
+        in_use = lambda kernel: self.k.record.event("kernel_switched", None, kernel=kernel)
+        back_from = lambda kernel: self.k.record.event("guard_rolled_back", None, kernel="k1", previous=kernel)
+        in_use("k2")
+        back_from("k2")
+        self.assertEqual(stands(), [("person", "kernel"), ("now", "crash"), ("now", "crash")])
+        self.assertEqual((self.hears(), self.hears()), ([
+            "Run 1 changes a Kernel that the guard took out of use, so its change could not be put in. Run `sia abandon 1` to give it up, and "
+            "approve its Order again to have it done with the Kernel in use. Reason: its supervisor is gone"], []))
+        self.assertEqual([(e["attempt"], e["cause"]) for e in self.events("self_resume_gave_up")], [("a-0001", "kernel")])
+        in_use("k3")
+        back_from("k3")
+        self.assertEqual(stands()[0], ("person", "kernel"), "the guard went back once more, from another one")
+        for kernel in ("k2", "k4"):  # a person put it in use again, and later another one
+            in_use(kernel)
+            self.assertEqual(stands(), [("now", "crash")] * 3)
 
     def test_what_they_did_to_a_run_meanwhile_stands_and_the_record_tells_of_it_too(self):
         self.waits("One")

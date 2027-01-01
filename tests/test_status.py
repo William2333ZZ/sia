@@ -313,12 +313,15 @@ class Waits(MadeUp):
         keeper.escalate(self.k, '#7 "Drop the old check" is yours to decide: too risky for me', "order:7", "k-0001")
         keeper.escalate(self.k, "The disk is nearly full", "disk", "k-0001")
         self.run_on(8, "Read the config once", status="limit_reached")
+        self.run_on(9, "A shorter log", status="stopped", stop_kind="crash", kernel_line={"base": "k2"})
+        self.k.record.event("guard_rolled_back", None, kernel="k1", previous="k2")
         self.assertEqual(self.part(status.WAITS), [
             'sia answer 1 "..."  Answer this question about Order #5 “Fix the parser”? “Which colour?”',
             "sia approve 7       Approve this Order? #7 “Drop the old check”",
             "sia keeper read 2   Please look at this: “The disk is nearly full”",
             "sia kernel-pending  Use this change to the Kernel? #6 “Faster checks”",
-            "sia resume 3        Run 3 reached its limit, so raise the limit first: #8 “Read the config once”"])
+            "sia resume 3        Run 3 reached its limit, so raise the limit first: #8 “Read the config once”",
+            "sia abandon 4       Run 4 changes a Kernel that the guard went back from: #9 “A shorter log”"])
 
 
     def given_up(self) -> int:

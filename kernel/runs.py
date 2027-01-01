@@ -393,7 +393,7 @@ class RunStore:
                 a["login_of"] = ending.login_of
         # With more segments to come this process goes on (the version flow): record it, so other processes see it is alive.
         owner = os.getpid() if (more and not paused) else None
-        if status == "stopped" and reason == STOPPED_REASON and not a.get("stop_kind") and self.k.stopped_by_service():
+        if status == "stopped" and reason in (STOPPED_REASON, NO_ANSWER_REASON) and not a.get("stop_kind") and self.k.stopped_by_service():
             a["stop_kind"] = "service"  # the system ended the dispatcher (service restart, shutdown), not a person: it resumes by itself (ADR-0033)
         elif status == "stopped" and not ending.stop_kind and resuming.person_reason(reason):
             # A person's stop is marked by kind, not only by its words, and a kind left from an earlier stop is

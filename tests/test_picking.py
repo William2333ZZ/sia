@@ -1364,8 +1364,6 @@ class WaitingOnRunsInProgress(Case):
         self.assertFalse(waits(crashed))
         f.write_text(was)
         self.assertTrue(waits(crashed))
-        k.record.event("guard_rolled_back", None)
-        self.assertFalse(waits(crashed), "it may run the Kernel that failed")
 
     def test_a_round_that_somebody_had_go_on_is_left_to_its_worker(self):
         """Until the worker takes over, the Run's record still says that it is at its limit."""

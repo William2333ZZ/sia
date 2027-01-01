@@ -86,7 +86,10 @@ def _spawn(k, attempt_id: str, action: str, token: str | None = None) -> subproc
     seq = len(list(log_dir.glob("worker-*.log"))) + 1
     log = open(log_dir / f"worker-{seq}.log", "w")
     # The supervisor starts from the Kernel recorded when this Run began (a Kernel switch does not touch Runs already started, #88).
-    code = kernels.code_root(k, k.runs.get(attempt_id))
+    a = k.runs.get(attempt_id)
+    if kernels.taken_out(k, a.get("kernel")):
+        kernels.stamp(k, a)
+    code = kernels.code_root(k, a)
     k.record.event("worker_started", attempt_id, action=action, code=str(code))
     with log:
         return subprocess.Popen([sys.executable, "-I", "-c", WORKER_BOOT, str(code), str(k.home), attempt_id,
@@ -130,7 +133,12 @@ def serve(k, until_idle: bool = False, held_back: Callable[[], str] = lambda: ""
 
 def _forget_old_stop(k) -> None:
     """A stop that no one took up before does not apply to the dispatcher that has just taken the lock. One that comes from now on
-    does, also while it still checks that the programs can log in."""
+    does, also while it still checks that the programs can log in. A stop by the service was for the dispatcher before this one. When
+    that one had to end before its Runs did, as the guard gives it a few seconds only, they stop first and then go on here."""
+    if k.stopped_by_service():
+        k.see_stopped([a for a in k.runs.current() if runs.is_running(a)], runs.is_running)
+        if not k.stopped_by_service():
+            return  # `sia stop` came meanwhile
     if not any(runs.is_running(a) for a in k.runs.current()):
         k.stop_switch.unlink(missing_ok=True)
 

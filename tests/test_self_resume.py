@@ -20,7 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from kernel import resuming, supervisor
+from kernel import parallel, resuming, supervisor
 from kernel.resuming import Now, Settings, decide
 from kernel.runs import NO_ANSWER_REASON, STOPPED_REASON
 from tests.test_gates import FAILS, Case as GatesCase
@@ -41,6 +41,7 @@ class Case(GatesCase):
         """One Run is half done when it stops. how:
         crash  - the dispatcher and the Run's own process both died (power, out of memory): nobody recorded the stop;
         term   - the dispatcher got SIGTERM (a service manager restarting it, the machine shutting down);
+        cut    - the dispatcher got SIGTERM and was ended before the Run's own process had stopped (the guard waits a few seconds);
         stop   - a person ran `sia stop`;
         ctrl_c - a person pressed Ctrl-C in the terminal of `sia serve`."""
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=parallel)
@@ -54,6 +55,14 @@ class Case(GatesCase):
             proc.communicate(timeout=60)
             os.kill(worker, signal.SIGKILL)
             self.home.wait_for(lambda: gone(worker))
+        elif how == "cut":
+            worker = self.home.attempts()[0]["supervisor_pid"]
+            self.addCleanup(lambda: gone(worker) or os.kill(worker, signal.SIGKILL))
+            os.kill(worker, signal.SIGSTOP)
+            proc.send_signal(signal.SIGTERM)
+            self.home.wait_for((self.home.kernel / "state" / "stop").exists)
+            proc.kill()
+            proc.communicate(timeout=60)
         elif how == "stop":
             r = self.home.sia("stop")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -339,6 +348,22 @@ class Stops(Case):
                     self.assertEqual(self.causes(), [])
 
 
+    def test_a_run_that_has_not_stopped_when_the_next_dispatcher_comes_is_stopped_first(self):
+        self.interrupted("cut")
+        self.serve()
+        self.assertEqual(self.run_()["status"], "succeeded", self.run_()["reason"])
+        self.assertEqual(self.causes(), [("service", 1)])
+
+    def test_a_persons_stop_that_comes_meanwhile_counts(self):
+        self.home.setup({}, parallel=2)
+        k = self.kernel()
+        k.stop_switch.parent.mkdir(parents=True, exist_ok=True)
+        k.stop_switch.write_text(supervisor.SERVICE_STOP)
+        with mock.patch.object(k, "see_stopped", side_effect=lambda *_: k.stop_switch.write_text("all")):
+            parallel._forget_old_stop(k)
+        self.assertEqual(k.stop_switch.read_text(), "all")
+
+
 class NoAnswer(Case):
     def test_a_stop_that_the_runs_own_process_does_not_answer_is_still_a_persons(self):
         self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"}, sleep=60)}, parallel=2)
@@ -569,7 +594,7 @@ class Decide(unittest.TestCase):
             (run(reason=NO_ANSWER_REASON), {}, ("person", "person")),
             (run(stop_kind="service", reason=STOPPED_REASON), {"person": frozenset({"a-0001"})}, ("person", "person")),
             (run(stop_kind="crash"), {"person": frozenset({"a-0001"})}, ("person", "person")),
-            (run(stop_kind="crash"), {"rolled_back": frozenset({"a-0001"})}, ("person", "guard")),
+            (run(stop_kind="crash"), {"baseless": frozenset({"a-0001"})}, ("person", "kernel")),
             (run(stop_kind="guard", reason=STOPPED_REASON), {}, ("person", "guard")),  # `guard stop` ended it
             (run(reason="SIA 的内核进程意外退出"), {}, ("person", "other")),  # stopped before stops were marked
             (run(reason="这次改动碰了核心文件，要由另一家程序来做核心复审"), {}, ("person", "other")),
@@ -650,20 +675,17 @@ class EventLog(unittest.TestCase):
         with open(self.log, "a") as f:
             f.write(json.dumps({"time": at, "event": event, "attempt": attempt}) + "\n")
 
-    def test_a_person_stop_counts_until_the_run_starts_again_and_a_rollback_holds_what_had_started(self):
+    def test_a_persons_stop_counts_until_the_run_starts_again(self):
         self.add("attempt_started", "a-0001", "2026-12-11T10:00:00+08:00")
         self.add("attempt_started", "a-0002", "2026-12-11T10:00:00+08:00")
-        self.add("stop_requested", "a-0001", "2026-12-11T10:05:00+08:00")
-        self.add("stop_requested", None, "2026-12-11T10:05:00+08:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002"]), ({"a-0001"}, set()))
+        for stopped in ("a-0001", "a-0002", None):
+            self.add("stop_requested", stopped, "2026-12-11T10:05:00+08:00")
+        self.assertEqual(self.history.read().person, {"a-0001", "a-0002"})
         self.add("attempt_resumed", "a-0001", "2026-12-11T11:00:00+08:00")
-        self.add("guard_rolled_back", None, "2026-12-11T11:30:00+08:00")
-        self.add("attempt_started", "a-0003", "2026-12-11T12:00:00+08:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"]),
-                         (set(), {"a-0001", "a-0002"}))
+        self.assertEqual(self.history.read().person, {"a-0002"})
         # By the order of the events, not their times: a clock that went back changes nothing.
         self.add("attempt_resumed", "a-0002", "2001-01-01T00:00:00+00:00")
-        self.assertEqual(self.history.read().stopped_by(["a-0001", "a-0002", "a-0003"]), (set(), {"a-0001"}))
+        self.assertEqual(self.history.read().person, set())
         # A half-written last line waits for the next read.
         with open(self.log, "a") as f:
             f.write('{"time": "2026-12-11T12:01:00+08:00", "event": "stop_requested", "attempt": "a-0003"')
