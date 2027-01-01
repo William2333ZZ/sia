@@ -602,6 +602,23 @@ class MergedButNotRecorded(Case):
         self.assertEqual(self.current(), a["kernel_line"]["installed"])
         self.assertTrue(a["kernel_line"]["merged"])
 
+    def test_a_pull_request_that_somebody_changed_before_they_merged_it_is_not_what_was_approved(self):
+        self.start({"tests/added/test_added.py": ADDED})
+        self.serve()
+        line, theirs = self.run_()["kernel_line"], self.repo.parent / "theirs"
+        subprocess.run([*GIT, "clone", "-q", "-b", line["branch"], str(self.home.gh._repo()), str(theirs)], check=True)
+        with open(theirs / "tests" / "added" / "test_added.py", "a") as f:
+            f.write("\n# and more\n")
+        for command in (["commit", "-q", "-a", "-m", "and more"], ["push", "-q"]):
+            subprocess.run([*GIT, "-C", str(theirs), *command], check=True)
+        self.home.gh.merge_pr(line["pr"], self.home.gh.get_pr(line["pr"])["sha"], "They merge it", "")
+        self.assertEqual(self.home.sia("approve-kernel", "a-0001", line["fingerprint"][:12]).returncode, 0)
+        k = Kernel(self.home.path)
+        landing.drive(k, k.runs.get("a-0001"), *k.config.startable(k))
+        a = self.run_()
+        self.assertEqual((a["status"], self.current()), ("stopped", self.base), a["reason"])
+        self.assertIn("master and the running Kernel are not the same copy", a["reason"])
+
 
 class TakenBack(Case):
     """The person holds or drops the Order of an approved change (kernel/order_moves.py)."""

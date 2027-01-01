@@ -63,15 +63,16 @@ elif what[0] == "issue":
     else:
         issue["body"] = text
 elif what == ["pr", "list"]:
-    answer = json.dumps([p for p in said["prs"] if "--head" not in args or p["headRefName"] == after("--head")])
+    answer = json.dumps([p for p in said["prs"] if "--head" not in args or (p["headRefName"], p["baseRefName"]) == (after("--head"), after("--base"))])
 elif what == ["pr", "create"]:
     number = 41 + len(said["prs"])
     said["prs"].append({"number": number, "title": after("--title"), "body": text, "headRefName": after("--head"),
                         "baseRefName": after("--base"), "state": "OPEN", "isCrossRepository": False, "author": me})
     answer = f"https://github.com/ann/shop/pull/{number}"
-elif what[0] == "pr" and what[1] in ("close", "comment"):
+elif what[0] == "pr" and what[1] in ("view", "close", "comment"):
     pull = next(p for p in said["prs"] if str(p["number"]) == args[2])
-    pull.update({"state": "CLOSED"} if what[1] == "close" else {"comment": text})
+    answer = json.dumps({**pull, "headRefOid": "its last commit"})
+    pull.update({"view": {}, "close": {"state": "CLOSED"}, "comment": {"comment": text}}[what[1]])
 else:
     sys.exit("gh: Not Found (HTTP 404)")
 store.write_text(json.dumps(said))

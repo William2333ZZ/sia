@@ -45,6 +45,13 @@ On `master` since 0.4.0:
   On Linux, run `sia service install` once to have that hold also while SIA is still starting.
 - Finished work is not lost when SIA's process is killed just while the change goes in, by a crash or a restart of the computer. SIA
   goes on from there. Before, such work counted as failed and was done again, and now and then it stayed stuck.
+- When such a crash comes in the last moment of a delivery to your project, SIA still says how the work gets into your folder. And a
+  pull request that SIA had opened just before does not stay open when the work then fails. Work that is in already does not go in
+  a second time when somebody changed the same lines since. A lock file that git left behind in the crash no longer stops your
+  project until somebody deletes it.
+- When work on a project goes back to be done again and its pull request is open, SIA closes that one and says why. What comes of
+  the work gets a new one. Before, it stayed open, also when the work failed in the end, and you could merge what did not pass.
+  While GitHub does not answer, the work waits. If work ends and its pull request cannot be closed, SIA tells you so.
 - Files that a program writes by itself, those in a folder `__pycache__` and `.DS_Store`, no longer stand in the changes to a
   project that has them in git. Before, every run of the tests changed them, and two pieces of work could stop at a conflict there.
 - `sia` finds a Python that it can work with. On a Mac it stopped at the first command when your `python3` was the old one of macOS,

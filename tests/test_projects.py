@@ -24,8 +24,8 @@ from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from kernel import (claude_login, config, desks, dispatch, order_ops, project_flow, project_queues, project_tree, projects, review_copy,
-                    runs, status, workflow_host)
+from kernel import (claude_login, config, desks, dispatch, filelock, order_ops, project_flow, project_queues, project_tree, projects,
+                    publish, review_copy, runs, status, workflow_host)
 from kernel.github_channel import FakeGitHub
 from kernel.supervisor import Kernel
 from tests.test_parallel import Case as ParallelCase, impl_writes, reviewer_says
@@ -270,6 +270,58 @@ class Delivered(Case):
         self.assertEqual(self.files_on_main(), {"README.md": "front end\n"}, "main stays as it was")
         self.assertEqual(gates.failure_streak(supervisor.Kernel(self.home.path), 1), {})
 
+    def left_open(self) -> tuple:
+        """(Kernel, GitHub, Run, number) of work whose pull request is open."""
+        self.home.setup({1: impl_writes({"app.txt": "home page\n"})}, parallel=1)
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "merge_projects": False}))
+        self.seed({"README.md": "front end\n"})
+        self.register()
+        self.file_for()
+        self.serve()
+        k, gh, (a,) = Kernel(self.home.path), self.project_gh(), self.home.attempts()
+        self.assertEqual(gh.get_pr(a["project"]["pr"])["state"], "open")
+        return k, gh, a, a["project"]["pr"]
+
+    def test_a_pull_request_of_work_that_was_refused_is_closed_or_the_person_hears_that_it_may_be_open(self):
+        k, gh, a, number = self.left_open()
+        kept = gh._load()
+        # As a process leaves it that was killed right after it opened the second one.
+        a["project"]["pr"], earlier = number + 1, {**kept["prs"][str(number)], "number": number + 1, "state": "closed"}
+        gh._write({**kept, "prs": {**kept["prs"], str(number + 1): earlier}, "private": False})
+        with mock.patch("kernel.github_channel.READ_RETRY_DELAYS", ()):
+            waits = project_flow._goes_back(k, a, project_tree.project(a), None, "Its check failed")
+            self.assertIn("run `sia project public front yes`", waits.ending.reason)
+            gh._write({**gh._load(), "private": True, "fail": {"find_pr": 1}})
+            self.assertRegex(project_flow._rejected(k, a, "Its check failed"),
+                             rf"^Its check failed\. So nothing was delivered; .* If branch sia/{a['id']} has an open one, close it: nobody is to merge it\.$")
+            self.assertEqual(gh.get_pr(number)["state"], "open")
+            self.assertRegex(project_flow._rejected(k, a, "Its check failed"), r" stays as it is\.$")
+        self.assertEqual(gh.get_pr(number)["state"], "closed")
+
+    def test_only_a_pull_request_into_the_projects_branch_hands_its_work_in(self):
+        k, gh, a, number = self.left_open()
+        kept = gh._load()
+        ours = kept["prs"][str(number)]
+        theirs = {**ours, "number": number + 1, "base": "staging", "title": "Try it"}
+        for target in ("main", "develop"):  # somebody can give SIA's own another target too
+            gh._write({**kept, "prs": {str(number): {**ours, "base": target, "state": "merged"}}})
+            self.assertEqual(project_flow._landed(k, a), target == "main")
+            gh._write({**kept, "prs": {str(number): {**ours, "base": target}, str(number + 1): theirs}, "next_pr": number + 2, "fail": {"pr_comment": 1}})
+            # That only the comment is missing is nothing for the person to do.
+            self.assertRegex(project_flow._rejected(k, a, "Its check failed"), r" stays as it is\.$")
+            self.assertEqual([gh.get_pr(n)["state"] for n in (number, number + 1)], ["closed", "open"], target)
+        self.assertIn(f"Opened PR #{number + 2} into branch main", project_flow._land(k, a, k.config.startable(k)[0]).ending.reason)
+        self.assertEqual([(pr["base"], pr["title"] == "Try it") for pr in map(gh.get_pr, (number + 1, number + 2))], [("staging", True), ("main", False)])
+
+    def test_when_somebody_brought_the_same_in_the_person_hears_that_its_pull_request_may_be_open(self):
+        k, gh, a, number = self.left_open()
+        project_tree.git(self.remote(), "update-ref", "refs/heads/main", f"refs/heads/sia/{a['id']}")
+        gh._write({**gh._load(), "fail": {"find_pr": -1}})
+        with mock.patch("kernel.github_channel.READ_RETRY_DELAYS", ()):
+            self.assertRegex(project_flow._land(k, a, {}).ending.reason,
+                             rf"There is nothing to merge\. .* If branch sia/{a['id']} has an open one, close it: nobody is to merge it\.$")
+
     def test_merge_projects_is_true_or_false(self):
         self.home.setup({})
         f = self.home.kernel / "config.json"
@@ -421,6 +473,19 @@ class GitLayer(unittest.TestCase):
         self.repo = self.d / "mirror.git"
         git(self.d, "init", "-q", "--bare", str(self.repo))
         self.n = 0
+
+    def test_a_lock_goes_only_when_no_git_of_ours_can_hold_it_any_more(self):
+        dead, held = (self.repo / "refs" / "remotes" / "origin" / "main.lock", self.repo / "HEAD.lock"), self.repo / "packed-refs.lock"
+        dead[0].parent.mkdir(parents=True)
+        for lock in (*dead, held):
+            lock.touch()
+        for lock in dead:
+            os.utime(lock, (time.time() - publish.GIT_TIMEOUT_SECONDS - 60,) * 2)
+        with mock.patch.object(Path, "glob", side_effect=FileNotFoundError("a git took that folder away")):  # Python 3.10 and 3.11 say so
+            filelock.drop_dead_git_locks(self.repo)
+        publish.init_repo(self.repo)
+        self.assertEqual([lock for lock in (*dead, held) if lock.exists()], [held])
+        self.assertLess(publish.GIT_TIMEOUT_SECONDS, filelock.NO_GIT_LIVES_SO_LONG)
 
     def dir(self, files: dict[str, str] = {}, links: dict[str, str] = {}, x: tuple = ()) -> Path:
         self.n += 1

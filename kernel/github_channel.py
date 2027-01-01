@@ -124,13 +124,14 @@ class GitHubChannel(Protocol):
 
     def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
 
-    def find_pr(self, head: str) -> int | None:
-        """The PR opened from branch head (an open one first); None when there is none. Never one from a fork, and only one that a
-        trusted account opened or the one that gh is logged in as: SIA opens its own so, also where an organization owns the repo."""
+    def find_pr(self, head: str, base: str | None = None) -> int | None:
+        """The PR opened from branch head (an open one first), into branch base when that is given; None when there is none. Never one
+        from a fork, and only one that a trusted account opened or the one that gh is logged in as: SIA opens its own so, also where an
+        organization owns the repo."""
 
     def get_pr(self, number: int) -> dict | None:
-        """{"number", "title", "body", "head", "base", "state" (open / closed / merged)}. No comments: anyone can
-        write them."""
+        """{"number", "title", "body", "head", "sha" (the last commit of head), "base", "state" (open / closed / merged)}. No
+        comments: anyone can write them."""
 
     def open_prs(self) -> list[dict]:
         """The open PRs that trusted accounts opened, the newest first and at most LIST_COMMENTS, from a fork too: {"number", "title", "body",
@@ -414,6 +415,7 @@ class FakeGitHub:
 
     def _repo(self) -> Path:
         repo = self.store.with_name(self.REPO)
+        filelock.drop_dead_git_locks(repo)
         if not (repo / "HEAD").exists():
             repo.mkdir(parents=True, exist_ok=True)
             _git(repo, "init", "-q", "--bare")
@@ -440,15 +442,16 @@ class FakeGitHub:
         self._write(data)
         return n
 
-    def find_pr(self, head):
+    def find_pr(self, head, base=None):
         self._maybe_fail("find_pr")
-        prs = [p for p in self._load()["prs"].values() if p.get("head") == head]
+        prs = [p for p in self._load()["prs"].values() if p.get("head") == head and base in (None, p.get("base"))]
         prs.sort(key=lambda p: (p["state"] != "open", -p["number"]))
         return prs[0]["number"] if prs else None
 
     def get_pr(self, number):
         self._maybe_fail("get_pr")
-        return self._load()["prs"].get(str(number))
+        pr = self._load()["prs"].get(str(number))
+        return pr and {"sha": self._branch(pr["head"]), **pr}
 
     def open_prs(self):
         self._maybe_fail("open_prs")
@@ -488,7 +491,7 @@ class FakeGitHub:
                               f"into {pr['base']}")
         merged = self._merged(repo, base, head, f"{subject}\n\n{body}")
         _git(Path(repo), "update-ref", f"refs/heads/{pr['base']}", merged, base)
-        pr.update(state="merged", merge_commit=merged)
+        pr.update(state="merged", merge_commit=merged, sha=head)
         self._write(data)
 
     def _merged(self, repo: str, base: str, head: str, message: str) -> str:
@@ -779,9 +782,9 @@ class GhGitHub:
             raise ConfigError(f"GitHub opened the PR but gave no number (gh output: {url[-200:]}).")
         return int(m.group(1))
 
-    def find_pr(self, head):
+    def find_pr(self, head, base=None):
         # --head matches a fork's branch of the same name too: only this repo's own branch.
-        prs, trusted = json.loads(self._run("pr", "list", "--head", head, "--state", "all", "--json",
+        prs, trusted = json.loads(self._run("pr", "list", "--head", head, *(("--base", base) if base else ()), "--state", "all", "--json",
                                             "number,state,isCrossRepository,author")), self.trusted
         prs = [p for p in prs if p.get("isCrossRepository") is False]
         if not all(trusts(trusted, _login(p)) for p in prs):
@@ -793,13 +796,13 @@ class GhGitHub:
     def get_pr(self, number):
         try:
             raw = json.loads(self._run("pr", "view", str(int(number)), "--json",
-                                       "number,title,body,headRefName,baseRefName,state"))
+                                       "number,title,body,headRefName,headRefOid,baseRefName,state"))
         except ConfigError as e:
             if "Could not resolve to a PullRequest" in str(e) or "no pull requests found" in str(e).lower():
                 return None
             raise
         return {"number": raw["number"], "title": raw["title"], "body": raw["body"],
-                "head": raw["headRefName"], "base": raw["baseRefName"], "state": str(raw["state"]).lower()}
+                "head": raw["headRefName"], "sha": raw["headRefOid"], "base": raw["baseRefName"], "state": str(raw["state"]).lower()}
 
     def open_prs(self):
         prs = json.loads(self._run("pr", "list", "--state", "open", "-L", str(LIST_COMMENTS), "--json",
