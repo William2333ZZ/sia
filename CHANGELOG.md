@@ -3,11 +3,12 @@
 On `master` since 0.4.0:
 
 - Connect a repository on GitHub, and SIA opens a pull request there for each finished Order, also in a new SIA. All it needs is
-  `gh`, logged in: `sia project onboard <owner>/<repo>`. Your Orders stay on your computer, unless you want them as issues in that
-  repository. Before, a new SIA took only folders, and pull requests needed a second, private repository and a config
-  changed by hand. Before you go back to 0.3.0 or older, take such a project off with `sia project remove`: see
-  [Upgrade](docs/operator-guide.md#upgrade). In a home of 0.1.0 or 0.2.0, a project written as `<owner>/<repo>` could be one
-  that never reached GitHub. Now SIA works on the repository of that name.
+  `gh`, logged in. **Connect a Project…** on SIA's page lists your repositories, and `sia project onboard <owner>/<repo>` does
+  the same in a terminal. Your Orders stay on your computer, unless you want them as issues in that repository. Before, a new
+  SIA took only folders, and pull requests needed a second, private repository and a config changed by hand. Before you go back
+  to 0.3.0 or older, take such a project off with `sia project remove`: see [Upgrade](docs/operator-guide.md#upgrade). In a
+  home of 0.1.0 or 0.2.0, a project written as `<owner>/<repo>` could be one that never reached GitHub. Now SIA works on the
+  repository of that name.
 - On a Line of a project's own, every station works by poteto's guide from pstack too, as on SIA's own Line. Where the Line's own
   words say something else, they hold.
 - Good work no longer ends as failed because of the way in which its review ended. When Review stops without a verdict, SIA asks for

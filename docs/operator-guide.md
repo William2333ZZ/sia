@@ -121,8 +121,9 @@ sia project onboard ~/code/my-app --check "python3 -m unittest"
   Orders are kept in the home, as `my-app#1`, and what SIA finishes comes into the folder with `sia project bring`.
   A folder has to be a git repository with a commit. For one without, SIA says what [the first
   one](#a-folder-without-a-commit) would hold and prints the line that makes it.
-- A repository on GitHub is a project too. In place of the folder, give `<owner>/<repo>` or its address, and what SIA finishes
-  comes there as a pull request. See [A project on GitHub](#a-project-on-github).
+- A repository on GitHub is a project too, and what SIA finishes comes there as a pull request. The page lists your
+  repositories. In a terminal, give `<owner>/<repo>` or its address in place of the folder. See
+  [A project on GitHub](#a-project-on-github).
 - `sia project try my-app` runs the project's check command once, as a Run does: in the sandbox, on SIA's copy, with the
   newest commits. It takes these from GitHub, or from your folder as `sia project onboard` does. It uses none of your
   plan and says whether the command passed, with the last lines that it printed. Read them once: a test program that
@@ -944,7 +945,8 @@ to you: choose another model.
 ## A project on GitHub
 
 Connect your repository, and each finished Order becomes a pull request there. You need [`gh`](https://cli.github.com), logged in
-with `gh auth login`, and nothing else: no second repository, and no change to the config.
+with `gh auth login`, and nothing else: no second repository, and no change to the config. **Connect a Project…** on SIA's
+page does it, with your repositories in a list, and **Ask for Something…** there files your first Order. In a terminal:
 
 ```bash
 sia project onboard <owner>/my-app --check "npm ci && npm test"
