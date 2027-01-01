@@ -1077,6 +1077,18 @@ class PickedOrders(OrderMixin, test_picking.Case):
         self.assertIn("#2 is the same matter as this one", self.said_on(3))
         self.assertEqual(self.home.approved(), set())
 
+    def test_a_draft_that_left_the_inbox_when_its_order_was_closed_needs_no_answer_any_more(self):
+        self.picked(test_picking.order("Add a --name option to the hello command. It works."), behavior=proposes(), orders="act")
+        k, real = self.kernel(), desks.close
+
+        def closes_and_the_dispatcher_looks(desk, *args, **more):
+            real(desk, *args, **more)
+            picking.catch_up(k, desk, workflow_host.decision_maker(k))
+        with mock.patch.object(desks, "close", closes_and_the_dispatcher_looks):
+            no = verdict(1, "decline", "Not now.", evidence=["“Add a --name option”"])
+            _, undone = keeper.apply(k, self.cfg(), keeper.settings(k.config.raw())[0], "k-1", [no], self.waiting())
+        self.assertEqual((undone, self.verdicts(), self.home.inbox()), ("", [(1, "decline", "done")], []))
+
     def test_an_order_for_an_item_on_the_kernel_line_stays_with_the_person(self):
         self.picked(test_picking.order("给 hello 命令加一个 --name 参数"), behavior=proposes(), orders="act")
         k, gh = self.kernel(), self.home.gh

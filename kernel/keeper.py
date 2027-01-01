@@ -1962,7 +1962,8 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
     if verdict in ("decline", "duplicate"):
         desks.close(desk, n, text, None, not_planned=True)
         if item is not None:
-            dm.reply(o.item, "reject", f"The keeper's verdict: {VERDICT_PLAIN[verdict]} (round {round_id}); see the comment on #{n}")
+            with contextlib.suppress(ConfigError):  # what asks about a closed Order leaves the inbox by itself (picking.catch_up), maybe before this
+                dm.reply(o.item, "reject", f"The keeper's verdict: {VERDICT_PLAIN[verdict]} (round {round_id}); see the comment on #{n}")
         if verdict == "duplicate":
             _comment(desk, of, f"{MARK}#{n} is the same matter as this one: the keeper judged it a duplicate and it is closed (round {round_id}). "
                                f"If you disagree: `sia order back {n}`.")
