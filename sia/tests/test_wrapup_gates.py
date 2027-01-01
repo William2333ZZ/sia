@@ -170,6 +170,13 @@ class Wrapup(unittest.TestCase):
                        entry("reviewer", "wrapup-fail", {"done": True}))
         self.assertEqual(out["done"], {"ok": False, "summary": "The builder gave up: give up"})
 
+    def test_a_wrapup_whose_program_breaks_off_ends_the_line_as_it_came(self):
+        d = line(wrapup={"node": "review", "role": "reviewer"})
+        out = run_line(d, DESIGNED, PASSED, DELIVERED, entry("reviewer", "wrapup-ok", {"skill": "retro"}, ok=False))
+        self.assertEqual(out["done"], {"ok": True, "summary": "Each station of the Line is done."})
+        out = run_line(d, entry("implementer", "design", {"give_up": "give up"}), entry("reviewer", "wrapup-fail", ok=False))
+        self.assertEqual(out["done"], {"ok": False, "summary": "The builder gave up: give up"})
+
     def test_wrapup_requests_are_limited_to_the_declared_ones(self):
         d = line(wrapup={"node": "review", "role": "reviewer", "requests": ["file_issue"]})
         h = [DESIGNED, PASSED, DELIVERED, entry("reviewer", "wrapup-ok")]

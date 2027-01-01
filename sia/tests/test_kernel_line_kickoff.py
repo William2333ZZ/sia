@@ -119,14 +119,13 @@ class KernelReply(unittest.TestCase):
 class ResumedTurns(unittest.TestCase):
     def test_they_are_the_ordinary_short_turns(self):
         turns = ([*REVIEW, base.FAIL], [*REVIEW, base.passed()], [call(IMPL, {})],
-                 [*REVIEW, base.passed(), call(IMPL, {"done": "done"})],
                  [*REVIEW, base.FAIL, call(IMPL, {"give_up": "cannot"}, step="fix")])
         for h in turns:
             self.assertEqual(prompt(*h), base.prompt(*h))
             self.assertEqual(CHINESE.findall(instructions(prompt(*h)).replace(base.FAIL["result"]["report"], "")), [])
 
     def test_the_change_note_is_the_english_one(self):
-        self.assertEqual(base.decide(*REVIEW, base.passed(), item=KL)["next"]["role"], IMPL)
+        self.assertEqual(base.decide(*REVIEW, base.passed(), item=KL)["next"]["step"], "wrapup:ok")
         nxt = base.decide(*REVIEW, base.passed(""), item=KL)["next"]
         self.assertEqual(nxt["role"], REV)
         self.assertEqual(nxt["prompt"], prompt(*REVIEW, base.passed(""), item=base.ORDER))

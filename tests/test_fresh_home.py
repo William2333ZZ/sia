@@ -133,7 +133,7 @@ class Picks(Case):
     WHY = "sia versions stops at the first version without a note, so nobody sees the older ones."
 
     def draft(self, **over) -> str:
-        goal = picking_rule(r"“([^”]*goal\.md [^”]* 2 [^”]*)”")
+        goal = picking_rule(r"“([^”]*goal\.md [^”]*\b2\b[^”]*)”")
         urgent = picking_rule(r"“(\S*p1\S*?)#\d")
         return json.dumps({
             "raw_request": f"{goal} {self.ITEM}", "source": "picking", "serves": "B2.8", "qa": [],

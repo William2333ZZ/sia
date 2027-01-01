@@ -79,6 +79,11 @@ On `master` since 0.4.0:
 - A form on GitHub asks how an installation or an update went. The README links to it.
 - What SIA writes on an Order or into a pull request and tells its stations is in English too, such as why an Order needs a person,
   or its note on changes that do not merge. What an older SIA stored in Chinese reads as before.
+- A change that Review has passed is no longer lost when the program breaks off at the very end, or when the note on the change is
+  not in its form. That holds on a Line of your project's own too. Before, such work ended as failed. SIA's own Line is one turn
+  shorter as well, because the builder is no longer called after the pass.
+- What Review finds and nobody would ever meet stands in its report only. Before, such things became issues.
+- Orders that SIA proposes for itself begin in English, and SIA reads a goal page with English headings too.
 - On the page, "Let SIA Write It" makes a full issue of what you say in your own words, or asks the one thing that only you can
   decide. It works with every program that SIA works with. Before, the button was there only for people who have Claude Code. The
   page calls the new command `sia order write` for it, and nothing is filed before you send it. When you want more than one
