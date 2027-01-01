@@ -248,21 +248,25 @@ Amended 2026-12-22: the keeper runs as an agent only on a program that can be li
 itself, in one request through the gateway it has for Cursor, with no tools and no process: the most that model can
 do is answer. The answer goes through the same checks, caps and records. This happens only when
 `cursor.models.keeper` names the model. `cursor.model` is never used for it, because a person chooses who judges in
-their place. An answer that is not whole plain JSON, in a reply that says nothing against it, sends every Order to a person. No
-answer at all (a refused key, HTTP 429 or 500 and above, no connection, the call timeout, a token cap) judges nothing,
-and a later round asks again. A request the endpoint turns down as it is set up (any other status of 300 and above,
-for example an unknown model or a request too long for it) judges nothing either, and counts as a failed round: the wait
-doubles, the next request holds fewer Orders (`SHRINK`), and after three in a row (`MAX_FAILED_ROUNDS`) the keeper stops
-and tells a person. It starts again when the model's name or address is another one (`_setup`), when an Order it has not
-seen is waiting, or when the first one waiting is gone.
-What an endpoint or an instance says of a failure stays in this machine's records. The Orders on GitHub get the
-Kernel's own words and the status.
+their place. No answer at all (a refused key, HTTP 429 or 500 and above, no connection, the call timeout, a token cap)
+judges nothing, and a later round asks again. A request the endpoint turns down as it is set up (any other status of 300
+and above, for example an unknown model or a request too long for it) judges nothing either, and counts as a failed
+round: the wait doubles, the next request holds fewer Orders (`SHRINK`), and after three in a row (`MAX_FAILED_ROUNDS`)
+the keeper stops and tells a person. It starts again when the model's name or address is another one (`_setup`), when an
+Order it has not seen is waiting, or when the first one waiting is gone.
+What an endpoint or an instance says of a failure stays in this machine's records. Nothing of it is written on the Orders
+on GitHub.
 Amended 2026-12-26: a proposed Order holds its text twice, for people and as a draft for SIA's programs. The keeper gets
 the draft only when it says something that the text does not (`order_drafts.without_draft`). A yes still locks both. The
 most it reads of one Order stays at 20,000 characters (`ORDER_SHOWN`). Of the 41 proposals that had reached it by then,
 14 were longer, 7 went to a person for that alone, and none of them is that long once.
-Enforced by `kernel/keeper.py` (`person_only`, `grounded`, `_judge`), `kernel/calls.py` (`ask`), `kernel/agents.py`
-(`asked_model`, `chat_answer`), `tests/test_keeper.py` and `tests/test_keeper_asks.py`.
+Amended 2027-01-02: a round that broke off or could not read the Orders judges none, and a verdict that was not carried
+out is none. A later round judges those Orders again. After three such rounds in a row the keeper tells a person, and
+waits until something new comes. Before, one unreadable answer, a crash between a yes and its carrying out, or ten
+seconds without GitHub left an Order to a person for good, who had nothing to decide that the keeper could not, or to
+nobody.
+Enforced by `kernel/keeper.py` (`person_only`, `grounded`, `_judge`, `reconcile_orders`), `kernel/calls.py` (`ask`),
+`kernel/agents.py` (`asked_model`, `chat_answer`), `tests/test_keeper.py` and `tests/test_keeper_asks.py`.
 
 ## ADR-0027. Agencies, desks and seats
 

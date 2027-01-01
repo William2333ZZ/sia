@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import agents, desks, gates, keeper, launcher, limits, order_ops, picking, processes, resuming, runs
+from kernel import agents, desks, gates, keeper, launcher, limits, order_ops, picking, processes, resuming, runs, workflow_host
 from kernel.supervisor import Kernel
 from tests import test_picking
 from tests.test_gates import FAILS, Case as GatesCase, Died, a_run_fails, died, unpause_cut
@@ -651,7 +651,7 @@ class Careful(Case):
             return ""
 
         with mock.patch.object(keeper, "check", check), mock.patch.object(keeper, "perform", perform):
-            counts = keeper.apply(k, cfg, s, "k-test", [act("escalate", "炸"), act("escalate", "执行时炸"),
+            counts, _ = keeper.apply(k, cfg, s, "k-test", [act("escalate", "炸"), act("escalate", "执行时炸"),
                                                          act("unpause", "fake"), act("unpause", "nobody")])
         self.assertEqual(log[:4], ["check escalate", "check escalate", "check unpause", "check unpause"],
                          "四条都核对完才开始动手")
@@ -792,8 +792,8 @@ class BrokenRounds(Case):
                 # A broken keeper round counts toward no program's failures in a row: fake Codex is not paused, fake Claude still has its one.
                 self.assertEqual(gates.failure_streak(self.kernel(), 1), {"fake": [1]})
                 self.assertIn("failed 3 rounds in a row", self.sia_ok("inbox"))
-                self.assertIn("did not run", self.sia_ok("status", "--all"))
-                self.assertIn("3 did not run", self.sia_ok("keeper", "report"))
+                self.assertRegex(self.sia_ok("status", "--all"), r"last round \(k-0003, .*\) failed: ")
+                self.assertIn("3 rounds started: 0 ran, 3 failed, 0 were stopped", self.sia_ok("keeper", "report"))
                 self.serve()
                 self.assertEqual(len(self.rounds()), keeper.MAX_FAILED_ROUNDS, "the same batch is not retried")
 
@@ -943,12 +943,17 @@ class PickedOrders(OrderMixin, test_picking.Case):
         def acts_then_dies(*args):
             real(*args)
             raise SystemExit("killed")
+        its = [verdict(one.number, "person", "It needs a look.")]
         with mock.patch.object(keeper, "settle_order", acts_then_dies), self.assertRaises(SystemExit):
-            keeper.apply(k, cfg, s, "k-1", [verdict(one.number, "person", "It needs a look.")], [one])
+            keeper.apply(k, cfg, s, "k-1", its, [one])
+        self.assertEqual(self.sia_ok("inbox").count("SIA may approve or close it before you answer."), 2, "it is judged again")
         keeper.reconcile_orders(k)
+        self.assertEqual(self.verdicts(), [], "nothing shows whether the person was asked")
+        keeper.apply(k, cfg, s, "k-2", its, [one])
         self.assertEqual(keeper.left_to_a_person(keeper.order_verdicts(k)), {one.item: (True, "It needs a look.")})
-        with mock.patch.object(keeper, "settle_order", side_effect=limits.ConfigError("no route")):
-            keeper.apply(k, cfg, s, "k-2", [verdict(two.number, "approve")], [two])
+        k.record.event("order_verdict", None, item=two.item, target=two.number, verdict="approve", outcome="failed", by="kernel",
+                       why="The Kernel did not get it done (ConfigError: no route)")  # as Kernels did it until 2027
+        keeper._remember(k, two.number, "k-2", "act", "approve", "failed")
         k.record.event("order_verdict", None, item=two.item, verdict="person", outcome="done", why=["no text"])  # damaged: it counts for nothing
         said = self.sia_ok("inbox")
         self.assertIn("leaves this one to you. Its reason: “It needs a look.”", said)
@@ -1258,7 +1263,7 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         n, = self.placed(("Add a --name flag", "Done when: hello --name x prints hi x."), behavior={"error": True}, orders="act")
         self.serve()
         self.assertRegex(self.rounds()[0]["why"], r"^The instance failed \(it said: .+\)$")
-        self.assertIn("Kernel: The keeper did not run this round: The instance failed.", self.said_on(n))
+        self.assertEqual(self.said_on(n), "", "nothing was judged, so nothing is written on the Order")
 
     def test_in_act_each_order_gets_exactly_one_verdict_carried_out_and_written_on_its_issue(self):
         ns = self.placed(("给 hello 命令加一个 --name 参数", "验收条件：hello --name x 输出 hi x。"),
@@ -1366,16 +1371,26 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         with mock.patch.object(keeper, "settle_order", dies_first), self.assertRaises(SystemExit):
             keeper.apply(k, self.cfg(), keeper.Settings("on", 1, orders="act", orders_per_day=5), "k-3",
                          [verdict(c, "approve")], self.waiting()[:1])
-        # Reconciled before the next round: what was done is recorded (still approve), what was not is not done again and goes to a person.
+        # Reconciled before the next round: what was done is recorded (still approve), what was not is judged again, and nobody is asked.
         keeper.reconcile_orders(k)
-        self.assertEqual(self.verdicts(), [(b, "person", "done"), (a, "approve", "done"), (c, "person", "done")])
+        self.assertEqual(self.verdicts(), [(b, "person", "done"), (a, "approve", "done")])
         self.assertIn("could not record the outcome", self.why_of(a))
-        self.assertIn("the process was cut off before the Kernel finished", self.why_of(c))
         self.assertEqual(self.home.approved(), {a})
         self.assertEqual(keeper._today(k).get("approved"), 1)
-        self.assertIn(f"#{c}", self.sia_ok("inbox"))
+        self.assertNotIn(f"#{c}", self.sia_ok("inbox"))
+        self.assertEqual([o.number for o in self.waiting()], [c])
         keeper.reconcile_orders(k)
-        self.assertEqual(len(self.verdicts()), 3, "reconciled once, not again")
+        self.assertEqual(len(self.verdicts()), 2, "reconciled once, not again")
+        # GitHub is silent while the next round carries it out: it waits as before, and then it is done.
+        more = keeper.Settings("on", 1, orders="act", orders_per_day=5)
+        with mock.patch.object(keeper, "settle_order", side_effect=limits.ConfigError("no route")):
+            _, undone = keeper.apply(k, self.cfg(), more, "k-4", [verdict(c, "approve")], self.waiting())
+        self.assertEqual(undone, f"The verdict on #{c} was not carried out (ConfigError: no route)")
+        self.assertEqual([o.number for o in self.waiting()], [c])
+        self.assertEqual(keeper._today(k), {"person": 1, "approve": 1, "approved": 2}, "not judged, and it may have been approved")
+        keeper.reconcile_orders(k)
+        self.assertEqual(keeper.apply(k, self.cfg(), more, "k-5", [verdict(c, "approve")], self.waiting())[1], "")
+        self.assertEqual((self.home.approved(), self.verdicts()[-1]), ({a, c}, (c, "approve", "done")))
 
     def test_a_duplicate_must_point_at_an_order_that_stays_open_this_round_too(self):
         ns = self.placed(("给 hello 加 --name", "验收条件：hello --name x 输出 hi x。"),
@@ -1415,42 +1430,53 @@ class PlacedOrders(OrderMixin, test_picking.Case):
         self.assertLess(len(said), 2500, "what it wrote is cut short before posting")
         self.assertEqual(keeper.postable("a@b `x` Closes #4"), "a＠b 'x' `Closes` #4")
 
-    def test_fail_closed_nothing_is_approved_and_each_order_goes_to_a_person_with_the_reason(self):
+    def test_a_round_that_broke_off_judges_nothing_and_a_person_hears_of_it_after_three_in_a_row(self):
         n, = self.placed(("给 hello 命令加一个 --name 参数", "验收条件：hello --name x 输出 hi x。"),
                          behavior=proposes("{这不是 JSON"), orders="act")
         self.serve()
-        self.assertEqual([r["outcome"] for r in self.rounds()], ["failed"])
-        self.assertEqual(self.verdicts(), [(n, "person", "done")])
-        self.assertIn("not JSON", self.why_of(n))
-        self.assertIn("not JSON", self.said_on(n))
-        self.assertIn(f"#{n}", self.sia_ok("inbox"))
+        self.assertEqual([r["outcome"] for r in self.rounds()], ["failed"] * keeper.MAX_FAILED_ROUNDS, "then it stops")
+        self.assertIn("not JSON", self.rounds()[-1]["why"])
+        self.assertIn("failed 3 rounds in a row (the latest: The actions.json the instance wrote is not JSON", self.sia_ok("inbox"))
+        self.assertIn("Until then the Orders that wait are yours: they are open on GitHub.", self.sia_ok("inbox"))
+        self.assertEqual((self.verdicts(), self.said_on(n), self.home.approved()), ([], "", set()))
+        more = self.home.gh.create_issue("Add --loud to hello", "It shouts.")  # something new: it looks again, at both
+        self.keep("on", {"error": True}, orders="act")
         self.serve()
-        self.assertEqual(len(self.rounds()), 1, "once handed to a person, not judged again")
+        self.assertIn("The instance failed", self.rounds()[-1]["why"])
+        self.assertEqual([r["outcome"] for r in self.rounds()], ["failed"] * 2 * keeper.MAX_FAILED_ROUNDS)
+        last = self.home.gh.create_issue("Add --soft to hello", "It whispers.")
+        self.keep("on", proposes(verdict(n, "approve"), verdict(more, "decline"), verdict(last, "decline")), orders="act")
+        self.serve()
+        self.assertEqual(self.verdicts(), [(n, "approve", "done"), (more, "decline", "done"), (last, "decline", "done")])
+
+    def test_a_round_that_is_out_of_time_judges_nothing_either(self):
+        self.placed(("Add --loud to hello", "It shouts."), behavior={"hang": True}, orders="act")
+        f = self.home.kernel / "config.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "call_timeout_seconds": 1}))
+        self.serve()
+        self.assertEqual([(r["outcome"], r["why"]) for r in self.rounds()],
+                         [("failed", "The instance did not finish in time (timeout); the Kernel ended it")] * keeper.MAX_FAILED_ROUNDS)
+        self.assertEqual((self.verdicts(), self.home.approved()), ([], set()))
+
+    def test_fail_closed_nothing_is_approved_and_each_order_goes_to_a_person_with_the_reason(self):
         # Answers that do not read as a verdict: an unknown verdict, approve without evidence, duplicate without saying of which.
-        gh = self.home.gh
-        bad = [gh.create_issue(f"给 hello 加第 {i} 个参数", "验收条件：多一个参数。") for i in range(3)]
+        bad = self.placed(*[(f"Add option {i} to hello", "It has one more option.") for i in range(3)], behavior=proposes(), orders="act")
         self.keep("on", proposes({"action": "order", "target": bad[0], "verdict": "yes", "reason": "好", "evidence": ["看过"]},
                                  verdict(bad[1], "approve", evidence=()),
                                  {"action": "order", "target": bad[2], "verdict": "duplicate", "reason": "重复",
                                   "evidence": ["看过"]}), orders="act")
         self.serve()
-        self.assertEqual(self.verdicts()[1:], [(m, "person", "done") for m in bad])
+        self.assertEqual(self.verdicts(), [(m, "person", "done") for m in bad])
         self.assertIn("is not one of those allowed", self.why_of(bad[0]))
         self.assertIn("No evidence given", self.why_of(bad[1]))
         self.assertIn("does not say of which Order", self.why_of(bad[2]))
-        # The instance failed or timed out: to a person as well.
-        crash = gh.create_issue("给 hello 加 --loud", "大写输出。")
-        self.keep("on", {"error": True}, orders="act")
-        self.serve()
-        self.assertEqual(self.verdicts()[-1], (crash, "person", "done"))
-        self.assertIn("The instance failed", self.why_of(crash))
         self.assertEqual(self.home.approved(), set())
         # Config unreadable: the keeper is off entirely, nothing is approved, `sia status` says how to fix it.
-        last = gh.create_issue("给 hello 加 --soft", "小写输出。")
+        last = self.home.gh.create_issue("Add --soft to hello", "It whispers.")
         self.keep("on", proposes(verdict(last, "approve")), orders="yes")
         self.serve()
         self.assertEqual(self.home.approved(), set())
-        self.assertEqual(self.verdicts()[-1][0], crash)
+        self.assertEqual(len(self.verdicts()), len(bad))
         self.assertIn("keeper.orders", self.sia_ok("status", "--all"))
 
     def test_a_keeper_out_of_quota_judges_nothing_and_no_round_starts_until_the_plan_is_back(self):

@@ -53,8 +53,9 @@ to publish, or to involve credentials, deleting data, money or accounts, or repo
 (kernel/order_drafts.py); Kernel Orders (title starting with [Kernel], labelled kernel-line, or a draft off the default
 Line); outside projects' Orders; materials that do not match or cannot be read. An Order that only mentions the Kernel
 gets the Kernel's note on what it saw, for the keeper to weigh (ADR-0034).
-If the keeper did not run (error, timeout, unreadable output), gave no verdict, gave several, or gave one that cannot
-be read, the Order goes to a person and is not approved.
+If the keeper gave no verdict on an Order, gave several, or gave one that cannot be read, the Order goes to a person and is
+not approved. A round that broke off (error, timeout, unreadable output, a crash) judges nothing, and a verdict that was not
+carried out is none: a later round judges again, and after MAX_FAILED_ROUNDS in a row a person is told.
 With keeper.screen "agent" (ADR-0040) the word screen is evidence, not a verdict: each place it matches is handed in
 under an id made fresh for the round, and a verdict other than person must answer every one "mention" with its
 sentence quoted, and say in owner_only that nothing only a person may decide was missed (screen_problem). Anything
@@ -829,7 +830,7 @@ def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | No
         return "failed", cannot_run(k), {}
     busy = [x for x in given.get("busy") or [] if isinstance(x, str)]
     facts = _facts(k, busy)
-    orders, known, done = (), None, None
+    orders, known, done, unread = (), None, None, ""
     if s.order_tier != "off" and not gates.person_pause(k):
         try:
             reconcile_orders(k)  # first settle the verdicts the last round did not record an outcome for (the daily cap counts what was really approved)
@@ -838,18 +839,12 @@ def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | No
             orders = tuple(waiting_orders(k, facts["items"], issues, s.screen, most))
             done = finished() if orders else None
             known = known_orders(k, issues, facts["attempts"], done or [])
-        except ConfigError:
-            orders = ()  # GitHub cannot be reached right now: no Order verdicts this round; next round looks again
+        except ConfigError as e:  # GitHub does not answer now: no Order is judged, and the round counts as failed for it
+            orders, unread = (), f"The Orders could not be read ({brief(str(e), 200)}); none was judged this round"
     seen = look(k, cfg, busy, facts, tuple(o.number for o in orders))
     extra = {"mode": s.mode, "program": name}
-
-    def failed(why: str, words: str = "") -> tuple[str, str, dict]:
-        """This round did not run: none of the Orders handed in is approved; each goes to a person with the reason (not judged again).
-        why is posted on the Orders, on GitHub. words, what the instance or the endpoint said, can name an account or a
-        path: this machine's records only."""
-        if orders:
-            extra["counts"] = {"orders": _settle_orders(k, s, round_id, orders, {}, known, failure=why)}
-        return "failed", why + (f" (it said: {words})" if words else ""), extra
+    if unread and not seen.things:
+        return "failed", unread, extra
 
     ws = k.home / "work" / KIND / round_id
     state = k.home / "run" / KIND / round_id / "001-keeper"
@@ -893,18 +888,19 @@ def _round(k, round_id: str, given: dict, finished: Callable[[], list[dict] | No
             what = "reached the model gateway's token cap; look again once the cap is raised"
         return "paused", f"{supply.program(name).plain} {what} (it said: {brief(words, 120)}); nothing was judged this round", extra
     if ending not in ("ok", "error"):
-        return failed(f"The instance did not finish in time ({ending}); the Kernel ended it")
+        return "failed", f"The instance did not finish in time ({ending}); the Kernel ended it", extra
     if not result.ok:
-        return failed(f"The model gave no answer the Kernel can use: {result.output}", brief(result.error, 200)) if model else \
-            failed("The instance failed", words)
+        what = "The model gave no answer the Kernel can use" if model else "The instance failed"
+        return "failed", what + (f" (it said: {words})" if words else ""), extra
     proposals, problem = read_proposals(ws / "review")
     if proposals is None:
-        return failed(problem)
+        return "failed", problem, extra
     if orders and gates.person_pause(k):
         return "paused", "The decision maker paused new work meanwhile, so nothing was judged this round", extra
-    extra["counts"] = apply(k, cfg, s, round_id, proposals, orders, known)
+    extra["counts"], undone = apply(k, cfg, s, round_id, proposals, orders, known)
     _kernel_escalations(k, cfg, s, round_id)
-    return "ok", "", extra
+    undone = undone or unread
+    return "failed" if undone else "ok", undone, extra
 
 
 def _end_round(k, round_id: str | None, outcome: str, why: str, extra: dict, goes_on: bool = False) -> None:
@@ -944,8 +940,10 @@ def _end_round(k, round_id: str | None, outcome: str, why: str, extra: dict, goe
         # shadow mode does nothing and writes nothing to the decision maker's inbox: one event only, seen in `sia keeper report`.
         k.record.event("keeper_gave_up", None, round=round_id, failed_rounds=wrote[1], why=why)
     elif len(wrote) > 1:
-        escalate(k, f"The keeper failed {wrote[1]} rounds in a row (the latest: {why}). It no longer looks at these things. Please look at "
-                    "`sia status` yourself; the process records are under runs/keeper/ in the Kernel storage.",
+        where = "`sia order list` shows them" if desks.sia(k).here else "they are open on GitHub"
+        escalate(k, f"The keeper failed {wrote[1]} rounds in a row (the latest: {why}). It looks at these things again when something new "
+                    f"comes. Until then the Orders that wait are yours: {where}. Please look at `sia status` yourself; the process "
+                    "records are under runs/keeper/ in the Kernel storage.",
                  "rounds-failed" + (f":{extra['alone']}" if extra.get("alone") else ""), round_id, by="kernel")
 
 
@@ -1567,8 +1565,9 @@ def waiting_orders(k, items: list[dict], issues: list[dict], screen: str = "word
     picking and waiting in the decision maker's inbox; opened directly in SIA's queue by someone and never approved.
     Other Orders Runs filed (RUN_MADE, or with a source the Kernel recorded) have their own approval paths; approving an
     Order that was approved or locked before is a person's call. Outside projects' own queues are not looked at (ADR-0027).
+    One whose verdict was not carried out, or not recorded, is not judged yet (reconcile_orders).
     screen: keeper.screen; with "agent", an Order the keeper may judge carries the word screen's hits (screen_hits)."""
-    decided = _load(k).get("orders") or {}
+    decided = {n for n, r in (_load(k).get("orders") or {}).items() if not _pending(r)}
     drafts = {n: i for i in _judgeable(k, items) if _is_order(i) and (n := order_issue(i)) is not None}
     desk = desks.sia(k)
     approvals, filed = desk.items.load(), workflow_host.filed_by(k)
@@ -1975,22 +1974,18 @@ def settle_order(k, o: Order, verdict: str, of: int | None, why: str, p: dict | 
     return verdict, why, "done"
 
 
-def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: dict | None,
-                   failure: str = "") -> dict[str, int]:
+def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: dict | None) -> tuple[dict[str, int], str]:
     """Every Order handed in this round: fix its final verdict, carry it out in act or only record it in advise, one order_verdict each, recorded in the state
-    (each Order is judged once). failure: why this round did not run; each Order goes to a person. Returns how many of each verdict."""
-    tier = s.order_tier
-    if known is None and not failure:
+    (each Order is judged once). Returns how many of each verdict, and why one could not be carried out ("" when all were)."""
+    tier, undone = s.order_tier, ""
+    if known is None:
         known = known_orders(k, desks.sia(k).gh.list_issues(), k.runs.all())
     room = _Room(s, s.orders_per_round, s.orders_per_day - _today(k).get("approved", 0)) if tier == "act" else None
     tally: dict[str, int] = {}
     decided = []
     for o in orders:
         mine = given.get(o.number, [])
-        if failure:
-            decided.append([o, mine, "person", None, f"The keeper did not run this round: {failure}", None])
-        else:
-            decided.append([o, mine, *final_verdict(o, [(q, w) for _, _, q, w in mine], known, room)])
+        decided.append([o, mine, *final_verdict(o, [(q, w) for _, _, q, w in mine], known, room)])
     # A duplicate may only point at an Order that is not being closed: one declined or judged a duplicate this round
     # (to be closed) cannot be the original. Two calling each other duplicates both go to a person.
     closing = {d[0].number for d in decided if d[2] in ("decline", "duplicate")}
@@ -2007,15 +2002,14 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
             # First record what is to be done (an approval counts toward today's number from here), then act: if the
             # process dies halfway, the next round settles it (reconcile_orders).
             _remember(k, o.number, round_id, tier, verdict, "pending", title=clean(o.title, 200), item=o.item,
-                      of=of, key=str(_item_key(k, o.item)) if o.item is not None else None, words=_whose(why, p))
+                      of=of, key=str(_item_key(k, o.item)) if o.item is not None else None)
             try:
                 verdict, why, outcome = settle_order(k, o, verdict, of, why, p, round_id)
             except desks.TakenBack as e:
                 outcome, why = "skipped", str(e)
-            except Exception as e:
-                outcome, why = "failed", f"The Kernel did not get it done ({e.__class__.__name__}: {brief(str(e), 200)})"
-                _carefully("escalating", escalate, k, f"The verdict on #{o.number} \"{o.title}\" was not carried out: {why}. Please decide.",
-                           f"order:{o.number}", round_id, "kernel")
+            except Exception as e:  # it stays pending, as after a crash
+                undone = undone or f"The verdict on #{o.number} was not carried out ({e.__class__.__name__}: {brief(str(e), 200)})"
+                continue
         k.record.event("order_verdict", None, round=round_id, target=o.number, title=clean(o.title, 200),
                        source="picking" if o.item is not None else "placed", item=o.item, digest=o.digest, tier=tier,
                        verdict=verdict, of=of, proposed=(p or {}).get("verdict", ""), **_whose(why, p),
@@ -2023,7 +2017,7 @@ def _settle_orders(k, s: Settings, round_id: str, orders, given: dict, known: di
                        **({"screen": screen_record(o, p), "owner_only": (p or {}).get("owner_only")} if o.screen == "agent" else {}))
         _remember(k, o.number, round_id, tier, verdict, outcome)
         tally[verdict] = tally.get(verdict, 0) + 1
-    return tally
+    return tally, undone
 
 
 def _whose(why: str, p: dict | None) -> dict:
@@ -2046,13 +2040,26 @@ def _item_key(k, number: int):
     return next((i.get("key") for i in (dm.open_items() if dm is not None else []) if i["number"] == number), None)
 
 
+def _forget(k, n: int, key) -> None:
+    """This Order was not judged after all."""
+    def change(st: dict) -> None:
+        (st.get("orders") or {}).pop(str(n), None)
+        (st.get("screened") or {}).pop(str(key), None)
+    _update(k, change)
+
+
+def _pending(r) -> bool:
+    """Whether this record of a verdict says only that it was to be carried out."""
+    return isinstance(r, dict) and r.get("outcome") == "pending"
+
+
 def reconcile_orders(k) -> None:
-    """Verdicts the last round recorded as to be done but with no outcome recorded (the process died in between): settled
-    against how things are now, one order_verdict each.
-    What was done is recorded as it is (an approval still counts toward that day's number); what was not done is not
-    done again and goes to a person. If GitHub cannot be reached, next round."""
-    pending = {int(n): r for n, r in (_load(k).get("orders") or {}).items()
-               if isinstance(r, dict) and r.get("outcome") == "pending"}
+    """Verdicts the last round recorded as to be done but with no outcome recorded (the process died in between, or GitHub did
+    not answer): settled against how things are now.
+    What was done is recorded as it is, one order_verdict each (an approval still counts toward that day's number). What was not
+    done is forgotten, so this round judges that Order anew; so is an Order for a person, as nothing shows whether they were asked,
+    and they are not asked twice (escalate). If GitHub cannot be reached, next round."""
+    pending = {int(n): r for n, r in (_load(k).get("orders") or {}).items() if _pending(r)}
     if not pending:
         return
     desk, dm = desks.sia(k), _dm(k)
@@ -2069,32 +2076,26 @@ def reconcile_orders(k) -> None:
         if v == "approve":
             landed = bool(rec.get("approved") or rec.get("lock")) if item is None else \
                 (item not in open_items and screened(k, r.get("key")) is not None)
-        elif v in ("decline", "duplicate"):
-            landed = issue is None or issue["state"] != "open"
         else:
-            landed = True  # to a person: escalations are kept unique by number, recording again makes no repeat
-        why = ("The last round did it but could not record the outcome (the process was cut off); the Kernel records it as the Order is now" if landed else
-               f"In the last round the keeper's verdict was \"{VERDICT_PLAIN.get(v, v)}\", and the process was cut off "
-               "before the Kernel finished: not done again, handed to a person")
-        if not landed and item is not None and r.get("key"):
-            _update(k, lambda st: (st.get("screened") or {}).pop(str(r["key"]), None))
-        words = r["words"] if v == "person" and "words" in r else _whose(why, None)
-        if not landed or v == "person":
-            if item is None:
-                escalate(k, f"#{n} \"{r.get('title', '')}\" is yours to decide: {words['why'] or words['reason']}", f"order:{n}", round_id, by=words["by"])
-        verdict = v if landed else "person"
+            landed = v != "person" and (issue is None or issue["state"] != "open")
+        if not landed:
+            _forget(k, n, r.get("key"))
+            continue
         k.record.event("order_verdict", None, round=round_id, target=n, title=r.get("title", ""),
-                       source="picking" if item is not None else "placed", item=item, tier="act", verdict=verdict,
-                       of=r.get("of") if landed else None, proposed="", evidence=[], **words, outcome="done")
-        _remember(k, n, round_id, "act", verdict, "done")
+                       source="picking" if item is not None else "placed", item=item, tier="act", verdict=v,
+                       of=r.get("of"), proposed="", evidence=[], outcome="done", **_whose(
+                           "The last round did it but could not record the outcome (it was cut off); the Kernel records it as the Order is now", None))
+        _remember(k, n, round_id, "act", v, "done")
 
 
 def _today(k) -> dict[str, int]:
-    """Orders judged today (local date): {verdict: count}, plus "approved": how many the act tier really approved (the daily cap counts these)."""
+    """Orders judged today (local date): {verdict: count}, plus "approved": how many the act tier really approved, or was about to (the daily cap
+    counts these)."""
     day, out = time.strftime("%Y-%m-%d"), {}
     for r in (_load(k).get("orders") or {}).values():
         if isinstance(r, dict) and r.get("day") == day:
-            out[r.get("verdict")] = out.get(r.get("verdict"), 0) + 1
+            if not _pending(r):
+                out[r.get("verdict")] = out.get(r.get("verdict"), 0) + 1
             if r.get("verdict") == "approve" and r.get("tier") == "act" and r.get("outcome") in ("done", "pending"):
                 out["approved"] = out.get("approved", 0) + 1
     return out
@@ -2147,9 +2148,9 @@ def _carefully(what: str, fn, *args):
         return f"The Kernel failed while {what} this entry ({e.__class__.__name__}: {brief(str(e), 200)}); not done"
 
 
-def apply(k, cfg, s: Settings, round_id: str, proposals: list, orders=(), known: dict | None = None) -> dict:
+def apply(k, cfg, s: Settings, round_id: str, proposals: list, orders=(), known: dict | None = None) -> tuple[dict, str]:
     """Handle this round's proposals, one keeper_action event each; each Order handed in for a verdict also gets an order_verdict (ADR-0032).
-    Returns the count of each outcome, with the Order verdicts under "orders" (how many of each).
+    Returns the count of each outcome, with the Order verdicts under "orders" (how many of each), and why a verdict was not carried out.
     Every entry is first read into its fixed shape and checked; action starts only after all are read: nothing turns out unreadable halfway through."""
     counts = {"proposed": len(proposals), "executed": 0, "refused": 0, "shadow": 0}
     handed = {o.number for o in orders}
@@ -2187,9 +2188,10 @@ def apply(k, cfg, s: Settings, round_id: str, proposals: list, orders=(), known:
         shown = _action_event(k, s, round_id, index, raw, p, outcome, why)
         if outcome == "refused" and why == USED_UP and s.mode == "on":
             _escalate_used_up(k, shown["target"], round_id)
+    undone = ""
     if orders:
-        counts["orders"] = _settle_orders(k, s, round_id, orders, given, known)
-    return counts
+        counts["orders"], undone = _settle_orders(k, s, round_id, orders, given, known)
+    return counts, undone
 
 
 def _action_event(k, s: Settings, round_id: str, index: int, raw, p: dict | None, outcome: str, why: str) -> dict:
@@ -2239,7 +2241,7 @@ def status_line(k) -> str:
             c = last.get("counts") or {}
             what = (f"made {c.get('proposed', 0)} proposals (carried out {c.get('executed', 0)}, refused {c.get('refused', 0)}, "
                     f"recorded only {c.get('shadow', 0)})" if last.get("outcome") == "ok" else
-                    f"{({'stopped': 'was stopped', 'paused': 'paused'}).get(last.get('outcome'), 'did not run')}: "
+                    f"{({'stopped': 'was stopped', 'paused': 'paused'}).get(last.get('outcome'), 'failed')}: "
                     f"{brief(last.get('why', ''), 120)}")
             by = f", by {last['model']}" if last.get("model") else ""
             head += f"; last round ({last.get('round')}, {last.get('at')}{by}) {what}"
@@ -2458,7 +2460,7 @@ def report_text(k) -> str:
         plan_usage.add_tokens(tokens, r.get("tokens"))
     seconds = sum(float(r.get("seconds") or 0) for r in rounds)
     lines = [head, "",
-             f"{len(rounds)} rounds started: {by['ok']} ran, {by['failed']} did not run, {by['stopped']} were stopped"
+             f"{len(rounds)} rounds started: {by['ok']} ran, {by['failed']} failed, {by['stopped']} were stopped"
              + (f", {by['paused']} paused for plan usage, login or no answer" if by["paused"] else "") + ".",
              f"Usage (plan usage, never dollars): {len(rounds)} rounds took {duration(seconds)} in all"
              + (f", tokens {plan_usage.tokens_text(tokens)}" if tokens else "")
@@ -2514,7 +2516,7 @@ def report_text(k) -> str:
                       f"{brief(gave_up[-1].get('why', ''), 120)}). In shadow mode this does not go to your inbox; it is only recorded here."]
     bad = [r for r in rounds if r.get("outcome") == "failed"]
     if bad:
-        lines += ["", f"Rounds that did not run (the latest 5):"] + [f"  [{r.get('round')}] {brief(r.get('why', ''), 160)}"
+        lines += ["", "Rounds that failed (the latest 5):"] + [f"  [{r.get('round')}] {brief(r.get('why', ''), 160)}"
                                                   for r in bad[-5:]]
     if held := open_escalations(k):
         lines += ["", f"Matters handed up to you that you have not read: {len(held)}. They are in `sia inbox`."]
