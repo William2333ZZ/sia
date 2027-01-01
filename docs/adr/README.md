@@ -70,7 +70,8 @@ Enforced by `launcher.reads_keychain`, `config.reads_keychain`, `supply.needs_ke
 
 SIA's orchestration chooses the order of steps. The Kernel accepts a Run as done only when
 `review_copy.done_gate` holds: a review copy exists, the verdict comes from a code-review round, and nothing
-changed after it. Kernel actions go only through `ops.OPS`.
+changed after it. In a project, only what would be pushed counts as a change (ADR-0025). Kernel actions go only
+through `ops.OPS`.
 Agents work best when trusted like people; the few invariants are cheaper to hold in code than in a script.
 One agent call can overshoot a spend cap; the Kernel records the overshoot and stops the Run.
 Enforced by `kernel/review_copy.py`, `kernel/ops.py` and `tests/test_orchestration.py`.
@@ -103,13 +104,14 @@ The protocol and its limits are in [its own record](0015-own-commands-run-in-the
 
 `parallel_attempts` is the number of seats. Runs work side by side; landing a version into the store happens
 under a lock, with a three-way merge (`kernel/merge.py`). A failed check or a merge conflict goes back to the
-implementer at most `landing.MAX_HAND_BACKS` (2) times. An Order has at most one unfinished Run.
+implementer at most `landing.MAX_HAND_BACKS` (2) times. When nothing of the change is left after that, the Order counts as
+not done, and the Run fails. An Order has at most one unfinished Run.
 Parallel work is cheap; two writers to the store are not.
 A change may not let two Runs land at once.
 Amended 2026-12-26: there is one serve loop, `kernel/parallel.py`, also for one seat. What a home does must not depend
 on how many seats it has. Before, a home with one seat had a loop of its own, which ended when a Run waited.
-Enforced by `kernel/parallel.py`, `kernel/landing.py`, `tests/test_parallel.py`, `tests/test_landing_rules.py`
-and `tests/test_one_run_per_item.py`.
+Enforced by `kernel/parallel.py`, `kernel/landing.py`, `tests/test_parallel.py`, `tests/test_landing_rules.py`,
+`tests/test_projects.py` and `tests/test_one_run_per_item.py`.
 
 ## ADR-0017. Agent programs sit behind one adapter
 
@@ -224,8 +226,9 @@ New files that `.gitignore` names are no part of a change. Nor is what a tool ma
 leaves thousands of such files, and not every project names them. But the project decides before SIA's list does. Where it has files
 under such a name already, new ones there go in too, since one of them can be an old file that moved. That is not so for
 `__pycache__/` and `.DS_Store`, where no person puts a file. And they go in where its `.gitignore` takes them back with a `!`.
+What stays out needs no Review either: a Run that left nothing else has changed nothing, and no such file undoes a pass.
 Enforced by `desks.may_write`, `config.Config.still`, `kernel/projects.py`, `kernel/project_tree.py`,
-`kernel/project_flow.py` and `tests/test_projects.py`.
+`kernel/project_flow.py`, `review_copy.done_gate` and `tests/test_projects.py`.
 
 ## ADR-0026, ADR-0032. The keeper
 
