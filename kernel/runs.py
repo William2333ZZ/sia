@@ -421,10 +421,7 @@ class RunStore:
         """A Run whose supervisor process exited by accident counts as stopped, whatever phase it is in: one that was at work,
         once the processes left of it are ended, and one whose work was done and whose change was going in. Its workspace is
         kept, and the dispatcher resumes it by itself (ADR-0033): every Line can carry on from each of its phases."""
-        for a in self.current():
-            if driven(a):
-                continue
-            a = self.get(a["id"])  # read before that, it may lack what its process wrote last: how it ended
+        for a in filter(None, map(self._left, self.current())):
             if a["status"] == "running":
                 self.k.kill_run(a)
                 self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended what was "
@@ -432,6 +429,15 @@ class RunStore:
             elif is_succeeded(a) and unfinished(a):
                 self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident while the finished change was going in. "
                                                    "The Kernel treated it as stopped."))
+
+    def _left(self, a: dict) -> dict | None:
+        """This Run as its process left it; None while one is there. So it is read again until nothing was written since that
+        process was found gone: by then it may have written how the Run ended, or another one may have taken the Run up."""
+        while not driven(a):
+            read, a = a, self.get(a["id"])
+            if a == read:
+                return a
+        return None
 
     def pending(self, number: int | None = None, one: bool = False) -> dict:
         """The Runs stopped part-way. number: which Run; one: without a number, only one may be stopped (in parallel several can be)."""
