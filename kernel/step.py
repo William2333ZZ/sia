@@ -276,16 +276,16 @@ def ending_after_call(k, a: dict, cfg: limits.KernelConfig, station: str, progra
         return supplier_pause(k, a, station, program, result, role)
     if money_left() < 0:
         return runs.Paused.limit_reached(MONEY_REASON)
+    if ending not in ("timeout", "error") or again or review_copy.had_passed(k, a):
+        return None  # a program that breaks off loses no change that has passed: the Workflow says how the Run ends
     who = supply.program(program).plain if program else "The program"  # an old Run's record names none
     if ending == "timeout":
         return runs.Finished.failed(f"{OUTCOME_PLAIN['timeout']}: {who} ran past the single-call timeout at the {station} station "
                                     f"({duration(cfg.call_timeout_seconds)}) without ending, so it counts as failed. This Run's "
                                     "process log shows what it was doing; if the work was too much for one call, split the Order "
                                     "into smaller ones.")
-    if ending == "error" and not again:
-        said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
-        return runs.Finished.failed(f"{who} reported an error more than once at the {station} station, so this Run ends as failed. {said}")
-    return None
+    said = f"{brief(result.output, SAID_MAX)} {result.fix}" if result.fix else f"Its last words: {brief(result.output)}"
+    return runs.Finished.failed(f"{who} reported an error more than once at the {station} station, so this Run ends as failed. {said}")
 
 
 def goes_on(when: str) -> str:

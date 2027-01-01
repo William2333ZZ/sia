@@ -44,7 +44,7 @@ class CommittedByMistake(unittest.TestCase):
             data = {"digest": review_copy.impl_digest(a, copy, base),
                     "executables": review_copy.executables(copy, base)}
             a["history"] = [{"kernel": "review_copy", "ok": True, "data": data},
-                            {"role": "reviewer", "skill": "code-review", "result": {"verdict": "pass"}}]
+                            {"role": "reviewer", "skill": "code-review", "ok": True, "result": {"verdict": "pass"}}]
             self.assertEqual(review_copy.done_gate(k, a), "")
         finally:
             case.doCleanups()

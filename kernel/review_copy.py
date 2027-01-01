@@ -507,14 +507,14 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
         return ("The work copy changed again after Review, and the change was not reviewed. "
                 "The Kernel does not accept this as done, so it ends as a failure.")
     # Only the verdict the reviewer wrote after this review copy, in the round started with code-review, counts (not
-    # one written in passing at the end).
+    # one written in passing at the end), and none of a call that broke off.
     # If the locked Order changed after the review (an approved amend, locked again), the earlier verdict was on the
     # old text, so the new text needs a new verdict.
     amends = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "amend" and h.get("ok")
               and (h.get("data") or {}).get("approved")]
     since = max(last_copy, amends[-1] if amends else -1)
     verdicts = [h["result"].get("verdict") for h in c["history"][since + 1:]
-                if h.get("role") == "reviewer" and h.get("skill") == "code-review"
+                if h.get("role") == "reviewer" and h.get("skill") == "code-review" and h.get("ok")
                 and isinstance(h.get("result"), dict) and "verdict" in h["result"]]
     if (not verdicts or verdicts[-1] != "pass") and amends and amends[-1] > last_copy:
         return ("After the locked Order was changed and locked again, the work did not pass Review (code-review) against the new locked text. "
@@ -522,6 +522,11 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
     if not verdicts or verdicts[-1] != "pass":
         return "The review copy did not pass Review (code-review). The Kernel does not accept this as done, so it ends as a failure."
     return ""
+
+
+def had_passed(k, a: dict) -> bool:
+    """Whether Review has passed the change, and it is still that change."""
+    return any(h.get("kernel") == "review_copy" and h.get("ok") for h in runs.ctx(a)["history"]) and not done_gate(k, a)
 
 
 def change_note(a: dict) -> str:
