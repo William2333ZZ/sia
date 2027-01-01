@@ -26,10 +26,11 @@ kernel/publish.py).
 
 Who counts (ADR-0036). GitHub data enters the Kernel only through this file, and only what a trusted account wrote
 gets past it: an issue opened by anyone else is not there (get_issue is None, a listing leaves it out), a comment
-by anyone else is dropped, and find_pr never names a pull request from a fork or by anyone else. Trusted on a repo
-is the account that owns it plus github.trusted_authors in the Kernel config, by the login GitHub reports, never by
-text. No login (a deleted account, a field gh left out) is not trusted. The local queue has no other writer and
-no filter. Listings ask GitHub for each trusted login's issues alone, so strangers' issues cannot crowd them out.
+by anyone else is dropped, and find_pr never names a pull request from a fork or by anyone else but the account that gh
+is logged in as, which opens SIA's own. Trusted on a repo is the account that owns it plus github.trusted_authors in the
+Kernel config, by the login GitHub reports, never by text. No login (a deleted account, a field gh left out) is not
+trusted. The local queue has no other writer and no filter. Listings ask GitHub for each trusted login's issues alone,
+so strangers' issues cannot crowd them out.
 """
 
 from __future__ import annotations
@@ -124,8 +125,8 @@ class GitHubChannel(Protocol):
     def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
 
     def find_pr(self, head: str) -> int | None:
-        """The PR opened from branch head (an open one first); None when there is none. Never one from a fork or one
-        a trusted account did not open."""
+        """The PR opened from branch head (an open one first); None when there is none. Never one from a fork, and only one that a
+        trusted account opened or the one that gh is logged in as: SIA opens its own so, also where an organization owns the repo."""
 
     def get_pr(self, number: int) -> dict | None:
         """{"number", "title", "body", "head", "base", "state" (open / closed / merged)}. No comments: anyone can
@@ -779,10 +780,13 @@ class GhGitHub:
         return int(m.group(1))
 
     def find_pr(self, head):
-        # --head matches a fork's branch of the same name too: only this repo's own branch, opened by a trusted account.
-        prs = json.loads(self._run("pr", "list", "--head", head, "--state", "all", "--json",
-                                   "number,state,isCrossRepository,author"))
-        prs = [p for p in prs if p.get("isCrossRepository") is False and trusts(self.trusted, _login(p))]
+        # --head matches a fork's branch of the same name too: only this repo's own branch.
+        prs, trusted = json.loads(self._run("pr", "list", "--head", head, "--state", "all", "--json",
+                                            "number,state,isCrossRepository,author")), self.trusted
+        prs = [p for p in prs if p.get("isCrossRepository") is False]
+        if not all(trusts(trusted, _login(p)) for p in prs):
+            trusted |= {self._run("api", "user", "--jq", ".login", anywhere=True).strip().lower()}
+        prs = [p for p in prs if trusts(trusted, _login(p))]
         prs.sort(key=lambda p: (str(p["state"]).lower() != "open", -p["number"]))
         return prs[0]["number"] if prs else None
 

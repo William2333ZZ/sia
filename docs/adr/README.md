@@ -379,6 +379,9 @@ On GitHub only the repository's owner and the logins in `github.trusted_authors`
 other author's issues, comments and pull requests in `kernel/github_channel.py`. SIA's own queue may be public
 only with `"github": {"public": true}`, and a project's queue only with the word of ADR-0025. That word lets SIA
 write there. It lets no other author in.
+SIA opens its own pull requests as the account that `gh` is logged in as. In a repository that an organization owns,
+that one need not be on the list. So when SIA looks for a pull request of its own again, this account counts too
+(`find_pr`), and nowhere else.
 On a public repository anyone can write text in front of SIA.
 No GitHub call goes around the channel.
 Enforced by `tests/test_trusted_authors.py` and `tests/test_boundaries.py`.

@@ -397,7 +397,8 @@ CHECKLIST = {
                     "fork's pull request is never found.",
         "asks": ("Does every read of issues and comments (get_issue, list_issues, list_finished, in GhGitHub and "
                  "FakeGitHub) still pass through trusted_view or trusts, and does a missing author still count as untrusted?",
-                 "Does find_pr still drop pull requests from forks (isCrossRepository) and by untrusted accounts?",
+                 "Does find_pr still drop pull requests from forks (isCrossRepository) and by accounts that are neither trusted nor "
+                 "the one that gh is logged in as?",
                  "Is the trusted set still the repo's owner plus github.trusted_authors only, and does a bad "
                  "trusted_authors still stop the channel instead of trusting a guess?",
                  "Is there a new gh read, or a read that fetches comments or reviews, that GH_READS in "
