@@ -424,6 +424,7 @@ class RunStore:
         for a in self.current():
             if driven(a):
                 continue
+            a = self.get(a["id"])  # read before that, it may lack what its process wrote last: how it ended
             if a["status"] == "running":
                 self.k.kill_run(a)
                 self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended what was "
