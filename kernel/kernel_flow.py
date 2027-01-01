@@ -685,6 +685,11 @@ def _core_review(k, a: dict, cfg, st: kernel_gate.Settings, base: Path, cand: Pa
     # A gate only an outage closed does not hold the review: a Run the outage stopped goes on past it (ADR-0033), and
     # asking is how the Kernel learns whether the service is back.
     gate = gates.paused(k, cfg, None).get(name)
+    if gate and gate.until:  # its plan is used up: it waits for the reset, as when the call itself finds that
+        return unasked(landing.Parked(runs.Paused.for_plan(
+            supply.program(name).family, gate.until,
+            f"This change touches core files, so {supply.program(name).plain} must do the core review, but {gate.why}. "
+            + step.goes_on(f"at about {plan_usage.when(gate.until).strip()}"))))
     blocked = (gate and not gate.outage and "its dispatch is paused") \
         or ((unready := team.adapters[name].unready(k)) and f"it cannot start now: {unready.why}")
     if blocked:
