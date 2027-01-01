@@ -417,6 +417,7 @@ def _main(argv: list[str]) -> int:
         code, report = kernel.run(args.request)
     elif args.cmd == "serve":
         code, report = kernel.serve(until_idle=args.until_idle, held_back=lambda: service.held_back(argv))
+        code = service.its_end(kernel.home, code)
     elif args.cmd == "tidy":
         code, report = tidy.command(kernel, args.days, args.yes)
     elif args.cmd == "approve":

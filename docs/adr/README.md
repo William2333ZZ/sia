@@ -293,9 +293,9 @@ Enforced by `kernel/launcher.py` (`bwrap_argv`), `kernel/line_packages.py`, `tes
 the person logs in after a reboot. `sia service install` also writes the job anew. `sia service uninstall` and
 `sia service status` undo and show it.
 No person should have to restart the dispatcher.
-A stop mark from `sia stop` or the guard keeps the service down until a person starts it. `sia service start` lifts what
-`sia stop` left, the guard's mark too, and says whether the dispatcher came up. The guard's emergency stop waits for a
-person's `guard resume`.
+Only a stop mark from `sia stop` or the guard keeps the service down, until a person starts it. Whatever else ends the
+dispatcher, the service starts it again. `sia service start` lifts what `sia stop` left, the guard's mark too, and says
+whether the dispatcher came up. The guard's emergency stop waits for a person's `guard resume`.
 Enforced by `kernel/service.py` and `tests/test_service.py`.
 
 ## ADR-0033. A stopped Run carries on by itself

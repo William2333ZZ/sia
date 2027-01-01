@@ -134,7 +134,7 @@ class Definitions(Case):
         text = service.render(u)
         self.assertEqual(u.file, self.user / ".config" / "systemd" / "user" / f"{u.name}.service")
         lines = set(text.splitlines())
-        for line in ("Restart=on-failure", "RestartSec=60", "KillMode=process", "WantedBy=default.target",
+        for line in ("Restart=on-failure", "RestartForceExitStatus=SIGHUP SIGINT SIGTERM SIGPIPE", "RestartSec=60", "KillMode=process", "WantedBy=default.target",
                      f"WorkingDirectory={self.home}",
                      f'ExecStart="{sys.executable}" "{REPO / "bin" / "sia"}" "--home" "{self.home}" "serve"'):
             self.assertIn(line, lines)
@@ -567,7 +567,8 @@ class Install(Case):
             with self.subTest(want):
                 self.service("install", Manager(print=ABSENT))
                 order, m = [], Manager(print=answer)
-                stop = lambda: (order.append("stop"), (0, ""))[1]  # noqa: E731
+                # The job must not start the dispatcher again when that one ends, before the manager unloads the job.
+                stop = lambda: (order.append("stop" if service.held(self.home) else "no mark"), (0, ""))[1]  # noqa: E731
                 with mock.patch.object(self.kernel, "stop", stop):
                     code, said = self.service("uninstall", lambda argv: (order.append(argv[1]), m(argv))[1])
                 self.assertEqual(code, 0, said)
@@ -641,10 +642,17 @@ class StopRule(Case):
         return subprocess.run([*SIA, "--home", str(self.home), *args], capture_output=True, text=True, timeout=60,
                               env=env, cwd=self.home)
 
-    def started(self) -> list[dict]:
+    def events(self, *names: str) -> list[dict]:
         f = self.home / "kernel" / "records" / "events.jsonl"
         lines = f.read_text().splitlines() if f.exists() else []
-        return [e for e in map(json.loads, lines) if e["event"] in ("serve_started", "start_refused")]
+        return [e for e in map(json.loads, lines) if e["event"] in names]
+
+    def started(self) -> list[dict]:
+        return self.events("serve_started", "start_refused")
+
+    def waits(self) -> list[dict]:
+        """It works and has nothing to do."""
+        return self.events("idle_waiting")
 
     def test_sia_stop_leaves_the_mark_even_when_nothing_is_running(self):
         # The service may be between a crash and its restart: the stop must still keep it down.
@@ -679,6 +687,21 @@ class StopRule(Case):
         doctor.make_home(self.home, 5, 60, None)
         subprocess.run([sys.executable, str(REPO / "tests" / "clean_home.py"), "--fake-agent", str(self.home / "kernel" / "config.json")],
                        check=True, capture_output=True, timeout=60)
+
+    def test_only_a_stop_keeps_it_down_whatever_it_was_at(self):
+        """The guard ends the dispatcher for a moment when it goes back to the Kernel before, and a system can end one too."""
+        self.working_home()
+        for ends, code in ((lambda p: p.terminate(), 3), (lambda p: self.sia("stop"), 0)):
+            before = len(self.waits())
+            p = subprocess.Popen([*SIA, "--home", str(self.home), "serve"], env={**os.environ, "SIA_SERVICE": "1"}, cwd=self.home,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(lambda p=p: (p.kill(), p.wait()))
+            until = time.monotonic() + 60
+            while len(self.waits()) == before and time.monotonic() < until:
+                time.sleep(0.1)
+            self.assertGreater(len(self.waits()), before)
+            ends(p)
+            self.assertEqual(p.wait(60), code)  # 0: launchd and systemd leave it down
 
     def test_a_damaged_record_is_a_reason_not_to_start_and_no_crash_after_it(self):
         self.working_home()

@@ -323,12 +323,15 @@ def apply_restart(p: Paths, kernel: str) -> bool:
 
 def why_it_left(p: Paths) -> str:
     """If the dispatcher just started from the Kernel rolled back to exited by itself within a few seconds: its last
-    words (say, a wrong Kernel config, refused to start)."""
+    words (say, a wrong Kernel config, refused to start). Not when another one works: the service may start its own
+    faster, and the second finds the lock taken."""
     if p.restarted is None:
         return ""
     try:
         p.restarted.wait(timeout=START_WAIT_SECONDS)
     except subprocess.TimeoutExpired:
+        return ""
+    if _lock_held(p.run_lock):
         return ""
     try:
         said = p.dispatcher_log.read_text(encoding="utf-8", errors="replace").strip()
