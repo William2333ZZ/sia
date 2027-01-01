@@ -44,7 +44,8 @@ On `master` since 0.4.0:
   way, the background service did not start it again. That could be the system, or the guard on its way back to the Kernel before.
   On Linux, run `sia service install` once to have that hold also while SIA is still starting.
 - Finished work is not lost when SIA's process is killed just while the change goes in, by a crash or a restart of the computer. SIA
-  goes on from there. Before, such work counted as failed and was done again, and now and then it stayed stuck.
+  goes on from there. Before, such work counted as failed and was done again, and now and then it stayed stuck. A stop while a check
+  ran could count as a failed check too.
 - When such a crash comes in the last moment of a delivery to your project, SIA still says how the work gets into your folder. And a
   pull request that SIA had opened just before does not stay open when the work then fails. Work that is in already does not go in
   a second time when somebody changed the same lines since. A lock file that git left behind in the crash no longer stops your

@@ -191,6 +191,7 @@ class Trial:
     def to_its_end(self, k, cfg, team, run: str, title: str, order: dict | None) -> None:
         """A Run without a process gets another one, if that is what the dispatcher gives it by itself."""
         for _ in range(6):
+            k.stop_switch.unlink(missing_ok=True)  # the next dispatcher forgets what stopped the one before it
             k.runs.recover()
             a = next((x for x in k.runs.all() if x["id"] == run), None)
             if a is None:  # new, or killed before it was on record: the Order is handed out

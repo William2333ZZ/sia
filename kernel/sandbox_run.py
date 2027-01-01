@@ -191,6 +191,8 @@ def _watched(k, a: dict, inst: launcher.Instance, launch: launcher.Launch, stdin
             _end(proc)
             break
         time.sleep(POLL_SECONDS)
+    if kind == "finished" and proc.returncode and k.stop_requested():
+        kind = "stopped"  # what stops SIA can end its programs at the same moment: the guard, or a computer that shuts down
     # The agent ended by itself; the child processes it started may not stay either, or it could keep changing
     # the work copy after review.
     kill_group(proc.pid, signal.SIGKILL)
