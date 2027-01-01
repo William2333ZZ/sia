@@ -212,6 +212,8 @@ class PrintedCommands(Case):
         python.unlink()
         python.symlink_to(other)
         self.assertEqual(says(), [sys.executable, str(kernels.entry()), *rest], "`sia` would start with another Python")
+        with mock.patch.dict(os.environ, SIA_GAVE_WAY="/Users/x/conda/bin/python3"):
+            self.assertEqual(says(), ["sia", *rest], "that other one gives way to this one each time (bin/sia)")
         python.unlink()
         python.symlink_to(sys.executable)
         command.unlink()

@@ -79,11 +79,12 @@ def elsewhere(home: Path) -> str:
 
 def sia(home: Path | None = None, *words: str) -> str:
     """The command line that runs this SIA (on that home, with those words), quoted to paste into a shell. It says `sia`
-    where that word starts this very SIA, as after install.sh. Else it names the file, with `python3` when that is the
+    where that word starts this very SIA, as after install.sh. Else it names the file, with `python3` when that leads to the
     Python running now, or that Python's own path. It names the home only where `sia` would mean another one."""
     entry, named = str(kernels.entry()), shutil.which("sia")
-    start = ["python3" if is_python3() else sys.executable, entry]
-    if is_python3() and named and os.path.isabs(named) and os.path.realpath(named) == os.path.realpath(entry):  # its first line asks for python3
+    python3 = is_python3() or "SIA_GAVE_WAY" in os.environ  # bin/sia sets that, and does the same with `python3` the next time
+    start = ["python3" if python3 else sys.executable, entry]
+    if python3 and named and os.path.isabs(named) and os.path.realpath(named) == os.path.realpath(entry):  # its first line asks for python3
         start = ["sia"]
     return shlex.join([*start, *(["--home", str(home)] if home and not needs_no_name(home) else []), *words])
 
@@ -146,12 +147,12 @@ def shown(checks: list[Check]) -> list[str]:
 
 def _python() -> Check:
     here = f"Python {'.'.join(map(str, sys.version_info[:3]))} at {sys.executable}"
-    fix = ("Run SIA with Python {}.{} or newer installed {}, such as Homebrew's on macOS (`brew install python`) or your "
-           "package manager's on Linux: {} {} ...".format(
-               *MINIMUM_PYTHON, launcher.OUTSIDE_HIDDEN, launcher.SYSTEM_PYTHON if launcher.SYSTEM == "linux" else "python3",
-               shlex.quote(str(kernels.entry()))))
+    needed = f"Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer"
+    fix = (f"Run SIA with {needed} installed {launcher.OUTSIDE_HIDDEN}, such as your package manager's: {launcher.SYSTEM_PYTHON} "
+           f"{shlex.quote(str(kernels.entry()))} ..." if launcher.SYSTEM == "linux" else
+           f"Install {needed} {launcher.OUTSIDE_HIDDEN}, such as Homebrew's: `brew install python`. SIA finds it by itself then.")
     if sys.version_info < MINIMUM_PYTHON:
-        return Check(False, f"{here}: SIA needs Python {MINIMUM_PYTHON[0]}.{MINIMUM_PYTHON[1]} or newer", fix)
+        return Check(False, f"{here}: SIA needs {needed}", fix)
     if why := launcher.python_problem():
         return Check(False, f"{here}: {why}, and SIA's own part and the checks run on it there", fix)
     return Check(True, here)

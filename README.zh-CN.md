@@ -73,7 +73,7 @@ sia demo
 
 | 想做的事 | 需要 |
 |---|---|
-| 跑演示，并在浏览器里看 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。在 Linux 上还要有 bubblewrap。 |
+| 跑演示，并在浏览器里看 | `git`，以及 Python 3.10 或更新的版本。在 Mac 上，Python 要装在个人文件夹之外，比如用 [Homebrew](https://brew.sh) 装，因为 macOS 自带的太旧。不管你的终端启动的是哪个 `python3`，SIA 都会自己找到它。在 Linux 上还要有 bubblewrap。 |
 | 用在自己的项目上 | 再加 Cursor 和一个模型服务，下面有说明。项目就是这台电脑上的一个文件夹。它还不是 git 仓库也没关系，SIA 可以帮你变成仓库。最好有一条能测试它的命令：没有测试的话，每个改动只有 Review 会看。请留出 2 GB 的空闲磁盘空间。 |
 | 换用 Gemini | Google 的命令行程序 [Antigravity](https://github.com/google-antigravity/antigravity-cli)，再加一个开通了付费的 Gemini API key。步骤见[用 Gemini 干活](#用-gemini-干活)。 |
 | 换用 Claude Code | [Claude Code](https://claude.com/claude-code) 加 Claude 订阅，用 `sia start --agent claude-code` 设置。其他程序要多做一些设置：在 Mac 上能用 Codex 或 MiniMax Code，在 Linux 上能用 OpenCode。 |
