@@ -14,7 +14,7 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel import doctor, gates, login_check, ownership, supply, versions
+from kernel import doctor, gates, login_check, ownership, supply, versions, wish
 from kernel.github_channel import FakeGitHub
 from kernel.supervisor import Kernel
 from tests import model_service
@@ -164,6 +164,9 @@ class AskedByTheKernel(Case):
                          {"program": "cursor", "model": MODEL, "came": "draft", "project": "shop"})
         self.assertEqual((e["tokens"]["input"], e["tokens"]["output"]), (12, 1))
         self.assertGreaterEqual(e["seconds"], 0)
+
+    def test_the_later_steps_of_a_big_wish_stand_where_the_page_looks_for_them(self):
+        self.assertIn("`## Later, not part of it`, each on one line that begins with `- `", " ".join(wish.RULES.read_text().split()))
 
     def test_what_comes_goes_into_the_next_call_as_it_is(self):
         self.service.plays = [says(QUESTION), says(DRAFT), says({**DRAFT, "title": "Five rows"})]

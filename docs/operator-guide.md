@@ -338,10 +338,11 @@ used up or whose login does not work is passed over. When that is so with all of
 none. The program gets what SIA has of the project on this computer: the goal, the command for the tests, the names of the
 files, the beginning of the README and the open issues (of Orders on GitHub, those that you said yes to). It answers with a
 draft, or with one question that only you can decide. An issue is one step, about what one builder does in a day. When you
-want more than that, the draft is the first step, and its end lists the others for your next issues. Nothing is filed until
-you send the draft, and it works while SIA is paused too. SIA's log holds none of your words. They are in the folder of the
-call, and `work/wish/` in the home keeps the last 20 of those. MiniMax Code keeps its conversations in its own data folder
-as well (`mcode.data_dir` in the [config](#config)), and SIA deletes none of them.
+want more than that, the draft is the first step and lists the others under "Later, not part of it". Once a step is done,
+the page of that issue has **Ask for the Next Step…**. It opens the form with the first of them and takes the rest along.
+Nothing is filed until you send it, and it works while SIA is paused too. SIA's log holds none of your words. They are in
+the folder of the call, and `work/wish/` in the home keeps the last 20 of those. MiniMax Code keeps its conversations in its
+own data folder as well (`mcode.data_dir` in the [config](#config)), and SIA deletes none of them.
 
 The link it prints is the key to the page: with it anybody on this computer can answer SIA and start work as you, so give it
 to nobody. A program that you let control your browser can do that too.

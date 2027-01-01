@@ -53,7 +53,8 @@ On `master` since 0.4.0:
 - On the page, "Let SIA Write It" makes a full issue of what you say in your own words, or asks the one thing that only you can
   decide. It works with every program that SIA works with. Before, the button was there only for people who have Claude Code. The
   page calls the new command `sia order write` for it, and nothing is filed before you send it. When you want more than one
-  issue can hold, the draft is its first step and lists the others.
+  issue can hold, the draft is its first step and lists the others. Once a step is done, its page has the next one
+  ready to send.
 
 ## 0.4.0 (2026-12-31)
 
