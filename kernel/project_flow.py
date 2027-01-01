@@ -11,13 +11,14 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import re
 import shutil
 import stat
 import tempfile
 from pathlib import Path
 
-from kernel import (agents, candidate_checks, desks, kernel_flow, landing, launcher, line_packages, own_folder, project_tree,
-                    projects, publish, review_copy, runs, step, supply, zone_copy)
+from kernel import (agents, candidate_checks, desks, github_channel, kernel_flow, landing, launcher, line_packages, own_folder,
+                    project_tree, projects, publish, review_copy, runs, step, supply, zone_copy)
 from kernel.limits import ConfigError
 from kernel.records import brief, given_pull_request
 
@@ -463,17 +464,36 @@ def _checks(k, a: dict, cfg, tree: Path, keep: dict | None = None) -> tuple[str,
     return kind, failure
 
 
-def _title(a: dict) -> str:
-    item = desks.order_of(a) or {}
-    title = a.get("pr_title") or (f"{item.get('title', '')}" if item else a["request"])
-    return brief(f"SIA: {title} ({a['id']})", 120)
+def _elsewhere(k, a: dict, p: project_tree.Project) -> bool:
+    """Whether p is on GitHub and this Run's Order on this computer, so that the Order's number would name something else there."""
+    return bool(desks.order_of(a)) and not p.here and desks.of_run(k, a).here
+
+
+# A number as #12 and the word before it, or what stays: code, an address, a link within the page. In &#39; it is no number of a thing.
+_NUMBER = re.compile(rf"(?P<kept>{github_channel.VERBATIM}|\]\(#[^)\n]*\))"
+                     r"|(?<![A-Za-z0-9_/&])(?P<word>Orders? )?#(?P<number>[0-9]{1,9})(?![A-Za-z0-9_])", re.MULTILINE | re.IGNORECASE)
+
+
+def _said(k, a: dict, p: project_tree.Project, text: str) -> str:
+    """Words for the pull request, which may name an Order as #12, as the agents hear it. GitHub has another #12 or none, and closes that
+    one for a "Closes #12". A number that no Order on this computer has stays, because it can only mean something there."""
+    if not _elsewhere(k, a, p):
+        return text
+    orders = desks.of_run(k, a).gh
+    return _NUMBER.sub(lambda m: f"Order {int(m['number'])}" if m["number"] and (m["word"] or orders.get_issue(int(m["number"]))) else m[0], text)
+
+
+def _title(k, a: dict, p: project_tree.Project) -> str:
+    title = a.get("pr_title") or (desks.order_of(a) or {}).get("title") or a["request"]
+    return brief(f"SIA: {_said(k, a, p, title)} ({a['id']})", 120)
 
 
 def _body(k, a: dict, p: project_tree.Project, merge: bool) -> str:
     item = desks.order_of(a) or {}
     sia_repo = (a.get("order") or k.config.raw().get("github") or {}).get("repo")
-    ref = f"{sia_repo}#{item['number']}" if sia_repo and item else (f"#{item['number']} (a SIA Order)" if item else "none")
-    lines = [a.get("change_note") or "(no change note was written)", "", "---", "",
+    ref = (f"number {item['number']} of those kept on the computer where SIA runs, so there is no link to it" if _elsewhere(k, a, p) else
+           f"{sia_repo}#{item['number']}" if sia_repo and item else (f"#{item['number']} (a SIA Order)" if item else "none"))
+    lines = [_said(k, a, p, a.get("change_note") or "") or "(no change note was written)", "", "---", "",
              f"- The Order: {ref}",
              publish.by_ai(a),
              f"- Run {a['number']} ({a['id']}), started from {str(a['project'].get('first_base') or 'an empty repo')[:12]} on {p.branch}",
@@ -484,26 +504,27 @@ def _body(k, a: dict, p: project_tree.Project, merge: bool) -> str:
              "- SIA's Kernel pushed and opened this PR" + (" and merged it" if merge else "; a person merges it")
              + "; the programs above cannot push to this repo."]
     if a.get("pr_body"):
-        lines += ["", publish.FROM_IMPLEMENT, "", a["pr_body"]]
+        lines += ["", publish.FROM_IMPLEMENT, "", _said(k, a, p, a["pr_body"])]
     return "\n".join(lines)[:publish.COMMENT_LIMIT]
 
 
 def _deliver(k, a: dict, p: project_tree.Project, gh, repo: Path, head: str, tree: str, merge: bool) -> int:
-    sha = project_tree.git(repo, "commit-tree", tree, "-p", head, stdin=f"{_title(a)}\n").strip()
+    title = _title(k, a, p)
+    sha = project_tree.git(repo, "commit-tree", tree, "-p", head, stdin=f"{title}\n").strip()
     branch = f"{projects.BRANCH_PREFIX}{a['id']}"
     project_tree.push(gh, repo, sha, f"refs/heads/{branch}", force=True)
     number = gh.find_pr(branch)
     body = _body(k, a, p, merge)
     if number is None or (gh.get_pr(number) or {}).get("state") != "open":
-        number = gh.open_pr(_title(a), body, branch, p.branch)
+        number = gh.open_pr(title, body, branch, p.branch)
     else:
-        gh.edit_pr(number, _title(a), body)
+        gh.edit_pr(number, title, body)
     a["project"].update(pr=number, head=sha)
     k.runs.save(a)
     k.record.event("project_pr_opened", a["id"], project=p.name, pr=number, branch=branch)
     if not merge:
         return number
-    gh.merge_pr(number, sha, _title(a), f"The Order's checks passed; merged by SIA's Kernel ({a['id']})")
+    gh.merge_pr(number, sha, title, f"The Order's checks passed; merged by SIA's Kernel ({a['id']})")
     a["project"]["merged"] = True
     k.runs.save(a)
     k.record.event("project_pr_merged", a["id"], project=p.name, pr=number)
@@ -576,7 +597,8 @@ def close_pr(k, a: dict, why: str) -> None:
     pr = a["project"].get("pr")
     if pr and not a["project"].get("merged"):
         try:
-            project_tree.channel(k, project_tree.project(a)).close_pr(pr, f"Not merged: {why.rstrip('.')}.")
+            p = project_tree.project(a)
+            project_tree.channel(k, p).close_pr(pr, f"Not merged: {_said(k, a, p, why.rstrip('.'))}.")
         except ConfigError as e:
             k.record.event("project_pr_failed", a["id"], error=brief(str(e), 300))
 

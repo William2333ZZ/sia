@@ -698,7 +698,7 @@ class SupplierNames(unittest.TestCase):
 GH_READS = {
     "visibility": {("repo", "view")}, "labels": {("label", "list")}, "get_issue": {("issue", "view")},
     "list_issues": {("issue", "list")}, "list_finished": {("issue", "list")}, "read_file": {("api", "?")}, "files": {("api", "?")},
-    "find_pr": {("pr", "list")}, "get_pr": {("pr", "view")}, "open_prs": {("pr", "list")}, "pr_diff": {("pr", "diff")},
+    "find_pr": {("pr", "list"), ("api", "user")}, "get_pr": {("pr", "view")}, "open_prs": {("pr", "list")}, "pr_diff": {("pr", "diff")},
 }
 GH_WRITES = {("issue", "create"), ("issue", "edit"), ("issue", "comment"), ("issue", "close"), ("issue", "reopen"),
              ("label", "create"),

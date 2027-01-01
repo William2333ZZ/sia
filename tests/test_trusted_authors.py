@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 from unittest import mock
 
-from kernel import config, desks, github_channel, limits, order_ops, order_queue, picking, project_tree, projects
+from kernel import config, desks, github_channel, limits, order_ops, order_queue, picking, project_flow, project_tree, projects
 from kernel.github_channel import FakeGitHub, GhGitHub
 from kernel.supervisor import Kernel
 from tests import test_picking
@@ -68,6 +68,8 @@ elif args[:2] == ["pr", "list"]:
         {"number": 10, "state": "OPEN", "isCrossRepository": True, "author": {"login": "own"}},   # from a fork
         {"number": 11, "state": "OPEN", "isCrossRepository": False, "author": {"login": "mallory"}, "body": "MARK-STRANGER-PR"},
         {"number": 13, "state": "OPEN", "author": {"login": "own"}},                              # gh said nothing
+        *([{"number": 14, "state": "OPEN", "isCrossRepository": False, "author": {"login": "Works-Here"}},
+           {"number": 15, "state": "OPEN", "isCrossRepository": True, "author": {"login": "works-here"}}] if "sia/a-0002" in args else []),
         {"number": 12, "state": "CLOSED", "isCrossRepository": False, "author": {"login": "own"}}) if state in ("all", p["state"].lower())]))
 elif args[:2] == ["pr", "diff"]:
     sys.stdout.buffer.write(b"+one\r\n+caf\xe9\n")
@@ -78,6 +80,8 @@ elif args[:2] == ["repo", "view"]:
     print(json.dumps({"isPrivate": False, "hasIssuesEnabled": True}))
 elif args[:2] == ["label", "list"]:
     print(json.dumps([{"name": "ready-for-agent"}]))
+elif args[:2] == ["api", "user"]:
+    print("Works-HERE")
 elif args[:1] == ["api"]:
     print("# goal" if "-H" in args else json.dumps({"tree": [{"path": "docs", "type": "tree"}, {"path": "docs/GOAL.md", "type": "blob"}], "truncated": "all" in sys.argv[-1]}), end="")
 '''
@@ -108,6 +112,7 @@ class RealChannel(unittest.TestCase):
         self.assertEqual([[i["number"] for i in x] for x in seen["list_issues"]], [[1], [1]])
         self.assertEqual([i["number"] for i in seen["list_finished"]], [1])
         self.assertEqual(seen["find_pr"], 12, "not the fork's, not the stranger's, not one gh said nothing about")
+        self.assertEqual(gh.find_pr("sia/a-0002"), 14, "SIA's own, in a repository that its account does not own")
         self.assertEqual([(p["number"], p["closes"]) for p in seen["open_prs"]], [(13, [1]), (10, [1])], "not the stranger's, not the closed one")
         self.assertEqual(seen["pr_diff"].encode(errors="surrogateescape"), b"+one\r\n+caf\xe9\n", "byte for byte")
         self.assertEqual(seen["files"], ["docs/GOAL.md"])
@@ -119,21 +124,29 @@ class RealChannel(unittest.TestCase):
 
     def test_a_project_that_everyone_may_read_still_takes_nothing_from_a_stranger(self):
         """This made-up GitHub says that the repo is public. The person's word lets SIA write there, and nobody else in."""
-        raw = {"github": {"kind": "gh", "repo": "own/sia"}, "projects": {"front": {"repo": "own/r", "check": ["true"], "public": "own/r"}}}
+        for github in ({"kind": "gh", "repo": "own/sia"}, {"kind": "local"}):
+            with self.subTest(github=github):
+                gh, desk = self.front(github)
+                gh.must_be_private()  # does not raise: SIA may write
+                self.assertEqual((desk.why_not_writable(), gh.visibility()["private"]), ("", False))
+                self.assertEqual(gh.find_pr("sia/a-0001"), 12, "the Kernel's own: not the fork's, not the stranger's")
+                self.assertEqual([i["number"] for i in desk.gh.list_issues()], [1])
+                self.assertEqual([desk.gh.get_issue(n) for n in (2, 3, 4)], [None, None, None])
+                nothing_untrusted(self, json.dumps([gh.get_pr(12), desk.gh.get_issue(1), desk.gh.list_issues()]), "a public project")
+                self.assertEqual(order_ops.why_not_approvable(desk, 2, desk.gh.get_issue(2)).split(" (")[0],
+                                 "front#2 does not exist, or was not opened by a trusted account")
+                gh, desk = self.front({**github, "trusted_authors": ["Mallory"]})
+                self.assertEqual((gh.find_pr("sia/a-0001"), desk.gh.get_issue(2)["number"]), (11, 2), "the person's list counts for a project too")
+
+    def front(self, github: dict) -> tuple:
+        """The project own/r in a home whose config says this of GitHub: its channel, and the desk with its Orders."""
+        raw = {"github": github, "projects": {"front": {"repo": "own/r", "check": ["true"], "public": "own/r"}}}
         (self.gh_path.parent / "config.json").write_text(json.dumps(raw))
         k = SimpleNamespace(kernel_dir=self.gh_path.parent, config=config.Config(self.gh_path.parent))
         made_up = mock.patch.object(github_channel.launcher, "find", lambda name: SimpleNamespace(path=str(self.gh_path)))
         made_up.start()
         self.addCleanup(made_up.stop)
-        gh, desk = project_tree.channel(k, projects.registered(k)["front"]), desks.Desk(k, name="front", repo="own/r")
-        gh.must_be_private()  # does not raise: SIA may write
-        self.assertEqual((desk.why_not_writable(), gh.visibility()["private"]), ("", False))
-        self.assertEqual(gh.find_pr("sia/a-0001"), 12, "the Kernel's own: not the fork's, not the stranger's")
-        self.assertEqual([i["number"] for i in desk.gh.list_issues()], [1])
-        self.assertEqual([desk.gh.get_issue(n) for n in (2, 3, 4)], [None, None, None])
-        nothing_untrusted(self, json.dumps([gh.get_pr(12), desk.gh.get_issue(1), desk.gh.list_issues()]), "a public project")
-        self.assertEqual(order_ops.why_not_approvable(desk, 2, desk.gh.get_issue(2)).split(" (")[0],
-                         "front#2 does not exist, or was not opened by a trusted account")
+        return project_tree.channel(k, projects.registered(k)["front"]), desks.Desk(k, name="front", repo="own/r")
 
     def test_the_allowlist_adds_accounts_by_login_in_any_case(self):
         gh = self.channel("friend")
@@ -290,12 +303,16 @@ class KeychainNextToAPublicRepo(ParallelCase):
         base = json.loads(f.read_text())
         project = {"repo": "own/front", "branch": "main", "check": ["true"]}
         with mock.patch.object(Kernel, "keychain", new_callable=mock.PropertyMock) as keychain:
-            for kc, public, kind, refused in ((True, True, "fake", True), (True, False, "fake", False), (False, True, "fake", False),
-                                              (True, True, "local", False)):  # without GitHub nothing is public
-                with self.subTest(keychain=kc, public=public, kind=kind):
+            for kc, public, github, refused in (
+                    (True, True, {"kind": "fake"}, True), (True, False, {"kind": "fake"}, False), (False, True, {"kind": "fake"}, False),
+                    (True, True, {"kind": "local"}, True), (False, True, {"kind": "local"}, False),
+                    (True, False, {"kind": "local", "public": True}, False)):  # SIA's own Orders are here, so that says nothing
+                with self.subTest(keychain=kc, public=public, github=github):
                     keychain.return_value = kc
                     said = {"public": "own/front"} if public else {}
-                    f.write_text(json.dumps({**base, "github": {"kind": kind}, "projects": {"front": {**project, **said}}}))
+                    f.write_text(json.dumps({**base, "github": github, "projects": {"front": {**project, **said}}}))
+                    self.assertEqual(bool(project_flow.keychain_problem(k, {"programs": {"implementer": "claude-code"}})), kc,
+                                     "a Run for it does not start then, also when its repository is private")
                     if refused:
                         with self.assertRaisesRegex(limits.ConfigError, "everyone may read what SIA writes for the project front.*claude-login"):
                             k.config.startable(k)

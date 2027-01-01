@@ -177,17 +177,18 @@ def _tool(name: str, required: bool, fix: str, found: launcher.Found | None = No
 
 
 def _gh(raw: dict | None) -> list[Check]:
-    """gh: required when the home's queue is on GitHub; useful anyway, to onboard a project from GitHub."""
+    """gh: required when the home's queue or a project is on GitHub; useful anyway, to onboard a project from GitHub."""
     queue = (raw or {}).get("github") if isinstance((raw or {}).get("github"), dict) else None
-    required = bool(queue) and queue.get("kind") != "local"
+    required = bool(queue) and (queue.get("kind") != "local" or not all(p.here for p in projects.registry(raw)[0].values()))
     found, login, why = github_channel.gh_account()
     only = "" if required else "Only Orders or projects on GitHub need it. "
     there = _tool(found.name, required, f"{only}Install it (https://cli.github.com; on macOS `brew install gh`), then "
-                                        "`gh auth login`.", found)
+                                        f"`{github_channel.LOG_IN}`.", found)
     if not there.ok:
         return [there]
     if why:
-        return [there, Check(False if required else None, why, f"{only}Log in: `gh auth login`.")]
+        fix = "Look at the internet connection." if login is None else f"Log in: `{github_channel.LOG_IN}`."
+        return [there, Check(False if required else None, why, f"{only}{fix}")]
     return [there, Check(True, f"gh is logged in as {login}")]
 
 
@@ -631,7 +632,7 @@ def init(argv: list[str]) -> int:
     lines += ["", "Next:"]
     steps = [f"{me} {agent.login}    (you run it once: {_stores(agent)})",
              f"{me} doctor    (it checks this machine and the home)",
-             f'{me} project onboard <your project folder> --check "<test command>" --dry-run',
+             f'{me} project onboard <your project folder, or owner/repo> --check "<test command>" --dry-run',
              f"{me} serve"]
     lines += [f"  {n}. {step}" for n, step in enumerate(steps, 1)]
     print("\n".join(lines))

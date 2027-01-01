@@ -224,9 +224,9 @@ def keychain_exposed(k) -> str:
     if not k.keychain:
         return ""
     gh = k.config.raw().get("github")
-    if not isinstance(gh, dict) or gh.get("kind") == "local":
-        return ""  # no GitHub at all, or the local queue: nothing is public
-    if _declared_public(k) is not False:
+    if not isinstance(gh, dict):
+        return ""  # no GitHub at all: nothing is public
+    if not sia(k).here and _declared_public(k) is not False:
         where = "the Kernel config says github.public: true"
     elif said := [p.name for p in _registered(k).values() if p.public is not False]:
         where = f"the Kernel config says that everyone may read what SIA writes for the project {said[0]}"
@@ -275,6 +275,11 @@ class _PrivateOnly:
 def sia(k) -> Desk:
     """SIA's own desk."""
     return Desk(k)
+
+
+def orders_of(k, p) -> Desk:
+    """The desk that the Orders of the project p are on: its own, or SIA's, where a label points at it."""
+    return Desk(k, name=p.name, repo=p.repo) if p.own_queue else sia(k)
 
 
 def own_queues(k) -> list[Desk]:

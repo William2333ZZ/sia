@@ -26,10 +26,11 @@ kernel/publish.py).
 
 Who counts (ADR-0036). GitHub data enters the Kernel only through this file, and only what a trusted account wrote
 gets past it: an issue opened by anyone else is not there (get_issue is None, a listing leaves it out), a comment
-by anyone else is dropped, and find_pr never names a pull request from a fork or by anyone else. Trusted on a repo
-is the account that owns it plus github.trusted_authors in the Kernel config, by the login GitHub reports, never by
-text. No login (a deleted account, a field gh left out) is not trusted. The local queue has no other writer and
-no filter. Listings ask GitHub for each trusted login's issues alone, so strangers' issues cannot crowd them out.
+by anyone else is dropped, and find_pr never names a pull request from a fork or by anyone else but the account that gh
+is logged in as, which opens SIA's own. Trusted on a repo is the account that owns it plus github.trusted_authors in the
+Kernel config, by the login GitHub reports, never by text. No login (a deleted account, a field gh left out) is not
+trusted. The local queue has no other writer and no filter. Listings ask GitHub for each trusted login's issues alone,
+so strangers' issues cannot crowd them out.
 """
 
 from __future__ import annotations
@@ -124,8 +125,8 @@ class GitHubChannel(Protocol):
     def open_pr(self, title: str, body: str, head: str, base: str) -> int: ...
 
     def find_pr(self, head: str) -> int | None:
-        """The PR opened from branch head (an open one first); None when there is none. Never one from a fork or one
-        a trusted account did not open."""
+        """The PR opened from branch head (an open one first); None when there is none. Never one from a fork, and only one that a
+        trusted account opened or the one that gh is logged in as: SIA opens its own so, also where an organization owns the repo."""
 
     def get_pr(self, number: int) -> dict | None:
         """{"number", "title", "body", "head", "base", "state" (open / closed / merged)}. No comments: anyone can
@@ -551,29 +552,35 @@ def _login(raw: dict) -> str | None:
     return (raw.get("author") or {}).get("login") or None
 
 
-def gh_account() -> tuple[launcher.Found, str, str]:
-    """Where gh is on this machine and who it is logged in as, for `sia doctor`: (found, login, "") or (found, "", what
-    is wrong, in plain words). It asks GitHub for the account's name only (gh api user), never a token."""
+def gh_account() -> tuple[launcher.Found, str | None, str]:
+    """Where gh is on this machine and who it is logged in as: (found, login, "") or (found, "", what is wrong, in plain
+    words). The login is None when GitHub gave no answer, because then nobody knows. It asks GitHub for the account's name
+    only (gh api user), never a token."""
     found = launcher.find("gh")
     login, why = _account(found) if found.path else ("", found.missing())
     return found, login, why
 
 
-def _account(found: launcher.Found) -> tuple[str, str]:
+LOG_IN = "gh auth login"
+
+
+def _account(found: launcher.Found) -> tuple[str | None, str]:
     try:
         p = subprocess.run([found.path, "api", "user", "--jq", ".login"], capture_output=True, text=True,
                            timeout=GH_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL, env=launcher.outside_env())
     except (OSError, subprocess.TimeoutExpired) as e:
-        return "", f"gh did not answer ({type(e).__name__})"
-    if p.returncode != 0 or not p.stdout.strip():
-        return "", f"gh is not logged in, or cannot reach GitHub (it said: {' '.join(p.stderr.split())[-200:]})"
-    return p.stdout.strip(), ""
+        return None, f"gh did not answer ({type(e).__name__})"
+    if p.returncode == 0 and p.stdout.strip():
+        return p.stdout.strip(), ""
+    if p.returncode == 4 or "HTTP 401" in p.stderr:  # nobody is logged in (`gh help exit-codes`), or GitHub takes the login no longer
+        return "", "gh is not logged in"
+    return None, f"gh got no answer from GitHub (it said: {' '.join(p.stderr.split())[-200:]})"
 
 
-# An @ in front of a name, or what is left as it is: a fenced block, inline code on one line, an address. GitHub calls
-# nobody from those.
-_CALLS = re.compile(r"(?P<kept>^ {0,3}(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*? {0,3}(?P=fence)[`~]*[ \t\r]*$"
-                    r"|(?<![`\\])`[^`\n]+`(?!`)|https?://[^\s<>()]+)|(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", re.MULTILINE)
+# Where GitHub reads no name and no number: a fenced block, inline code on one line, an address (to compile with re.MULTILINE).
+VERBATIM = (r"^ {0,3}(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*? {0,3}(?P=fence)[`~]*[ \t\r]*$"
+            r"|(?<![`\\])`[^`\n]+`(?!`)|https?://[^\s<>()]+")
+_CALLS = re.compile(rf"(?P<kept>{VERBATIM})|(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", re.MULTILINE)
 
 
 def calls_nobody(text: str) -> str:
@@ -773,10 +780,13 @@ class GhGitHub:
         return int(m.group(1))
 
     def find_pr(self, head):
-        # --head matches a fork's branch of the same name too: only this repo's own branch, opened by a trusted account.
-        prs = json.loads(self._run("pr", "list", "--head", head, "--state", "all", "--json",
-                                   "number,state,isCrossRepository,author"))
-        prs = [p for p in prs if p.get("isCrossRepository") is False and trusts(self.trusted, _login(p))]
+        # --head matches a fork's branch of the same name too: only this repo's own branch.
+        prs, trusted = json.loads(self._run("pr", "list", "--head", head, "--state", "all", "--json",
+                                            "number,state,isCrossRepository,author")), self.trusted
+        prs = [p for p in prs if p.get("isCrossRepository") is False]
+        if not all(trusts(trusted, _login(p)) for p in prs):
+            trusted |= {self._run("api", "user", "--jq", ".login", anywhere=True).strip().lower()}
+        prs = [p for p in prs if trusts(trusted, _login(p))]
         prs.sort(key=lambda p: (str(p["state"]).lower() != "open", -p["number"]))
         return prs[0]["number"] if prs else None
 

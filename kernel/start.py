@@ -417,8 +417,8 @@ class Guide:
 
     def first_order(self) -> None:
         k, p = Kernel(self.home), self.project
-        desk = desks.named(k, p.name) if p.own_queue else desks.sia(k)
-        number = "<the number it gave>" if desk.gh.list_issues() else desk.show(1).lstrip("#")
+        desk = desks.orders_of(k, p)
+        number = desk.show("<number>").lstrip("#") if not desk.here else "<the number it gave>" if desk.gh.list_issues() else desk.show(1).lstrip("#")
         home = [] if doctor.needs_no_name(self.home) else [f"    export SIA_HOME={shlex.quote(str(self.home))}"]
         alias = [] if doctor.sia() == "sia" else [f"    alias sia={shlex.quote(doctor.sia())}"]
         use = "These two lines make `sia` a command in this terminal. To keep it, add them" if home and alias else \
@@ -438,13 +438,16 @@ class Guide:
                 "  To keep SIA working, type `sia serve` instead: it stays up and takes each Order you approve.",
                 "  `sia service start` has the system do that."]
         say(*([f"  {use} to your shell's start-up", "  file:", *home, *alias, ""] if home or alias else []),
-            "  Write the Order in a file, order.md, in the folder where you type these commands: one thing to change,",
-            f"  where it is, and what counts as done. SIA works from this text alone. Then {then}:",
-            f'    sia order add --project {p.name} --title "<the change in one line>" --body-file order.md',
-            f"    sia approve {number}", *run, "", *after, "",
+            *(["  Write the Order in a file, order.md, in the folder where you type these commands: one thing to change,",
+               f"  where it is, and what counts as done. SIA works from this text alone. Then {then}:",
+               f'    sia order add --project {p.name} --title "<the change in one line>" --body-file order.md',
+               f"    sia approve {number}"] if desk.here else [
+               "  An Order is one thing to change, where it is, and what counts as done. SIA works from this text alone.",
+               f"  To file it, {onboard.how_to_file(k, k.config.raw(), p)}."]), *run, "", *after, "",
             f"  Approval locks the text. The Run uses your plan and stops at {_caps(k.config.raw())}.",
-            f"  `sia status` says how it goes, and `sia changes {number}` what it changed. Then bring it into your folder:",
-            f"    sia project bring {p.name}", "")
+            f"  `sia status` says how it goes, and `sia changes {number}` what it changed" + (". Then bring it into your folder:" if p.here else
+                                                                                         " and where its pull request is."),
+            *([f"    sia project bring {p.name}"] if p.here else []), "")
         say(*(["  To watch all this in your browser, click SIA among your apps.", f"  You find it so: {desktop.find()}."] if self.app() else [
             "  To watch all this in your browser, type this in a second terminal and leave it running:",
             f"    {doctor.sia(self.home, 'open')}"]))

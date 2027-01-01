@@ -282,7 +282,9 @@ class Onboarding(Case):
             with self.subTest(said):
                 data = gh._load()
                 gh._write({**data, "private": True, "fail": {}, **change})
-                self.assertIn(said, self.onboard(*FRONT, expect=2))
+                out = self.onboard(*FRONT, expect=2)
+                self.assertIn(said, out)
+                self.assertNotIn("no folder", out, "here that name is a repository's, also where there is such a folder")
                 self.assertEqual(self.snapshot(), before)
 
     def public_repo(self) -> None:
@@ -307,7 +309,7 @@ class Onboarding(Case):
                 said = self.onboard(*FRONT, *more, expect=2)
                 self.assertIn("run the same command with --public", said)
                 for read in ("its commits and pull requests, with the Order's title, what changed and why, your check command, the programs "
-                             "that did the work and the name of the repository with your Orders",
+                             "that did the work and, when your Orders are on GitHub, the name of their repository",
                              "on issues there, the Orders that SIA writes or changes, its questions, your answers and its reasons"):
                     self.assertIn(read, said, "what everyone could read")
             self.assertIn("run the same command with --public", self.asked(expect=2, more=("--dry-run",)), "a look only asks nothing")
@@ -1423,13 +1425,12 @@ class LocalQueue(LocalHome):
         self.assertEqual(self.home.sia(*shlex.split(line)).returncode, 0)
         self.onboard(str(none), "--check", "test -f a.txt")
 
-    def test_a_home_that_keeps_its_own_orders_takes_folders_only(self):
+    def test_a_folder_that_is_named_as_a_repository_is_written_is_a_folder(self):
         self.local_home()
         before = self.snapshot()
-        out = self.onboard("ann/shop", "--check", CHECK, expect=2)
-        self.assertIn("name your own folder of it: `git clone https://github.com/ann/shop.git` makes one", out)
-        self.assertNotIn("can be reached", out)
-        self.assertIn("takes a project from a folder here", self.home.sia("project", "add", "shop", "ann/shop", "--check", CHECK).stdout)
+        out = self.onboard("local/shop", "--check", CHECK, expect=2)
+        self.assertIn("there is no folder local/shop here", out)
+        self.assertIn("name your own folder of it: `git clone https://github.com/local/shop.git` makes one", out)
         self.assertEqual(self.snapshot(), before)
         self.workdir(self.home.path / "code/app", {"README.md": "an app\n"})
         subprocess.run([*SIA, "--home", str(self.home.path), "project", "onboard", "code/app", "--check", CHECK],

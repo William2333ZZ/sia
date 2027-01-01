@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import github_channel, kernel_pr, limits, order_drafts, project_flow, projects, publish, review_copy, workflow_host
+from kernel import github_channel, kernel_pr, limits, order_drafts, project_flow, project_tree, projects, publish, review_copy, workflow_host
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -236,7 +236,7 @@ class PullRequest(Case):
     def setUp(self):
         super().setUp()
         self.gh = github_channel.FakeGitHub(self.root / "gh" / "fake.json", "own/repo")
-        patcher = mock.patch.object(review_copy.desks, "of_run", lambda k, a: types.SimpleNamespace(gh=self.gh))
+        patcher = mock.patch.object(review_copy.desks, "of_run", lambda k, a: types.SimpleNamespace(gh=self.gh, here=False))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -345,7 +345,7 @@ class PullRequest(Case):
         with mock.patch.multiple(kernel_pr, _publishing=lambda *_: True, _push_branch=lambda *_: "its commit"), \
                 mock.patch.object(kernel_pr.desks, "sia", lambda k: types.SimpleNamespace(gh=gh)):
             kernel_pr.open_pr(self.k, a, settings, None, None, "What it changes.\n")
-        shop = types.SimpleNamespace(name="shop", branch="main", has_tests=False)
+        shop = project_tree.Project("shop", "ann/shop", "main", ("true",))
         for text in (publish._body(self.k, a), project_flow._body(self.k, a, shop, False), gh.open_pr.call_args.args[1]):
             self.assertIn("- It was given pull request #40 to begin with", text.splitlines())
 

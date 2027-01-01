@@ -341,23 +341,25 @@ class NotTheWork(Case):
     """A model service that has nothing for anybody while a Run works, and nobody there. No Run is lost for it and none waits for a person:
     all goes on by itself once the service answers again, however long that took. The person hears of it once."""
 
-    def away(self, says, stop_kind: str, *orders: str, seconds: float = 8) -> None:
+    def away(self, says, stop_kind: str, *orders: str, seconds: float = 8, tried=lambda: True) -> None:
+        """The service says the same for so many seconds, and until `tried`: a busy machine needs longer for as many tries."""
         orders = orders or ("One",)
         self.write(self_resume={"backoff_seconds": 0.1})
         self.service.says = says
         self.orders(*orders)
         self.serving(RECHECK="1")
         self.wait_for(lambda: self.events("attempt_paused") or self.events("attempt_ended"))
+        began = time.monotonic()
         time.sleep(seconds)
+        self.wait_for(tried)
         self.assertEqual({e["stop_kind"] for e in self.events("attempt_paused")}, {stop_kind})
-        self.assertLessEqual(len(self.starts()), (seconds + 6) * len(orders), "a rest between two tries")
+        self.assertLessEqual(len(self.starts()), (time.monotonic() - began + 6) * len(orders), "a rest between two tries")
         self.service.says, self.service.refuses = None, lambda model, question: False
         self.wait_for(lambda: len(self.events("attempt_ended")) == len(orders), 30)
         self.assertEqual((self.done(), self.events("self_resume_gave_up")), (len(orders), []))
 
     def test_a_credit_that_is_used_up(self):
-        self.away((402, {"error": {"message": "Insufficient Balance"}}), "plan")
-        self.assertGreater(len(self.events("attempt_paused")), 3)
+        self.away((402, {"error": {"message": "Insufficient Balance"}}), "plan", tried=lambda: len(self.events("attempt_paused")) > 3)
         self.wait_for(lambda: self.told("reopened"))
         told, = self.told("SIA paused new work")
         self.assertRegex(told, "HTTP 402: .*somebody has to add some. .* It is asked again at about ")
@@ -382,8 +384,7 @@ class NotTheWork(Case):
         self.wait_for(lambda: self.told("reopened"))
 
     def test_a_service_that_is_out_of_order_for_longer_than_three_tries(self):
-        self.away((503, "in repair"), "model", "One", "Two", seconds=12)
-        self.assertGreater(len(self.events("self_resumed")), 6)
+        self.away((503, "in repair"), "model", "One", "Two", tried=lambda: len(self.events("self_resumed")) > 6)
         told, = self.told("got no answer from its model service again")
         self.assertRegex(told, "after 3 more tries. SIA goes on trying by itself.* HTTP 503 .* check cursor.base_url")
         self.assertLessEqual(len(self.told("The queue is empty")), 2, "at the start and at the end, and not after each try")
@@ -399,8 +400,8 @@ class NotTheWork(Case):
         self.assertIn("If this Run alone has the trouble, `sia abandon 1` ends it between two tries", told)
 
     def test_a_model_that_the_service_does_not_have_for_a_while(self):
-        self.away((503, {"error": {"message": "No available channel", "code": "model_not_found"}}), "model_gone")
-        self.assertGreater(len(self.events("self_resumed")), 3)
+        self.away((503, {"error": {"message": "No available channel", "code": "model_not_found"}}), "model_gone",
+                  tried=lambda: len(self.events("self_resumed")) > 3)
         told, = self.told("SIA paused new work")
         self.assertIn("name a model the endpoint offers", told)
         self.assertEqual(self.told("got no answer from its model service"), [], "it did answer")
