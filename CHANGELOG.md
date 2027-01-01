@@ -47,6 +47,8 @@ On `master` since 0.4.0:
 - Finished work is not lost when SIA's process is killed just while the change goes in, by a crash or a restart of the computer. SIA
   goes on from there. Before, such work counted as failed and was done again, and now and then it stayed stuck. A stop while a check
   ran could count as a failed check too.
+- A Run that ends in the very moment in which SIA looks after it is no longer taken for a crash. When SIA was looking for its next
+  work, its proposals could stay open that way without anybody being asked about them.
 - When such a crash comes in the last moment of a delivery to your project, SIA still says how the work gets into your folder. And a
   pull request that SIA had opened just before does not stay open when the work then fails. Work that is in already does not go in
   a second time when somebody changed the same lines since. A lock file that git left behind in the crash no longer stops your
