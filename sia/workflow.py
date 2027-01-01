@@ -1187,7 +1187,8 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None, request: str 
         hint = (f"\nThe builder's output has a line of {short} backticks, which closed your fence early; "
                 f"open and close that fence with at least {short + 1} backticks." if short else "")
         return _next(REVIEWER, "review", kickoff.note_rewrite(bad, turns, MAX_NOTE_RETRIES, False, hint,
-                                                              project=bool(_tgt().get("project"))), True)
+                                                              project=bool(_tgt().get("project")),
+                                                              returns=len(_prior_reports(h))), True)
     if _bad_amend(r, item):
         return _bad_amend(r, item)
     if "verdict" not in r and _amend_problem(r, item):
