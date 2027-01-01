@@ -395,19 +395,31 @@ kill -9 $PPID
         self.app, self.command = self.home / ".local/share/sia", self.home / ".local/bin/sia"
         self.env["HOME"] = str(self.home)
         self.install(self.old_archive)
+        its = self.home / "my \"SIA\" home's $HOME `id` \\1"
         for system in ("darwin", "linux"):
             with self.subTest(system):
-                unit = service.unit(self.home / "sia-home", system, user_home=self.home, entry=self.app / "bin" / "sia")
+                unit = service.unit(its, system, user_home=self.home, entry=self.app / "bin" / "sia")
                 unit.file.parent.mkdir(parents=True)
                 unit.file.write_text(service.render(unit))
                 before = tree(self.home)
                 code, out = self.remove()
                 self.assertNotEqual(code, 0)
                 self.assertIn(str(unit.file), out)
-                self.assertIn("service uninstall", out)
+                command = next(x for x in out.splitlines() if x.startswith("  sia --home "))
+                typed = subprocess.run(["/bin/sh", "-c", 'sia() { printf "%s|" "$@"; }; ' + command], capture_output=True, text=True)
+                self.assertEqual(typed.stdout, f"--home|{its}|service|uninstall|", command)
                 self.assertEqual(tree(self.home), before)
                 unit.file.unlink()
         self.assertEqual(self.remove()[0], 0)
+
+    def test_what_its_page_leaves_is_named(self):
+        left = [self.home / ".sia-open", self.home / "Applications" / "SIA.app"]
+        self.install(self.old_archive)
+        for f in left:
+            f.mkdir(parents=True)
+        code, out = self.remove()
+        self.assertEqual((code, sorted(out.splitlines()[-2:])), (0, sorted(map(str, left))), out)  # `ls` sorts as the language says
+        self.assertTrue(all(f.is_dir() for f in left))
 
     @unittest.skipIf(os.geteuid() == 0, "root can delete everything")
     def test_a_file_that_cannot_be_deleted_is_named_and_blocks_nothing(self):

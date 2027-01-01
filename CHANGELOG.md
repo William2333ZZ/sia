@@ -105,6 +105,8 @@ On `master` since 0.4.0:
   to change ends as "done without a change", and under "Lately" each Order stands once. What you stopped, dropped or gave up is told
   as what you did, and not as what "the decision maker" did.
 - When you approve an Order while SIA is not running, `sia approve` says so and gives the command that starts it.
+- `install.sh --remove` gives the whole command to type first when a service still starts SIA. At its end it names what SIA's page
+  left on your computer.
 
 ## 0.4.0 (2026-12-31)
 
