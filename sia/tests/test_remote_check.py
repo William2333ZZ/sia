@@ -20,7 +20,6 @@ def item(body):
 
 
 ASK = call(IMPL, {"remote_check": "mac-full"})
-PASS = call(REV, {"verdict": "pass", "report": "ok"}, step="review")
 
 
 def answer(result, ok=True, output="日志"):
@@ -79,15 +78,6 @@ class Reviewer(unittest.TestCase):
         out = decide(*h)
         self.assertNotIn("kernel", out)
         self.assertEqual(out["next"]["role"], IMPL)
-
-    def test_not_sent_after_pass(self):
-        h = [call(IMPL, {"handoff": "review"}), kernel("review_copy"), PASS, ASK]
-        out = decide(*h)
-        self.assertNotIn("kernel", out)
-        n = out["next"]
-        self.assertEqual((n["role"], n["step"], n["continue"]), (IMPL, "work", True))
-        self.assertIn('The reviewer passed the change. Write {"done": "<one paragraph>"}. No remote check runs after a pass.',
-                      n["prompt"])
 
     def test_sent_again_in_new_round_after_fail(self):
         fail = call(REV, {"verdict": "fail", "report": "不行"}, step="review")

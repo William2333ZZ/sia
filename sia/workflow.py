@@ -34,7 +34,7 @@ from sia import change_note, definition, kickoff, linepackage, station, target
 
 PLUGIN = "mattpocock-skills"
 IMPLEMENTER, REVIEWER = "implementer", "reviewer"
-MAX_NOTE_RETRIES = 2
+MAX_NOTE_RETRIES = 2  # how many turns the reviewer gets after its pass to bring the change note into its form
 
 # The ADR-0008 division of skills: which side may request which skill's button, derived from the implement and
 # review Stations in the Station library (station.skill_roles). The Kernel (kernel/workflow_host.SKILL_ROLES)
@@ -45,7 +45,8 @@ MAX_NOTE_RETRIES = 2
 
 MAX_RETURNS = 2      # how many times a failed review may send work back to the implementer
 MAX_IDLE_TURNS = 2   # how many turns in a row an instance may name no next step before the Run ends, so it cannot idle and burn budget
-MAX_SKILL_REQUESTS = 3  # max skill requests in a row by the reviewer in the review stage and in the wrap-up; over that ends as failed
+MAX_SKILL_REQUESTS = 3  # max skill requests in a row by the reviewer in the review stage; over that ends as failed
+MAX_WRAPUP_TURNS = 8  # how many turns the wrap-up has; after that the Run ends with the verdict it came with, whatever is asked for
 REVIEW_COPY = target.REVIEW_COPY
 
 # Whom this orchestration works for (the target description, see sia/target.py). decide fixes it on entry from
@@ -237,7 +238,8 @@ DEFAULT_DEFINITION = definition.parse({
         {"id": "review", "kind": "agent", "station": "review", "needs": ["review-copy"]},
     ],
     "after": ["check", "install"],  # check and install are run by the Kernel (see sia/stations/)
-    "wrapup": {"node": "review", "role": REVIEWER},  # after a review pass the reviewer wraps up; any request is allowed in the wrap-up
+    # The two skills that its closing instruction names (kickoff.WRAPUP): another code-review there could take a pass back.
+    "wrapup": {"node": "review", "role": REVIEWER, "skills": ["retro", "triage"]},
 })
 
 
@@ -381,6 +383,9 @@ def _note_cap_text(node_id: str, bad: list[str]) -> str:
             f"is still not acceptable after {MAX_NOTE_RETRIES} rewrites: " + "; ".join(bad))
 
 
+PASSED = "Review passed the change."
+
+
 def _return_cap_text(node_id: str, max_reworks: int, report: str) -> str:
     return (f'The Line did not pass: station "{node_id}" did not pass the work, and it had '
             f"gone back as often as it may ({max_reworks}): {report}")
@@ -443,16 +448,6 @@ def _remote_check_request(role: str, r: dict) -> str | None:
     if role == REVIEWER or not isinstance(name, str) or not name.strip():
         return None
     return name.strip()
-
-
-def _review_passed(h: list[dict]) -> bool:
-    """The reviewer's latest conclusion is a pass, and no new review copy was made after it."""
-    for e in reversed(h):
-        if e.get("kernel") == "review_copy":
-            return False
-        if _verdict_due(e):
-            return (e.get("result") or {}).get("verdict") == "pass"
-    return False
 
 
 def _artifacts(node, r: dict) -> dict | None:
@@ -967,14 +962,14 @@ def _decide(msg: dict, defn=None) -> dict:
     h = [e for e in (msg.get("history") or []) if "question" not in e]
     legacy = any(_sia_gate(defn, n) for n in defn.nodes)  # only the default Line has the reviewer verdict, change note and wrap-up
     if legacy:
-        h = _hold_bugfix_passes(_merge_rewrites(_drop_uncounted_passes(h), item), item)
+        h = _merge_rewrites(_hold_bugfix_passes(_drop_uncounted_passes(h), item), item)
     if not h:
         return _enter(defn, _current(defn, set()), item, request, h, {})
-    last = h[-1]
-    if not last.get("ok") and not last.get("kernel"):
+    last, wrapping = h[-1], _wrapup(h) if defn.wrapup else ""
+    # A call that broke off wrote nothing that counts. It ends the work, but not once Review has passed the change.
+    if not last.get("ok") and not last.get("kernel") and not wrapping and "note_waits" not in last:
         return _done(False, f"The step {last.get('step')} did not end well: {last.get('output', '')}")
     # A request the Kernel did not carry out (for example amending locked content without a reason, or without the decision maker's approval) goes back to the side that made it, which decides what to do next.
-    wrapping = _wrapup(h) if defn.wrapup else ""
     if last.get("kernel"):
         nxt = None if wrapping else _advance(defn, h, item, request)
         if nxt:
@@ -993,7 +988,7 @@ def _decide(msg: dict, defn=None) -> dict:
             if cur and cur.kind == "agent" and cur.role == role:
                 step = cur.id
         return _next(role, step, reply, True)
-    r = last.get("result") if isinstance(last.get("result"), dict) else {}
+    r = last["result"] if last.get("ok") and isinstance(last.get("result"), dict) else {}
     if wrapping:
         return _reviewer_wrapup(h, r, wrapping, defn,
                                 _wrapup_end_text(defn, h, item, request, wrapping == "ok"))
@@ -1035,8 +1030,6 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
         why = (_skill_cap_text(cur.id) if cur is not None and cur.reviews else
                f"The Line did not pass: {role} asked for a skill more than {MAX_SKILL_REQUESTS} times in a row.")
         return _finish(defn, False, why, role)
-    if _remote_check_request(role, r) and _review_passed(h):
-        return _next(role, "work", kickoff.REMOTE_CHECK_AFTER_PASS, True)
     req = _pre_request(role, r, item)
     if req:
         return req
@@ -1052,22 +1045,17 @@ def _implementer(h: list[dict], r: dict, item: dict | None, defn, request: str, 
     if "done" in r or "give_up" in r:
         ok = "done" in r
         summary = str(r.get("done") if ok else r.get("give_up"))
-        reviews = [e for e in h if _verdict_due(e) or e.get("step") == "review"] if legacy else []
-        if ok and reviews and (reviews[-1].get("result") or {}).get("verdict") != "pass":
-            # The last review failed, the implementer neither fixed the change nor handed it to review again, and reported done: it cannot close as passed.
-            _record_end(False, f'The Line did not pass: the work was reported as done before station '
-                               f'"{defn.wrapup.node}" passed it: {summary}')
-            return _next(REVIEWER, "wrapup:fail",
-                         _wrapup_text("fail (the last review failed and the builder wrapped up without fixing it)",
-                                        False), True)
+        if legacy and any(e.get("role") == REVIEWER for e in h):
+            # After a pass the builder has no turn, so here the last review failed: it cannot close as passed.
+            end, said = ((f'The Line did not pass: the work was reported as done before station "{defn.wrapup.node}" passed it: {summary}',
+                          "fail (the last review failed and the builder wrapped up without fixing it)") if ok else
+                         (_builder_end(ok, summary), "the builder gave up"))
+            _record_end(False, end)
+            return _next(REVIEWER, "wrapup:fail", _wrapup_text(said, False), True)
         if ok and legacy and _walk(defn, h, item)[3]["gate_refused"]:
             # review_copy was refused by the Kernel and never succeeded after, so nothing was reviewed and the implementer reports done: it cannot close as passed, but as failed
             return _done(False, "The Line did not pass: the Kernel refused review_copy, so nobody reviewed what "
                                 f"was reported as done: {summary}")
-        if legacy and any(e.get("role") == REVIEWER for e in h):
-            _record_end(ok, _builder_end(ok, summary))
-            return _next(REVIEWER, "wrapup:" + ("ok" if ok else "fail"),
-                         _wrapup_text("pass, and the builder wrapped up" if ok else "the builder gave up", ok), True)
         if not legacy:  # on a Line that declares a wrap-up, the implementer reporting done cannot skip the wrap-up
             done_set, _n, arts, gst = _walk(defn, h, item)
             pending = gst["gate_failed"] or gst["gate_refused"]
@@ -1108,7 +1096,7 @@ def _bad_note(r: dict, item: dict | None = None, before: list[dict] | None = Non
     return change_note.problems(text, _tgt()["note"])
 
 
-INHERITED = ("verdict", "report", "followups", "followups_title")
+INHERITED = ("report", "followups", "followups_title")
 
 
 def _drop_uncounted_passes(h: list[dict]) -> list[dict]:
@@ -1124,37 +1112,22 @@ def _drop_uncounted_passes(h: list[dict]) -> list[dict]:
 
 
 def _merge_rewrites(h: list[dict], item: dict | None = None) -> list[dict]:
-    """A pass whose change note is sent back waits for the new note (#154): the round that brings it keeps the verdict,
-    the report and the follow-ups that it does not write again. The pass waits no longer once the reviewer writes
-    another verdict, a new review starts (the builder's turn, a new review copy), or the Order changed: then it was a
-    pass against the old text."""
-    out, pending = [], None
+    """A pass whose change note is out of its form waits for a new one (#154). Until then each of the reviewer's turns keeps the
+    verdict, the report and the follow-ups that it does not write again, and gets "note_waits": which turn since the pass it is, and
+    what is wrong with the note. Only the note or a fail counts in them: a changed Order would take the pass back (#1430)."""
+    out, waits, turns = [], None, 0
     for i, e in enumerate(h):
-        res = e.get("result") if isinstance(e.get("result"), dict) else {}
-        if _round_start(e) or (e.get("kernel") == "amend" and e.get("ok")):
-            pending = None
-        elif _verdict_due(e):  # a skill request or an amend-only round is not a conclusion; the earlier pass still waits
-            if pending is not None and res.get("verdict", "pass") == "pass":
-                res = {**{k: pending[k] for k in INHERITED if k in pending and k not in res}, **res}
-                e = {**e, "result": res}
-            pending = res if res.get("verdict") == "pass" and _bad_note(res, item, h[:i]) else None
-        elif res.get("verdict", "pass") != "pass":  # written beside an amend
-            pending = None
+        if _verdict_due(e) or waits and _review_turn(e):
+            res = e["result"] if e.get("ok") and isinstance(e.get("result"), dict) else {}
+            if waits:
+                res = {k: v for k, v in res.items() if k != "amend"}
+                if res.get("verdict") != "fail":
+                    res = {**{k: waits[k] for k in INHERITED if k in waits}, **res, "verdict": "pass"}
+            bad = _bad_note(res, item, h[:i]) if res.get("verdict") == "pass" else []
+            waits, turns = (res, turns + 1) if bad else (None, 0)
+            e = {**e, "result": res, **({"note_waits": (turns, bad)} if bad else {})}
         out.append(e)
     return out
-
-
-def _note_tries(h: list[dict], item: dict | None = None) -> int:
-    """How many times in this review a pass came with an unacceptable change note (including the first)."""
-    n = 0
-    for i in range(len(h) - 1, -1, -1):
-        e = h[i]
-        if _round_start(e):
-            break
-        res = e.get("result") if isinstance(e.get("result"), dict) else {}
-        if _conclusion(e) and res.get("verdict") == "pass" and _bad_note(res, item, h[:i]):
-            n += 1
-    return n
 
 
 def _no_verdict_rounds(h: list[dict]) -> int:
@@ -1198,7 +1171,23 @@ def _order_amended_since_builder_turn(h: list[dict]) -> bool:
     return False
 
 
+def _passed(bad: list[str]) -> dict:
+    """The reviewer's pass stands: the change goes to nobody else, and a note that stayed out of its form is only named."""
+    _record_end(True, PASSED + (f" Its change note is still not in its form: {'; '.join(bad)}" if bad else ""))
+    return _next(REVIEWER, "wrapup:ok", _wrapup_text("pass", True), True)
+
+
 def _verdict(h: list[dict], r: dict, item: dict | None, defn=None, request: str = "") -> dict:
+    if "note_waits" in h[-1]:  # The change has passed. Only a note in its form is wanted now, whatever else is written (#66).
+        turns, bad = h[-1]["note_waits"]
+        if turns > MAX_NOTE_RETRIES:
+            return _passed(bad)
+        # Bug-fix Orders (#744, #748): when a fence in the note closed early on a backtick line in the output, say why and how to fix it.
+        short = _fence_too_short(r.get("change_note"), _repro(h[:-1])) if is_bugfix(item) else 0
+        hint = (f"\nThe builder's output has a line of {short} backticks, which closed your fence early; "
+                f"open and close that fence with at least {short + 1} backticks." if short else "")
+        return _next(REVIEWER, "review", kickoff.note_rewrite(bad, turns, MAX_NOTE_RETRIES, False, hint,
+                                                              project=bool(_tgt().get("project"))), True)
     if _bad_amend(r, item):
         return _bad_amend(r, item)
     if "verdict" not in r and _amend_problem(r, item):
@@ -1222,22 +1211,7 @@ def _verdict(h: list[dict], r: dict, item: dict | None, defn=None, request: str 
                 f"fail (the reviewer was asked for its verdict {MAX_IDLE_TURNS} times and gave none)", False), True)
         return _ask_reviewer(kickoff.no_verdict(REVIEW_COPY, other_skill=bool(h[-1].get("uncounted_pass"))))
     if r.get("verdict") == "pass":
-        bad = _bad_note(r, item, h[:-1])
-        if bad:
-            # A pass must come with an acceptable change note; if not, the reviewer is sent back to rewrite it (#66).
-            # tries includes the first pass: the k-th send-back for rewriting (k <= MAX_NOTE_RETRIES); if it is still unacceptable after MAX send-backs, the Run closes.
-            tries = _note_tries(h, item)
-            if tries > MAX_NOTE_RETRIES:
-                _record_end(False, _note_cap_text(_review_station(defn), bad))
-                return _next(REVIEWER, "wrapup:fail", _wrapup_text(
-                    f"fail (the change note was sent back {MAX_NOTE_RETRIES} times and is still not acceptable)", False), True)
-            # Bug-fix Orders (#744, #748): when a fence in the note closed early on a backtick line in the output, say why and how to fix it.
-            short = _fence_too_short(r.get("change_note"), _repro(h[:-1])) if is_bugfix(item) else 0
-            hint = (f"\nThe builder's output has a line of {short} backticks, which closed your fence early; "
-                    f"open and close that fence with at least {short + 1} backticks." if short else "")
-            return _next(REVIEWER, "review", kickoff.note_rewrite(bad, tries, MAX_NOTE_RETRIES, bool(item), hint,
-                                                                  project=bool(_tgt().get("project"))), True)
-        return _next(IMPLEMENTER, "work", kickoff.PASS, True)
+        return _passed([])
     fails = sum(1 for e in h if _conclusion(e) and (e.get("result") or {}).get("verdict") != "pass")
     report = r.get("report") or h[-1].get("output", "")
     if fails > MAX_RETURNS:
@@ -1269,34 +1243,28 @@ def _pending_followups(h: list[dict]) -> dict | None:
 
 
 def _skill_streak(h: list[dict], role: str) -> int:
-    """How many turns in a row at the end this role requested a skill (whether or not the request was accepted);
-    once in the wrap-up stage, counting starts only from the wrapup: turn."""
+    """How many turns in a row at the end this role requested a skill (whether or not the request was accepted)."""
     n = 0
     for e in reversed(h):
         if e.get("role") != role or not _skill_only(e):
             break
         n += 1
-        if e.get("step", "").startswith("wrapup:"):
-            break
     return n
 
 
-def _wrapup_skills(defn) -> tuple | None:
-    """Skills a non-default Line's wrap-up may request: the definition's skills when given, otherwise only the reviewer's skills."""
-    if defn is DEFAULT_DEFINITION:
-        return None
+def _wrapup_skills(defn) -> tuple:
+    """Skills a wrap-up may request: the definition's skills when given, otherwise only the reviewer's skills."""
     return defn.wrapup.skills if defn.wrapup.skills is not None else tuple(s for s, r in SKILL_ROLES.items() if r == REVIEWER)
 
 
 def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn, end_text: str = "") -> dict:
-    """Wrap-up: who does it and what they may request is read from defn.wrapup; the default Line is the reviewer, who may request anything."""
+    """Wrap-up: who does it and what they may request is read from defn.wrapup. Nothing here changes the verdict. Once the turns are
+    used up, only the follow-ups of the review itself are still filed."""
     w = defn.wrapup
-    allowed = w.requests
+    turns = sum(1 for e in h[_wrapup_start(h):] if e.get("role") and not e.get("kernel"))
+    allowed = w.requests if turns < MAX_WRAPUP_TURNS else ()
     req = _skill_request(w.role, r, _wrapup_skills(defn)) if "skill" in allowed else None
     if req:
-        if _skill_streak(h, w.role) > MAX_SKILL_REQUESTS:
-            return _done(False, f"The Line did not pass: the wrap-up asked for a skill more than "
-                                f"{MAX_SKILL_REQUESTS} times in a row.")
         return req
     if verdict == "ok" and defn is DEFAULT_DEFINITION:
         pending = _pending_followups(h)
@@ -1312,7 +1280,7 @@ def _reviewer_wrapup(h: list[dict], r: dict, verdict: str, defn, end_text: str =
     if end_text:
         return _done(verdict == "ok", end_text)
     if verdict == "ok":
-        return _done(True, "Review passed the change.")
+        return _done(True, PASSED)
     last = _last_verdict(h)
     if last.get("verdict") == "fail":
         why = last.get("why")

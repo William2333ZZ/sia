@@ -108,15 +108,14 @@ class GoldenTable(unittest.TestCase):
         for sname in gen.impl_states():
             for key in gen.KERNEL_OPS:
                 self.assertIn(f"kernel/{sname}/{key}/ok=False", self.routes)
-        self.assertEqual(self.routes["kernel/reviewed/submit_spec/ok=False"]["role"], workflow.IMPLEMENTER)
+        self.assertEqual(self.routes["kernel/review_failed/submit_spec/ok=False"]["role"], workflow.IMPLEMENTER)
 
     def test_review_loop_states_have_no_idle_turn(self):
-        for s in ("reviewed", "review_failed", "at_limit"):
+        for s in ("review_failed", "at_limit"):
             self.assertEqual(self.routes[f"impl/{s}/noitem/handoff"]["op"], "review_copy", s)
             self.assertEqual(self.routes[f"impl/{s}/noitem/skill"]["kind"], "next", s)
-        for s in ("reviewed", "review_failed"):
-            self.assertEqual(self.routes[f"impl/{s}/noitem/empty"]["kind"], "next", s)
-            self.assertEqual(self.routes[f"impl/{s}/idle2"]["kind"], "done", s)
+        self.assertEqual(self.routes["impl/review_failed/noitem/empty"]["kind"], "next")
+        self.assertEqual(self.routes["impl/review_failed/idle2"]["kind"], "done")
 
     def test_followups_are_filed_only_once(self):
         for ok in (True, False):
@@ -170,9 +169,9 @@ def _latest_review(h):
 class ReviewInvariants(unittest.TestCase):
     """Assert only through decide (#107): the review loop has a cap, and a review that did not pass is never taken as a pass by done."""
 
-    def drive(self, writes):
-        """The reviewer answers by cycling through writes, and the implementer hands off for review each fix (or work after a pass); it is finite only when wrapup:fail is reached.
-        Returns the number of decide calls; wrapup:ok at any point fails immediately.
+    def drive(self, writes, end="wrapup:fail"):
+        """The reviewer answers by cycling through writes, and the implementer hands off for review each fix, until the wrap-up starts, which has to be `end`.
+        Returns the number of decide calls.
         The bound follows from MAX_RETURNS: each review round takes at most 3 decide calls (to the reviewer, to the implementer, review_copy),
         and each cycle of writes has at least one fail, so MAX_RETURNS+1 fails are needed to end, with the last decide giving wrapup:fail.
         A cycle of nothing but turns without a verdict ends sooner, at the cap on asking for it."""
@@ -183,8 +182,8 @@ class ReviewInvariants(unittest.TestCase):
             calls += 1
             if "next" in out:
                 nx = out["next"]
-                self.assertNotEqual(nx["step"], "wrapup:ok", f"审查没通过却按通过收尾：写法={writes}")
-                if nx["step"] == "wrapup:fail":
+                if nx["step"].startswith("wrapup:"):
+                    self.assertEqual(nx["step"], end, writes)
                     return calls
                 if nx["role"] == gen.REV:
                     h.append(gen.call(gen.REV, gen.REVIEW_WRITES[writes[i % len(writes)]], step=nx["step"]))
@@ -195,25 +194,23 @@ class ReviewInvariants(unittest.TestCase):
                 self.assertEqual(out["kernel"]["op"], "review_copy", writes)
                 h.append(gen.kernel("review_copy", out["kernel"]["step"]))
             else:
-                self.fail(f"没到 wrapup:fail 就结束了：{out} 写法={writes}")
-        self.fail(f"{bound} 次 decide 内没到 wrapup:fail：写法={writes}")
+                self.fail(f"没到 {end} 就结束了：{out} 写法={writes}")
+        self.fail(f"{bound} 次 decide 内没到 {end}：写法={writes}")
 
     def test_any_non_pass_writes_end_in_wrapup_fail(self):
         for k in (1, 2, 3):
             for writes in itertools.product(gen.NO_PASS_WRITES, repeat=k):
                 self.drive(writes)
 
-    def test_loops_containing_pass_end_in_wrapup_fail(self):
-        for k in (2, 3):
+    def test_a_loop_ends_at_its_first_pass(self):
+        for k in (1, 2, 3):
             for writes in itertools.product(gen.LOOP_WRITES, repeat=k):
-                if "fail" in writes:  # only a fail uses up a return; a review that is asked for its verdict and passes uses up none
-                    self.drive(writes)
+                if "pass" in writes:  # so short a loop comes to it before a limit is reached
+                    self.drive(writes, "wrapup:ok")
 
     def test_return_limit_is_exact(self):
         exact = 3 * (workflow.MAX_RETURNS + 1) + 1
         self.assertEqual(self.drive(("fail",)), exact)
-        # alternating pass,fail: only every two rounds count as one return, with no fewer or more
-        self.assertEqual(self.drive(("pass", "fail")), 2 * exact - 1)
         # a turn without a verdict before each fail: one more decide call in each review, and no return used up
         for w in gen.NO_VERDICT_WRITES:
             self.assertEqual(self.drive((w, "fail")), exact + workflow.MAX_RETURNS + 1, w)
@@ -245,8 +242,6 @@ class ReviewInvariants(unittest.TestCase):
         self.assertGreater(n, 60)
         for w in ("empty", "report_only", "bad_skill"):
             self.assertIn(f"review/first/{w}/impl=done", checked)
-        # done after a skill request still looks at the step==review record: pass then a skill request is not a fail
-        self.assertNotIn("review/first/pass/impl=done", checked)
 
     def test_review_matrix_is_present(self):
         r = gen.build()
@@ -254,7 +249,7 @@ class ReviewInvariants(unittest.TestCase):
             for w in gen.REVIEW_WRITES:
                 self.assertIn(f"review/{s}/{w}", r)
                 for f in gen.IMPL_FINAL:
-                    self.assertIn(f"review/{s}/{w}/impl={f}", r)
+                    self.assertEqual(f"review/{s}/{w}/impl={f}" in r, w != "pass", w)
 
 
 if __name__ == "__main__":
