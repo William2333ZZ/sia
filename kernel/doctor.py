@@ -507,7 +507,7 @@ def try_command(k, name: str | None, as_json: bool) -> tuple[int, str]:
             notes = _taken(k, p, mine)
             if not as_json:
                 questions.say(*(onboard.told(s, False) for s in notes), f"SIA tries `{p.check_text}` once, in the sandbox, on its copy of "
-                              f"{p.name}. This uses none of your plan. Ctrl-C ends it.")
+                              f"{p.name}. This asks no model. Ctrl-C ends it.")
             passed, says, missed = try_tests(k, p, tuple(s.text for s in notes))
         except KeyboardInterrupt:
             passed, says = None, "It was stopped, so nobody knows yet whether it passes."

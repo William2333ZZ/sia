@@ -548,7 +548,7 @@ def _serve(argv: list[str], held, browser: bool) -> int:
         for s, handler in before.items():
             signal.signal(s, handler)
     if asked:
-        say("The page is closed. SIA goes on without it.")
+        say("The page is closed. SIA works without it too.")
         return runs.EXIT_OK
     if link:
         say("The page ended by itself. Run this again to open it.")
