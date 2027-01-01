@@ -17,7 +17,7 @@ from sia.han import IDEOGRAPHS
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = (ROOT / "docs" / "bootstrap-acceptance.md").read_text(encoding="utf-8")
 GROUPS = list(range(1, 11))
-REAL_ONLY_HEADING = "只能靠真实运行满足的条件"
+REAL_ONLY_HEADING = "Conditions that only a real run can meet"
 REPO_HEADING = "Conditions a change to a file can meet"
 GROUPS_HEADING = "Groups and the goal items"
 CLOSING_HEADING = "Closing the loop"
@@ -134,9 +134,9 @@ class BootstrapAcceptance(unittest.TestCase):
         met = [c["id"] for c in data["conditions"] if c["recorded_ok"] or c["status"] == bc.OK]
         self.assertEqual(len(met), 54)
 
-    def test_file_is_english_except_the_one_heading(self):
+    def test_file_is_english(self):
         chinese = [ln for ln in TEXT.splitlines() if IDEOGRAPHS.search(ln)]
-        self.assertEqual(chinese, ["## " + REAL_ONLY_HEADING])
+        self.assertEqual(chinese, [])
         self.assertLess(len(TEXT.encode("utf-8")), 32000)
 
     def test_void_condition_with_english_title_is_refused_as_serves(self):
