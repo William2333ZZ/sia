@@ -282,9 +282,7 @@ class TheRequest(Asked, test_picking.Case):
                     told = reply["error"]["message"] if "error" in reply else json.loads(
                         reply["choices"][0]["message"]["content"])[0]["reason"]
                     self.assertRegex(told, r"key\s+\[key\] here")
-                    self.assertIn("The keeper's verdict on this Order", self.said_on(n))
-                    if where == "a reason":
-                        self.assertIn("[key] here", self.said_on(n))
+                    self.assertRegex(self.said_on(n), r"(?s)The keeper's verdict on this Order.*\[key\] here" if where == "a reason" else "^$")
         for shown in (self.sia_ok("status", "--all"), self.sia_ok("inbox"), self.sia_ok("keeper", "report"),
                       *("\n".join(i["comments"]) for i in self.home.gh.list_issues())):
             self.assertNotIn(self.key, shown)
@@ -294,13 +292,13 @@ class TheRequest(Asked, test_picking.Case):
 
 
 class TheAnswer(Asked, test_picking.Case):
-    def test_an_answer_that_is_not_whole_plain_json_sends_every_order_to_a_person(self):
+    def test_an_answer_that_is_not_whole_plain_json_judges_nothing(self):
         self.placed(orders="act")
         call = [{"id": "1", "type": "function", "function": {"name": "approve", "arguments": "{}"}}]
         whole = '{"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": %s}}]}'
 
         def answers(*orders: int) -> dict:
-            """{name: (the endpoint, what is said on the Order, what more this machine's records say)}"""
+            """{name: (the endpoint, what is said of it, what more the endpoint said)}"""
             good = json.dumps([verdict(n) for n in orders])
             person = json.dumps([verdict(n, "person") for n in orders])
             unread, tool, cut = "a reply that is not one whole answer", "asked for a tool", "was cut off"
@@ -340,13 +338,26 @@ class TheAnswer(Asked, test_picking.Case):
                 self.assertEqual(got["outcome"], "failed", got)
                 self.assertIn(told, got["why"])
                 self.assertIn(recorded, got["why"])
-                self.assertEqual([v for v in self.verdicts() if v[0] in orders], [(n, "person", "done") for n in orders])
+                self.assertEqual([o.number for o in self.waiting()], orders, "a later round judges them")
                 for n in orders:
-                    self.assertIn(told, self.said_on(n))
-                    for word in ("acme", "internal", JUDGE):
-                        self.assertNotIn(word, self.said_on(n))
-        self.assertEqual((self.home.approved(), len(self.sent)), (set(), len(answers())), "one request a round, none approved")
-        self.assertIn("#1 ", self.sia_ok("inbox"))
+                    self.assertEqual(self.said_on(n), "")
+                    self.home.gh.close(n, "")
+        self.assertEqual((self.verdicts(), self.home.approved(), len(self.sent)), ([], set(), len(answers())), "one request a round")
+        self.assertNotIn("#", self.sia_ok("inbox"), "nobody is asked")
+
+    def test_what_it_leaves_to_the_person_stands_where_it_says(self):
+        """In a home whose Orders are kept on this computer. For one on GitHub: tests/test_keeper.py."""
+        self.placed(orders="act")
+        self.write(github={"kind": "local"})
+        text = self.home.path / "order.md"
+        text.write_text(NAME[1])
+        self.sia_ok("order", "add", "--title", NAME[0], "--body-file", str(text))
+        self.endpoint = says("I will not talk about this.")
+        for _ in range(keeper.MAX_FAILED_ROUNDS):
+            self.assertEqual([r["outcome"] for r in self.round()], ["failed"])
+            time.sleep(0.2)
+        self.assertIn("Until then the Orders that wait are yours: `sia order list` shows them.", self.sia_ok("inbox"))
+        self.assertIn(NAME[0], self.sia_ok("order", "list"))
 
     def test_a_request_the_endpoint_turns_down_uses_up_no_order_and_is_not_sent_without_end(self):
         n, = self.placed(NAME, orders="act")
@@ -364,7 +375,7 @@ class TheAnswer(Asked, test_picking.Case):
                 self.assertIn("nothing was judged this round", got["why"])
                 self.assertIn("cursor.base_url and the model names", got["why"])
                 self.assertIn(words, got["why"])
-                self.assertIn("did not run: The model's endpoint turned the request down (HTTP ", self.sia_ok("status", "--all"))
+                self.assertIn("failed: The model's endpoint turned the request down (HTTP ", self.sia_ok("status", "--all"))
         self.assertIn(f"HTTP 404: {INSIDE}", next(r["why"] for r in self.rounds() if "404" in r["why"]))
         self.assertEqual((self.home.events("order_verdict"), [o.number for o in self.waiting()], self.said_on(n)), ([], [n], ""))
 
@@ -533,6 +544,82 @@ class WhatIsFinished(Asked, test_picking.Case):
                 self.home.gh.create_issue(title, NAME[1])
             self.round()
         self.assertEqual((len(self.sent), asked.call_count), (2, 1))
+
+
+class WhenGitHubIsSilent(Asked, test_keeper.Case):
+    """It answered the look that started the round, and does not answer the round."""
+    seats = [FAKES, CURSOR]
+
+    def setUp(self):
+        super().setUp()
+        at_once = mock.patch.object(github_channel, "READ_RETRY_DELAYS", ())
+        at_once.start()
+        self.addCleanup(at_once.stop)
+
+    def silent_round(self) -> dict:
+        real = keeper._round
+
+        def unheard(*args):
+            self.home.gh.fail_next("list_issues", -1)
+            try:
+                return real(*args)
+            finally:
+                self.home.gh.fail_next("list_issues", 0)
+        with mock.patch.object(keeper, "_round", unheard):
+            got, = self.round()
+        return got
+
+    def next_round(self) -> dict:
+        time.sleep(0.2)  # the backoff, of 0.0001 minutes doubled, is over
+        got, = self.round()
+        return got
+
+    def test_a_round_that_cannot_read_the_orders_asks_nothing_and_the_next_one_judges_them(self):
+        n, = self.placed(NAME, orders="act")
+        self.endpoint = says(verdict(n, "decline"))
+        got = self.silent_round()
+        self.assertEqual((got["outcome"], self.sent), ("failed", []), got)
+        self.assertRegex(got["why"], r"^The Orders could not be read \(.+\); none was judged this round$")
+        self.assertEqual((self.next_round()["outcome"], self.verdicts()), ("ok", [(n, "decline", "done")]))
+
+    def test_it_stops_and_tells_a_person_when_the_orders_cannot_be_read_three_times_in_a_row(self):
+        n, = self.placed(NAME, orders="act")
+        self.endpoint = says(verdict(n, "decline"))
+        for _ in range(keeper.MAX_FAILED_ROUNDS):
+            self.assertNotIn("The keeper failed", self.sia_ok("inbox"))
+            self.silent_round()
+            time.sleep(0.2)
+        self.assertIn("The keeper failed 3 rounds in a row (the latest: The Orders could not be read", self.sia_ok("inbox"))
+        self.assertEqual((self.round(), self.sent, self.verdicts()), ([], [], []), "until something new comes")
+        more = self.home.gh.create_issue("Add a --loud flag", NAME[1])
+        self.endpoint = says(verdict(n, "decline"), verdict(more, "decline"))
+        self.assertEqual((self.next_round()["outcome"], self.verdicts()), ("ok", [(n, "decline", "done"), (more, "decline", "done")]))
+
+    def test_a_round_that_goes_on_without_them_leaves_the_orders_to_the_next_one(self):
+        self.home.setup({1: test_keeper.FAILS}, parallel=2, decision=test_picking.CLI)
+        self.keep("off")
+        self.config(pause_after_failures=1)
+        self.approve(1)
+        self.serve()
+        self.keep("on", orders="act")
+        n = self.home.gh.create_issue(*NAME)
+        got = self.silent_round()
+        self.assertEqual((got["outcome"], len(self.sent), self.verdicts()), ("failed", 1, []), "it looked at the pause")
+        self.assertIn("The Orders could not be read", got["why"])
+        self.endpoint = says(verdict(n, "decline"))
+        self.assertEqual((self.next_round()["outcome"], self.verdicts()), ("ok", [(n, "decline", "done")]))
+
+    def test_a_verdict_that_could_not_be_carried_out_is_judged_again_though_nothing_else_waits(self):
+        n, = self.placed(NAME, orders="act")
+        self.endpoint = says(verdict(n, "decline"))
+        self.home.gh.fail_next("close", -1)
+        got, = self.round()
+        self.assertEqual((got["outcome"], self.verdicts()), ("failed", []))
+        self.assertIn(f"The verdict on #{n} was not carried out (ConfigError: ", got["why"])
+        self.assertNotIn(f"#{n}", self.sia_ok("inbox"), "nobody is asked")
+        self.home.gh.fail_next("close", 0)
+        self.assertEqual((self.next_round()["outcome"], self.verdicts()), ("ok", [(n, "decline", "done")]))
+        self.assertEqual(self.home.gh.get_issue(n)["state"], "closed")
 
 
 class ComingBack(Asked, test_picking.Case):

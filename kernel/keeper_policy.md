@@ -30,8 +30,9 @@ Each Order handed to you in orders.md gets one verdict:
 - duplicate: it is the same matter as an Order in the duplicate check section; "of" names that one.
 - person: anything you are unsure of.
 
-Check for duplicates first: the same matter is a duplicate; similar but maybe not the same is person. Then find the
-root cause: what problem the Order solves and why now. If you cannot see one, or it does not hold, do not approve.
+Check for duplicates first: the same matter is a duplicate; similar but maybe not the same is person. An Order may name
+the follow-up it was made from. It duplicates that one only if the duplicate check section has it. Then find the root
+cause: what problem the Order solves and why now. If you cannot see one, or it does not hold, do not approve.
 
 Approve, decline and duplicate need evidence: each item either quotes, in 「」 or quote marks, at least six characters
 (and four words, in English) you read in orders.md (this Order's text and acceptance criteria, the picking round's
