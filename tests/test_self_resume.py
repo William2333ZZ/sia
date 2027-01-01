@@ -348,6 +348,25 @@ class Stops(Case):
                     self.assertEqual(self.causes(), [])
 
 
+    def test_a_stop_while_the_new_version_tries_its_own_command_is_no_failure_of_the_change(self):
+        self.home.setup({1: impl_writes({"sia/one.py": "X = 1\n"})}, parallel=2)
+        config = self.home.kernel / "config.json"
+        cfg = json.loads(config.read_text())
+        slow = "echo 'import time; time.sleep(6)' >> sia/__init__.py"  # where that command is written, so it holds up nothing else
+        cfg["agent"]["behaviors"]["implementer"]["turns"][1]["run"] = [["sh", "-c", slow]]
+        config.write_text(json.dumps(cfg, ensure_ascii=False))
+        self.approve(1)
+        proc = self.home.background("serve")
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.home.wait_for(lambda: any(e["phase"] == "check" for e in self.home.events("segment_ended")))
+        proc.send_signal(signal.SIGTERM)
+        proc.communicate(timeout=60)
+        a = self.run_()
+        self.assertEqual((a["status"], a["phase"], a.get("stop_kind")), ("stopped", "check", "service"), a["reason"])
+        self.serve()
+        self.assertEqual([a["status"] for a in self.home.attempts()], ["succeeded"])
+        self.assertEqual(self.home.running_files()["sia/one.py"], "X = 1\n")
+
     def test_a_run_that_has_not_stopped_when_the_next_dispatcher_comes_is_stopped_first(self):
         self.interrupted("cut")
         self.serve()

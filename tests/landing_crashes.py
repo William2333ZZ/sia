@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from kernel import landing, merge, ownership, processes, publish, review_copy, version_flow
+from kernel import landing, merge, ownership, processes, publish, review_copy, supervisor, version_flow
 from tests import crashes
 from tests.crashes import LINES, MINE, line, put, text
 
@@ -34,6 +34,7 @@ A_FILE = "sia/shared.py"
 class Way(crashes.Way):
     own_tests: Callable[[Path], str] = lambda tree: ""
     self_change: str = ""
+    stops: bool = False  # the system goes down while the new version tries its own command
     confirms: int = 99  # after how many hand backs Review writes where the lines of others went
     waits: bool = False  # the other Run is going in just then, and this one waits in line behind it
 
@@ -69,6 +70,7 @@ class Trial(crashes.Trial):
         "its tests fail": Way({"sia/mine.py": "M = 1\n"}, own_tests=lambda tree: "test_mine failed", ends="failed", told="test_mine failed"),
         "cannot change itself": Way({"sia/mine.py": "M = 1\n"}, self_change="it did not do the task", ends="failed",
                                     told="it did not do the task"),
+        "stopped at its last check": Way({"sia/mine.py": "M = 1\n"}, mine={"sia/mine.py": "M = 1"}, stops=True),
         "nothing": Way({}, nothing=True),
     }
 
@@ -96,8 +98,17 @@ class Trial(crashes.Trial):
         super().stand_in()
         version_flow.CHECKS = {**version_flow.CHECKS,
                                "own_tests": self.own(lambda k, a, tree, *_: ("finished", self.way.own_tests(tree))),
-                               "self_change": self.own(lambda k, a: self.way.self_change)}
+                               "self_change": self.own(self.its_own_command)}
         version_flow.time = types.SimpleNamespace(**{**vars(time), "sleep": self.own(self.in_front)})
+
+    def its_own_command(self, k, a) -> str | None:
+        """What comes of the new version's own command. SIA is stopped once while it runs, if this way is so."""
+        once = self.root / "stopped-once"
+        if not self.way.stops or once.exists():
+            return self.way.self_change
+        once.touch()
+        k.stop_switch.write_text(supervisor.SERVICE_STOP)
+        return None
 
     def in_front(self, seconds: float) -> None:
         """While this Run waits in line, the one in front of it brings its version in and leaves."""

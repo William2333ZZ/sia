@@ -232,6 +232,8 @@ def _land(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
         failure = f"It did not finish: {a['reason']}"
     else:
         failure = CHECKS["self_change"](kernel, a)
+        if failure is None:
+            return landing.Parked(runs.Paused.stopped())
     if failure:
         why = f"The self-change check failed. The new version did the Kernel's standard self-change task. {failure.rstrip('。.')}" + _check_calls(a)
         if _hand_back_after_merge(kernel, a, why):
