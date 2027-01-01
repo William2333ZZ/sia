@@ -710,6 +710,24 @@ class StopRule(Case):
         late.cancel()
         self.assertEqual((seen, k.stop_switch.exists()), ([False], False), said)
 
+    def test_sia_stop_waits_on_while_the_dispatcher_changes_to_another_kernel(self):
+        """Nobody holds the lock then. What `sia stop` wrote is still there, and the dispatcher takes it away when it ends."""
+        k, ended = Kernel(self.home), []
+        self.holds()
+
+        def changes_over():
+            while not k.stop_switch.exists():
+                time.sleep(0.01)
+            self.over()
+            time.sleep(0.5)
+            self.holds()
+            k.stop_switch.unlink()
+            ended.append("the new Kernel")
+            self.over()
+        threading.Thread(target=changes_over, daemon=True).start()
+        code, said = k.stop()
+        self.assertEqual((code, ended), (0, ["the new Kernel"]), said)
+
     def test_a_stop_that_the_job_meets_only_after_its_first_look_holds_it_too(self):
         self.working_home()
         k, looks, argv = Kernel(self.home), [], ["--home", str(self.home), "serve", "--until-idle"]
