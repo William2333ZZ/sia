@@ -853,6 +853,72 @@ class PassNeedsNote(Base):
         self.assertEqual(self.decide(*h, d=d)["next"]["station"], "wrapup-ok")
 
 
+    def test_a_broken_turn_after_the_pass_keeps_the_recorded_pass_and_asks_for_artifacts(self):
+        d = make_pkg(Path(self.root) / "prod", _with_summary())
+        head = [ANALYZED, TRANSPILED, kern()]
+        broken = ent("reviewer", "check-it", {}, ok=False, output="broke")
+        h = [*head, PASS_NO_NOTE, ent("reviewer", "check-it", {"change_note": GOOD_NOTE}), broken]
+        out = self.decide(*h, d=d)
+        self.assertNotIn("done", out)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertIn("The earlier pass is recorded", n["prompt"])
+        self.assertIn("summary", n["prompt"])
+        self.assertEqual(self.decide(*h, ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}), d=d)["next"]["station"], "wrapup-ok")
+
+    def test_a_broken_turn_after_the_note_cap_keeps_the_recorded_pass_and_asks_for_artifacts(self):
+        d = make_pkg(Path(self.root) / "prod", _with_summary())
+        head = [ANALYZED, TRANSPILED, kern()]
+        bad = ent("reviewer", "check-it", {"change_note": BAD_NOTE})
+        broken = ent("reviewer", "check-it", {}, ok=False, output="broke")
+        h = [*head, PASS_NO_NOTE, bad, bad, broken]
+        out = self.decide(*h, d=d)
+        self.assertNotIn("done", out)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertTrue(n["prompt"].startswith(CR))
+        self.assertIn("The earlier pass is recorded", n["prompt"])
+        self.assertIn("summary", n["prompt"])
+        self.assertEqual(self.decide(*h, ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}), d=d)["next"]["station"], "wrapup-ok")
+
+    def test_prompt_after_the_note_cap_names_the_note_defects_not_acceptance(self):
+        d = make_pkg(Path(self.root) / "prod", _with_summary())
+        head = [ANALYZED, TRANSPILED, kern()]
+        bad = ent("reviewer", "check-it", {"change_note": BAD_NOTE})
+        h = [*head, PASS_NO_NOTE, bad, bad]
+        out = self.decide(*h, d=d)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertIn("The earlier pass is recorded", n["prompt"])
+        self.assertIn("its change note is still not in its form", n["prompt"])
+        self.assertIn('section "What ran" is missing', n["prompt"])
+        self.assertIn('section "How to try it" is missing', n["prompt"])
+        self.assertIn('section "What was not done" is missing', n["prompt"])
+        self.assertNotIn("change note is acceptable", n["prompt"])
+        self.assertEqual(self.decide(*h, ent("reviewer", "check-it", {"artifacts": {"summary": "小结"}}), d=d)["next"]["station"], "wrapup-ok")
+
+    def test_skill_round_after_the_note_cap_names_the_note_defects_not_acceptance(self):
+        d = make_pkg(Path(self.root) / "prod", _with_summary())
+        head = [ANALYZED, TRANSPILED, kern()]
+        bad = ent("reviewer", "check-it", {"change_note": BAD_NOTE})
+        ask = ent("reviewer", "check-it", {"skill": "triage"})
+        verdict = ent("reviewer", "skill-triage", {"verdict": "pass"})
+        out = self.decide(*head, PASS_NO_NOTE, bad, bad, ask, verdict, d=d)
+        n = out["next"]
+        self.assertEqual((n["role"], n["station"], n["continue"]), ("reviewer", "check-it", True))
+        self.assertIn("The earlier pass is recorded", n["prompt"])
+        self.assertIn("its change note is still not in its form", n["prompt"])
+        self.assertIn('section "What ran" is missing', n["prompt"])
+        self.assertNotIn("change note is acceptable", n["prompt"])
+
+
+def _with_summary():
+    nodes = json.loads(json.dumps(NODES))
+    nodes[3]["produces"] = ["summary"]
+    return nodes
+
+
 class NoteRewriteKeepsArtifacts(Base):
     """#696：带 produces 的审查站等合格变更说明时，交过的产物不丢，重写轮不算空转；技能轮里写判定时提示词照实际状态说。"""
 

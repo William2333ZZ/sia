@@ -535,8 +535,8 @@ def _walk(defn, h: list[dict], item: dict | None):
         st["deliverable_missing"] = None
         st["broke_waits"] = False
         if cur and cur.kind == "agent" and _data_review(defn, cur) and e.get("role") == cur.role \
-                and not e.get("kernel") and (e.get("ok") or _note_pending(notes, cur)):
-            # A call that broke off while the change note is awaited wrote nothing that counts: it is a turn that wrote nothing, like an empty result.
+                and not e.get("kernel") and (e.get("ok") or verdicts.get(cur.id) == "pass"):
+            # A call that broke off while a pass is recorded (the change note is awaited or artifacts are owed) wrote nothing that counts: it is a turn that wrote nothing, like an empty result.
             st["broke_waits"] = not e.get("ok")
             r = e.get("result") if e.get("ok") and isinstance(e.get("result"), dict) else {}
             if _pre_request(cur.role, r, item):
@@ -861,16 +861,19 @@ def _advance(defn, h, item, request) -> dict | None:
             return _next(n.role, n.id, kickoff.LINE_SKILL_NOT_COUNT + " "
                          + kickoff.note_rewrite(note["bad"], note["tries"], MAX_NOTE_RETRIES, bool(item), project=True),
                          True)
+        note_bad = st["note_bad"].get(n.id) or []
         if skill_turn and st["verdicts"].get(n.id) == "pass":
-            # pass recorded, change note acceptable (unacceptable ones are in the branch above), only artifacts missing: describe that state (#700 item 1)
-            return _next(n.role, n.id, kickoff.line_recorded_pass(n.produces, note_ok=True, skill_round=True), True)
+            # pass recorded, change note acceptable or capped with its defects named, only artifacts missing: describe that state (#700 item 1)
+            return _next(n.role, n.id, kickoff.line_recorded_pass(n.produces, note_ok=not note_bad, skill_round=True,
+                                                                   note_bad=note_bad), True)
         if skill_turn:
             return _next(n.role, n.id, kickoff.line_no_verdict(n.produces, skill_round=True), True)
         if note:
             return _next(n.role, n.id, kickoff.note_rewrite(
                 note["bad"], note["tries"], MAX_NOTE_RETRIES, bool(item), project=True), True)
         if st["verdicts"].get(n.id) == "pass":
-            return _next(n.role, n.id, kickoff.line_recorded_pass(n.produces, note_ok=True), True)
+            return _next(n.role, n.id, kickoff.line_recorded_pass(n.produces, note_ok=not note_bad,
+                                                                   note_bad=note_bad), True)
         return _next(n.role, n.id, kickoff.line_no_verdict(n.produces), True)
     if not newly:
         return None

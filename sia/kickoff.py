@@ -445,9 +445,12 @@ def line_no_verdict(produces=(), skill_round: bool = False) -> str:
     return f"No verdict was written. {ask}"
 
 
-def line_recorded_pass(produces=(), note_ok: bool = False, skill_round: bool = False) -> str:
+def line_recorded_pass(produces=(), note_ok: bool = False, skill_round: bool = False, note_bad=None) -> str:
     names = ", ".join(produces) or "(none)"
-    note = ", and the change note is acceptable" if note_ok else ""
+    if note_bad:
+        note = ", but its change note is still not in its form: " + "; ".join(note_bad)
+    else:
+        note = ", and the change note is acceptable" if note_ok else ""
     text = (f"The earlier pass is recorded{note}; the artifacts are still missing: {names}. "
             f"Write .sia/result.json {_artifacts(produces)}. The recorded pass is kept; do not rewrite verdict; "
             'to change it to fail, write {"verdict": "fail", "report": "..."} in the review round.')
