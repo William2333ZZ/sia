@@ -12,7 +12,6 @@ answer in advance.
 from __future__ import annotations
 
 import secrets
-import sys
 from pathlib import Path
 
 from kernel import calls, launcher, sandbox_run
@@ -45,7 +44,7 @@ def verify(kernel, a: dict) -> str:
     boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
             "runpy.run_module(sys.argv[2], run_name='__main__')")
     kind, stdout, code = sandbox_run.run(
-        kernel, a, inst, launcher.Launch((sys.executable, "-I", "-c", boot, str(impl), expect["module"])), None,
+        kernel, a, inst, launcher.Launch((launcher.python(), "-I", "-c", boot, str(impl), expect["module"])), None,
         RUN_TIMEOUT_SECONDS, lambda: float(RUN_TIMEOUT_SECONDS))
     if kind != "finished":
         return f"Running the new command did not end normally ({kind})"

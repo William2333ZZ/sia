@@ -36,7 +36,6 @@ import os
 import re
 import shutil
 import stat
-import sys
 from pathlib import Path
 
 from kernel import calls, decision, desks, filelock, github_channel, launcher, line_packages, ownership, runs, sandbox_run
@@ -183,7 +182,7 @@ def ask_orchestrator(k, a: dict, cfg, time_left) -> tuple[dict | None, str]:
     boot = ("import runpy, sys; sys.path.insert(0, sys.argv[1]); "
             "runpy.run_module('sia.orchestrate', run_name='__main__')")
     request = json.dumps(orchestrator_input(a), ensure_ascii=False)
-    argv = (sys.executable, "-I", "-c", boot, str(code_root))
+    argv = (launcher.python(), "-I", "-c", boot, str(code_root))
     kind, stdout, code = sandbox_run.run(k, a, inst, launcher.Launch(argv), request, ORCHESTRATOR_TIMEOUT_SECONDS,
                                          time_left)
     if kind in ("stopped", "time_limit"):

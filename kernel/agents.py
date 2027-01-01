@@ -39,7 +39,6 @@ import socket
 import socketserver
 import ssl
 import stat
-import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -913,7 +912,7 @@ class FakeAdapter:
     def fake_argv(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
                   resume: str | None = None) -> list[str]:
         # The sandbox cannot read the repository folder, so the fake agent's source goes to Python as the -c argument.
-        return [sys.executable, "-I", "-c", FAKE_AGENT_SOURCE.read_text(),
+        return [launcher.python(), "-I", "-c", FAKE_AGENT_SOURCE.read_text(),
                 json.dumps(self.behaviors.get(inst.role, {})),
                 "--role", inst.role, "--max-budget-usd", usd_arg(max_budget_usd), "-p", prompt,
                 *(("--resume", resume) if resume else ())]
@@ -1155,7 +1154,7 @@ class OpenCodeAdapter:
             raise ConfigError(f"The prompt for OpenCode is too long ({len(prompt.encode())} bytes, at most {LONGEST_PROMPT}); "
                               "it did not start.")
         s = self.settings
-        argv = [sys.executable, "-I", "-c", GATEWAY_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT),
+        argv = [launcher.python(), "-I", "-c", GATEWAY_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(OPENCODE_PORT),
                 "/usr/bin/env", f"OPENCODE_CONFIG_CONTENT={opencode_config(s)}",
                 *(f"OPENCODE_DISABLE_{x}=true" for x in OPENCODE_OFF),
                 str(s.binary), "run", "--format", "json", "--model", f"{s.provider}/{s.model}",
@@ -1832,7 +1831,7 @@ class CursorAdapter:
         """The prompt on standard input behind the boot; the instance's own GROK_HOME with the Kernel's config and the
         pstack copy as a plugin; the model through the gateway."""
         port = launcher.cursor_port(inst.state_dir)
-        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
+        boot = (launcher.python(), "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
         argv = (*boot, *cursor_argv(resume))  # first: it checks the plugin copies before cursor_plugin_files reads one
         plugin_files, executable = cursor_plugin_files(inst)
         return launcher.Launch(argv, env=(("GROK_HOME", str(inst.home / ".grok")),), relay=True, port=port,
@@ -1897,7 +1896,7 @@ def antigravity_files(inst: launcher.Instance) -> tuple[tuple[tuple[str, str], .
     real = {} if launcher.SYSTEM == "linux" else launcher.build_env(inst)
     proxies = {name: real[name] for name in ANTIGRAVITY_PROXIES if name in real}
     left_out = [*launcher.LAUNCH_ENV["antigravity"], *(name for name in ANTIGRAVITY_PROXIES if real and name not in proxies)]
-    tool = {"command": sys.executable, "args": ["-I", str(inst.home / COMMAND_TOOL), *left_out], "env": proxies,
+    tool = {"command": launcher.python(), "args": ["-I", str(inst.home / COMMAND_TOOL), *left_out], "env": proxies,
             "cwd": str(inst.write_zone), "timeoutSeconds": -1,  # the tool has a time limit of its own
             "tools": {"run": {"eager": True, "background": "off"}}}
     return ((f"{ANTIGRAVITY_HOME}/settings.json", json.dumps(ANTIGRAVITY_SETTINGS, indent=2) + "\n"),
@@ -1995,7 +1994,7 @@ class AntigravityAdapter(CursorAdapter):
     def launch(self, inst: launcher.Instance, prompt: str, max_budget_usd: Decimal,
                resume: str | None = None) -> launcher.Launch:
         port = launcher.cursor_port(inst.state_dir)
-        boot = (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
+        boot = (launcher.python(), "-I", "-c", EGRESS_BOOT, str(inst.state_dir / GATEWAY_SOCKET), str(port))
         alone = () if launcher.SYSTEM == "linux" else ANTIGRAVITY_ALONE
         argv = (*boot, *alone, *antigravity_argv(asked_for(self.settings, inst.role)[0], resume))  # first: it checks the plugin copies
         files, executable = antigravity_files(inst)
@@ -2119,7 +2118,7 @@ def with_packages(inst: launcher.Instance, launch: launcher.Launch, hosts: tuple
 
 
 def _egress_boot(inst: launcher.Instance) -> tuple[str, ...]:
-    return (sys.executable, "-I", "-c", EGRESS_BOOT, str(inst.state_dir / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT))
+    return (launcher.python(), "-I", "-c", EGRESS_BOOT, str(inst.state_dir / launcher.EGRESS_SOCKET), str(launcher.EGRESS_PORT))
 PATHS = ("/responses", "/chat/completions")
 CAPS = {"per_call": "per call", "per_run": "per Run", "per_day": "per day"}
 MAX_HEADERS = 32 * 1024

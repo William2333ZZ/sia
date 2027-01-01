@@ -40,6 +40,9 @@ On `master` since 0.4.0:
   waited for you, and only `sia status` said so. The Kernel before does this, so it needs this change too.
 - Files that a program writes by itself, those in a folder `__pycache__` and `.DS_Store`, no longer stand in the changes to a
   project that has them in git. Before, every run of the tests changed them, and two pieces of work could stop at a conflict there.
+- On Linux, SIA works when your `python3` is a link in your home folder to a Python that is installed elsewhere. Before, every piece
+  of work failed there, and `sia doctor` called that Python fine. When a Python cannot start in the sandbox at all, `sia doctor`,
+  `sia start` and `sia demo` say so now, and SIA begins no work on it.
 - When Review has an Order corrected and then sends the work back, the builder gets the whole new text. Before, it got only the
   report, and could go on by the old Order.
 - SIA's own instructions are in English now: how to decide, how to sort and pick work, the words of the glossary, and what it says

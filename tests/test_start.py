@@ -115,6 +115,8 @@ class Case(unittest.TestCase):
         (self.person / ".gitconfig").write_text("[user]\n\tname = a person\n\temail = person@example.invalid\n")
         self.app = self.project("my code/my app")
         (self.person / "bin").mkdir()
+        # As many people have it. The folder of the real one can hold an agent program too, and then it is not on the PATH here.
+        (self.person / "bin/python3").symlink_to(sys.executable)
         self.manager("#!/bin/sh\necho no manager here\nexit 9\n")
         self.env = {"HOME": str(self.person), "PATH": f"{self.person / 'bin'}:{model_service.WITHOUT_THEM}", "LANG": "en_US.UTF-8",
                     "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "GIT_CONFIG_NOSYSTEM": "1", **OVER_SSH}

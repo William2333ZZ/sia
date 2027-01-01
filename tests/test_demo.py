@@ -98,7 +98,9 @@ class Case(unittest.TestCase):
 
 class Completes(Case):
     def test_one_command_takes_an_order_to_a_merged_change_and_says_how_to_remove_it(self):
-        code, out = self.sia("demo", "--yes")
+        own = self.temp.parent / "python3"  # many people's python3 is a link like this one, in a folder that the sandbox hides
+        own.symlink_to(sys.executable)
+        code, out = self.sia("demo", "--yes", entry=(str(own), SIA[1]))
         self.assertEqual(code, runs.EXIT_OK, out)
         self.assertIn("No AI works in this demo. The change and its review come from a script", out)
         self.assertEqual(sorted(STAGES, key=out.index), list(STAGES))

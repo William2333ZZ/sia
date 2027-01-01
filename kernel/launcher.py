@@ -176,8 +176,8 @@ BASE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 # An instance typing python3 / python gets the Kernel's own interpreter (the Kernel runs its checks with it too): each
 # time, the Kernel puts a folder holding just these two links in the instance's state folder, first on PATH.
 # /usr/bin/python3 is Xcode's forwarder and fails in the sandbox; Homebrew's python3 runs but may not be the Kernel's version.
-PYTHON = sys.executable
 PYTHON_NAMES = ("python3", "python")
+SYSTEM_PYTHON = "/usr/bin/python3"  # on Linux: what a package manager installs, all of it in folders that the sandbox shows
 
 # ---------------------------------------------------------------- Linux (ADR-0030)
 
@@ -1092,6 +1092,14 @@ def checked_read(value, sia_home: Path) -> tuple[Path, ...]:
     return tuple(out)
 
 
+def python() -> str:
+    """The Kernel's own Python by a path that the sandbox shows: the Workflow, the checks and the programs' helpers run on it there.
+    `python3` is often a link in a home folder, or in a virtual environment there, to one that is installed elsewhere, and in the
+    sandbox the link is not there. So it is the file itself: what runs there needs no packages but Python's own. On macOS a link
+    that is shown stays, because Homebrew takes the folder behind its own link away with an update."""
+    return os.path.realpath(sys.executable) if SYSTEM == "linux" or hidden(sys.executable) else sys.executable
+
+
 def python_roots() -> list[Path]:
     """The folders to mount in the sandbox when the Kernel's own Python is installed outside the system folders."""
     out = []
@@ -1101,7 +1109,7 @@ def python_roots() -> list[Path]:
             continue
         if any(_covers(p, x) for x in (HOME, KERNEL_CODE_DIR)):
             raise ConfigError(f"SIA did not start: the Python it uses is installed at {p}; showing that in the "
-                              "sandbox would show your home folder too. "
+                              "sandbox would show your home folder or SIA's own code too. "
                               "Run SIA with the system python3.")
         out.append(p)
     return out
@@ -1171,7 +1179,7 @@ NO_CORE_BOOT = (
 
 def no_core(argv: list[str]) -> list[str]:
     """argv behind NO_CORE_BOOT, run by the Kernel's own Python (visible in every sandbox: python_roots)."""
-    return [sys.executable, "-I", "-S", "-c", NO_CORE_BOOT, *argv]
+    return [python(), "-I", "-S", "-c", NO_CORE_BOOT, *argv]
 
 
 def require_bwrap() -> None:
@@ -1535,7 +1543,7 @@ def prepare_state(inst: Instance, protected: tuple[Path, ...] = (), launch: Laun
         for made in ((inst.tmp.name,), (inst.bin.name,), (home, "Library"), (home, ".claude")):
             os.close(_at(root, made))
         for name in PYTHON_NAMES:
-            _put(root, f"{inst.bin.name}/{name}", link=Path(os.path.realpath(PYTHON) if SYSTEM == "linux" else PYTHON))
+            _put(root, f"{inst.bin.name}/{name}", link=Path(python()))
         # The keychain search path comes from HOME, so the real keychain folder is linked into the fake home (read rule:
         # see the allowlist).
         if inst.keychain:
@@ -1763,10 +1771,11 @@ def serving_egress(inst: Instance, launch: Launch):
         relay.stop()
 
 
-def sandbox_problem() -> str:
+def sandbox_problem(shown: Iterable[Path] = (), command: Iterable[str] = ("true",)) -> str:
     """Why instances cannot be sandboxed on this machine, for `sia doctor` and, on Linux, before every Run
     (require_sandbox): "" when a program that does nothing runs in the sandbox program (sandbox-exec on macOS; on
-    Linux bwrap, with the same namespaces and flags an instance gets)."""
+    Linux bwrap, with the same namespaces and flags an instance gets). shown, command: on Linux another program to run there, and
+    the folders that it needs (python_problem). Of this process's environment it gets as little as an instance does."""
     tmp = None
     try:
         require_supported_system()
@@ -1774,13 +1783,16 @@ def sandbox_problem() -> str:
             if not os.access(BWRAP, os.X_OK):
                 return f"there is no sandbox program at {BWRAP} (bubblewrap)"
             tmp = Path(tempfile.mkdtemp(prefix="sia-probe-"))
-            argv = [BWRAP, *bwrap_base(tmp), "--", "true"]  # found on the Kernel's PATH, inside the system folders
+            binds = [x for p in shown for x in ("--ro-bind", str(p), str(p))]
+            argv = [BWRAP, *bwrap_base(tmp), *binds, "--", *command]  # true: on the Kernel's PATH, inside the system folders
         else:
             argv = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env={"PATH": BASE_PATH})
     except ConfigError as e:
         return str(e)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired as e:
+        return f"the sandbox program gave no answer in {e.timeout:.0f} seconds"
+    except OSError as e:
         return f"the sandbox program does not run ({type(e).__name__}: {e})"
     finally:
         if tmp is not None:
@@ -1823,25 +1835,31 @@ _sandbox_started: set[str] = set()
 
 def require_sandbox() -> None:
     """Linux, before a Run: refuse, with the fix, when bwrap cannot start a sandbox here (not installed, or stopped by
-    the system: Ubuntu's AppArmor rule, a container). Once it has started, this process does not ask again."""
+    the system: Ubuntu's AppArmor rule, a container), or the Kernel's own Python does not start in one. Once both have started,
+    this process does not ask again."""
     if BWRAP in _sandbox_started:
         return
     if why := sandbox_problem():
         raise NoRunMayStart(f"SIA did not start: it runs AI only in the sandbox, and {why}.\n{sandbox_fix()}")
+    if why := python_problem():
+        raise NoRunMayStart(f"SIA did not start: its own part runs on {sys.executable}, and {why}.\n"
+                            f"Run SIA with the Python of your package manager, by its full path: {SYSTEM_PYTHON}")
     _sandbox_started.add(BWRAP)
 
 
 def python_problem() -> str:
     """Why the Python running the Kernel cannot run inside the sandbox (orchestration, checks and SIA's own commands
     run on it there): "" when it can. On macOS its folders must not be ones the sandbox hides (a home folder's
-    pyenv, uv or conda); on Linux python_roots says."""
+    pyenv, uv or conda). On Linux it is started there: one that needs more than its own folder and the system's, such as
+    that of Nix or Homebrew, looks right from outside."""
     if SYSTEM == "linux":
         try:
-            python_roots()
-        except ConfigError as e:
-            return str(e)
-        return ""
-    inside = [p for p in {os.path.realpath(x) for x in (sys.prefix, sys.base_prefix, PYTHON)} if hidden(p)]
+            roots = python_roots()
+        except ConfigError:
+            return "its folder holds your home folder or SIA's own code, which the sandbox never shows"
+        why = "" if sandbox_problem() else sandbox_problem(roots, no_core(["true"]))  # with no sandbox at all, that is what is wrong
+        return f"it does not start in the sandbox ({why})" if why else ""
+    inside = [p for p in {os.path.realpath(x) for x in (sys.prefix, sys.base_prefix, sys.executable)} if hidden(p)]
     return f"it is installed in {sorted(inside)[0]}, which the sandbox cannot read" if inside else ""
 
 
@@ -1907,7 +1925,7 @@ def unreadable(inst: Instance, launch: Launch, file: Path, protected: tuple[Path
     they are (supply.Program.opens_paths). It cannot tell what limits the program sets on itself."""
     first = () if supply.program(program).opens_paths else ("resolve",)
     try:
-        p = run_sandboxed(inst, [sys.executable, "-I", "-S", "-c", READ_CHECK, str(file), *first], protected,
+        p = run_sandboxed(inst, [python(), "-I", "-S", "-c", READ_CHECK, str(file), *first], protected,
                           timeout=READ_CHECK_SECONDS, launch=replace(launch, stdin=None, egress=False, packages=()))
     except (OSError, subprocess.SubprocessError) as e:
         return f"the check did not run ({type(e).__name__})"
