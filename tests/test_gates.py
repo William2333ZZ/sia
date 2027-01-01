@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from kernel import gates, parallel, runs
+from kernel import agents, gates, parallel, resuming, runs
 from tests.test_parallel import Case as ParallelCase, impl_writes
 
 FAILS = {"turns": [{"error": True, "result": {"skill": "implement"}}]}
@@ -246,7 +246,9 @@ class ModelServiceDown(Case):
 
     def test_the_gate_says_whether_only_an_outage_closed_it(self):
         def outage(n: int) -> bool:
-            return gates.paused(self.k, types.SimpleNamespace(pause_after_failures=n), None)["fake"].outage
+            gate = gates.paused(self.k, types.SimpleNamespace(pause_after_failures=n), None)["fake"]
+            self.assertEqual("Dispatch reopens by itself" in gates.text(gate), gate.outage, "what a person has to do")
+            return gate.outage
         self.ends(runs.Finished.failed("error"))
         self.assertFalse(outage(1))
         self.ends(runs.Paused.for_model("the service was not there"))
@@ -254,6 +256,45 @@ class ModelServiceDown(Case):
         self.assertTrue(outage(2))
         gates.mark_exhausted(self.k, "fake", {"id": "a-0001"}, "used up", time.time() + 60)
         self.assertFalse(outage(2), "a plan limit is no outage")
+
+    def test_the_person_hears_when_the_pause_begins_to_wait_for_them(self):
+        """It was to open by itself. Then one Run finds its model gone, and the others fail once their service is back."""
+        self.config(pause_after_failures=2)
+        state = self.home.kernel / "state" / "gates.json"
+
+        def hears() -> str:
+            new, _ = gates.announce(self.k, gates.paused(self.k, self.k.config.checked(), None))
+            wrote = state.stat().st_mtime_ns
+            self.assertEqual((gates.announce(self.k, gates.paused(self.k, self.k.config.checked(), None)), state.stat().st_mtime_ns),
+                             (([], []), wrote), "they hear of it once, and a quiet round writes nothing")
+            return " ".join(g.recover for g in new)
+        broke, down = runs.Finished.failed("error"), runs.Paused.for_model("the service was not there")
+        gone = runs.Paused.for_gone_model("its model is gone", {"program": "fake", "model": "m", "fix": "Name another model"})
+        one, two, three, four = (self.ends(down) for _ in range(4))
+        # As an older Kernel left it, which told of one trouble only.
+        gates._update(self.k, "told", lambda _: {"fake": "failures"})
+        gates._update(self.k, "heard", lambda _: {"fake": {"failures": 0}})
+        self.assertIn("Dispatch reopens by itself", hears())
+        with mock.patch.object(agents, "still_gone", return_value=True):
+            self.ends(gone, four)
+            self.assertIn("Name another model, and it reopens by itself", hears())
+            for again in (down, gone):
+                self.ends(again, four)
+                self.assertEqual(hears(), "", "they know of both")
+            self.ends(broke, one)
+            self.assertEqual(hears(), "", "the others may still succeed")
+            self.ends(broke, two)
+            self.assertIn("Read the reasons, then run `sia unpause`", hears())
+            self.ends(gone, three)
+            self.assertEqual(hears(), "", "another model alone would not reopen it now")
+
+    def test_a_run_that_crashed_since_waits_only_for_what_a_person_has_to_open(self):
+        self.ends(runs.Finished.failed("error"))
+        self.ends(runs.Paused.crashed("its process is gone"), self.ends(runs.Paused.for_model("the service was not there")))
+        for n, when in ((1, "later"), (2, "now")):  # the failed Run alone closed it, and only both together
+            closed = gates.paused(self.k, types.SimpleNamespace(pause_after_failures=n), None)
+            (_, verdict), = resuming.Resumer(self.k).verdicts(self.k.runs.current(), (), True, closed)
+            self.assertEqual((verdict.when, verdict.cause), (when, "crash"), n)
 
     def test_unpause_starts_the_count_over(self):
         self.config(pause_after_failures=1)

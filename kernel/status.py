@@ -448,7 +448,7 @@ def _opens(g: gates.Gate) -> str | None:
         return f"sia {login}" if login else "sia doctor"
     if g.gone or g.kind == "picking-config":
         return None
-    return "" if g.until else "sia unpause"
+    return "" if g.until or g.outage else "sia unpause"
 
 
 def _held_programs(home: _Home) -> Iterator[Row]:
@@ -465,7 +465,8 @@ def _held_programs(home: _Home) -> Iterator[Row]:
         if g.until:
             yield Row(BY_ITSELF, f"{supply.program(g.program).plain}'s plan is used up, or it is rate limited, until {_clock(g.until)}")
         else:
-            yield Row(_opens(g) or FIX_CONFIG, f"SIA paused {what}: {why}. {g.recover}")
+            opens = _opens(g)
+            yield Row(FIX_CONFIG if opens is None else opens or BY_ITSELF, f"SIA paused {what}: {why}. {g.recover}")
 
 
 def _no_writes(home: _Home) -> Iterator[Row]:

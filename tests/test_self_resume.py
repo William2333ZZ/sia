@@ -593,6 +593,10 @@ class Decide(unittest.TestCase):
             (run(stop_kind="word", project={"name": "front"}), {"github": {"project:front": True}}, ("now", "word")),
             (run(stop_kind="crash", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})},
              ("later", "crash")),  # a dispatch gate holds its program (ADR-0021)
+            (run(stop_kind="crash", programs={"implementer": "codex"}),
+             {"closed": frozenset({"codex"}), "failing": frozenset({"codex"})}, ("later", "crash")),  # Runs failed: a person looks first
+            (run(stop_kind="crash", programs={"implementer": "codex"}),  # only an outage closed it, and this may be a Run that it waits for
+             {"closed": frozenset({"codex"}), "failing": frozenset({"codex"}), "outage": frozenset({"codex"})}, ("now", "crash")),
             (run(stop_kind="model", programs={"implementer": "codex"}), {"closed": frozenset({"codex"})}, ("later", "model")),
             (run(stop_kind="model", programs={"implementer": "codex"}),
              {"closed": frozenset({"codex"}), "failing": frozenset({"codex"})}, ("now", "model")),  # its success opens that gate
