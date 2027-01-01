@@ -70,7 +70,8 @@ Enforced by `launcher.reads_keychain`, `config.reads_keychain`, `supply.needs_ke
 
 SIA's orchestration chooses the order of steps. The Kernel accepts a Run as done only when
 `review_copy.done_gate` holds: a review copy exists, the verdict comes from a code-review round, and nothing
-changed after it. Kernel actions go only through `ops.OPS`.
+changed after it. In a project, only what would be pushed counts as a change (ADR-0025). Kernel actions go only
+through `ops.OPS`.
 Agents work best when trusted like people; the few invariants are cheaper to hold in code than in a script.
 One agent call can overshoot a spend cap; the Kernel records the overshoot and stops the Run.
 Enforced by `kernel/review_copy.py`, `kernel/ops.py` and `tests/test_orchestration.py`.
@@ -224,8 +225,9 @@ New files that `.gitignore` names are no part of a change. Nor is what a tool ma
 leaves thousands of such files, and not every project names them. But the project decides before SIA's list does. Where it has files
 under such a name already, new ones there go in too, since one of them can be an old file that moved. That is not so for
 `__pycache__/` and `.DS_Store`, where no person puts a file. And they go in where its `.gitignore` takes them back with a `!`.
+What stays out needs no Review either: a Run that left nothing else has changed nothing, and no such file undoes a pass.
 Enforced by `desks.may_write`, `config.Config.still`, `kernel/projects.py`, `kernel/project_tree.py`,
-`kernel/project_flow.py` and `tests/test_projects.py`.
+`kernel/project_flow.py`, `review_copy.done_gate` and `tests/test_projects.py`.
 
 ## ADR-0026, ADR-0032. The keeper
 

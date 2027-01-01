@@ -8,6 +8,7 @@ tests.test_projects -v
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
@@ -315,6 +316,35 @@ class Delivered(Case):
         self.file_for()
         self.serve()
         self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt"])
+
+    def test_a_question_is_answered_also_when_the_tests_leave_files_behind(self):
+        """What they leave never gets into a change, so there is none that Review has to see, and the answer counts."""
+        leave = "mkdir -p out __pycache__ web/node_modules && echo x > out/log && echo x > __pycache__/t.pyc && ln -s /usr/bin web/node_modules/.bin"
+        self.home.setup({1: {"turns": [{"run": [["sh", "-c", leave]], "result": {"done": "The title is in README.md."}}]}}, parallel=2)
+        self.seed({"README.md": "front end\n", ".gitignore": "out/\n"})
+        self.register()
+        n = self.file_for(title="where is the title?")
+        self.serve()
+        a = self.home.attempts()[0]
+        self.assertEqual([x["code"] for c in self.home.calls() for x in c["ran"]], [0])
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        issue = self.home.gh.get_issue(n)
+        self.assertEqual(issue["state"], "closed")
+        self.assertIn("The title is in README.md. Nothing was changed, so front stays as it is.", issue["comments"][-1])
+        self.assertEqual(sorted(self.files_on_main()), [".gitignore", "README.md"])
+        self.assertEqual([c["role"] for c in a["calls"]], ["implementer"])
+
+    def test_what_the_tests_leave_after_the_review_does_not_undo_it(self):
+        script = impl_writes({"app.txt": "x\n", "out/log": "x\n"})
+        script["turns"][-1]["write_files"] = {"out/log": "the tests ran again\n", "node_modules/dep/index.js": "x\n"}
+        self.home.setup({1: script}, parallel=2)
+        self.seed({".gitignore": "out/\n"})
+        self.register()
+        self.file_for()
+        self.serve()
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "succeeded", a["reason"])
+        self.assertEqual(sorted(self.files_on_main()), [".gitignore", "app.txt"])
 
     def test_a_failing_check_delivers_nothing(self):
         self.home.setup({1: impl_writes({"other.txt": "x\n"})}, parallel=2)
@@ -769,6 +799,17 @@ class Gates(unittest.TestCase):
         code, _ = landing.settle(k, a, project_flow.LINE, project_flow._land(k, a, None))
         self.assertEqual((code, k.finished[0]), (runs.EXIT_PAUSED, "stopped"))
 
+
+    def test_a_computer_that_fails_for_a_moment_is_not_held_against_the_work(self):
+        (self.d / "ws" / "impl").mkdir(parents=True)
+        for why in (OSError(errno.EAGAIN, "Resource temporarily unavailable"), subprocess.TimeoutExpired("git", 1)):
+            k = KernelStub(self.d)
+            a = {"id": "a-0001", "number": 1, "kind": "project", "request": "x", "status": "running", "active_seconds": 0.0, "calls": [],
+                 "history": [], "workspace": str(self.d / "ws"),
+                 "project": {"name": "front", "repo": "o/r", "branch": "main", "check": ["t"], "base_commit": None}}
+            with self.subTest(why), mock.patch.object(project_tree.subprocess, "run", side_effect=why):
+                said = project_flow._around(k, a, lambda: review_copy.done_gate(k, a))
+                self.assertEqual(k.finished and k.finished[0], "stopped", said)
 
     def test_waiting_for_the_landing_lock_gives_way_to_a_stop(self):
         k = KernelStub(self.d)

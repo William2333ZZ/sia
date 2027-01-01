@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from types import SimpleNamespace
 
-from kernel import projects, review_copy
+from kernel import project_tree, projects, review_copy
 from tests import test_review_copy_ignored
 
 
@@ -38,14 +38,21 @@ class CommittedByMistake(unittest.TestCase):
             status = subprocess.run(["git", "-C", str(copy), "status", "--porcelain"], check=True,
                                     capture_output=True, text=True).stdout
             self.assertEqual(status, "")
-            k = SimpleNamespace(kernel_dir=copy.parents[2] / "kernel")
-            a = {"id": "a-0001", "workspace": str(copy.parents[1]), "item": {"number": 590}, "kind": projects.KIND}
-            base = review_copy.baseline_dir(k, a)
-            data = {"digest": review_copy.impl_digest(a, copy, base),
-                    "executables": review_copy.executables(copy, base)}
+            root = copy.parents[2]
+            k = SimpleNamespace(kernel_dir=root / "kernel")
+            start = subprocess.run(["git", "-C", str(copy), "rev-parse", "HEAD~1^{tree}"], check=True,
+                                   capture_output=True, text=True).stdout.strip()
+            a = {"id": "a-0001", "workspace": str(root / "ws"), "item": {"number": 590}, "kind": projects.KIND,
+                 "project": {"name": "front", "repo": "x/y", "branch": "main", "check": ["true"], "base_commit": start}}
+            os.renames(root / "mirror.git", project_tree.mirror_at(k, "front"))
+            _, data, _ = review_copy.op_review_copy(k, a, {"op": "review_copy"})
             a["history"] = [{"kernel": "review_copy", "ok": True, "data": data},
                             {"role": "reviewer", "skill": "code-review", "ok": True, "result": {"verdict": "pass"}}]
             self.assertEqual(review_copy.done_gate(k, a), "")
+            # Some older Kernels that take the Run over compare these two of the work copy with the ones on record.
+            impl, base = root / "ws" / "impl", review_copy.baseline_dir(k, a)
+            self.assertEqual((data["digest"], data["executables"]),
+                             (review_copy.impl_digest(a, impl, base), review_copy.executables(impl, base)))
         finally:
             case.doCleanups()
 

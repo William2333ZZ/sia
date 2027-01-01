@@ -241,9 +241,9 @@ def _after_review(k, a: dict) -> landing.Outcome | None:
     p = project_tree.project(a)
     repo = project_tree.mirror(k, p)
     impl = Path(a["workspace"]) / "impl"
-    base_tree = project_tree.tree_of(repo, a["project"]["base_commit"])
+    base_tree = project_tree.start_tree(k, a)
     try:
-        tree = project_tree.stage(repo, impl, base_tree)
+        tree = project_tree.candidate_tree(k, a, impl)
     except zone_copy.CopyFailed as e:
         return landing.Rejected(f"The Kernel cannot take in the candidate: {e}")
     problem = project_tree.shape_problems(repo, base_tree, tree)
@@ -271,10 +271,9 @@ def _after_review(k, a: dict) -> landing.Outcome | None:
 
 
 def _reviewed(a: dict, tree: str) -> bool:
-    """Whether tree is the copy the reviewer got last. A review copy made before a Kernel switch did not record this;
-    then only review_copy.done_gate's fingerprint holds."""
+    """Whether tree is the copy the reviewer got last."""
     copies = [h["data"] for h in a["history"] if h.get("kernel") == "review_copy" and h.get("ok")]
-    return bool(copies) and copies[-1].get("tree", tree) == tree
+    return bool(copies) and copies[-1].get("tree") == tree
 
 
 MAX_MOVES = 3  # the target branch moved again during the checks: merge again at most this many times; if it moves again, stop halfway

@@ -1406,8 +1406,12 @@ def put(repo: Path, root: Path, paths: list[str]) -> str:
 
 def candidate_tree(k, a: dict, src: Path) -> str:
     """The tree stored from src (the work copy, or a copy the Kernel holds) as this Run's candidate."""
-    repo = mirror(k, project(a))
-    return stage(repo, src, tree_of(repo, a["project"]["base_commit"]))
+    return stage(mirror(k, project(a)), src, start_tree(k, a))
+
+
+def start_tree(k, a: dict) -> str:
+    """The tree that this Run started from. A candidate_tree that is the same one changes nothing."""
+    return tree_of(mirror(k, project(a)), a["project"]["base_commit"])
 
 
 def merge_trees(repo: Path, base: str, ours: str, theirs: str) -> tuple[str, list[str]]:

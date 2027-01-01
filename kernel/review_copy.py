@@ -245,7 +245,8 @@ def _place_lessons(k, a: dict) -> bool:
 
 def _seen(k, a: dict, copy: Path) -> dict:
     """The fingerprint of the copy the reviewer gets. It is computed from the Kernel's copy, not the work copy:
-    whether that changed after the copy does not matter."""
+    whether that changed after the copy does not matter. For a project done_gate goes by the tree. The digest and the
+    executables are there for an older Kernel, which goes by those when it takes the Run over."""
     base = baseline_dir(k, a) if a.get("kind") == projects.KIND else None
     seen = {"digest": impl_digest(a, copy, base), "executables": executables(copy, base)}
     if a.get("kind") == projects.KIND and a.get("phase", "work") == "work":
@@ -487,23 +488,28 @@ def done_gate(k, a: dict, root: Path | None = None) -> str:
     """The Kernel's check when the Workflow says "done": if the work copy changed from the baseline, there must be a
     review copy, the reviewer's verdict after it must be a pass, and the work copy must not have changed since.
     Otherwise return the reason (in plain words); if all hold, an empty string.
+    In a project only what the Kernel would push is a change: the tests there leave many files that it would not, also
+    when the Run only answers a question.
     root: the copy to check (the candidate the Kernel holds and will install); without it, the work copy."""
     c = runs.ctx(a)
-    root = root or Path(c["workspace"]) / "impl"
-    base = baseline_dir(k, a)
-    normalized = base if a.get("kind") == projects.KIND else None
+    root, base = root or Path(c["workspace"]) / "impl", baseline_dir(k, a)
+    is_project = a.get("kind") == projects.KIND
     try:
-        now_digest, now_executables = impl_digest(a, root, normalized), executables(root, normalized)
+        now = project_tree.candidate_tree(k, a, root) if is_project else (impl_digest(a, root), executables(root))
+    except zone_copy.CopyFailed as e:
+        return f"The work copy holds something the Kernel cannot read: {e}. It ends as a failure."
     except OSError as e:
+        if is_project:
+            raise  # the computer is at fault, not the work copy: the Run pauses (project_flow._around)
         return f"The work copy holds something the Kernel cannot read ({os.path.basename(e.filename or '')}: {e.strerror}). It ends as a failure."
-    if now_digest == impl_digest(a, base, normalized) and now_executables == executables(base, normalized):
+    if now == (project_tree.start_tree(k, a) if is_project else (impl_digest(a, base), executables(base))):
         return ""
     copies = [i for i, h in enumerate(c["history"]) if h.get("kernel") == "review_copy" and h.get("ok")]
     if not copies:
         return "The work copy changed, but the change never went to Review. The Kernel does not accept this as done, so it ends as a failure."
     last_copy = copies[-1]
     seen = c["history"][last_copy]["data"]
-    if seen.get("digest") != now_digest or seen.get("executables", now_executables) != now_executables:
+    if now != (seen.get("tree") if is_project else (seen.get("digest"), seen.get("executables", now[1]))):
         return ("The work copy changed again after Review, and the change was not reviewed. "
                 "The Kernel does not accept this as done, so it ends as a failure.")
     # Only the verdict the reviewer wrote after this review copy, in the round started with code-review, counts (not
