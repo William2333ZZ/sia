@@ -198,6 +198,33 @@ class EndsWhileSomebodyLooks(unittest.TestCase):
                 self.assertEqual(written, [dispatcher.runs.get(a["id"])])
                 self.assertEqual(written[0]["reason"], ending.reason)
 
+    def test_a_run_that_another_process_takes_up_just_then_is_no_crash(self):
+        """The dispatcher reads a Run that waits. The process before is gone. Before the dispatcher goes on, the one that it started for
+        this Run has begun to work on it."""
+        for later in ("at work", "over"):
+            with self.subTest(later), tempfile.TemporaryDirectory() as d:
+                dispatcher, its_own = (supervisor.Kernel(Path(d)) for _ in range(2))
+                a = its_own.runs.create("a change")
+                processes.name(a, "supervisor_pid", 2 ** 22 + 1)  # no system gives a number this high
+                its_own.runs.end_segment(a, runs.Paused.for_plan("fake", 2e9, "The plan is used up."))
+                there, ended = processes.there, []
+
+                def asked(record: dict, key: str) -> bool:
+                    found = there(record, key)
+                    if runs.is_stopped(its_own.runs.get(a["id"])):
+                        its_own.runs.resumed(a)
+                    elif later == "over" and not ended:
+                        its_own.runs.end_segment(a, runs.Finished.succeeded("It is in."))
+                        processes.name(a, "supervisor_pid", 2 ** 22 + 2)  # and this one is gone too
+                        its_own.runs.save(a)
+                        ended.append(a["id"])
+                    return found
+
+                with mock.patch.object(processes, "there", asked), mock.patch.object(dispatcher, "kill_run", ended.append):
+                    dispatcher.runs.recover()
+                now = dispatcher.runs.get(a["id"])
+                self.assertEqual((now["status"], ended), ("running", []) if later == "at work" else ("succeeded", [a["id"]]))
+
 
 class AfterARestart(Case):
     def test_programs_with_the_numbers_of_a_run_live_on_and_the_run_goes_on(self):
