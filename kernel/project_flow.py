@@ -261,6 +261,9 @@ def _after_review(k, a: dict) -> landing.Outcome | None:
     if tree != base_tree and not _reviewed(a, tree):
         return landing.Rejected("The copy to push is not the one that passed Review: some of its content was not reviewed")
     if tree == base_tree:
+        if a.get("merge_rounds"):  # as with SIA's own changes (version_flow): this must not show as a success (ADR-0016)
+            return landing.Rejected("After the change was sent back to Implement, nothing of it is left, so the Order counts as not done. "
+                                    f"The Run's last words: “{_last_words(a)}”")
         k.record.event("no_candidate", a["id"], project=p.name)
         return _done(a, f"Nothing was changed, so {p.name} stays as it is.")
     a["change_note"] = review_copy.change_note(a)[:20000]
@@ -586,9 +589,13 @@ def _hand_back(k, a: dict, new_base: str | None, note: str, content_tree: str | 
     k.runs.save(a)
 
 
+def _last_words(a: dict) -> str:
+    return (a.get("reason") or "Done").rstrip("。.")
+
+
 def _done(a: dict, text: str) -> landing.Done:
     mended = f" {a['project']['mended']}." if a["project"].get("mended") else ""
-    return landing.Done(runs.Finished.succeeded((a.get("reason") or "Done").rstrip("。.") + ". " + text + mended))
+    return landing.Done(runs.Finished.succeeded(f"{_last_words(a)}. {text}{mended}"))
 
 
 def close_pr(k, a: dict, why: str) -> None:

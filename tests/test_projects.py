@@ -395,6 +395,21 @@ class HandedBack(Case):
         self.assertEqual(a["status"], "succeeded", a["reason"])
         self.assertEqual(sorted(self.files_on_main()), ["README.md", "app.txt"])
 
+    def test_an_order_whose_change_was_taken_out_after_the_hand_back_is_not_done(self):
+        """Also when the tests left files there, which are no part of a change."""
+        taken_out = {"delete_files": ["other.txt"], "run": [["sh", "-c", "mkdir node_modules && echo x > node_modules/x.js"]],
+                     "result": {"done": "The check does not pass with it, so I took it out."}}
+        self.home.setup({1: {**impl_writes({"other.txt": "x\n"}), "when_prompt": {"Kernel note: a check failed": {"turns": [taken_out]}}}}, parallel=2)
+        self.seed({"README.md": "front end\n"})
+        self.register()
+        n = self.file_for()
+        self.home.sia("serve", "--until-idle", timeout=300)
+        a = self.home.attempts()[0]
+        self.assertEqual(a["status"], "failed", a["reason"])
+        self.assertIn("nothing of it is left, so the Order counts as not done. The Run's last words: “The check does not pass with it, so I took it out”.",
+                      a["reason"])
+        self.assertEqual(self.home.gh.get_issue(n)["state"], "open")
+
 
 class GitLayer(unittest.TestCase):
     """The Kernel's git: done straight on a mirror repo, without a whole Run. The independent review's probes (p1.sh, p2.py) all

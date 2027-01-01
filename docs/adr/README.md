@@ -104,13 +104,14 @@ The protocol and its limits are in [its own record](0015-own-commands-run-in-the
 
 `parallel_attempts` is the number of seats. Runs work side by side; landing a version into the store happens
 under a lock, with a three-way merge (`kernel/merge.py`). A failed check or a merge conflict goes back to the
-implementer at most `landing.MAX_HAND_BACKS` (2) times. An Order has at most one unfinished Run.
+implementer at most `landing.MAX_HAND_BACKS` (2) times. When nothing of the change is left after that, the Order counts as
+not done, and the Run fails. An Order has at most one unfinished Run.
 Parallel work is cheap; two writers to the store are not.
 A change may not let two Runs land at once.
 Amended 2026-12-26: there is one serve loop, `kernel/parallel.py`, also for one seat. What a home does must not depend
 on how many seats it has. Before, a home with one seat had a loop of its own, which ended when a Run waited.
-Enforced by `kernel/parallel.py`, `kernel/landing.py`, `tests/test_parallel.py`, `tests/test_landing_rules.py`
-and `tests/test_one_run_per_item.py`.
+Enforced by `kernel/parallel.py`, `kernel/landing.py`, `tests/test_parallel.py`, `tests/test_landing_rules.py`,
+`tests/test_projects.py` and `tests/test_one_run_per_item.py`.
 
 ## ADR-0017. Agent programs sit behind one adapter
 
