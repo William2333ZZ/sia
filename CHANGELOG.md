@@ -99,6 +99,8 @@ On `master` since 0.4.0:
   page calls the new command `sia order write` for it, and nothing is filed before you send it. When you want more than one
   issue can hold, the draft is its first step and lists the others. Once a step is done, its page has the next one
   ready to send.
+- While SIA is still stopping, the guard no longer says that it "is running again". Before, it could tell you so after a `sia stop`
+  that had to wait for work in progress, and ask you to type a command that nobody needed.
 
 ## 0.4.0 (2026-12-31)
 
