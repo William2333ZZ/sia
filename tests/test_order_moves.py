@@ -388,13 +388,23 @@ class LaterWord(Case):
                         self.order("hold", waits.pop())
                     return issue
                 with mock.patch.object(FakeGitHub, "get_issue", held_first):
-                    code, out = k.approve(["1", "2"])
+                    code, out = k.approve(["1", "2"], starts="sia serve")
                 self.assertEqual((code, waits), (2, []), out)
                 self.assertIn(f"#{3 - of_the_two} approved and locked.", out)
+                self.assertIn("\nSIA is not running, so nothing starts yet. `sia serve` starts it.", out)
                 self.assertIn(f"Not approved: the decision maker took #{of_the_two} back after that yes. `sia approve {of_the_two}`", out)
                 self.assertEqual([n for n in (1, 2) if self.record(n).get("approved")], [3 - of_the_two])
                 self.serve()
                 self.assertEqual([desks.where(a) for a in self.home.attempts()], [("sia", 3 - of_the_two)])
+
+    def test_it_says_that_sia_is_stopped_when_one_of_them_could_start(self):
+        """The last of them cannot: no project has its name."""
+        self.home.setup({1: writes(1)}, parallel=2)
+        self.home.gh.create_issue("one", "Acceptance: done.")
+        self.home.gh.create_issue("two", "Acceptance: done.", labels=("project:front",))
+        out = Kernel(self.home.path).approve(["1", "2"], starts="sia serve")[1]
+        self.assertIn("\n#2 approved and locked. It cannot start now: ", out)
+        self.assertIn("\nSIA is not running, so nothing starts yet. `sia serve` starts it.", out)
 
     def test_a_kernel_from_before_hold_leaves_the_word_beside_its_approval(self):
         self.home.setup({1: writes(1)}, parallel=2)

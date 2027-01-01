@@ -82,7 +82,7 @@ class AsItHappens(ParallelCase):
             self.assertEqual(shown[status.WAITS][0], "sia approve 1  Approve this Order? #1 “Add a flag”")
             self.assertEqual(shown[""], ["4 things wait for you, no Run is at work, no Order is in line."])
             self.assertEqual(self.said("inbox").splitlines(), ["Waiting for you:", *("  " + line for line in shown[status.WAITS])])
-        self.said("approve", "1", "2", "3")
+        self.assertIn("\nSIA is not running, so nothing starts yet. `sia serve` starts it.\n", self.said("approve", "1", "2", "3"))
         with self.subTest("in line"):
             shown = parts(self.said("status"))
             self.assertEqual(shown[status.IN_LINE], ["#1  “Add a flag”", "#2  “Break it”", "#3  “Paint it”"])
@@ -313,6 +313,15 @@ class Idle(MadeUp):
             with self.subTest(says):
                 self.config(github={"kind": "local"}, projects=projects)
                 self.assertIn(says, " ".join(self.shown().split()))
+
+
+    def test_a_yes_while_sia_changes_to_another_kernel(self):
+        """Nobody holds its lock for about a second then, and the Order starts all the same."""
+        self.config()
+        n, heart = self.home.gh.create_issue("Add a flag", "Acceptance: it works."), self.home.kernel / "state" / "dispatcher-heartbeat"
+        heart.parent.mkdir(exist_ok=True)
+        heart.touch()
+        self.assertEqual(self.k.approve([n], starts="sia serve"), (0, f"#{n} approved and locked."))
 
 
 class Lately(MadeUp):

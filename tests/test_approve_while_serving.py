@@ -33,6 +33,7 @@ class ApproveWhileServing(Case):
         r = self.home.sia("approve", str(n))
         self.assertEqual(r.returncode, 0, plain(r))
         self.assertIn(f"#{n} approved and locked", r.stdout)
+        self.assertNotIn("SIA is not running", r.stdout)
         out, err = proc.communicate(timeout=300)
         self.assertEqual(proc.returncode, 0, out + err)
         self.assertNotIn("Traceback", out + err)

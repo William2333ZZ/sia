@@ -416,8 +416,7 @@ def _not_running(home: _Home) -> Iterator[Row]:
         yield Row("sia doctor", f"{k.config.NO_RUN}: {limits.refusal_reason(e)}")
         return
     if not home.running:
-        starts = "sia service start" if service.unit(k.home).file.exists() else "sia serve"
-        yield Row(starts, f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
+        yield Row(service.starts(k.home), f"SIA is not running{f': GitHub did not answer {_ago(away)}' if away else ''}. This starts it")
 
 
 def _guard_looked(k) -> float | None:

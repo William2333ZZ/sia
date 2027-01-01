@@ -66,6 +66,11 @@ def marks(home: Path) -> tuple[tuple[Path, str, str], ...]:
     )
 
 
+def starts(home: Path) -> str:
+    """The command that has SIA work: the job's, where there is one, else the one that works in this terminal."""
+    return "sia service start" if unit(home).file.exists() else "sia serve"
+
+
 def held(home: Path) -> list[tuple[str, str]]:
     """The marks present now, as (who left it, how to lift it). Empty: the job may start serve."""
     return [(who, lift) for f, who, lift in marks(home) if f.exists()]
