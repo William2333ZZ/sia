@@ -51,8 +51,12 @@ def ensure_workspace(k, a: dict) -> None:
     base = baseline_dir(k, a)
     if base.exists():
         return
-    shutil.copytree(impl, base, symlinks=True, copy_function=copy_regular)
+    begun = base.with_name(f"{base.name}.begun")  # it gets its name last: a process killed before that has done nothing
+    shutil.rmtree(begun, ignore_errors=True)
+    shutil.rmtree(impl / ".git", ignore_errors=True)
+    shutil.copytree(impl, begun, symlinks=True, copy_function=copy_regular)
     _commit_baseline(impl)
+    begun.rename(base)
 
 
 def _commit_baseline(repo: Path, exact_names: bool = False) -> None:

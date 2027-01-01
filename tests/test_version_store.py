@@ -25,7 +25,7 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel import ownership, query, review_copy
+from kernel import ownership, query, review_copy, versions
 from tests.test_kernel_skeleton import ONE_PASS_ORCHESTRATOR, REPO, Home
 
 NOTE = "# Added a greeting command\n\nWhat changed: new sia/greet.py. Why: the decision maker asked. Evidence: the tests pass."
@@ -298,20 +298,23 @@ class CrashRecoveryTest(VersionTestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.current(), 2)
 
-    def test_attempt_interrupted_between_work_and_check_is_not_left_as_success(self):
+    def test_a_run_whose_process_was_killed_between_its_work_and_the_checks_goes_on(self):
+        """tests/landing_crashes.py kills it in every other place."""
         self.configure(GOOD_IMPL)
         self.home.sia("run", "one")
-        # Pretend: the work segment was written as "finished", and the Kernel exited by accident before it handled the
-        # candidate.
+        # Pretend: its work was written as done, and the process was killed before it staged the candidate.
+        shutil.rmtree(self.versions / "v-0002")
+        (self.versions / "current").write_text("1\n")
         state = self.home.path / "kernel" / "state" / "attempts" / "a-0001.json"
         a = json.loads(state.read_text())
         a.update(status="succeeded", phase="work", base_version=1)
         state.write_text(json.dumps(a, ensure_ascii=False))
-        self.configure({}, reviewer={})
-        self.home.sia("run", "two")
-        a = json.loads(state.read_text())
-        self.assertEqual(a["status"], "failed")
-        self.assertIn("exited by accident", a["reason"])
+        r = self.home.sia("resume")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.current(), 2)
+        self.assertTrue((self.tree(2) / "sia" / "greet.py").exists())
+        self.assertIn("exited by accident while the finished change was going in",
+                      [e for e in self.home.events() if e["event"] == "attempt_paused"][-1]["reason"])
 
 
 # ====================================================================== acceptance 5: every Run starts from a fresh
@@ -462,6 +465,7 @@ class QueryTest(VersionTestCase):
         empty = Home()
         self.addCleanup(empty.cleanup)
         self.assertEqual(query.versions(empty.path), ())
+        self.assertEqual(versions.VersionStore(empty.path / "kernel").made_by(0), "")  # a Run that starts asks who made the newest
         self.assertEqual(list(empty.path.iterdir()), [])
 
     def test_does_not_expose_exam_limits_or_allowlists(self):

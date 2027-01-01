@@ -154,15 +154,6 @@ def advance(k, a: dict, cfg, team, turn: contextlib.ExitStack) -> landing.Outcom
     return landing.Stuck()
 
 
-def _interrupted(a: dict) -> runs.Paused | None:
-    """A project Run whose segment is done (status "finished") but whose delivery has not finished: when its
-    supervisor process is gone, it must be treated as paused (k.runs.recover)."""
-    if runs.is_succeeded(a) and a.get("phase") in ("work", "project_land"):
-        return runs.Paused.crashed("SIA's Kernel process exited by accident while delivering to the project repo. "
-                                   "The Kernel treats it as a stop; the workspace is kept.")
-    return None
-
-
 @contextlib.contextmanager
 def _landing(k, a: dict):
     """Take this project's landing lock, watching for a stop while it waits. True means it got it, False that it was
@@ -633,4 +624,4 @@ def _landed(k, a: dict) -> bool:
 
 
 LINE = landing.Line(kind=projects.KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims,
-                    interrupted=_interrupted, parked=_parked, around=_around)
+                    parked=_parked, around=_around)

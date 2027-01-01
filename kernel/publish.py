@@ -51,6 +51,7 @@ DEFAULT_PREFIX = "sia/"
 RETRY_SECONDS = 300  # no automatic retry this long after a failed publish (mostly no connection); not for `sia publish`
 GIT_TIMEOUT_SECONDS = 120
 COMMENT_LIMIT = 60000  # GitHub's comment limit is 65536 characters; keep some margin
+SWAPPED_IN = ("install", "live")  # what is published of a new version: by the Run's PR, or straight to the main branch
 
 BRANCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
@@ -162,10 +163,13 @@ def _enqueue(k, a: dict | None, op: dict, tree: Path | None = None, start: int |
             return False
         p = _Paths(k)
         with filelock.rewriting(p.outbox, lambda: _load(p.outbox, []), indent=1) as outbox:
+            ledger = _load(p.ledger, {})
+            if op["op"] in SWAPPED_IN and (str(op["version"]) in ledger.get("versions", {}) or any(
+                    o["op"] in SWAPPED_IN and o["version"] == op["version"] for o in outbox)):
+                return True  # queued before its Run's process was killed, and other versions may have come after it
             init_repo(p.repo)
             if tree is not None:
                 op["tree"] = _snapshot(p.repo, tree, _version_files(tree))
-            ledger = _load(p.ledger, {})
             if not ledger.get("started") and not any(o["op"] == "start" for o in outbox):
                 from kernel import version_flow
                 st = version_flow.store(k)

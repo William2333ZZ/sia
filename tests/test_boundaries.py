@@ -393,7 +393,6 @@ LAYER_EXCEPTIONS = {
     ("kernel/step.py", "review_copy"): "L3 -> L3, same layer: run_segment, next_step",
     ("kernel/survivors.py", "launcher"): "L0 -> L2, upward: find, _look, blind and 1 more",
     ("kernel/version_flow.py", "kernels"): "L4 -> L5, upward: _kernel_visible",
-    ("kernel/version_flow.py", "projects"): "L4 -> L4, same layer: _recover_interrupted",
     ("kernel/workflow_host.py", "line_packages"):
         "L3 -> L4, upward: orchestrator_input, sanitize_next, ask_orchestrator",
     ("kernel/workflow_host.py", "picking"): "L3 -> L5, local import (cycle): ask_orchestrator",

@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import landing, project_flow, project_tree, projects, review_copy, runs, step, version_flow, versions
+from kernel import calls, landing, project_flow, project_tree, projects, review_copy, runs, step, version_flow, versions
 from tests import test_stage_links
 from tests.test_stage_links import SECRET
 from tests.test_version_store import GOOD_IMPL, VersionTestCase
@@ -32,7 +32,7 @@ class Reviewed(unittest.TestCase):
         (self.ws / "impl" / "sia" / "a.py").write_text("x = 1\n")
         self.events = []
         self.k = types.SimpleNamespace(kernel_dir=self.root / "kernel", works_on=lambda a: None,
-                                       runs=types.SimpleNamespace(save=lambda a: None),
+                                       runs=types.SimpleNamespace(save=lambda a: None), home=self.root,
                                        record=types.SimpleNamespace(
             event=lambda *a, **f: self.events.append((a, f))))
         self.a = {"id": "a-0001", "workspace": str(self.ws), "item": {"number": 1}, "kind": "sia", "history": []}
@@ -99,6 +99,7 @@ class Reviewed(unittest.TestCase):
         self.assertEqual(self.flow(lambda: None), [])
         [why] = self.flow(lambda: f.write_text("x = 9\n"))
         self.assertIn("the change was not reviewed", why)
+        calls.clean_ended(self.k, self.a)  # last of all, when the end of the Run is on record
         self.assertFalse((self.root / "kernel" / "versions" / "candidates" / "a-0001").exists())
 
     def test_making_a_file_executable_after_the_review_counts(self):

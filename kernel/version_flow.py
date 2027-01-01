@@ -18,6 +18,10 @@ A Run has four segments. The segment is kept in the Run state's phase, so a stop
 4. A pass swaps it in: the candidate is stored as a new version and becomes the current version. A fail drops the
    candidate, keeps the current version as it is, and explains the fail in plain words.
 
+Its process can be killed at any moment, and then another one goes on from the record (tests/landing_crashes.py kills it
+at each thing that it changes on the disk). So the record is saved only when all it speaks of is there, and nothing that
+the record before it speaks of goes until then.
+
 Roll back: one command switches the current version to any older version and keeps a record. No old version is deleted.
 
 Two parts of spec #1's verification are not here: the reviewer's code review and the implementer's tests (the
@@ -39,7 +43,7 @@ from pathlib import Path
 import os
 import time
 
-from kernel import (candidate_checks, filelock, kernels, landing, merge, ownership, processes, projects, publish, review_copy,
+from kernel import (candidate_checks, filelock, kernels, landing, merge, ownership, processes, publish, review_copy,
                     runs, sandbox_run, self_check, step, versions)
 from kernel.records import brief
 
@@ -69,16 +73,25 @@ def store(kernel) -> versions.VersionStore:
     return versions.VersionStore(kernel.kernel_dir)
 
 
+@contextmanager
 def _installing(kernel):
-    """Whoever stores a version holds this lock."""
-    return filelock.hold(kernel.kernel_dir / "state" / "install.lock")
+    """Whoever stores a version holds this lock. When the process that stored the newest one was killed before its Run's end was
+    on record, whoever comes next puts that version in use and has it published. Else the next version would stand on the one
+    before, or be published first."""
+    with filelock.hold(kernel.kernel_dir / "state" / "install.lock"):
+        st = store(kernel)
+        newest = (st.numbers() or [0])[-1]
+        left = next((a for a in kernel.runs.current() if runs.unfinished(a) and a["id"] == st.made_by(newest)), None)
+        if left:
+            st.set_current(newest)
+            publish.installed(kernel, left, newest, send=False)
+        yield
 
 
 def prepare(kernel, a: dict, cfg) -> None:
     """Before a new Run starts: make sure the version store has a version, and the one of this Kernel when nobody changed it
     in this home. Then copy the current version into the work copy. Every Run starts here (landing.start). A project Run
     or a Kernel Line Run then has its Line replace the work copy."""
-    _recover_interrupted(kernel)
     st = store(kernel)
     def build(dest: Path) -> None:
         ownership.build_seed(dest, cfg.sia_code_dir)
@@ -126,7 +139,6 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
             return landing.Rejected(str(e))
         unseen = review_copy.done_gate(kernel, a, candidate)  # this copy is what gets installed, not the work copy: check again
         if unseen:
-            shutil.rmtree(candidate.parent, ignore_errors=True)
             return landing.Rejected(unseen.rstrip("。."))
         baseline = _kernel_visible(kernel, a)
         owned = CHECKS["ownership"](candidate, baseline)
@@ -143,7 +155,6 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
                        "The implementation area is as you handed it in. Undo the changes to these files (SIA's own decision "
                        "records are numbered from 1001, for example docs/adr/1001-my-decision.md), keep the rest, and hand it "
                        "to the reviewer again. If it happens once more, the Kernel refuses the change.", "merge")
-            shutil.rmtree(candidate.parent, ignore_errors=True)
             return landing.Again()
         ownership.strip(candidate, baseline)
         if st.same_as(candidate, a["base_version"]) and hand_backs(a):
@@ -152,9 +163,8 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
             return landing.Rejected("After the merge conflict was sent back to Implement, none of this Run's own "
                                     "changes are left. The Order was not done")
         if st.same_as(candidate, a["base_version"]):
-            shutil.rmtree(candidate.parent)
             kernel.record.event("no_candidate", a["id"], version=a["base_version"])
-            return landing.Done(runs.Finished.succeeded(a["reason"]),
+            return landing.Done(runs.Finished.succeeded(a["reason"] or "Done"),
                                 ended.text + f"\nThe work copy has no change from the current version, so there is no candidate. "
                                              f"The current version stays as it is: version {a['base_version']}.")
         pending = a.pop("overwrite_pending", None)
@@ -174,8 +184,9 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
         publish.candidate(kernel, a, f"It was sent back to Implement (time {rounds}) and passed Review again" if rounds
                           else "It passed Review and queues for the swap", reworked=bool(rounds))
         kernel.runs.save(a)
-    if a["phase"] == "check" and (number := version_of(kernel, a)):  # its process was gone right after the swap
-        _installed(kernel, a, number)
+    if a["phase"] == "check" and (number := version_of(kernel, a)):  # its process was gone right after the swap, or in it
+        with _installing(kernel):
+            _installed(kernel, a, number)
         publish.flush(kernel)
         return landing.Recorded()
     if a["phase"] not in ("verify", "check"):
@@ -193,7 +204,11 @@ def advance(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
 def _land(kernel, a: dict, cfg, team, turn: ExitStack) -> landing.Outcome:
     """When this Run's turn comes: merge onto the current version of that moment, check again, then swap in.
     landing.Again means start over."""
-    if store(kernel).current() != a["base_version"]:
+    st = store(kernel)
+    _take_merged(st.candidates / a["id"], a)
+    with _installing(kernel):
+        current = st.current()
+    if current != a["base_version"]:
         outcome = _catch_up(kernel, a)
         if outcome is not None:
             return outcome
@@ -312,14 +327,23 @@ def _install_in_turn(kernel, a: dict, turn: ExitStack) -> landing.Outcome:
 
 
 def _installed(kernel, a: dict, number: int) -> None:
-    """Version `number` is this Run's: record that, and the Run's end."""
+    """Version `number` is this Run's: record that, have it published, and record the Run's end."""
     a["phase"] = "done"
+    publish.installed(kernel, a, number, send=False)
     kernel.record.event("version_installed", a["id"], version=number, parent=a["base_version"],
                         cost_usd=a["spent_usd"], change_note=a["change_note"])
     done = ("Only research notes changed, so there was no self-change check" if a.get("inert") else "The self-change check passed")
     kernel.runs.end_segment(a, runs.Finished.succeeded(f"{done}. Swapped in version {number}. Change note: {brief(a['change_note'])}"
                                                        + _check_calls(a).replace(" (", "\n(", 1)))
-    publish.installed(kernel, a, number, send=False)
+
+
+def _take_merged(staged: Path, a: dict) -> None:
+    """The record says on which version this Run's change stands. When the tree that was merged onto that one still waits
+    beside the candidate, it takes its place."""
+    merged = staged / f"merged-{a['base_version']}"
+    if merged.is_dir():
+        shutil.rmtree(staged / "tree", ignore_errors=True)
+        merged.rename(staged / "tree")
 
 
 def _catch_up(kernel, a: dict) -> landing.Outcome | None:
@@ -336,23 +360,21 @@ def _catch_up(kernel, a: dict) -> landing.Outcome | None:
         a["first_base"] = a["base_version"]
         kernel.runs.save(a)
     merged = staged / "merged"
-    shutil.rmtree(merged, ignore_errors=True)
+    for left in staged.glob("merged*"):
+        shutil.rmtree(left, ignore_errors=True)
     conflicts = merge.merge_trees(st.tree(a["base_version"]), candidate, st.tree(current), merged)
     old = a["base_version"]
     if not conflicts:
-        previous = staged / "previous"
-        shutil.rmtree(previous, ignore_errors=True)
-        candidate.rename(previous)
-        merged.rename(candidate)
-        shutil.rmtree(previous)
-        if st.same_as(candidate, current):
-            shutil.rmtree(staged)
+        if st.same_as(merged, current):
             a["base_version"] = current
             kernel.record.event("no_candidate", a["id"], version=current)
             publish.closed(kernel, a, f"This Run's changes are all in version {current} already. There is nothing to swap in.")
             return landing.Done(runs.Finished.succeeded(f"This Run's changes are all in version {current} already. There is nothing to swap in. "
                                                         f"The current version stays as it is: version {current}."))
+        merged.rename(staged / f"merged-{current}")
         a.update(base_version=current, phase="verify", rebases=a.get("rebases", 0) + 1, merged=True)
+        kernel.runs.save(a)
+        _take_merged(staged, a)
         kernel.record.event("candidate_rebased", a["id"], version_from=old, version_to=current)
         publish.candidate(kernel, a, f"Another Run swapped in version {current} first: the Kernel merged this Run's changes onto version {current}. "
                                      "They merge, so the checks run again")
@@ -360,7 +382,6 @@ def _catch_up(kernel, a: dict) -> landing.Outcome | None:
         return None
     kernel.record.event("merge_conflict", a["id"], version_from=old, version_to=current, paths=conflicts)
     if a.get("merge_rounds", 0) >= landing.MAX_HAND_BACKS:
-        shutil.rmtree(merged)
         return landing.Rejected(f"It does not merge with the new current version ({', '.join(conflicts[:10])}). "
                                 f"It was sent back to Implement {landing.MAX_HAND_BACKS} times, and is not sent back again")
     listed = "\n".join(f"- {p}" + _deleted_note(st, p, old, current) for p in conflicts)
@@ -387,8 +408,6 @@ def _catch_up(kernel, a: dict) -> landing.Outcome | None:
                f"is now version {current} plus your changes. These files do not merge (text files hold <<<<<<< marks, the others "
                f"are as in version {current}):\n{listed}\nResolve them without losing a line of the other changes, or the Kernel "
                "refuses the change. Then hand it to the reviewer." + extra, "merge")
-    shutil.rmtree(merged)
-    shutil.rmtree(candidate)  # the work segment hands in a new candidate when it is done again
     return None
 
 
@@ -450,6 +469,7 @@ def _overwrite_found(kernel, a: dict, st, candidate: Path, current: int, lost: d
     count = sum(len(v) for v in lost.values())
     listed = _lost_listing(lost)
     kernel.record.event("overwrite_handed_back", a["id"], version=current, paths=paths, lines=count)
+    a["overwrite_pending"] = lost
     _hand_back(kernel, a, st, candidate, current,
                f"Kernel note: changes of other Runs are gone. Other Runs brought in version {current}, and these lines of theirs "
                f"are not in your candidate:\n{listed}\n"
@@ -457,9 +477,6 @@ def _overwrite_found(kernel, a: dict, st, candidate: Path, current: int, lost: d
                "in the change note why it moved or changed, and where it is now.\n"
                "Review: check one by one that each line is still there, or is kept somewhere else with the same effect, and write "
                f"it in {OVERWRITE_CHECK} at the root of the review area. Without it the Kernel does not bring the change in.", "overwrite")
-    a["overwrite_pending"] = lost
-    kernel.runs.save(a)
-    shutil.rmtree(candidate)
     return None
 
 
@@ -480,7 +497,6 @@ def _hand_back_after_merge(kernel, a: dict, failure: str) -> bool:
                f"together, a check did not pass:\n\n{failure}\n\nThe implementation area is now version {current} plus your changes. "
                f"Adjust your work to version {current} (for example an expectation that it changed) until the check passes, without "
                "losing a line of the other changes, or the Kernel refuses the change. Then hand it to the reviewer.", "merge")
-    shutil.rmtree(candidate)
     return True
 
 
@@ -488,22 +504,20 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
     """Hand back to the implementer: open a new workspace on the new current version, put merged in (this Run's
     changes merged onto the new version, maybe with conflict marks), and run the work segment again (the implementer
     solves it, the reviewer reviews it). The baseline is the new current version, so the review copy holds all this
-    Run's changes."""
+    Run's changes. The work segment then stages another candidate; until all of this is on record, the one of now stays."""
     rounds = hand_backs(a) + 1
     publish.note(kernel, a, f"Sent back to the Implement station (time {rounds}), with this note from the Kernel:\n\n{note}")
     ws = Path(a["workspace"]).parent / f"{a['id']}-merge{rounds}"
     counter = "overwrite_rounds" if kind == "overwrite" else "merge_rounds"
-    a[counter] = a.get(counter, 0) + 1
-    shutil.rmtree(ws, ignore_errors=True)
+    b = {key: v for key, v in a.items() if key not in ("op_memo", "merged")}
+    b.update({counter: a.get(counter, 0) + 1}, phase="work", base_version=current, code_dir=str(st.tree(current) / "sia"),
+             workspace=str(ws), history=[], merge_note=note)
+    shutil.rmtree(ws, ignore_errors=True)  # left by a hand back that was cut off, and so is its baseline
+    shutil.rmtree(review_copy.baseline_dir(kernel, b), ignore_errors=True)
     st.fresh_copy(ws / "impl", current)
-    a["kernel_visible"] = ownership.overlay(ws / "impl")
+    b["kernel_visible"] = ownership.overlay(ws / "impl")
     (ws / "review").mkdir(parents=True)
-    a.pop("op_memo", None)
-    a.pop("merged", None)
-    a.update(phase="work", base_version=current, code_dir=str(st.tree(current) / "sia"), workspace=str(ws),
-             history=[], merge_note=note)
-    kernel.runs.save(a)
-    review_copy.ensure_workspace(kernel, a)  # baseline: the new current version
+    review_copy.ensure_workspace(kernel, b)  # baseline: the new current version
     base_files, merged_files = merge.files(st.tree(current)), merge.files(merged)
     for rel in merge.changed(base_files, merged_files):
         target = ws / "impl" / rel
@@ -512,6 +526,9 @@ def _hand_back(kernel, a: dict, st, merged: Path, current: int, note: str, kind:
             target.write_bytes(merged_files[rel])
         else:
             target.unlink(missing_ok=True)
+    a.clear()
+    a.update(b)
+    kernel.runs.save(a)
 
 
 def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
@@ -567,24 +584,6 @@ def _verify(kernel, a: dict, cfg) -> landing.Outcome | None:
     return None
 
 
-def _recover_interrupted(kernel) -> None:
-    """A segment was done (its status written as "finished"), but a later segment had not finished when the Kernel
-    exited
-    by accident (before it handled the candidate, or while merging onto a new current version). Such a Run swapped in
-    nothing,
-    so it is marked failed, and the records do not look like a success. One that another process still moves on (in
-    parallel, another Run at this step) does not count."""
-    for a in kernel.runs.all():
-        if (a.get("kind") != projects.KIND  # a project Run can resume: k.runs.recover treats it as paused
-                and a.get("phase") in ("work", "verify", "check") and runs.is_succeeded(a)
-                and not runs.driven(a)):
-            a["phase"] = "done"
-            why = ("This Run's work was done, but the Kernel exited by accident before it checked the candidate, so no new "
-                   f"version was swapped in. The current version stays as it is: version {a['base_version']}.")
-            publish.closed(kernel, a, why)
-            kernel.runs.end_segment(a, runs.Finished.failed(why))
-
-
 def _check_calls(a: dict) -> str:
     first, total = a["work_calls"] + 1, len(a["calls"])
     if total < first:
@@ -597,8 +596,7 @@ _read_note = filelock.read_note
 
 
 def _rejected(kernel, a: dict, why: str) -> str:
-    """A refused candidate (landing.Rejected): drop it and close its PR. Returns the Run's reason."""
-    shutil.rmtree(store(kernel).candidates / a["id"], ignore_errors=True)
+    """A refused candidate (landing.Rejected): close its PR. Returns the Run's reason."""
     base = a["base_version"]
     kernel.record.event("candidate_rejected", a["id"], reason=why, version=base)
     reason = f"{why}. So no new version was swapped in. The current version stays as it is: version {base}."
@@ -644,7 +642,7 @@ def rollback(kernel, target: str) -> tuple[int, str]:
 def version_of(kernel, a: dict) -> int | None:
     """The version this Run swapped in; None when it did not."""
     st = store(kernel)
-    return next((n for n in reversed(st.numbers()) if st.meta(n).get("attempt") == a["id"]), None)
+    return next((n for n in reversed(st.numbers()) if st.made_by(n) == a["id"]), None)
 
 
 def _landed(kernel, a: dict) -> bool:

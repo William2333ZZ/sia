@@ -185,7 +185,7 @@ def _verify(k, a: dict, cfg) -> landing.Outcome | None:
     if fp == kernel_approval.fingerprint(base):
         kernel_box.remove(cand.parent)
         k.record.event("no_candidate", a["id"], kernel=line["base"])
-        return landing.Done(runs.Finished.succeeded(a["reason"]),
+        return landing.Done(runs.Finished.succeeded(a["reason"] or "Done"),
                             f"\nThe work copy has no change against the running Kernel, so there is no candidate; the Kernel is still {line['base']}.")
     line["fingerprint"], a[kernel_checks.RECORD] = fp, []
     problems = _gate(k, a, base, cand)
@@ -777,16 +777,6 @@ def holding(k, a: dict) -> bool:
     return st.require_guard and not kernel_approval.guard_in_place(k.kernel_dir, base=line.get("base"))
 
 
-def _interrupted(a: dict) -> runs.Paused | None:
-    """A Kernel Line Run whose work segment is recorded as succeeded but that has not paused for approval yet.
-    If its process is gone, k.runs.recover pauses it the way it pauses a project Run; resuming re-runs
-    _verify or _settle, which both start over from what is on disk."""
-    if runs.is_succeeded(a) and a.get("phase") in ("kernel_verify", "kernel_waiting"):
-        return runs.Paused.crashed("SIA's Kernel process exited by surprise while handing the Kernel change to wait for approval; "
-                                   "the Kernel treats it as stopped. The workspace is kept.")
-    return None
-
-
 def _evidence(k, line: dict) -> dict:
     return {**(line.get("evidence") or {}), "guard": kernel_approval.guard_in_place(k.kernel_dir, base=line.get("base"))}
 
@@ -1183,6 +1173,5 @@ def _landed(k, a: dict) -> bool:
     return bool(installed) and installed == kernels.current(k) or kernel_pr.merged(k, a)
 
 
-LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims,
-                    interrupted=_interrupted)
+LINE = landing.Line(kind=KIND, prepare=prepare, advance=advance, rejected=_rejected, landed=_landed, claims=claims)
 ops.for_line(KIND, "review_copy", ops.Op(_op_review_copy, in_check=True, timed=True))

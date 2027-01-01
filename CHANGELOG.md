@@ -43,6 +43,8 @@ On `master` since 0.4.0:
 - Only `sia stop`, and the guard's emergency stop, keep SIA down now. Before, when something else ended SIA while no work was under
   way, the background service did not start it again. That could be the system, or the guard on its way back to the Kernel before.
   On Linux, run `sia service install` once to have that hold also while SIA is still starting.
+- Finished work is not lost when SIA's process is killed just while the change goes in, by a crash or a restart of the computer. SIA
+  goes on from there. Before, such work counted as failed and was done again, and now and then it stayed stuck.
 - Files that a program writes by itself, those in a folder `__pycache__` and `.DS_Store`, no longer stand in the changes to a
   project that has them in git. Before, every run of the tests changed them, and two pieces of work could stop at a conflict there.
 - On Linux, SIA works when your `python3` is a link in your home folder to a Python that is installed elsewhere. Before, every piece

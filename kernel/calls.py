@@ -97,11 +97,13 @@ def _cleared(a: dict, state: Path) -> list[str]:
 
 def clean_ended(k, a: dict) -> None:
     """Clears the state folders under run/<Run>/ once the Run has ended: those of its Workflow, whose code goes too, and of a
-    call that broke off with the Kernel. The Run has its result by now: what stayed is recorded, and nothing is raised."""
+    call that broke off with the Kernel. Its candidate goes too: until the end is on record, a Run whose process is killed
+    goes on from that. The Run has its result by now: what stayed is recorded, and nothing is raised."""
     run_dir, stayed = k.home / "run" / a["id"], []
     try:
         if not re.fullmatch(r"a-[0-9]+", a["id"]) or run_dir.is_symlink():  # ".." or a link would clear another folder
             raise ValueError(f"{run_dir} is not a Run's own folder")
+        shutil.rmtree(versions.VersionStore(k.kernel_dir).candidates / a["id"], ignore_errors=True)
         for state in sorted(p for p in run_dir.glob("*") if p.is_dir()):
             stayed += _cleared(a, state)
     except Exception as e:  # noqa: BLE001 -- whatever an agent left there must not change the Run or stop the dispatcher

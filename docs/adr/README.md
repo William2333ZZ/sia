@@ -329,6 +329,10 @@ second such answer in a row, or the program does at the first. Some gateways say
 one whose every source is switched off just now, and nothing in the answer tells the two apart. So the Run asks for the model
 again, with the waits of an outage and no cap, and at once when the Kernel config asks for another model or at another address.
 Its program gets no new work meanwhile, and a person is told once what to change. Picking does not wait on it.
+A Run whose work is done and whose change was going in when its process died is stopped by a crash too, and goes on from there.
+For that, a process that takes a Run up puts it on record as running first, and a record is saved only when all that it speaks of is
+there. In SIA's own Line, what the record before it speaks of stays until then (`tests/landing_crashes.py` kills the process at each
+step).
 A Run whose worker dies before it takes the Run over counts as a crash, whatever the Run was waiting for. Past the
 cap the Kernel tells a person once, and picking no longer waits on that Run, also when it goes on trying. The person hears of a
 Run that reaches a limit in the same way. Picking does not wait on such a one either, nor on a stopped Run that needs a program no

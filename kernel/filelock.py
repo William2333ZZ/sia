@@ -51,6 +51,17 @@ def replace_text(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def to_disk(folder: Path) -> None:
+    """Return once all that is in folder is on the disk, so that no power cut leaves it with empty files."""
+    for d, _, names in os.walk(folder, topdown=False):
+        for name in (*names, "."):
+            fd = os.open(os.path.join(d, name), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
 def stamp(path: Path) -> tuple[int, int, int] | None:
     """The identity of the file at path now. None: there is none."""
     try:
