@@ -41,8 +41,19 @@ class Reviewed(unittest.TestCase):
     def reviewed(self) -> dict:
         ok, data, _ = review_copy.op_review_copy(self.k, self.a, {"op": "review_copy"})
         self.a["history"] = [{"kernel": "review_copy", "ok": ok, "data": data},
-                             {"role": "reviewer", "skill": "code-review", "result": {"verdict": "pass"}}]
+                             {"role": "reviewer", "skill": "code-review", "ok": True, "result": {"verdict": "pass"}}]
         return data
+
+    def test_what_a_call_that_broke_off_wrote_is_no_verdict(self):
+        self.reviewed()
+        copy, passed = self.a["history"]
+        failed = {**passed, "result": {"verdict": "fail"}}
+        for history, counts in (([passed, {**failed, "ok": False}], True), ([{**passed, "ok": False}], False), ([failed, {**passed, "ok": False}], False)):
+            self.a["history"] = [copy, *history]
+            self.assertEqual((review_copy.had_passed(self.k, self.a), "did not pass Review" in review_copy.done_gate(self.k, self.a)), (counts, not counts))
+        self.a["history"] = [copy, passed]
+        (self.ws / "impl" / "sia" / "a.py").write_text("x = 3\n")
+        self.assertFalse(review_copy.had_passed(self.k, self.a), "the program that broke off had changed the copy")
 
     def test_what_is_recorded_is_the_copy_the_reviewer_gets(self):
         real = review_copy._git

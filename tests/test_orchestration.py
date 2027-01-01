@@ -486,6 +486,23 @@ class CompletionNeedsReview(Case):
         self.serve()
         self.assertIn("changed again after Review", self.home.attempts()[0]["reason"])
 
+    def test_a_program_that_breaks_off_after_a_passing_review_loses_no_change(self):
+        config = self.home.kernel / "config.json"
+        for broken, outcome in (({"error": True}, "error"), ({"hang": True}, "timeout")):
+            with self.subTest(outcome):
+                self.home.config(implementer=implementer_ok(), reviewer={"turns": [PASS, broken]})
+                config.write_text(json.dumps({**json.loads(config.read_text()), "call_timeout_seconds": 3}))
+                self.home.file_and_approve()
+                self.serve()
+                a = self.home.attempts()[-1]
+                self.assertEqual((a["status"], {c["outcome"] for c in a["calls"]}), ("succeeded", {"ok", outcome}), a["reason"])
+
+    def test_a_pass_that_was_written_before_the_program_broke_off_counts_for_nothing(self):
+        self.home.config(implementer=implementer_ok(), reviewer={"turns": [{**PASS, "error": True}]})
+        self.home.file_and_approve()
+        self.serve()
+        self.assertIn("reported an error more than once at the", self.home.attempts()[0]["reason"])
+
 
 class KernelHoldsTheLineAgainstAMisbehavingOrchestration(Case):
     """The Workflow is part of SIA's own part and may get broken. The two bad Workflows below try to get around the floor;

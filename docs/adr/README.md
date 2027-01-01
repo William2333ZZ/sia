@@ -333,6 +333,9 @@ slot in the config uses.
 A call that ends in any other error of its program stops nothing. The step is made once more, without the Workflow hearing of
 the first try, and a second error at the same step ends the Run as failed. Of 4,900 calls in one home three Runs died of a
 single odd answer, one of them in its third review. A call that ran past `call_timeout_seconds` is not made again.
+Once Review has passed the change, neither ends the Run. The Workflow is asked instead, with that call in its history and `ok`
+false there, because it alone knows whether anything that matters was still to come (`review_copy.had_passed`). One Run had lost a
+passed change to two errors in its last, empty turn.
 A reply that the model cut at its greatest length is such an error, but the session before it is sound. With Cursor and Claude
 Code the same session goes on, up to three times at one step, and is told to work in smaller steps. Two calls in that home had
 lost an hour and 44 minutes and half an hour of work to one such reply each. A call of Cursor that has used up its turns
