@@ -171,9 +171,10 @@ To keep SIA working, leave out `--until-idle`: `sia serve` stays up and takes ea
 
 The last command it prints is for a second terminal. It opens SIA's page in your browser, where you can watch the Run,
 answer its questions, and ask for the next thing and start it. Say in your own words what you want, and
-**Let SIA Write It** makes a full issue of that, or of its first step when it is a lot at once. You can change it before you
-send it. With **Connect a Project…** you give SIA another project there, a folder or a repository on GitHub. If you let
-`sia start` put SIA among your apps, a click on it opens the page without a terminal.
+**Let SIA Write It** makes a full issue of that, and you can change it before you send it. When you want a lot at once,
+SIA writes the first step. Once that is done, its page has the next one ready to send. With **Connect a Project…** you
+give SIA another project there, a folder or a repository on GitHub. If you let `sia start` put SIA among your apps, a
+click on it opens the page without a terminal.
 On a Mac, press ⌘ and Space, type SIA, and press Enter.
 To get a pull request instead, see [A project on GitHub](docs/operator-guide.md#a-project-on-github).
 

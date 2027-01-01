@@ -1033,7 +1033,9 @@ had a yes. Each part stands between marks, with every `<`, `>` and `&` in it esc
 stays a text about the project. What comes back is a title and a body or a question, within limits, without characters that nobody can see
 but the two that join and part letters (U+200C, U+200D). The limits are for a model: a draft that the person has changed is taken as it is.
 An issue has to fit into one Run. Two of SIA's own Orders were too big for one, so a wish that is bigger becomes its first step, and the
-draft names the others. A question about which step comes first would be one more thing for the person to know.
+draft lists the others under the heading `## Later, not part of it`. The text of the issue is the only place that has them: the page reads
+them there once that step is done, and has the next one ready to send with the rest of the list. A question about which step comes first
+would be one more thing for the person to know.
 A change may not have this file an Order, and may not put a person's words into a command line, an environment or an event. Enforced by
 `kernel/wish.py`, `kernel/wish_rules.md` and `tests/test_wish.py`.
 

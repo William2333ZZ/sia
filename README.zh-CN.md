@@ -112,7 +112,7 @@ SIA 在自己的副本上干活，只有你开口时才往你的文件夹里写�
 
 想让 SIA 一直干活，就去掉 `--until-idle`：`sia serve` 不会自己退出，你批准一条 Order，它就做一条。`sia service start` 把这件事交给系统。
 
-它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，回答它的问题，也可以提出下一件事并让它开始。用你自己的话说出想要什么，点 **Let SIA Write It**，SIA 就把它写成一份完整的 issue；一次要的东西很多时，先写第一步。发出之前你还可以改。点那里的 **Connect a Project…**，就能把另一个项目交给 SIA，可以是文件夹，也可以是 GitHub 上的仓库。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。在 Mac 上，按 ⌘ 和空格，输入 SIA，再按回车。想收 pull request 的话，见 [GitHub 上的项目](docs/operator-guide.md#a-project-on-github)。
+它打印的最后一条命令要在另一个终端里运行，会在浏览器里打开 SIA 的网页，你可以在那里看着这次 Run 进行，回答它的问题，也可以提出下一件事并让它开始。用你自己的话说出想要什么，点 **Let SIA Write It**，SIA 就把它写成一份完整的 issue，发出之前你还可以改。一次要的东西很多时，它先写第一步。这一步做完后，它的页面上已经备好下一步，看过就能发出。点那里的 **Connect a Project…**，就能把另一个项目交给 SIA，可以是文件夹，也可以是 GitHub 上的仓库。如果你让 `sia start` 把 SIA 放进了应用里，点一下它就能打开这个网页，不用再开终端。在 Mac 上，按 ⌘ 和空格，输入 SIA，再按回车。想收 pull request 的话，见 [GitHub 上的项目](docs/operator-guide.md#a-project-on-github)。
 
 ## 用 Gemini 干活
 

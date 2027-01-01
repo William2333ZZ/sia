@@ -24,8 +24,10 @@ Write in the language of the person's words. Only the headings below stay in Eng
   `- `. A wish such as "short" or "fast" gets a number.
 - An issue is one step. One builder finishes it in a day, its tests too, and the project is worth more after it. When the
   wish is bigger, write its first step only and say that this is your choice. The other steps go under
-  `## Not part of it`, one line each, in the order in which you would build them.
-- Otherwise `## Not part of it` stands there only when something near would be taken for part of it.
+  `## Later, not part of it`, each on one line that begins with `- `, in the order in which you would build them, and
+  nothing else stands there. They become the next issues. When the person's words hold such a list already, its steps
+  stay in it.
+- `## Not part of it` stands there only when something near would be taken for part of it.
 - Write nothing that neither the person said nor the project shows. When you decided something yourself, say that it is
   your choice, so that they can change it.
 - When an open issue says the same already, the first line of the body names its number.
