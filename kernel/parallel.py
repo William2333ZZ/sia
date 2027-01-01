@@ -66,13 +66,11 @@ def worker_main(home: str, attempt_id: str, action: str) -> int:
         return runs.EXIT_PAUSED  # another supervisor has started already: touch nothing
     k.config.follow_last_good = True
     cfg, adapter = k.config.startable(k)
-    a = k.runs.get(attempt_id)
-    k.record.event("worker_code", attempt_id, kernel=a.get("kernel"), code=str(REPO))
+    k.record.event("worker_code", attempt_id, kernel=k.runs.get(attempt_id).get("kernel"), code=str(REPO))
     # What the dispatcher read may be out of date (say, abandoned or stopped meanwhile): go by what it is now.
-    if (action == "start" and not runs.is_running(a)) or (action == "resume" and not runs.is_pending(a)):
+    a = k.runs.take_up(attempt_id, action)
+    if a is None:
         return runs.EXIT_PAUSED
-    if action == "resume":
-        k.runs.resumed(a)
     code, text = landing.drive(k, a, cfg, adapter)
     order_queue.settle_item(k, k.runs.get(attempt_id), text)
     tidy.by_itself(k)
@@ -787,29 +785,20 @@ class InUse:
 
 def _never_taken_over(k, attempt_id: str, resumes: int | None = None) -> None:
     """The supervisor exited before it took over (say, the Run's own Kernel cannot read the config): recorded as a
-    crash with the last thing it said, workspace kept. A new Run then still has this dispatcher's process id. A paused
+    crash with the last thing it said, workspace kept. A new Run then still has its starter_pid. A paused
     one still counts `resumes`, what it had when the supervisor was sent to it (None: it was not paused then)."""
-    a = k.runs.get(attempt_id)
-    if not (runs.driven_here(a) if runs.is_running(a)
-            else runs.is_pending(a) and a["resumes"] == resumes):
-        return
-    # Written now, because resuming.ended_by_guard goes by when the record was last written: a Run paused since before
-    # the guard's last stop was not ended by it.
-    k.runs.save(a)
-    said = _last_words(k, attempt_id)
-    # Carries on by itself, with a cap on the count (ADR-0033): if what stops it from starting does not pass, it goes to a person after a few tries
-    k.runs.end_segment(a, runs.Paused.crashed("This Run's supervisor could not start, so the Kernel treated it as stopped. "
-                                              + (f"It said last: {said}" if said else "See the worker log in the process log.")))
-
-
-def _last_words(k, attempt_id: str) -> str:
-    """The last line the Run's latest supervisor wrote: the error, when it died of one."""
-    logs = (k.runs_dir / attempt_id).glob("worker-*.log")
-    try:
-        text = max(logs, key=lambda f: f.stat().st_mtime_ns).read_text(errors="replace")
-    except (OSError, ValueError):
-        return ""
-    return brief(next((x for x in reversed(text.splitlines()) if x.strip()), ""), 300)
+    with k.runs.in_one_hand():
+        a = k.runs.get(attempt_id)
+        if not ("starter_pid" in a if runs.is_running(a)
+                else runs.is_pending(a) and a["resumes"] == resumes):
+            return
+        # Written now, because resuming.ended_by_guard goes by when the record was last written: a Run paused since before
+        # the guard's last stop was not ended by it.
+        k.runs.save(a)
+        said = k.runs.last_words(attempt_id)
+        # Carries on by itself, with a cap on the count (ADR-0033): if what stops it from starting does not pass, it goes to a person after a few tries
+        k.runs.end_segment(a, runs.Paused.crashed("This Run's supervisor could not start, so the Kernel treated it as stopped. "
+                                                  + (f"It said last: {said}" if said else "See the worker log in the process log.")))
 
 
 def _wait_for_a_seat(k, attempt_id: str) -> bool:

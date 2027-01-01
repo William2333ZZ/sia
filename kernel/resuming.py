@@ -393,11 +393,12 @@ class Resumer:
         if v.cause == "answered":
             return
         k = self.k
-        a = k.runs.get(attempt_id)
-        if not runs.is_pending(a):
-            return  # a person ended it a moment ago; its worker will see that and leave
-        a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause, "calls": len(a.get("calls") or [])})
-        k.runs.save(a)
+        with k.runs.in_one_hand():
+            a = k.runs.get(attempt_id)
+            if not runs.is_pending(a):
+                return  # a person ended it a moment ago; its worker will see that and leave
+            a.setdefault("self_resumed", []).append({"at": round(time.time(), 3), "cause": v.cause, "calls": len(a.get("calls") or [])})
+            k.runs.save(a)
         count = len(counted(a, v.cause))
         k.record.event("self_resumed", attempt_id, cause=v.cause, count=count if v.cause in COUNTED else None,
                        why=v.why)

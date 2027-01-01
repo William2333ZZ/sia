@@ -19,7 +19,7 @@ import os
 import time
 import uuid
 
-from kernel import agents, desks, filelock, processes, runs
+from kernel import agents, desks, processes, runs
 from kernel.limits import ConfigError
 
 SIA = "sia"
@@ -92,7 +92,7 @@ def claim(k, attempt_id: str) -> bool:
     token = os.environ.pop(TOKEN, None)
     if token is None:
         return True
-    with filelock.hold(_lock(k)):
+    with k.runs.in_one_hand():
         a = k.runs.get(attempt_id)
         holder = a.get("seat_holder") or {}
         late = not _there(holder.get("dispatcher")) and time.time() - holder.get("at", 0) >= TAKEOVER_SECONDS
@@ -131,10 +131,6 @@ def _me() -> dict:
 
 def _there(who) -> bool:
     return isinstance(who, dict) and processes.there(who, "pid")
-
-
-def _lock(k):
-    return k.kernel_dir / "state" / "seats.lock"
 
 
 # ---------------------------------------------------------------- the places this round
@@ -216,7 +212,7 @@ class Assigned:
     def sit(self, attempt_id: str, seat: int) -> tuple[bool, str | None]:
         """Look once more under the lock before sitting: since this round began, a supervisor the last dispatcher started may have just taken over."""
         token = uuid.uuid4().hex
-        with filelock.hold(_lock(self.k)):
+        with self.k.runs.in_one_hand():
             everyone = self.k.runs.current(also={attempt_id, *self.live})
             a = next(x for x in everyone if x["id"] == attempt_id)
             running_elsewhere = runs.is_running(a) and not runs.driven_here(a)

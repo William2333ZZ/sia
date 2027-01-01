@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from kernel import desks, filelock, processes
-from kernel.records import COST_BASIS, STATUS_PLAIN
+from kernel.records import COST_BASIS, STATUS_PLAIN, brief
 
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_PAUSED = 0, 1, 2, 3
 EXIT_SAID = 4  # `sia open --clicked`: no page, and it said why. An app that was made earlier goes by this number (kernel/desktop.py)
@@ -197,6 +197,11 @@ def is_running(a: dict) -> bool:
     return a.get("status") == "running"
 
 
+def _driven_till_over(a: dict) -> bool:
+    """Whether a process has to be there for this Run, from its first step until its change is in."""
+    return is_running(a) or is_succeeded(a) and unfinished(a)
+
+
 def is_stopped(a: dict) -> bool:
     return a.get("status") == "stopped"
 
@@ -363,6 +368,26 @@ class RunStore:
         a.pop("starter_pid", None)
         self.save(a)
 
+    def take_up(self, attempt_id: str, action: str) -> dict | None:
+        """This process drives the Run from here, if it is still there for the taking: a new one that nobody took up yet ("start"), or
+        one that waits ("resume"). Else None. It is named in the record before it starts anything, so nobody takes the Run for a crash.
+        A new one keeps starter_pid until its first step (enter_running): until then a process that ends has not begun."""
+        with self.in_one_hand():
+            a = self.get(attempt_id)
+            if action == "start" and is_running(a) and a["supervisor_pid"] == a.get("starter_pid"):
+                processes.name(a, "supervisor_pid", os.getpid())
+                self.save(a)
+            elif action == "resume" and is_pending(a):
+                self.resumed(a)
+            else:
+                return None
+        return a
+
+    def in_one_hand(self):
+        """Until the with block ends nobody else says who has a Run: gives it a seat, takes it up, or puts it down because its process is
+        gone or did not answer. Each of them reads the record and writes it whole. The name of the file is an interface between Kernels."""
+        return filelock.hold(self.k.kernel_dir / "state" / "seats.lock")
+
     def resumed(self, a: dict) -> None:
         """This process carries the Run on from where it paused: what stopped it no longer holds, and it counts one more resume.
         It is on record as running at once. Else a change that goes in would save it as stopped for no cause, and when this process
@@ -421,19 +446,36 @@ class RunStore:
         """A Run whose supervisor process exited by accident counts as stopped, whatever phase it is in: one that was at work,
         once the processes left of it are ended, and one whose work was done and whose change was going in. Its workspace is
         kept, and the dispatcher resumes it by itself (ADR-0033): every Line can carry on from each of its phases."""
-        for a in filter(None, map(self._left, self.current())):
-            if a["status"] == "running":
-                self.k.kill_run(a)
-                self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended what was "
-                                                   "still running and treated it as stopped."))
-            elif is_succeeded(a) and unfinished(a):
-                self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident while the finished change was going in. "
-                                                   "The Kernel treated it as stopped."))
+        for a in self.current():
+            if driven(a) or not _driven_till_over(a):
+                continue
+            with self.in_one_hand():
+                a = self._left(a)
+                if a is None:
+                    continue
+                said = self.last_words(a["id"])
+                said = f" It said last: {said}" if said else ""
+                if is_running(a):
+                    self.k.kill_run(a)
+                    self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident. The Kernel ended what was "
+                                                       f"still running and treated it as stopped.{said}"))
+                else:
+                    self.end_segment(a, Paused.crashed("SIA's Kernel process exited by accident while the finished change was going "
+                                                       f"in. The Kernel treated it as stopped.{said}"))
+
+    def last_words(self, attempt_id: str) -> str:
+        """The last line that the Run's latest process wrote: the error, when it died of one."""
+        logs = (self.k.runs_dir / attempt_id).glob("worker-*.log")
+        try:
+            text = max(logs, key=lambda f: f.stat().st_mtime_ns).read_text(errors="replace")
+        except (OSError, ValueError):
+            return ""
+        return brief(next((x for x in reversed(text.splitlines()) if x.strip()), ""), 300)
 
     def _left(self, a: dict) -> dict | None:
-        """This Run as its process left it; None while one is there. So it is read again until nothing was written since that
+        """This Run as its process left it, if it was at work until then. So it is read again until nothing was written since that
         process was found gone: by then it may have written how the Run ended, or another one may have taken the Run up."""
-        while not driven(a):
+        while _driven_till_over(a) and not driven(a):
             read, a = a, self.get(a["id"])
             if a == read:
                 return a

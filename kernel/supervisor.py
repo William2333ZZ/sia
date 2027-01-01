@@ -531,14 +531,16 @@ class Kernel:
                 return True
             time.sleep(sandbox_run.POLL_SECONDS)
         # The supervisor did not answer in time: the Kernel ends the agent process groups itself and wraps up as stopped.
-        for a in (self.runs.get(a["id"]) for a in asked):
-            if not going(a):
-                continue
-            self.kill_run(a)
-            if a.get("supervisor_pid") != a.get("starter_pid"):
-                # starter_pid: the dispatcher has just made this Run and the supervisor has not taken over; it holds the run lock and must not be killed.
-                processes.end(a, "supervisor_pid")  # by itself: it leads no process group
-            self.runs.end_segment(a, runs.Paused.stopped(runs.NO_ANSWER_REASON))
+        for a in asked:
+            with self.runs.in_one_hand():  # else a look at the same moment calls it a crash
+                a = self.runs.get(a["id"])
+                if not going(a):
+                    continue
+                self.kill_run(a)
+                if a.get("supervisor_pid") != a.get("starter_pid"):
+                    # starter_pid: the dispatcher has just made this Run and the supervisor has not taken over; it holds the run lock and must not be killed.
+                    processes.end(a, "supervisor_pid")  # by itself: it leads no process group
+                self.runs.end_segment(a, runs.Paused.stopped(runs.NO_ANSWER_REASON))
         return False
 
     def _stop_idle_serve(self) -> tuple[int, str]:

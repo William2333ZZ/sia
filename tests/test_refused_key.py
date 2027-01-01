@@ -359,7 +359,9 @@ class NotTheWork(Case):
         self.assertEqual((self.done(), self.events("self_resume_gave_up")), (len(orders), []))
 
     def test_a_credit_that_is_used_up(self):
-        self.away((402, {"error": {"message": "Insufficient Balance"}}), "plan", tried=lambda: len(self.events("attempt_paused")) > 3)
+        # Here a credit counts as used up for a second only: a busy dispatcher can look too late, and hears of it at the next refusal
+        self.away((402, {"error": {"message": "Insufficient Balance"}}), "plan",
+                  tried=lambda: len(self.events("attempt_paused")) > 3 and self.told("SIA paused new work"))
         self.wait_for(lambda: self.told("reopened"))
         told, = self.told("SIA paused new work")
         self.assertRegex(told, "HTTP 402: .*somebody has to add some. .* It is asked again at about ")

@@ -48,11 +48,14 @@ On `master` since 0.4.0:
   goes on from there. Before, such work counted as failed and was done again, and now and then it stayed stuck. A stop while a check
   ran could count as a failed check too.
 - A Run that ends in the very moment in which SIA looks after it is no longer taken for a crash. When SIA was looking for its next
-  work, its proposals could stay open that way without anybody being asked about them.
+  work, its proposals could stay open that way without anybody being asked about them. And a Run that has just begun when SIA is
+  killed goes on. Before, it could count as failed.
 - When such a crash comes in the last moment of a delivery to your project, SIA still says how the work gets into your folder. And a
   pull request that SIA had opened just before does not stay open when the work then fails. Work that is in already does not go in
   a second time when somebody changed the same lines since. A lock file that git left behind in the crash no longer stops your
   project until somebody deletes it.
+- When a process of SIA's own dies of an error, such as a full disk, SIA tells you which one. Before, you could read only that it had
+  exited by accident.
 - When work on a project goes back to be done again and its pull request is open, SIA closes that one and says why. What comes of
   the work gets a new one. Before, it stayed open, also when the work failed in the end, and you could merge what did not pass.
   While GitHub does not answer, the work waits. If work ends and its pull request cannot be closed, SIA tells you so.

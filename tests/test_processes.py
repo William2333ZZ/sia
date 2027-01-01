@@ -7,17 +7,19 @@ One command: python3 -m unittest tests.test_processes -v
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from kernel import processes, runs, supervisor
+from kernel import agents, parallel, processes, resuming, runs, seats, supervisor
 from tests.test_parallel import impl_writes
 from tests.test_self_resume import Case
 
@@ -176,6 +178,9 @@ class AtWork(Case):
         self.assertNotIn("began", self.run_(), "nobody works on it now")
 
 
+GONE = 2 ** 22 + 1  # no system gives a process a number this high
+
+
 class EndsWhileSomebodyLooks(unittest.TestCase):
     def test_how_a_run_ended_is_not_overwritten_by_what_was_read_a_moment_before(self):
         """The dispatcher reads a Run that is at work. The Run's own process writes how it ended and is gone. Only then does the
@@ -199,23 +204,23 @@ class EndsWhileSomebodyLooks(unittest.TestCase):
                 self.assertEqual(written[0]["reason"], ending.reason)
 
     def test_a_run_that_another_process_takes_up_just_then_is_no_crash(self):
-        """The dispatcher reads a Run that waits. The process before is gone. Before the dispatcher goes on, the one that it started for
-        this Run has begun to work on it."""
+        """The dispatcher reads a Run whose process is gone. Before it goes on, another look has put the Run down for a crash, and a new
+        process has begun to work on it. That one may be of an older Kernel, which knows nothing of the lock."""
         for later in ("at work", "over"):
             with self.subTest(later), tempfile.TemporaryDirectory() as d:
                 dispatcher, its_own = (supervisor.Kernel(Path(d)) for _ in range(2))
                 a = its_own.runs.create("a change")
-                processes.name(a, "supervisor_pid", 2 ** 22 + 1)  # no system gives a number this high
-                its_own.runs.end_segment(a, runs.Paused.for_plan("fake", 2e9, "The plan is used up."))
+                processes.name(a, "supervisor_pid", GONE)
+                its_own.runs.save(a)
                 there, ended = processes.there, []
 
                 def asked(record: dict, key: str) -> bool:
                     found = there(record, key)
-                    if runs.is_stopped(its_own.runs.get(a["id"])):
+                    if record["supervisor_pid"] == GONE:
                         its_own.runs.resumed(a)
                     elif later == "over" and not ended:
                         its_own.runs.end_segment(a, runs.Finished.succeeded("It is in."))
-                        processes.name(a, "supervisor_pid", 2 ** 22 + 2)  # and this one is gone too
+                        processes.name(a, "supervisor_pid", GONE + 1)  # and this one is gone too
                         its_own.runs.save(a)
                         ended.append(a["id"])
                     return found
@@ -224,6 +229,98 @@ class EndsWhileSomebodyLooks(unittest.TestCase):
                     dispatcher.runs.recover()
                 now = dispatcher.runs.get(a["id"])
                 self.assertEqual((now["status"], ended), ("running", []) if later == "at work" else ("succeeded", [a["id"]]))
+
+    def made(self, d: str) -> tuple:
+        """A new Run whose dispatcher is gone, as the next dispatcher and the process that was started for the Run see it."""
+        looks, its_own = (supervisor.Kernel(Path(d)) for _ in range(2))
+        (Path(d) / "kernel").mkdir(exist_ok=True)
+        (Path(d) / "kernel/config.json").write_text(json.dumps({"agent": {"adapter": "fake"}, "limits": {"per_attempt_usd": 5, "per_attempt_minutes": 60}}))
+        a = its_own.runs.create("a change")
+        a["starter_pid"] = GONE
+        processes.name(a, "supervisor_pid", GONE)
+        its_own.runs.save(a)
+        return looks, its_own, a["id"]
+
+    def test_a_new_run_has_its_own_process_before_anything_is_started(self):
+        """The dispatcher is killed while the process that it started for a new Run begins."""
+        with tempfile.TemporaryDirectory() as d:
+            looks, its_own, run = self.made(d)
+            seen = []
+
+            def works(k, a, cfg, team) -> tuple[int, str]:
+                looks.runs.recover()
+                seen.append(looks.runs.get(run))
+                self.assertIsNone(looks.runs.take_up(run, "start"), "one process for each Run")
+                return runs.EXIT_OK, ""
+
+            with mock.patch.object(parallel.landing, "drive", works), mock.patch.object(parallel.order_queue, "settle_item"), \
+                    mock.patch.object(parallel.os, "setpriority"), mock.patch.object(looks, "kill_run", seen.append):
+                parallel.worker_main(d, run, "start")
+            self.assertEqual([(a["status"], a["supervisor_pid"]) for a in seen], [("running", os.getpid())])
+
+    def test_a_run_that_is_just_put_down_for_a_crash_is_not_begun(self):
+        """What is left of it is ended meanwhile. That would hit the programs of a process that takes the Run up."""
+        with tempfile.TemporaryDirectory() as d:
+            looks, its_own, run = self.made(d)
+            took = []
+            begins = threading.Thread(target=lambda: took.append(its_own.runs.take_up(run, "start")))
+
+            def ends(a: dict) -> None:
+                begins.start()
+                begins.join(0.5)
+                self.assertEqual(took, [], "it waits")
+
+            with mock.patch.object(looks, "kill_run", ends):
+                looks.runs.recover()
+            begins.join(10)
+            self.assertEqual((took, looks.runs.get(run)["status"]), ([None], "stopped"))
+            self.assertEqual(its_own.runs.take_up(run, "resume")["supervisor_pid"], os.getpid())
+            for late in ("start", "resume"):
+                self.assertIsNone(looks.runs.take_up(run, late), "another process has the Run by now")
+
+    def test_who_says_who_has_a_run_waits_for_who_says_it_just_now(self):
+        """Each of them reads the record and writes it whole. Two at once would lose what one of them says."""
+        team = agents.from_config({"slots": [{"implementer": "fake", "reviewer": "fake", "agency": "front"}] * 2})
+        paused = runs.Paused.for_plan("fake", 2e9, "The plan is used up.")
+
+        def takes_its_seat(k, run: str) -> None:
+            with mock.patch.dict(os.environ, {seats.TOKEN: "t"}):
+                seats.claim(k, run)
+
+        for waits, does in ((False, takes_its_seat), (False, lambda k, run: k.runs.take_up(run, "start")), (False, parallel._never_taken_over),
+                            (True, lambda k, run: seats.room(k, mock.Mock(parallel_attempts=2), team, set(), set()).sit(run, 0)),
+                            (True, lambda k, run: resuming.Resumer(k).note(run, resuming.Verdict("now", "crash", "")))):
+            with self.subTest(does), tempfile.TemporaryDirectory() as d:
+                other, k, run = self.made(d)
+                if waits:
+                    k.runs.end_segment(k.runs.get(run), paused)
+                at_once = threading.Thread(target=does, args=(k, run))
+                with other.runs.in_one_hand():
+                    before = other.runs.get(run)
+                    at_once.start()
+                    at_once.join(0.3)
+                    self.assertTrue(at_once.is_alive(), "it waits")
+                    other.runs.save({**before, "spent_usd": "1.5", "seat_holder": {"token": "t", "at": time.time()}})
+                at_once.join(10)
+                after = other.runs.get(run)
+                self.assertEqual((at_once.is_alive(), after["spent_usd"], after == before), (False, "1.5", False))
+
+    def test_what_a_person_stopped_is_no_crash_for_who_looks_at_that_moment(self):
+        """The Run's process does not answer to `sia stop`, so what it runs is ended, and it too. Just then another look finds it gone."""
+        with tempfile.TemporaryDirectory() as d:
+            looks, its_own, run = self.made(d)
+            looking = threading.Thread(target=looks.runs.recover)
+
+            def ends(a: dict) -> None:
+                looking.start()
+                looking.join(0.5)
+
+            with mock.patch.object(supervisor, "STOP_ACK_SECONDS", 0), mock.patch.object(its_own, "kill_run", ends), \
+                    mock.patch.object(looks, "kill_run"):
+                self.assertFalse(its_own.see_stopped([its_own.runs.get(run)], runs.is_running))
+                looking.join(10)
+            self.assertEqual(looks.runs.get(run)["reason"], runs.NO_ANSWER_REASON)
+            self.assertEqual((Path(d) / "kernel/records/events.jsonl").read_text().count('"attempt_paused"'), 1)
 
 
 class AfterARestart(Case):
