@@ -2,7 +2,7 @@
 
 [Goal](goal.md) section three has seven priorities; these conditions say how far SIA is from them. Numbers are stable and only grow; a condition no longer wanted is marked `Void:` in its title and its number is not reused. To add a condition after the end-to-end one, mark the old end-to-end condition `Void:` first. Each group has 3 to 6 living conditions (not counting those a change to a file can meet), and the last living one is end to end.
 
-## 只能靠真实运行满足的条件
+## Conditions that only a real run can meet
 
 These count as met only when they happened in a real run; code, docs or tests here cannot move them to met: B1.6, B2.4, B2.8, B3.7, B4.7, B5.5, B6.4, B7.4, B8.4, B9.4, B10.1, B10.5, B10.6 and C1 under "Closing the loop". A picking Run does not raise an Order to make them met; second-class Orders (stored real improvements) may write `serves: B2.8` ([the picking rules](agents/picking-work.md) rule 5). The decision maker checks their state outside the repository. A condition goes into `needs_backfill` of `notes.json` only when its line here says `cannot check`: `not met` means that it has not happened yet, and there is nothing to ask.
 
