@@ -421,9 +421,10 @@ def _failures(k, n: int) -> dict[str, Gate]:
     failing = failure_streak(k, n, attempts)
     without_outages = failure_streak(k, n, attempts, unserved=False) if failing else {}
     for program, numbers in failing.items():
-        why = (f"the last {n} Runs with {supply.program(program).plain} (Runs {', '.join(map(str, numbers))}) all failed "
-               "or stopped without their model service")
         outage = program not in without_outages
+        counted = numbers if outage else without_outages[program]
+        why = (f"the last {n} Runs with {supply.program(program).plain} (Runs {', '.join(map(str, counted))}) all failed"
+               f"{' or stopped without their model service' if outage else ''}")
         recover = ("Dispatch reopens by itself when one of the Runs that only lost their model service succeeds, or sooner by `sia unpause`"
                    if outage else "Read the reasons, then run `sia unpause` to reopen dispatch")
         gone = next((_gone(k, a) for a in attempts if a["number"] == numbers[-1]), None) if outage else None

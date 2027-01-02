@@ -35,7 +35,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from kernel import agents, boundaries, filelock, launcher, line_packages, ownership, projects, sandbox_run, versions, zone_copy
-from kernel.records import now, wiped
+from kernel.records import brief, now, wiped
 
 # The command SIA's own part runs all its checks with (run at the version's file tree root; CODING_STANDARDS.md names
 # the same one).
@@ -754,8 +754,7 @@ def scrubber(check: RemoteCheck, names: list[str]):
     hidden = re.compile("|".join(rf"(?<![A-Za-z0-9]){re.escape(x)}(?![A-Za-z0-9])" for x in words))
 
     def clean(text: str) -> str:
-        text = "".join(c for c in re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text) if c in "\n\t" or c.isprintable())
-        return hidden.sub("[…]", wiped(text))
+        return hidden.sub("[…]", wiped(readable(text)))
     return clean
 
 
@@ -839,6 +838,30 @@ def structure_problems(tree: Path) -> str:
     return ""
 
 
+def readable(text: str) -> str:
+    """The text without colours and control characters."""
+    return "".join(c for c in re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text) if c in "\n\t" or c.isprintable())
+
+
+def last_words(out: str, folder: Path, most: int = 600) -> str:
+    """The end of what a check printed, for the reason that a person reads: as many of its last lines as fit, a long one
+    cut, without those that say nothing. Most programs say which test failed and why above their last few lines. Paths
+    begin at folder, the copy that the check ran in, which is gone by then. Python's line above a failure is left out
+    too: among SIA's own words it looks as if SIA had crashed."""
+    end = "\n".join(line[:1_000] for line in out.splitlines()[-200:])  # a key that is cut here ends far past what is kept
+    for copy in {str(folder), os.path.realpath(folder)}:
+        end = end.replace(f"{copy}/", "")
+    said: list[str] = []
+    for line in reversed(wiped(readable(end)).splitlines()):
+        if not any(c.isalnum() for c in line) or line.strip() == "Traceback (most recent call last):":
+            continue
+        line = brief(line, 160)
+        if said and len(" ".join([line, *said])) > most:
+            break
+        said.insert(0, line)
+    return " ".join(said)
+
+
 def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | None = None,
         where: str = "verify") -> tuple[str, str]:
     """Run CHECK_COMMAND in the sandbox on a whole copy of the candidate tree (plus the Kernel's read-only files).
@@ -895,9 +918,8 @@ def run(kernel, a: dict, tree: Path, timeout: float, time_left, keep: dict | Non
     if project_check is not None:
         if code == 0:
             return "finished", ""
-        tail = " ".join(out.strip().splitlines()[-5:])[-400:]
         return "finished", (f"The project's check (`{' '.join(project_check)}`) failed with exit code {code}. "
-                            f"Its last output: {tail or '(no output)'}")
+                            f"Its last output: {last_words(out, ws / 'impl') or '(no output)'}")
     ran = re.search(r"^Ran (\d+) tests?", out, re.MULTILINE)
     if code == 0 and not ran:
         # Exit code 0 but no line that tests ran (for example the process exited while importing): not "the checks
