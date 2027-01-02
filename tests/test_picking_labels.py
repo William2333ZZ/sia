@@ -11,6 +11,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from kernel import kernel_flow, keeper, order_drafts, picking
 from kernel.github_channel import FakeGitHub
@@ -150,6 +151,28 @@ class Materials(Case):
         self.assertIn(": failed. 没做成\n", text)
         self.assertNotIn("Why the Kernel candidate was refused", text)
         self.assertNotIn("只在交付记录里的原因", text)
+
+
+    def test_what_review_turned_down_stands_in_one_place_with_how_many_passed_at_each_look(self):
+        def judged(number, status, *said, **over):
+            made = {"kernel": "review_copy", "ok": True}
+            return run(number, status, history=[{"role": "reviewer", "result": {"verdict": "fail", "why": "a plan"}}, made,
+                                                *({"role": "reviewer", "result": one} for one in said)], **over)
+        passes, fails = {"verdict": "pass"}, lambda why: {"verdict": "fail", "why": why}
+        attempts = [judged(1, "succeeded", passes), judged(2, "failed", fails("A test passes\n\n# with the fault."), fails("Another one."), fails("x" * 300)),
+                    judged(3, "succeeded", {"verdict": "fail", "report": "Only a report."}, {"done": True}, passes), run(4, "failed"),
+                    judged(5, "failed", fails("About somebody's project."), project={"name": "shop"})]
+        lines = (self.write([], attempts) / "recent-runs.md").read_text().splitlines()
+        self.assertEqual(lines[next(i for i, line in enumerate(lines) if "turned down" in line):], [
+            "# What Review turned down in the last 3 changes that it judged (newest first)", "",
+            "Passed: at look 1 1 of 3, at look 2 1 of 2, at look 3 0 of 1.",
+            "- Run 3, look 1 (done in the end): Only a report.",
+            "- Run 2, look 1 (failed in the end): A test passes # with the fault.", "- Run 2, look 2 (failed in the end): Another one.",
+            f"- Run 2, look 3 (failed in the end): {'x' * 200}…"])
+        with mock.patch.object(picking, "MAX_JUDGED", 1):
+            self.assertIn("Passed: at look 1 0 of 1, at look 2 1 of 1.", (self.write([], attempts) / "recent-runs.md").read_text())
+        for none in ([], [run(1, "succeeded")], [judged(1, "succeeded", passes)]):
+            self.assertNotIn("turned down", (self.write([], none) / "recent-runs.md").read_text())
 
 
 class KernelOrdersWaitForAPerson(test_picking.Case):
